@@ -1,14 +1,9 @@
-//! ortresd: the Rust front of the Ortres server. It owns the public port and
-//! forwards to today's Node server (the sidecar), answering the RPC methods
-//! already ported to Rust itself. See #967.
-//!
-//! Usage: ortresd [--node <exe>] [--node-entry <file>] [Node server args...]
-
+mod active_shell_index;
 mod active_threads;
 mod agent_sessions;
-mod checkpoint_authored_paths;
 mod checkpoint_context;
 mod checkpoint_diff;
+mod checkpoint_turn_range;
 mod db;
 mod diff_contents;
 mod file_search;
@@ -34,7 +29,6 @@ mod list_entries;
 mod list_folders;
 mod list_refs;
 mod marketplace;
-mod mcp_tools;
 mod methods;
 mod net;
 mod node_calls;
@@ -45,6 +39,7 @@ mod project_shells;
 mod proxy;
 mod review_commits;
 mod rpc_scopes;
+mod settings_models;
 mod settings_nested;
 mod settings_plain;
 mod sidecar;
@@ -52,12 +47,14 @@ mod socket;
 mod task_detail;
 mod task_folder;
 mod team_workspace;
+mod terminal_history;
 mod terminal_process;
 mod terminal_sanitize;
-mod terminal_wire;
+mod terminal_sequence;
 mod thread_titles;
 mod turn_item;
 mod usage_pricing;
+mod usage_records;
 mod vcs_branch;
 mod vcs_status;
 mod webhook_deliveries;
@@ -113,7 +110,6 @@ async fn run(args: Args) -> anyhow::Result<()> {
     );
     let ortresd_listener = TcpListener::bind("127.0.0.1:0").await?;
     let ortresd_url = internal::url(ortresd_listener.local_addr()?);
-    // Node's broadcaster and the clients ortresd answers share one view of git.
     let vcs = Arc::new(vcs_branch::VcsState::default());
     let mut servers = tokio::task::JoinSet::new();
     servers.spawn(internal::serve(
@@ -195,7 +191,6 @@ async fn run(args: Args) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Node without a host listens on every interface, IPv4 and IPv6.
 async fn bind(host: Option<&str>, port: u16) -> anyhow::Result<Vec<TcpListener>> {
     if let Some(host) = host {
         return Ok(vec![
@@ -206,7 +201,6 @@ async fn bind(host: Option<&str>, port: u16) -> anyhow::Result<Vec<TcpListener>>
     }
     let mut listeners = Vec::new();
     let mut last_error = None;
-    // Where [::] is dual-stack, the IPv4 bind fails as taken, which is fine.
     for address in ["[::]", "0.0.0.0"] {
         match TcpListener::bind(format!("{address}:{port}")).await {
             Ok(listener) => listeners.push(listener),
@@ -220,7 +214,6 @@ async fn bind(host: Option<&str>, port: u16) -> anyhow::Result<Vec<TcpListener>>
     Ok(listeners)
 }
 
-/// Drops connections outside the private network when Node was started with `--lan`.
 struct Filtered {
     inner: TcpListener,
     private_only: bool,
@@ -255,6 +248,4 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
         Self(*stream.remote_addr())
     }
 }
-mod active_shell_index;
-mod checkpoint_turn_range;
-mod terminal_sequence;
+mod keybindings_file;
