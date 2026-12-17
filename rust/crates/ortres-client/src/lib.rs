@@ -29,3 +29,4 @@ pub mod pull_request_selection;
 pub mod phone_interaction;
 pub mod inference_activity;
 pub mod github_emoji_aliases;
+pub mod handoff;
