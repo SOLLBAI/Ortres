@@ -18,6 +18,7 @@ pub mod codex_jsonrpc;
 pub mod codex_launch_args;
 pub mod codex_models;
 pub mod codex_stderr;
+pub mod codex_tool_output;
 pub mod cursor_models;
 pub mod grok_usage;
 pub mod muse;
