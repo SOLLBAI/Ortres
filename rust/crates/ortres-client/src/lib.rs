@@ -20,3 +20,4 @@ pub mod pending_user_input;
 pub mod markdown_images;
 pub mod pull_request_checks;
 pub mod delayed_status;
+pub mod command_label;
