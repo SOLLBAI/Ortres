@@ -2,3 +2,4 @@ pub mod terminal_output;
 pub mod search_ranking;
 pub mod scheduled_task_worktree;
 pub mod file_preview;
+pub mod command_output;
