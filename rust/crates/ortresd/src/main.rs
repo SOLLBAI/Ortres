@@ -45,6 +45,7 @@ mod socket;
 mod task_detail;
 mod task_folder;
 mod team_workspace;
+mod terminal_history;
 mod terminal_process;
 mod terminal_sanitize;
 mod terminal_sequence;
