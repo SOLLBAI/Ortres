@@ -2,6 +2,7 @@ pub mod attachment_segment;
 pub mod background_task_goal;
 pub mod payload_scalars;
 pub mod projection_payloads;
+pub mod provider_thread_payload;
 pub mod pull_request_snapshot;
 pub mod recovery_thread_ids;
 pub mod run_checks;
