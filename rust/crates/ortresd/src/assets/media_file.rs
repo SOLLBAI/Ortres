@@ -1,5 +1,7 @@
 #![allow(dead_code)]
+use std::future::Future;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct MediaFileOpenError {
@@ -88,25 +90,14 @@ fn meta_dev_ino(_meta: &std::fs::Metadata) -> (u64, u64) {
 #[cfg(unix)]
 fn meta_times(meta: &std::fs::Metadata) -> (u128, u128) {
     use std::os::unix::fs::MetadataExt;
-    // mtime as nanos: we approximate with mtime() seconds * 1e9 + nsec if available via MetadataExt doesn't have nsec directly in stable, use modified()?
-    // Use mtime() and atime? For simplicity use mtime as Duration since Unix epoch.
-    // To keep behavior similar, use mtime_nsec if available via std::fs::Metadata modified time is SystemTime.
-    // We'll use filetime if possible, but fallback to 0.
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let ctime = {
-        // ctime not directly available via std, use created() as approximation or same as mtime
-        meta.created()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos())
-            .unwrap_or(mtime)
-    };
-    (mtime, ctime)
+    fn to_nanos(seconds: i64, nanos: i64) -> u128 {
+        let total = i128::from(seconds) * 1_000_000_000 + i128::from(nanos);
+        if total < 0 { 0 } else { total as u128 }
+    }
+    (
+        to_nanos(meta.mtime(), meta.mtime_nsec()),
+        to_nanos(meta.ctime(), meta.ctime_nsec()),
+    )
 }
 
 #[cfg(not(unix))]
@@ -366,24 +357,115 @@ pub async fn stat_media_file(
         })
 }
 
+#[cfg(unix)]
+fn blocking_read_at(file: &std::fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    file.read_at(buf, offset)
+}
+
+#[cfg(windows)]
+fn blocking_read_at(file: &std::fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::windows::fs::FileExt;
+    file.seek_read(buf, offset)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn blocking_read_at(
+    _file: &std::fs::File,
+    _buf: &mut [u8],
+    _offset: u64,
+) -> std::io::Result<usize> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
+
 pub struct MediaFileStream {
     pub start: u64,
     pub end: u64,
-    // In TS this returns a NodeStream from handle.createReadStream({autoClose:false, start, end})
-    // In Rust we return a range that caller can use to create a stream.
+    file: Arc<std::fs::File>,
+    position: u64,
+    pending: Option<tokio::sync::oneshot::Receiver<std::io::Result<Vec<u8>>>>,
+    buffered: Vec<u8>,
 }
 
-pub fn stream_media_file(
-    _file: &OpenMediaFile,
+impl tokio::io::AsyncRead for MediaFileStream {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        if !this.buffered.is_empty() {
+            let take = buf.remaining().min(this.buffered.len());
+            if take == 0 {
+                return std::task::Poll::Ready(Ok(()));
+            }
+            buf.put_slice(&this.buffered[..take]);
+            this.buffered.drain(..take);
+            this.position += take as u64;
+            return std::task::Poll::Ready(Ok(()));
+        }
+        loop {
+            if let Some(receiver) = this.pending.as_mut() {
+                match std::pin::Pin::new(receiver).poll(cx) {
+                    std::task::Poll::Pending => return std::task::Poll::Pending,
+                    std::task::Poll::Ready(Ok(Ok(data))) => {
+                        this.pending = None;
+                        if data.is_empty() {
+                            this.position = this.end.saturating_add(1);
+                            return std::task::Poll::Ready(Ok(()));
+                        }
+                        let take = buf.remaining().min(data.len());
+                        if take > 0 {
+                            buf.put_slice(&data[..take]);
+                            this.position += take as u64;
+                        }
+                        if take < data.len() {
+                            this.buffered = data[take..].to_vec();
+                        }
+                        return std::task::Poll::Ready(Ok(()));
+                    }
+                    std::task::Poll::Ready(Ok(Err(error))) => {
+                        this.pending = None;
+                        return std::task::Poll::Ready(Err(error));
+                    }
+                    std::task::Poll::Ready(Err(_)) => {
+                        this.pending = None;
+                        return std::task::Poll::Ready(Err(std::io::Error::from(
+                            std::io::ErrorKind::Other,
+                        )));
+                    }
+                }
+            }
+            if this.position > this.end || buf.remaining() == 0 {
+                return std::task::Poll::Ready(Ok(()));
+            }
+            let remaining = this.end - this.position + 1;
+            let want = buf
+                .remaining()
+                .min(usize::try_from(remaining).unwrap_or(usize::MAX));
+            let file = Arc::clone(&this.file);
+            let offset = this.position;
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            tokio::task::spawn_blocking(move || {
+                let mut data = vec![0u8; want];
+                let result = blocking_read_at(&file, &mut data, offset).map(|read| {
+                    data.truncate(read);
+                    data
+                });
+                let _ = sender.send(result);
+            });
+            this.pending = Some(receiver);
+        }
+    }
+}
+
+pub async fn stream_media_file(
+    file: &OpenMediaFile,
     offset: i128,
     bytes_to_read: i128,
 ) -> Option<MediaFileStream> {
-    // JS validation: Number(offset) safe integer, Number(offset+bytesToRead-1) safe integer, start >=0, end >= start
-    // offset and bytesToRead are bigint in TS, converted via Number()
-    // We approximate with i128 but check safe integer range and >=0
     let start_i64 = offset;
     let end_i128 = offset + bytes_to_read - 1;
-    // Check safe integer
     if start_i64 < 0
         || end_i128 < 0
         || start_i64 > i128::from(i64::MAX)
@@ -396,9 +478,16 @@ pub fn stream_media_file(
     if !is_safe_integer(start) || !is_safe_integer(end) || start < 0 || end < start {
         return None;
     }
+    let start = start as u64;
+    let end = end as u64;
+    let file = file.file.try_clone().await.ok()?.into_std().await;
     Some(MediaFileStream {
-        start: start as u64,
-        end: end as u64,
+        start,
+        end,
+        file: Arc::new(file),
+        position: start,
+        pending: None,
+        buffered: Vec::new(),
     })
 }
 
@@ -449,8 +538,8 @@ mod tests {
         assert_eq!(media_file_revision(&info), "123:456:789:1000:2000");
     }
 
-    #[test]
-    fn stream_media_file_validation() {
+    #[tokio::test]
+    async fn stream_media_file_validation() {
         let dummy_path = std::path::PathBuf::from("/tmp/dummy");
         // Need a file handle for dummy – create temp file
         let tmp = tempfile::NamedTempFile::new().unwrap();
@@ -470,18 +559,121 @@ mod tests {
             path: dummy_path,
         };
         // valid
-        let s = stream_media_file(&open, 0, 10).unwrap();
+        let s = stream_media_file(&open, 0, 10).await.unwrap();
         assert_eq!(s.start, 0);
         assert_eq!(s.end, 9);
 
         // negative offset
-        assert!(stream_media_file(&open, -1, 10).is_none());
+        assert!(stream_media_file(&open, -1, 10).await.is_none());
         // end < start (bytes 0)
-        assert!(stream_media_file(&open, 5, 0).is_none());
+        assert!(stream_media_file(&open, 5, 0).await.is_none());
         // unsafe integer
-        assert!(stream_media_file(&open, 9_007_199_254_740_992, 1).is_none());
+        assert!(
+            stream_media_file(&open, 9_007_199_254_740_992, 1)
+                .await
+                .is_none()
+        );
         // start 0, bytes large but safe
-        assert!(stream_media_file(&open, 0, 9_007_199_254_740_991).is_some());
+        assert!(
+            stream_media_file(&open, 0, 9_007_199_254_740_991)
+                .await
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_media_file_reads_only_the_requested_range() {
+        use std::io::Write;
+        let mut tmp = tempfile::NamedTempFile::new().unwrap();
+        tmp.write_all(b"0123456789abcdef").unwrap();
+        tmp.flush().unwrap();
+        let path_str = tmp.path().to_string_lossy().into_owned();
+        let canonical = tokio::fs::canonicalize(&path_str)
+            .await
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let opened = open_media_file(&canonical, None).await.unwrap().unwrap();
+        let mut stream = stream_media_file(&opened, 2, 5).await.unwrap();
+        assert_eq!(stream.start, 2);
+        assert_eq!(stream.end, 6);
+        let mut data = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut data)
+            .await
+            .unwrap();
+        assert_eq!(data, b"23456");
+    }
+
+    #[tokio::test]
+    async fn stream_media_file_interleaved_ranges_do_not_skew() {
+        use std::io::Write;
+        use tokio::io::AsyncReadExt;
+        let mut tmp = tempfile::NamedTempFile::new().unwrap();
+        tmp.write_all(b"abcdefghij").unwrap();
+        tmp.flush().unwrap();
+        let path_str = tmp.path().to_string_lossy().into_owned();
+        let canonical = tokio::fs::canonicalize(&path_str)
+            .await
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let opened = open_media_file(&canonical, None).await.unwrap().unwrap();
+        let mut first = stream_media_file(&opened, 0, 3).await.unwrap();
+        let mut second = stream_media_file(&opened, 4, 4).await.unwrap();
+        let mut first_byte = [0u8; 1];
+        let mut second_pair = [0u8; 2];
+        first.read_exact(&mut first_byte).await.unwrap();
+        assert_eq!(&first_byte, b"a");
+        second.read_exact(&mut second_pair).await.unwrap();
+        assert_eq!(&second_pair, b"ef");
+        first.read_exact(&mut first_byte).await.unwrap();
+        assert_eq!(&first_byte, b"b");
+        second.read_exact(&mut second_pair).await.unwrap();
+        assert_eq!(&second_pair, b"gh");
+        first.read_exact(&mut first_byte).await.unwrap();
+        assert_eq!(&first_byte, b"c");
+        let mut first_rest = Vec::new();
+        first.read_to_end(&mut first_rest).await.unwrap();
+        assert!(first_rest.is_empty());
+        let mut second_rest = Vec::new();
+        second.read_to_end(&mut second_rest).await.unwrap();
+        assert!(second_rest.is_empty());
+        // The validated handle's own header read still works after streaming.
+        let header = read_media_file_header(&canonical, &opened, 4)
+            .await
+            .unwrap();
+        assert_eq!(header, b"abcd");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_revision_uses_ctime_ns_not_creation_time() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let path = tmp.path();
+        let before_meta = std::fs::metadata(path).unwrap();
+        let before = make_bigint_stats(&before_meta, before_meta.is_file());
+        let mode = before_meta.permissions().mode() & 0o777;
+        let changed_mode = if mode == 0o600 { 0o644 } else { 0o600 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(changed_mode)).unwrap();
+        let after_meta = std::fs::metadata(path).unwrap();
+        let after = make_bigint_stats(&after_meta, after_meta.is_file());
+        assert_eq!(before.mtime_ns, after.mtime_ns);
+        assert_ne!(
+            before.ctime_ns, after.ctime_ns,
+            "ctime must follow metadata changes, not the creation time"
+        );
+        let canonical = tokio::fs::canonicalize(path)
+            .await
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let before_rev = read_file_revision(&canonical).await.unwrap();
+        let mode_after = after_meta.permissions().mode() & 0o777;
+        let changed_again = if mode_after == 0o600 { 0o644 } else { 0o600 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(changed_again)).unwrap();
+        let after_rev = read_file_revision(&canonical).await.unwrap();
+        assert_ne!(before_rev, after_rev);
     }
 
     #[tokio::test]
