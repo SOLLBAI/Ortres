@@ -2,6 +2,7 @@ pub mod command_label;
 pub mod command_output;
 pub mod composer_dispatch;
 pub mod delayed_status;
+pub mod diff_file_order;
 pub mod file_preview;
 pub mod github_emoji_aliases;
 pub mod handoff;
