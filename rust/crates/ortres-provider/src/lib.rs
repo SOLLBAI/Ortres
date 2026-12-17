@@ -36,6 +36,7 @@ pub mod provider_failure;
 pub mod provider_options;
 pub mod semver;
 pub mod t3_mcp_tools;
+pub mod text_delta_coalescer;
 pub mod tool_output;
 pub mod turn_token_usage;
 pub mod usage_record;
