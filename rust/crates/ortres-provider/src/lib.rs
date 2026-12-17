@@ -27,3 +27,4 @@ pub mod claude_background_tasks;
 pub mod xai_requests;
 pub mod acp_normalize;
 pub mod antigravity_tool_text;
+pub mod acp_stderr;
