@@ -13,6 +13,10 @@ mod checkpoint_diff;
 mod checkpoint_turn_range;
 mod claude_model_options;
 mod db;
+mod desktop_update {
+    #[path = "desktop_update_marker.rs"]
+    pub mod desktop_update_marker;
+}
 mod diff_contents;
 mod file_search;
 mod git;
