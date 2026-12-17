@@ -8,5 +8,8 @@ license.workspace = true
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 
+[dev-dependencies]
+pretty_assertions = "1"
+
 [lints]
 workspace = true
