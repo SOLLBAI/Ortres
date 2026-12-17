@@ -5,7 +5,9 @@ import {
   MESSAGE_RETENTION,
   REQUEST_RETENTION,
   SAVED_MESSAGE_PAGE,
+  SHRUNK_TEXT_LENGTH,
   TASK_RETENTION,
+  fitWorkspaceSaveJson,
   retainWorkspaceState,
   workspaceSaveJson,
 } from "./workspaceRetention";
@@ -82,5 +84,78 @@ describe("workspace retention", () => {
       messages: Record<string, unknown>;
     };
     expect(Object.keys(saved.messages)).toEqual(["other"]);
+  });
+});
+
+describe("a save kept under the server's limit", () => {
+  const long = "x".repeat(5_000);
+  const task = (id: string, status: string, extra: object = {}) => ({
+    id,
+    agentId: "w",
+    title: `${id} ${long}`,
+    status,
+    progress: 0,
+    startedAt: AT,
+    finishedAt: null,
+    result: long,
+    ...extra,
+  });
+  function busy(): AgentsWorkspaceState {
+    return {
+      version: 1,
+      projectId: "p",
+      agents: [],
+      edges: [],
+      groups: [],
+      tasks: [
+        ...Array.from({ length: 40 }, (_, index) => task(`done${index}`, "completed")),
+        task("dep", "completed"),
+        task("waiting", "queued", { queue: { groupId: "g", key: "k", afterIds: ["dep"] } }),
+        task("running", "running"),
+      ],
+      messages: {},
+      groupRequests: [
+        { id: "r1", groupId: "g", agentId: "w", status: "done", text: long, createdAt: AT },
+        { id: "r2", groupId: "g", agentId: "w", status: "running", text: long, createdAt: AT },
+      ],
+      events: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      updatedAt: AT,
+    } as unknown as AgentsWorkspaceState;
+  }
+  const parse = (json: string) =>
+    JSON.parse(json) as {
+      tasks: Array<{ id: string; title: string; result: string }>;
+      groupRequests: Array<{ id: string; text: string }>;
+    };
+
+  it("sends the whole state when it fits", () => {
+    const whole = workspaceSaveJson(busy());
+    expect(fitWorkspaceSaveJson(busy(), null, whole.length)).toBe(whole);
+  });
+
+  it("cuts the long text of settled work first and keeps unsettled work whole", () => {
+    const whole = workspaceSaveJson(busy()).length;
+    const saved = parse(fitWorkspaceSaveJson(busy(), null, whole - 1));
+    expect(saved.tasks).toHaveLength(43);
+    const done = saved.tasks.find((entry) => entry.id === "done0")!;
+    expect(done.result).toHaveLength(SHRUNK_TEXT_LENGTH + 1);
+    expect(saved.tasks.find((entry) => entry.id === "waiting")!.result).toBe(long);
+    expect(saved.tasks.find((entry) => entry.id === "running")!.result).toBe(long);
+    expect(saved.groupRequests.find((entry) => entry.id === "r1")!.text).toHaveLength(
+      SHRUNK_TEXT_LENGTH + 1,
+    );
+    expect(saved.groupRequests.find((entry) => entry.id === "r2")!.text).toBe(long);
+  });
+
+  it("then leaves out the oldest settled tasks, but never one a waiting task needs", () => {
+    const json = fitWorkspaceSaveJson(busy(), null, 70_000);
+    expect(json.length).toBeLessThanOrEqual(70_000);
+    const ids = parse(json).tasks.map((entry) => entry.id);
+    expect(ids).toContain("dep");
+    expect(ids).toContain("waiting");
+    expect(ids).toContain("running");
+    expect(ids).not.toContain("done0");
+    expect(ids).toContain("done39");
   });
 });
