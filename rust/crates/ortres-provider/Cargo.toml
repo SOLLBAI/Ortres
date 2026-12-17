@@ -8,6 +8,7 @@ license.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2.0"
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 [dev-dependencies]
 pretty_assertions = "1"
