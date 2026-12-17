@@ -9,6 +9,7 @@ thiserror = "2.0"
 icu_collator = "2.4"
 icu_locale_core = "2"
 serde_json = { version = "1", features = ["preserve_order"] }
+ortres-paths = { path = "../ortres-paths" }
 
 [lints]
 workspace = true
