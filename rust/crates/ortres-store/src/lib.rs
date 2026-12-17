@@ -1,4 +1,5 @@
 pub mod attachment_segment;
+pub mod background_task_goal;
 pub mod payload_scalars;
 pub mod projection_payloads;
 pub mod pull_request_snapshot;
