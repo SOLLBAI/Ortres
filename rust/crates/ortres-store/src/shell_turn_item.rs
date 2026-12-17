@@ -16,10 +16,28 @@ pub struct ProviderFailure {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellTurnItemDetail {
-    Error { failure: ProviderFailure },
+    Error {
+        failure: ProviderFailure,
+    },
     SecretRequest,
     LinkRequest,
-    // O28 (#1266) adds the work variants.
+    Command {
+        input: String,
+        monitor: bool,
+    },
+    DynamicTool {
+        tool_name: Option<String>,
+        input: Value,
+    },
+    Subagent {
+        origin: String,
+        child_thread_id: Option<String>,
+        prompt: String,
+    },
+    FileChange,
+    FileSearch,
+    WebSearch,
+    Compaction,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -168,6 +186,187 @@ fn is_valid_access(value: &Value) -> bool {
     })
 }
 
+fn is_safe_int_any(value: &Value) -> Option<i64> {
+    let n = match value {
+        Value::Number(num) => {
+            if let Some(i) = num.as_i64() {
+                i as f64
+            } else {
+                num.as_f64()?
+            }
+        }
+        _ => return None,
+    };
+    if !n.is_finite() || n.fract() != 0.0 {
+        return None;
+    }
+    const MAX_SAFE: f64 = 9007199254740991.0;
+    if n.abs() > MAX_SAFE {
+        return None;
+    }
+    Some(n as i64)
+}
+
+fn decode_command_fields(object: &Map<String, Value>) -> Option<ShellTurnItemDetail> {
+    let input = object.get("input")?.as_str()?.to_owned();
+    // output, outputOmitted, outputIndicatesFailure are not checked (shell doesn't show)
+    // but validate types lightly as Node does.
+    if let Some(output) = object.get("output")
+        && !output.is_string()
+    {
+        return None;
+    }
+    if let Some(v) = object.get("outputOmitted")
+        && !v.is_boolean()
+    {
+        return None;
+    }
+    if let Some(v) = object.get("outputIndicatesFailure")
+        && !v.is_boolean()
+    {
+        return None;
+    }
+    if let Some(exit_code) = object.get("exitCode") {
+        is_safe_int_any(exit_code)?;
+    }
+    if let Some(cw) = object.get("completionWake")
+        && cw.as_str()? != "always"
+    {
+        return None;
+    }
+    let monitor = object
+        .get("monitor")
+        .is_some_and(|v| v.as_bool() == Some(true));
+    Some(ShellTurnItemDetail::Command { input, monitor })
+}
+
+fn decode_dynamic_tool_fields(object: &Map<String, Value>) -> Option<ShellTurnItemDetail> {
+    // toolName is required key, null or id
+    let tool_name = match object.get("toolName")? {
+        Value::Null => None,
+        other => Some(trimmed_non_empty(other)?),
+    };
+    if let Some(vp) = object.get("viewedImagePath") {
+        trimmed_non_empty(vp)?;
+    }
+    let input = object.get("input")?.clone();
+    // output is any value, outputOmitted opt boolean – not checked beyond type
+    if let Some(v) = object.get("outputOmitted")
+        && !v.is_boolean()
+    {
+        return None;
+    }
+    Some(ShellTurnItemDetail::DynamicTool { tool_name, input })
+}
+
+fn decode_subagent_fields(object: &Map<String, Value>) -> Option<ShellTurnItemDetail> {
+    trimmed_non_empty(object.get("subagentId")?)?;
+    let origin = object.get("origin")?.as_str()?;
+    if !matches!(origin, "provider_native" | "app_owned") {
+        return None;
+    }
+    provider_slug(object.get("driver")?)?;
+    provider_slug(object.get("providerInstanceId")?)?;
+    let child_thread_id = match object.get("childThreadId")? {
+        Value::Null => None,
+        other => Some(trimmed_non_empty(other)?),
+    };
+    let prompt = object.get("prompt")?.as_str()?.to_owned();
+    if let Some(p) = object.get("progress") {
+        p.as_str()?;
+    }
+    match object.get("result")? {
+        Value::Null => {}
+        Value::String(_) => {}
+        _ => return None,
+    }
+    if let Some(v) = object.get("promptOmitted")
+        && v.as_bool() != Some(true)
+    {
+        return None;
+    }
+    if let Some(v) = object.get("resultOmitted")
+        && v.as_bool() != Some(true)
+    {
+        return None;
+    }
+    // remoteChild not checked
+    Some(ShellTurnItemDetail::Subagent {
+        origin: origin.to_owned(),
+        child_thread_id,
+        prompt,
+    })
+}
+
+fn decode_file_change_fields(object: &Map<String, Value>) -> Option<ShellTurnItemDetail> {
+    trimmed_non_empty(object.get("fileName")?)?;
+    if let Some(v) = object.get("additions") {
+        non_negative_int(v)?;
+    }
+    if let Some(v) = object.get("deletions") {
+        non_negative_int(v)?;
+    }
+    if let Some(v) = object.get("diffStr")
+        && !v.is_string()
+    {
+        return None;
+    }
+    if let Some(v) = object.get("oldStr")
+        && !v.is_string()
+    {
+        return None;
+    }
+    if let Some(v) = object.get("newStr")
+        && !v.is_string()
+    {
+        return None;
+    }
+    // changes not checked – Node checks it, shell never shows; accept few payloads Node rejects
+    Some(ShellTurnItemDetail::FileChange)
+}
+
+fn decode_file_search_fields(object: &Map<String, Value>) -> Option<ShellTurnItemDetail> {
+    if let Some(v) = object.get("pattern")
+        && !v.is_string()
+    {
+        return None;
+    }
+    // results not checked
+    Some(ShellTurnItemDetail::FileSearch)
+}
+
+fn decode_web_search_fields(object: &Map<String, Value>) -> Option<ShellTurnItemDetail> {
+    if let Some(v) = object.get("patterns") {
+        let arr = v.as_array()?;
+        for item in arr {
+            item.as_str()?;
+        }
+    }
+    // results not checked
+    Some(ShellTurnItemDetail::WebSearch)
+}
+
+fn decode_compaction_fields(object: &Map<String, Value>) -> Option<ShellTurnItemDetail> {
+    match object.get("driver")? {
+        Value::Null => {}
+        other => {
+            provider_slug(other)?;
+        }
+    }
+    if let Some(v) = object.get("summary")
+        && !v.is_string()
+    {
+        return None;
+    }
+    if let Some(v) = object.get("beforeTokenCount") {
+        non_negative_int(v)?;
+    }
+    if let Some(v) = object.get("afterTokenCount") {
+        non_negative_int(v)?;
+    }
+    Some(ShellTurnItemDetail::Compaction)
+}
+
 fn decode_secret_request_fields(object: &Map<String, Value>) -> Option<()> {
     trimmed_non_empty(object.get("label")?)?;
     object.get("reason")?.as_str()?;
@@ -274,6 +473,8 @@ pub fn decode_shell_turn_item(payload_json: &str) -> Option<ShellTurnItem> {
 
     // Node also checks deferredWork, toolNonExecutionKind, toolSurface, toolIcon and toolSource;
     // the shell never shows them.
+    // O28: changes, results, remoteChild etc are not checked – shell never shows them; we accept
+    // a few payloads Node rejects (see decode_* helpers).
     let item_type = object.get("type")?.as_str()?.to_owned();
     let detail = match item_type.as_str() {
         "error" => ShellTurnItemDetail::Error {
@@ -287,6 +488,13 @@ pub fn decode_shell_turn_item(payload_json: &str) -> Option<ShellTurnItem> {
             decode_link_request_fields(object)?;
             ShellTurnItemDetail::LinkRequest
         }
+        "command_execution" => decode_command_fields(object)?,
+        "dynamic_tool" => decode_dynamic_tool_fields(object)?,
+        "subagent" => decode_subagent_fields(object)?,
+        "file_change" => decode_file_change_fields(object)?,
+        "file_search" => decode_file_search_fields(object)?,
+        "web_search" => decode_web_search_fields(object)?,
+        "compaction" => decode_compaction_fields(object)?,
         _ => return None,
     };
 
@@ -634,5 +842,189 @@ mod tests {
             &card(Some("2026-01-01T01:30:00.000Z")),
             Some("2026-01-01T01:45:00.000Z")
         ));
+    }
+
+    fn running(extra: Value) -> Value {
+        let mut payload = with(json!({"status": "running"}));
+        merge(&mut payload, extra);
+        payload
+    }
+
+    #[test]
+    fn o28_command_execution() {
+        let item = decode(&running(json!({
+            "type": "command_execution",
+            "input": "vp dev",
+            "monitor": true
+        })))
+        .expect("command_execution valid");
+        assert_eq!(
+            item.detail,
+            ShellTurnItemDetail::Command {
+                input: "vp dev".to_owned(),
+                monitor: true
+            }
+        );
+
+        assert_eq!(
+            decode(&running(json!({"type": "command_execution", "input": 5}))),
+            None
+        );
+        assert_eq!(
+            decode(&running(json!({
+                "type": "command_execution",
+                "input": " ls ",
+                "exitCode": 1.5
+            }))),
+            None
+        );
+        assert_eq!(
+            decode(&running(json!({
+                "type": "command_execution",
+                "input": " ls ",
+                "completionWake": "never"
+            }))),
+            None
+        );
+    }
+
+    #[test]
+    fn o28_dynamic_tool() {
+        let item = decode(&running(json!({
+            "type": "dynamic_tool",
+            "toolName": " mcp__t3__t3_thread_wait ",
+            "input": {"threadId": "t9"}
+        })))
+        .expect("dynamic_tool valid");
+        assert_eq!(
+            item.detail,
+            ShellTurnItemDetail::DynamicTool {
+                tool_name: Some("mcp__t3__t3_thread_wait".to_owned()),
+                input: json!({"threadId": "t9"})
+            }
+        );
+
+        let item2 = decode(&running(json!({
+            "type": "dynamic_tool",
+            "toolName": null,
+            "input": null,
+            "output": {"a": 1}
+        })))
+        .expect("dynamic_tool null");
+        assert_eq!(
+            item2.detail,
+            ShellTurnItemDetail::DynamicTool {
+                tool_name: None,
+                input: Value::Null
+            }
+        );
+
+        assert_eq!(
+            decode(&running(json!({"type": "dynamic_tool", "toolName": "x"}))),
+            None
+        );
+        assert_eq!(
+            decode(&running(
+                json!({"type": "dynamic_tool", "toolName": " ", "input": 1})
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn o28_subagent() {
+        let item = decode(&running(json!({
+            "type": "subagent",
+            "subagentId": "sa1",
+            "origin": "provider_native",
+            "driver": "claudeAgent",
+            "providerInstanceId": "claudeAgent",
+            "childThreadId": null,
+            "prompt": " Review the diff ",
+            "result": null
+        })))
+        .expect("subagent valid");
+        assert_eq!(
+            item.detail,
+            ShellTurnItemDetail::Subagent {
+                origin: "provider_native".to_owned(),
+                child_thread_id: None,
+                prompt: " Review the diff ".to_owned()
+            }
+        );
+
+        assert_eq!(
+            decode(&running(json!({
+                "type": "subagent",
+                "subagentId": "sa1",
+                "origin": "remote",
+                "driver": "claudeAgent",
+                "providerInstanceId": "claudeAgent",
+                "childThreadId": null,
+                "prompt": " Review the diff ",
+                "result": null
+            }))),
+            None
+        );
+
+        let item2 = decode(&running(json!({
+            "type": "subagent",
+            "subagentId": "sa1",
+            "origin": "app_owned",
+            "driver": "claudeAgent",
+            "providerInstanceId": "claudeAgent",
+            "childThreadId": " c1 ",
+            "prompt": " Review the diff ",
+            "result": null
+        })))
+        .expect("subagent with child");
+        assert_eq!(
+            item2.detail,
+            ShellTurnItemDetail::Subagent {
+                origin: "app_owned".to_owned(),
+                child_thread_id: Some("c1".to_owned()),
+                prompt: " Review the diff ".to_owned()
+            }
+        );
+
+        assert_eq!(
+            decode(&running(json!({
+                "type": "subagent",
+                "subagentId": "sa1",
+                "origin": "provider_native",
+                "driver": "claudeAgent",
+                "providerInstanceId": "claudeAgent",
+                "childThreadId": null,
+                "prompt": " Review the diff "
+            }))),
+            None
+        );
+    }
+
+    #[test]
+    fn o28_compaction_web_file_search() {
+        let comp = decode(&running(json!({"type": "compaction", "driver": null})))
+            .expect("compaction null driver");
+        assert_eq!(comp.detail, ShellTurnItemDetail::Compaction);
+
+        assert_eq!(decode(&running(json!({"type": "compaction"}))), None);
+
+        let ws = decode(&running(json!({"type": "web_search"}))).expect("web_search");
+        assert_eq!(ws.detail, ShellTurnItemDetail::WebSearch);
+
+        let fs = decode(&running(json!({"type": "file_search"}))).expect("file_search");
+        assert_eq!(fs.detail, ShellTurnItemDetail::FileSearch);
+    }
+
+    #[test]
+    fn o28_file_change() {
+        assert_eq!(decode(&running(json!({"type": "file_change"}))), None);
+        let fc = decode(&running(json!({
+            "type": "file_change",
+            "fileName": " a.ts ",
+            "additions": 2
+        })))
+        .expect("file_change valid");
+        assert_eq!(fc.detail, ShellTurnItemDetail::FileChange);
     }
 }
