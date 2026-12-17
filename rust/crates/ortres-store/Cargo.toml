@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 rusqlite = { version = "0.44", features = ["bundled"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
 
 [lints]
 workspace = true
