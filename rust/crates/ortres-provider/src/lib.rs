@@ -15,3 +15,4 @@ pub mod codex_launch_args;
 pub mod grok_usage;
 pub mod opencode_usage;
 pub mod usage_record;
+pub mod claude_tool_input;
