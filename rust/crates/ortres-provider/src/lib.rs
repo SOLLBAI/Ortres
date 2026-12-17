@@ -1,4 +1,5 @@
 pub mod acp_normalize;
+pub mod acp_normalize_setup;
 pub mod acp_stderr;
 pub mod acp_terminal;
 pub mod adapter_event;
