@@ -5,6 +5,7 @@ import { useGT } from "gt-react";
 import type { ReactNode } from "react";
 
 import { openCommandPalette } from "../commandPaletteBus";
+import { isElectron } from "../env";
 import { cn, isMacPlatform } from "../lib/utils";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -74,11 +75,15 @@ export function AppMenubar() {
 
   return (
     <div
-      className="relative flex h-10 shrink-0 items-center gap-0.5 border-b border-border bg-background px-2 text-foreground"
+      // The top bar is the window's title bar: holding it anywhere but a control moves the window,
+      // and a double click maximizes it. The right inset keeps clear of the native window buttons.
+      className={cn(
+        "relative flex h-10 shrink-0 items-center gap-0.5 border-b border-border bg-background px-2 text-foreground",
+        isElectron && "drag-region wco:pr-(--workspace-native-controls-inset)",
+      )}
       data-app-menubar=""
     >
       <div className="flex items-center pe-2">
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
         <OrtresMark aria-label={"Ortres"} className="size-7 rounded-md" />
       </div>
       <nav

@@ -1983,6 +1983,12 @@ code {
   }
 }
 
+/* A drag region takes the mouse from the page (a right click opens the window menu), so while a
+   scheme is being edited the title bars stay clickable for the in-place color menu. */
+html[data-customizing="true"] .drag-region {
+  -webkit-app-region: no-drag;
+}
+
 /* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485 */
 :where(:not(iframe))::-webkit-scrollbar {
   width: var(--app-scrollbar-width);
