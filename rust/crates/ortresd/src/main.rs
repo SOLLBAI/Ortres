@@ -34,6 +34,7 @@ mod socket;
 mod task_detail;
 mod task_folder;
 mod team_workspace;
+mod terminal_process;
 mod thread_titles;
 mod turn_item;
 mod vcs_branch;
