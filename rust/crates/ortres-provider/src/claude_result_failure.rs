@@ -131,10 +131,53 @@ fn errors_joined(message: &Value) -> String {
 }
 
 fn js_number_text(value: f64) -> String {
-    if value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_992.0 {
-        format!("{}", value as i64)
+    if value.is_nan() {
+        return "NaN".to_owned();
+    }
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    if value.is_infinite() {
+        return if value < 0.0 {
+            "-Infinity".to_owned()
+        } else {
+            "Infinity".to_owned()
+        };
+    }
+    if value < 0.0 {
+        return format!("-{}", js_number_text(-value));
+    }
+    let scientific = format!("{value:e}");
+    let Some((mantissa, exponent)) = scientific.split_once('e') else {
+        return scientific;
+    };
+    let Ok(exponent) = exponent.parse::<i32>() else {
+        return scientific;
+    };
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let k = digits.len() as i32;
+    let n = exponent + 1;
+    if k <= n && n <= 21 {
+        let zeros = "0".repeat((n - k) as usize);
+        format!("{digits}{zeros}")
+    } else if 0 < n && n <= 21 {
+        let (head, tail) = digits.split_at(n as usize);
+        format!("{head}.{tail}")
+    } else if -6 < n && n <= 0 {
+        let zeros = "0".repeat((-n) as usize);
+        format!("0.{zeros}{digits}")
     } else {
-        format!("{value}")
+        let exp_text = if n > 0 {
+            format!("+{}", n - 1)
+        } else {
+            format!("{}", n - 1)
+        };
+        if k == 1 {
+            format!("{digits}e{exp_text}")
+        } else {
+            let (head, tail) = digits.split_at(1);
+            format!("{head}.{tail}e{exp_text}")
+        }
     }
 }
 
@@ -708,6 +751,42 @@ mod tests {
             serde_json::to_string(&third).expect("serialize failure"),
             r#"{"class":"transport_error","message":"Claude API connection error.","code":"connection_error","retryable":true}"#
         );
+    }
+
+    #[test]
+    fn huge_statuses_format_like_javascript() {
+        let result = json_of(provider_failure_from_result(
+            &ok(json!({"is_error": true, "api_error_status": 1e21})),
+            RECEIVED_AT_MS,
+            None,
+            false,
+        ));
+        assert_eq!(
+            result.as_deref(),
+            Some(
+                r#"{"class":"provider_error","message":"done","code":"api_error_1e+21","retryable":null}"#
+            )
+        );
+        let retry = provider_failure_from_api_retry(&json!({
+            "error": "server_error",
+            "error_status": 1e21,
+        }));
+        assert_eq!(
+            serde_json::to_string(&retry).expect("serialize failure"),
+            r#"{"class":"provider_error","message":"Claude API server error.","code":"api_error_1e+21","retryable":true}"#
+        );
+    }
+
+    #[test]
+    fn number_text_matches_javascript() {
+        assert_eq!(js_number_text(1e21), "1e+21");
+        assert_eq!(js_number_text(1e20), "100000000000000000000");
+        assert_eq!(js_number_text(-1e21), "-1e+21");
+        assert_eq!(js_number_text(1e-6), "0.000001");
+        assert_eq!(js_number_text(1e-7), "1e-7");
+        assert_eq!(js_number_text(500.7), "500.7");
+        assert_eq!(js_number_text(0.1 + 0.2), "0.30000000000000004");
+        assert_eq!(js_number_text(0.0), "0");
     }
 
     #[test]
