@@ -139,6 +139,7 @@ export function TeamTasksPanel({
   members,
   deputyName,
   onSendTask,
+  onCompleteTask,
   onQueueOps,
   managerId = null,
   readOnly = false,
@@ -152,6 +153,8 @@ export function TeamTasksPanel({
   deputyName: string | null;
   /** Sends a waiting task to its member's session. */
   onSendTask: (task: WorkspaceTask) => void;
+  /** Marks a running or stopped task as completed so a stuck member is unblocked. */
+  onCompleteTask?: ((task: WorkspaceTask) => void) | undefined;
   /** The user's queue edits; the same QueueOps the manager's tools apply. */
   onQueueOps?: ((ops: ReadonlyArray<QueueOp>) => void) | undefined;
   /** The team's manager; it does not take queue tasks. */
@@ -403,6 +406,11 @@ export function TeamTasksPanel({
                         onSend={
                           readOnly || isWaitingInQueue(task) ? undefined : () => onSendTask(task)
                         }
+                        onComplete={
+                          readOnly || onCompleteTask === undefined
+                            ? undefined
+                            : () => onCompleteTask(task)
+                        }
                         queueControls={
                           onQueueOps === undefined ||
                           readOnly ||
@@ -437,6 +445,7 @@ function TaskCard({
   from,
   dependsOnTitles,
   onSend,
+  onComplete,
   queueControls,
 }: {
   /** The status the card shows; a held stopped run reads stopped, though its task is running. */
@@ -450,6 +459,7 @@ function TaskCard({
   from: WorkspaceAgent | null;
   dependsOnTitles: ReadonlyArray<string>;
   onSend: (() => void) | undefined;
+  onComplete?: (() => void) | undefined;
   /** The user's edit buttons for a task still waiting in the queue. */
   queueControls?: ReactNode;
 }) {
@@ -537,6 +547,17 @@ function TaskCard({
           >
             <SendIcon className="size-3" />
             <T>Send</T>
+          </Button>
+        ) : null}
+        {(shownStatus === "running" || shownStatus === "stopped") && onComplete !== undefined ? (
+          <Button
+            aria-label={gt("Mark task as done")}
+            size="xs"
+            variant="outline"
+            onClick={onComplete}
+          >
+            <CircleCheckIcon className="size-3" />
+            <T>Mark done</T>
           </Button>
         ) : null}
       </div>

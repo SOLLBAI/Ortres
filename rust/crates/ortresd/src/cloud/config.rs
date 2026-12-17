@@ -16,6 +16,8 @@ pub const HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET: &str = "cloud-hold-webhooks-while-
 pub const CLOUD_LINK_REVOKED: &str = "cloud-link-revoked";
 
 /// `ManagedEndpointConfirmedOrigin`: the decoded runtime config and local origin.
+/// Uses Value because `RelayManagedEndpointRuntimeConfig` and `RelayManagedEndpointOrigin`
+/// from `@ortres/contracts/relay` are not yet generated in `ortres-types` (see QUESTIONS).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ManagedEndpointConfirmedOrigin {
     pub config: Value,
@@ -133,62 +135,6 @@ pub fn is_agent_activity_publishing_enabled_value(value: Option<&str>) -> bool {
     value == Some("true")
 }
 
-fn decode_text(bytes: &[u8]) -> String {
-    let bytes = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        &bytes[3..]
-    } else {
-        bytes
-    };
-    String::from_utf8_lossy(bytes).into_owned()
-}
-
-fn read_secret_string(
-    read: &mut impl FnMut(&str) -> Option<Vec<u8>>,
-    name: &str,
-) -> Option<String> {
-    let bytes = read(name)?;
-    if bytes.is_empty() {
-        return None;
-    }
-    Some(decode_text(&bytes))
-}
-
-/// `readAgentActivityPublishingActive`: publishing is active only when the flag is `"true"`
-/// and both the relay URL and environment credential secrets are non-empty.
-pub fn read_agent_activity_publishing_active(
-    mut read: impl FnMut(&str) -> Option<Vec<u8>>,
-) -> bool {
-    let enabled = read(PUBLISH_AGENT_ACTIVITY_SECRET).map(|bytes| decode_text(&bytes));
-    let url = read(RELAY_URL_SECRET).map(|bytes| decode_text(&bytes));
-    let environment_credential =
-        read(RELAY_ENVIRONMENT_CREDENTIAL_SECRET).map(|bytes| decode_text(&bytes));
-    is_agent_activity_publishing_enabled_value(enabled.as_deref())
-        && url.is_some_and(|value| !value.is_empty())
-        && environment_credential.is_some_and(|value| !value.is_empty())
-}
-
-/// `readRelayConnection`: `{"url", "environmentCredential"}` when both secrets are configured.
-pub fn read_relay_connection(mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Option<Value> {
-    let url = read_secret_string(&mut read, RELAY_URL_SECRET);
-    let environment_credential = read_secret_string(&mut read, RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
-    let (url, environment_credential) = (url?, environment_credential?);
-    if url.is_empty() || environment_credential.is_empty() {
-        return None;
-    }
-    let mut connection = Map::new();
-    connection.insert("url".to_owned(), Value::String(url));
-    connection.insert(
-        "environmentCredential".to_owned(),
-        Value::String(environment_credential),
-    );
-    Some(Value::Object(connection))
-}
-
-/// `readHoldWebhooksWhileOffline`: true only when the secret decodes to `"true"`.
-pub fn read_hold_webhooks_while_offline(mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> bool {
-    read_secret_string(&mut read, HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET).as_deref() == Some("true")
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -196,17 +142,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    fn secret_store<'a>(
-        entries: &'a [(&'a str, &'a [u8])],
-    ) -> impl FnMut(&str) -> Option<Vec<u8>> + 'a {
-        move |name| {
-            entries
-                .iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| value.to_vec())
-        }
-    }
 
     fn runtime_config() -> Value {
         json!({
@@ -428,98 +363,5 @@ mod tests {
         assert!(!is_agent_activity_publishing_enabled_value(Some(" true ")));
         assert!(!is_agent_activity_publishing_enabled_value(Some("TRUE")));
         assert!(!is_agent_activity_publishing_enabled_value(None));
-    }
-
-    #[test]
-    fn publishing_active_requires_flag_url_and_credential() {
-        assert!(read_agent_activity_publishing_active(secret_store(&[
-            (PUBLISH_AGENT_ACTIVITY_SECRET, b"true"),
-            (RELAY_URL_SECRET, b"https://relay.example"),
-            (RELAY_ENVIRONMENT_CREDENTIAL_SECRET, b"credential"),
-        ])));
-        assert!(read_agent_activity_publishing_active(secret_store(&[
-            (PUBLISH_AGENT_ACTIVITY_SECRET, b"\xEF\xBB\xBFtrue"),
-            (RELAY_URL_SECRET, b"https://relay.example"),
-            (RELAY_ENVIRONMENT_CREDENTIAL_SECRET, b"credential"),
-        ])));
-        assert!(!read_agent_activity_publishing_active(secret_store(&[
-            (PUBLISH_AGENT_ACTIVITY_SECRET, b"false"),
-            (RELAY_URL_SECRET, b"https://relay.example"),
-            (RELAY_ENVIRONMENT_CREDENTIAL_SECRET, b"credential"),
-        ])));
-        assert!(!read_agent_activity_publishing_active(secret_store(&[
-            (PUBLISH_AGENT_ACTIVITY_SECRET, b"true"),
-            (RELAY_ENVIRONMENT_CREDENTIAL_SECRET, b"credential"),
-        ])));
-        assert!(!read_agent_activity_publishing_active(secret_store(&[
-            (PUBLISH_AGENT_ACTIVITY_SECRET, b"true"),
-            (RELAY_URL_SECRET, b""),
-            (RELAY_ENVIRONMENT_CREDENTIAL_SECRET, b"credential"),
-        ])));
-        assert!(!read_agent_activity_publishing_active(secret_store(&[
-            (PUBLISH_AGENT_ACTIVITY_SECRET, b"true"),
-            (RELAY_URL_SECRET, b"https://relay.example"),
-            (RELAY_ENVIRONMENT_CREDENTIAL_SECRET, b""),
-        ])));
-        assert!(!read_agent_activity_publishing_active(secret_store(&[
-            (PUBLISH_AGENT_ACTIVITY_SECRET, b"true"),
-            (RELAY_URL_SECRET, b"https://relay.example"),
-        ])));
-        assert!(!read_agent_activity_publishing_active(secret_store(&[])));
-    }
-
-    #[test]
-    fn relay_connection_requires_both_non_empty_secrets() {
-        let connection = read_relay_connection(secret_store(&[
-            (RELAY_URL_SECRET, b"\xEF\xBB\xBFhttps://relay.example"),
-            (RELAY_ENVIRONMENT_CREDENTIAL_SECRET, b"credential"),
-        ]))
-        .unwrap();
-        assert_eq!(
-            serde_json::to_string(&connection).unwrap(),
-            r#"{"url":"https://relay.example","environmentCredential":"credential"}"#
-        );
-        assert_eq!(
-            read_relay_connection(secret_store(&[(
-                RELAY_URL_SECRET,
-                b"https://relay.example"
-            )])),
-            None
-        );
-        assert_eq!(
-            read_relay_connection(secret_store(&[
-                (RELAY_URL_SECRET, b"https://relay.example"),
-                (RELAY_ENVIRONMENT_CREDENTIAL_SECRET, b""),
-            ])),
-            None
-        );
-        assert_eq!(
-            read_relay_connection(secret_store(&[
-                (RELAY_URL_SECRET, b""),
-                (RELAY_ENVIRONMENT_CREDENTIAL_SECRET, b"credential"),
-            ])),
-            None
-        );
-    }
-
-    #[test]
-    fn hold_webhooks_while_offline_is_exactly_true() {
-        assert!(read_hold_webhooks_while_offline(secret_store(&[(
-            HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
-            b"true",
-        )])));
-        assert!(read_hold_webhooks_while_offline(secret_store(&[(
-            HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
-            b"\xEF\xBB\xBFtrue",
-        )])));
-        assert!(!read_hold_webhooks_while_offline(secret_store(&[(
-            HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
-            b"false",
-        )])));
-        assert!(!read_hold_webhooks_while_offline(secret_store(&[(
-            HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
-            b"",
-        )])));
-        assert!(!read_hold_webhooks_while_offline(secret_store(&[])));
     }
 }

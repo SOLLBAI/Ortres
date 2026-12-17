@@ -4017,6 +4017,7 @@
   "cc5143151e827852": "Por {names}",
   "d895a592a35d7ac9": "Después de {keys}",
   "55fcf9c7f4de5cd3": "Enviar esta tarea a {name}",
+  "d28e4d6fc1bc82a6": "Marcar tarea como hecha",
   "da7d2d5def438189": "Mostrar menos",
   "2e3e0f6f5672c43f": "Mostrar respuesta",
   "078acd8337a886b1": "Mostrar trabajo hasta ahora",
@@ -4043,6 +4044,7 @@
   "6c61c984988dc823": "Esperado",
   "55dc3ce4d11070d0": "Proyecto pendiente",
   "653405e4ed498d9f": "Enviar",
+  "d196bbded33998b4": "Marcar hecha",
   "c1815f59444a148e": "Trabaja hasta ahora",
   "2c5c798252f91fdc": "Añadir",
   "991ea9d3b062d35f": "Para",
@@ -4174,10 +4176,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "en el ordenador que abrió esta página"
-      ],
+      "c": [" ", "en el ordenador que abrió esta página"],
       "i": 2,
       "t": "span"
     }
@@ -4189,10 +4188,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quien lo ejecute obtiene este acceso"
-      ],
+      "c": [" ", "· quien lo ejecute obtiene este acceso"],
       "i": 2,
       "t": "span"
     }
