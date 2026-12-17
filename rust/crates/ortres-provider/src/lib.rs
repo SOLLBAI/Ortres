@@ -3,6 +3,7 @@ pub mod acp_normalize;
 pub mod acp_normalize_setup;
 pub mod acp_normalize_update;
 pub mod acp_session_config;
+pub mod acp_session_update;
 pub mod acp_stderr;
 pub mod acp_terminal;
 pub mod acp_tool_call;
