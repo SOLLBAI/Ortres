@@ -7,6 +7,8 @@ mod auth_utils;
 mod cloud {
     #[path = "config.rs"]
     pub mod config;
+    #[path = "user_manager_oom.rs"]
+    pub mod user_manager_oom;
 }
 mod checkpoint_context;
 mod checkpoint_diff;
