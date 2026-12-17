@@ -121,6 +121,7 @@ export function TeamChat({
   selectedProjectKey,
   onSelectProject,
   onAddProject,
+  projectLocked = false,
   working,
   interrupted,
   queue,
@@ -176,6 +177,8 @@ export function TeamChat({
   onSelectProject?: ((key: string) => void) | undefined;
   /** Adds a folder that is not a project yet, then moves the team there. */
   onAddProject?: (() => void) | undefined;
+  /** The folder is shown but cannot change here (a lone agent's chat). */
+  projectLocked?: boolean;
   /** Members whose sessions are running now, each with Stop; absent hides the bar. */
   working?:
     | {
@@ -994,7 +997,7 @@ export function TeamChat({
             selectedKey={selectedProjectKey}
             onSelect={onSelectProject}
             onAddProject={onAddProject}
-            disabled={readOnly}
+            disabled={readOnly || projectLocked}
           />
           {teamAccess === undefined ? null : (
             <TeamAccessMenu

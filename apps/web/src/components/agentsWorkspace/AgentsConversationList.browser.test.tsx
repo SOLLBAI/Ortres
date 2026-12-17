@@ -571,32 +571,31 @@ it("marks a team whose member waits on the user, and filters to it", async () =>
   }
 });
 
-it("lets the My Agents header switch to another project's agents and teams", async () => {
-  const onSelectProject = vi.fn();
+it("lists teams of every folder in one list, with no folder picker in the header", async () => {
+  const onSelect = vi.fn();
+  const otherTeam = groupRow({
+    key: "environment-1:two|group:ops",
+    id: "ops",
+    name: "Ops Team",
+    projectKey: "environment-1:two",
+  });
   await using screen = await render(
     <AgentsConversationList
-      rows={[groupRow({ key: "group:dev", id: "dev", name: "Dev Team" })]}
+      rows={[groupRow({ key: "group:dev", id: "dev", name: "Dev Team" }), otherTeam]}
       selectedKey={null}
-      onSelect={() => {}}
+      onSelect={onSelect}
       onNewAgent={() => {}}
       onNewTeam={() => {}}
       onOpenSession={() => {}}
       onPauseSession={() => {}}
       onResumeSession={() => {}}
-      projectChoices={[
-        { key: "environment-1:one", title: "One", subtitle: "/workspace/one" },
-        { key: "environment-1:two", title: "Two", subtitle: "/workspace/two" },
-      ]}
-      selectedProjectKey="environment-1:one"
-      onSelectProject={onSelectProject}
     />,
   );
 
-  const trigger = screen.getByRole("button", { name: "Change project" });
-  await expect.element(trigger).toHaveTextContent("One");
-  await userEvent.click(trigger);
-  await userEvent.click(page.getByRole("menuitem", { name: /Two/ }));
+  await expect.element(screen.getByText("Ops Team", { exact: true })).toBeVisible();
+  expect(screen.container.textContent).toContain("Dev Team");
+  expect(page.getByRole("button", { name: "Change project" }).query()).toBeNull();
+  await userEvent.click(screen.getByText("Ops Team", { exact: true }));
 
-  expect(onSelectProject).toHaveBeenCalledTimes(1);
-  expect(onSelectProject).toHaveBeenCalledWith("environment-1:two");
+  expect(onSelect).toHaveBeenCalledWith(otherTeam);
 });

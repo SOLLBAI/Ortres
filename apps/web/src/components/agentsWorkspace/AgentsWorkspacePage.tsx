@@ -97,6 +97,7 @@ import { groupActivityEvents } from "./teamActivity";
 import { conversationHeaderTabs } from "./conversationTabs";
 import { restoreRemovedAgentWithFreeName } from "./workspaceState";
 import { queuedTasks } from "./taskQueue";
+import { otherProjectRows, useOtherProjectWorkspaces, withProjectName } from "./otherProjectRows";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import { type AgentStatus, type AgentsWorkspaceState, type WorkspaceAgent } from "./types";
@@ -158,14 +159,15 @@ export function AgentsWorkspacePage({
   const project = resolveAgentsWorkspaceProject(projects, rememberedProjectKey);
   const projectChoices = agentsWorkspaceProjectChoices(projects);
   const navigate = useNavigate();
-  const selectProject = (key: string, teamId?: string) => {
+  const selectProject = (key: string, open?: ProjectConversation) => {
     if (key === rememberedProjectKey) return;
     setRememberedProjectKey(key);
-    // A team that moved along opens in the new project; otherwise the previous project's
-    // conversation is not in this one, so return to its landing page.
+    // The team or agent picked from the list (or a team that moved along) opens in its project;
+    // otherwise the previous project's conversation is not in this one, so show the landing page.
     void navigate({
       to: "/agents",
-      search: teamId === undefined ? {} : { team: teamId },
+      search:
+        open === undefined ? {} : open.kind === "group" ? { team: open.id } : { agent: open.id },
       replace: true,
     });
   };
@@ -198,6 +200,9 @@ export function AgentsWorkspacePage({
   );
 }
 
+/** A team or agent to open once the page has switched to its project. */
+type ProjectConversation = { readonly kind: "group" | "agent"; readonly id: string };
+
 type AgentsProjectChoice = {
   readonly key: string;
   readonly title: string;
@@ -214,7 +219,7 @@ function AgentsWorkspacePageContent({
 }: {
   readonly project: NonNullable<ReturnType<typeof useProjects>[number]>;
   readonly projectChoices: ReadonlyArray<AgentsProjectChoice>;
-  readonly onSelectProject: (key: string, teamId?: string) => void;
+  readonly onSelectProject: (key: string, open?: ProjectConversation) => void;
   readonly requestedConversation: WorkspaceConversation | null;
 }) {
   const providers = useEnvironmentProviders().get(project.environmentId) ?? [];
@@ -245,7 +250,7 @@ function AgentsWorkspaceLayout({
 }: {
   readonly projectChoices: ReadonlyArray<AgentsProjectChoice>;
   readonly selectedProjectKey: string;
-  readonly onSelectProject: (key: string, teamId?: string) => void;
+  readonly onSelectProject: (key: string, open?: ProjectConversation) => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -451,8 +456,15 @@ function AgentsWorkspaceLayout({
           (member) => providerOptionFor(providerOptions, member.providerInstanceId),
         ),
       }));
-    return [...groupRows, ...agentRows];
+    const ownRows = [...groupRows, ...agentRows];
+    if (projectChoices.length <= 1) return ownRows;
+    return ownRows.map((row) => ({
+      ...row,
+      subtitle: withProjectName(row.subtitle, project.title),
+    }));
   }, [
+    project.title,
+    projectChoices.length,
     gt,
     providerOptions,
     state.groupRequests,
@@ -461,6 +473,21 @@ function AgentsWorkspaceLayout({
     visibleState.groups,
     visibleState.tasks,
   ]);
+
+  // Every folder's teams and agents share one list; the other folders' rows are read-only
+  // summaries that switch the page to their project when opened.
+  const otherWorkspaces = useOtherProjectWorkspaces(projectChoices, selectedProjectKey);
+  const listRows = useMemo<ReadonlyArray<ConversationRow>>(
+    () => [
+      ...rows,
+      ...otherWorkspaces.flatMap((entry) =>
+        otherProjectRows(entry, (memberCount, taskCount) =>
+          teamSubtitle(gt, memberCount, taskCount),
+        ),
+      ),
+    ],
+    [gt, otherWorkspaces, rows],
+  );
 
   const deletedRows = useMemo<ReadonlyArray<DeletedConversationRow>>(() => {
     const agentRows = deletedAgents.map(({ agent: removed, deletedAt }) => ({
@@ -637,6 +664,11 @@ function AgentsWorkspaceLayout({
   };
 
   const selectRow = (row: ConversationRow) => {
+    // A team or agent of another folder opens after the page switches to its project.
+    if (row.projectKey !== undefined) {
+      onSelectProject(row.projectKey, { kind: row.kind, id: row.id });
+      return;
+    }
     sessionOpening.clear();
     setViewedSessionAgentId(null);
     selectConversation({ kind: row.kind, id: row.id });
@@ -713,7 +745,7 @@ function AgentsWorkspaceLayout({
     if (!confirmed) return;
     const outcome = await workspace.moveTeamToProject(team.id, target.project.id);
     if (outcome === "moved") {
-      onSelectProject(target.key, team.id);
+      onSelectProject(target.key, { kind: "group", id: team.id });
       return;
     }
     toastManager.add({
@@ -938,7 +970,7 @@ function AgentsWorkspaceLayout({
           )}
         >
           <AgentsConversationList
-            rows={rows}
+            rows={listRows}
             selectedKey={selectedKey}
             onSelect={selectRow}
             onNewAgent={() => openCreate("type=agent")}
@@ -1002,9 +1034,6 @@ function AgentsWorkspaceLayout({
                   }
             }
             onRemoveFromTeam={readOnly ? undefined : (id) => workspace.removeAgentFromTeam(id)}
-            projectChoices={projectChoices}
-            selectedProjectKey={selectedProjectKey}
-            onSelectProject={(key) => onSelectProject(key)}
             readOnly={readOnly}
           />
         </div>
@@ -1485,6 +1514,8 @@ function AgentsWorkspaceLayout({
                     projectChoices={projectChoices}
                     selectedProjectKey={selectedProjectKey}
                     onSelectProject={(key) => void selectProjectForTeam(key)}
+                    // Only a team moves between folders; a lone agent's chat just shows its folder.
+                    projectLocked={!isGroup}
                     onAddProject={
                       isGroup && activeGroup !== null && !isGroupDeleted(activeGroup) && !readOnly
                         ? addProjectAndMoveTeam

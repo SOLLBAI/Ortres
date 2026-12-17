@@ -11,8 +11,8 @@ export interface ProjectChoice {
 }
 
 /**
- * The workspace's project, under the composer beside manager mode. Switching it opens that
- * project's teams without leaving the chat you are typing in.
+ * The folder a team works in, under the composer beside manager mode. Picking another folder
+ * moves the team there; a lone agent's chat only shows its folder.
  */
 export function ProjectPickerMenu({
   choices,

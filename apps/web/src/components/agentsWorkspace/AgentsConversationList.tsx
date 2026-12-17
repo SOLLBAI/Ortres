@@ -20,7 +20,6 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AgentAvatar, StatusDot } from "./WorkspaceChrome";
-import { ProjectPickerMenu, type ProjectChoice } from "./ProjectPickerMenu";
 import { TeamSessionsBox } from "./TeamSessionsBox";
 import { partitionPinnedRows } from "./conversationRows";
 import { cancelLongPress, consumeLongPress, startLongPress } from "./longPressContextMenu";
@@ -51,6 +50,8 @@ export interface ConversationRow {
   readonly lastMessageRole?: "user" | "agent" | "system";
   /** The live sessions of a team's agents, or of a lone agent, shown in a box under the row. */
   readonly sessions?: ReadonlyArray<TeamSession>;
+  /** Set for a team or agent of another folder: opening it switches the page to that project. */
+  readonly projectKey?: string;
 }
 
 export interface DeletedConversationRow extends ConversationRow {
@@ -88,9 +89,6 @@ export function AgentsConversationList({
   onEditTeam,
   onDissolveTeam,
   onRemoveFromTeam,
-  projectChoices,
-  selectedProjectKey,
-  onSelectProject,
   readOnly = false,
 }: {
   rows: ReadonlyArray<ConversationRow>;
@@ -112,10 +110,6 @@ export function AgentsConversationList({
   onEditTeam?: ((row: ConversationRow) => void) | undefined;
   onDissolveTeam?: ((row: ConversationRow) => void) | undefined;
   onRemoveFromTeam?: ((agentId: string) => void) | undefined;
-  /** The projects whose agents the list can show; shown in the header when there is more than one. */
-  projectChoices?: ReadonlyArray<ProjectChoice> | undefined;
-  selectedProjectKey?: string | undefined;
-  onSelectProject?: ((key: string) => void) | undefined;
   readOnly?: boolean;
 }) {
   const gt = useGT();
@@ -204,10 +198,12 @@ export function AgentsConversationList({
         icon: "message-square",
       },
     ];
-    if (row.kind === "group") {
+    // A row of another folder only opens: its edits belong to that folder's workspace.
+    const elsewhere = row.projectKey !== undefined;
+    if (row.kind === "group" && !elsewhere) {
       items.push({ id: "overview", label: gt("Team overview"), icon: "settings" });
     }
-    if (!readOnly) {
+    if (!readOnly && !elsewhere) {
       if (row.kind === "group" && row.editable === true && onEditTeam !== undefined) {
         items.push({ id: "edit", label: gt("Edit team"), icon: "pencil" });
       } else if (row.kind === "agent" && onEditAgent !== undefined) {
@@ -228,7 +224,7 @@ export function AgentsConversationList({
         icon: "chevron-right",
       });
     }
-    if (!readOnly && row.kind === "agent" && onDeleteAgent !== undefined) {
+    if (!readOnly && !elsewhere && row.kind === "agent" && onDeleteAgent !== undefined) {
       const blocked = row.groupId !== null;
       items.push({
         id: "delete",
@@ -240,7 +236,7 @@ export function AgentsConversationList({
         ...(blocked ? { detail: gt("Remove it from its team first") } : {}),
       });
     }
-    if (!readOnly && row.kind === "group" && onDissolveTeam !== undefined) {
+    if (!readOnly && !elsewhere && row.kind === "group" && onDissolveTeam !== undefined) {
       items.push({
         id: "dissolve",
         label: gt("Dissolve team"),
@@ -294,12 +290,6 @@ export function AgentsConversationList({
               <T>Teams and specialists in this workspace</T>
             </p>
           </div>
-          <ProjectPickerMenu
-            choices={projectChoices}
-            selectedKey={selectedProjectKey}
-            side="bottom"
-            onSelect={onSelectProject}
-          />
         </div>
         <div className="flex items-center gap-1">
           <InputGroup className="min-w-0 flex-1">
