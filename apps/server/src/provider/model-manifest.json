@@ -9,7 +9,8 @@
       "ranges": [
         { "range": ">=0.156.0", "status": "supported" },
         { "range": ">=0.149.0 <0.156.0", "status": "unsupported" },
-        { "range": "<0.149.0", "status": "broken" }
+        { "range": ">=0.142.0 <0.149.0", "status": "graceful" },
+        { "range": "<0.142.0", "status": "broken" }
       ]
     },
     {
@@ -19,7 +20,8 @@
       "ranges": [
         { "range": ">=0.156.0", "status": "supported" },
         { "range": ">=0.149.0 <0.156.0", "status": "unsupported" },
-        { "range": "<0.149.0", "status": "broken" }
+        { "range": ">=0.142.0 <0.149.0", "status": "graceful" },
+        { "range": "<0.142.0", "status": "broken" }
       ]
     },
     {

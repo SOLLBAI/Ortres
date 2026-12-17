@@ -4,7 +4,7 @@ import { msg } from "gt-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { squashAtomCommandFailure } from "@ortres/client-runtime/state/runtime";
-import type { ServerProvider } from "@ortres/contracts";
+import { TEAM_WORKSPACE_STATE_MAX_LENGTH, type ServerProvider } from "@ortres/contracts";
 import { buildTemporaryWorktreeBranchName } from "@ortres/shared/git";
 
 import { m } from "~/i18n/messages";
@@ -182,7 +182,7 @@ import {
   type LocalWorkspaceLoad,
   type WorkspaceLocalStore,
 } from "./workspaceLocalStore";
-import { retainWorkspaceState, workspaceSaveJson } from "./workspaceRetention";
+import { fitWorkspaceSaveJson, retainWorkspaceState } from "./workspaceRetention";
 import {
   createWorkspaceSaveScheduler,
   workOutIds,
@@ -285,7 +285,8 @@ export function useAgentsWorkspace(input: {
   /** The message lists of the last save the server confirmed; unchanged ones are not re-sent. */
   const confirmedMessages = useRef<AgentsWorkspaceState["messages"] | null>(null);
   const saveJson = useCallback(
-    (snapshot: AgentsWorkspaceState) => workspaceSaveJson(snapshot, confirmedMessages.current),
+    (snapshot: AgentsWorkspaceState) =>
+      fitWorkspaceSaveJson(snapshot, confirmedMessages.current, TEAM_WORKSPACE_STATE_MAX_LENGTH),
     [],
   );
   // A save only needs to tell the user once per failure streak; a successful save re-arms it.
