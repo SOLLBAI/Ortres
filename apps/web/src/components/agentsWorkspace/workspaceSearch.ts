@@ -90,7 +90,7 @@ function projectTeams<TProject>(
       project: source.project,
       group,
       memberCount: members.length,
-      status: teamStatus(members, state.groupRequests),
+      status: teamStatus(members, state.groupRequests, state.tasks),
       failedCount: members.filter(
         (agent) => shownAgentStatus(agent, state.groupRequests) === "failed",
       ).length,

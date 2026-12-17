@@ -635,3 +635,18 @@ export function shouldNudgeUnfinished(
     (request.attempt ?? 0) < managerSettings(group).retryStopped
   );
 }
+
+/**
+ * Whether a cut-off turn (empty reply, raw tool call, or "I'll check..." with no action) should be
+ * nudged to continue, including manager turns without a `handoffTaskId`.
+ */
+export function shouldNudgeCutOff(
+  group: WorkspaceGroup,
+  request: Pick<WorkspaceGroupRequest, "attempt" | "triedModels" | "stopRequested">,
+): boolean {
+  return (
+    request.stopRequested !== true &&
+    request.triedModels === undefined &&
+    (request.attempt ?? 0) < managerSettings(group).retryStopped
+  );
+}

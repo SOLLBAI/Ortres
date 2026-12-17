@@ -102,7 +102,7 @@ describe("talking along workflow links", () => {
     ]);
   });
 
-  it("stops a chain of hand-offs at the limit", () => {
+  it("stops a chain of hand-offs at the limit and marks the agent waiting", () => {
     const settled = settleGroupRequest(running("two", MANAGER_DEFAULTS.handoffLimit), {
       requestId: "req",
       succeeded: true,
@@ -113,6 +113,7 @@ describe("talking along workflow links", () => {
 
     expect(settled.tasks.some((task) => task.assignedBy === "two")).toBe(false);
     expect(notes(settled)[0]).toMatch(/^Stopped handing out/);
+    expect(settled.agents.find((agent) => agent.id === "two")?.status).toBe("waiting");
   });
 
   it("posts a member's answer as a reply to whoever asked, heard with the asker's next turn", () => {

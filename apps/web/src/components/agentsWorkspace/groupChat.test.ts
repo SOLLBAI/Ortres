@@ -1098,6 +1098,16 @@ describe("sessionTurnOutcome", () => {
         "turn-msg-1",
       ),
     ).toEqual({ kind: "pending" });
+    // Consecutive team_handoff calls in one turn (one per member) must not stop the turn.
+    expect(
+      sessionTurnOutcome(
+        view([
+          handoff,
+          tool("t3-code_team_handoff", { tasks: [{ to: "Kilo Code 2", task: "Fix #213" }] }),
+        ]),
+        "turn-msg-1",
+      ),
+    ).toEqual({ kind: "pending" });
     // Re-reading after it means the run is looping; its tasks were sent as the call completed.
     expect(
       sessionTurnOutcome(view([handoff, tool("t3-code_t3_team_context")]), "turn-msg-1"),
@@ -1112,6 +1122,30 @@ describe("sessionTurnOutcome", () => {
       stopRun: true,
       stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
     });
+  });
+
+  it("waits for in-flight team_handoff calls when team_silent is called in the same turn", () => {
+    const view = {
+      runs: [run("running")],
+      messages: [reply("Handing out silently.")],
+      turnItems: [
+        {
+          runId: "run-1",
+          type: "dynamic_tool",
+          status: "inProgress",
+          toolName: "t3-code_team_handoff",
+          input: { to: "Kilo Code 1", task: "Fix #214" },
+        },
+        {
+          runId: "run-1",
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "t3-code_team_silent",
+          input: {},
+        },
+      ],
+    };
+    expect(sessionTurnOutcome(view, "turn-msg-1")).toEqual({ kind: "pending" });
   });
 
   it("hands out a completed team_handoff call before the turn ends, exactly once", () => {

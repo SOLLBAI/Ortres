@@ -315,7 +315,7 @@ export function TeamOverview({
 
   const isTeam = group !== null;
   const canEditTeam = isTeam && group !== null && onUpdateGroup !== undefined && !readOnly;
-  const status = isTeam ? teamStatus(members) : (agent?.status ?? "idle");
+  const status = isTeam ? teamStatus(members, undefined, tasks) : (agent?.status ?? "idle");
 
   return (
     <aside className="flex min-h-0 w-[340px] shrink-0 flex-col border-s border-border bg-background">

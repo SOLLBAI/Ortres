@@ -427,7 +427,7 @@ function AgentsWorkspaceLayout({
         avatar: group.avatar,
         subtitle: teamSubtitle(gt, groupMembers.length, taskCount),
         color: group.color,
-        status: teamStatus(groupMembers, state.groupRequests),
+        status: teamStatus(groupMembers, state.groupRequests, visibleState.tasks),
         favorite: group.favorite ?? false,
         groupId: null,
         editable: group.ownerIsUser === true,
@@ -518,7 +518,7 @@ function AgentsWorkspaceLayout({
           avatar: group.avatar,
           subtitle: teamSubtitle(gt, groupMembers.length, taskCount),
           color: group.color,
-          status: teamStatus(groupMembers, state.groupRequests),
+          status: teamStatus(groupMembers, state.groupRequests, state.tasks),
           favorite: group.favorite ?? false,
           groupId: null,
           deletedAt: group.deletedAt!,
@@ -571,7 +571,7 @@ function AgentsWorkspaceLayout({
   }, [activeGroup, agent, isGroup, members, state.events]);
 
   const status: AgentStatus = isGroup
-    ? teamStatus(members, state.groupRequests)
+    ? teamStatus(members, state.groupRequests, state.tasks)
     : agent === null || agent === undefined
       ? "idle"
       : shownAgentStatus(agent, state.groupRequests);
