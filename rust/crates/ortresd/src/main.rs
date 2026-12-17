@@ -37,6 +37,8 @@ mod methods;
 mod net;
 mod node_calls;
 mod older_settled;
+#[path = "auth/payload_signer.rs"]
+mod payload_signer;
 mod peer_links;
 mod pr_linked_threads;
 mod project_shells;
