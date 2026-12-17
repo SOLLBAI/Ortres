@@ -256,4 +256,5 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 }
 mod active_shell_index;
 mod checkpoint_turn_range;
+mod keybindings_file;
 mod terminal_sequence;
