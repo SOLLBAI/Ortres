@@ -15,6 +15,7 @@ mod internal;
 mod iso;
 mod keybinding_when;
 mod lenient_json;
+mod keybinding_shortcut;
 mod linked_threads;
 mod list_entries;
 mod list_folders;
