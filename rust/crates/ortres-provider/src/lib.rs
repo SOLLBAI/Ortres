@@ -31,6 +31,7 @@ pub mod opencode_usage_db;
 pub mod pi_rpc;
 pub mod provider_options;
 pub mod semver;
+pub mod t3_mcp_tools;
 pub mod tool_output;
 pub mod turn_token_usage;
 pub mod usage_record;
