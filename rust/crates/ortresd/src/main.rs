@@ -14,6 +14,7 @@ mod inference;
 mod internal;
 mod iso;
 mod keybinding_when;
+mod lenient_json;
 mod linked_threads;
 mod list_entries;
 mod list_folders;
