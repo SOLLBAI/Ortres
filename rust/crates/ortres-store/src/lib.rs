@@ -6,4 +6,5 @@ pub mod run_checks;
 pub mod shell_count_rows;
 pub mod shell_thread_rows;
 pub mod shell_work_rows;
+pub mod thread_attachment_ids;
 pub mod thread_counts;
