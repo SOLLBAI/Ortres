@@ -10,6 +10,7 @@ pub mod load_balancing;
 pub mod locale_compare;
 pub mod markdown_images;
 pub mod model_frequency;
+pub mod model_search;
 pub mod pending_user_input;
 pub mod phone_interaction;
 pub mod pin_order_key;
