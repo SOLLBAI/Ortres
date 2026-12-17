@@ -7,6 +7,7 @@ pub mod desktop_app_control;
 pub mod dev_proxy;
 pub mod git_patch_path;
 pub mod grep_output;
+pub mod host_classification;
 pub mod image;
 pub mod image_dimensions;
 pub mod js_text;
