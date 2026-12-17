@@ -1,5 +1,7 @@
 #![allow(dead_code)]
+use std::future::Future;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct MediaFileOpenError {
@@ -356,55 +358,103 @@ pub async fn stat_media_file(
 }
 
 #[cfg(unix)]
-fn read_at_offset(file: &std::fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+fn blocking_read_at(file: &std::fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
     use std::os::unix::fs::FileExt;
     file.read_at(buf, offset)
 }
 
 #[cfg(windows)]
-fn read_at_offset(file: &std::fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+fn blocking_read_at(file: &std::fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
     use std::os::windows::fs::FileExt;
     file.seek_read(buf, offset)
 }
 
 #[cfg(not(any(unix, windows)))]
-fn read_at_offset(_file: &std::fs::File, _buf: &mut [u8], _offset: u64) -> std::io::Result<usize> {
+fn blocking_read_at(
+    _file: &std::fs::File,
+    _buf: &mut [u8],
+    _offset: u64,
+) -> std::io::Result<usize> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
 
 pub struct MediaFileStream {
     pub start: u64,
     pub end: u64,
-    file: std::fs::File,
+    file: Arc<std::fs::File>,
     position: u64,
+    pending: Option<tokio::sync::oneshot::Receiver<std::io::Result<Vec<u8>>>>,
+    buffered: Vec<u8>,
 }
 
 impl tokio::io::AsyncRead for MediaFileStream {
     fn poll_read(
         self: std::pin::Pin<&mut Self>,
-        _cx: &mut std::task::Context<'_>,
+        cx: &mut std::task::Context<'_>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
         let this = self.get_mut();
-        if this.position > this.end || buf.remaining() == 0 {
+        if !this.buffered.is_empty() {
+            let take = buf.remaining().min(this.buffered.len());
+            if take == 0 {
+                return std::task::Poll::Ready(Ok(()));
+            }
+            buf.put_slice(&this.buffered[..take]);
+            this.buffered.drain(..take);
+            this.position += take as u64;
             return std::task::Poll::Ready(Ok(()));
         }
-        let remaining = this.end - this.position + 1;
-        let unfilled = buf.initialize_unfilled();
-        let want = unfilled
-            .len()
-            .min(usize::try_from(remaining).unwrap_or(usize::MAX));
-        match read_at_offset(&this.file, &mut unfilled[..want], this.position) {
-            Ok(0) => {
-                this.position = this.end.saturating_add(1);
-                std::task::Poll::Ready(Ok(()))
+        loop {
+            if let Some(receiver) = this.pending.as_mut() {
+                match std::pin::Pin::new(receiver).poll(cx) {
+                    std::task::Poll::Pending => return std::task::Poll::Pending,
+                    std::task::Poll::Ready(Ok(Ok(data))) => {
+                        this.pending = None;
+                        if data.is_empty() {
+                            this.position = this.end.saturating_add(1);
+                            return std::task::Poll::Ready(Ok(()));
+                        }
+                        let take = buf.remaining().min(data.len());
+                        if take > 0 {
+                            buf.put_slice(&data[..take]);
+                            this.position += take as u64;
+                        }
+                        if take < data.len() {
+                            this.buffered = data[take..].to_vec();
+                        }
+                        return std::task::Poll::Ready(Ok(()));
+                    }
+                    std::task::Poll::Ready(Ok(Err(error))) => {
+                        this.pending = None;
+                        return std::task::Poll::Ready(Err(error));
+                    }
+                    std::task::Poll::Ready(Err(_)) => {
+                        this.pending = None;
+                        return std::task::Poll::Ready(Err(std::io::Error::from(
+                            std::io::ErrorKind::Other,
+                        )));
+                    }
+                }
             }
-            Ok(read) => {
-                buf.advance(read);
-                this.position += read as u64;
-                std::task::Poll::Ready(Ok(()))
+            if this.position > this.end || buf.remaining() == 0 {
+                return std::task::Poll::Ready(Ok(()));
             }
-            Err(error) => std::task::Poll::Ready(Err(error)),
+            let remaining = this.end - this.position + 1;
+            let want = buf
+                .remaining()
+                .min(usize::try_from(remaining).unwrap_or(usize::MAX));
+            let file = Arc::clone(&this.file);
+            let offset = this.position;
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            tokio::task::spawn_blocking(move || {
+                let mut data = vec![0u8; want];
+                let result = blocking_read_at(&file, &mut data, offset).map(|read| {
+                    data.truncate(read);
+                    data
+                });
+                let _ = sender.send(result);
+            });
+            this.pending = Some(receiver);
         }
     }
 }
@@ -434,8 +484,10 @@ pub async fn stream_media_file(
     Some(MediaFileStream {
         start,
         end,
-        file,
+        file: Arc::new(file),
         position: start,
+        pending: None,
+        buffered: Vec::new(),
     })
 }
 
