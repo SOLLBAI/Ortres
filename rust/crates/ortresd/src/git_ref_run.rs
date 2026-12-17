@@ -34,10 +34,11 @@ pub async fn create_ref(
 
 /// `initRepository`: `Value::Null` when `git -C <cwd> init` exits 0, else `HandBack`.
 pub async fn init_repo(git: &str, cwd: &str) -> Result<Value, GitFailure> {
+    // Spawn from the process cwd so a relative `cwd` reaches Git once, through `-C`.
     let collected = collect(
         git,
         &["-C", cwd, "init"],
-        cwd,
+        ".",
         &[],
         None,
         Some(Duration::from_millis(10_000)),
@@ -260,5 +261,25 @@ mod tests {
         let missing = dir.path().join("missing").join("x");
         let cwd = missing.to_string_lossy().into_owned();
         assert_eq!(init_repo("git", &cwd).await, Err(GitFailure::HandBack));
+    }
+
+    #[tokio::test]
+    async fn relative_cwd_initializes_only_that_directory() {
+        let process_cwd = std::env::current_dir().expect("current dir");
+        let dir = tempfile::Builder::new()
+            .prefix("git-ref-run-")
+            .tempdir_in(&process_cwd)
+            .expect("tempdir");
+        let name = dir
+            .path()
+            .file_name()
+            .expect("dir name")
+            .to_string_lossy()
+            .into_owned();
+        std::fs::create_dir(dir.path().join(&name)).expect("nested dir");
+        let result = init_repo("git", &name).await.expect("ok");
+        assert_eq!(result, Value::Null);
+        assert!(dir.path().join(".git").join("HEAD").exists());
+        assert!(!dir.path().join(&name).join(".git").exists());
     }
 }
