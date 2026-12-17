@@ -16,6 +16,7 @@ pub mod product_name;
 pub mod project_scripts;
 pub mod qr_code;
 pub mod relay_signing;
+pub mod semver;
 pub mod string;
 pub mod thread_search;
 pub mod triage_prompt;
