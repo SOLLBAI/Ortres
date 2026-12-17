@@ -13,6 +13,7 @@ pub mod claude_tool_input;
 pub mod claude_workflow;
 pub mod cli_args;
 pub mod codex_approvals;
+pub mod codex_failure;
 pub mod codex_items;
 pub mod codex_jsonrpc;
 pub mod codex_launch_args;
