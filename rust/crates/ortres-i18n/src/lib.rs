@@ -1,6 +1,7 @@
 use sha2::{Digest, Sha256};
 
 mod catalog;
+pub mod locales;
 
 pub use catalog::{Catalog, CatalogError, translate};
 
