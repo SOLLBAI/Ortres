@@ -4,3 +4,4 @@ pub mod scheduled_task_worktree;
 pub mod file_preview;
 pub mod command_output;
 pub mod text_paste;
+pub mod model_frequency;
