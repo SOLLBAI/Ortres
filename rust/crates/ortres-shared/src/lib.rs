@@ -11,5 +11,6 @@ pub mod png;
 pub mod project_scripts;
 pub mod qr_code;
 pub mod relay_signing;
+pub mod search_ranking;
 pub mod thread_search;
 pub mod triage_prompt;
