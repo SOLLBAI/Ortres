@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 
 use crate::background_task_goal::normalize_background_task;
-use crate::payload_scalars::js_trim;
+use crate::payload_scalars::{js_trim, positive_int};
 use crate::provider_thread_payload::ShellProviderThread;
 use crate::shell_turn_item::{ShellTurnItem, ShellTurnItemDetail};
 
@@ -198,8 +198,8 @@ fn pull_request_watch_tasks(pull_requests: &[Value]) -> Vec<Value> {
             Some(r) => r,
             None => continue,
         };
-        let number = match obj.get("number").and_then(|v| v.as_u64()) {
-            Some(n) => n,
+        let number = match obj.get("number").and_then(positive_int) {
+            Some(n) => n as u64,
             None => continue,
         };
 
@@ -801,6 +801,36 @@ mod tests {
                 pull_requests: &prs,
             },
             r#"[{"taskId":"pull-request-watch:github.com/org/repo#7","description":"Watching pull request #7","kind":"monitor"},{"taskId":"z","kind":"command"}]"#,
+        );
+    }
+
+    #[test]
+    fn pr_number_float_same_as_int() {
+        // Regression: as_u64 drops 7.0, positive_int accepts both 7 and 7.0
+        let pr_int = json!({"host":"GitHub.com","repository":"Org/Repo","number":7,"source":"created","snapshot":null,"watch":{"checksPending":false}});
+        let pr_float = json!({"host":"GitHub.com","repository":"Org/Repo","number":7.0,"source":"created","snapshot":null,"watch":{"checksPending":false}});
+        let input_int = PendingWorkInput {
+            latest_run_status: None,
+            has_active_run: false,
+            active_provider_thread_id: None,
+            provider_threads: &[],
+            turn_items: &[],
+            pull_requests: &[pr_int],
+        };
+        let input_float = PendingWorkInput {
+            latest_run_status: None,
+            has_active_run: false,
+            active_provider_thread_id: None,
+            provider_threads: &[],
+            turn_items: &[],
+            pull_requests: &[pr_float],
+        };
+        let result_int = derive_pending_background_work(&input_int);
+        let result_float = derive_pending_background_work(&input_float);
+        assert_eq!(result_int, result_float);
+        assert_eq!(
+            serde_json::to_string(&result_int).unwrap(),
+            r#"[{"taskId":"pull-request-watch:github.com/org/repo#7","description":"Watching pull request #7","kind":"monitor"}]"#
         );
     }
 }
