@@ -171,25 +171,26 @@ impl LiveStreamBudget {
         (state.retained.len(), state.retained_serialized_bytes)
     }
 
-    fn overflow(
+    fn mark_overflow_locked(state: &mut BudgetState) -> LiveStreamBufferError {
+        match &state.failure {
+            Some(error) => error.clone(),
+            None => {
+                let error = buffer_full_error();
+                state.failure = Some(error.clone());
+                error
+            }
+        }
+    }
+
+    fn notify_overflow(
         &self,
+        error: LiveStreamBufferError,
         retained_items: usize,
         retained_serialized_bytes: usize,
         next_items: usize,
         next_serialized_bytes: usize,
-    ) -> LiveStreamBufferError {
-        let error = {
-            let mut state = lock(&self.inner.state);
-            match state.failure.clone() {
-                Some(error) => error,
-                None => {
-                    let error = buffer_full_error();
-                    state.failure = Some(error.clone());
-                    error
-                }
-            }
-        };
-        self.inner.failed_tx.send_replace(Some(error.clone()));
+    ) {
+        self.inner.failed_tx.send_replace(Some(error));
         tracing::warn!(
             retained_items,
             retained_serialized_bytes,
@@ -199,7 +200,6 @@ impl LiveStreamBudget {
             max_serialized_bytes = self.inner.max_serialized_bytes,
             "orchestration live event buffer is full"
         );
-        error
     }
 
     pub fn retain<A: Serialize>(
@@ -220,13 +220,16 @@ impl LiveStreamBudget {
         {
             let retained_items = state.retained.len();
             let retained_serialized_bytes = state.retained_serialized_bytes;
+            let error = Self::mark_overflow_locked(&mut state);
             drop(state);
-            return Err(self.overflow(
+            self.notify_overflow(
+                error.clone(),
                 retained_items,
                 retained_serialized_bytes,
                 next_items,
                 next_serialized_bytes,
-            ));
+            );
+            return Err(error);
         }
         let id = state.next_id;
         state.next_id += 1;
@@ -265,13 +268,16 @@ impl LiveStreamBudget {
         {
             let retained_items = state.retained.len();
             let retained_serialized_bytes = state.retained_serialized_bytes;
+            let error = Self::mark_overflow_locked(&mut state);
             drop(state);
-            return Err(self.overflow(
+            self.notify_overflow(
+                error.clone(),
                 retained_items,
                 retained_serialized_bytes,
                 next_items,
                 next_serialized_bytes,
-            ));
+            );
+            return Err(error);
         }
         for item in previous {
             if let Some(bytes) = state.retained.remove(&item.id) {
@@ -1507,5 +1513,71 @@ mod tests {
         let selected = reader.await.unwrap();
         assert_eq!(selected, vec![first, overlap, last]);
         assert_eq!(pubsub.size(), 0);
+    }
+
+    async fn concurrent_overflow(use_replace: bool) {
+        let budget = make_live_stream_budget(Some(LiveStreamLimits {
+            max_items: Some(1),
+            max_serialized_bytes: None,
+        }));
+        let waiter_budget = budget.clone();
+        let waiter = tokio::spawn(async move { waiter_budget.failed().await });
+        let barrier = Arc::new(tokio::sync::Barrier::new(3));
+        let budget_a = budget.clone();
+        let budget_b = budget.clone();
+        let barrier_a = barrier.clone();
+        let barrier_b = barrier.clone();
+        let task_a = tokio::spawn(async move {
+            barrier_a.wait().await;
+            if use_replace {
+                budget_a
+                    .replace(&[], vec![json!({"index": 0})])
+                    .map(|items| items.len())
+            } else {
+                budget_a.retain(json!({"index": 0})).map(|_| 1)
+            }
+        });
+        let task_b = tokio::spawn(async move {
+            barrier_b.wait().await;
+            if use_replace {
+                budget_b
+                    .replace(&[], vec![json!({"index": 1})])
+                    .map(|items| items.len())
+            } else {
+                budget_b.retain(json!({"index": 1})).map(|_| 1)
+            }
+        });
+        barrier.wait().await;
+        let result_a = task_a.await.unwrap();
+        let result_b = task_b.await.unwrap();
+        let successes = [result_a.is_ok(), result_b.is_ok()]
+            .into_iter()
+            .filter(|ok| *ok)
+            .count();
+        let failures = [result_a.is_err(), result_b.is_err()]
+            .into_iter()
+            .filter(|err| *err)
+            .count();
+        assert_eq!((successes, failures), (1, 1));
+        assert_eq!(budget.usage().0, 1);
+        let check_error = budget
+            .check()
+            .expect_err("failure must be visible atomically");
+        assert_eq!(check_error.message, LIVE_STREAM_BUFFER_FULL_MESSAGE);
+        let failure = tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
+            .await
+            .expect("waiter must be notified")
+            .unwrap();
+        assert_eq!(failure.message, LIVE_STREAM_BUFFER_FULL_MESSAGE);
+    }
+
+    #[tokio::test]
+    async fn concurrent_retains_serialize_overflow_and_announce_failure_atomically() {
+        concurrent_overflow(false).await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_replaces_serialize_overflow_and_announce_failure_atomically() {
+        concurrent_overflow(true).await;
     }
 }
