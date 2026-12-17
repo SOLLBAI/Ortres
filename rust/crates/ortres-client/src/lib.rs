@@ -18,3 +18,4 @@ pub mod thread_tag_filter;
 pub mod question_answer;
 pub mod pending_user_input;
 pub mod markdown_images;
+pub mod pull_request_checks;
