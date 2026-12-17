@@ -7,6 +7,8 @@ mod auth_utils;
 mod cloud {
     #[path = "config.rs"]
     pub mod config;
+    #[path = "service_selection_lock.rs"]
+    pub mod service_selection_lock;
 }
 mod checkpoint_context;
 mod checkpoint_diff;
