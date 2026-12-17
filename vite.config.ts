@@ -199,6 +199,7 @@ export default defineConfig({
       // The Rust schema export owns this formatting: it writes the JSON.stringify output that
       // the generator and its idempotency check compare byte for byte.
       "rust/schema/rpc/**",
+      "rust/schema/mcp-tools.json",
       // Vendored and generated C.
       "apps/mobile/modules/t3-highlights/Vendor/**",
       "apps/mobile/modules/t3-highlights/cpp/generated/**",
