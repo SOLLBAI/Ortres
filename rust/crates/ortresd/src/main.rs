@@ -7,6 +7,8 @@ mod auth_utils;
 mod cloud {
     #[path = "config.rs"]
     pub mod config;
+    #[path = "service_protocol.rs"]
+    pub mod service_protocol;
 }
 mod checkpoint_context;
 mod checkpoint_diff;
