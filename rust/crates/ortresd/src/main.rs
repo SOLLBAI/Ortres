@@ -2,6 +2,10 @@ mod active_shell_index;
 mod active_threads;
 mod agent_sessions;
 mod assets;
+mod cloud {
+    #[path = "config.rs"]
+    pub mod config;
+}
 mod checkpoint_context;
 mod checkpoint_diff;
 mod checkpoint_turn_range;
