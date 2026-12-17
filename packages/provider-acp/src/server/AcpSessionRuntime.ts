@@ -123,6 +123,8 @@ export interface AcpSessionRuntimeOptions {
   readonly resumeSessionId?: string;
   readonly resumeMethod?: "load" | "resume";
   readonly sessionLoadTimeout?: Duration.Input;
+  /** How long each startup request (initialize, authenticate, session/new…) may take; 90 s. */
+  readonly startupTimeout?: Duration.Input;
   readonly sessionLoadReplayIdleGap?: Duration.Input;
   // Treat replay going quiet as loaded, for agents whose session/load may never reply.
   readonly sessionLoadReplayIdleReadiness?: boolean;
@@ -1986,13 +1988,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       Effect.andThen(runLoggedRequest(method, payload, effect)),
     );
 
+  const startupTimeout = Duration.fromInputUnsafe(options.startupTimeout ?? startupRequestTimeout);
   const withStartupTimeout = <A>(
     method: string,
     effect: Effect.Effect<A, EffectAcpErrors.AcpError>,
   ): Effect.Effect<A, EffectAcpErrors.AcpError> =>
     effect.pipe(
       Effect.timeoutOrElse({
-        duration: startupRequestTimeout,
+        duration: startupTimeout,
         orElse: () =>
           Effect.fail(
             new EffectAcpErrors.AcpTransportError({
@@ -2741,10 +2744,26 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         const authenticatePayload = {
           methodId: authMethodId,
         } satisfies EffectAcpSchema.AuthenticateRequest;
+        // An agent that is not signed in may wait for a login in a terminal no one sees (Kilo's
+        // `kilo-login` runs `kilo auth login`), which left the thread on "Starting" forever
+        // (SOLLBAI/Ortres#1374). Give up like the other startup requests and say what to do.
         yield* runLoggedRequest(
           "authenticate",
           authenticatePayload,
-          acp.agent.authenticate(authenticatePayload),
+          acp.agent.authenticate(authenticatePayload).pipe(
+            Effect.timeoutOrElse({
+              duration: startupTimeout,
+              orElse: () =>
+                Effect.fail(
+                  new EffectAcpErrors.AcpTransportError({
+                    operation: "call-rpc",
+                    method: "authenticate",
+                    detail: `The agent asked to sign in ("${authMethod?.name ?? authMethodId}") and did not finish within ${Duration.format(startupTimeout)}.${authMethod?.description ? ` ${authMethod.description}, then try again.` : " Sign in to it in a terminal, then try again."}`,
+                    cause: undefined,
+                  }),
+                ),
+            }),
+          ),
         );
       },
     );
