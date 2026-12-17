@@ -16,6 +16,7 @@ mod git_pull;
 mod git_switch_ref;
 mod git_failure_reason;
 mod git_failure_detail;
+mod git_worktree_remove;
 mod ignore_patterns;
 mod inference;
 mod internal;
