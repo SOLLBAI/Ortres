@@ -36,4 +36,5 @@ pub mod t3_mcp_tools;
 pub mod tool_output;
 pub mod turn_token_usage;
 pub mod usage_record;
+pub mod xai_notifications;
 pub mod xai_requests;
