@@ -1,6 +1,8 @@
 pub mod attachment_segment;
+pub mod background_task_goal;
 pub mod payload_scalars;
 pub mod projection_payloads;
+pub mod provider_thread_payload;
 pub mod pull_request_links;
 pub mod pull_request_snapshot;
 pub mod pull_request_watch;
@@ -8,6 +10,7 @@ pub mod recovery_thread_ids;
 pub mod run_checks;
 pub mod shell_count_rows;
 pub mod shell_thread_rows;
+pub mod shell_turn_item;
 pub mod shell_work_rows;
 pub mod thread_attachment_ids;
 pub mod thread_counts;
