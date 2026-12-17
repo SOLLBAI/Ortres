@@ -5,3 +5,5 @@ pub mod muse;
 pub mod codex_jsonrpc;
 pub mod codex_stderr;
 pub mod cursor_models;
+pub mod claude_model_catalog;
+pub mod semver;
