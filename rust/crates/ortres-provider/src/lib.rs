@@ -21,3 +21,4 @@ pub mod claude_plan_steps;
 pub mod provider_options;
 pub mod codex_items;
 pub mod acp_terminal;
+pub mod pi_rpc;
