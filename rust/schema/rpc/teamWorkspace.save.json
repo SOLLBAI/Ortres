@@ -11,7 +11,7 @@
         },
         "state": {
           "type": "string",
-          "maxLength": 2000000
+          "maxLength": 8000000
         },
         "revision": {
           "anyOf": [

@@ -70,3 +70,52 @@ export function workspaceSaveJson(
   // @effect-diagnostics-next-line globalJsonInEffect:off - this is the opaque workspace document.
   return JSON.stringify({ ...retained, messages });
 }
+
+/** What a settled task or request keeps of its long text when a save has to shrink. */
+export const SHRUNK_TEXT_LENGTH = 1_000;
+
+const shrink = (text: string) =>
+  text.length > SHRUNK_TEXT_LENGTH ? `${text.slice(0, SHRUNK_TEXT_LENGTH)}…` : text;
+
+const settledTask = (task: AgentsWorkspaceState["tasks"][number]) =>
+  task.status !== "queued" && task.status !== "running";
+
+/**
+ * workspaceSaveJson under `maxLength`, or as close as it gets: settled work's long text is cut,
+ * then the oldest settled tasks are left out. Unsettled work, members and chat stay whole, and
+ * the browser's own copy is untouched. Over the limit, the server refused every save.
+ */
+export function fitWorkspaceSaveJson(
+  state: AgentsWorkspaceState,
+  confirmed: AgentsWorkspaceState["messages"] | null,
+  maxLength: number,
+): string {
+  const whole = workspaceSaveJson(state, confirmed);
+  if (whole.length <= maxLength) return whole;
+  const shrunk: AgentsWorkspaceState = {
+    ...state,
+    tasks: state.tasks.map((task) =>
+      settledTask(task)
+        ? { ...task, title: shrink(task.title), result: shrink(task.result) }
+        : task,
+    ),
+    groupRequests: (state.groupRequests ?? []).map((request) =>
+      request.status === "running" ? request : { ...request, text: shrink(request.text) },
+    ),
+  };
+  let json = workspaceSaveJson(shrunk, confirmed);
+  let tasks = shrunk.tasks;
+  // A waiting task names the finished tasks it waits for by id; those stay, or it waits forever.
+  const neededIds = new Set(
+    state.tasks.flatMap((task) => (settledTask(task) ? [] : (task.queue?.afterIds ?? []))),
+  );
+  while (json.length > maxLength) {
+    const settled = tasks.filter((task) => settledTask(task) && !neededIds.has(task.id));
+    if (settled.length === 0) break;
+    // Drop a tenth of what is left at a time, oldest first, so a large team needs few passes.
+    const drop = new Set(settled.slice(0, Math.max(1, Math.ceil(settled.length / 10))));
+    tasks = tasks.filter((task) => !drop.has(task));
+    json = workspaceSaveJson({ ...shrunk, tasks }, confirmed);
+  }
+  return json;
+}
