@@ -2,11 +2,29 @@ mod active_shell_index;
 mod active_threads;
 mod agent_sessions;
 mod assets;
+#[path = "auth/utils.rs"]
+mod auth_utils;
+mod cloud {
+    #[path = "config.rs"]
+    pub mod config;
+    #[path = "service_protocol.rs"]
+    pub mod service_protocol;
+    #[path = "service_selection_lock.rs"]
+    pub mod service_selection_lock;
+    #[path = "user_manager_oom.rs"]
+    pub mod user_manager_oom;
+}
 mod checkpoint_context;
 mod checkpoint_diff;
 mod checkpoint_turn_range;
 mod claude_model_options;
+mod codex_model_options;
+mod compile_cache;
 mod db;
+mod desktop_update {
+    #[path = "desktop_update_marker.rs"]
+    pub mod desktop_update_marker;
+}
 mod diff_contents;
 mod file_search;
 mod git;
@@ -22,6 +40,7 @@ mod git_switch_ref;
 mod git_switch_ref_run;
 mod git_worktree_add;
 mod git_worktree_remove;
+mod http_cors;
 mod ignore_patterns;
 mod inference;
 mod internal;
@@ -29,6 +48,7 @@ mod iso;
 mod keybinding_shortcut;
 mod keybinding_when;
 mod keybindings_config;
+mod legacy_server_owner;
 mod lenient_json;
 mod linked_threads;
 mod list_entries;
@@ -37,12 +57,16 @@ mod list_refs;
 mod marketplace;
 mod methods;
 mod net;
+mod no_copy_on_write;
 mod node_calls;
 mod older_settled;
+#[path = "auth/payload_signer.rs"]
+mod payload_signer;
 mod peer_links;
 mod pr_linked_threads;
 mod project_shells;
 mod proxy;
+mod request_url;
 mod review_commits;
 mod rpc_scopes;
 mod settings_models;
