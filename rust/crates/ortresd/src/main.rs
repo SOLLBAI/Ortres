@@ -194,6 +194,7 @@ mod usage_claude;
 mod usage_pricing;
 mod usage_records;
 mod usage_summary;
+mod usage_transcript;
 mod vcs_branch;
 mod vcs_status;
 mod vcs_write;
