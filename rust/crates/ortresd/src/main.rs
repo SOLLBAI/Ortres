@@ -97,6 +97,10 @@ mod project {
     pub mod git_clone_progress;
 }
 mod project_shells;
+mod preview {
+    #[path = "session_control.rs"]
+    pub mod session_control;
+}
 #[path = "provider/provider_installation_gate.rs"]
 mod provider_installation_gate;
 mod provider {
