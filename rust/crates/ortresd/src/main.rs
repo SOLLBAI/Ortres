@@ -151,6 +151,7 @@ mod reset_credit_coordinator;
 mod resource_attribution;
 mod resource_monitor {
     pub mod model;
+    pub mod native_monitor_client;
     pub mod resource_monitor_binary;
 }
 mod review_commits;
