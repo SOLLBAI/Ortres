@@ -112,6 +112,8 @@ mod speech {
 mod stale_while_revalidate;
 mod task_detail;
 mod task_folder;
+#[path = "tasks/task_rollup.rs"]
+mod task_rollup;
 mod team_workspace;
 mod terminal_history;
 mod terminal_process;
