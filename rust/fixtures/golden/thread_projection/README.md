@@ -1,8 +1,10 @@
 # Thread projection goldens
 
 Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d, #3098),
-`rust/crates/ortres-store/src/thread_projection_fork.rs` (O49e, #3099) and
+`rust/crates/ortres-store/src/thread_projection_fork.rs` (O49e, #3099),
 `rust/crates/ortres-store/src/thread_projection_window.rs` (O49f, #3100),
+`rust/crates/ortres-store/src/thread_projection_wire.rs`,
+`rust/crates/ortresd/src/thread_projection_rpcs.rs` (O49g, #3101),
 `rust/crates/ortres-store/src/thread_history_page.rs` (O49h, #3102) and
 `rust/crates/ortres-store/src/timeline_page.rs` (O49i, #3103).
 
@@ -10,8 +12,8 @@ Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d
   `orchestration_events` (where a snapshot reads its sequence), from a
   database built by the real migrations (`SqlitePersistence.layerMemory`). Triggers and virtual
   tables are left out: the rows already hold their effects.
-- `world.sql` (threads that are not run forks), `forks.sql` (run forks and their sources) and
-  `work.sql` (long runs of work):
+- `world.sql` (threads that are not run forks), `forks.sql` (run forks and their sources),
+  `work.sql` (long runs of work) and `wire.sql` (rows the wire projection trims):
   every row after the world was written through `ProjectionStoreV2.apply`, with the records built from the `<kind>_min` cases of the O49a-c goldens (`turn_item_payload`,
   `projection_run_payloads`, `projection_provider_payloads`).
 - `<case>.json`: `ProjectionStoreV2.getThreadProjection(threadId)` encoded with
@@ -47,6 +49,15 @@ Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d
   turns fill the page, so the source is only counted; a fork with no user turn; pending request
   cards; and missing, deleted and rejected threads and sources.
 
+- `wire_<thread>.json`: `projectThreadProjectionForWire(getThreadProjection(threadId))`, encoded,
+  or the store error as above. `rpc_<thread>.json`: what the `orchestration.getThreadProjection`
+  handler in `apps/server/src/ws.ts` sends: `buildBoundedThreadProjection` of the wire projection
+  of `getThreadSnapshotWindow(threadId, { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT })`, or
+  `{ "error": <encoded OrchestrationV2GetThreadProjectionError> }`. They cover every thread
+  above, plus `wire` (long and failing command output, large and team dynamic tool values, a
+  failed diff, long subagent bodies, a handoff summary, a checkpoint over 200 files, plans and
+  handoffs outside the window, a pending approval and an interrupt request), `team` (a team
+  session over its row cap) and `heavy` (a team session over its byte budget).
 - `history.sql` and `history_<case>.json`: a fourth world of long threads, and
   `ProjectionStoreV2.getThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly,
   workMode)` as `{ threadId, throughEntryId?, conversationOnly?, workMode?, pages }`, where each

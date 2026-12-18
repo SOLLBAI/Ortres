@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 icu_normalizer = "2.4"
 icu_properties = "2.4"
+ortres-provider = { path = "../ortres-provider" }
 ortres-shared = { path = "../ortres-shared" }
 ortres-paths = { path = "../ortres-paths" }
 rusqlite = { version = "0.44", features = ["bundled"] }

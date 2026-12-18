@@ -447,6 +447,24 @@ impl Compact {
     }
 }
 
+/// `compactDynamicToolOutput(value)` as JSON: `None` for `undefined`, `Some(None)` when the
+/// `htmlRender` title holds a lone surrogate, which a Rust string cannot carry.
+pub(crate) fn compact_dynamic_tool_output_json(
+    value: Option<&Value>,
+) -> Option<Option<Map<String, Value>>> {
+    let compact = compact_dynamic_tool_output(value)?;
+    let mut output = compact.output;
+    if let Some(units) = compact.html_render_title {
+        let Ok(title) = String::from_utf16(&units) else {
+            return Some(None);
+        };
+        if let Some(Value::Object(render)) = output.get_mut("htmlRender") {
+            render.insert("title".to_owned(), Value::String(title));
+        }
+    }
+    Some(Some(output))
+}
+
 /// `compactDynamicToolOutput`; `None` for `undefined`.
 fn compact_dynamic_tool_output(value: Option<&Value>) -> Option<Compact> {
     let mut budget = Budget::new();
