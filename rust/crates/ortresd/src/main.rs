@@ -18,6 +18,8 @@ mod checkpoint_context;
 mod checkpoint_diff;
 mod checkpoint_turn_range;
 mod claude_model_options;
+#[path = "provider/codex_mcp_elicitation.rs"]
+mod codex_mcp_elicitation;
 mod codex_model_options;
 mod compile_cache;
 mod db;
