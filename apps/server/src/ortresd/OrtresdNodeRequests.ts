@@ -13,9 +13,14 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { GitManager } from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
 import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
+import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
+import * as OrtresdWorktreePlans from "./OrtresdWorktreePlans.ts";
+import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
 
 /** What this server runs when ortresd asks, by request tag. On a failure ortresd hands the work back. */
 export type NodeRequestHandlers = Readonly<
@@ -109,11 +114,15 @@ const decodeAutoPull = Schema.decodeUnknownEffect(
     policyCwds: Schema.Array(Schema.String),
   }),
 );
+const decodeWriteLease = Schema.decodeUnknownEffect(OrtresdWriteLeases.WriteLeaseInput);
+const decodeLeaseId = Schema.decodeUnknownEffect(OrtresdWriteLeases.LeaseIdInput);
+const decodeRelease = Schema.decodeUnknownEffect(OrtresdWriteLeases.ReleaseInput);
 
 /**
  * What ortresd, which owns detailed git status, asks of this server: the pull
  * request lookup, the fetch, the fetch and background policies, cache
- * invalidation, and the automatic pull (`VcsStatusBroadcaster.maybeAutoPull`).
+ * invalidation, the automatic pull (`VcsStatusBroadcaster.maybeAutoPull`), and
+ * the write leases ortresd holds while it runs a git write (OrtresdWriteLeases.ts).
  */
 export const makeHandlers = Effect.gen(function* () {
   const git = yield* GitManager;
@@ -122,6 +131,15 @@ export const makeHandlers = Effect.gen(function* () {
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   const autoPullPolicy = yield* VcsAutoPullPolicy;
+  const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
+  const writeLeases = yield* OrtresdWriteLeases.make({
+    resolveRepository: (cwd) => registry.resolve({ cwd }).pipe(Effect.orDie, Effect.asVoid),
+    withSharedConfigLock: (cwd, effect) => driver.withSharedConfigLock(cwd, effect),
+    withCheckoutLease: (cwd, effect) => workflow.withCheckoutLease(cwd, effect).pipe(Effect.orDie),
+    invalidateRefs: (cwd) => driver.invalidateRefs(cwd),
+    claimStatusFetch: (cwd, remote, fetchedAll) =>
+      driver.claimStatusFetch(cwd, remote, () => fetchedAll()).pipe(Effect.orDie),
+  });
   return {
     pullRequestStatus: (payload) =>
       decodePullRequestStatus(payload).pipe(
@@ -203,11 +221,32 @@ export const makeHandlers = Effect.gen(function* () {
           );
         }),
       ),
+    vcsWriteLease: (payload) =>
+      decodeWriteLease(payload).pipe(Effect.orDie, Effect.flatMap(writeLeases.acquire)),
+    vcsWriteLeaseRenew: (payload) =>
+      decodeLeaseId(payload).pipe(
+        Effect.orDie,
+        Effect.flatMap(({ leaseId }) => writeLeases.renew(leaseId)),
+      ),
+    vcsWriteRelease: (payload) =>
+      decodeRelease(payload).pipe(
+        Effect.orDie,
+        Effect.flatMap(({ leaseId, ...outcome }) => writeLeases.release(leaseId, outcome)),
+      ),
   } satisfies NodeRequestHandlers;
 });
 
 export const layer = Layer.effectDiscard(
-  Effect.flatMap(makeHandlers, (handlers) => Effect.forkScoped(serve(handlers))),
+  Effect.all([
+    makeHandlers,
+    OrtresdWorktreePlans.makeHandlers,
+    OrtresdCheckoutGuard.makeHandlers,
+    OrtresdUsagePlan.makeHandlers,
+  ]).pipe(
+    Effect.flatMap(([handlers, worktreePlans, checkout, usagePlan]) =>
+      Effect.forkScoped(serve({ ...handlers, ...worktreePlans, ...checkout, ...usagePlan })),
+    ),
+  ),
 );
 
 /** `layer` when ortresd started this server; nothing otherwise. */

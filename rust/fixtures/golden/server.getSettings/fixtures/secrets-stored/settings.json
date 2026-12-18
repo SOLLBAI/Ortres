@@ -1,0 +1,38 @@
+{
+  "projectSettingsFolded": true,
+  "cloudSpeechCredentials": { "openai": "••••••", "xai": "••••••", "openrouter": "" },
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true,
+      "environment": [
+        { "name": "FAKE_PLAIN", "value": "plain-value-0001", "sensitive": false },
+        { "name": "FAKE_TOKEN", "value": "", "sensitive": true, "valueRedacted": true },
+        { "name": "FAKE_MISSING", "value": "", "sensitive": true, "valueRedacted": true }
+      ]
+    },
+    "antigravity": {
+      "driver": "antigravity",
+      "config": { "authMethod": "apiKey", "apiKey": "••••••" }
+    }
+  },
+  "sourceControlHosts": {
+    "github": { "tokens": { "github.com": "••••••" } }
+  },
+  "usageLimitSources": {
+    "proxy": { "kind": "cliproxy", "url": "http://127.0.0.1:8317", "managementKey": "••••••" },
+    "meter": { "kind": "http", "url": "https://usage.example.test/v1", "managementKey": "••••••" }
+  },
+  "inferenceServers": {
+    "llama": { "baseUrl": "http://127.0.0.1:8080/v1", "apiKey": "••••••" }
+  },
+  "textGenerators": {
+    "gen": { "kind": "anthropic", "baseUrl": "https://gen.example.test", "apiKey": "••••••" }
+  },
+  "easDeviceHosts": [
+    { "kind": "eas", "id": "expo", "label": "Expo", "accessToken": "••••••" }
+  ],
+  "simlockDeviceHosts": [
+    { "kind": "simlock", "id": "sim", "label": "Sim", "gatewayUrl": "https://gateway.example.test:4700", "agentToken": "••••••" }
+  ]
+}

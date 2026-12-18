@@ -1093,6 +1093,20 @@ export function stoppedTaskIds(
   );
 }
 
+/** Clears the user's pause on these agents. */
+export function resumeMembers<State extends Pick<AgentsWorkspaceState, "agents">>(
+  state: State,
+  agentIds: ReadonlySet<string>,
+): State {
+  let changed = false;
+  const agents = state.agents.map((agent) => {
+    if (!agentIds.has(agent.id) || agent.pausedByUser !== true) return agent;
+    changed = true;
+    return { ...agent, pausedByUser: false };
+  });
+  return changed ? { ...state, agents } : state;
+}
+
 /** The team's members whose sessions are running a request now, for the chat's Stop buttons. */
 export function workingMembers(
   state: Pick<AgentsWorkspaceState, "agents" | "groupRequests">,

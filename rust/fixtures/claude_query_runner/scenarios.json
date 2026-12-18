@@ -1,0 +1,95 @@
+{
+  "files": {
+    "home/s.json": "// home settings\n{ \"model\": \"fake-home-model\" }\n",
+    "project/settings.jsonc": "{\n  // a comment\n  \"url\": \"http://example.test//kept\", /* block */\n  \"list\": [1, 2,],\n  \"nested\": { \"a\": \"b\", },\n}\n",
+    "project/bad.json": "{ \"a\": ",
+    "project/array.json": "[1, 2]",
+    "project/bom.json": "\ufeff{ \"bom\": true }",
+    "project/dir/.keep": ""
+  },
+  "settings": [
+    { "name": "no-settings", "launchArgs": null },
+    { "name": "no-flag", "launchArgs": "--model x" },
+    { "name": "bare-flag", "launchArgs": "--settings" },
+    { "name": "empty-value", "launchArgs": "--settings=" },
+    { "name": "blank-value", "launchArgs": "--settings '   '" },
+    { "name": "inline", "launchArgs": "--settings '{\"a\": 1, /* c */ \"b\": [1,2,], \"u\": \"x//y\",}'" },
+    { "name": "inline-malformed", "launchArgs": "--settings '{\"fake-secret\": '" },
+    { "name": "inline-padded", "launchArgs": "--settings '  {\"a\":1}  '" },
+    { "name": "file", "launchArgs": "--settings settings.jsonc" },
+    { "name": "home-file", "launchArgs": "--settings ~/s.json" },
+    { "name": "bad-file", "launchArgs": "--settings bad.json" },
+    { "name": "array-file", "launchArgs": "--settings array.json" },
+    { "name": "missing-file", "launchArgs": "--settings missing.json" },
+    { "name": "directory", "launchArgs": "--settings dir" },
+    { "name": "bom-file", "launchArgs": "--settings bom.json" },
+    { "name": "dotted-path", "launchArgs": "--settings ../project/./settings.jsonc" },
+    { "name": "last-wins", "launchArgs": "--settings missing.json --settings settings.jsonc" },
+    { "name": "bracket-is-a-path", "launchArgs": "--settings '[1]'" },
+    { "name": "absolute", "launchArgs": "--settings {root}/project/settings.jsonc" }
+  ],
+  "history": [
+    { "name": "empty", "messages": [], "resumeSessionAt": null },
+    {
+      "name": "failed-request",
+      "messages": [
+        { "type": "user", "uuid": "u1", "message": { "content": "hi" } },
+        { "type": "assistant", "uuid": "a1", "message": { "content": [], "model": "<synthetic>" } }
+      ],
+      "resumeSessionAt": null
+    },
+    {
+      "name": "failed-request-before-boundary",
+      "messages": [
+        { "type": "user", "uuid": "u1", "message": { "content": "hi" } },
+        { "type": "assistant", "uuid": "a1", "message": { "content": [], "model": "<synthetic>" } },
+        { "type": "user", "uuid": "u2", "message": { "content": "again" } }
+      ],
+      "resumeSessionAt": "a1"
+    },
+    {
+      "name": "unknown-boundary",
+      "messages": [
+        { "type": "user", "uuid": "u1", "message": { "content": "hi" } },
+        { "type": "assistant", "uuid": "a1", "message": { "content": [], "model": "<synthetic>" } }
+      ],
+      "resumeSessionAt": "missing"
+    },
+    {
+      "name": "trailing-aborts",
+      "messages": [
+        { "type": "user", "uuid": "u1", "message": { "content": "hi" } },
+        { "type": "assistant", "uuid": "a1", "message": { "content": [{ "type": "text", "text": "ok" }], "model": "claude" } },
+        { "type": "user", "uuid": "u2", "message": { "content": [{ "type": "tool_result", "is_error": true, "content": "The user doesn't want to proceed with this tool use. The tool use was rejected." }] } },
+        { "type": "user", "uuid": "u3", "message": { "content": [{ "type": "text", "text": "[Request interrupted by user for tool use]" }] } },
+        { "type": "user", "uuid": "u4", "message": { "content": "[Request interrupted by user]" } }
+      ],
+      "resumeSessionAt": null
+    },
+    {
+      "name": "rejection-without-tool-abort",
+      "messages": [
+        { "type": "assistant", "uuid": "a1", "message": { "content": [] } },
+        { "type": "user", "uuid": "u2", "message": { "content": [{ "type": "tool_result", "is_error": true, "content": "The user doesn't want to proceed with this tool use." }] } },
+        { "type": "user", "uuid": "u3", "message": { "content": [{ "type": "text", "text": "[Request interrupted by user]" }] } }
+      ],
+      "resumeSessionAt": "u3"
+    },
+    {
+      "name": "all-aborts",
+      "messages": [
+        { "type": "user", "uuid": "u1", "message": { "content": "[Request interrupted by user]" } }
+      ],
+      "resumeSessionAt": null
+    },
+    {
+      "name": "mixed-blocks-and-empty",
+      "messages": [
+        { "type": "assistant", "uuid": "a1", "message": { "content": [] } },
+        { "type": "user", "uuid": "u2", "message": { "content": [] } },
+        { "type": "user", "uuid": "u3", "message": { "content": [{ "type": "text", "text": "[Request interrupted by user]" }, { "type": "text", "text": "more" }] } }
+      ],
+      "resumeSessionAt": null
+    }
+  ]
+}

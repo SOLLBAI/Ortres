@@ -1,0 +1,445 @@
+{
+  "schemaVersion": 2,
+  "snapshotSequence": 3,
+  "projection": {
+    "thread": {
+      "createdBy": "user",
+      "creationSource": "web",
+      "id": "plain",
+      "projectId": "project:one",
+      "title": "Thread plain",
+      "providerInstanceId": "codex",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "branch": "main",
+      "worktreePath": "/repo/plain",
+      "activeProviderThreadId": "pt-plain",
+      "lineage": { "parentThreadId": null, "relationshipToParent": null, "rootThreadId": "plain" },
+      "forkedFrom": null,
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:40:00.000Z",
+      "archivedAt": null,
+      "settledOverride": null,
+      "settledAt": null,
+      "lastVisitedAt": null,
+      "deletedAt": null
+    },
+    "runs": [
+      {
+        "id": "run-p2",
+        "threadId": "plain",
+        "ordinal": 2,
+        "providerInstanceId": "codex",
+        "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+        "providerThreadId": null,
+        "userMessageId": "message:run-p2",
+        "rootNodeId": null,
+        "activeAttemptId": null,
+        "status": "completed",
+        "requestedAt": "2026-01-01T00:02:00.000Z",
+        "startedAt": "2026-01-01T00:02:00.000Z",
+        "completedAt": "2026-01-01T00:03:00.000Z",
+        "checkpointId": null,
+        "contextHandoffId": null
+      },
+      {
+        "id": "run-p3",
+        "threadId": "plain",
+        "ordinal": 3,
+        "providerInstanceId": "codex",
+        "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+        "providerThreadId": null,
+        "userMessageId": "message:run-p3",
+        "rootNodeId": null,
+        "activeAttemptId": null,
+        "status": "running",
+        "requestedAt": "2026-01-01T00:03:00.000Z",
+        "startedAt": "2026-01-01T00:03:00.000Z",
+        "completedAt": null,
+        "checkpointId": null,
+        "contextHandoffId": null
+      }
+    ],
+    "attempts": [
+      {
+        "id": "attempt-p2a",
+        "runId": "run-p2",
+        "attemptOrdinal": 1,
+        "rootNodeId": "node:attempt-p2a",
+        "providerInstanceId": "codex",
+        "providerThreadId": "pt-plain",
+        "providerTurnId": null,
+        "reason": "initial",
+        "status": "completed",
+        "startedAt": null,
+        "completedAt": null
+      },
+      {
+        "id": "attempt-p2b",
+        "runId": "run-p2",
+        "attemptOrdinal": 2,
+        "rootNodeId": "node:attempt-p2b",
+        "providerInstanceId": "codex",
+        "providerThreadId": "pt-plain",
+        "providerTurnId": null,
+        "reason": "initial",
+        "status": "superseded",
+        "startedAt": null,
+        "completedAt": null
+      },
+      {
+        "id": "attempt-p3a",
+        "runId": "run-p3",
+        "attemptOrdinal": 1,
+        "rootNodeId": "node:attempt-p3a",
+        "providerInstanceId": "codex",
+        "providerThreadId": "pt-plain",
+        "providerTurnId": null,
+        "reason": "initial",
+        "status": "running",
+        "startedAt": null,
+        "completedAt": null
+      }
+    ],
+    "nodes": [
+      {
+        "id": "node:plain-a",
+        "threadId": "plain",
+        "runId": "run-p1",
+        "parentNodeId": null,
+        "rootNodeId": "node:plain-a",
+        "kind": "root_turn",
+        "status": "idle",
+        "countsForRun": false,
+        "providerThreadId": null,
+        "providerTurnId": null,
+        "nativeItemRef": null,
+        "runtimeRequestId": null,
+        "checkpointScopeId": null,
+        "startedAt": "2026-01-01T00:03:00.000Z",
+        "completedAt": null
+      }
+    ],
+    "subagents": [
+      {
+        "id": "node:plain-b",
+        "threadId": "plain",
+        "runId": "run-p1",
+        "parentNodeId": "node:plain-a",
+        "origin": "provider_native",
+        "createdBy": "agent",
+        "driver": "codex",
+        "providerInstanceId": "codex",
+        "providerThreadId": "pt-plain-sub",
+        "childThreadId": null,
+        "nativeTaskRef": null,
+        "prompt": "",
+        "title": null,
+        "model": null,
+        "status": "running",
+        "result": null,
+        "startedAt": "2026-01-01T00:04:00.000Z",
+        "completedAt": null,
+        "updatedAt": "2026-01-01T00:00:00.000Z"
+      }
+    ],
+    "providerSessions": [],
+    "providerThreads": [
+      {
+        "id": "pt-plain-owned",
+        "driver": "codex",
+        "providerInstanceId": "codex",
+        "providerSessionId": null,
+        "appThreadId": null,
+        "ownerNodeId": "node:plain-a",
+        "nativeThreadRef": null,
+        "nativeConversationHeadRef": null,
+        "status": "not_loaded",
+        "firstRunOrdinal": 1,
+        "lastRunOrdinal": null,
+        "handoffIds": [],
+        "forkedFrom": null,
+        "pendingBackgroundTasks": [],
+        "contextUsage": null,
+        "nativeMetadata": null,
+        "goal": null,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z"
+      }
+    ],
+    "providerTurns": [
+      {
+        "id": "pturn-plain-1",
+        "providerThreadId": "pt-plain",
+        "nodeId": "node:plain-a",
+        "runAttemptId": null,
+        "nativeTurnRef": null,
+        "ordinal": 1,
+        "status": "pending",
+        "startedAt": null,
+        "completedAt": null
+      },
+      {
+        "id": "pturn-plain-2",
+        "providerThreadId": "pt-plain",
+        "nodeId": "node:plain-a",
+        "runAttemptId": null,
+        "nativeTurnRef": null,
+        "ordinal": 2,
+        "status": "pending",
+        "startedAt": null,
+        "completedAt": null
+      }
+    ],
+    "runtimeRequests": [
+      {
+        "id": "req-plain-a",
+        "nodeId": "node:plain-a",
+        "providerTurnId": null,
+        "nativeRequestRef": null,
+        "kind": "command",
+        "status": "resolved",
+        "responseCapability": { "type": "message" },
+        "createdAt": "2026-01-01T00:05:00.000Z",
+        "resolvedAt": "2026-01-01T00:06:00.000Z"
+      },
+      {
+        "id": "req-plain-b",
+        "nodeId": "node:plain-a",
+        "providerTurnId": null,
+        "nativeRequestRef": null,
+        "kind": "command",
+        "status": "resolved",
+        "responseCapability": { "type": "message" },
+        "createdAt": "2026-01-01T00:05:00.000Z",
+        "resolvedAt": "2026-01-01T00:06:00.000Z"
+      }
+    ],
+    "messages": [],
+    "plans": [
+      {
+        "id": "plan:plain-a",
+        "threadId": "plain",
+        "runId": "run-p3",
+        "nodeId": "node:plain-a",
+        "status": "active",
+        "kind": "todo_list",
+        "steps": []
+      }
+    ],
+    "turnItems": [
+      {
+        "id": "item-plain-run_interrupt_request",
+        "threadId": "plain",
+        "runId": "run-p2",
+        "nodeId": null,
+        "providerThreadId": null,
+        "providerTurnId": null,
+        "nativeItemRef": null,
+        "parentItemId": null,
+        "ordinal": 17,
+        "status": "completed",
+        "title": null,
+        "startedAt": "2026-01-01T00:17:00.000Z",
+        "completedAt": "2026-01-01T00:17:00.000Z",
+        "updatedAt": "2026-01-01T00:17:00.000Z",
+        "type": "run_interrupt_request",
+        "message": "stop"
+      },
+      {
+        "id": "item-plain-stop-p2",
+        "threadId": "plain",
+        "runId": "run-p2",
+        "nodeId": null,
+        "providerThreadId": null,
+        "providerTurnId": null,
+        "nativeItemRef": null,
+        "parentItemId": null,
+        "ordinal": 32,
+        "status": "completed",
+        "title": null,
+        "startedAt": "2026-01-01T00:32:00.000Z",
+        "completedAt": "2026-01-01T00:32:00.000Z",
+        "updatedAt": "2026-01-01T00:32:00.000Z",
+        "type": "run_interrupt_request",
+        "message": "stop"
+      },
+      {
+        "id": "item-plain-steer-p2",
+        "threadId": "plain",
+        "runId": "run-p2",
+        "nodeId": "node:attempt-p2b",
+        "providerThreadId": null,
+        "providerTurnId": null,
+        "nativeItemRef": null,
+        "parentItemId": null,
+        "ordinal": 33,
+        "status": "completed",
+        "title": null,
+        "startedAt": "2026-01-01T00:33:00.000Z",
+        "completedAt": "2026-01-01T00:33:00.000Z",
+        "updatedAt": "2026-01-01T00:33:00.000Z",
+        "type": "run_interrupt_result",
+        "message": ""
+      }
+    ],
+    "checkpointScopes": [
+      {
+        "id": "scope-plain",
+        "threadId": "plain",
+        "runId": null,
+        "nodeId": "node:plain-a",
+        "parentScopeId": null,
+        "providerThreadId": null,
+        "kind": "root_run",
+        "ordinalWithinParent": 0,
+        "advancesAppRunCount": true,
+        "cwd": "/repo",
+        "createdAt": "2026-01-01T00:00:00.000Z"
+      }
+    ],
+    "checkpoints": [
+      {
+        "id": "cp-plain-0",
+        "threadId": "plain",
+        "scopeId": "scope-plain",
+        "runId": null,
+        "nodeId": "node:plain-a",
+        "parentCheckpointId": null,
+        "ordinalWithinScope": 0,
+        "appRunOrdinal": null,
+        "ref": "refs/ortres/cp1",
+        "status": "ready",
+        "files": [],
+        "capturedAt": "2026-01-01T00:00:00.000Z"
+      },
+      {
+        "id": "cp-plain-1",
+        "threadId": "plain",
+        "scopeId": "scope-plain",
+        "runId": null,
+        "nodeId": "node:plain-a",
+        "parentCheckpointId": null,
+        "ordinalWithinScope": 1,
+        "appRunOrdinal": null,
+        "ref": "refs/ortres/cp1",
+        "status": "ready",
+        "files": [],
+        "capturedAt": "2026-01-01T00:00:00.000Z"
+      }
+    ],
+    "contextHandoffs": [
+      {
+        "id": "handoff-plain",
+        "threadId": "plain",
+        "targetRunId": "run-p2",
+        "fromProviderThreadIds": [],
+        "toProviderThreadId": "pt:2",
+        "coveredRunOrdinals": { "from": 1, "to": 1 },
+        "strategy": "manual_context",
+        "status": "pending",
+        "summaryMessageId": null,
+        "summaryText": "",
+        "createdByProviderInstanceId": null,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z"
+      }
+    ],
+    "contextTransfers": [
+      {
+        "id": "ct-plain-out",
+        "type": "fork",
+        "sourceThreadId": "plain",
+        "targetThreadId": "nodefork",
+        "sourcePoint": { "threadId": "plain" },
+        "basePoint": null,
+        "sourceProviderInstanceId": null,
+        "targetProviderInstanceId": null,
+        "targetRunId": null,
+        "status": "pending",
+        "resolution": null,
+        "createdBy": "user",
+        "error": null,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "consumedAt": null
+      }
+    ],
+    "visibleTurnItems": [
+      {
+        "position": 0,
+        "visibility": "local",
+        "sourceThreadId": "plain",
+        "sourceItemId": "item-plain-run_interrupt_request",
+        "item": {
+          "id": "item-plain-run_interrupt_request",
+          "threadId": "plain",
+          "runId": "run-p2",
+          "nodeId": null,
+          "providerThreadId": null,
+          "providerTurnId": null,
+          "nativeItemRef": null,
+          "parentItemId": null,
+          "ordinal": 17,
+          "status": "completed",
+          "title": null,
+          "startedAt": "2026-01-01T00:17:00.000Z",
+          "completedAt": "2026-01-01T00:17:00.000Z",
+          "updatedAt": "2026-01-01T00:17:00.000Z",
+          "type": "run_interrupt_request",
+          "message": "stop"
+        }
+      },
+      {
+        "position": 1,
+        "visibility": "local",
+        "sourceThreadId": "plain",
+        "sourceItemId": "item-plain-stop-p2",
+        "item": {
+          "id": "item-plain-stop-p2",
+          "threadId": "plain",
+          "runId": "run-p2",
+          "nodeId": null,
+          "providerThreadId": null,
+          "providerTurnId": null,
+          "nativeItemRef": null,
+          "parentItemId": null,
+          "ordinal": 32,
+          "status": "completed",
+          "title": null,
+          "startedAt": "2026-01-01T00:32:00.000Z",
+          "completedAt": "2026-01-01T00:32:00.000Z",
+          "updatedAt": "2026-01-01T00:32:00.000Z",
+          "type": "run_interrupt_request",
+          "message": "stop"
+        }
+      },
+      {
+        "position": 2,
+        "visibility": "local",
+        "sourceThreadId": "plain",
+        "sourceItemId": "item-plain-steer-p2",
+        "item": {
+          "id": "item-plain-steer-p2",
+          "threadId": "plain",
+          "runId": "run-p2",
+          "nodeId": "node:attempt-p2b",
+          "providerThreadId": null,
+          "providerTurnId": null,
+          "nativeItemRef": null,
+          "parentItemId": null,
+          "ordinal": 33,
+          "status": "completed",
+          "title": null,
+          "startedAt": "2026-01-01T00:33:00.000Z",
+          "completedAt": "2026-01-01T00:33:00.000Z",
+          "updatedAt": "2026-01-01T00:33:00.000Z",
+          "type": "run_interrupt_result",
+          "message": ""
+        }
+      }
+    ],
+    "updatedAt": "2026-01-01T00:40:00.000Z"
+  }
+}

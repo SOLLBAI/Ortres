@@ -13,6 +13,7 @@ use crate::git_switch_ref::{
     parse_current_branch, parse_tracking_branch_by_upstream_ref, remote_exists_args,
     remote_names_args, switch_plan, tracked_branch_candidate, tracking_lookup_args,
 };
+use crate::git_worktree_run::{ConfigLock, NoConfigLock, under_lock};
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(5_000);
 
@@ -39,6 +40,21 @@ async fn run_probe(
 
 /// `switchRef`: `{"refName": <current branch or null>}` or the error.
 pub async fn switch_ref(git: &str, cwd: &str, ref_name: &str) -> Result<Value, GitFailure> {
+    switch_ref_locked(git, cwd, ref_name, &NoConfigLock, false).await
+}
+
+/// `switch_ref` with the repository's shared-config lock around the writes Node takes it for:
+/// `trackRemote` (`git branch --set-upstream-to`), and the checkout when it writes an upstream
+/// (`writesSharedConfig`). The tracking branch itself is created without it, as in Node.
+/// `wrote_before`: an earlier write of the same request (the branch `createRef` made) means a
+/// lock that is not given can no longer hand back; the write then runs without it.
+pub async fn switch_ref_locked<L: ConfigLock>(
+    git: &str,
+    cwd: &str,
+    ref_name: &str,
+    lock: &L,
+    wrote_before: bool,
+) -> Result<Value, GitFailure> {
     let local_args = local_exists_args(ref_name);
     let remote_args = remote_exists_args(ref_name);
     let (local_result, remote_result) = tokio::join!(
@@ -127,7 +143,7 @@ pub async fn switch_ref(git: &str, cwd: &str, ref_name: &str) -> Result<Value, G
         }
     };
 
-    let mut wrote = false;
+    let mut wrote = wrote_before;
     if let Some(steps) = plan.tracking_branch.clone() {
         let mut create_run = GitRun::new(
             "GitVcsDriver.switchRef.createTrackingBranch",
@@ -141,16 +157,19 @@ pub async fn switch_ref(git: &str, cwd: &str, ref_name: &str) -> Result<Value, G
         }
 
         let set_upstream_args = steps.set_upstream.clone();
-        let track_result = retry_while_config_locked(|| {
-            let args = set_upstream_args.clone();
-            async move {
-                execute_git(
-                    git,
-                    &GitRun::new("GitVcsDriver.switchRef.trackRemote", cwd, args),
-                )
-                .await
-            }
-        })
+        let track_result = under_lock(
+            lock,
+            retry_while_config_locked(|| {
+                let args = set_upstream_args.clone();
+                async move {
+                    execute_git(
+                        git,
+                        &GitRun::new("GitVcsDriver.switchRef.trackRemote", cwd, args),
+                    )
+                    .await
+                }
+            }),
+        )
         .await;
         if let Err(error) = track_result {
             let undo_args = steps.undo.clone();
@@ -189,7 +208,21 @@ pub async fn switch_ref(git: &str, cwd: &str, ref_name: &str) -> Result<Value, G
     );
     checkout_run.timeout = None;
     checkout_run.allow_non_zero_exit = true;
-    let checkout_result = match execute_git(git, &checkout_run).await {
+    // Held across the checkout itself, as Node's `writesSharedConfig` does.
+    let checkout_guard = if plan.writes_shared_config {
+        let guard = lock.hold().await;
+        if guard.is_none() && !wrote {
+            return Err(GitFailure::HandBack);
+        }
+        guard
+    } else {
+        None
+    };
+    let checkout_result = execute_git(git, &checkout_run).await;
+    if let Some(guard) = checkout_guard {
+        lock.release(guard).await;
+    }
+    let checkout_result = match checkout_result {
         Ok(result) => result,
         Err(GitFailure::Error(error)) => return Err(GitFailure::Error(error)),
         Err(GitFailure::HandBack) => {
@@ -247,8 +280,23 @@ pub async fn create_and_switch_ref(
     ref_name: &str,
     start_point: Option<&str>,
 ) -> Result<Value, GitFailure> {
-    create_ref(git, cwd, ref_name, start_point).await?;
-    match switch_ref(git, cwd, ref_name).await {
+    create_and_switch_ref_locked(git, cwd, ref_name, start_point, &NoConfigLock).await
+}
+
+/// `create_and_switch_ref` with the shared-config lock: `git branch` waits for it (a lock not
+/// given hands back before anything was written), then `switch_ref_locked`.
+pub async fn create_and_switch_ref_locked<L: ConfigLock>(
+    git: &str,
+    cwd: &str,
+    ref_name: &str,
+    start_point: Option<&str>,
+    lock: &L,
+) -> Result<Value, GitFailure> {
+    let guard = lock.hold().await.ok_or(GitFailure::HandBack)?;
+    let created = create_ref(git, cwd, ref_name, start_point).await;
+    lock.release(guard).await;
+    created?;
+    match switch_ref_locked(git, cwd, ref_name, lock, true).await {
         Ok(_) => Ok(json!({ "refName": ref_name })),
         Err(GitFailure::Error(error)) => Err(GitFailure::Error(error)),
         Err(GitFailure::HandBack) => Err(handback_as_context_error(

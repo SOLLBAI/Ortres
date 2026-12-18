@@ -1,0 +1,23 @@
+{
+  "error": {
+    "_tag": "OrchestrationV2GetThreadProjectionError",
+    "threadId": "fbadsrc",
+    "message": "Failed to load orchestration V2 thread fbadsrc",
+    "cause": {
+      "name": "OrchestratorProjectionError",
+      "message": "Failed to load orchestration projection for thread fbadsrc.",
+      "cause": {
+        "name": "ProjectionStoreReadError",
+        "message": "Failed to read orchestration projection for thread badsrc.",
+        "cause": {
+          "name": "ProjectionStoreReadError",
+          "message": "Failed to read orchestration projection for thread badsrc.",
+          "cause": {
+            "name": "SchemaError",
+            "message": "Expected \"preparing\" | \"queued\" | \"starting\" | \"running\" | \"waiting\" | \"completed\" | \"interrupted\" | \"failed\" | \"cancelled\" | \"rolled_back\"\n  at [\"status\"]"
+          }
+        }
+      }
+    }
+  }
+}

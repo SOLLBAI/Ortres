@@ -1,0 +1,7 @@
+{
+  "projectSettingsFolded": true,
+  "providerInstances": {
+    "agy": { "driver": "antigravity", "enabled": false, "config": { "apiKey": "fake-antigravity-inline-0001" } },
+    "oc": { "driver": "opencode", "enabled": false, "config": { "serverPassword": { "host.example.test": "fake-opencode-inline-0001" } } }
+  }
+}

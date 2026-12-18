@@ -1,0 +1,30 @@
+{
+  "projectSettingsFolded": true,
+  "idleCompaction": "onReturn",
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    }
+  },
+  "secretProviders": {
+    "vault": {
+      "kind": "one_password",
+      "label": "Vault",
+      "config": {
+        "account": "fake.1password.test"
+      }
+    },
+    "future": {
+      "kind": "future_kind",
+      "label": "Future",
+      "config": {
+        "token": "fake-future-config-0006"
+      }
+    },
+    "plain": {
+      "kind": "one_password",
+      "label": "Plain"
+    }
+  }
+}

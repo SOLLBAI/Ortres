@@ -1,0 +1,6 @@
+{
+  "threadId": "chat",
+  "pages": [
+    { "cursor": "bm90IGpzb24", "page": { "error": "ProjectionStoreReadError", "threadId": "chat" } }
+  ]
+}

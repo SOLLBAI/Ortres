@@ -1,0 +1,8 @@
+{
+  "projectSettingsFolded": true,
+  "secretProviders": {
+    "vault": { "label": "  Vault  ", "kind": " one_password ", "config": { "account": "fake.1password.test" }, "extra": 1 },
+    "future": { "kind": "future_kind", "label": "Future", "config": { "token": "fake-future-config-0006" } },
+    "plain": { "kind": "one_password", "label": "Plain" }
+  }
+}

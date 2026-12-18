@@ -1,0 +1,8 @@
+{
+  "projectSettingsFolded": true,
+  "cloudSpeechCredentials": {
+    "openai": "••••••",
+    "xai": { "provider": "vault", "reference": " op://Fake/xai/credential ", "extra": 1 },
+    "openrouter": "••••••"
+  }
+}

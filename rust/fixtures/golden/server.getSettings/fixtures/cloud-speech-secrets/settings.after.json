@@ -1,0 +1,18 @@
+{
+  "cloudSpeechCredentials": {
+    "openai": "••••••",
+    "xai": {
+      "provider": "vault",
+      "reference": "op://Fake/xai/credential"
+    },
+    "openrouter": "••••••"
+  },
+  "projectSettingsFolded": true,
+  "idleCompaction": "onReturn",
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    }
+  }
+}
