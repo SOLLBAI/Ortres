@@ -1,0 +1,53 @@
+{
+  "cases": [
+    { "name": "priority", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "priority" }] } },
+    { "name": "fast", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "fast" }] } },
+    { "name": "ultrafast", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "ultrafast" }] } },
+    { "name": "default", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "default" }] } },
+    { "name": "standard", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "standard" }] } },
+    { "name": "no-tier", "selection": { "instanceId": "codex", "model": "gpt-fake" } },
+    { "name": "turbo", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "turbo" }] } },
+    { "name": "fast-mode", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "fastMode", "value": true }] } },
+    { "name": "fast-mode-off", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "fastMode", "value": false }] } },
+    { "name": "tier-over-fast-mode", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "fastMode", "value": true }, { "id": "serviceTier", "value": " ultrafast " }] } },
+    { "name": "bool-tier", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": true }] } },
+    { "name": "legacy-object", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": { " serviceTier ": " fast ", "": "x", "n": 3, "blank": " " } } },
+    { "name": "legacy-object-bool-tier", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": { "serviceTier": false } } },
+    { "name": "provider-field", "selection": { "provider": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "fast" }] } },
+    { "name": "null-instance", "selection": { "instanceId": null, "provider": "codex", "model": "gpt-fake" } },
+    { "name": "bad-instance", "selection": { "instanceId": "9codex", "model": "gpt-fake" } },
+    { "name": "long-instance", "selection": { "instanceId": "c23456789012345678901234567890123456789012345678901234567890123456", "model": "gpt-fake" } },
+    { "name": "padded", "selection": { "instanceId": " codex ", "model": "  gpt-fake\n", "options": [{ "id": " serviceTier ", "value": " priority " }] } },
+    { "name": "blank-model", "selection": { "instanceId": "codex", "model": "  " } },
+    { "name": "null-options", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": null } },
+    { "name": "string-options", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": "fast" } },
+    { "name": "other-model", "selection": { "instanceId": "codex", "model": "gpt-other", "options": [{ "id": "serviceTier", "value": "fast" }] } },
+    { "name": "selection-as-string", "selectionRaw": "{\"instanceId\":\"codex\",\"model\":\"gpt-fake\",\"options\":[{\"id\":\"serviceTier\",\"value\":\"fast\"}]}" },
+    { "name": "selection-not-json", "selectionRaw": "fast" },
+    { "name": "selection-number", "selectionRaw": 7 },
+    { "name": "no-selection", "selectionRaw": null },
+    { "name": "first-running-wins", "events": [
+      { "status": "queued", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "ultrafast" }] } },
+      { "status": "running", "selection": { "instanceId": "codex", "model": "gpt-fake" } },
+      { "status": "running", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "fast" }] } }
+    ] },
+    { "name": "first-running-lacks-selection", "events": [
+      { "status": "running" },
+      { "status": "running", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "fast" }] } }
+    ] },
+    { "name": "other-aggregate", "events": [
+      { "status": "running", "kind": "project", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "fast" }] } }
+    ] },
+    { "name": "other-attempt", "events": [
+      { "status": "running", "attempt": "elsewhere", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "fast" }] } }
+    ] },
+    { "name": "wrong-session", "selection": { "instanceId": "codex", "model": "gpt-fake" }, "request": { "sessionId": "sess-other" } },
+    { "name": "numeric-thread", "selection": { "instanceId": "codex", "model": "gpt-fake" }, "attemptPayload": { "nativeThreadId": 42 }, "request": { "sessionId": "42" } },
+    { "name": "missing-attempt", "selection": { "instanceId": "codex", "model": "gpt-fake" }, "turn": { "attempt": "att-missing" } },
+    { "name": "other-provider-thread", "selection": { "instanceId": "codex", "model": "gpt-fake" }, "turn": { "providerThread": "pt-other" } },
+    { "name": "claude-turn", "selection": { "instanceId": "codex", "model": "gpt-fake" }, "turn": { "driver": "claudeAgent" } },
+    { "name": "duplicate-turn", "selection": { "instanceId": "codex", "model": "gpt-fake" }, "duplicateTurn": true },
+    { "name": "repeated-request", "selection": { "instanceId": "codex", "model": "gpt-fake", "options": [{ "id": "serviceTier", "value": "fast" }] }, "repeatRequest": true },
+    { "name": "unknown-turn", "selection": { "instanceId": "codex", "model": "gpt-fake" }, "request": { "nativeTurnId": "t-unknown" } }
+  ]
+}

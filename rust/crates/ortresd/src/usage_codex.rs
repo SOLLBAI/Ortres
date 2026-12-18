@@ -46,7 +46,7 @@ const OUTPUT: usize = 3;
 const REASONING: usize = 4;
 const TOTAL: usize = 5;
 
-const CODEX_USAGE_FIELDS: [&str; 6] = [
+pub(crate) const CODEX_USAGE_FIELDS: [&str; 6] = [
     "input_tokens",
     "cached_input_tokens",
     "cache_write_input_tokens",
@@ -59,7 +59,7 @@ impl CodexTokenUsage {
     /// `isCodexTokenUsage` on values already known to be integers: each `>= 0`, cached plus
     /// cache writes within input, reasoning within output, and total at least input plus output.
     /// `None` when a value or a sum is past `MAX_SAFE_INTEGER` (Rust hands back).
-    fn checked(values: [i64; 6]) -> Option<Option<Self>> {
+    pub(crate) fn checked(values: [i64; 6]) -> Option<Option<Self>> {
         let limit = MAX_SAFE_INTEGER as i64;
         if values.iter().any(|value| value.abs() > limit)
             || values[INPUT] + values[OUTPUT] > limit
@@ -75,7 +75,7 @@ impl CodexTokenUsage {
     }
 
     /// `JSON.stringify(usage)`.
-    fn signature(&self) -> String {
+    pub(crate) fn signature(&self) -> String {
         let fields: Vec<String> = CODEX_USAGE_FIELDS
             .iter()
             .zip(self.0)
