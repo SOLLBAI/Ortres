@@ -1,10 +1,9 @@
-import { pendingBatches } from "./replyBatching";
-import { queuedTasks } from "./taskQueue";
-import type { AgentsWorkspaceState, WorkspaceGroup } from "./types";
+import type { AgentsWorkspaceState } from "./types";
 
 /**
  * Every team that exists when the app starts is held: no queued task, wake, retry, hand-off or
- * waiting message starts until the user's Continue all, Continue, Resume, Retry or new message.
+ * waiting message starts until the user continues a stopped member, resumes a paused one,
+ * retries, or writes in the chat. No bar asks for it: only members stopped mid-run show Continue.
  * Releases live outside the team runtime, so one that idles out and remounts keeps them.
  */
 export interface TeamStartupHold {
@@ -57,34 +56,4 @@ export function isTeamHeldSinceStart(
   const group = state.groups.find((candidate) => candidate.id === groupId);
   if (group === undefined || group.deletedAt !== undefined) return false;
   return !hold.isReleased(scope, groupId);
-}
-
-/**
- * Whether a held team has work that Continue all would start: queued tasks, messages waiting to
- * go out, replies waiting for an agent, a run still out, or follow-ups held back this session.
- * The chat shows Continue all for it; a held team with nothing waiting shows nothing.
- */
-export function heldTeamHasWork(
-  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests" | "groups" | "messages">,
-  group: Pick<WorkspaceGroup, "id">,
-  heldFollowUps = 0,
-): boolean {
-  if (heldFollowUps > 0) return true;
-  if (queuedTasks(state.tasks, group.id).length > 0) return true;
-  if (pendingBatches(state as AgentsWorkspaceState).some((batch) => batch.groupId === group.id)) {
-    return true;
-  }
-  if (
-    state.agents.some(
-      (agent) => agent.groupId === group.id && (agent.pendingReplies ?? []).length > 0,
-    )
-  ) {
-    return true;
-  }
-  return (state.groupRequests ?? []).some(
-    (request) =>
-      request.groupId === group.id &&
-      request.status === "running" &&
-      request.interrupted === undefined,
-  );
 }

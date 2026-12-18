@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  createTeamStartupHold,
-  heldTeamHasWork,
-  isTeamHeldSinceStart,
-  startupHoldScope,
-} from "./teamStartupHold";
-import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceTask } from "./types";
+import { createTeamStartupHold, isTeamHeldSinceStart, startupHoldScope } from "./teamStartupHold";
+import type { AgentsWorkspaceState, WorkspaceAgent } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
 
@@ -21,22 +16,6 @@ function agent(id: string, overrides: Partial<WorkspaceAgent> = {}): WorkspaceAg
     parentId: null,
     ...overrides,
   } as unknown as WorkspaceAgent;
-}
-
-function queued(id: string): WorkspaceTask {
-  return {
-    id,
-    agentId: "lead",
-    title: `Fix issue ${id}`,
-    status: "queued",
-    progress: 0,
-    startedAt: AT,
-    finishedAt: null,
-    result: "",
-    assignedBy: "lead",
-    depth: 1,
-    queue: { groupId: "team", key: id },
-  };
 }
 
 function team(overrides: Partial<AgentsWorkspaceState> = {}): AgentsWorkspaceState {
@@ -101,68 +80,5 @@ describe("teamStartupHold", () => {
     unsubscribe();
     hold.release(scope, "other");
     expect(calls).toBe(1);
-  });
-});
-
-describe("heldTeamHasWork", () => {
-  const group = { id: "team" };
-
-  it("is false for a held team with nothing waiting, so no bar shows", () => {
-    expect(heldTeamHasWork(team(), group)).toBe(false);
-  });
-
-  it("is true for queued tasks alone, with no interrupted member", () => {
-    expect(heldTeamHasWork(team({ tasks: [queued("1974")] }), group)).toBe(true);
-  });
-
-  it("is true for unread replies, waiting messages, a run still out or held follow-ups", () => {
-    expect(
-      heldTeamHasWork(
-        team({
-          agents: [
-            agent("lead", { pendingReplies: [{ fromName: "dev", text: "done" }] }),
-            agent("dev"),
-          ],
-        }),
-        group,
-      ),
-    ).toBe(true);
-    expect(
-      heldTeamHasWork(
-        team({
-          messages: {
-            team: [
-              {
-                id: "m1",
-                role: "user",
-                text: "hi",
-                at: AT,
-                recipientId: "lead",
-                pending: true,
-              },
-            ],
-          } as unknown as AgentsWorkspaceState["messages"],
-        }),
-        group,
-      ),
-    ).toBe(true);
-    expect(
-      heldTeamHasWork(
-        team({
-          groupRequests: [
-            {
-              id: "r1",
-              groupId: "team",
-              agentId: "dev",
-              text: "Fix",
-              status: "running",
-              createdAt: AT,
-            },
-          ] as unknown as NonNullable<AgentsWorkspaceState["groupRequests"]>,
-        }),
-        group,
-      ),
-    ).toBe(true);
-    expect(heldTeamHasWork(team(), group, 2)).toBe(true);
   });
 });

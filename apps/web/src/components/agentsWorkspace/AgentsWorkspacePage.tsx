@@ -78,7 +78,6 @@ import {
   stoppedTaskIds,
   workingMembers,
 } from "./groupChat";
-import { heldTeamHasWork } from "./teamStartupHold";
 import { TeamChat } from "./TeamChat";
 import { AgentAccessMenu, AgentModelControls } from "./AgentRunControls";
 import { TeamOverview, type OverviewTab } from "./TeamOverview";
@@ -1473,16 +1472,6 @@ function AgentsWorkspaceLayout({
                             members: interruptedMembers(workspace.state, activeGroup),
                             onContinue: workspace.continueInterrupted,
                             onDismiss: workspace.dismissInterrupted,
-                            // Nothing started when the app opened; Continue all lets it go.
-                            onContinueAll:
-                              workspace.heldTeamIds.has(activeGroup.id) &&
-                              heldTeamHasWork(
-                                workspace.state,
-                                activeGroup,
-                                workspace.heldFollowUpCounts.get(activeGroup.id) ?? 0,
-                              )
-                                ? () => workspace.continueTeam(activeGroup.id)
-                                : undefined,
                           }
                         : undefined
                     }

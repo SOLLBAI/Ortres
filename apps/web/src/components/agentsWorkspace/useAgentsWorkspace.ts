@@ -3129,7 +3129,7 @@ export function useAgentsWorkspace(input: {
   );
 
   /**
-   * Continue all in the team chat: lets a team held since the app started work again and
+   * Lets a team held since the app started work again and
    * continues every member whose run waits for Continue.
    */
   const continueTeam = useCallback(
