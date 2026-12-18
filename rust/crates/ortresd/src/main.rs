@@ -143,6 +143,10 @@ mod resource_attribution;
 mod review_commits;
 mod rpc_initial_items;
 mod rpc_scopes;
+mod scheduled_tasks {
+    #[path = "webhook_verification.rs"]
+    pub mod webhook_verification;
+}
 mod server_activation;
 mod server_settings;
 mod settings_models;
