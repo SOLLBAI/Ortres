@@ -18,6 +18,7 @@ ortres-paths = { path = "../ortres-paths" }
 ortres-protocol = { path = "../ortres-protocol" }
 rusqlite = "0.44"
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "http2", "rustls-tls-manual-roots"] }
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 sha2 = "0.10"
