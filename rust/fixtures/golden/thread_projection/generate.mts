@@ -741,6 +741,151 @@ const buildWorkWorld = (w: World) =>
     }
   });
 
+// Threads long enough to page through with `getThreadHistoryPage`.
+const buildHistoryWorld = (w: World) =>
+  Effect.gen(function* () {
+    let ordinal = 0;
+    const item = (
+      threadId: string,
+      runId: string | null,
+      kind: string,
+      id: string,
+      extra: Any = {},
+    ) => w.item(threadId, runId, kind, id, ++ordinal, extra);
+    const user = (threadId: string, runId: string, id: string, extra: Any = {}) =>
+      item(threadId, runId, "user_message", id, { messageId: `message:${id}`, ...extra });
+    const assistant = (threadId: string, runId: string, id: string) =>
+      item(threadId, runId, "assistant_message", id, { messageId: `message:${id}` });
+
+    // chat: 45 user turns of a user message, reasoning, a command and an answer. Older pages stop
+    // at 20 user turns, and `conversationOnly` drops the work rows. Turn 7's command failed with
+    // output, turn 30 is a wake turn started by a notification, and turn 43 holds a subagent, a
+    // handoff, a failed edit and a checkpoint.
+    yield* w.thread("chat", {});
+    yield* w.record("node.updated", "node", "chat", {
+      id: "node:chat-a",
+      threadId: "chat",
+      runId: "run-chat-43",
+      rootNodeId: "node:chat-a",
+      startedAt: iso(3),
+    });
+    for (let turn = 1; turn <= 45; turn++) {
+      const runId = `run-chat-${turn}`;
+      yield* w.run("chat", runId, turn, "completed");
+      if (turn === 30) {
+        yield* item("chat", runId, "notification", `item-chat-${turn}-wake`);
+      } else {
+        yield* user("chat", runId, `item-chat-${turn}-user`);
+      }
+      yield* item("chat", runId, "reasoning", `item-chat-${turn}-think`);
+      yield* item(
+        "chat",
+        runId,
+        "command_execution",
+        `item-chat-${turn}-cmd`,
+        turn === 7 ? { exitCode: 1, output: "boom\n" } : {},
+      );
+      if (turn === 43) {
+        yield* item("chat", runId, "subagent", "item-chat-43-subagent", {
+          subagentId: "node:chat-sub",
+        });
+        yield* item("chat", runId, "handoff", "item-chat-43-handoff", { summary: "so far" });
+        yield* item("chat", runId, "file_change", "item-chat-43-edit", {
+          status: "failed",
+          diffStr: "-a\n+b\n",
+          oldStr: "a",
+          newStr: "b",
+        });
+        yield* item("chat", runId, "checkpoint", "item-chat-43-checkpoint");
+      }
+      yield* assistant("chat", runId, `item-chat-${turn}-answer`);
+    }
+    yield* w.record("subagent.updated", "subagent", "chat", {
+      id: "node:chat-sub",
+      threadId: "chat",
+      runId: "run-chat-43",
+      parentNodeId: "node:chat-a",
+      providerThreadId: "pt-chat-sub",
+      startedAt: iso(4),
+    });
+    yield* w.events("chat", 3);
+
+    // agent: one run of 170 answers and no user turn, so pages stop at 75 rows. Its stop request
+    // comes first and its interrupt result last, on different pages.
+    yield* w.thread("agent", {});
+    yield* w.run("agent", "run-agent", 1, "completed");
+    yield* item("agent", "run-agent", "run_interrupt_request", "item-agent-stop");
+    for (let index = 1; index <= 170; index++) {
+      yield* assistant("agent", "run-agent", `item-agent-${index}`);
+    }
+    yield* item("agent", "run-agent", "run_interrupt_result", "item-agent-steer");
+
+    // hwork: completed runs whose work folds into deferred groups, and a running run.
+    yield* w.thread("hwork", {});
+    yield* w.run("hwork", "run-hw1", 1, "completed");
+    yield* user("hwork", "run-hw1", "item-hw1-user");
+    for (let index = 1; index <= 160; index++) {
+      yield* item("hwork", "run-hw1", "command_execution", `item-hw1-cmd-${index}`);
+    }
+    yield* assistant("hwork", "run-hw1", "item-hw1-answer");
+    yield* w.run("hwork", "run-hw2", 2, "completed");
+    yield* user("hwork", "run-hw2", "item-hw2-user");
+    for (let index = 1; index <= 155; index++) {
+      yield* item("hwork", "run-hw2", "reasoning", `item-hw2-think-${index}`);
+    }
+    yield* user("hwork", "run-hw2", "item-hw2-steer", { inputIntent: "steer" });
+    for (let index = 1; index <= 3; index++) {
+      yield* item("hwork", "run-hw2", "file_change", `item-hw2-edit-${index}`);
+    }
+    yield* assistant("hwork", "run-hw2", "item-hw2-answer");
+    yield* w.run("hwork", "run-hw3", 3, "running");
+    yield* w.attempt("hwork", "run-hw3", "attempt-hw3", 1, { status: "running" });
+    yield* user("hwork", "run-hw3", "item-hw3-user");
+    yield* item("hwork", "run-hw3", "command_execution", "item-hw3-cmd");
+    yield* w.events("hwork", 2);
+
+    // hsrc, hf1 (a run fork of hsrc) and hf2 (a run fork of hf1): two levels of inherited turns.
+    yield* w.thread("hsrc", {});
+    for (let turn = 1; turn <= 25; turn++) {
+      const runId = `run-hsrc-${turn}`;
+      yield* w.run("hsrc", runId, turn, "completed");
+      yield* user("hsrc", runId, `item-hsrc-${turn}-user`);
+      yield* item("hsrc", runId, "reasoning", `item-hsrc-${turn}-think`);
+      yield* assistant("hsrc", runId, `item-hsrc-${turn}-answer`);
+    }
+    yield* w.thread("hf1", {
+      createdAt: iso(400),
+      forkedFrom: runFork("hsrc", "run-hsrc-20"),
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "hsrc" },
+    });
+    for (let turn = 1; turn <= 12; turn++) {
+      const runId = `run-hf1-${turn}`;
+      yield* w.run("hf1", runId, turn, "completed");
+      yield* user("hf1", runId, `item-hf1-${turn}-user`);
+      yield* item("hf1", runId, "reasoning", `item-hf1-${turn}-think`);
+      yield* assistant("hf1", runId, `item-hf1-${turn}-answer`);
+    }
+    yield* w.thread("hf2", {
+      createdAt: iso(500),
+      forkedFrom: runFork("hf1", "run-hf1-8"),
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "hsrc" },
+    });
+    for (let turn = 1; turn <= 6; turn++) {
+      const runId = `run-hf2-${turn}`;
+      yield* w.run("hf2", runId, turn, "completed");
+      yield* user("hf2", runId, `item-hf2-${turn}-user`);
+      yield* item("hf2", runId, "reasoning", `item-hf2-${turn}-think`);
+      yield* assistant("hf2", runId, `item-hf2-${turn}-answer`);
+    }
+    yield* w.events("hf2", 1);
+
+    // hgone: a deleted thread.
+    yield* w.thread("hgone", {});
+    yield* w.run("hgone", "run-hgone", 1, "completed");
+    yield* user("hgone", "run-hgone", "item-hgone-user");
+    yield* w.threadEvent("hgone", "thread.deleted", { updatedAt: iso(3), deletedAt: iso(3) });
+  });
+
 const quote = (value: unknown): string => {
   if (value === null || value === undefined) return "NULL";
   if (typeof value === "number" || typeof value === "bigint") return String(value);
@@ -858,6 +1003,174 @@ const windows = (caseName: string, threadId: string): ReadonlyArray<Case> => [
   ],
 ];
 
+// `getThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, workMode)`, each page
+// encoded as `{ snapshotSequence, items, nextCursor, hasMoreHistory, subagents? }` with the rows
+// and subagents encoded on their own (the response schema's ID table is a wire concern), or the
+// error.
+const encodeProjectedRow = Schema.encodeSync(
+  Schema.toCodecJson(contracts.OrchestrationV2ProjectedTurnItem),
+);
+const encodeSubagent = Schema.encodeSync(Schema.toCodecJson(contracts.OrchestrationV2Subagent));
+
+type HistoryRequest = {
+  threadId: string;
+  cursor?: string;
+  throughEntryId?: string;
+  conversationOnly?: boolean;
+  workMode?: "deferred" | "work";
+  /** Follow `nextCursor` to the start of the history. */
+  walk?: boolean;
+};
+
+const readHistoryPage = (store: any, request: HistoryRequest, cursor: string) =>
+  Effect.gen(function* () {
+    const exit = yield* Effect.exit(
+      store.getThreadHistoryPage(
+        request.threadId,
+        cursor,
+        request.throughEntryId,
+        request.conversationOnly,
+        request.workMode,
+      ),
+    );
+    if (Exit.isSuccess(exit)) {
+      const page = exit.value as Any;
+      return {
+        snapshotSequence: page.snapshotSequence,
+        items: page.items.map(encodeProjectedRow),
+        nextCursor: page.nextCursor,
+        hasMoreHistory: page.hasMoreHistory,
+        ...(page.subagents === undefined ? {} : { subagents: page.subagents.map(encodeSubagent) }),
+      } as Any;
+    }
+    const error = Cause.squash(exit.cause) as Any;
+    if (
+      error?._tag !== "ProjectionStoreThreadNotFoundError" &&
+      error?._tag !== "ProjectionStoreReadError"
+    ) {
+      return yield* Effect.die(error);
+    }
+    return { error: error._tag, threadId: error.threadId } as Any;
+  });
+
+// A cursor past the newest row: by position, since it names no row, so the first page is the
+// newest one.
+const endCursor = (threadId: string) =>
+  Paging.encodeThreadHistoryCursor({
+    snapshotSequence: 0,
+    sourceThreadId: threadId,
+    sourceItemId: "history-end",
+    position: 1_000_000,
+  });
+
+const recordHistory = (
+  store: any,
+  caseName: string,
+  request: HistoryRequest,
+): Effect.Effect<ReadonlyArray<Any>> =>
+  Effect.gen(function* () {
+    const pages: Array<{ cursor: string; page: Any }> = [];
+    let cursor: string | null = request.cursor ?? endCursor(request.threadId);
+    while (cursor !== null && pages.length < 40) {
+      const page: Any = yield* readHistoryPage(store, request, cursor);
+      pages.push({ cursor, page });
+      cursor = request.walk === true && page.hasMoreHistory === true ? page.nextCursor : null;
+    }
+    const { walk: _walk, cursor: _cursor, ...inputs } = request;
+    fs.writeFileSync(
+      path.join(outDir, `history_${caseName}.json`),
+      `${JSON.stringify({ ...inputs, pages })}\n`,
+    );
+    return pages.map((entry) => entry.page);
+  });
+
+const recordHistoryWorld = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  yield* buildHistoryWorld(world(store));
+  const { data } = yield* dumpDatabase;
+  fs.writeFileSync(path.join(outDir, "history.sql"), `${data}\n`);
+  for (const [threadId, name] of [
+    ["chat", "chat"],
+    ["agent", "agent"],
+    ["hf2", "fork_two_levels"],
+    ["hf1", "fork"],
+  ] as const) {
+    for (const conversationOnly of [false, true]) {
+      yield* recordHistory(store, `${name}${conversationOnly ? "_conversation" : ""}`, {
+        threadId,
+        conversationOnly,
+        walk: true,
+      });
+    }
+  }
+  yield* recordHistory(store, "chat_websocket", {
+    threadId: "chat",
+    conversationOnly: true,
+    workMode: "deferred",
+    walk: true,
+  });
+  // From the start forward: jumps whose page reaches back to a target entry. Entries are message
+  // ids, or item ids for rows that have none; a user message's item id is not its entry id.
+  for (const target of [
+    "message:item-chat-1-user",
+    "message:item-chat-5-user",
+    "item-chat-12-cmd",
+    "message:item-chat-24-user",
+    "item-chat-30-wake",
+    "message:item-chat-44-answer",
+    "item-chat-1-user",
+  ]) {
+    for (const conversationOnly of [false, true]) {
+      yield* recordHistory(
+        store,
+        `chat_through_${target.replace(/[^a-z0-9]+/g, "_")}${conversationOnly ? "_conversation" : ""}`,
+        { threadId: "chat", throughEntryId: target, conversationOnly },
+      );
+    }
+  }
+  yield* recordHistory(store, "fork_two_levels_through_source", {
+    threadId: "hf2",
+    throughEntryId: "message:item-hsrc-3-user",
+    walk: true,
+  });
+  // Deferred work: the folded walk, then each folded group read through its own cursor.
+  const folded = yield* recordHistory(store, "work_deferred", {
+    threadId: "hwork",
+    workMode: "deferred",
+    walk: true,
+  });
+  yield* recordHistory(store, "work_plain", { threadId: "hwork", walk: true });
+  yield* recordHistory(store, "work_deferred_conversation", {
+    threadId: "hwork",
+    workMode: "deferred",
+    conversationOnly: true,
+    walk: true,
+  });
+  const anchors = folded.flatMap((page) =>
+    (page.items ?? []).filter((row: Any) => row.item.deferredWork !== undefined),
+  );
+  for (const [index, anchor] of anchors.entries()) {
+    yield* recordHistory(store, `work_group_${index + 1}`, {
+      threadId: "hwork",
+      cursor: anchor.item.deferredWork.cursor,
+      throughEntryId: anchor.sourceItemId,
+      workMode: "work",
+      walk: true,
+    });
+  }
+  // Errors.
+  yield* recordHistory(store, "missing_thread", { threadId: "hmissing" });
+  yield* recordHistory(store, "deleted_thread", { threadId: "hgone" });
+  yield* recordHistory(store, "invalid_cursor", { threadId: "chat", cursor: "bm90IGpzb24" });
+  yield* recordHistory(store, "work_without_anchor_row", {
+    threadId: "hwork",
+    throughEntryId: "item-hw-nosuch",
+    workMode: "work",
+  });
+}).pipe(
+  Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory))),
+);
+
 const program = Effect.gen(function* () {
   yield* recordWorld("world", buildLocalWorld, [
     ["plain", "plain"],
@@ -937,6 +1250,7 @@ const program = Effect.gen(function* () {
       { rowLimit: 5, userTurnLimit: USER_TURNS, anchorItemId: "item-t6-cmd-1", deferWork: true },
     ],
   ]);
+  yield* recordHistoryWorld;
 });
 
 Effect.runPromise(program).then(

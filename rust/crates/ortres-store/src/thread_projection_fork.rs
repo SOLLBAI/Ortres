@@ -102,7 +102,7 @@ fn renumber_visible_turn_items(rows: Vec<Row>, offset: usize) -> Vec<Value> {
 
 /// `makeForkMarkerTurnItem`: the synthetic `fork` item `turn-item:fork:<threadId>`, as Node
 /// encodes it. A fork item's `providerThreadId` is an optional key, and the marker has none.
-fn make_fork_marker_turn_item(
+pub(crate) fn make_fork_marker_turn_item(
     target_thread: &Value,
     source_thread_id: &str,
     source_run_id: &str,
@@ -140,7 +140,10 @@ fn is_rolled_back_before_fork(run: &Value, fork_created_at: i64) -> Option<bool>
 
 /// `forkInheritedRunOrdinals(runs, forkCreatedAt)`: run id to ordinal, without the runs rolled
 /// back before the fork.
-fn fork_inherited_run_ordinals(runs: &[Value], fork_created_at: i64) -> Option<HashMap<&str, f64>> {
+pub(crate) fn fork_inherited_run_ordinals(
+    runs: &[Value],
+    fork_created_at: i64,
+) -> Option<HashMap<&str, f64>> {
     let mut ordinals = HashMap::new();
     for run in runs {
         if is_rolled_back_before_fork(run, fork_created_at)? {
@@ -155,7 +158,9 @@ fn fork_inherited_run_ordinals(runs: &[Value], fork_created_at: i64) -> Option<H
 /// `createInheritedTurnItemVisibility(source)`: rolled-back runs stop hiding their rows (the run
 /// ordinals cut the history instead), except that one with a cancelled attempt counts as
 /// cancelled, so input it never delivered stays hidden.
-fn create_inherited_turn_item_visibility(source: &CanonicalProjection) -> TurnItemVisibility {
+pub(crate) fn create_inherited_turn_item_visibility(
+    source: &CanonicalProjection,
+) -> TurnItemVisibility {
     let cancelled_run_ids: HashSet<&str> = source
         .attempts
         .iter()
@@ -183,7 +188,7 @@ fn create_inherited_turn_item_visibility(source: &CanonicalProjection) -> TurnIt
 }
 
 /// `isTurnItemAtOrBeforeRun`: runless items only come with a v1 import's history.
-fn is_turn_item_at_or_before_run(
+pub(crate) fn is_turn_item_at_or_before_run(
     history_origin: Option<&str>,
     item: &Value,
     run_ordinal_by_id: &HashMap<&str, f64>,

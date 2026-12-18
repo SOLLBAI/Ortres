@@ -2,7 +2,8 @@
 
 Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d, #3098),
 `rust/crates/ortres-store/src/thread_projection_fork.rs` (O49e, #3099) and
-`rust/crates/ortres-store/src/thread_projection_window.rs` (O49f, #3100), and
+`rust/crates/ortres-store/src/thread_projection_window.rs` (O49f, #3100),
+`rust/crates/ortres-store/src/thread_history_page.rs` (O49h, #3102) and
 `rust/crates/ortres-store/src/timeline_page.rs` (O49i, #3103).
 
 - `schema.sql`: the tables and indexes of every `orchestration_v2_projection_*` table and of
@@ -45,6 +46,23 @@ Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d
   keeps); anchors in the thread, its source and its source's source; a fork whose own user
   turns fill the page, so the source is only counted; a fork with no user turn; pending request
   cards; and missing, deleted and rejected threads and sources.
+
+- `history.sql` and `history_<case>.json`: a fourth world of long threads, and
+  `ProjectionStoreV2.getThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly,
+  workMode)` as `{ threadId, throughEntryId?, conversationOnly?, workMode?, pages }`, where each
+  page is `{ cursor, page }` and the page is `{ snapshotSequence, items, nextCursor,
+  hasMoreHistory, subagents? }` with the rows and subagents encoded on their own (the response's
+  ID table is a wire concern), or the error. Walks start from a cursor past the newest row and
+  follow `nextCursor` to the start: `chat` (45 user turns with work rows, a failed command with
+  output, a wake turn, a subagent, a handoff, a failed edit and a checkpoint), `agent` (170 rows
+  and no user turn, its interrupt request and result on different pages), `fork` and
+  `fork_two_levels` (run forks one and two levels deep), each with `conversationOnly` off and
+  on, and `chat_websocket` (`conversationOnly` with `workMode: "deferred"`). `chat_through_*`
+  jump forward from the start to target entries (message ids, item ids, and an item id that is
+  not an entry id), with `conversationOnly` off and on; `fork_two_levels_through_source` targets
+  a row two levels up. `work_*` fold deferred work, and `work_group_<n>` walks each folded group
+  with `workMode: "work"` from its own cursor. `missing_thread`, `deleted_thread`,
+  `invalid_cursor` and `work_without_anchor_row` are Node's errors.
 
 `generate.mts` writes all of them under a fixed clock; its header says how to run it.
 
