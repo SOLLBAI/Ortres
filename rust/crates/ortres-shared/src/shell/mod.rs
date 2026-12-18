@@ -3,6 +3,7 @@
 //! Ported from `packages/shared/src/shell.ts` lines 1–304.
 //! Part 1 holds shared types and mod lines for other parts.
 
+pub mod command_resolution_cache_max_entries;
 pub mod is_command_available;
 pub mod windows_environment_value_command;
 
