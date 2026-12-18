@@ -140,6 +140,9 @@ mod request_url;
 mod reset_credit_coordinator;
 #[path = "resource_monitor/resource_attribution.rs"]
 mod resource_attribution;
+mod resource_monitor {
+    pub mod model;
+}
 mod review_commits;
 mod rpc_initial_items;
 mod rpc_scopes;
