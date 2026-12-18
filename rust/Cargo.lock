@@ -1634,6 +1634,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "pretty_assertions",
+ "rusqlite",
  "serde",
  "serde_json",
  "time",
