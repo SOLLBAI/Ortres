@@ -123,27 +123,88 @@ fn first_utf16_units(text: &str, limit: usize) -> &str {
     &text[..end]
 }
 
+const REVIEW_ACKNOWLEDGEMENT_PREFIX: &str =
+    "<!-- This is an auto-generated reply by CodeRabbit -->";
+
+fn is_js_whitespace(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0009}'..='\u{000D}'
+            | '\u{0020}'
+            | '\u{00A0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+            | '\u{FEFF}'
+    )
+}
+
+fn skip_js_whitespace(text: &str) -> &str {
+    text.trim_start_matches(is_js_whitespace)
+}
+
+fn matches_after_summary(after_summary: &str) -> bool {
+    let action = after_summary.trim_start_matches(|ch: char| !ch.is_alphabetic() && ch != '<');
+    let action = action
+        .strip_prefix("Actions performed")
+        .or_else(|| action.strip_prefix("Action performed"));
+    let Some(rest) = action else {
+        return false;
+    };
+    let Some(rest) = rest.strip_prefix("</summary>") else {
+        return false;
+    };
+    let rest = skip_js_whitespace(rest);
+    let rest = if rest.starts_with("<dl>") {
+        let Some(rest) = rest.strip_prefix("<dl>") else {
+            return false;
+        };
+        let rest = skip_js_whitespace(rest);
+        let Some(rest) = rest.strip_prefix("<dd>") else {
+            return false;
+        };
+        let rest = skip_js_whitespace(rest);
+        let Some(rest) = rest.strip_prefix("<br>") else {
+            return false;
+        };
+        skip_js_whitespace(rest)
+    } else {
+        rest
+    };
+    rest.starts_with("Full review triggered.") || rest.starts_with("Review triggered.")
+}
+
 fn is_review_acknowledgement(remark: &PullRequestComment) -> bool {
     let author = match &remark.author {
-        Some(a) => a.login.to_lowercase().replace("[bot]", ""),
+        Some(a) => {
+            let login = a.login.to_lowercase();
+            match login.strip_suffix("[bot]") {
+                Some(stripped) => stripped.to_owned(),
+                None => login,
+            }
+        }
         None => return false,
     };
     if author != "coderabbitai" {
         return false;
     }
     let body_slice = first_utf16_units(&remark.body, 1000);
-    if !body_slice.contains("<!-- This is an auto-generated reply by CodeRabbit -->") {
+    let Some(prefix_index) = body_slice.find(REVIEW_ACKNOWLEDGEMENT_PREFIX) else {
         return false;
+    };
+    let mut search = prefix_index + REVIEW_ACKNOWLEDGEMENT_PREFIX.len();
+    while let Some(relative) = body_slice[search..].find("<summary>") {
+        let summary_index = search + relative;
+        if matches_after_summary(&body_slice[summary_index + "<summary>".len()..]) {
+            return true;
+        }
+        search = summary_index + 1;
     }
-    if !body_slice.contains("<summary>") {
-        return false;
-    }
-    let lower = body_slice.to_lowercase();
-    let has_actions = lower.contains("action performed") || lower.contains("actions performed");
-    if !has_actions {
-        return false;
-    }
-    lower.contains("full review triggered") || lower.contains("review triggered")
+    false
 }
 
 #[derive(Debug, Clone)]
@@ -695,5 +756,49 @@ mod tests {
             edited_at: None,
         };
         assert!(!is_review_acknowledgement(&remark));
+    }
+
+    fn coderabbit_remark(body: &str) -> PullRequestComment {
+        PullRequestComment {
+            id: "remark-ack".to_string(),
+            author: Some(Author {
+                login: "coderabbitai[bot]".to_string(),
+            }),
+            body: body.to_string(),
+            created_at: "2026-10-02T12:00:00.000Z".to_string(),
+            edited_at: None,
+        }
+    }
+
+    #[test]
+    fn review_acknowledgement_requires_ordered_coderabbit_structure() {
+        let prefix = "<!-- This is an auto-generated reply by CodeRabbit -->";
+        assert!(is_review_acknowledgement(&coderabbit_remark(&format!(
+            "{prefix}\n<summary>Actions performed</summary>\n<dl>\n<dd>\n<br>\nFull review triggered."
+        ))));
+        assert!(is_review_acknowledgement(&coderabbit_remark(&format!(
+            "junk {prefix}<summary> Action performed</summary> Review triggered."
+        ))));
+        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
+            "{prefix}\nFull review triggered. <summary>Actions performed</summary>"
+        ))));
+        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
+            "{prefix}\n<summary>Actions performed</summary>\nfull review triggered."
+        ))));
+        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
+            "{prefix}\n<Summary>Actions performed</Summary> Full review triggered."
+        ))));
+        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
+            "{prefix}\n<summary>Note: Actions performed</summary> Full review triggered."
+        ))));
+        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
+            "{prefix}\n<summary>Actions performed</summary> <dl><br><dd>Review triggered."
+        ))));
+        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
+            "{prefix}\nActions performed <summary>Full review triggered.</summary>"
+        ))));
+        assert!(!is_review_acknowledgement(&coderabbit_remark(
+            "<summary>Actions performed</summary> Full review triggered."
+        )));
     }
 }
