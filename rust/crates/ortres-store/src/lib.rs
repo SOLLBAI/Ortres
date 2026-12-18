@@ -11,6 +11,7 @@ pub mod pull_request_watch;
 pub mod recovery_thread_ids;
 pub mod run_checks;
 pub mod runtime_request_payload;
+pub mod search_snippet;
 pub mod shell_count_rows;
 pub mod shell_latest_run;
 pub mod shell_pending_request;
