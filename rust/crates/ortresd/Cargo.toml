@@ -18,6 +18,7 @@ ortres-fs = { path = "../ortres-fs" }
 ortres-paths = { path = "../ortres-paths" }
 ortres-protocol = { path = "../ortres-protocol" }
 ortres-shared = { path = "../ortres-shared" }
+ortres-store = { path = "../ortres-store" }
 p256.workspace = true
 rusqlite = "0.44"
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "http2", "rustls-tls-manual-roots"] }

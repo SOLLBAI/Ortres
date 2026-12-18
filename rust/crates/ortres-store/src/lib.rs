@@ -29,6 +29,7 @@ pub mod thread_issues_guest_share;
 pub mod thread_lookups;
 pub mod thread_origin_fields;
 pub mod thread_payload;
+pub mod thread_search;
 pub mod thread_small_fields;
 pub mod thread_wait;
 pub mod tool_output_attachments;

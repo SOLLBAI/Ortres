@@ -1836,7 +1836,10 @@ dependencies = [
 name = "ortres-store"
 version = "0.1.0"
 dependencies = [
+ "icu_normalizer",
+ "icu_properties",
  "ortres-paths",
+ "ortres-shared",
  "pretty_assertions",
  "rusqlite",
  "serde_json",
@@ -1883,6 +1886,7 @@ dependencies = [
  "ortres-paths",
  "ortres-protocol",
  "ortres-shared",
+ "ortres-store",
  "p256",
  "pretty_assertions",
  "reqwest",

@@ -22,6 +22,7 @@ const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
 const BROWSE: &str = "filesystem.browse";
 const GET_THREAD_TITLES: &str = "orchestration.getThreadTitles";
 const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
+const SEARCH_THREADS: &str = "orchestration.searchThreads";
 const GET_TURN_ITEM: &str = "orchestration.getTurnItem";
 const GET_TURN_DIFF: &str = "orchestration.getTurnDiff";
 const GET_FULL_THREAD_DIFF: &str = "orchestration.getFullThreadDiff";
@@ -87,6 +88,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(is_valid_thread_ids)
                     }
                     Some(GET_TURN_ITEM) => payload.is_some_and(is_valid_get_turn_item),
+                    Some(SEARCH_THREADS) => payload.is_some_and(|payload| {
+                        crate::thread_search_rpcs::parse_search_threads(payload).is_some()
+                    }),
                     Some(GET_TURN_DIFF) => {
                         payload.is_some_and(crate::turn_diff::is_valid_turn_diff_input)
                     }
@@ -396,6 +400,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | BROWSE
             | GET_THREAD_TITLES
             | GET_THREAD_LINK_METADATA
+            | SEARCH_THREADS
             | GET_TURN_ITEM
             | GET_TURN_DIFF
             | GET_FULL_THREAD_DIFF
@@ -534,6 +539,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let peer_db = db.clone();
     let titles_scopes = scopes.clone();
     let titles_db = db.clone();
+    let thread_search_scopes = scopes.clone();
+    let thread_search_db = db.clone();
     let link_scopes = scopes.clone();
     let link_db = db.clone();
     let turn_item_scopes = scopes.clone();
@@ -815,6 +822,25 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 read_db(move || {
                     db.read(|connection| {
                         crate::thread_titles::link_metadata_answer(connection, &ids)
+                    })
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(SEARCH_THREADS, move |payload, _| {
+            let scopes = thread_search_scopes.clone();
+            let db = thread_search_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let request = crate::thread_search_rpcs::parse_search_threads(&payload)
+                    .ok_or_else(hand_back)?;
+                let now = crate::thread_search_rpcs::now_ms();
+                read_db(move || {
+                    db.read(|connection| {
+                        crate::thread_search_rpcs::search_threads_rpc_answer(
+                            connection, &request, now,
+                        )
                     })
                 })
                 .await
