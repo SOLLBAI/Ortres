@@ -102,6 +102,9 @@ mod provider_installation_gate;
 mod provider {
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
+    pub mod drivers {
+        pub mod claude_skill_dispatch;
+    }
 }
 mod proxy;
 #[path = "pull_request/pull_request_viewed_files.rs"]
