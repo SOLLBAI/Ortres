@@ -58,6 +58,11 @@ mod desktop_update {
 mod device;
 mod diff_contents;
 mod file_search;
+mod forge {
+    pub mod ssh {
+        pub mod errors;
+    }
+}
 mod git;
 mod git_branch_run;
 mod git_command_error;
@@ -78,6 +83,8 @@ mod http_cors;
 mod ignore_patterns;
 mod image_mime;
 mod inference;
+#[path = "inference/inference_image_verdicts.rs"]
+mod inference_image_verdicts;
 #[path = "inference/inference_stops.rs"]
 mod inference_stops;
 mod internal;
@@ -97,6 +104,10 @@ mod local_engine_adapters;
 #[path = "policy/managed_updates.rs"]
 mod managed_updates;
 mod marketplace;
+mod mcp_apps {
+    #[path = "mcp_app_snapshot.rs"]
+    pub mod mcp_app_snapshot;
+}
 #[path = "mcp/toolkits/attachment/input.rs"]
 mod mcp_attachment_input;
 mod methods;
@@ -112,6 +123,7 @@ mod peer_links;
 mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
+mod process_runner;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
@@ -128,11 +140,15 @@ mod provider {
         #[path = "antigravity_client_files.rs"]
         pub mod antigravity_client_files;
     }
+    #[path = "claude_usage_limits.rs"]
+    pub mod claude_usage_limits;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
     pub mod drivers {
         pub mod claude_skill_dispatch;
     }
+    #[path = "provider_compatibility.rs"]
+    pub mod provider_compatibility;
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     #[path = "unavailable_provider_snapshot.rs"]
@@ -152,6 +168,8 @@ mod reset_credit_coordinator;
 mod resource_attribution;
 mod resource_monitor {
     pub mod model;
+    pub mod native_monitor_client;
+    pub mod resource_monitor_binary;
 }
 mod review_commits;
 mod rpc_initial_items;
@@ -181,6 +199,8 @@ mod speech {
 }
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
+#[path = "utils/subscribe_before_snapshot.rs"]
+mod subscribe_before_snapshot;
 mod task_detail;
 mod task_folder;
 #[path = "tasks/task_rollup.rs"]
