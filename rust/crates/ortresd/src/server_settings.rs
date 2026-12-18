@@ -1,9 +1,9 @@
-//! `server.getSettings` (apps/server/src/ws.ts) for settings that hold no secret.
+//! `server.getSettings` (apps/server/src/ws.ts).
 //!
 //! Node answers with `redactServerSettingsForClient(getMaterializedSettings, settingsClient)`
-//! (apps/server/src/serverSettings.ts). This port answers only when that pipeline provably
-//! has nothing to redact, materialize, migrate or lock, so the answer is the same for every
-//! `SettingsClient`; anything else goes back to Node:
+//! (apps/server/src/serverSettings.ts). This port answers only when it can follow that pipeline
+//! exactly for the connection's `SettingsClient` ([`SettingsClient::from_query`], ws.ts
+//! `readSettingsClient`); anything else goes back to Node:
 //!
 //! - an administrator's policy (`managed.withDefaults`, `applyLocks`, `applyLimits`);
 //! - a file that is missing, unreadable, not UTF-8, starts with a BOM, or that
@@ -22,7 +22,13 @@
 //! Provider instance `environment` variables are answered: `materializeSettingsSecrets` then
 //! `redactServerSettingsForClient` leave each one in a form that never depends on the secret
 //! (see [`environment_variable`]), and `mapSettingsSecretValues` does not touch them, so the
-//! answer is still the same for every `SettingsClient`.
+//! answer is the same for every `SettingsClient`.
+//!
+//! `cloudSpeechCredentials` field secrets are answered (see [`field_secret`]): `""`, the
+//! `SECRET_REDACTED` marker of a stored secret (Node only reveals whether the stored file decodes
+//! to a non-empty text), and a `SecretReference`, which a client without `secretReferences` gets
+//! as `SECRET_REDACTED`. An inline value goes to Node, which moves it to the store and rewrites
+//! the file on load.
 //!
 //! The file is read on every request, so a hand edit or a `server.updateSettings` that Node
 //! wrote is seen at once; Node's cache follows the same file through its watcher.
@@ -139,8 +145,7 @@ const OPTIONAL_FIELDS: [&str; 3] = ["idleCompaction", "defaultThreadEnvMode", "u
 /// Fields `mapSettingsSecrets` (apps/server/src/settingsSecrets.ts) walks, plus
 /// `projectSettingsOverrides`, whose unknown keys round-trip. A file holding any of them goes to
 /// Node. `providerInstances` is decoded here, under the narrower rules of `provider_instances`.
-const SECRET_BEARING_FIELDS: [&str; 10] = [
-    "cloudSpeechCredentials",
+const SECRET_BEARING_FIELDS: [&str; 9] = [
     "deviceHosts",
     "easDeviceHosts",
     "simlockDeviceHosts",
@@ -247,9 +252,78 @@ const TEXT_GENERATION_FALLBACK_DRIVERS: [&str; 8] = [
     "antigravity",
 ];
 
+/// `SECRET_REDACTED` (apps/server/src/settingsSecrets.ts): six U+2022 BULLET characters.
+pub const SECRET_REDACTED: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
+
+/// `CLIENT_CAPABILITIES_QUERY_PARAM` (packages/contracts/src/environment.ts).
+const CLIENT_CAPABILITIES_QUERY_PARAM: &str = "clientCapabilities";
+
+/// `SettingsClient` (serverSettings.ts): what the connected client can decode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SettingsClient {
+    /// `SETTINGS_SECRET_REFERENCES_CAPABILITY`: secret fields may hold a `SecretReference`.
+    pub secret_references: bool,
+    /// `HTTP_USAGE_LIMIT_SOURCES_CAPABILITY`: usage limit sources of every kind.
+    pub http_usage_limit_sources: bool,
+}
+
+/// `application/x-www-form-urlencoded` decoding of one name or value, as `URLSearchParams`
+/// does: `+` is a space, `%XX` a byte, anything else as is; then UTF-8 with replacement.
+fn form_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let hex = |offset: usize| {
+            bytes
+                .get(index + offset)
+                .and_then(|digit| char::from(*digit).to_digit(16))
+        };
+        match (byte, hex(1), hex(2)) {
+            (b'+', _, _) => {
+                out.push(b' ');
+                index += 1;
+            }
+            (b'%', Some(high), Some(low)) => {
+                out.push(u8::try_from(high * 16 + low).unwrap_or(0));
+                index += 3;
+            }
+            _ => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+impl SettingsClient {
+    /// `readSettingsClient(url)` in ws.ts: `url.searchParams.get("clientCapabilities")`, split
+    /// on `,`, each capability matched exactly.
+    pub fn from_query(query: &str) -> Self {
+        let capabilities = query
+            .split('&')
+            .filter(|pair| !pair.is_empty())
+            .find_map(|pair| {
+                let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+                (form_decode(name) == CLIENT_CAPABILITIES_QUERY_PARAM).then(|| form_decode(value))
+            });
+        let has = |capability: &str| {
+            capabilities
+                .as_deref()
+                .is_some_and(|list| list.split(',').any(|item| item == capability))
+        };
+        Self {
+            secret_references: has("settingsSecretReferences"),
+            http_usage_limit_sources: has("httpUsageLimitSources"),
+        }
+    }
+}
+
 /// Node's `server.getSettings` answer for the settings file at `path`, or `None` for Node to
 /// answer. `managed_policy` says an administrator's policy applies.
-pub fn get_settings(path: &Path, managed_policy: bool) -> Option<Value> {
+pub fn get_settings(path: &Path, managed_policy: bool, client: SettingsClient) -> Option<Value> {
     if managed_policy {
         return None;
     }
@@ -257,12 +331,12 @@ pub fn get_settings(path: &Path, managed_policy: bool) -> Option<Value> {
     let raw = std::fs::read(path).ok()?;
     // `ServerConfig.secretsDir` is `<stateDir>/secrets`, beside `settings.json`.
     let secrets_dir = path.parent()?.join("secrets");
-    answer_from_file(&String::from_utf8(raw).ok()?, &secrets_dir)
+    answer_from_file(&String::from_utf8(raw).ok()?, &secrets_dir, client)
 }
 
-/// The answer for this settings file text, the same for every `SettingsClient`. `secrets_dir`
-/// is `ServerSecretStore`'s folder, only checked for files Node would read.
-pub fn answer_from_file(text: &str, secrets_dir: &Path) -> Option<Value> {
+/// The answer for this settings file text and `client`. `secrets_dir` is `ServerSecretStore`'s
+/// folder, only checked for files Node would read.
+pub fn answer_from_file(text: &str, secrets_dir: &Path, client: SettingsClient) -> Option<Value> {
     // Node reads the BOM as text and its JSON parser rejects it; leave the outcome to Node.
     if text.starts_with('\u{feff}') {
         return None;
@@ -300,6 +374,12 @@ pub fn answer_from_file(text: &str, secrets_dir: &Path) -> Option<Value> {
     );
     for (name, value) in secret_bearing_defaults() {
         fields.insert(name.to_owned(), value);
+    }
+    if let Some(credentials) = file.get("cloudSpeechCredentials") {
+        fields.insert(
+            "cloudSpeechCredentials".to_owned(),
+            cloud_speech_credentials(credentials, secrets_dir, client)?,
+        );
     }
 
     // `withStoredTextGenerationIntent`.
@@ -471,24 +551,120 @@ fn secret_reference(value: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
-/// Whether `ServerSecretStore.get` succeeds for `name`: the file is missing (`NotFound`) or can
-/// be read. Its bytes are read and dropped; they never reach the answer.
-fn stored_secret_readable(secrets_dir: &Path, name: &str) -> bool {
+/// What `ServerSecretStore.get(name)` gives, as far as an answer can depend on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StoredSecret {
+    /// No file (`NotFound`): `Option.none()`.
+    Missing,
+    /// A file that `TextDecoder` decodes to `""`: no bytes, or only a UTF-8 BOM.
+    Empty,
+    /// A file that decodes to a non-empty text.
+    Present,
+}
+
+/// `ServerSecretStore.get(name)`, or `None` when Node's read would fail (anything but a missing
+/// file). Only the length and the first three bytes are kept; the rest is read into a scratch
+/// buffer and dropped, so no secret reaches the answer.
+fn stored_secret(secrets_dir: &Path, name: &str) -> Option<StoredSecret> {
     use std::io::Read;
     let path = secrets_dir.join(format!("{name}.bin"));
-    match std::fs::File::open(&path) {
-        Ok(mut file) => {
-            let mut sink = [0u8; 4096];
-            loop {
-                match file.read(&mut sink) {
-                    Ok(0) => return true,
-                    Ok(_) => {}
-                    Err(_) => return false,
-                }
-            }
+    let mut file = match std::fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some(StoredSecret::Missing);
         }
-        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        Err(_) => return None,
+    };
+    let mut sink = [0u8; 4096];
+    let mut head = [0u8; 3];
+    let mut length = 0usize;
+    loop {
+        match file.read(&mut sink) {
+            Ok(0) => break,
+            Ok(read) => {
+                for (offset, byte) in sink[..read].iter().enumerate() {
+                    if let Some(slot) = head.get_mut(length + offset) {
+                        *slot = *byte;
+                    }
+                }
+                length += read;
+            }
+            Err(_) => return None,
+        }
     }
+    sink.fill(0);
+    let only_bom = length == 3 && head == [0xef, 0xbb, 0xbf];
+    head.fill(0);
+    Some(if length == 0 || only_bom {
+        StoredSecret::Empty
+    } else {
+        StoredSecret::Present
+    })
+}
+
+/// One field secret (`SettingsSecretValue`) as Node sends it to `client`, after the decode,
+/// `moveInlineSettingsSecrets`, `materializeSettingsSecrets` and `redactServerSettingsForClient`:
+///
+/// - `""` stays `""`;
+/// - `SECRET_REDACTED` makes Node read `secret_name`: a text that decodes non-empty answers
+///   `SECRET_REDACTED`, a missing or empty one `""`, a failed read fails Node's RPC (hand back);
+/// - a `SecretReference` is the reference for a `secretReferences` client and
+///   `SECRET_REDACTED` for any other;
+/// - any other text is an inline secret Node moves to the store and writes back, or a value its
+///   `TrimmedString` would trim: Node's.
+fn field_secret(
+    stored: &Value,
+    secret_name: &str,
+    secrets_dir: &Path,
+    client: SettingsClient,
+) -> Option<Value> {
+    let redacted = || Value::String(SECRET_REDACTED.to_owned());
+    match stored {
+        Value::String(text) if text.is_empty() => Some(Value::String(String::new())),
+        Value::String(text) if text == SECRET_REDACTED => {
+            Some(match stored_secret(secrets_dir, secret_name)? {
+                StoredSecret::Present => redacted(),
+                StoredSecret::Missing | StoredSecret::Empty => Value::String(String::new()),
+            })
+        }
+        Value::String(_) => None,
+        reference => {
+            let reference = secret_reference(reference)?;
+            Some(if client.secret_references {
+                reference
+            } else {
+                redacted()
+            })
+        }
+    }
+}
+
+/// `CloudSpeechCredentials`: each provider's `SettingsSecretValue` (default `""`), stored as
+/// `voice-cloud-<provider>`. A key the struct does not list goes to Node.
+fn cloud_speech_credentials(
+    value: &Value,
+    secrets_dir: &Path,
+    client: SettingsClient,
+) -> Option<Value> {
+    const PROVIDERS: [&str; 3] = ["openai", "xai", "openrouter"];
+    let entry = value.as_object()?;
+    if entry.keys().any(|key| !PROVIDERS.contains(&key.as_str())) {
+        return None;
+    }
+    let mut out = Map::new();
+    for provider in PROVIDERS {
+        let answer = match entry.get(provider) {
+            None => Value::String(String::new()),
+            Some(stored) => field_secret(
+                stored,
+                &format!("voice-cloud-{provider}"),
+                secrets_dir,
+                client,
+            )?,
+        };
+        out.insert(provider.to_owned(), answer);
+    }
+    Some(Value::Object(out))
 }
 
 /// One environment variable as Node sends it, after `ProviderInstanceEnvironmentVariable`'s
@@ -543,9 +719,7 @@ fn environment_variable(instance_id: &str, value: &Value, secrets_dir: &Path) ->
             crate::auth_utils::base64_url_encode(instance_id),
             crate::auth_utils::base64_url_encode(&name)
         );
-        if !stored_secret_readable(secrets_dir, &secret_name) {
-            return None;
-        }
+        stored_secret(secrets_dir, &secret_name)?;
     }
     if value_redacted || !text.is_empty() {
         out.insert("valueRedacted".to_owned(), Value::Bool(true));
@@ -657,7 +831,11 @@ mod tests {
 
     /// The answer with no secret store folder (every stored secret is missing).
     fn answer(text: &str) -> Option<Value> {
-        answer_from_file(text, Path::new("<no secrets folder>"))
+        answer_from_file(
+            text,
+            Path::new("<no secrets folder>"),
+            SettingsClient::default(),
+        )
     }
 
     fn fixture_secrets(fixture: &str) -> PathBuf {
@@ -713,6 +891,13 @@ mod tests {
         read(golden_dir().join("fixtures").join(fixture).join(name))
     }
 
+    fn client_of(golden: &Golden) -> SettingsClient {
+        SettingsClient {
+            secret_references: golden.client["secretReferences"] == Value::Bool(true),
+            http_usage_limit_sources: golden.client["httpUsageLimitSources"] == Value::Bool(true),
+        }
+    }
+
     fn expect(fixture: &str, file: &str, expected: &Value, rust: &Option<Value>) {
         match expected.as_str() {
             Some("answers") => assert!(rust.is_some(), "{fixture} {file}: Rust handed back"),
@@ -747,22 +932,31 @@ mod tests {
                     "{fixture}: missing client {secret_references}/{http_sources}"
                 );
             }
-            let input = answer_from_file(&fixture_text(fixture, false), &fixture_secrets(fixture));
-            expect(fixture, "settings.json", &expectation["input"], &input);
-            // Node answered from the file as it left it; compare with that file.
-            let after = answer_from_file(&fixture_text(fixture, true), &fixture_secrets(fixture));
-            expect(
-                fixture,
-                "settings.after.json",
-                &expectation["after"],
-                &after,
-            );
-            if let Some(after) = after {
-                let rust_text = serde_json::to_string(&after).unwrap();
-                for golden in node {
-                    // Byte for byte with what Node sent, for every SettingsClient.
+            for golden in node {
+                let client = client_of(golden);
+                let input = answer_from_file(
+                    &fixture_text(fixture, false),
+                    &fixture_secrets(fixture),
+                    client,
+                );
+                expect(fixture, "settings.json", &expectation["input"], &input);
+                // Node answered from the file as it left it; compare with that file.
+                let after = answer_from_file(
+                    &fixture_text(fixture, true),
+                    &fixture_secrets(fixture),
+                    client,
+                );
+                expect(
+                    fixture,
+                    "settings.after.json",
+                    &expectation["after"],
+                    &after,
+                );
+                if let Some(after) = after {
+                    // Byte for byte with what Node sent this SettingsClient.
                     assert_eq!(
-                        rust_text, golden.value_text,
+                        serde_json::to_string(&after).unwrap(),
+                        golden.value_text,
                         "{fixture} for client {}",
                         golden.client
                     );
@@ -779,7 +973,11 @@ mod tests {
             if expectation["migratesOnLoad"] == Value::Bool(true) {
                 migrating += 1;
                 assert_eq!(
-                    answer_from_file(&fixture_text(fixture, false), &fixture_secrets(fixture)),
+                    answer_from_file(
+                        &fixture_text(fixture, false),
+                        &fixture_secrets(fixture),
+                        SettingsClient::default()
+                    ),
                     None,
                     "{fixture}: Node migrates this file"
                 );
@@ -809,6 +1007,122 @@ mod tests {
                     &rest[..rest.len().min(40)]
                 );
             }
+        }
+    }
+
+    #[test]
+    fn reads_the_settings_client_like_ws_ts() {
+        let client = |query: &str| SettingsClient::from_query(query);
+        assert_eq!(client(""), SettingsClient::default());
+        assert_eq!(
+            client("orchestrationProtocol=2&clientCapabilities=settingsSecretReferences"),
+            SettingsClient {
+                secret_references: true,
+                http_usage_limit_sources: false
+            }
+        );
+        assert_eq!(
+            client("clientCapabilities=httpUsageLimitSources%2CsettingsSecretReferences"),
+            SettingsClient {
+                secret_references: true,
+                http_usage_limit_sources: true
+            }
+        );
+        // `searchParams.get` reads the first pair only; items match exactly.
+        assert_eq!(
+            client("clientCapabilities=x&clientCapabilities=settingsSecretReferences"),
+            SettingsClient::default()
+        );
+        assert_eq!(
+            client("clientCapabilities=settingsSecretReferences+"),
+            SettingsClient::default()
+        );
+        assert_eq!(
+            client("client%43apabilities=httpUsageLimitSources"),
+            SettingsClient {
+                secret_references: false,
+                http_usage_limit_sources: true
+            }
+        );
+    }
+
+    #[test]
+    fn answers_cloud_speech_field_secrets_per_client() {
+        let secrets = tempfile::tempdir().unwrap();
+        let file = |credentials: &str| {
+            format!(r#"{{"projectSettingsFolded":true,"cloudSpeechCredentials":{credentials}}}"#)
+        };
+        let speech = |credentials: &str, client: SettingsClient| {
+            answer_from_file(&file(credentials), secrets.path(), client)
+                .map(|answer| answer["cloudSpeechCredentials"].clone())
+        };
+        let new_client = SettingsClient {
+            secret_references: true,
+            http_usage_limit_sources: false,
+        };
+        let reference = r#"{"provider":"vault","reference":" op://Fake/x ","extra":1}"#;
+        let stored = format!(
+            r#"{{"openai":"{SECRET_REDACTED}","xai":{reference},"openrouter":"{SECRET_REDACTED}"}}"#
+        );
+        std::fs::write(
+            secrets.path().join("voice-cloud-openai.bin"),
+            "fake-voice-0009",
+        )
+        .unwrap();
+        // openrouter has no stored file: Node reads "" and answers "".
+        assert_eq!(
+            speech(&stored, SettingsClient::default()),
+            Some(
+                serde_json::json!({ "openai": SECRET_REDACTED, "xai": SECRET_REDACTED, "openrouter": "" })
+            )
+        );
+        assert_eq!(
+            speech(&stored, new_client),
+            Some(serde_json::json!({
+                "openai": SECRET_REDACTED,
+                "xai": { "provider": "vault", "reference": "op://Fake/x" },
+                "openrouter": ""
+            }))
+        );
+        // A stored file that decodes to "" (empty, or a BOM alone) answers "".
+        for empty in [&b""[..], &[0xef, 0xbb, 0xbf][..]] {
+            std::fs::write(secrets.path().join("voice-cloud-openai.bin"), empty).unwrap();
+            assert_eq!(
+                speech(&stored, SettingsClient::default()).unwrap()["openai"],
+                ""
+            );
+        }
+        std::fs::write(
+            secrets.path().join("voice-cloud-openai.bin"),
+            [0xef, 0xbb, 0xbf, b'k'],
+        )
+        .unwrap();
+        assert_eq!(
+            speech(&stored, SettingsClient::default()).unwrap()["openai"],
+            SECRET_REDACTED
+        );
+        // A store Node cannot read fails its RPC.
+        std::fs::remove_file(secrets.path().join("voice-cloud-openai.bin")).unwrap();
+        std::fs::create_dir(secrets.path().join("voice-cloud-openai.bin")).unwrap();
+        assert_eq!(speech(&stored, SettingsClient::default()), None);
+        // Missing keys default to "".
+        assert_eq!(
+            speech("{}", SettingsClient::default()),
+            Some(serde_json::json!({ "openai": "", "xai": "", "openrouter": "" }))
+        );
+        // Inline secrets (Node moves them and writes), untrimmed text, unknown keys, bad
+        // references and non-objects go to Node.
+        for credentials in [
+            r#"{"openai":"fake-inline-0009"}"#,
+            r#"{"openai":" "}"#,
+            r#"{"google":""}"#,
+            r#"{"openai":{"provider":"vault"}}"#,
+            r#"{"openai":1}"#,
+            r#"{"openai":null}"#,
+            "[]",
+            "null",
+        ] {
+            assert_eq!(speech(credentials, new_client), None, "{credentials}");
         }
     }
 
@@ -910,7 +1224,7 @@ b"}}]"#,
         let file = r#"{"projectSettingsFolded":true,"providerInstances":{"codex":{"driver":"codex","enabled":true,"environment":[{"name":"FAKE_STORED","sensitive":true,"valueRedacted":true}]}}}"#;
         let secrets = tempfile::tempdir().unwrap();
         // Missing: Node reads "" and answers.
-        let answered = answer_from_file(file, secrets.path()).unwrap();
+        let answered = answer_from_file(file, secrets.path(), SettingsClient::default()).unwrap();
         assert_eq!(
             answered["providerInstances"]["codex"]["environment"][0],
             serde_json::json!({ "name": "FAKE_STORED", "value": "", "sensitive": true, "valueRedacted": true })
@@ -918,16 +1232,19 @@ b"}}]"#,
         // Readable: the stored value never reaches the answer.
         let name = "provider-env-Y29kZXg-RkFLRV9TVE9SRUQ.bin";
         std::fs::write(secrets.path().join(name), "fake-stored-env-0009").unwrap();
-        let with_file = answer_from_file(file, secrets.path()).unwrap();
+        let with_file = answer_from_file(file, secrets.path(), SettingsClient::default()).unwrap();
         assert_eq!(with_file, answered);
         assert!(!serde_json::to_string(&with_file).unwrap().contains("fake-"));
         // Unreadable (a folder): Node's `ServerSecretStore.get` fails, so Node answers.
         std::fs::remove_file(secrets.path().join(name)).unwrap();
         std::fs::create_dir(secrets.path().join(name)).unwrap();
-        assert_eq!(answer_from_file(file, secrets.path()), None);
+        assert_eq!(
+            answer_from_file(file, secrets.path(), SettingsClient::default()),
+            None
+        );
         // An unflagged sensitive value is never read from the store.
         let unflagged = file.replace(r#","valueRedacted":true"#, "");
-        assert!(answer_from_file(&unflagged, secrets.path()).is_some());
+        assert!(answer_from_file(&unflagged, secrets.path(), SettingsClient::default()).is_some());
     }
 
     #[test]
@@ -955,18 +1272,18 @@ b"}}]"#,
     fn reads_the_file_each_time_and_hands_back_without_one() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        assert_eq!(get_settings(&path, false), None);
+        assert_eq!(get_settings(&path, false, SettingsClient::default()), None);
         std::fs::write(&path, r#"{"projectSettingsFolded":true}"#).unwrap();
-        let first = get_settings(&path, false).unwrap();
-        assert_eq!(get_settings(&path, true), None);
+        let first = get_settings(&path, false, SettingsClient::default()).unwrap();
+        assert_eq!(get_settings(&path, true, SettingsClient::default()), None);
         std::fs::write(
             &path,
             r#"{"projectSettingsFolded":true,"defaultTheme":"x"}"#,
         )
         .unwrap();
-        let second = get_settings(&path, false).unwrap();
+        let second = get_settings(&path, false, SettingsClient::default()).unwrap();
         assert_ne!(first, second);
         std::fs::write(&path, [0xff, 0xfe]).unwrap();
-        assert_eq!(get_settings(&path, false), None);
+        assert_eq!(get_settings(&path, false, SettingsClient::default()), None);
     }
 }
