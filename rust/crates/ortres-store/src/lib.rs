@@ -37,6 +37,7 @@ pub mod thread_projection_window;
 pub mod thread_search;
 pub mod thread_small_fields;
 pub mod thread_wait;
+pub mod timeline_page;
 pub mod tool_output_attachments;
 pub mod turn_item_payload;
 pub mod visible_item_count;
