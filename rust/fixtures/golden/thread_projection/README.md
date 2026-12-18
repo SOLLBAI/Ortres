@@ -1,10 +1,12 @@
 # Thread projection goldens
 
 Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d, #3098),
-`rust/crates/ortres-store/src/thread_projection_fork.rs` (O49e, #3099) and
+`rust/crates/ortres-store/src/thread_projection_fork.rs` (O49e, #3099),
 `rust/crates/ortres-store/src/thread_projection_window.rs` (O49f, #3100),
-`rust/crates/ortres-store/src/thread_projection_wire.rs` and
-`rust/crates/ortresd/src/thread_projection_rpcs.rs` (O49g, #3101).
+`rust/crates/ortres-store/src/thread_projection_wire.rs`,
+`rust/crates/ortresd/src/thread_projection_rpcs.rs` (O49g, #3101),
+`rust/crates/ortres-store/src/thread_history_page.rs` (O49h, #3102) and
+`rust/crates/ortres-store/src/timeline_page.rs` (O49i, #3103).
 
 - `schema.sql`: the tables and indexes of every `orchestration_v2_projection_*` table and of
   `orchestration_events` (where a snapshot reads its sequence), from a
@@ -56,5 +58,47 @@ Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d
   failed diff, long subagent bodies, a handoff summary, a checkpoint over 200 files, plans and
   handoffs outside the window, a pending approval and an interrupt request), `team` (a team
   session over its row cap) and `heavy` (a team session over its byte budget).
+- `history.sql` and `history_<case>.json`: a fourth world of long threads, and
+  `ProjectionStoreV2.getThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly,
+  workMode)` as `{ threadId, throughEntryId?, conversationOnly?, workMode?, pages }`, where each
+  page is `{ cursor, page }` and the page is `{ snapshotSequence, items, nextCursor,
+  hasMoreHistory, subagents? }` with the rows and subagents encoded on their own (the response's
+  ID table is a wire concern), or the error. Walks start from a cursor past the newest row and
+  follow `nextCursor` to the start: `chat` (45 user turns with work rows, a failed command with
+  output, a wake turn, a subagent, a handoff, a failed edit and a checkpoint), `agent` (170 rows
+  and no user turn, its interrupt request and result on different pages), `fork` and
+  `fork_two_levels` (run forks one and two levels deep), each with `conversationOnly` off and
+  on, and `chat_websocket` (`conversationOnly` with `workMode: "deferred"`). `chat_through_*`
+  jump forward from the start to target entries (message ids, item ids, and an item id that is
+  not an entry id), with `conversationOnly` off and on; `fork_two_levels_through_source` targets
+  a row two levels up. `work_*` fold deferred work, and `work_group_<n>` walks each folded group
+  with `workMode: "work"` from its own cursor. `missing_thread`, `deleted_thread`,
+  `invalid_cursor` and `work_without_anchor_row` are Node's errors.
 
 `generate.mts` writes all of them under a fixed clock; its header says how to run it.
+
+`timeline_page.mts` writes the `getTimelinePage` goldens, from its own world (`schema.sql` is the
+one above; the script fails if the migrations changed it):
+
+- `timeline.sql`: `tl`, a thread that is not a run fork, with rows a rolled-back run, a held
+  queued turn and a replaced attempt's stop result hide, an ordinal tie and attachments; `ts`,
+  `tf1` and `tf2`, a two-level run fork with attachments at each level and after the fork run;
+  `tbroken`, with a row Node's decode rejects; `tfmissing`, a run fork of a missing thread.
+- `timeline_<case>.json`: a list of `{ options, result }` steps, `result` being
+  `{ items, totalItems, hasMore, hasEarlier }` with each item encoded with
+  `Schema.toCodecJson(OrchestrationV2ProjectedTurnItem)`, or the error. `beforePosition:
+  Infinity` is written as `"Infinity"`.
+  - `plain_<direction>_<view>_<limit>`, `fork_<direction>_<view>_<limit>`: walks of `tl` and
+    `tf2`, forward with `afterPosition` and backward with `beforePosition` (from `Infinity`, as
+    the orchestrator MCP starts), each step from the edge of the page before, in both views,
+    with limits 1, 3 and 7;
+  - `plain_bounds`: both bounds, `limit: 0`, and positions before the start and past the end;
+  - `plain_item`, `fork_item`: `itemId` lookups: found, inherited from the source and the
+    source's source, fork markers, hidden, after the fork run, and missing;
+  - `plain_attachment`, `fork_attachment`: `attachmentId` lookups, found at each level,
+    hidden, after the fork run and missing;
+  - `broken`, `missing`, `fork_source_missing`: failed reads.
+
+`tl`'s pages come from `openLocalTimeline`, so the script reads them before an attachment lookup
+caches the thread's full index. Then it reads them again from the full index: the walks must
+match, and it prints the other cases where Node's two reads differ.

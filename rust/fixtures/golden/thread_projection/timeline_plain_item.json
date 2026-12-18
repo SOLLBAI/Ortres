@@ -1,0 +1,144 @@
+[
+  {
+    "options": { "itemId": "item-tl-10a", "limit": 1 },
+    "result": {
+      "items": [
+        {
+          "position": 6,
+          "visibility": "local",
+          "sourceThreadId": "tl",
+          "sourceItemId": "item-tl-10a",
+          "item": {
+            "id": "item-tl-10a",
+            "threadId": "tl",
+            "runId": "run-t3",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 10,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:10:00.000Z",
+            "completedAt": "2026-01-01T00:10:00.000Z",
+            "updatedAt": "2026-01-01T00:10:00.000Z",
+            "type": "assistant_message",
+            "messageId": "msg:2",
+            "text": "answer",
+            "streaming": false
+          }
+        }
+      ],
+      "totalItems": 14,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "itemId": "item-tl-03", "limit": 1, "view": "messages" },
+    "result": {
+      "items": [
+        {
+          "position": 2,
+          "visibility": "local",
+          "sourceThreadId": "tl",
+          "sourceItemId": "item-tl-03",
+          "item": {
+            "id": "item-tl-03",
+            "threadId": "tl",
+            "runId": "run-t1",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 3,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:03:00.000Z",
+            "completedAt": "2026-01-01T00:03:00.000Z",
+            "updatedAt": "2026-01-01T00:03:00.000Z",
+            "type": "command_execution",
+            "input": "ls"
+          }
+        }
+      ],
+      "totalItems": 14,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "itemId": "item-tl-07", "limit": 0 },
+    "result": { "items": [], "totalItems": 14, "hasMore": true, "hasEarlier": false }
+  },
+  {
+    "options": { "itemId": "item-tl-13", "afterPosition": 20, "beforePosition": 1, "limit": 5 },
+    "result": {
+      "items": [
+        {
+          "position": 9,
+          "visibility": "local",
+          "sourceThreadId": "tl",
+          "sourceItemId": "item-tl-13",
+          "item": {
+            "id": "item-tl-13",
+            "threadId": "tl",
+            "runId": "run-t5",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 13,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:13:00.000Z",
+            "completedAt": "2026-01-01T00:13:00.000Z",
+            "updatedAt": "2026-01-01T00:13:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": [
+              {
+                "type": "file",
+                "id": "att-tl-3",
+                "name": "notes.txt",
+                "mimeType": "text/plain",
+                "sizeBytes": 5,
+                "source": { "_tag": "pasted-text" }
+              }
+            ]
+          }
+        }
+      ],
+      "totalItems": 14,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "itemId": "item-tl-05", "limit": 1 },
+    "result": { "items": [], "totalItems": 14, "hasMore": false, "hasEarlier": false }
+  },
+  {
+    "options": { "itemId": "item-tl-12", "limit": 1 },
+    "result": { "items": [], "totalItems": 14, "hasMore": false, "hasEarlier": false }
+  },
+  {
+    "options": { "itemId": "item-tl-08", "limit": 1 },
+    "result": { "items": [], "totalItems": 14, "hasMore": false, "hasEarlier": false }
+  },
+  {
+    "options": { "itemId": "item-missing", "limit": 1 },
+    "result": { "items": [], "totalItems": 14, "hasMore": false, "hasEarlier": false }
+  },
+  {
+    "options": { "itemId": "item-ts-1", "limit": 1 },
+    "result": { "items": [], "totalItems": 14, "hasMore": false, "hasEarlier": false }
+  }
+]
