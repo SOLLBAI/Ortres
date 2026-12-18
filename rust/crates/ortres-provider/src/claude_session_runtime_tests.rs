@@ -113,8 +113,10 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
     let mut interrupts: VecDeque<Value> = VecDeque::new();
     let mut responses: VecDeque<Value> = VecDeque::new();
     let mut expected = Vec::new();
+    let mut provider_session = None;
     for line in &golden {
         match line.get("call").and_then(Value::as_str) {
+            Some("openSession") => provider_session = Some(line["input"].clone()),
             Some("startTurn") => starts.push_back(line["input"].clone()),
             Some("interruptTurn") => interrupts.push_back(line["input"].clone()),
             Some("respondToRuntimeRequest") => responses.push_back(line["input"].clone()),
@@ -128,6 +130,7 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
         .unwrap()
         .to_owned();
     let mut runtime = ClaudeSessionRuntime::new(TestHost { now_ms: 2 }, session_id, None);
+    runtime.set_provider_session(provider_session.expect("a recorded openSession"));
     let mut closed = false;
     let mut permission_mode: Option<String> = None;
     let mut channel = ClaudeControlChannel::new();
@@ -357,6 +360,21 @@ fn replays_an_approved_command_on_request() {
 #[test]
 fn replays_an_approved_command_with_granular_approvals() {
     assert_replay("tool_call_restricted_granular");
+}
+
+#[test]
+fn replays_a_declined_write_with_streamed_output() {
+    assert_replay("tool_call_denied_write");
+}
+
+#[test]
+fn replays_streamed_text_around_a_command() {
+    assert_replay("command_output_streaming");
+}
+
+#[test]
+fn replays_streamed_mcp_tool_calls() {
+    assert_replay("claude_mcp_tool_presentation");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -915,4 +933,145 @@ fn tool_requests_are_allowed_without_the_callback_and_denied_without_a_turn() {
     );
     // The tool call still starts.
     assert_eq!(event_values(&mut runtime)[0]["node"]["kind"], "tool_call");
+}
+
+// ---------------------------------------------------------------------------------------------
+// stream_event deltas and timed flushes
+// ---------------------------------------------------------------------------------------------
+
+fn stream_event(event: Value) -> Value {
+    json!({ "type": "stream_event", "event": event, "parent_tool_use_id": null, "session_id": "native-1" })
+}
+
+#[test]
+fn streamed_text_flushes_as_running_and_is_cut_off_by_an_interrupt() {
+    let mut runtime = started(1);
+    runtime.take_events();
+    runtime.handle_message(&stream_event(json!({ "type": "message_start", "message": {
+        "id": "msg_1", "usage": { "input_tokens": 10, "output_tokens": 1,
+            "cache_creation": { "ephemeral_5m_input_tokens": 5, "ephemeral_1h_input_tokens": 0 } }
+    } })));
+    let usage = event_values(&mut runtime);
+    assert_eq!(usage.len(), 1);
+    assert_eq!(
+        usage[0]["providerTurn"]["tokenUsage"]["promptCacheExpiresAt"],
+        "1970-01-01T00:05:00.002Z"
+    );
+    runtime.handle_message(&stream_event(
+        json!({ "type": "message_delta", "usage": { "output_tokens": 7 } }),
+    ));
+    let usage = event_values(&mut runtime);
+    assert_eq!(usage[0]["providerTurn"]["tokenUsage"]["outputTokens"], 7);
+    assert_eq!(usage[0]["providerTurn"]["tokenUsage"]["usedTokens"], 17);
+
+    runtime.handle_message(&stream_event(json!({
+        "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "Hel" }
+    })));
+    runtime.handle_message(&stream_event(json!({
+        "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "lo" }
+    })));
+    assert!(runtime.take_events().is_empty());
+    assert_eq!(runtime.next_delta_flush_at_ms(), Some(52));
+    runtime.flush_due_deltas();
+    assert!(runtime.take_events().is_empty(), "the flush is not due yet");
+
+    runtime.host_mut().now_ms = 60;
+    runtime.flush_due_deltas();
+    let events = event_values(&mut runtime);
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0]["node"]["status"], "running");
+    assert_eq!(events[0]["node"]["completedAt"], Value::Null);
+    assert_eq!(events[1]["message"]["streaming"], true);
+    assert_eq!(
+        events[1]["message"]["createdAt"],
+        "1970-01-01T00:00:00.002Z"
+    );
+    assert_eq!(
+        events[1]["message"]["updatedAt"],
+        "1970-01-01T00:00:00.060Z"
+    );
+    assert_eq!(events[2]["turnItem"]["text"], "Hello");
+    assert_eq!(events[2]["turnItem"]["status"], "running");
+    assert_eq!(runtime.next_delta_flush_at_ms(), None);
+
+    runtime
+        .interrupt_turn(&json!({
+            "providerThread": { "id": "provider-thread:1" },
+            "providerTurnId": runtime.active_provider_turn_id().unwrap(),
+        }))
+        .unwrap();
+    runtime.query_exited(ClaudeQueryExit::default());
+    let events = event_values(&mut runtime);
+    let cut_off = events
+        .iter()
+        .find(|event| {
+            event["type"] == "turn_item.updated" && event["turnItem"]["type"] == "assistant_message"
+        })
+        .unwrap();
+    assert_eq!(cut_off["turnItem"]["status"], "interrupted");
+    assert_eq!(cut_off["turnItem"]["text"], "Hello");
+    assert_eq!(cut_off["turnItem"]["streaming"], false);
+    assert_eq!(events.last().unwrap()["status"], "interrupted");
+}
+
+#[test]
+fn streamed_thinking_completes_at_its_block_stop() {
+    let mut runtime = started(1);
+    runtime.take_events();
+    runtime.handle_message(&stream_event(
+        json!({ "type": "message_start", "message": { "id": "msg_1" } }),
+    ));
+    runtime.handle_message(&stream_event(json!({
+        "type": "content_block_start", "index": 0, "content_block": { "type": "thinking", "thinking": "" }
+    })));
+    runtime.handle_message(&stream_event(json!({
+        "type": "content_block_delta", "index": 0, "delta": { "type": "thinking_delta", "thinking": "Plan" }
+    })));
+    runtime.handle_message(&stream_event(
+        json!({ "type": "content_block_stop", "index": 0 }),
+    ));
+    let events = event_values(&mut runtime);
+    // message_start without input tokens reports no usage.
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0]["turnItem"]["id"],
+        "turn-item:provider:claudeAgent:native-item:msg_1%3Athinking%3A0"
+    );
+    assert_eq!(events[0]["turnItem"]["text"], "Plan");
+    assert_eq!(events[0]["turnItem"]["status"], "completed");
+    // The scheduled flush still fires (as Node's timer does) and finds nothing to emit.
+    runtime.host_mut().now_ms = 60;
+    runtime.flush_due_deltas();
+    assert!(runtime.take_events().is_empty());
+}
+
+#[test]
+fn the_first_request_reports_the_connecting_phase() {
+    let mut runtime = started(1);
+    runtime.set_provider_session(
+        json!({ "id": "provider-session:1", "status": "ready", "updatedAt": "x" }),
+    );
+    runtime.take_events();
+    let requesting = json!({ "type": "system", "subtype": "status", "status": "requesting", "session_id": "native-1" });
+    runtime.handle_message(&requesting);
+    runtime
+        .handle_message(&json!({ "type": "system", "subtype": "task_progress", "task_id": "t" }));
+    runtime.handle_message(&stream_event(
+        json!({ "type": "message_start", "message": { "id": "msg_1" } }),
+    ));
+    // A later request of the same turn is not startup.
+    runtime.handle_message(&requesting);
+    let events = event_values(&mut runtime);
+    assert_eq!(
+        events,
+        [
+            json!({ "type": "provider_session.updated", "driver": "claudeAgent", "providerSession": {
+                "id": "provider-session:1", "status": "ready", "updatedAt": "1970-01-01T00:00:00.002Z",
+                "startupPhase": "connecting"
+            } }),
+            json!({ "type": "provider_session.updated", "driver": "claudeAgent", "providerSession": {
+                "id": "provider-session:1", "status": "ready", "updatedAt": "1970-01-01T00:00:00.002Z"
+            } }),
+        ]
+    );
 }
