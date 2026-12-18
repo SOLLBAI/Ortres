@@ -2,6 +2,7 @@ pub mod adapters_claude_task_output_tail;
 pub mod assistant_streaming;
 pub mod checkpoint_restore_safety;
 pub mod command_policy;
+pub mod command_receipt_store;
 pub mod dispatch_mode_limit;
 pub mod event_store;
 pub mod guest_share_decider;
