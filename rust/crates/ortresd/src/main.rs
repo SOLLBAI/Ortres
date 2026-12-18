@@ -44,6 +44,8 @@ mod git_worktree_remove;
 mod http_cors;
 mod ignore_patterns;
 mod inference;
+#[path = "inference/inference_stops.rs"]
+mod inference_stops;
 mod internal;
 mod iso;
 mod keybinding_shortcut;
