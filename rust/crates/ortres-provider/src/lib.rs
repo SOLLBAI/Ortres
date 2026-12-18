@@ -56,6 +56,7 @@ pub mod provider_acp_registry {
     #[path = "server_acp_registry_runtime_coordinator.rs"]
     pub mod server_acp_registry_runtime_coordinator;
 }
+pub mod provider_core;
 pub mod provider_failure;
 pub mod provider_failure_text;
 pub mod provider_options;
