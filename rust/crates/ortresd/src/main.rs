@@ -72,6 +72,8 @@ mod pr_linked_threads;
 mod project_shells;
 mod proxy;
 mod request_url;
+#[path = "resource_monitor/resource_attribution.rs"]
+mod resource_attribution;
 mod review_commits;
 mod rpc_scopes;
 mod settings_models;
