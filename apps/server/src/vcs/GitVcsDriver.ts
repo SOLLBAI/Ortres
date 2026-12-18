@@ -525,6 +525,14 @@ export class GitVcsDriver extends Context.Service<
     readonly initRepo: (input: VcsInitInput) => Effect.Effect<void, GitCommandError>;
     /** Drops cached refs after something outside this driver changed them, such as a clone into `cwd`. */
     readonly invalidateRefs: (cwd: string) => Effect.Effect<void>;
+    /**
+     * Runs `effect` under the lock this driver's `.git/config` writes take for `cwd`'s repository,
+     * so a write ortresd runs in its place waits for them and they for it.
+     */
+    readonly withSharedConfigLock: <A, E>(
+      cwd: string,
+      effect: Effect.Effect<A, E>,
+    ) => Effect.Effect<A, E>;
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
   }
 >()("ortres/vcs/GitVcsDriver") {}
