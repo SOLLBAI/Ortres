@@ -191,7 +191,6 @@ pub async fn open_media_file(
         opts.read(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt;
             // Try O_NOFOLLOW | O_NONBLOCK where supported, but don't require libc crate.
             // Values from libc: O_NOFOLLOW 0x20000 on linux/macos, O_NONBLOCK 0x800
             #[cfg(target_os = "linux")]
