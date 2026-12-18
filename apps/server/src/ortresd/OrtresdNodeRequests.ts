@@ -16,6 +16,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
 import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
+import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdWorktreePlans from "./OrtresdWorktreePlans.ts";
 import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
@@ -133,6 +134,7 @@ export const makeHandlers = Effect.gen(function* () {
   const writeLeases = yield* OrtresdWriteLeases.make({
     resolveRepository: (cwd) => registry.resolve({ cwd }).pipe(Effect.orDie, Effect.asVoid),
     withSharedConfigLock: (cwd, effect) => driver.withSharedConfigLock(cwd, effect),
+    withCheckoutLease: (cwd, effect) => workflow.withCheckoutLease(cwd, effect).pipe(Effect.orDie),
     invalidateRefs: (cwd) => driver.invalidateRefs(cwd),
     claimStatusFetch: (cwd, remote, fetchedAll) =>
       driver.claimStatusFetch(cwd, remote, () => fetchedAll()).pipe(Effect.orDie),
@@ -234,9 +236,13 @@ export const makeHandlers = Effect.gen(function* () {
 });
 
 export const layer = Layer.effectDiscard(
-  Effect.all([makeHandlers, OrtresdWorktreePlans.makeHandlers]).pipe(
-    Effect.flatMap(([handlers, worktreePlans]) =>
-      Effect.forkScoped(serve({ ...handlers, ...worktreePlans })),
+  Effect.all([
+    makeHandlers,
+    OrtresdWorktreePlans.makeHandlers,
+    OrtresdCheckoutGuard.makeHandlers,
+  ]).pipe(
+    Effect.flatMap(([handlers, worktreePlans, checkout]) =>
+      Effect.forkScoped(serve({ ...handlers, ...worktreePlans, ...checkout })),
     ),
   ),
 );

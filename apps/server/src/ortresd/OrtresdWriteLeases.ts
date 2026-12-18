@@ -22,12 +22,11 @@ export const LEASE_TTL_MILLIS = Duration.toMillis(LEASE_TTL);
 const CANCELLED_CAPACITY = 1024;
 
 /**
- * `none`: no lock, as for `vcs.init`; `repository`: no lock, but only in a repository this
- * server would run the write in, as for `vcs.createWorktree`, `vcs.removeWorktree` and
- * `vcs.pull`; `config`: the repository's shared-config lock; `pull`: `remote`'s background
- * status fetch, claimed (or awaited) before a pull's own fetch, as `pullCurrentBranch` does.
+ * `none`: no lock; `repository`: no lock, given only for a repository; `config`: the
+ * shared-config lock; `pull`: `remote`'s status fetch, claimed as `pullCurrentBranch` does;
+ * `checkout`: `withCheckoutLease`, outside any `config` lease, in Node's order.
  */
-export const WriteLock = Schema.Literals(["none", "repository", "config", "pull"]);
+export const WriteLock = Schema.Literals(["none", "repository", "config", "pull", "checkout"]);
 export type WriteLock = typeof WriteLock.Type;
 
 export const WriteLeaseInput = Schema.Struct({
@@ -61,6 +60,8 @@ export interface WriteLeaseDependencies {
     cwd: string,
     effect: Effect.Effect<A, E>,
   ) => Effect.Effect<A, E>;
+  /** `withCheckoutLease`: the workspace lease on the real path of `cwd`'s repository root. */
+  readonly withCheckoutLease: (cwd: string, effect: Effect.Effect<void>) => Effect.Effect<void>;
   /** Drops what this server caches of the refs of `cwd`'s repository. */
   readonly invalidateRefs: (cwd: string) => Effect.Effect<void>;
   /**
@@ -155,12 +156,14 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
     const locked =
       input.lock === "config"
         ? dependencies.withSharedConfigLock(input.cwd, holding)
-        : input.lock === "pull" && remote !== undefined
-          ? // The claim settles when this scope closes: on the give-back, or when the lease lapses.
-            dependencies
-              .claimStatusFetch(input.cwd, remote, () => lease.fetchedAll)
-              .pipe(Effect.andThen(holding), Effect.scoped)
-          : holding;
+        : input.lock === "checkout"
+          ? dependencies.withCheckoutLease(input.cwd, holding)
+          : input.lock === "pull" && remote !== undefined
+            ? // The claim settles when this scope closes: on the give-back, or when the lease lapses.
+              dependencies
+                .claimStatusFetch(input.cwd, remote, () => lease.fetchedAll)
+                .pipe(Effect.andThen(holding), Effect.scoped)
+            : holding;
     leases.set(input.leaseId, lease);
     lease.fiber = yield* locked.pipe(
       Effect.ensuring(drop(input.leaseId, lease)),

@@ -102,7 +102,7 @@ impl ConfigLock for NoConfigLock {
 /// Runs `work` under the lock when it can be taken, and without it otherwise: for the writes
 /// after the first, which can no longer hand back. Git's own `config.lock` then refuses one of
 /// two racing writers rather than letting them corrupt the file.
-async fn under_lock<L: ConfigLock, T>(lock: &L, work: impl Future<Output = T>) -> T {
+pub(crate) async fn under_lock<L: ConfigLock, T>(lock: &L, work: impl Future<Output = T>) -> T {
     let guard = lock.hold().await;
     let result = work.await;
     if let Some(guard) = guard {
