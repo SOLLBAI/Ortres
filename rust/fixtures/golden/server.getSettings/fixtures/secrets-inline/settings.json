@@ -1,0 +1,69 @@
+{
+  "projectSettingsFolded": true,
+  "cloudSpeechCredentials": {
+    "openai": "fake-openai-voice-key-0001",
+    "xai": { "provider": "vault", "reference": "op://Fake/xai/credential" }
+  },
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true,
+      "environment": [
+        { "name": "FAKE_PLAIN", "value": "plain-value-0001", "sensitive": false },
+        { "name": "FAKE_TOKEN", "value": "fake-env-token-0001", "sensitive": true },
+        { "name": "FAKE_REF", "value": "", "secret": { "provider": "vault", "reference": "op://Fake/env/credential" } }
+      ]
+    },
+    "antigravity": {
+      "driver": "antigravity",
+      "config": { "authMethod": "apiKey", "apiKey": "fake-antigravity-key-0001" }
+    },
+    "opencode": {
+      "driver": "opencode",
+      "config": {
+        "serverUrl": "http://127.0.0.1:4096",
+        "serverPassword": { "provider": "vault", "reference": "op://Fake/opencode/password" }
+      }
+    },
+    "futureDriver": {
+      "driver": "futureDriver",
+      "config": { "token": "fake-unknown-driver-token-0001" }
+    }
+  },
+  "sourceControlHosts": {
+    "github": {
+      "tokens": {
+        "github.com": "fake-github-token-0001",
+        "GHE.example.test": { "provider": "vault", "reference": "op://Fake/ghe/token" }
+      }
+    },
+    "gitcafe": { "token": "fake-gitcafe-token-0001" },
+    "futurehost": { "token": "fake-future-host-token-0001" }
+  },
+  "usageLimitSources": {
+    "proxy": { "kind": "cliproxy", "url": "http://127.0.0.1:8317", "managementKey": "fake-management-key-0001" },
+    "meter": { "kind": "http", "url": "https://usage.example.test/v1", "managementKey": { "provider": "vault", "reference": "op://Fake/usage/key" } }
+  },
+  "inferenceServers": {
+    "llama": { "baseUrl": "http://127.0.0.1:8080/v1", "apiKey": "fake-inference-key-0001" }
+  },
+  "textGenerators": {
+    "gen": { "kind": "openaiCompatible", "baseUrl": "https://gen.example.test/v1", "apiKey": "fake-generator-key-0001" }
+  },
+  "secretProviders": {
+    "vault": { "kind": "one_password", "label": "Vault", "config": { "account": "fake.1password.test" } },
+    "future": { "kind": "future_kind", "label": "Future", "config": { "token": "fake-future-config-0001" } }
+  },
+  "deviceHosts": [
+    { "id": "lab", "label": "Lab", "target": "fake@lab.example.test", "port": 2222 }
+  ],
+  "easDeviceHosts": [
+    { "kind": "eas", "id": "expo", "label": "Expo", "accessToken": "fake-expo-token-0001" }
+  ],
+  "simlockDeviceHosts": [
+    { "kind": "simlock", "id": "sim", "label": "Sim", "gatewayUrl": "https://gateway.example.test:4700", "agentToken": "fake-simlock-token-0001" }
+  ],
+  "projectSettingsOverrides": {
+    "project-1": { "defaultAutoPull": true, "futureOverride": { "x": 1 } }
+  }
+}

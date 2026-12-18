@@ -26,6 +26,7 @@ import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown
 import { detectComposerTrigger, type ComposerTrigger } from "../../composer-logic";
 import { clampComposerHeight, COMPOSER_MAX_HEIGHT_PX } from "./composerAutoSize";
 import { useRenderedAppearance } from "~/hooks/useTheme";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import {
@@ -99,6 +100,16 @@ function stopOnlyTarget(
       for (const requestId of requestIds) onStop(requestId);
     },
   };
+}
+
+/** Grows the draft box with its text up to the four-line cap, then scrolls inside it. */
+function fitComposerHeight(input: HTMLTextAreaElement): void {
+  // A hidden box measures 0; keep its height until it is shown again.
+  if (input.offsetParent === null) return;
+  input.style.height = "auto";
+  const contentHeight = input.scrollHeight;
+  input.style.height = `${clampComposerHeight(contentHeight)}px`;
+  input.style.overflowY = contentHeight > COMPOSER_MAX_HEIGHT_PX ? "auto" : "hidden";
 }
 
 export function TeamChat({
@@ -242,13 +253,21 @@ export function TeamChat({
 
   // Grow the draft box with its content up to the four-line cap, then scroll inside it.
   const resizeComposer = () => {
+    if (inputRef.current !== null) fitComposerHeight(inputRef.current);
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sizes the textarea DOM node to its text: a draft restored after a tab switch, and lines rewrapped when the width changes
+  useEffect(() => {
     const input = inputRef.current;
     if (input === null) return;
-    input.style.height = "auto";
-    const contentHeight = input.scrollHeight;
-    input.style.height = `${clampComposerHeight(contentHeight)}px`;
-    input.style.overflowY = contentHeight > COMPOSER_MAX_HEIGHT_PX ? "auto" : "hidden";
-  };
+    fitComposerHeight(input);
+    let width = input.clientWidth;
+    return observeResize(input, () => {
+      if (input.clientWidth === width) return;
+      width = input.clientWidth;
+      fitComposerHeight(input);
+    });
+  }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the draft lives in a store so an unmount keeps it
   useEffect(() => {
