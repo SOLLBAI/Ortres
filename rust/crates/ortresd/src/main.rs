@@ -68,6 +68,10 @@ mod payload_signer;
 mod peer_links;
 mod pr_linked_threads;
 mod project_shells;
+mod preview {
+    #[path = "session_control.rs"]
+    pub mod session_control;
+}
 mod proxy;
 mod request_url;
 mod review_commits;
