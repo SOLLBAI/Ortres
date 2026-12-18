@@ -1,3 +1,4 @@
+pub mod acp_content;
 pub mod acp_normalize;
 pub mod acp_session_config;
 pub mod acp_stderr;
