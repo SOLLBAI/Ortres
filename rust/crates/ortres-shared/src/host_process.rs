@@ -62,6 +62,7 @@ pub fn kernel_release() -> String {
     }
 }
 
+#[cfg(any(windows, test))]
 fn parse_windows_version(output: &str) -> Option<String> {
     let after_version = output.split("Version ").nth(1)?;
     let version = after_version
