@@ -879,7 +879,7 @@ mod tests {
         );
         if !windows {
             let environment: HashMap<String, String> =
-                [("PATH".to_string(), format!("{path}::/x"))].into();
+                [("PATH".to_string(), format!("/x::{path}"))].into();
             assert_eq!(may_resolve_executable("muse", &environment, false), None);
         }
     }
