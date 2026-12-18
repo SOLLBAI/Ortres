@@ -20,6 +20,7 @@ pub mod antigravity_session_repairs;
 pub mod antigravity_tool_text;
 pub mod antigravity_turn_outcome;
 pub mod claude_background_tasks;
+pub mod claude_can_use_tool;
 pub mod claude_catalog_effort;
 pub mod claude_catalog_scope;
 pub mod claude_descendants;
