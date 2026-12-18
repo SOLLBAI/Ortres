@@ -24,28 +24,28 @@ pub enum ProviderOptionValue {
     Bool(bool),
 }
 
-fn canonical_options(selection: &ModelSelection) -> Vec<(String, String)> {
-    let mut opts: Vec<(String, String)> = selection
+fn canonical_options(selection: &ModelSelection) -> Vec<(String, ProviderOptionValue)> {
+    let mut opts: Vec<(String, ProviderOptionValue)> = selection
         .options
         .as_ref()
-        .map(|o| {
-            o.iter()
-                .map(|s| {
-                    let v = match &s.value {
-                        ProviderOptionValue::String(st) => st.clone(),
-                        ProviderOptionValue::Bool(b) => b.to_string(),
-                    };
-                    (s.id.clone(), v)
-                })
-                .collect()
-        })
+        .map(|o| o.iter().map(|s| (s.id.clone(), s.value.clone())).collect())
         .unwrap_or_default();
     opts.sort_by(|a, b| {
         let ord = a.0.cmp(&b.0);
         if ord != std::cmp::Ordering::Equal {
             ord
         } else {
-            a.1.cmp(&b.1)
+            // Compare by type and value strictly
+            match (&a.1, &b.1) {
+                (ProviderOptionValue::String(s1), ProviderOptionValue::String(s2)) => s1.cmp(s2),
+                (ProviderOptionValue::Bool(b1), ProviderOptionValue::Bool(b2)) => b1.cmp(b2),
+                (ProviderOptionValue::String(_), ProviderOptionValue::Bool(_)) => {
+                    std::cmp::Ordering::Less
+                }
+                (ProviderOptionValue::Bool(_), ProviderOptionValue::String(_)) => {
+                    std::cmp::Ordering::Greater
+                }
+            }
         }
     });
     opts
@@ -56,6 +56,14 @@ pub fn model_selections_equal(left: &ModelSelection, right: &ModelSelection) -> 
         return false;
     }
     canonical_options(left) == canonical_options(right)
+}
+
+fn parse_iso_to_epoch_millis(s: &str) -> Option<i128> {
+    if let Ok(dt) = time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339) {
+        let unix = dt.unix_timestamp() as i128 * 1000 + dt.millisecond() as i128;
+        return Some(unix);
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,11 +155,23 @@ fn run_ran_after(a: &Run, b: &Run) -> bool {
         (None, Some(_)) => true,
         (Some(_), None) => false,
         (Some(a_str), Some(b_str)) => {
-            // Simplified: compare lexical, then ordinal
-            if a_str == b_str {
-                a.ordinal > b.ordinal
-            } else {
-                a_str > b_str
+            let a_millis = parse_iso_to_epoch_millis(a_str);
+            let b_millis = parse_iso_to_epoch_millis(b_str);
+            match (a_millis, b_millis) {
+                (Some(a_ms), Some(b_ms)) => {
+                    if a_ms == b_ms {
+                        a.ordinal > b.ordinal
+                    } else {
+                        a_ms > b_ms
+                    }
+                }
+                _ => {
+                    if a_str == b_str {
+                        a.ordinal > b.ordinal
+                    } else {
+                        a_str > b_str
+                    }
+                }
             }
         }
     }
@@ -354,5 +374,91 @@ mod tests {
             model_switch_since(&projection2, &selection("a"), None),
             None
         );
+    }
+
+    #[test]
+    fn orders_by_actual_instant_with_different_offsets() {
+        // Regression: lexical string compare reverses order when offsets differ
+        // "2024-01-01T00:00:00Z" = midnight UTC
+        // "2024-01-01T01:00:00+02:00" = 23:00 previous day UTC = earlier
+        // Lexical "00:00:00Z" < "01:00:00+02:00" but chronological Z midnight is later
+        let run_midnight_z = Run {
+            id: "midnight".to_string(),
+            ordinal: 1,
+            status: "completed".to_string(),
+            completed_at: Some("2024-01-01T00:00:00Z".to_string()),
+            context_handoff_id: None,
+            user_message_id: "first".to_string(),
+            model_selection: selection("a"),
+            started_at: None,
+        };
+        let run_prev_day_plus2 = Run {
+            id: "prev".to_string(),
+            ordinal: 2,
+            status: "completed".to_string(),
+            completed_at: Some("2024-01-01T01:00:00+02:00".to_string()),
+            context_handoff_id: None,
+            user_message_id: "first".to_string(),
+            model_selection: selection("a"),
+            started_at: None,
+        };
+        // midnight Z is later than prev day 23:00 UTC
+        assert!(run_ran_after(&run_midnight_z, &run_prev_day_plus2));
+        assert!(!run_ran_after(&run_prev_day_plus2, &run_midnight_z));
+
+        // Same instant with different offsets should be equal, ordinal decides
+        let run_same_z = Run {
+            id: "same_z".to_string(),
+            ordinal: 1,
+            status: "completed".to_string(),
+            completed_at: Some("2024-01-01T00:00:00Z".to_string()),
+            context_handoff_id: None,
+            user_message_id: "first".to_string(),
+            model_selection: selection("a"),
+            started_at: None,
+        };
+        let run_same_offset = Run {
+            id: "same_offset".to_string(),
+            ordinal: 2,
+            status: "completed".to_string(),
+            completed_at: Some("2024-01-01T01:00:00+01:00".to_string()),
+            context_handoff_id: None,
+            user_message_id: "first".to_string(),
+            model_selection: selection("a"),
+            started_at: None,
+        };
+        assert!(run_ran_after(&run_same_offset, &run_same_z));
+    }
+
+    #[test]
+    fn boolean_option_vs_string_option_are_different() {
+        // Regression: true vs "true" should be considered different values
+        let with_bool = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![ProviderOptionSelection {
+                id: "fastMode".to_string(),
+                value: ProviderOptionValue::Bool(true),
+            }]),
+        };
+        let with_string = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![ProviderOptionSelection {
+                id: "fastMode".to_string(),
+                value: ProviderOptionValue::String("true".to_string()),
+            }]),
+        };
+        assert!(!model_selections_equal(&with_bool, &with_string));
+        // Same bool should be equal
+        let with_bool2 = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![ProviderOptionSelection {
+                id: "fastMode".to_string(),
+                value: ProviderOptionValue::Bool(true),
+            }]),
+        };
+        assert!(model_selections_equal(&with_bool, &with_bool2));
     }
 }
