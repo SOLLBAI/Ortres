@@ -45,7 +45,7 @@ pub fn decode_turn_item_payload(payload_json: &str) -> TurnItemPayload {
 // ---------------------------------------------------------------------------------------------
 // Scalars
 
-fn utf16_len(text: &str) -> usize {
+pub(crate) fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
@@ -89,7 +89,7 @@ pub(crate) fn trimmed(value: &Value) -> D {
     trimmed_text(value).map(Value::String)
 }
 
-fn trimmed_max(max: usize) -> impl Fn(&Value) -> D {
+pub(crate) fn trimmed_max(max: usize) -> impl Fn(&Value) -> D {
     move |value| {
         let text = trimmed_text(value)?;
         if utf16_len(&text) > max {
@@ -314,6 +314,21 @@ impl<'a> Fields<'a> {
         if let Some(value) = self.source.get(key) {
             self.out.insert(key.to_owned(), f(value)?);
         }
+        Ok(self)
+    }
+
+    /// `Schema.withDecodingDefault`: a missing key decodes to `default()`, which is encoded.
+    pub(crate) fn with_default(
+        &mut self,
+        key: &str,
+        f: impl Fn(&Value) -> D,
+        default: impl Fn() -> Value,
+    ) -> Result<&mut Self, Fail> {
+        let value = match self.source.get(key) {
+            Some(value) => f(value)?,
+            None => default(),
+        };
+        self.out.insert(key.to_owned(), value);
         Ok(self)
     }
 
@@ -620,7 +635,7 @@ fn approval_option(value: &Value) -> D {
         .done()
 }
 
-fn checkpoint_file(value: &Value) -> D {
+pub(crate) fn checkpoint_file(value: &Value) -> D {
     Fields::of(value)?
         .required("path", non_empty_string)?
         .required("kind", trimmed)?
