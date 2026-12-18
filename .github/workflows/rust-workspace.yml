@@ -69,10 +69,11 @@ jobs:
         working-directory: rust
         run: cargo fmt --check
 
+      # ortres-types is left out for the memory reason given at the Test step.
       - name: Clippy
         if: ${{ matrix.lint }}
         working-directory: rust
-        run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --keep-going --exclude ortres-types -- -D warnings
 
       # ortres-types is generated code (~4 MB of Rust) that no other crate
       # depends on. Compiling it in the dev profile takes more than 8 GB of
