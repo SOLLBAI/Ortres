@@ -115,8 +115,14 @@ fn directories_match_node() {
                     fill(&env["PI_CODING_AGENT_SESSION_DIR"]),
                     fill(&env["PI_CODING_AGENT_DIR"]),
                 );
+                // The goldens were recorded on Windows, where Node's home is USERPROFILE;
+                // on POSIX the same home comes from HOME.
                 let environment = PiEnvironment {
-                    home: None,
+                    home: if cfg!(windows) {
+                        None
+                    } else {
+                        user_profile.as_deref()
+                    },
                     user_profile: user_profile.as_deref(),
                     session_dir: session_dir.as_deref(),
                     agent_dir: agent_dir.as_deref(),
