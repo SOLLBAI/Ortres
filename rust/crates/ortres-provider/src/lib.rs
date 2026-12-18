@@ -24,6 +24,7 @@ pub mod claude_can_use_tool;
 pub mod claude_catalog_effort;
 pub mod claude_catalog_scope;
 pub mod claude_descendants;
+pub mod claude_launch;
 pub mod claude_message_text;
 pub mod claude_model_catalog;
 pub mod claude_plan_steps;
