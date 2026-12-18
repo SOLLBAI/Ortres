@@ -152,6 +152,11 @@ export class GitManager extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
+    /**
+     * After a worktree with a new branch cut from a base: hands the base recorded for `branch`
+     * to the host (`recordBranchBase`). Best-effort; never fails.
+     */
+    readonly shareBranchBase: (cwd: string, branch: string) => Effect.Effect<void>;
     /** The settings `createWorktree` without options passes to the driver for `input`. */
     readonly worktreeCreationOptions: (input: VcsCreateWorktreeInput) => Effect.Effect<{
       readonly worktreesDirectory: string;
@@ -4326,6 +4331,7 @@ export const make = Effect.gen(function* () {
 
   return GitManager.of({
     createWorktree,
+    shareBranchBase,
     worktreeCreationOptions,
     localStatus,
     remoteStatus,

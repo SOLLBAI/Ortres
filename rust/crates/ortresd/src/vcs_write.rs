@@ -70,6 +70,9 @@ pub const WRITE_RELEASE: &str = "vcsWriteRelease";
 /// (apps/server/src/ortresd/OrtresdWorktreePlans.ts).
 pub const CREATE_WORKTREE_PLAN: &str = "vcsCreateWorktreePlan";
 pub const REMOVE_WORKTREE_PLAN: &str = "vcsRemoveWorktreePlan";
+/// `GitManager.shareBranchBase` (apps/server/src/ortresd/OrtresdWorktreePlans.ts), run after a
+/// worktree with `newRefName` and `baseRefName`: hands the recorded base to the host's tools.
+pub const SHARE_BRANCH_BASE: &str = "vcsShareBranchBase";
 /// `assertCheckoutIdle`, answered by Node (apps/server/src/ortresd/OrtresdCheckoutGuard.ts):
 /// `true` when no thread works in the checkout. Anything else hands the switch back.
 pub const CHECKOUT_IDLE: &str = "vcsCheckoutIdle";
@@ -120,16 +123,12 @@ pub fn is_local_init(payload: &Value) -> bool {
             .is_none_or(|kind| kind.as_str() == Some("git"))
 }
 
-/// `vcs.createWorktree`'s payload, `VcsCreateWorktreeInput` with `path: null`. A new branch
-/// with a base goes to Node: `resolveBranchBase` and `shareBranchBase` are not ported.
+/// `vcs.createWorktree`'s payload, `VcsCreateWorktreeInput` with `path: null`.
 pub fn is_local_create_worktree(payload: &Value) -> bool {
-    let new_ref = payload.get("newRefName");
-    let base_ref = payload.get("baseRefName");
     is_cwd(payload)
         && payload.get("refName").is_some_and(is_ref_name)
-        && new_ref.is_none_or(is_ref_name)
-        && base_ref.is_none_or(is_ref_name)
-        && !(new_ref.is_some() && base_ref.is_some())
+        && payload.get("newRefName").is_none_or(is_ref_name)
+        && payload.get("baseRefName").is_none_or(is_ref_name)
         && payload.get("path") == Some(&Value::Null)
 }
 
@@ -418,6 +417,19 @@ pub async fn create_worktree(
     let config = LeasedConfigLock { node, cwd };
     let result =
         crate::git_worktree_run::create_worktree_locked(git, input, options, &config).await;
+    if result.is_ok()
+        && let (Some(branch), Some(_)) = (input.new_ref_name, input.base_ref_name)
+    {
+        // `GitManager.createWorktree` runs it before it answers; it never fails there. A Node
+        // that does not answer only costs the host's copy of the base.
+        let _ = node
+            .call(
+                SHARE_BRANCH_BASE,
+                json!({ "cwd": cwd, "branch": branch }),
+                CALL_TIMEOUT,
+            )
+            .await;
+    }
     // Node drops the ref and worktree caches (`invalidateWorktreeCreationCaches`) on release.
     lease.release().await;
     let value = result.map_err(failure)?;
@@ -908,9 +920,11 @@ mod tests {
         assert!(is_local_create_worktree(
             &json!({ "cwd": cwd, "refName": "main", "newRefName": "f", "path": null })
         ));
+        assert!(is_local_create_worktree(
+            &json!({ "cwd": cwd, "refName": "main", "newRefName": "f", "baseRefName": "main", "path": null })
+        ));
         for payload in [
-            // `resolveBranchBase` and `shareBranchBase` stay with Node.
-            json!({ "cwd": cwd, "refName": "main", "newRefName": "f", "baseRefName": "main", "path": null }),
+            json!({ "cwd": cwd, "refName": "main", "newRefName": "f", "baseRefName": " main", "path": null }),
             json!({ "cwd": cwd, "refName": "main" }),
             json!({ "cwd": cwd, "refName": "main", "path": "/elsewhere" }),
             json!({ "cwd": cwd, "refName": " main", "path": null }),
@@ -933,6 +947,67 @@ mod tests {
         ] {
             assert!(!is_local_remove_worktree(&payload), "{payload}");
         }
+    }
+
+    /// A new branch cut from a base: the base is recorded under a second config lease, after
+    /// the checkout, and Node shares it with the host's tools before the lease is given back.
+    #[tokio::test]
+    async fn records_and_shares_the_base_of_a_new_worktree_branch() {
+        let dir = repositories();
+        let r2 = dir.path().join("r2");
+        let worktrees = dir.path().join("worktrees");
+        let state = state();
+        let node = fake_node_with(
+            &state,
+            Arc::new(tokio::sync::Mutex::new(())),
+            json!({ "create": worktree_plan(&worktrees) }),
+        );
+        let cwd = r2.to_string_lossy().into_owned();
+        let payload = json!({
+            "cwd": cwd,
+            "refName": "origin/main",
+            "newRefName": "topic",
+            "baseRefName": "origin/main",
+            "path": null,
+        });
+        let created = create_worktree(&state, "git", &payload)
+            .await
+            .expect("created");
+        assert_eq!(created["worktree"]["refName"], "topic");
+        assert_eq!(
+            git_output(&r2, &["config", "--get", "branch.topic.t3-merge-base"]).trim(),
+            "main"
+        );
+        assert_eq!(
+            git_output(&r2, &["config", "--get", "branch.topic.t3-merge-base-ref"]).trim(),
+            "refs/remotes/origin/main"
+        );
+        let log = node.log.lock().unwrap().clone();
+        let calls: Vec<String> = log
+            .iter()
+            .filter(|(tag, _)| tag != WRITE_LEASE_RENEW)
+            .map(|(tag, payload)| match tag.as_str() {
+                WRITE_LEASE => format!("lease:{}", payload["lock"].as_str().unwrap_or_default()),
+                SHARE_BRANCH_BASE => {
+                    format!("{tag}:{}", payload["branch"].as_str().unwrap_or_default())
+                }
+                other => other.to_string(),
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                CREATE_WORKTREE_PLAN,
+                "lease:repository",
+                "lease:config",
+                WRITE_RELEASE,
+                "lease:config",
+                WRITE_RELEASE,
+                "vcsShareBranchBase:topic",
+                WRITE_RELEASE,
+            ]
+        );
+        node.task.abort();
     }
 
     /// A worktree on a new branch under Node's leases, then its removal; Node's caches are
@@ -1393,6 +1468,44 @@ mod tests {
         node.task.abort();
     }
 
+    /// The branch stream of a checkout shows a Rust switch and a Rust `createRef` + switch.
+    #[tokio::test]
+    async fn the_branch_stream_follows_rust_switches() {
+        let dir = repositories();
+        let r1 = dir.path().join("r1");
+        run_git(&r1, &["branch", "other"]);
+        let cwd = ortres_fs::read_file::node_realpath(&r1.to_string_lossy()).expect("realpath");
+        let state = state();
+        let node = fake_node(&state, Arc::new(tokio::sync::Mutex::new(())));
+        let mut branches = crate::vcs_branch::stream_branch_status(state.clone(), cwd.clone());
+        let mut until = async |ref_name: &str| {
+            loop {
+                let next = tokio::time::timeout(Duration::from_secs(20), branches.next())
+                    .await
+                    .expect("a branch in time")
+                    .expect("stream open")
+                    .expect("a branch");
+                if next.last().map(|branch| &branch["refName"]) == Some(&json!(ref_name)) {
+                    return;
+                }
+            }
+        };
+        until("main").await;
+        let switch = json!({ "cwd": cwd, "refName": "other" });
+        assert_eq!(
+            switch_ref(&state, "git", &switch).await,
+            Ok(json!({ "refName": "other" }))
+        );
+        until("other").await;
+        let create = json!({ "cwd": cwd, "refName": "topic", "switchRef": true });
+        assert_eq!(
+            create_ref(&state, "git", &create).await,
+            Ok(json!({ "refName": "topic" }))
+        );
+        until("topic").await;
+        node.task.abort();
+    }
+
     /// A busy checkout, a guard Node has not registered, or no Node: handed back, nothing written.
     #[tokio::test]
     async fn hands_a_switch_back_before_any_write() {
@@ -1430,5 +1543,198 @@ mod tests {
         let plain = json!({ "cwd": dir.path().join("plain").to_string_lossy(), "refName": "main" });
         assert_eq!(switch_ref(&fresh, "git", &plain).await, Err(hand_back()));
         node.task.abort();
+    }
+
+    /// `git` with a fixed identity and clock, so the recorded repositories can be rebuilt.
+    fn fixed_git(cwd: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .current_dir(cwd)
+            .env("GIT_AUTHOR_NAME", "T")
+            .env("GIT_AUTHOR_EMAIL", "t@example.test")
+            .env("GIT_COMMITTER_NAME", "T")
+            .env("GIT_COMMITTER_EMAIL", "t@example.test")
+            .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?} in {cwd:?} failed");
+    }
+
+    fn fixed_commit(repo: &Path, file: &str, text: &str) {
+        std::fs::write(repo.join(file), text).expect("write");
+        fixed_git(repo, &["add", "."]);
+        fixed_git(repo, &["commit", "-q", "-m", file]);
+    }
+
+    /// A clone whose `origin` is the relative `../origin.git`, so no absolute path reaches
+    /// git's output.
+    fn fixed_clone(root: &Path, name: &str) -> std::path::PathBuf {
+        fixed_git(root, &["clone", "-q", "origin.git", name]);
+        let repo = root.join(name);
+        fixed_git(&repo, &["remote", "set-url", "origin", "../origin.git"]);
+        repo
+    }
+
+    /// The repositories `rust/fixtures/golden/vcs.pull_switch/node.ndjson` was recorded in:
+    /// a bare `origin.git` and clones of it, each set up for one case.
+    fn build_pull_switch_repositories(root: &Path) {
+        fixed_git(root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+        let seed = root.join("seed");
+        std::fs::create_dir(&seed).expect("seed");
+        fixed_git(&seed, &["init", "-q", "-b", "main"]);
+        fixed_git(&seed, &["remote", "add", "origin", "../origin.git"]);
+        fixed_commit(&seed, "a.txt", "a\n");
+        for branch in ["other", "feature", "feature2"] {
+            fixed_git(&seed, &["branch", branch]);
+        }
+        fixed_git(
+            &seed,
+            &[
+                "push", "-q", "origin", "main", "other", "feature", "feature2",
+            ],
+        );
+        // Clones that are one commit behind `origin/main`.
+        for name in ["ff", "diverged", "dirty", "reflock", "reflockup"] {
+            fixed_clone(root, name);
+        }
+        fixed_commit(&seed, "a.txt", "a2\n");
+        fixed_git(&seed, &["checkout", "-q", "other"]);
+        fixed_commit(&seed, "o.txt", "o\n");
+        fixed_git(&seed, &["checkout", "-q", "main"]);
+        fixed_git(&seed, &["push", "-q", "origin", "main", "other"]);
+
+        // A local commit on the file `origin/main` changed: not a fast-forward.
+        fixed_commit(&root.join("diverged"), "a.txt", "local\n");
+        // An uncommitted change to the file the pull would update.
+        std::fs::write(root.join("dirty").join("a.txt"), "dirty\n").expect("dirty");
+        // Someone else's fetch holds an unrelated remote-tracking ref: the ref-lock retry.
+        let locks = root.join("reflock").join(".git/refs/remotes/origin");
+        std::fs::create_dir_all(&locks).expect("refs");
+        std::fs::write(locks.join("other.lock"), "").expect("lock");
+        // The upstream's own ref is locked: the retry fails too.
+        let locks = root.join("reflockup").join(".git/refs/remotes/origin");
+        std::fs::create_dir_all(&locks).expect("refs");
+        std::fs::write(locks.join("main.lock"), "").expect("lock");
+
+        // Clones that are up to date.
+        fixed_clone(root, "up");
+        let noup = fixed_clone(root, "noup");
+        fixed_git(&noup, &["checkout", "-q", "-b", "solo"]);
+        let detached = fixed_clone(root, "detached");
+        fixed_git(&detached, &["checkout", "-q", "--detach"]);
+        let gone = fixed_clone(root, "gone");
+        fixed_git(&gone, &["remote", "set-url", "origin", "../missing.git"]);
+        let sw = fixed_clone(root, "sw");
+        fixed_git(&sw, &["branch", "dev", "HEAD~1"]);
+        // Switching to `dev` would overwrite an uncommitted `a.txt`.
+        let swd = fixed_clone(root, "swd");
+        fixed_git(&swd, &["branch", "dev", "HEAD~1"]);
+        std::fs::write(swd.join("a.txt"), "dirty\n").expect("dirty");
+        fixed_clone(root, "cs");
+        // Worktrees on new branches cut from a base (an end-to-end run only: managed worktree
+        // paths hash the absolute git common dir, so no recording is committed).
+        let wt = fixed_clone(root, "wt");
+        fixed_git(&wt, &["branch", "dev", "HEAD~1"]);
+        fixed_git(&wt, &["tag", "v1", "HEAD~1"]);
+
+        // An unborn branch whose upstream is configured: its first pull.
+        let unborn = root.join("unborn");
+        std::fs::create_dir(&unborn).expect("unborn");
+        fixed_git(&unborn, &["init", "-q", "-b", "main"]);
+        fixed_git(&unborn, &["remote", "add", "origin", "../origin.git"]);
+        fixed_git(&unborn, &["config", "branch.main.remote", "origin"]);
+        fixed_git(&unborn, &["config", "branch.main.merge", "refs/heads/main"]);
+
+        std::fs::create_dir(root.join("plain")).expect("plain");
+    }
+
+    /// Replays `vcs.pull_switch/node.ndjson`, which Node answered in the same repositories, and
+    /// compares each answer: pulls (fast-forward, no upstream, detached, diverged, dirty tree,
+    /// the ref-lock retry and its failure, an unborn branch, an unreachable remote), switches
+    /// and `createRef` with `switchRef`, and Node's `listRefs` after them.
+    #[tokio::test]
+    async fn pulls_and_switches_like_node_in_the_recorded_cases() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        build_pull_switch_repositories(dir.path());
+        let prefix = format!(
+            "{}{}",
+            dir.path().to_string_lossy(),
+            std::path::MAIN_SEPARATOR_STR
+        );
+        fn place(value: &mut Value, prefix: &str) {
+            match value {
+                Value::String(text) => *text = text.replace("<repos>/", prefix),
+                Value::Array(items) => items.iter_mut().for_each(|item| place(item, prefix)),
+                Value::Object(fields) => fields.values_mut().for_each(|item| place(item, prefix)),
+                _ => {}
+            }
+        }
+        let state = state();
+        let node = fake_node(&state, Arc::new(tokio::sync::Mutex::new(())));
+        let fixture = include_str!("../../../fixtures/golden/vcs.pull_switch/node.ndjson");
+        let mut compared = 0;
+        for line in fixture.lines().filter(|line| !line.is_empty()) {
+            let mut case: Value = serde_json::from_str(line).expect("case");
+            place(&mut case, &prefix);
+            let name = case["name"].as_str().unwrap_or_default().to_string();
+            let payload = &case["payload"];
+            let answer = match case["method"].as_str() {
+                Some("vcs.pull") => pull(&state, "git", payload).await,
+                Some("vcs.switchRef") => switch_ref(&state, "git", payload).await,
+                Some("vcs.createRef") => create_ref(&state, "git", payload).await,
+                Some("vcs.listRefs") => crate::list_refs::answer("git", payload)
+                    .await
+                    .ok_or_else(hand_back),
+                // A status read, answered by ortresd's status owner; the end-to-end run
+                // compared it.
+                Some("vcs.refreshStatus") => continue,
+                other => panic!("unexpected method {other:?}"),
+            };
+            // Not a repository: Node's lease refuses, so Node answers.
+            if name.ends_with("notRepo") || name.ends_with("NotRepo") {
+                assert_eq!(answer, Err(hand_back()), "{name}");
+                continue;
+            }
+            let mut actual = match answer {
+                Ok(value) => json!({ "ok": value }),
+                Err(Failure::Fail(error)) => json!({
+                    "err": { "_id": "Cause", "reasons": [{ "_tag": "Fail", "error": error }] }
+                }),
+                Err(other) => panic!("{name}: {other:?}"),
+            };
+            let mut expected = case["exit"].clone();
+            // Git names the locked ref's absolute path in that stderr.
+            if name == "pull.refLockUpstream" {
+                for value in [&mut actual, &mut expected] {
+                    let error = &mut value["err"]["reasons"][0]["error"];
+                    assert!(error["stderrLength"].as_u64().unwrap_or(0) > 0, "{name}");
+                    error.as_object_mut().unwrap().remove("stderrLength");
+                }
+            }
+            assert_eq!(actual, expected, "{name}");
+            compared += 1;
+        }
+        assert_eq!(compared, 28);
+        let log = node.log.lock().unwrap().clone();
+        let leases = log.iter().filter(|(tag, _)| tag == WRITE_LEASE).count();
+        let releases = log.iter().filter(|(tag, _)| tag == WRITE_RELEASE).count();
+        assert_eq!(leases, releases, "every lease taken was given back");
+        node.task.abort();
+    }
+
+    /// Builds the recording repositories under `ORTRESD_GOLDEN_REPOS` (an empty folder), for
+    /// recording `vcs.pull_switch/node.ndjson` against Node and replaying it through ortresd.
+    #[test]
+    #[ignore = "builds the recording repositories on demand"]
+    fn build_pull_switch_recording_repositories() {
+        let root = std::env::var("ORTRESD_GOLDEN_REPOS").expect("ORTRESD_GOLDEN_REPOS");
+        build_pull_switch_repositories(Path::new(&root));
     }
 }
