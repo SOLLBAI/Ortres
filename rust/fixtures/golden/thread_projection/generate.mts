@@ -1,0 +1,606 @@
+// Regenerates rust/fixtures/golden/thread_projection: builds a world through
+// `ProjectionStoreV2.apply` in a database made by the real migrations, then records the DDL, the
+// rows, and `ProjectionStoreV2.getThreadProjection(threadId)` (`readProjection(threadId, new
+// Set())`) for each case, encoded with `Schema.toCodecJson(OrchestrationV2ThreadProjection)`.
+// From a checkout with dependencies installed (`pnpm install` done), run:
+//   node rust/fixtures/golden/thread_projection/generate.mts
+// and format the output with `vp fmt rust/fixtures/golden/thread_projection`.
+// Set ORTRES_ROOT to read the sources of another checkout of the same commit, and pass an output
+// directory as the first argument to write somewhere else. The clock is fixed, so the output only
+// depends on the sources.
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const FIXED_NOW = Date.parse("2026-02-01T00:00:00.000Z");
+Date.now = () => FIXED_NOW;
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = process.env.ORTRES_ROOT ?? path.resolve(here, "../../../..");
+const fromRoot = (p: string) => pathToFileURL(path.join(root, p)).href;
+const effect = (module: string) => fromRoot(`apps/server/node_modules/effect/dist/${module}.js`);
+const contracts = await import(fromRoot("packages/contracts/src/index.ts"));
+const Effect = await import(effect("Effect"));
+const Exit = await import(effect("Exit"));
+const Cause = await import(effect("Cause"));
+const Layer = await import(effect("Layer"));
+const Schema = await import(effect("Schema"));
+const SqlClient = await import(effect("sql/SqlClient"));
+const SqlitePersistence = await import(fromRoot("apps/server/src/persistence/Sqlite.ts"));
+const ProjectionStore = await import(
+  fromRoot("apps/server/src/orchestration-v2/ProjectionStore.ts")
+);
+
+const outDir = process.argv[2] ?? here;
+fs.mkdirSync(outDir, { recursive: true });
+
+const decodeEvent = Schema.decodeUnknownSync(
+  Schema.toCodecJson(contracts.OrchestrationV2DomainEvent),
+);
+const encodeProjection = Schema.encodeSync(
+  Schema.toCodecJson(contracts.OrchestrationV2ThreadProjection),
+);
+
+// The `<kind>_min` payloads of the O49a-c goldens, so every record here is one those codecs cover.
+const goldenCases = (dir: string): Record<string, any> =>
+  Object.fromEntries(
+    JSON.parse(fs.readFileSync(path.join(here, "..", dir, "cases.json"), "utf8")).map(
+      (entry: { name: string; payload: string }) => [entry.name, entry.payload],
+    ),
+  );
+const minimalItems = goldenCases("turn_item_payload");
+const minimalRecords = {
+  ...goldenCases("projection_run_payloads"),
+  ...goldenCases("projection_provider_payloads"),
+};
+const minItem = (kind: string): Any => JSON.parse(minimalItems[`${kind}_min`]);
+const min = (name: string): Any => JSON.parse(minimalRecords[`${name}_min`]);
+
+type Any = Record<string, any>;
+
+const T0 = Date.parse("2026-01-01T00:00:00.000Z");
+const iso = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
+
+const world = (store: any) => {
+  let eventCounter = 0;
+  let clock = 0;
+  const apply = (event: Any) => {
+    const raw = { id: `event:${++eventCounter}`, occurredAt: iso(++clock), ...event };
+    let decoded: unknown;
+    try {
+      decoded = decodeEvent(raw);
+    } catch (error) {
+      throw new Error(`${event.type} ${event.payload?.id}: ${error}`, { cause: error });
+    }
+    return store
+      .apply(decoded)
+      .pipe(
+        Effect.tapError((error: any) =>
+          Effect.sync(() => console.error(event.type, event.payload?.id, error?.cause?.reason)),
+        ),
+      );
+  };
+
+  const threadPayload = (id: string, overrides: Any = {}): Any => ({
+    createdBy: "user",
+    creationSource: "web",
+    id,
+    projectId: "project:one",
+    title: `Thread ${id}`,
+    providerInstanceId: "codex",
+    modelSelection: { instanceId: "codex", model: "gpt-5" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+    forkedFrom: null,
+    createdAt: iso(0),
+    updatedAt: iso(0),
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
+    ...overrides,
+  });
+  const thread = (id: string, overrides: Any = {}) =>
+    apply({ type: "thread.created", threadId: id, payload: threadPayload(id, overrides) });
+  const threadEvent = (id: string, type: string, overrides: Any) =>
+    apply({ type, threadId: id, payload: threadPayload(id, overrides) });
+
+  const run = (threadId: string, id: string, ordinal: number, status: string, extra: Any = {}) =>
+    apply({
+      type: "run.created",
+      threadId,
+      runId: id,
+      payload: {
+        ...min("run"),
+        id,
+        threadId,
+        ordinal,
+        userMessageId: `message:${id}`,
+        status,
+        requestedAt: iso(ordinal),
+        startedAt: status === "queued" ? null : iso(ordinal),
+        completedAt: ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
+          status,
+        )
+          ? iso(ordinal + 1)
+          : null,
+        ...extra,
+      },
+    });
+
+  const attempt = (threadId: string, runId: string, id: string, ordinal: number, extra: Any) =>
+    apply({
+      type: "run-attempt.created",
+      threadId,
+      runId,
+      payload: {
+        ...min("run_attempt"),
+        id,
+        runId,
+        attemptOrdinal: ordinal,
+        rootNodeId: `node:${id}`,
+        providerThreadId: `pt-${threadId}`,
+        ...extra,
+      },
+    });
+
+  const item = (
+    threadId: string,
+    runId: string | null,
+    kind: string,
+    id: string,
+    ordinal: number,
+    extra: Any = {},
+  ) =>
+    apply({
+      type: "turn-item.updated",
+      threadId,
+      ...(runId === null ? {} : { runId }),
+      payload: {
+        ...minItem(kind),
+        id,
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed",
+        title: null,
+        startedAt: iso(ordinal),
+        completedAt: iso(ordinal),
+        updatedAt: iso(ordinal),
+        ...extra,
+      },
+    });
+
+  const record = (type: string, kind: string, threadId: string, payload: Any, runId?: string) =>
+    apply({
+      type,
+      threadId,
+      ...(runId === undefined ? {} : { runId }),
+      payload: { ...min(kind), ...payload },
+    });
+
+  return { apply, thread, threadEvent, run, attempt, item, record };
+};
+
+type World = ReturnType<typeof world>;
+
+const TURN_ITEM_KINDS = [
+  "notification",
+  "user_message",
+  "assistant_message",
+  "reasoning",
+  "proposed_plan",
+  "todo_list",
+  "user_input_request",
+  "file_change",
+  "command_execution",
+  "file_search",
+  "web_search",
+  "approval_request",
+  "checkpoint",
+  "run_interrupt_request",
+  "run_interrupt_result",
+  "system_notice",
+  "error",
+  "compaction",
+  "handoff",
+  "fork",
+  "thread_created",
+  "secret_request",
+  "link_request",
+  "subagent",
+  "dynamic_tool",
+];
+
+// Threads that are not run forks: their projection is their own rows.
+const buildLocalWorld = (w: World) =>
+  Effect.gen(function* () {
+    // plain: three runs, every turn item kind, and one row of every other record.
+    yield* w.thread("plain", { worktreePath: "/repo/plain", branch: "main" });
+    yield* w.run("plain", "run-p1", 1, "completed", { rootNodeId: "node:attempt-p1a" });
+    yield* w.run("plain", "run-p2", 2, "completed");
+    yield* w.run("plain", "run-p3", 3, "running");
+    yield* w.attempt("plain", "run-p1", "attempt-p1a", 1, { status: "superseded" });
+    yield* w.attempt("plain", "run-p1", "attempt-p1b", 2, { status: "completed" });
+    yield* w.attempt("plain", "run-p3", "attempt-p3a", 1, { status: "running" });
+    yield* w.attempt("plain", "run-p2", "attempt-p2a", 1, { status: "completed" });
+    // Kinds go round the three runs; ordinals are written out of order and two tie.
+    for (const [index, kind] of TURN_ITEM_KINDS.entries()) {
+      const runId = ["run-p1", "run-p2", "run-p3"][index % 3]!;
+      const ordinal = kind === "assistant_message" ? 1 : 30 - index;
+      const extra: Any =
+        kind === "user_message"
+          ? { messageId: "message:plain-user" }
+          : kind === "assistant_message"
+            ? { messageId: "message:plain-assistant" }
+            : kind === "fork"
+              ? // A fork's providerThreadId is optional rather than nullable; apply cannot bind
+                // a missing one.
+                {
+                  providerThreadId: "pt-plain",
+                  source: { type: "run", threadId: "plain", runId: "run-p1" },
+                  targetThreadId: "side",
+                }
+              : kind === "run_interrupt_result"
+                ? // Superseded attempt root, and run-p1 has no interrupt request: hidden.
+                  { runId: "run-p1", nodeId: "node:attempt-p1a" }
+                : {};
+      yield* w.item("plain", extra.runId ?? runId, kind, `item-plain-${kind}`, ordinal, extra);
+    }
+    yield* w.item("plain", null, "system_notice", "item-plain-runless", 31);
+    // Same ordinal, written later, sorts first by id.
+    yield* w.item("plain", "run-p3", "reasoning", "item-plain-a-tie", 31);
+    // A second interrupt result on the superseded root of a run that has a request: shown.
+    yield* w.attempt("plain", "run-p2", "attempt-p2b", 2, { status: "superseded" });
+    yield* w.item("plain", "run-p2", "run_interrupt_request", "item-plain-stop-p2", 32);
+    yield* w.item("plain", "run-p2", "run_interrupt_result", "item-plain-steer-p2", 33, {
+      nodeId: "node:attempt-p2b",
+    });
+    yield* w.record("node.updated", "node", "plain", {
+      id: "node:plain-a",
+      threadId: "plain",
+      runId: "run-p1",
+      rootNodeId: "node:plain-a",
+      startedAt: iso(3),
+    });
+    yield* w.record("node.updated", "node", "plain", {
+      id: "node:plain-b",
+      threadId: "plain",
+      runId: "run-p1",
+      rootNodeId: "node:plain-a",
+      parentNodeId: "node:plain-a",
+      kind: "tool_call",
+      status: "completed",
+      startedAt: null,
+    });
+    yield* w.record("subagent.updated", "subagent", "plain", {
+      id: "node:plain-b",
+      threadId: "plain",
+      runId: "run-p1",
+      parentNodeId: "node:plain-a",
+      providerThreadId: "pt-plain-sub",
+      startedAt: iso(4),
+    });
+    yield* w.record("provider-session.attached", "provider_session", "plain", {
+      id: "ps-plain",
+      updatedAt: iso(2),
+    });
+    yield* w.record("provider-session.attached", "provider_session", "plain", {
+      id: "ps-plain-b",
+      updatedAt: iso(1),
+    });
+    yield* w.record("provider-thread.updated", "provider_thread", "plain", {
+      id: "pt-plain",
+      appThreadId: "plain",
+      providerSessionId: "ps-plain",
+      status: "idle",
+      firstRunOrdinal: 2,
+      lastRunOrdinal: 3,
+    });
+    yield* w.record("provider-thread.updated", "provider_thread", "plain", {
+      id: "pt-plain-owned",
+      ownerNodeId: "node:plain-a",
+      firstRunOrdinal: 1,
+    });
+    yield* w.record("provider-thread.updated", "provider_thread", "plain", {
+      id: "pt-plain-sub",
+    });
+    yield* w.record("provider-turn.updated", "provider_turn", "plain", {
+      id: "pturn-plain-2",
+      providerThreadId: "pt-plain",
+      nodeId: "node:plain-a",
+      ordinal: 2,
+    });
+    yield* w.record("provider-turn.updated", "provider_turn", "plain", {
+      id: "pturn-plain-1",
+      providerThreadId: "pt-plain",
+      nodeId: "node:plain-a",
+      ordinal: 1,
+    });
+    yield* w.record("runtime-request.updated", "runtime_request", "plain", {
+      id: "req-plain-b",
+      nodeId: "node:plain-a",
+      status: "resolved",
+      createdAt: iso(5),
+      resolvedAt: iso(6),
+    });
+    yield* w.record("runtime-request.updated", "runtime_request", "plain", {
+      id: "req-plain-a",
+      nodeId: "node:plain-a",
+      status: "resolved",
+      createdAt: iso(5),
+      resolvedAt: iso(6),
+    });
+    // Messages: two with turn items (the assistant one sorts first by ordinal), one without.
+    yield* w.record("message.updated", "message", "plain", {
+      id: "message:plain-user",
+      threadId: "plain",
+      runId: "run-p1",
+      createdAt: iso(1),
+      updatedAt: iso(1),
+    });
+    yield* w.record("message.updated", "message", "plain", {
+      id: "message:plain-assistant",
+      threadId: "plain",
+      runId: "run-p2",
+      role: "assistant",
+      createdBy: "agent",
+      creationSource: "provider",
+      createdAt: iso(2),
+      updatedAt: iso(2),
+    });
+    yield* w.record("message.updated", "message", "plain", {
+      id: "message:plain-loose",
+      threadId: "plain",
+      runId: null,
+      createdAt: iso(0),
+      updatedAt: iso(0),
+    });
+    yield* w.record("plan.updated", "plan", "plain", {
+      id: "plan:plain-b",
+      threadId: "plain",
+      runId: "run-p2",
+      nodeId: "node:plain-a",
+    });
+    yield* w.record("plan.updated", "plan_todo", "plain", {
+      id: "plan:plain-a",
+      threadId: "plain",
+      runId: "run-p3",
+      nodeId: "node:plain-a",
+      status: "active",
+    });
+    yield* w.record("checkpoint-scope.created", "checkpoint_scope", "plain", {
+      id: "scope-plain",
+      threadId: "plain",
+      nodeId: "node:plain-a",
+    });
+    yield* w.record("checkpoint.captured", "checkpoint", "plain", {
+      id: "cp-plain-1",
+      threadId: "plain",
+      scopeId: "scope-plain",
+      nodeId: "node:plain-a",
+      ordinalWithinScope: 1,
+    });
+    yield* w.record("checkpoint.captured", "checkpoint", "plain", {
+      id: "cp-plain-0",
+      threadId: "plain",
+      scopeId: "scope-plain",
+      nodeId: "node:plain-a",
+    });
+    yield* w.record("context-handoff.updated", "context_handoff", "plain", {
+      id: "handoff-plain",
+      threadId: "plain",
+      targetRunId: "run-p2",
+    });
+    yield* w.record("context-transfer.created", "context_transfer", "plain", {
+      id: "ct-plain-out",
+      sourceThreadId: "plain",
+      targetThreadId: "nodefork",
+      sourcePoint: { threadId: "plain" },
+    });
+    yield* w.threadEvent("plain", "thread.metadata-updated", {
+      worktreePath: "/repo/plain",
+      branch: "main",
+      activeProviderThreadId: "pt-plain",
+      updatedAt: iso(40),
+    });
+
+    // side: a side chat forked from a run, which shows only its own rows.
+    yield* w.thread("side", {
+      forkedFrom: { type: "run", threadId: "plain", runId: "run-p1" },
+      lineage: {
+        parentThreadId: "plain",
+        relationshipToParent: null,
+        rootThreadId: "plain",
+        sideChat: true,
+      },
+    });
+    yield* w.run("side", "run-s1", 1, "completed");
+    yield* w.item("side", "run-s1", "user_message", "item-side-1", 1);
+    yield* w.item("side", "run-s1", "assistant_message", "item-side-2", 2);
+
+    // rolled: a rolled-back run whose rows stay stored, a held queued turn and a cancelled one.
+    yield* w.thread("rolled", {});
+    yield* w.run("rolled", "run-r1", 1, "completed");
+    yield* w.item("rolled", "run-r1", "user_message", "item-rolled-1", 1);
+    yield* w.item("rolled", "run-r1", "assistant_message", "item-rolled-2", 2);
+    yield* w.run("rolled", "run-r2", 2, "rolled_back");
+    yield* w.item("rolled", "run-r2", "user_message", "item-rolled-3", 3);
+    yield* w.item("rolled", "run-r2", "command_execution", "item-rolled-4", 4);
+    yield* w.run("rolled", "run-r3", 3, "queued");
+    yield* w.item("rolled", "run-r3", "user_message", "item-rolled-5", 5, {
+      inputIntent: "queued_turn",
+    });
+    yield* w.run("rolled", "run-r4", 4, "cancelled", { startedAt: null });
+    yield* w.item("rolled", "run-r4", "user_message", "item-rolled-6", 6, {
+      inputIntent: "queued_turn",
+    });
+    yield* w.item("rolled", "run-r4", "system_notice", "item-rolled-7", 7);
+    yield* w.run("rolled", "run-r5", 5, "cancelled");
+    yield* w.item("rolled", "run-r5", "user_message", "item-rolled-8", 8, {
+      inputIntent: "queued_turn",
+    });
+
+    // pending: a pending approval and a secret request in a waiting run.
+    yield* w.thread("pending", {});
+    yield* w.run("pending", "run-w1", 1, "waiting", { rootNodeId: "node:pending" });
+    yield* w.record("node.updated", "node", "pending", {
+      id: "node:pending",
+      threadId: "pending",
+      runId: "run-w1",
+      rootNodeId: "node:pending",
+      status: "waiting",
+      startedAt: iso(1),
+    });
+    yield* w.item("pending", "run-w1", "user_message", "item-pending-1", 1);
+    yield* w.item("pending", "run-w1", "approval_request", "item-pending-2", 2, {
+      nodeId: "node:pending",
+      status: "waiting",
+      completedAt: null,
+      requestId: "req-pending",
+    });
+    yield* w.item("pending", "run-w1", "secret_request", "item-pending-3", 3, {
+      nodeId: "node:pending",
+      status: "waiting",
+      completedAt: null,
+      label: "API key",
+      reason: "Needed for deploy",
+    });
+    yield* w.record("runtime-request.updated", "runtime_request", "pending", {
+      id: "req-pending",
+      nodeId: "node:pending",
+      kind: "command",
+      responseCapability: { type: "live", providerSessionId: "ps-plain" },
+      createdAt: iso(2),
+    });
+
+    // nodefork and ptfork: forks that are not run forks keep only their own rows.
+    yield* w.thread("nodefork", { forkedFrom: { type: "node", nodeId: "node:plain-a" } });
+    yield* w.run("nodefork", "run-n1", 1, "completed");
+    yield* w.item("nodefork", "run-n1", "user_message", "item-nodefork-1", 1);
+    yield* w.thread("ptfork", {
+      forkedFrom: {
+        type: "provider_thread",
+        providerThreadId: "pt-plain",
+        providerTurnId: "pturn-plain-1",
+      },
+    });
+    yield* w.item("ptfork", null, "assistant_message", "item-ptfork-1", 1);
+
+    // broken: a stored item Node's decode rejects fails the whole read.
+    yield* w.thread("broken", {});
+    yield* w.run("broken", "run-b1", 1, "completed");
+    yield* w.item("broken", "run-b1", "user_message", "item-broken-1", 1);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE orchestration_v2_projection_turn_items
+      SET payload_json = json_set(payload_json, '$.status', 'no_such_status')
+      WHERE turn_item_id = 'item-broken-1'`;
+  });
+
+const quote = (value: unknown): string => {
+  if (value === null || value === undefined) return "NULL";
+  if (typeof value === "number" || typeof value === "bigint") return String(value);
+  if (value instanceof Uint8Array) return `X'${Buffer.from(value).toString("hex")}'`;
+  return `'${String(value).replaceAll("'", "''")}'`;
+};
+
+const dumpDatabase = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const objects: Array<{ type: string; name: string; tbl_name: string; sql: string }> = yield* sql`
+    SELECT type, name, tbl_name, sql FROM sqlite_master
+    WHERE sql IS NOT NULL AND type IN ('table', 'index')
+      AND tbl_name LIKE 'orchestration_v2_projection_%'
+    ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, rowid`;
+  const virtualNames = objects
+    .filter((object) => /CREATE VIRTUAL TABLE/i.test(object.sql))
+    .map((object) => object.name);
+  const shadow = (name: string) => virtualNames.some((v) => name.startsWith(`${v}_`));
+  const kept = objects.filter(
+    (object) => !/CREATE VIRTUAL TABLE/i.test(object.sql) && !shadow(object.tbl_name),
+  );
+  const ddl = kept.map((object) => `${object.sql};`).join("\n");
+  const inserts: Array<string> = [];
+  for (const table of kept.filter((object) => object.type === "table")) {
+    const rows: Array<Record<string, unknown>> = yield* sql.unsafe(`SELECT * FROM "${table.name}"`);
+    for (const row of rows) {
+      const columns = Object.keys(row);
+      inserts.push(
+        `INSERT INTO ${table.name} (${columns.join(", ")}) VALUES (${columns
+          .map((column) => quote(row[column]))
+          .join(", ")});`,
+      );
+    }
+  }
+  return { ddl, data: inserts.join("\n") };
+});
+
+const readCase = (store: any, threadId: string) =>
+  Effect.gen(function* () {
+    const exit = yield* Effect.exit(store.getThreadProjection(threadId));
+    if (Exit.isSuccess(exit)) return encodeProjection(exit.value);
+    const error = Cause.squash(exit.cause) as Any;
+    if (
+      error?._tag !== "ProjectionStoreThreadNotFoundError" &&
+      error?._tag !== "ProjectionStoreReadError"
+    ) {
+      return yield* Effect.die(error);
+    }
+    return { error: error._tag, threadId: error.threadId };
+  });
+
+const recordWorld = (
+  name: string,
+  build: (w: World) => any,
+  cases: ReadonlyArray<readonly [string, string]>,
+) =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    yield* build(world(store));
+    const { ddl, data } = yield* dumpDatabase;
+    fs.writeFileSync(path.join(outDir, "schema.sql"), `${ddl}\n`);
+    fs.writeFileSync(path.join(outDir, `${name}.sql`), `${data}\n`);
+    for (const [caseName, threadId] of cases) {
+      const output = yield* readCase(store, threadId);
+      fs.writeFileSync(path.join(outDir, `${caseName}.json`), `${JSON.stringify(output)}\n`);
+    }
+  }).pipe(
+    Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory))),
+  );
+
+const unionKinds = new Set(
+  contracts.OrchestrationV2TurnItem.members.map((member: any) => member.fields.type.literal),
+);
+if (unionKinds.size !== TURN_ITEM_KINDS.length || TURN_ITEM_KINDS.some((k) => !unionKinds.has(k))) {
+  throw new Error(`turn item kinds changed: ${[...unionKinds].join(", ")}`);
+}
+
+const program = Effect.gen(function* () {
+  yield* recordWorld("world", buildLocalWorld, [
+    ["plain", "plain"],
+    ["side_chat", "side"],
+    ["rolled_back", "rolled"],
+    ["pending_requests", "pending"],
+    ["node_fork", "nodefork"],
+    ["provider_thread_fork", "ptfork"],
+    ["rejected_item", "broken"],
+    ["missing_thread", "missing"],
+  ]);
+});
+
+Effect.runPromise(program).then(
+  () => console.log("done", outDir),
+  (error: unknown) => {
+    console.error(error);
+    process.exit(1);
+  },
+);
