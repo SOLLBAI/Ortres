@@ -70,6 +70,12 @@ mod payload_signer;
 mod peer_links;
 mod pr_linked_threads;
 mod project_shells;
+mod provider {
+    mod acp {
+        #[path = "antigravity_client_files.rs"]
+        pub mod antigravity_client_files;
+    }
+}
 mod proxy;
 mod request_url;
 mod review_commits;
