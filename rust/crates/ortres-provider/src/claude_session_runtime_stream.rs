@@ -131,7 +131,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
 
     /// The request-lifecycle half of the unanswered-request watch: a turn's first API request
     /// reports the `connecting` startup phase, and the next root frame clears it.
-    pub(super) fn track_request_lifecycle(&mut self, context: &TurnContext, message: &Value) {
+    pub(super) fn track_request_lifecycle(&mut self, context: &mut TurnContext, message: &Value) {
         let message_type = str_field(message, "type");
         let subtype = str_field(message, "subtype").unwrap_or_default();
         let requesting = message_type == Some("system")
@@ -150,7 +150,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 self.connecting_turn = Some(context.provider_turn_id.clone());
                 self.report_startup_phase(Some("connecting"));
             }
-            // TODO(#967): the unanswered-request watch (`PROVIDER_RETRY_BUDGET_MS`).
+            // The unanswered-request watch (`claude_session_runtime_watch.rs`) restarts.
+            context.unanswered_request_since = Some(self.now());
             return;
         }
         let task_frame = message_type == Some("system")
@@ -161,12 +162,13 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .and_then(Value::as_f64)
                     .unwrap_or(1.0)
                     <= 1.0);
-        if message.get("parent_tool_use_id").is_none_or(Value::is_null)
-            && !task_frame
-            && self.connecting_turn.as_deref() == Some(context.provider_turn_id.as_str())
-        {
-            self.connecting_turn = None;
-            self.report_startup_phase(None);
+        // Background tasks from earlier turns keep streaming while the root request hangs.
+        if message.get("parent_tool_use_id").is_none_or(Value::is_null) && !task_frame {
+            context.unanswered_request_since = None;
+            if self.connecting_turn.as_deref() == Some(context.provider_turn_id.as_str()) {
+                self.connecting_turn = None;
+                self.report_startup_phase(None);
+            }
         }
     }
 

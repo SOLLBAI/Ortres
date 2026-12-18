@@ -63,8 +63,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let item = retry_turn_item(context, &state, RetryTurnItemStatus::Running, updated_at);
         context.provider_retry = Some(state);
         self.emit_turn_item(item);
-        // TODO(#967): the first retry starts the retry budget (`failExpiredProviderRetry` after
-        // `PROVIDER_RETRY_BUDGET_MS`), which stops the turn and fails it with this failure.
+        // The first retry starts the retry budget (`claude_session_runtime_watch.rs`).
     }
 
     /// `completeProviderRetry`: model output proves the API answered again.

@@ -41,12 +41,13 @@
 //!   lifecycle, steering aborts, results held for an unread steer, and steers settled with the
 //!   turn.
 //! - the bypass-downgrade notice of a Full access turn run with approval checks.
+//! - the stall budgets (`claude_session_runtime_watch.rs`): an unanswered request or a retry
+//!   that outlasts `PROVIDER_RETRY_BUDGET_MS` stops the turn and fails it.
 //!
 //! Not ported yet (each is a `TODO(#967)` where it would run): wake buffers and
 //! continuation turns, background-task rosters and monitors, subagents and workflows (frames with
-//! a `parent_tool_use_id`, `Agent` calls, `task_*` frames), compaction, the unanswered-request
-//! watch and the retry budget (timers), the usage-limit notice of a blocked `rate_limit_event`,
-//! the task tools' todo list (`TaskCreate`, `TaskUpdate`, `TaskList`), MCP apps and sign-ins, and
+//! a `parent_tool_use_id`, `Agent` calls, `task_*` frames), compaction, the usage-limit notice
+//! of a blocked `rate_limit_event`, the task tools' todo list (`TaskCreate`, `TaskUpdate`, `TaskList`), MCP apps and sign-ins, and
 //! the rewritten-version failure hint.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -361,6 +362,10 @@ struct TurnContext {
     steers: steers::TurnSteers,
     /// The turn's entry of `providerRetries`.
     provider_retry: Option<retry::ProviderRetryState>,
+    /// `unansweredRequestSince`: when the CLI last reported a request nothing answered yet.
+    unanswered_request_since: Option<i64>,
+    /// `retryBudgetFailure`: the failure a stalled turn settles with once stopped.
+    retry_budget_failure: Option<OrchestrationV2ProviderFailure>,
 }
 
 impl TurnContext {
@@ -812,6 +817,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             ),
             plan_ids: HashMap::new(),
             provider_retry: None,
+            unanswered_request_since: None,
+            retry_budget_failure: None,
             last_reply: None,
             earlier_fallback_text: String::new(),
             steers: steers::TurnSteers::default(),
@@ -1018,8 +1025,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             // TODO(#967): frames without a turn feed the wake buffer and the background roster.
             return;
         };
-        self.track_request_lifecycle(&context, message);
-        // TODO(#967): the unanswered-request watch's timer and mod pane focus.
+        self.track_request_lifecycle(&mut context, message);
+        // TODO(#967): mod pane focus (`claudeFocusRequestedPanePlugin`).
         self.track_goal(&native_thread_id, &context, message);
 
         if message_type == "stream_event" && parent_tool_use_id_from_sdk_message(message).is_none()
@@ -2119,7 +2126,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let Some(mut context) = self.active.take() else {
             return;
         };
-        // TODO(#967): the retry-budget failure and compaction items.
+        // A turn stopped by a stall budget settles as failed with the stall's failure.
+        let (status, failure) = match (status, context.retry_budget_failure.take()) {
+            (RuntimeTurnState::Interrupted, Some(stall)) => (RuntimeTurnState::Failed, Some(stall)),
+            (status, _) => (status, failure),
+        };
+        // TODO(#967): compaction items.
         self.finish_streams(&mut context, status == RuntimeTurnState::Completed);
         let dropped_steers = self.settle_dropped_steers(&mut context, status);
         // TODO(#967): workflow subagents of a failed turn are stopped here.
@@ -2868,8 +2880,11 @@ mod retry;
 mod steers;
 #[path = "claude_session_runtime_stream.rs"]
 mod stream;
+#[path = "claude_session_runtime_watch.rs"]
+mod watch;
 pub use requests::{ClaudePermissionAnswer, ClaudeToolPermissionOutcome};
 pub use steers::ClaudeSteerStart;
+pub use watch::{CLAUDE_STOP_CONFIRM_TIMEOUT_MS, ClaudeStallKind, ClaudeStalledTurn};
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]

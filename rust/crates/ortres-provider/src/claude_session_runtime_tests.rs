@@ -1850,3 +1850,118 @@ fn a_full_access_turn_without_bypass_says_it_runs_with_approval_checks() {
         runtime.take_events();
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Stall budgets
+// ---------------------------------------------------------------------------------------------
+
+const BUDGET_MS: i64 = 600_000;
+
+fn requesting() -> Value {
+    json!({ "type": "system", "subtype": "status", "status": "requesting", "uuid": "st-1" })
+}
+
+#[test]
+fn an_answered_request_clears_the_watch() {
+    let mut runtime = started(1);
+    assert_eq!(runtime.next_stall_check_at_ms(), None);
+    runtime.handle_message(&requesting());
+    assert_eq!(runtime.next_stall_check_at_ms(), Some(2 + BUDGET_MS));
+    // Another root frame answers it.
+    runtime.handle_message(&root_text("a-1", "hi"));
+    assert_eq!(runtime.next_stall_check_at_ms(), None);
+    runtime.host_mut().now_ms = 2 + BUDGET_MS;
+    assert_eq!(runtime.check_stalled_turn(), None);
+}
+
+#[test]
+fn an_unanswered_request_stops_and_fails_the_turn() {
+    let mut runtime = started(1);
+    runtime.handle_message(&requesting());
+    runtime.host_mut().now_ms = 1 + BUDGET_MS;
+    assert_eq!(runtime.check_stalled_turn(), None);
+    runtime.host_mut().now_ms = 2 + BUDGET_MS;
+    let stalled = runtime.check_stalled_turn().unwrap();
+    assert_eq!(
+        stalled.kind,
+        ClaudeStallKind::UnansweredRequest { since_ms: 2 }
+    );
+    assert_eq!(
+        stalled.failure.message,
+        "Claude sent nothing for 10 minutes. The API or a gateway in front of it is not responding."
+    );
+    assert_eq!(
+        stalled.failure.code.as_deref(),
+        Some("claude_request_unanswered")
+    );
+    // Fired once.
+    assert_eq!(runtime.check_stalled_turn(), None);
+    assert_eq!(runtime.next_stall_check_at_ms(), None);
+    // The CLI did not confirm the stop: the caller closes the query.
+    assert!(runtime.is_still_stalled(&stalled));
+    runtime.take_events();
+    runtime.stop_stalled_query();
+    runtime.query_exited(ClaudeQueryExit::default());
+    let events = event_values(&mut runtime);
+    let terminal = events.last().unwrap();
+    assert_eq!(terminal["status"], "failed");
+    assert_eq!(terminal["failure"]["class"], "transport_error");
+    assert_eq!(terminal["failure"]["code"], "claude_request_unanswered");
+    assert_eq!(terminal["failure"]["retryable"], false);
+}
+
+#[test]
+fn an_exhausted_retry_budget_fails_the_turn_with_the_retry() {
+    let mut runtime = started(1);
+    runtime.handle_message(&json!({
+        "type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 10,
+        "retry_delay_ms": 500, "error_status": 529, "error": "overloaded_error", "uuid": "rt-1"
+    }));
+    assert_eq!(runtime.next_stall_check_at_ms(), Some(2 + BUDGET_MS));
+    runtime.host_mut().now_ms = 2 + BUDGET_MS;
+    let stalled = runtime.check_stalled_turn().unwrap();
+    assert_eq!(
+        stalled.kind,
+        ClaudeStallKind::ProviderRetry { started_at_ms: 2 }
+    );
+    assert_eq!(stalled.failure.retryable, Some(false));
+    assert_eq!(stalled.failure.code.as_deref(), Some("api_error_529"));
+    runtime.take_events();
+    // The CLI confirms the stop with an interrupted result.
+    runtime.handle_message(&json!({
+        "type": "result", "subtype": "error_during_execution", "is_error": true,
+        "num_turns": 1, "uuid": "r-1", "session_id": "native-1", "usage": {}, "modelUsage": {}
+    }));
+    let events = event_values(&mut runtime);
+    // A failed turn shows no separate retry item; its terminal carries the retry.
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["turnItem"]["type"] == "error")
+    );
+    let terminal = events.last().unwrap();
+    assert_eq!(terminal["status"], "failed");
+    assert_eq!(terminal["failure"]["code"], "api_error_529");
+    assert_eq!(terminal["failure"]["retryable"], false);
+    assert_eq!(
+        terminal["retry"],
+        json!({ "attempt": 1, "maxAttempts": 10, "retryDelayMs": 500 })
+    );
+}
+
+#[test]
+fn a_user_stop_keeps_its_interrupted_outcome() {
+    let mut runtime = started(1);
+    runtime.handle_message(&requesting());
+    let provider_turn_id = runtime.active_provider_turn_id().unwrap().to_owned();
+    runtime
+        .interrupt_turn(&json!({ "providerTurnId": provider_turn_id }))
+        .unwrap();
+    runtime.host_mut().now_ms = 2 + BUDGET_MS;
+    assert_eq!(runtime.check_stalled_turn(), None);
+    runtime.query_exited(ClaudeQueryExit::default());
+    assert_eq!(
+        event_values(&mut runtime).last().unwrap()["status"],
+        "interrupted"
+    );
+}
