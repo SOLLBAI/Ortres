@@ -124,7 +124,17 @@ pub fn claude_task_output_root(
 }
 
 /// `locate`: find `<root>/<project>/<sessionId>/tasks/<taskId>.output`.
-fn locate(root: &str, session_id: &str, task_id: &str) -> Option<String> {
+async fn locate(root: &str, session_id: &str, task_id: &str) -> Option<String> {
+    let root = root.to_owned();
+    let session_id = session_id.to_owned();
+    let task_id = task_id.to_owned();
+    tokio::task::spawn_blocking(move || locate_blocking(&root, &session_id, &task_id))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn locate_blocking(root: &str, session_id: &str, task_id: &str) -> Option<String> {
     let entries = std::fs::read_dir(root).ok()?;
     let file_name = format!("{task_id}.output");
     for entry in entries.flatten() {
@@ -143,19 +153,30 @@ fn locate(root: &str, session_id: &str, task_id: &str) -> Option<String> {
 
 struct TextDecoder {
     pending: Vec<u8>,
+    bom_checked: bool,
 }
 
 impl TextDecoder {
     fn new() -> Self {
         Self {
             pending: Vec::new(),
+            bom_checked: false,
         }
     }
 
-    /// `decoder.decode(bytes, { stream: true })`: keep an incomplete trailing sequence.
+    /// `decoder.decode(bytes, { stream: true })`: drop a leading UTF-8 BOM (as the default
+    /// `TextDecoder` does) and keep an incomplete trailing sequence.
     fn decode_stream(&mut self, bytes: &[u8]) -> String {
         let mut data = std::mem::take(&mut self.pending);
         data.extend_from_slice(bytes);
+        if !self.bom_checked {
+            if data.starts_with(&[0xef, 0xbb, 0xbf]) {
+                data.drain(..3);
+                self.bom_checked = true;
+            } else if !matches!(data.as_slice(), [] | [0xef] | [0xef, 0xbb]) {
+                self.bom_checked = true;
+            }
+        }
         let mut out = String::new();
         let mut index = 0usize;
         loop {
@@ -238,7 +259,7 @@ pub async fn tail_claude_task_output<F, Fut>(
     let mut file: Option<String> = None;
     let mut attempt = 0usize;
     while file.is_none() {
-        file = locate(root, session_id, task_id);
+        file = locate(root, session_id, task_id).await;
         if file.is_some() {
             break;
         }
@@ -254,10 +275,7 @@ pub async fn tail_claude_task_output<F, Fut>(
     let mut offset: u64 = 0;
     let mut last = *watch.stop.borrow();
     loop {
-        let size = match std::fs::metadata(&file_path) {
-            Ok(metadata) => metadata.len(),
-            Err(_) => offset,
-        };
+        let size = file_size(&file_path).await.unwrap_or(offset);
         if size < offset {
             offset = 0;
             decoder = TextDecoder::new();
@@ -268,7 +286,7 @@ pub async fn tail_claude_task_output<F, Fut>(
             } else {
                 offset
             };
-            let bytes = read_range(&file_path, start, size);
+            let bytes = read_range(&file_path, start, size).await;
             if let Some(bytes) = bytes {
                 // Skipped output must not splice two unrelated lines together.
                 let skipped = start > offset;
@@ -299,9 +317,27 @@ pub async fn tail_claude_task_output<F, Fut>(
     }
 }
 
+async fn file_size(file_path: &str) -> Option<u64> {
+    let path = file_path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        std::fs::metadata(&path).ok().map(|metadata| metadata.len())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// Open at `start` and read up to `size - start` bytes; any error drops the chunk like Node's
 /// `orElseSucceed(() => Option.none())`.
-fn read_range(file_path: &str, start: u64, size: u64) -> Option<Vec<u8>> {
+async fn read_range(file_path: &str, start: u64, size: u64) -> Option<Vec<u8>> {
+    let path = file_path.to_owned();
+    tokio::task::spawn_blocking(move || read_range_blocking(&path, start, size))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn read_range_blocking(file_path: &str, start: u64, size: u64) -> Option<Vec<u8>> {
     let length = usize::try_from(size.checked_sub(start)?).ok()?;
     let mut file = std::fs::File::open(file_path).ok()?;
     file.seek(SeekFrom::Start(start)).ok()?;
@@ -503,6 +539,30 @@ mod tests {
         assert_eq!(final_chunks, vec!["one\n".to_owned(), "two\n".to_owned()]);
         let _ = std::fs::remove_dir_all(&root);
         Ok(())
+    }
+
+    #[test]
+    fn decoder_drops_a_leading_bom_split_across_chunks_and_on_reset() {
+        let mut decoder = TextDecoder::new();
+        assert_eq!(decoder.decode_stream(&[0xef]), "");
+        assert_eq!(decoder.decode_stream(&[0xbb]), "");
+        assert_eq!(decoder.decode_stream(&[0xbf]), "");
+        assert_eq!(decoder.decode_stream(b"hi"), "hi");
+        assert_eq!(decoder.decode_stream(&[0xef, 0xbb, 0xbf]), "\u{feff}");
+        assert_eq!(decoder.decode_final(), "");
+
+        let mut whole = TextDecoder::new();
+        assert_eq!(whole.decode_stream(&[0xef, 0xbb, 0xbf, b'o', b'k']), "ok");
+
+        // Reset (a new decoder) strips a leading BOM again.
+        let mut reset = TextDecoder::new();
+        assert_eq!(reset.decode_stream(&[0xef, 0xbb]), "");
+        assert_eq!(reset.decode_stream(&[0xbf, b'x']), "x");
+
+        // Once the stream started with other bytes, a later BOM is preserved.
+        let mut plain = TextDecoder::new();
+        assert_eq!(plain.decode_stream(b"a"), "a");
+        assert_eq!(plain.decode_stream(&[0xef, 0xbb, 0xbf]), "\u{feff}");
     }
 
     fn env(entries: &[(&str, &str)]) -> HashMap<String, String> {
