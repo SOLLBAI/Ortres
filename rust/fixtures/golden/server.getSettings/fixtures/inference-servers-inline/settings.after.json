@@ -1,0 +1,17 @@
+{
+  "projectSettingsFolded": true,
+  "idleCompaction": "onReturn",
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    }
+  },
+  "inferenceServers": {
+    "inline": {
+      "baseUrl": "http://127.0.0.1:59407/v1",
+      "apiKey": "••••••",
+      "enabled": false
+    }
+  }
+}

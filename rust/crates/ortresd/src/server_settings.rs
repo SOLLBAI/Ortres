@@ -8,13 +8,14 @@
 //! - an administrator's policy (`managed.withDefaults`, `applyLocks`, `applyLimits`);
 //! - a file that is missing, unreadable, not UTF-8, starts with a BOM, or that
 //!   `decodeSettingsFile` rejects (Node then answers with fallback defaults and logs);
-//! - any secret-bearing field (`SECRET_BEARING_FIELDS`), whose decode decides what is a secret;
+//! - `projectSettingsOverrides` (`SECRET_BEARING_FIELDS`), whose unknown keys round-trip;
 //! - the legacy `providers`, `bitbucket` and `github` blocks, which `loadSettingsFromDisk`
 //!   migrates and writes back;
 //! - `projectSettingsFolded` not `true`, where Node may fold `projection_projects` rows and
 //!   write the file;
-//! - a provider instance with an `inferenceServerId`, or a `config` key the driver's settings
-//!   schema does not list as a plain field (`DRIVER_PLAIN_CONFIG_FIELDS`);
+//! - a provider instance `config` key the driver's settings schema does not list
+//!   (`DRIVER_PLAIN_CONFIG_FIELDS`, `DRIVER_SECRET_CONFIG_FIELDS`), or a plain one serde would
+//!   print differently;
 //! - a provider `environment` that is not exactly the stored shape, or whose stored secret Node
 //!   could not read (anything but a readable file or no file fails Node's materialize);
 //! - a text generation selection `resolveTextGenerationProvider` would replace.
@@ -44,6 +45,15 @@
 //!
 //! `secretProviders` are answered with `withoutUnknownSecretProviderConfigs` (see
 //! [`secret_providers`]): a kind Node has not loaded never sends its `config`.
+//!
+//! `inferenceServers` and `textGenerators` are answered (see [`inference_servers`] and
+//! [`text_generators`]): each `apiKey` is a field secret named after its entry's id. A
+//! provider instance's `inferenceServerId` is answered too, and both fields take part in the
+//! text generation selection check (`isModelSelectionProviderEnabled`, `isLocalProviderInstance`).
+//!
+//! Provider `config` secret fields (`providerSecretFields`: antigravity `apiKey`, opencode
+//! `serverPassword`) are answered like source control secret fields (see [`host_field_secret`]),
+//! named `provider-config-<instance>-<driver>-<field>`.
 //!
 //! The file is read on every request, so a hand edit or a `server.updateSettings` that Node
 //! wrote is seen at once; Node's cache follows the same file through its watcher.
@@ -157,16 +167,12 @@ const FIELD_ORDER: [&str; 96] = [
 /// Fields the wire object leaves out when they have no value.
 const OPTIONAL_FIELDS: [&str; 3] = ["idleCompaction", "defaultThreadEnvMode", "usageModelFilter"];
 
-/// Fields `mapSettingsSecrets` (apps/server/src/settingsSecrets.ts) walks, plus
-/// `projectSettingsOverrides`, whose unknown keys round-trip. A file holding any of them goes to
-/// Node. `providerInstances`, `cloudSpeechCredentials`, `usageLimitSources`, the three device
-/// host lists, `sourceControlHosts` and `secretProviders` are decoded here, under the narrower
-/// rules of their own functions.
-const SECRET_BEARING_FIELDS: [&str; 3] = [
-    "inferenceServers",
-    "textGenerators",
-    "projectSettingsOverrides",
-];
+/// `projectSettingsOverrides`, whose unknown keys round-trip (`keepUnknownOverrideKeys`). A file
+/// holding it goes to Node. Every field `mapSettingsSecrets` (apps/server/src/settingsSecrets.ts)
+/// walks (`providerInstances`, `cloudSpeechCredentials`, `usageLimitSources`, the three device
+/// host lists, `sourceControlHosts`, `inferenceServers`, `textGenerators`) and `secretProviders`
+/// is decoded here, under the narrower rules of its own function.
+const SECRET_BEARING_FIELDS: [&str; 1] = ["projectSettingsOverrides"];
 
 /// `SOURCE_CONTROL_HOST_SECRET_FIELDS` (apps/server/src/sourceControl/sourceControlHostSecrets.ts)
 /// and the plain fields beside them (`Object.keys(definition.settings.fields)`), per host kind
@@ -266,6 +272,18 @@ const DRIVER_PLAIN_CONFIG_FIELDS: [(&str, &[&str]); 10] = [
         ],
     ),
 ];
+
+/// `providerSecretFields` in settingsSecrets.ts: each driver's `secretSettingsFields`, for the
+/// drivers in [`DRIVER_PLAIN_CONFIG_FIELDS`] that have any. Each is a field secret stored as
+/// `provider-config-<b64url(instanceId)>-<b64url(driver)>-<b64url(field)>` (see
+/// [`host_field_secret`]). Recorded from Node in driver-config-fields.json.
+const DRIVER_SECRET_CONFIG_FIELDS: [(&str, &[&str]); 2] = [
+    ("antigravity", &["apiKey"]),
+    ("opencode", &["serverPassword"]),
+];
+
+/// `InferenceThinkingLevel` (packages/contracts/src/settings.ts).
+const INFERENCE_THINKING_LEVELS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// `TEXT_GENERATION_FALLBACK_DRIVERS` in packages/shared/src/serverSettings.ts. Every one is in
 /// `DEFAULT_DISABLED_PROVIDER_DRIVERS` (packages/contracts/src/settings.ts), so an unconfigured
@@ -395,7 +413,7 @@ pub fn answer_from_file(text: &str, secrets_dir: &Path, client: SettingsClient) 
     }
     let instances = match file.get("providerInstances") {
         None => Map::new(),
-        Some(value) => provider_instances(value, secrets_dir)?,
+        Some(value) => provider_instances(value, secrets_dir, client)?,
     };
     fields.insert(
         "providerInstances".to_owned(),
@@ -439,6 +457,18 @@ pub fn answer_from_file(text: &str, secrets_dir: &Path, client: SettingsClient) 
     }
     if let Some(providers) = file.get("secretProviders") {
         fields.insert("secretProviders".to_owned(), secret_providers(providers)?);
+    }
+    if let Some(servers) = file.get("inferenceServers") {
+        fields.insert(
+            "inferenceServers".to_owned(),
+            inference_servers(servers, secrets_dir, client)?,
+        );
+    }
+    if let Some(generators) = file.get("textGenerators") {
+        fields.insert(
+            "textGenerators".to_owned(),
+            text_generators(generators, secrets_dir, client)?,
+        );
     }
 
     // `withStoredTextGenerationIntent`.
@@ -512,25 +542,36 @@ fn plain_config_fields(driver: &str) -> Option<&'static [&'static str]> {
         .map(|(_, fields)| *fields)
 }
 
-/// `Schema.Record(ProviderInstanceId, ProviderInstanceConfig)`, for instances that carry no
-/// secret. Keys that decode to another string go to Node.
-fn provider_instances(value: &Value, secrets_dir: &Path) -> Option<Map<String, Value>> {
+/// `Schema.Record(ProviderInstanceId, ProviderInstanceConfig)` as Node sends it to `client`.
+/// Keys that decode to another string go to Node.
+fn provider_instances(
+    value: &Value,
+    secrets_dir: &Path,
+    client: SettingsClient,
+) -> Option<Map<String, Value>> {
     let mut out = Map::new();
     for (key, entry) in value.as_object()? {
         if provider_instance_id(&Value::String(key.clone()))? != *key {
             return None;
         }
-        out.insert(key.clone(), provider_instance(key, entry, secrets_dir)?);
+        out.insert(
+            key.clone(),
+            provider_instance(key, entry, secrets_dir, client)?,
+        );
     }
     Some(out)
 }
 
-/// One `ProviderInstanceConfig`, encoded in its field order; unknown keys are dropped.
-fn provider_instance(instance_id: &str, value: &Value, secrets_dir: &Path) -> Option<Value> {
+/// One `ProviderInstanceConfig`, encoded in its field order; unknown keys are dropped. `config`
+/// is `Schema.Unknown`: its keys are kept in place, a plain field as written and a secret field
+/// of the driver (`DRIVER_SECRET_CONFIG_FIELDS`) through [`host_field_secret`].
+fn provider_instance(
+    instance_id: &str,
+    value: &Value,
+    secrets_dir: &Path,
+    client: SettingsClient,
+) -> Option<Value> {
     let entry = value.as_object()?;
-    if entry.contains_key("inferenceServerId") {
-        return None;
-    }
     let driver = entry.get("driver")?;
     let driver_text = driver.as_str()?;
     // `ProviderDriverKind` is the same slug schema as `ProviderInstanceId`.
@@ -550,6 +591,13 @@ fn provider_instance(instance_id: &str, value: &Value, secrets_dir: &Path) -> Op
         }
         out.insert("inference".to_owned(), inference.clone());
     }
+    // `InferenceServerId` is the `ProviderInstanceId` pattern; it is sent trimmed.
+    if let Some(server_id) = entry.get("inferenceServerId") {
+        out.insert(
+            "inferenceServerId".to_owned(),
+            Value::String(provider_instance_id(server_id)?),
+        );
+    }
     if let Some(environment) = entry.get("environment") {
         let variables = environment
             .as_array()?
@@ -563,14 +611,28 @@ fn provider_instance(instance_id: &str, value: &Value, secrets_dir: &Path) -> Op
     }
     if let Some(config) = entry.get("config") {
         let plain = plain_config_fields(driver_text)?;
-        if !config
-            .as_object()?
-            .keys()
-            .all(|key| plain.contains(&key.as_str()))
-        {
-            return None;
+        let secret = DRIVER_SECRET_CONFIG_FIELDS
+            .iter()
+            .find(|(name, _)| *name == driver_text)
+            .map_or(&[][..], |(_, fields)| *fields);
+        let mut encoded = Map::new();
+        for (key, field) in config.as_object()? {
+            let answer = if secret.contains(&key.as_str()) {
+                let base = format!(
+                    "provider-config-{}-{}-{}",
+                    crate::auth_utils::base64_url_encode(instance_id),
+                    crate::auth_utils::base64_url_encode(driver_text),
+                    crate::auth_utils::base64_url_encode(key)
+                );
+                host_field_secret(&base, field, secrets_dir, client)?
+            } else if plain.contains(&key.as_str()) {
+                round_trips_verbatim(field).then(|| field.clone())?
+            } else {
+                return None;
+            };
+            encoded.insert(key.clone(), answer);
         }
-        out.insert("config".to_owned(), config.clone());
+        out.insert("config".to_owned(), Value::Object(encoded));
     }
     Some(Value::Object(out))
 }
@@ -779,6 +841,215 @@ fn usage_limit_sources(value: &Value, secrets_dir: &Path, client: SettingsClient
         if client.http_usage_limit_sources || kind == "cliproxy" {
             out.insert(id.clone(), Value::Object(encoded));
         }
+    }
+    Some(Value::Object(out))
+}
+
+/// `PositiveInt` (`Schema.Int` at least 1). Only integers JavaScript holds exactly are answered;
+/// a number serde does not read as an integer (`2.0`, `1e3`) goes to Node.
+fn positive_int(value: &Value) -> Option<Value> {
+    const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+    let number = value.as_u64()?;
+    (1..=MAX_SAFE_INTEGER)
+        .contains(&number)
+        .then(|| Value::from(number))
+}
+
+/// `enabled` with its decoding default `true`.
+fn enabled_or_true(entry: &Map<String, Value>) -> Option<bool> {
+    match entry.get("enabled") {
+        None => Some(true),
+        Some(enabled) => enabled.as_bool(),
+    }
+}
+
+/// `Schema.Record(InferenceServerId, InferenceServerConfig)` as Node sends it to `client`:
+/// each server encoded as `{ displayName?, baseUrl, apiKey, enabled, maxConcurrency?,
+/// fallbackServerId?, watchdog?, thinkingLevels? }` (unknown keys dropped, texts trimmed,
+/// `apiKey` defaults to `""` and `enabled` to `true`). `apiKey` is a field secret (see
+/// [`field_secret`]) stored as `inference-server-<b64url(id)>-<b64url("apiKey")>`. An id that
+/// decodes to another string and anything the decode rejects go to Node.
+fn inference_servers(value: &Value, secrets_dir: &Path, client: SettingsClient) -> Option<Value> {
+    let mut out = Map::new();
+    for (id, server) in value.as_object()? {
+        // `InferenceServerId` is the `ProviderInstanceId` pattern; it rejects any key JavaScript
+        // reorders (an array index or `__proto__`).
+        if provider_instance_id(&Value::String(id.clone()))? != *id {
+            return None;
+        }
+        let server = server.as_object()?;
+        let mut encoded = Map::new();
+        if let Some(name) = server.get("displayName") {
+            encoded.insert(
+                "displayName".to_owned(),
+                Value::String(trimmed_non_empty(name)?),
+            );
+        }
+        encoded.insert(
+            "baseUrl".to_owned(),
+            Value::String(trimmed_non_empty(server.get("baseUrl")?)?),
+        );
+        let api_key = match server.get("apiKey") {
+            None => Value::String(String::new()),
+            Some(stored) => field_secret(
+                stored,
+                &format!(
+                    "inference-server-{}-{}",
+                    crate::auth_utils::base64_url_encode(id),
+                    crate::auth_utils::base64_url_encode("apiKey")
+                ),
+                secrets_dir,
+                client,
+            )?,
+        };
+        encoded.insert("apiKey".to_owned(), api_key);
+        encoded.insert("enabled".to_owned(), Value::Bool(enabled_or_true(server)?));
+        if let Some(limit) = server.get("maxConcurrency") {
+            encoded.insert("maxConcurrency".to_owned(), positive_int(limit)?);
+        }
+        if let Some(fallback) = server.get("fallbackServerId") {
+            encoded.insert(
+                "fallbackServerId".to_owned(),
+                Value::String(provider_instance_id(fallback)?),
+            );
+        }
+        if let Some(watchdog) = server.get("watchdog") {
+            let mut flags = Map::new();
+            if let Some(enabled) = watchdog.as_object()?.get("enabled") {
+                flags.insert("enabled".to_owned(), Value::Bool(enabled.as_bool()?));
+            }
+            encoded.insert("watchdog".to_owned(), Value::Object(flags));
+        }
+        if let Some(levels) = server.get("thinkingLevels") {
+            let levels = levels
+                .as_array()?
+                .iter()
+                .map(|level| {
+                    level
+                        .as_str()
+                        .filter(|level| INFERENCE_THINKING_LEVELS.contains(level))
+                        .map(|level| Value::String(level.to_owned()))
+                })
+                .collect::<Option<Vec<Value>>>()?;
+            encoded.insert("thinkingLevels".to_owned(), Value::Array(levels));
+        }
+        out.insert(id.clone(), Value::Object(encoded));
+    }
+    Some(Value::Object(out))
+}
+
+/// Whether `TextGeneratorBaseUrl`'s filter (`new URL(value)` with an `http:` or `https:`
+/// protocol and no username, password, search or hash) surely accepts the trimmed `url`. Only a
+/// narrow form this port can parse like the WHATWG URL parser is accepted: a lowercase
+/// `http://` or `https://`, a host of ASCII letter, digit and hyphen labels (or a dotted IPv4
+/// address in its plain form), an optional port up to 65535, and a path of plain characters.
+/// Anything else (`false` here) goes to Node, which may still accept it.
+fn surely_plain_http_url(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let (authority, path) = match rest.find('/') {
+        Some(index) => rest.split_at(index),
+        None => (rest, ""),
+    };
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    if let Some(port) = port
+        && (port.is_empty()
+            || port.len() > 5
+            || port.starts_with('0')
+            || !port.bytes().all(|byte| byte.is_ascii_digit())
+            || port.parse::<u32>().map_or(true, |number| number > 65535))
+    {
+        return false;
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    let plain_label = |label: &&str| {
+        !label.is_empty()
+            && label.len() <= 63
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && !label.to_ascii_lowercase().starts_with("xn--")
+    };
+    let Some(last) = labels.last() else {
+        return false;
+    };
+    // A last label that is a number makes the parser read the host as IPv4.
+    let numeric = last.bytes().all(|byte| byte.is_ascii_digit())
+        || last.to_ascii_lowercase().starts_with("0x");
+    let host_ok = if numeric {
+        labels.len() == 4
+            && labels.iter().all(|label| {
+                !label.is_empty()
+                    && label.len() <= 3
+                    && label.bytes().all(|byte| byte.is_ascii_digit())
+                    && (label.len() == 1 || !label.starts_with('0'))
+                    && label.parse::<u32>().is_ok_and(|number| number <= 255)
+            })
+    } else {
+        labels.iter().all(plain_label)
+    };
+    host_ok
+        && path.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~')
+        })
+}
+
+/// `Schema.Record(ProviderInstanceId, TextGeneratorConfig)` as Node sends it to `client`: each
+/// generator encoded as `{ kind, label?, baseUrl, apiKey, enabled }` (unknown keys dropped, texts
+/// trimmed, `apiKey` defaults to `""` and `enabled` to `true`). `apiKey` is a field secret (see
+/// [`field_secret`]) stored as `text-generator-<b64url(id)>-<b64url("apiKey")>`. A `baseUrl`
+/// outside [`surely_plain_http_url`], an id that decodes to another string and anything the
+/// decode rejects go to Node.
+fn text_generators(value: &Value, secrets_dir: &Path, client: SettingsClient) -> Option<Value> {
+    let mut out = Map::new();
+    for (id, generator) in value.as_object()? {
+        if provider_instance_id(&Value::String(id.clone()))? != *id {
+            return None;
+        }
+        let generator = generator.as_object()?;
+        let kind = generator.get("kind")?.as_str()?;
+        if kind != "openaiCompatible" && kind != "anthropic" {
+            return None;
+        }
+        let mut encoded = Map::new();
+        encoded.insert("kind".to_owned(), Value::String(kind.to_owned()));
+        if let Some(label) = generator.get("label") {
+            encoded.insert("label".to_owned(), Value::String(trimmed_non_empty(label)?));
+        }
+        let base_url = trimmed_non_empty(generator.get("baseUrl")?)?;
+        // `isMaxLength(2048)`; the URL is ASCII once accepted, so bytes are UTF-16 units.
+        if base_url.len() > 2048 || !surely_plain_http_url(&base_url) {
+            return None;
+        }
+        encoded.insert("baseUrl".to_owned(), Value::String(base_url));
+        let api_key = match generator.get("apiKey") {
+            None => Value::String(String::new()),
+            Some(stored) => field_secret(
+                stored,
+                &format!(
+                    "text-generator-{}-{}",
+                    crate::auth_utils::base64_url_encode(id),
+                    crate::auth_utils::base64_url_encode("apiKey")
+                ),
+                secrets_dir,
+                client,
+            )?,
+        };
+        encoded.insert("apiKey".to_owned(), api_key);
+        encoded.insert(
+            "enabled".to_owned(),
+            Value::Bool(enabled_or_true(generator)?),
+        );
+        out.insert(id.clone(), Value::Object(encoded));
     }
     Some(Value::Object(out))
 }
@@ -1062,16 +1333,26 @@ fn source_control_secret(
     secrets_dir: &Path,
     client: SettingsClient,
 ) -> Option<Value> {
-    let name = |server_host: Option<&str>| {
-        let base = format!(
-            "source-control-{}-{}",
-            crate::auth_utils::base64_url_encode(kind),
-            crate::auth_utils::base64_url_encode(field)
-        );
-        match server_host {
-            None => base,
-            Some(host) => format!("{base}-{}", crate::auth_utils::base64_url_encode(host)),
-        }
+    let base = format!(
+        "source-control-{}-{}",
+        crate::auth_utils::base64_url_encode(kind),
+        crate::auth_utils::base64_url_encode(field)
+    );
+    host_field_secret(&base, value, secrets_dir, client)
+}
+
+/// One secret field that `mapSettingsSecrets` walks through `readSecretFieldValues` /
+/// `writeSecretFieldValues`, as Node sends it to `client`. `base` is the secret name of the
+/// field; a server host's slot appends `-<base64url(host)>`. See [`source_control_secret`].
+fn host_field_secret(
+    base: &str,
+    value: &Value,
+    secrets_dir: &Path,
+    client: SettingsClient,
+) -> Option<Value> {
+    let name = |server_host: Option<&str>| match server_host {
+        None => base.to_owned(),
+        Some(host) => format!("{base}-{}", crate::auth_utils::base64_url_encode(host)),
     };
     let reference = |entry: &Value| {
         if client.secret_references {
@@ -1309,9 +1590,14 @@ fn keeps_text_generation_selection(fields: &Map<String, Value>) -> Option<bool> 
         .get("textGenerationModelSelection")?
         .get("instanceId")?
         .as_str()?;
-    // `textGenerators` is empty here, and an unconfigured instance is off
-    // (`DEFAULT_ENABLED_DEFAULT_INSTANCES` is empty).
-    if let Some(instance) = instances.get(selection)
+    // `isModelSelectionProviderEnabled`: a text generator of that id wins over an instance; an
+    // unconfigured instance is off (`DEFAULT_ENABLED_DEFAULT_INSTANCES` is empty).
+    let generators = fields.get("textGenerators")?.as_object()?;
+    if let Some(generator) = generators.get(selection) {
+        if generator.get("enabled")?.as_bool()? {
+            return Some(true);
+        }
+    } else if let Some(instance) = instances.get(selection)
         && configured_instance_enabled(instance)?
     {
         return Some(true);
@@ -1323,13 +1609,23 @@ fn keeps_text_generation_selection(fields: &Map<String, Value>) -> Option<bool> 
     if policy != "local" && policy != "any" {
         return None;
     }
-    // `inferenceServerId` is never set here, so only the manual mark makes an instance local.
+    // `isLocalProviderInstance`: a linked instance is local while its registered server is
+    // enabled; any other uses the manual mark.
+    let servers = fields.get("inferenceServers")?.as_object()?;
     let is_local = |id: &str| {
-        instances
-            .get(id)
-            .and_then(|instance| instance.get("inference"))
-            .and_then(Value::as_str)
-            == Some("local")
+        let Some(instance) = instances.get(id) else {
+            return false;
+        };
+        match instance.get("inferenceServerId").and_then(Value::as_str) {
+            Some(server) => {
+                servers
+                    .get(server)
+                    .and_then(|server| server.get("enabled"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+            }
+            None => instance.get("inference").and_then(Value::as_str) == Some("local"),
+        }
     };
     let defaults = TEXT_GENERATION_FALLBACK_DRIVERS.iter().copied();
     let configured = instances.iter().filter_map(|(id, instance)| {
@@ -1647,6 +1943,8 @@ mod tests {
             ),
             ("source-control-hosts", &["sourceControlHosts"][..]),
             ("secret-providers", &["secretProviders"][..]),
+            ("inference-servers", &["inferenceServers"][..]),
+            ("text-generators", &["textGenerators"][..]),
         ] {
             for client in [
                 SettingsClient::default(),
@@ -1988,6 +2286,246 @@ mod tests {
     }
 
     #[test]
+    fn answers_inference_servers_per_client() {
+        let secrets = tempfile::tempdir().unwrap();
+        let servers = |body: &str, client: SettingsClient| {
+            answer_from_file(
+                &format!(r#"{{"projectSettingsFolded":true,"inferenceServers":{body}}}"#),
+                secrets.path(),
+                client,
+            )
+            .map(|answer| answer["inferenceServers"].clone())
+        };
+        let old = SettingsClient::default();
+        let new = SettingsClient {
+            secret_references: true,
+            http_usage_limit_sources: false,
+        };
+        let marker = SECRET_REDACTED;
+        // A stored key: only whether it decodes to a non-empty text reaches the answer.
+        let stored = format!(r#"{{"s":{{"baseUrl":"http://h","apiKey":"{marker}"}}}}"#);
+        assert_eq!(servers(&stored, old).unwrap()["s"]["apiKey"], "");
+        let name = "inference-server-cw-YXBpS2V5.bin";
+        std::fs::write(secrets.path().join(name), "fake-stored-inference-0009").unwrap();
+        let answered = servers(&stored, old).unwrap();
+        assert_eq!(answered["s"]["apiKey"], marker);
+        assert!(!answered.to_string().contains("fake-"));
+        // Unreadable: Node's materialize fails, so Node answers.
+        std::fs::remove_file(secrets.path().join(name)).unwrap();
+        std::fs::create_dir(secrets.path().join(name)).unwrap();
+        assert_eq!(servers(&stored, old), None);
+        // A reference: as written for a `secretReferences` client, the marker for any other.
+        let reference =
+            r#"{"r":{"baseUrl":"http://h","apiKey":{"provider":"v","reference":"op://x"}}}"#;
+        assert_eq!(servers(reference, old).unwrap()["r"]["apiKey"], marker);
+        assert_eq!(
+            servers(reference, new).unwrap()["r"]["apiKey"],
+            serde_json::json!({ "provider": "v", "reference": "op://x" })
+        );
+        assert_eq!(
+            servers(r#"{"b":{"baseUrl":"http://h"}}"#, old).unwrap(),
+            serde_json::json!({ "b": { "baseUrl": "http://h", "apiKey": "", "enabled": true } })
+        );
+        for body in [
+            r#"{"i":{"baseUrl":"http://h","apiKey":"fake-inline-0009"}}"#,
+            r#"{"i":{"baseUrl":"http://h","apiKey":" "}}"#,
+            r#"{"i":{"baseUrl":"http://h","apiKey":1}}"#,
+            r#"{" i":{"baseUrl":"http://h"}}"#,
+            r#"{"1":{"baseUrl":"http://h"}}"#,
+            r#"{"i":{"baseUrl":" "}}"#,
+            r#"{"i":{}}"#,
+            r#"{"i":[]}"#,
+            r#"[]"#,
+            r#"{"i":{"baseUrl":"http://h","displayName":""}}"#,
+            r#"{"i":{"baseUrl":"http://h","enabled":"yes"}}"#,
+            r#"{"i":{"baseUrl":"http://h","maxConcurrency":0}}"#,
+            r#"{"i":{"baseUrl":"http://h","maxConcurrency":2.0}}"#,
+            r#"{"i":{"baseUrl":"http://h","maxConcurrency":1.5}}"#,
+            r#"{"i":{"baseUrl":"http://h","maxConcurrency":9007199254740992}}"#,
+            r#"{"i":{"baseUrl":"http://h","fallbackServerId":"1x"}}"#,
+            r#"{"i":{"baseUrl":"http://h","watchdog":{"enabled":1}}}"#,
+            r#"{"i":{"baseUrl":"http://h","watchdog":true}}"#,
+            r#"{"i":{"baseUrl":"http://h","thinkingLevels":["none"]}}"#,
+            r#"{"i":{"baseUrl":"http://h","thinkingLevels":"low"}}"#,
+        ] {
+            assert_eq!(servers(body, new), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn answers_text_generators_per_client() {
+        let secrets = tempfile::tempdir().unwrap();
+        let generators = |body: &str| {
+            answer_from_file(
+                &format!(r#"{{"projectSettingsFolded":true,"textGenerators":{body}}}"#),
+                secrets.path(),
+                SettingsClient::default(),
+            )
+            .map(|answer| answer["textGenerators"].clone())
+        };
+        let marker = SECRET_REDACTED;
+        std::fs::write(
+            secrets.path().join("text-generator-Zw-YXBpS2V5.bin"),
+            "fake-stored-generator-0009",
+        )
+        .unwrap();
+        let answered = generators(&format!(
+            r#"{{"g":{{"kind":"anthropic","label":" L ","baseUrl":" https://a.example.test/v1 ","apiKey":"{marker}","x":1}}}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            answered,
+            serde_json::json!({ "g": { "kind": "anthropic", "label": "L", "baseUrl": "https://a.example.test/v1", "apiKey": marker, "enabled": true } })
+        );
+        for body in [
+            r#"{"g":{"kind":"openai","baseUrl":"http://h"}}"#,
+            r#"{"g":{"baseUrl":"http://h"}}"#,
+            r#"{"g":{"kind":"anthropic","baseUrl":"http://h","apiKey":"fake-inline-0009"}}"#,
+            r#"{"g":{"kind":"anthropic","baseUrl":"ftp://h"}}"#,
+            r#"{"g":{"kind":"anthropic","baseUrl":"http://u:p@h"}}"#,
+            r#"{"g":{"kind":"anthropic","baseUrl":"http://h/?q"}}"#,
+            r#"{"g":{"kind":"anthropic","baseUrl":"http://h/#x"}}"#,
+            r#"{"g":{"kind":"anthropic","label":"","baseUrl":"http://h"}}"#,
+            r#"{"_g":{"kind":"anthropic","baseUrl":"http://h"}}"#,
+        ] {
+            assert_eq!(generators(body), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn accepts_only_urls_the_whatwg_parser_surely_takes() {
+        for url in [
+            "http://h",
+            "https://a.example.test/v1",
+            "http://127.0.0.1:8080/v1",
+            "http://localhost:59409/",
+            "https://A-1.Example.test:65535/a_b.c~d/",
+        ] {
+            assert!(surely_plain_http_url(url), "{url}");
+        }
+        for url in [
+            "",
+            "http://",
+            "http:///p",
+            "HTTP://h",
+            "ws://h",
+            "http://u@h",
+            "http://h?q",
+            "http://h#x",
+            "http://h/a b",
+            "http://h/%41",
+            "http://h\\p",
+            "http://h:",
+            "http://h:0",
+            "http://h:65536",
+            "http://h:080",
+            "http://[::1]/",
+            "http://1.2.3.256",
+            "http://1.2.3",
+            "http://01.2.3.4",
+            "http://a.0x1",
+            "http://a.1",
+            "http://a..b",
+            "http://a.",
+            "http://-a",
+            "http://xn--a",
+            "http://h\u{e9}",
+        ] {
+            assert!(!surely_plain_http_url(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn checks_text_generators_and_linked_servers_for_the_fallback() {
+        let file = |rest: &str| {
+            answer(&format!(
+                r#"{{"projectSettingsFolded":true,"textGenerationModelSelection":{{"instanceId":"g","model":"m"}}{rest}}}"#
+            ))
+        };
+        let on = r#","textGenerationFallback":"any","providerInstances":{"claudeAgent":{"driver":"claudeAgent","enabled":true}}"#;
+        // An enabled generator keeps its selection even when a fallback is enabled.
+        let generator = |enabled: bool| {
+            format!(
+                r#","textGenerators":{{"g":{{"kind":"anthropic","baseUrl":"http://h","enabled":{enabled}}}}}"#
+            )
+        };
+        assert!(file(&format!("{}{on}", generator(true))).is_some());
+        // A disabled one falls back to the enabled instance: Node's.
+        assert_eq!(file(&format!("{}{on}", generator(false))), None);
+        assert!(file(&generator(false)).is_some());
+        // Under "local", a linked instance is local exactly while its server is enabled.
+        let linked = |server_enabled: bool| {
+            file(&format!(
+                r#",{},"textGenerationFallback":"local","inferenceServers":{{"s":{{"baseUrl":"http://h","enabled":{server_enabled}}}}},"providerInstances":{{"pi":{{"driver":"pi","enabled":true,"inferenceServerId":"s","inference":"cloud"}}}}"#,
+                &generator(false)[1..]
+            ))
+        };
+        assert_eq!(linked(true), None);
+        assert!(linked(false).is_some());
+    }
+
+    #[test]
+    fn answers_provider_config_secret_fields_per_client() {
+        let secrets = tempfile::tempdir().unwrap();
+        let config = |driver: &str, body: &str, client: SettingsClient| {
+            answer_from_file(
+                &format!(
+                    r#"{{"projectSettingsFolded":true,"providerInstances":{{"p":{{"driver":"{driver}","enabled":false,"config":{body}}}}}}}"#
+                ),
+                secrets.path(),
+                client,
+            )
+            .map(|answer| answer["providerInstances"]["p"]["config"].clone())
+        };
+        let old = SettingsClient::default();
+        let new = SettingsClient {
+            secret_references: true,
+            http_usage_limit_sources: false,
+        };
+        let marker = SECRET_REDACTED;
+        let name = "provider-config-cA-YW50aWdyYXZpdHk-YXBpS2V5.bin";
+        let stored = format!(r#"{{"apiKey":"{marker}","authMethod":"apiKey"}}"#);
+        assert_eq!(
+            config("antigravity", &stored, old).unwrap(),
+            serde_json::json!({ "apiKey": "", "authMethod": "apiKey" })
+        );
+        std::fs::write(secrets.path().join(name), "fake-stored-config-0009").unwrap();
+        let answered = config("antigravity", &stored, old).unwrap();
+        assert_eq!(answered["apiKey"], marker);
+        assert!(!answered.to_string().contains("fake-"));
+        std::fs::remove_file(secrets.path().join(name)).unwrap();
+        std::fs::create_dir(secrets.path().join(name)).unwrap();
+        assert_eq!(config("antigravity", &stored, old), None);
+        // Per server host: keys normalized, references first.
+        let hosts = format!(
+            r#"{{"serverPassword":{{" A.test ":"{marker}","b.test":{{"provider":"v","reference":"r"}}}}}}"#
+        );
+        assert_eq!(
+            config("opencode", &hosts, new).unwrap(),
+            serde_json::json!({ "serverPassword": { "b.test": { "provider": "v", "reference": "r" }, "a.test": "" } })
+        );
+        assert_eq!(
+            config("opencode", &hosts, old).unwrap()["serverPassword"]["b.test"],
+            marker
+        );
+        for (driver, body) in [
+            ("antigravity", r#"{"apiKey":"fake-inline-0009"}"#),
+            ("antigravity", r#"{"apiKey":1}"#),
+            ("antigravity", r#"{"apiKey":null}"#),
+            ("antigravity", r#"{"apiKey":["x"]}"#),
+            ("antigravity", r#"{"serverPassword":""}"#),
+            ("opencode", r#"{"apiKey":""}"#),
+            ("opencode", r#"{"serverPassword":{"h\u00e9":""}}"#),
+            ("opencode", r#"{"serverPassword":{"a":"","A":""}}"#),
+            ("opencode", r#"{"serverPassword":{"a":1}}"#),
+            ("opencode", r#"{"serverPassword":{"provider":"v"}}"#),
+            ("codex", r#"{"apiKey":""}"#),
+        ] {
+            assert_eq!(config(driver, body, new), None, "{driver} {body}");
+        }
+    }
+
+    #[test]
     fn driver_table_matches_node() {
         let recorded: Value =
             serde_json::from_str(&read(golden_dir().join("driver-config-fields.json"))).unwrap();
@@ -2001,6 +2539,17 @@ mod tests {
                 .map(|field| field.as_str().unwrap())
                 .collect();
             assert_eq!(node, plain.to_vec(), "{driver}");
+            let secret: Vec<&str> = recorded[driver]["secret"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|field| field.as_str().unwrap())
+                .collect();
+            let ported = DRIVER_SECRET_CONFIG_FIELDS
+                .iter()
+                .find(|(name, _)| *name == driver)
+                .map_or(Vec::new(), |(_, fields)| fields.to_vec());
+            assert_eq!(secret, ported, "{driver}");
         }
     }
 
@@ -2055,7 +2604,19 @@ b"}}]"#,
                 "{environment}"
             );
         }
-        assert_eq!(instance(r#""inferenceServerId":"llama""#), None);
+        assert_eq!(
+            instance(r#""inferenceServerId":" llama ""#).unwrap()["providerInstances"]["x"]["inferenceServerId"],
+            "llama"
+        );
+        for id in [r#""""#, r#""1x""#, r#""a b""#, "1", "null"] {
+            assert_eq!(
+                instance(&format!(r#""inferenceServerId":{id}"#)),
+                None,
+                "{id}"
+            );
+        }
+        // A plain config value serde would print differently goes to Node.
+        assert_eq!(instance(r#""config":{"binaryPath":1.5}"#), None);
         assert_eq!(instance(r#""config":{"apiKey":"k"}"#), None);
         assert_eq!(instance(r#""config":"text""#), None);
         assert_eq!(instance(r#""displayName":"  ""#), None);

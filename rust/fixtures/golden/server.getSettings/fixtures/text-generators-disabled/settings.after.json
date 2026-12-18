@@ -1,0 +1,36 @@
+{
+  "projectSettingsFolded": true,
+  "idleCompaction": "onReturn",
+  "textGenerationModelSelection": {
+    "instanceId": "off",
+    "model": "test-model"
+  },
+  "textGenerationModelSelectionExplicit": true,
+  "providerInstances": {
+    "opencode_linked": {
+      "driver": "opencode",
+      "inference": "local",
+      "inferenceServerId": "down",
+      "enabled": true
+    },
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    }
+  },
+  "inferenceServers": {
+    "down": {
+      "baseUrl": "http://127.0.0.1:59413/v1",
+      "apiKey": "",
+      "enabled": false
+    }
+  },
+  "textGenerators": {
+    "off": {
+      "kind": "openaiCompatible",
+      "baseUrl": "http://127.0.0.1:59412/v1",
+      "apiKey": "",
+      "enabled": false
+    }
+  }
+}

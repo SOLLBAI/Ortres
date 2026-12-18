@@ -1,0 +1,14 @@
+{
+  "projectSettingsFolded": true,
+  "textGenerationFallback": "local",
+  "textGenerationModelSelection": { "instanceId": "off", "model": "test-model" },
+  "textGenerators": {
+    "off": { "kind": "openaiCompatible", "baseUrl": "http://127.0.0.1:59412/v1", "enabled": false }
+  },
+  "inferenceServers": {
+    "down": { "baseUrl": "http://127.0.0.1:59413/v1", "enabled": false }
+  },
+  "providerInstances": {
+    "opencode_linked": { "driver": "opencode", "inferenceServerId": "down", "inference": "local", "enabled": true }
+  }
+}
