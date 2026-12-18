@@ -130,6 +130,7 @@ mod thread_titles;
 mod turn_diff;
 mod turn_item;
 mod usage_aggregator;
+mod usage_claude;
 mod usage_pricing;
 mod usage_records;
 mod usage_summary;
