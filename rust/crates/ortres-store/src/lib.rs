@@ -15,6 +15,7 @@ pub mod shell_count_rows;
 pub mod shell_latest_run;
 pub mod shell_pending_request;
 pub mod shell_provider_fields;
+pub mod shell_snapshot;
 pub mod shell_thread_rows;
 pub mod shell_turn_item;
 pub mod shell_work_rows;
