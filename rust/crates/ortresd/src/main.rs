@@ -92,7 +92,9 @@ mod request_url;
 #[path = "provider/reset_credit_coordinator.rs"]
 mod reset_credit_coordinator;
 mod review_commits;
+mod rpc_initial_items;
 mod rpc_scopes;
+mod server_activation;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
