@@ -482,6 +482,71 @@ fn read_mcp_app_document(contents: &[Value], uri: &str) -> Option<(Option<String
     None
 }
 
+struct PendingDocumentWrite {
+    file_path: String,
+    write: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
+    finished: bool,
+}
+
+impl PendingDocumentWrite {
+    fn start(file_path: &str, document: String) -> Self {
+        let path = file_path.to_owned();
+        let write = tokio::task::spawn_blocking(move || std::fs::write(&path, document));
+        Self {
+            file_path: file_path.to_owned(),
+            write: Some(write),
+            finished: false,
+        }
+    }
+
+    async fn wait(mut self) -> std::io::Result<()> {
+        let Some(handle) = self.write.as_mut() else {
+            return Ok(());
+        };
+        let result = match (&mut *handle).await {
+            Ok(result) => result,
+            Err(error) => Err(std::io::Error::other(error)),
+        };
+        self.write = None;
+        match result {
+            Ok(()) => {
+                self.finished = true;
+                Ok(())
+            }
+            Err(error) => {
+                let _ = tokio::fs::remove_file(&self.file_path).await;
+                self.finished = true;
+                Err(error)
+            }
+        }
+    }
+}
+
+impl Drop for PendingDocumentWrite {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let path = self.file_path.clone();
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        match self.write.take() {
+            Some(handle) => {
+                runtime.spawn(async move {
+                    let _ = handle.await;
+                    let _ = tokio::fs::remove_file(path).await;
+                });
+            }
+            None => {
+                runtime.spawn(async move {
+                    let _ = tokio::fs::remove_file(path).await;
+                });
+            }
+        }
+    }
+}
+
 pub async fn snapshot_mcp_app(
     attachments_dir: &str,
     thread_id: &str,
@@ -515,10 +580,9 @@ pub async fn snapshot_mcp_app(
         .unwrap_or_else(|| Value::Object(Map::new()));
     let csp = read_mcp_app_csp(ui.get("csp"));
     let document = inject_mcp_app_csp(&html, csp.as_ref());
-    if let Err(error) = std::fs::write(&file_path, document) {
-        let _ = std::fs::remove_file(&file_path);
-        return Err(error);
-    }
+    PendingDocumentWrite::start(&file_path, document)
+        .wait()
+        .await?;
     let permissions = read_mcp_app_permissions(ui.get("permissions"));
     let mut reference = Map::new();
     reference.insert("attachmentId".to_string(), Value::String(attachment_id));
@@ -767,6 +831,43 @@ mod tests {
         )
         .await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn pending_document_write_removes_file_when_write_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("partial.html");
+        let write_path = path.clone();
+        let write = tokio::spawn(async move {
+            tokio::fs::write(&write_path, b"partial").await?;
+            Err::<(), std::io::Error>(std::io::Error::other("simulated write failure"))
+        });
+        let guard = PendingDocumentWrite {
+            file_path: path.to_string_lossy().into_owned(),
+            write: Some(write),
+            finished: false,
+        };
+        assert!(guard.wait().await.is_err());
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn pending_document_write_cleans_up_after_drop_during_a_late_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("late.html");
+        let write_path = path.clone();
+        let write = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::fs::write(&write_path, b"late write").await
+        });
+        let guard = PendingDocumentWrite {
+            file_path: path.to_string_lossy().into_owned(),
+            write: Some(write),
+            finished: false,
+        };
+        drop(guard);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!path.exists());
     }
 
     #[test]
