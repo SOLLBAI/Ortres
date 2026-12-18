@@ -6,6 +6,7 @@ pub mod model_selection;
 pub mod payload_scalars;
 pub mod pending_background_work;
 pub mod projection_payloads;
+pub mod projection_run_payloads;
 pub mod provider_thread_payload;
 pub mod pull_request_links;
 pub mod pull_request_snapshot;
