@@ -283,6 +283,79 @@ pub fn dedupe_within_file(records: Vec<UsageRecord>) -> Vec<UsageRecord> {
     kept
 }
 
+/// Providers whose format sets `sharedSessionsAcrossFiles` (`sharedSessionProviders`): Codex,
+/// whose rollout that moved after it was read leaves a copy in both places.
+pub fn shares_sessions_across_files(provider: &str) -> bool {
+    provider == "codex"
+}
+
+/// `sharedSessions`: the sessions of a sharing provider that appear in more than one of `files`
+/// (every directory's kept files, in scan order). Only these need cross-file dedupe; per-file
+/// occurrence counts make other keys unique.
+pub fn shared_sessions<'a>(files: impl IntoIterator<Item = &'a [UsageRecord]>) -> HashSet<String> {
+    let mut first_file: HashMap<&'a str, usize> = HashMap::new();
+    let mut shared = HashSet::new();
+    for (index, file) in files.into_iter().enumerate() {
+        let mut previous = "";
+        for record in file {
+            let session = record.session_id.as_str();
+            if !shares_sessions_across_files(&record.provider)
+                || session == previous
+                || session.is_empty()
+            {
+                continue;
+            }
+            previous = session;
+            match first_file.get(session) {
+                None => {
+                    first_file.insert(session, index);
+                }
+                Some(first) if *first != index => {
+                    shared.insert(session.to_owned());
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    shared
+}
+
+/// The records of one file as `scanSummary` adds them: a record of a shared session gets the
+/// dedupe key `encodeUsageRecordKey([provider, sessionId, timestampMs, model, totals])` plus
+/// `:<occurrence>` within the file, so moved copies dedupe while repeated equal events within a
+/// file (second-precision timestamps included) stay.
+pub fn with_cross_file_keys(file: &[UsageRecord], shared: &HashSet<String>) -> Vec<UsageRecord> {
+    let mut occurrences: HashMap<String, u64> = HashMap::new();
+    file.iter()
+        .map(|record| {
+            if !shares_sessions_across_files(&record.provider)
+                || !shared.contains(&record.session_id)
+            {
+                return record.clone();
+            }
+            let totals = &record.totals;
+            let key = format!(
+                "[{},{},{},{},{{\"uncachedInputTokens\":{},\"cachedInputTokens\":{},\"cacheCreationTokens\":{},\"outputTokens\":{},\"reasoningTokens\":{}}}]",
+                Value::from(record.provider.as_str()),
+                Value::from(record.session_id.as_str()),
+                record.timestamp_ms,
+                Value::from(record.model.as_str()),
+                totals.uncached_input_tokens,
+                totals.cached_input_tokens,
+                totals.cache_creation_tokens,
+                totals.output_tokens,
+                totals.reasoning_tokens,
+            );
+            let occurrence = occurrences.entry(key.clone()).or_insert(0);
+            *occurrence += 1;
+            UsageRecord {
+                dedupe_key: Some(format!("{key}:{occurrence}")),
+                ..record.clone()
+            }
+        })
+        .collect()
+}
+
 /// One scanned Claude directory: `ScannedDir` with the files `filesByDir` keeps.
 struct ScannedDir {
     dir: String,
@@ -789,5 +862,82 @@ mod tests {
         } else {
             assert_eq!(existing, None);
         }
+    }
+
+    fn codex(session: &str, timestamp_ms: i64, output: u64) -> UsageRecord {
+        UsageRecord {
+            provider: "codex".into(),
+            timestamp_ms,
+            model: "gpt-\"fake\"".into(),
+            rate_model: None,
+            session_id: session.into(),
+            totals: crate::usage_pricing::UsageTokenTotals {
+                uncached_input_tokens: 10,
+                cached_input_tokens: 2,
+                cache_creation_tokens: 0,
+                output_tokens: output,
+                reasoning_tokens: 1,
+            },
+            cache_creation_1h_tokens: None,
+            reported_cost_usd: None,
+            speed: crate::usage_pricing::UsageSpeed::Standard,
+            unresolved_service_tier_turn_id: None,
+            dedupe_key: None,
+        }
+    }
+
+    /// `sharedSessions` and the per-file keys `scanSummary` gives a shared session's records.
+    #[test]
+    fn cross_file_sessions_dedupe_moved_copies() {
+        let claude = UsageRecord {
+            provider: "claude".into(),
+            ..codex("both", 1, 1)
+        };
+        let first = vec![
+            codex("moved", 1000, 5),
+            codex("moved", 1000, 5),
+            codex("", 1, 1),
+            claude.clone(),
+        ];
+        let second = vec![
+            codex("solo", 1, 1),
+            codex("moved", 1000, 5),
+            codex("", 1, 1),
+            claude,
+        ];
+        let third = vec![codex("solo", 2, 1)];
+        let shared = shared_sessions([first.as_slice(), second.as_slice(), third.as_slice()]);
+        assert_eq!(
+            shared,
+            HashSet::from(["moved".to_string(), "solo".to_string()])
+        );
+
+        let key = r#"["codex","moved",1000,"gpt-\"fake\"",{"uncachedInputTokens":10,"cachedInputTokens":2,"cacheCreationTokens":0,"outputTokens":5,"reasoningTokens":1}]"#;
+        let keyed = with_cross_file_keys(&first, &shared);
+        assert_eq!(
+            keyed[0].dedupe_key.as_deref(),
+            Some(format!("{key}:1").as_str())
+        );
+        assert_eq!(
+            keyed[1].dedupe_key.as_deref(),
+            Some(format!("{key}:2").as_str())
+        );
+        assert_eq!(keyed[2].dedupe_key, None);
+        assert_eq!(keyed[3].dedupe_key, None);
+        let keyed = with_cross_file_keys(&second, &shared);
+        assert_eq!(
+            keyed[1].dedupe_key.as_deref(),
+            Some(format!("{key}:1").as_str())
+        );
+        assert!(
+            keyed[0]
+                .dedupe_key
+                .as_deref()
+                .is_some_and(|key| key.ends_with(":1"))
+        );
+
+        // A session seen in one file only, even split by other sessions, is not shared.
+        let interleaved = vec![codex("a", 1, 1), codex("b", 1, 1), codex("a", 2, 1)];
+        assert!(shared_sessions([interleaved.as_slice()]).is_empty());
     }
 }

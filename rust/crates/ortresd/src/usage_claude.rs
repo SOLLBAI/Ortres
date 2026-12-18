@@ -24,7 +24,7 @@ pub const USAGE_MARKER: &str = "\"usage\"";
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 /// `tokenCount`: a positive finite number, truncated; anything else is 0.
-fn token_count(value: Option<&Value>) -> Option<u64> {
+pub(crate) fn token_count(value: Option<&Value>) -> Option<u64> {
     let Some(number) = value.and_then(Value::as_f64) else {
         return Some(0);
     };
