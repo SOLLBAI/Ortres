@@ -426,6 +426,29 @@ pub async fn list_authored_paths(
     }
 }
 
+/// `diffCheckpoints` with `format: "numstat"` from `turn_start`: `"error"` mode, so a non-zero
+/// exit or output over `CHECKPOINT_DIFF_MAX_OUTPUT_BYTES` is `Failed`.
+pub async fn numstat(
+    git: &str,
+    cwd: &str,
+    turn_start: &str,
+    to_checkpoint_ref: &str,
+    ignore_whitespace: bool,
+    exclude_paths: &[String],
+) -> Run {
+    let Some(args) = diff_args(
+        turn_start,
+        to_checkpoint_ref,
+        true,
+        ignore_whitespace,
+        None,
+        exclude_paths,
+    ) else {
+        return Run::Unknown;
+    };
+    execute(git, cwd, &args, None, DEFAULT_TIMEOUT, Mode::Error).await
+}
+
 /// `retainedFilePaths`: `Some(None)` keeps every file (one unfiltered patch), `Some(Some(files))`
 /// the files to patch, `None` hands back (git unreadable, or no English collator for the sort).
 pub async fn retained_files(
@@ -434,21 +457,23 @@ pub async fn retained_files(
     turn_start: &str,
     to_checkpoint_ref: &str,
     ignore_whitespace: bool,
+    exclude_paths: &[String],
 ) -> Option<Option<Vec<TurnDiffFile>>> {
     let Some(authored) = list_authored_paths(git, cwd, turn_start, to_checkpoint_ref).await? else {
         return Some(None);
     };
-    let args = diff_args(
-        turn_start,
-        to_checkpoint_ref,
-        true,
-        ignore_whitespace,
-        None,
-        &[],
-    )?;
     // `diffCheckpoints` with `allowNonZeroExit`: a non-zero exit fails, and so does output over
     // the limit; `orElseSucceed(() => [])` reads both as no files.
-    let files = match execute(git, cwd, &args, None, DEFAULT_TIMEOUT, Mode::Error).await {
+    let files = match numstat(
+        git,
+        cwd,
+        turn_start,
+        to_checkpoint_ref,
+        ignore_whitespace,
+        exclude_paths,
+    )
+    .await
+    {
         Run::Ok { stdout, .. } => parse_numstat(&stdout)?,
         Run::Failed => Vec::new(),
         Run::Unknown => return None,
@@ -612,7 +637,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let work = scenario(dir.path(), "imported");
         let cwd = work.to_string_lossy();
-        let files = retained_files("git", &cwd, FROM, TO, true)
+        let files = retained_files("git", &cwd, FROM, TO, true, &[])
             .await
             .expect("read")
             .expect("filtered");
@@ -623,7 +648,7 @@ pub(crate) mod tests {
         let work = scenario(dir.path(), "unmoved");
         let cwd = work.to_string_lossy();
         assert_eq!(
-            retained_files("git", &cwd, FROM, TO, true).await,
+            retained_files("git", &cwd, FROM, TO, true, &[]).await,
             Some(None)
         );
     }
