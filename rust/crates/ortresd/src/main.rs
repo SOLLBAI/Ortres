@@ -70,6 +70,8 @@ mod payload_signer;
 mod peer_links;
 mod pr_linked_threads;
 mod project_shells;
+#[path = "provider/provider_installation_gate.rs"]
+mod provider_installation_gate;
 mod proxy;
 mod request_url;
 mod review_commits;
