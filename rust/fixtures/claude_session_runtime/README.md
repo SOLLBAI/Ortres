@@ -37,9 +37,11 @@ ORTRES_SRC=file:///<checkout>/apps/server/src/ node record.mts \
 ORTRES_SRC=file:///<checkout>/apps/server/src/ node record.mts \
   tool_call_read_only_on_request tool_call_restricted_granular tool_call_denied_write \
   command_output_streaming claude_mcp_tool_presentation > out3.tsv
+ORTRES_SRC=file:///<checkout>/apps/server/src/ node record.mts thread_rollback usage_limit message_steering > out4.tsv
 node golden.mjs out.tsv <repo>/rust/fixtures/claude_session_runtime
 node golden.mjs out2.tsv <repo>/rust/fixtures/claude_session_runtime
 node golden.mjs out3.tsv <repo>/rust/fixtures/claude_session_runtime
+node golden.mjs out4.tsv <repo>/rust/fixtures/claude_session_runtime
 ```
 
 `respondToRuntimeRequest` calls are logged too: the replay answers the transcript's

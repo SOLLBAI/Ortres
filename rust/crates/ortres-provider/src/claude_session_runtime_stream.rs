@@ -10,10 +10,11 @@
 use serde_json::{Value, json};
 
 use super::{
-    CLAUDE_PROVIDER, ClaudeSessionHost, ClaudeSessionRuntime, ContextUsage, StreamItem,
+    CLAUDE_PROVIDER, ClaudeSessionHost, ClaudeSessionRuntime, ContextUsage, LastReply, StreamItem,
     StreamUsage, TurnContext, iso, optional_usage_count, str_field,
 };
 use crate::adapter_event::{ProviderAdapterV2Event, ProviderSessionUpdated};
+use crate::claude_result::claude_prompt_lifecycle;
 use crate::text_delta_coalescer::ProviderTextDeltaUpdate;
 
 /// What a root assistant snapshot's text blocks left for the reply (`unstreamedSnapshotText`
@@ -21,7 +22,8 @@ use crate::text_delta_coalescer::ProviderTextDeltaUpdate;
 #[derive(Debug, Default)]
 pub(super) struct SnapshotText {
     pub(super) unstreamed: Vec<String>,
-    pub(super) streamed_reply: bool,
+    /// `streamedSnapshotReply`.
+    pub(super) streamed_reply: Option<LastReply>,
 }
 
 fn clock(now_ms: i64) -> u64 {
@@ -129,23 +131,27 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
 
     /// The request-lifecycle half of the unanswered-request watch: a turn's first API request
     /// reports the `connecting` startup phase, and the next root frame clears it.
-    pub(super) fn track_request_lifecycle(&mut self, context: &TurnContext, message: &Value) {
+    pub(super) fn track_request_lifecycle(&mut self, context: &mut TurnContext, message: &Value) {
         let message_type = str_field(message, "type");
         let subtype = str_field(message, "subtype").unwrap_or_default();
-        // TODO(#967): a `prompt_lifecycle` start for the turn's own prompt uuid also counts, once
-        // prompt uuids are ported with prompt-echo gating.
-        if message_type == Some("system")
+        let requesting = message_type == Some("system")
             && subtype == "status"
-            && str_field(message, "status") == Some("requesting")
-        {
-            if self
-                .requested_turns
-                .insert(context.provider_turn_id.clone())
+            && str_field(message, "status") == Some("requesting");
+        let prompt_started = claude_prompt_lifecycle(message).is_some_and(|lifecycle| {
+            lifecycle.state == "started"
+                && context.echo.prompt_uuid.as_deref() == Some(lifecycle.uuid.as_str())
+        });
+        if requesting || prompt_started {
+            if requesting
+                && self
+                    .requested_turns
+                    .insert(context.provider_turn_id.clone())
             {
                 self.connecting_turn = Some(context.provider_turn_id.clone());
                 self.report_startup_phase(Some("connecting"));
             }
-            // TODO(#967): the unanswered-request watch (`PROVIDER_RETRY_BUDGET_MS`).
+            // The unanswered-request watch (`claude_session_runtime_watch.rs`) restarts.
+            context.unanswered_request_since = Some(self.now());
             return;
         }
         let task_frame = message_type == Some("system")
@@ -156,12 +162,13 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .and_then(Value::as_f64)
                     .unwrap_or(1.0)
                     <= 1.0);
-        if message.get("parent_tool_use_id").is_none_or(Value::is_null)
-            && !task_frame
-            && self.connecting_turn.as_deref() == Some(context.provider_turn_id.as_str())
-        {
-            self.connecting_turn = None;
-            self.report_startup_phase(None);
+        // Background tasks from earlier turns keep streaming while the root request hangs.
+        if message.get("parent_tool_use_id").is_none_or(Value::is_null) && !task_frame {
+            context.unanswered_request_since = None;
+            if self.connecting_turn.as_deref() == Some(context.provider_turn_id.as_str()) {
+                self.connecting_turn = None;
+                self.report_startup_phase(None);
+            }
         }
     }
 
@@ -261,6 +268,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                         .assistant_stream_blocks
                         .insert(index, item_id.clone());
                 }
+                context.last_reply = None;
                 let started_at = self.now();
                 let item = StreamItem {
                     item_id: item_id.clone(),
@@ -383,6 +391,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             item.started_at,
             now,
             Some(item.started_at),
+            false,
         );
     }
 
@@ -428,12 +437,26 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             item.text = Some(text.clone());
         }
         if !text.is_empty() {
-            out.streamed_reply = true;
+            out.streamed_reply = Some(LastReply {
+                native_item_id: item_id,
+                text,
+                started_at: streamed.started_at,
+            });
         }
     }
 
     /// The finalize half of streaming: the startup phase ends, streamed thinking completes, and
     /// streamed text completes (a completed turn) or is cut off (`cutOffStreamedText`).
+    /// `cutOffStreamedText`.
+    pub(super) fn cut_off_streamed_text(&mut self, context: &mut TurnContext) {
+        for item in &mut context.stream_items {
+            item.status = "interrupted";
+        }
+        for update in self.assistant_deltas.flush_turn(&context.native_turn_id) {
+            self.emit_assistant_delta_update(context, &update);
+        }
+    }
+
     pub(super) fn finish_streams(&mut self, context: &mut TurnContext, completed: bool) {
         if self.connecting_turn.as_deref() == Some(context.provider_turn_id.as_str()) {
             self.connecting_turn = None;

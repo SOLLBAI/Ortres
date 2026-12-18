@@ -533,6 +533,159 @@ pub fn make_claude_query_options(
     Some(Value::Object(options))
 }
 
+/// `CLAUDE_READ_ONLY_ALLOWED_TOOLS`.
+pub const CLAUDE_READ_ONLY_ALLOWED_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
+
+/// `ClaudeBypassAvailability`: whether managed or project settings disable bypass or auto mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClaudeBypassAvailability {
+    pub bypass_disabled: bool,
+    pub auto_disabled: bool,
+}
+
+/// `ClaudeRuntimeQueryPolicy`: the permission part of a turn's query options.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeRuntimeQueryPolicy {
+    pub permission_mode: &'static str,
+    /// `tools`: only the read-only tools for a read-only sandbox.
+    pub tools: Option<[&'static str; 3]>,
+    /// `allowedTools`: the read-only tools, pre-approved when reads may go anywhere.
+    pub allowed_tools: Option<[&'static str; 3]>,
+    pub allow_dangerously_skip_permissions: bool,
+    pub install_permission_callback: bool,
+}
+
+impl ClaudeRuntimeQueryPolicy {
+    /// The policy as the TS object, in its key order.
+    pub fn to_json(&self) -> Value {
+        let mut object = Map::new();
+        object.insert("permissionMode".to_owned(), json!(self.permission_mode));
+        if let Some(tools) = self.tools {
+            object.insert("tools".to_owned(), json!(tools));
+        }
+        if let Some(tools) = self.allowed_tools {
+            object.insert("allowedTools".to_owned(), json!(tools));
+        }
+        if self.allow_dangerously_skip_permissions {
+            object.insert("allowDangerouslySkipPermissions".to_owned(), json!(true));
+        }
+        object.insert(
+            "installPermissionCallback".to_owned(),
+            json!(self.install_permission_callback),
+        );
+        Value::Object(object)
+    }
+}
+
+/// `sandboxPolicyKindForClaudeRuntimePolicy`.
+fn sandbox_policy_kind(runtime_policy: &Value) -> Option<&str> {
+    let kind = runtime_policy
+        .get("sandboxPolicy")
+        .and_then(|policy| policy.get("type"))
+        .and_then(Value::as_str)?;
+    matches!(
+        kind,
+        "dangerFullAccess" | "externalSandbox" | "readOnly" | "workspaceWrite"
+    )
+    .then_some(kind)
+}
+
+/// `readOnlyPolicyAllowsGlobalReads`.
+fn read_only_policy_allows_global_reads(runtime_policy: &Value) -> bool {
+    let Some(policy) = runtime_policy.get("sandboxPolicy") else {
+        return false;
+    };
+    policy.get("type").and_then(Value::as_str) == Some("readOnly")
+        && policy
+            .get("access")
+            .and_then(|access| access.get("type"))
+            .and_then(Value::as_str)
+            == Some("fullAccess")
+}
+
+/// `permissionModeForClaudeRuntimePolicy`. `None` for a `runtimeMode` outside the four the
+/// contract allows (TS would return `undefined`).
+pub fn permission_mode_for_claude_runtime_policy(runtime_policy: &Value) -> Option<&'static str> {
+    let field = |key: &str| runtime_policy.get(key).and_then(Value::as_str);
+    if field("interactionMode") == Some("plan") {
+        return Some("plan");
+    }
+    let runtime_mode = field("runtimeMode");
+    let approval_policy = runtime_policy.get("approvalPolicy");
+    if field("approvalPolicy") == Some("never") {
+        return Some(match sandbox_policy_kind(runtime_policy) {
+            Some("readOnly") => "dontAsk",
+            Some("dangerFullAccess" | "externalSandbox") => "bypassPermissions",
+            _ => match runtime_mode {
+                Some("approval-required") => "dontAsk",
+                Some("auto-accept-edits") => "acceptEdits",
+                _ => "bypassPermissions",
+            },
+        });
+    }
+    if approval_policy.is_some() {
+        return Some("default");
+    }
+    match sandbox_policy_kind(runtime_policy) {
+        Some("readOnly") => return Some("dontAsk"),
+        Some("dangerFullAccess") => {
+            return Some(if runtime_mode == Some("approval-required") {
+                "default"
+            } else {
+                "bypassPermissions"
+            });
+        }
+        _ => {}
+    }
+    match runtime_mode {
+        Some("approval-required") => Some("default"),
+        Some("auto-accept-edits") => Some("acceptEdits"),
+        Some("auto") => Some("auto"),
+        Some("full-access") => Some("bypassPermissions"),
+        _ => None,
+    }
+}
+
+/// `claudeRuntimeQueryPolicyForRuntimePolicy`. `availability` defaults to
+/// `CLAUDE_BYPASS_FULLY_AVAILABLE` (both `false`) in TS.
+pub fn claude_runtime_query_policy_for_runtime_policy(
+    runtime_policy: &Value,
+    availability: ClaudeBypassAvailability,
+) -> Option<ClaudeRuntimeQueryPolicy> {
+    let requested_mode = permission_mode_for_claude_runtime_policy(runtime_policy)?;
+    let downgraded = requested_mode == "bypassPermissions" && availability.bypass_disabled;
+    let permission_mode = if downgraded {
+        if availability.auto_disabled {
+            "default"
+        } else {
+            "auto"
+        }
+    } else {
+        requested_mode
+    };
+    let read_only_tools = (sandbox_policy_kind(runtime_policy) == Some("readOnly"))
+        .then_some(CLAUDE_READ_ONLY_ALLOWED_TOOLS);
+    let allowed_tools =
+        read_only_tools.filter(|_| read_only_policy_allows_global_reads(runtime_policy));
+    // acceptEdits approves edits before the callback; the callback must ask for everything else.
+    let install_permission_callback = downgraded
+        || match runtime_policy.get("approvalPolicy") {
+            None => matches!(
+                runtime_policy.get("runtimeMode").and_then(Value::as_str),
+                Some("approval-required" | "auto-accept-edits")
+            ),
+            Some(approval) => approval.as_str() != Some("never"),
+        };
+    Some(ClaudeRuntimeQueryPolicy {
+        permission_mode,
+        tools: read_only_tools,
+        allowed_tools,
+        allow_dangerously_skip_permissions: permission_mode == "bypassPermissions",
+        // Claude routes Plan-mode writes to the callback even in Auto or Full access.
+        install_permission_callback: permission_mode == "plan" || install_permission_callback,
+    })
+}
+
 #[cfg(test)]
 #[path = "claude_query_options_tests.rs"]
 mod tests;
