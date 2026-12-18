@@ -193,6 +193,7 @@ mod usage_aggregator;
 mod usage_claude;
 mod usage_pricing;
 mod usage_records;
+mod usage_service;
 mod usage_summary;
 mod usage_transcript;
 mod vcs_branch;
