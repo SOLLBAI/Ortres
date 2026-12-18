@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 //! Reading usage transcripts from disk (`apps/server/src/usage/usageTranscriptReader.ts`) for
-//! the stateless formats, and where Claude Code keeps them (`claudeUsageReader.directories` in
-//! `provider/Drivers/claudeUsage.ts`).
+//! the stateless formats and, from the start of a file, Codex's stateful one, and where Claude
+//! Code keeps them (`claudeUsageReader.directories` in `provider/Drivers/claudeUsage.ts`).
 //!
 //! - `list_transcript_files`: `listTranscriptFiles`, the recursive walk in readdir order, then a
 //!   stat per candidate filtered by `mtimeMs >= sinceMs`.
@@ -9,6 +9,10 @@
 //!   the `"usage"` byte gate, one trailing `\r` dropped, the unterminated tail parsed into
 //!   `tail_records`, and the FNV-1a guard over the 64 bytes before `resumeOffset` that a later
 //!   read must match to resume.
+//! - `read_codex_transcript_records`: the same loop with a fresh `CodexScanState` per file; the
+//!   tail is parsed against a copy of the state, whose malformed-record timestamps (tentative
+//!   tail diagnostics included) come back with the result. Resuming from a saved state is not
+//!   ported.
 //!
 //! `None` means "Node must do this": a `.jsonl.zst` file (Rust has no zstd decoder), a line over
 //! the 8 MiB streaming threshold (Node switches to its selected-field JSON projector there), a
@@ -217,19 +221,24 @@ fn guard_matches(file: &mut File, position: &TranscriptParsePosition) -> Option<
 }
 
 /// How reading a file went.
-enum Outcome {
-    Done(TranscriptParseResult),
+enum Outcome<S> {
+    /// The result and the state the unfinished tail was parsed with.
+    Done(TranscriptParseResult, S),
     /// Node's `null`: the file could not be opened or read.
     Unreadable,
     /// Node must read it.
     HandBack,
 }
 
-fn read_inner(
+/// `readTranscriptRecords`' read loop over `markers` and a line parser with `state`. A stateful
+/// parser only reads from the start of a file here (Rust keeps no saved state to resume from).
+fn read_inner<S: Clone>(
     path: &str,
-    format: &StatelessFormat,
+    markers: &[&str],
+    mut state: S,
+    parse_line: &dyn Fn(&str, &mut S) -> Option<Vec<UsageRecord>>,
     resume_from: Option<&TranscriptParsePosition>,
-) -> Outcome {
+) -> Outcome<S> {
     let Ok(mut file) = File::open(path) else {
         return Outcome::Unreadable;
     };
@@ -250,17 +259,17 @@ fn read_inner(
     }
 
     let gate = |line: &[u8]| {
-        format.usage_markers.iter().any(|marker| {
+        markers.iter().any(|marker| {
             line.windows(marker.len())
                 .any(|window| window == marker.as_bytes())
         })
     };
-    let parse = |line: &[u8], out: &mut Vec<UsageRecord>| -> Option<()> {
+    let parse = |line: &[u8], state: &mut S, out: &mut Vec<UsageRecord>| -> Option<()> {
         if !gate(line) {
             return Some(());
         }
         let content = line.strip_suffix(b"\r").unwrap_or(line);
-        out.extend((format.parse_line)(&String::from_utf8_lossy(content))?);
+        out.extend(parse_line(&String::from_utf8_lossy(content), state)?);
         Some(())
     };
 
@@ -288,15 +297,18 @@ fn read_inner(
             return Outcome::HandBack;
         }
         if terminated {
-            if parse(content, &mut records).is_none() {
+            if parse(content, &mut state, &mut records).is_none() {
                 return Outcome::HandBack;
             }
             resume_offset += read as u64;
         } else {
-            // An unfinished tail stays outside `records` and the position.
-            if parse(content, &mut tail_records).is_none() {
+            // An unfinished tail stays outside `records` and the position, and is parsed
+            // against a copy of the state.
+            let mut tail_state = state.clone();
+            if parse(content, &mut tail_state, &mut tail_records).is_none() {
                 return Outcome::HandBack;
             }
+            state = tail_state;
             break;
         }
     }
@@ -310,16 +322,19 @@ fn read_inner(
             Err(_) => return Outcome::Unreadable,
         }
     }
-    Outcome::Done(TranscriptParseResult {
-        records,
-        tail_records,
-        position: TranscriptParsePosition {
-            resume_offset,
-            guard_length,
-            guard_hash,
+    Outcome::Done(
+        TranscriptParseResult {
+            records,
+            tail_records,
+            position: TranscriptParsePosition {
+                resume_offset,
+                guard_length,
+                guard_hash,
+            },
+            resumed,
         },
-        resumed,
-    })
+        state,
+    )
 }
 
 /// `readTranscriptRecords(filePath, format, resumeFrom)` for a stateless format:
@@ -332,16 +347,57 @@ pub fn read_transcript_records(
     if path.ends_with(".jsonl.zst") {
         return None;
     }
-    match read_inner(path, format, resume_from) {
-        Outcome::Done(result) => Some(Some(result)),
+    let parse = |line: &str, _: &mut ()| (format.parse_line)(line);
+    match read_inner(path, format.usage_markers, (), &parse, resume_from) {
+        Outcome::Done(result, ()) => Some(Some(result)),
+        Outcome::Unreadable => Some(None),
+        Outcome::HandBack => None,
+    }
+}
+
+/// What a cold `readTranscriptRecords(filePath, codexUsageFormat)` returns: the result, and
+/// `malformedRecords` (`readMalformedRecords` of the state the tail was parsed with, so it
+/// includes tentative tail diagnostics).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodexTranscriptRead {
+    pub result: TranscriptParseResult,
+    pub malformed_records: Vec<i64>,
+}
+
+/// `readTranscriptRecords(filePath, codexUsageFormat)` from the start of the file, each file
+/// with a fresh `CodexScanState`: `Some(Some(read))`, `Some(None)` for Node's `null`, or `None`
+/// to hand back.
+pub fn read_codex_transcript_records(path: &str) -> Option<Option<CodexTranscriptRead>> {
+    if path.ends_with(".jsonl.zst") {
+        return None;
+    }
+    let parse = |line: &str, state: &mut crate::usage_codex::CodexScanState| {
+        crate::usage_codex::parse_codex_line(line, state)
+    };
+    match read_inner(
+        path,
+        &crate::usage_codex::CODEX_USAGE_MARKERS,
+        crate::usage_codex::CodexScanState::default(),
+        &parse,
+        None,
+    ) {
+        Outcome::Done(result, state) => Some(Some(CodexTranscriptRead {
+            result,
+            malformed_records: state.malformed_timestamps().to_vec(),
+        })),
         Outcome::Unreadable => Some(None),
         Outcome::HandBack => None,
     }
 }
 
 /// `path.join(a, b)` / `path.resolve(a, b)` for an absolute `a` this port resolves exactly.
-fn resolve_under(base: &str, name: &str) -> Option<String> {
+pub(crate) fn resolve_under(base: &str, name: &str) -> Option<String> {
     is_plain_root(base).then(|| resolve_absolute(&format!("{base}{}{name}", separator())))
+}
+
+/// `path.resolve(a)` for an absolute `a` this port resolves exactly.
+pub(crate) fn resolve_plain(path: &str) -> Option<String> {
+    is_plain_root(path).then(|| resolve_absolute(path))
 }
 
 /// `claudeUsageReader.directories`: the one `projects` folder, or none without a Claude
