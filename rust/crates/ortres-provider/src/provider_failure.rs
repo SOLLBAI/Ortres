@@ -903,7 +903,7 @@ mod tests {
             message: "limit".to_string(),
             code: None,
             retryable: None,
-            reset_at: Some(Some("2026-06-23T00:00:00.000Z".to_string())),
+            reset_at: Some("2026-06-23T00:00:00.000Z".to_string()),
         };
         let retry = OrchestrationV2ProviderRetry {
             attempt: 2,
