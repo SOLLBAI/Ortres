@@ -1,246 +1,58 @@
-mod active_shell_index;
+//! ortresd: the Rust front of the Ortres server. It owns the public port and
+//! forwards to today's Node server (the sidecar), answering the RPC methods
+//! already ported to Rust itself. See #967.
+//!
+//! Usage: ortresd [--node <exe>] [--node-entry <file>] [Node server args...]
+
 mod active_threads;
-#[path = "project/agent_session_json.rs"]
-mod agent_session_json;
 mod agent_sessions;
-#[path = "provider/antigravity_callback.rs"]
-mod antigravity_callback;
-#[path = "provider/antigravity_cli_release.rs"]
-mod antigravity_cli_release;
-#[path = "provider/acp/antigravity_profile_paths.rs"]
-mod antigravity_profile_paths;
-#[path = "provider/drivers/antigravity_skills/mod.rs"]
-mod antigravity_skills;
-mod assets;
-mod attach;
-#[path = "auth/desktop_bootstrap_token.rs"]
-mod auth_desktop_bootstrap_token;
-#[path = "auth/dpop.rs"]
-mod auth_dpop;
-#[path = "auth/policy.rs"]
-mod auth_policy;
-#[path = "auth/replay_markers.rs"]
-mod auth_replay_markers;
-#[path = "auth/session_tokens.rs"]
-mod auth_session_tokens;
-#[path = "auth/transport_security.rs"]
-mod auth_transport_security;
-#[path = "auth/utils.rs"]
-mod auth_utils;
-mod cloud {
-    #[path = "config.rs"]
-    pub mod config;
-    #[path = "service_protocol.rs"]
-    pub mod service_protocol;
-    #[path = "service_selection_lock.rs"]
-    pub mod service_selection_lock;
-    #[path = "user_manager_oom.rs"]
-    pub mod user_manager_oom;
-}
-mod checkpoint_authored_paths;
 mod checkpoint_context;
 mod checkpoint_diff;
-mod checkpoint_turn_range;
-mod claude_model_options;
-#[path = "provider/codex_chat_gpt_models.rs"]
-mod codex_chat_gpt_models;
-#[path = "provider/codex_chat_gpt_session_lock.rs"]
-mod codex_chat_gpt_session_lock;
-#[path = "provider/codex_mcp_elicitation.rs"]
-mod codex_mcp_elicitation;
-mod codex_model_options;
-mod compile_cache;
 mod db;
-mod desktop_update {
-    #[path = "desktop_update_marker.rs"]
-    pub mod desktop_update_marker;
-}
-mod device;
 mod diff_contents;
 mod file_search;
-mod forge {
-    pub mod ssh {
-        pub mod errors;
-    }
-}
 mod git;
-mod git_branch_run;
-mod git_command_error;
-mod git_execute;
 mod git_failure_detail;
 mod git_failure_reason;
 mod git_pull;
-mod git_pull_run;
-mod git_ref_run;
 mod git_switch_ref;
-mod git_switch_ref_run;
 mod git_worktree_add;
 mod git_worktree_remove;
-mod git_worktree_run;
-#[path = "guest/guest_view.rs"]
-mod guest_view;
-mod http_cors;
 mod ignore_patterns;
-mod image_mime;
 mod inference;
-#[path = "inference/inference_image_verdicts.rs"]
-mod inference_image_verdicts;
-#[path = "inference/inference_stops.rs"]
-mod inference_stops;
 mod internal;
 mod iso;
 mod keybinding_shortcut;
 mod keybinding_when;
-mod keybindings_config;
-mod legacy_server_owner;
 mod lenient_json;
 mod linked_threads;
-mod list_delta;
 mod list_entries;
 mod list_folders;
 mod list_refs;
-#[path = "inference/local_engine_adapters/mod.rs"]
-mod local_engine_adapters;
-#[path = "policy/managed_updates.rs"]
-mod managed_updates;
 mod marketplace;
-mod mcp_apps {
-    #[path = "mcp_app_snapshot.rs"]
-    pub mod mcp_app_snapshot;
-}
-#[path = "mcp/toolkits/attachment/input.rs"]
-mod mcp_attachment_input;
 mod methods;
 mod net;
-mod no_copy_on_write;
 mod node_calls;
 mod older_settled;
-#[path = "auth/payload_signer.rs"]
-mod payload_signer;
-#[path = "preview/pdf_document_navigation.rs"]
-mod pdf_document_navigation;
 mod peer_links;
 mod pr_linked_threads;
-#[path = "preview/preview_agent_activity.rs"]
-mod preview_agent_activity;
-mod process_runner;
-mod project {
-    #[path = "git_clone_progress.rs"]
-    pub mod git_clone_progress;
-}
 mod project_shells;
-mod preview {
-    #[path = "session_control.rs"]
-    pub mod session_control;
-}
-#[path = "provider/provider_installation_gate.rs"]
-mod provider_installation_gate;
-mod provider {
-    mod acp {
-        #[path = "antigravity_client_files.rs"]
-        pub mod antigravity_client_files;
-    }
-    #[path = "claude_usage_limits.rs"]
-    pub mod claude_usage_limits;
-    #[path = "codex_managed_token_protocol.rs"]
-    pub mod codex_managed_token_protocol;
-    pub mod drivers {
-        pub mod claude_skill_dispatch;
-    }
-    #[path = "provider_compatibility.rs"]
-    pub mod provider_compatibility;
-    #[path = "provider_workspace_id.rs"]
-    pub mod provider_workspace_id;
-    #[path = "unavailable_provider_snapshot.rs"]
-    pub mod unavailable_provider_snapshot;
-}
 mod proxy;
-mod pull_request {
-    #[path = "pull_request_review_guide_normalize.rs"]
-    pub mod pull_request_review_guide_normalize;
-}
-#[path = "pull_request/pull_request_viewed_files.rs"]
-mod pull_request_viewed_files;
-mod request_url;
-#[path = "provider/reset_credit_coordinator.rs"]
-mod reset_credit_coordinator;
-#[path = "resource_monitor/resource_attribution.rs"]
-mod resource_attribution;
-mod resource_monitor {
-    pub mod model;
-    pub mod native_monitor_client;
-    pub mod resource_monitor_binary;
-}
 mod review_commits;
-mod rpc_initial_items;
-mod rpc_log;
 mod rpc_scopes;
-mod scheduled_tasks;
-mod scheduling {
-    #[path = "due_hint.rs"]
-    pub mod due_hint;
-}
-mod server_activation;
-#[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
-mod server_git_hub_pull_request_api;
-mod server_lifecycle_events;
-mod server_settings;
-mod settings_models;
-mod settings_nested;
 mod settings_plain;
-#[path = "secrets/settings_secret_value.rs"]
-mod settings_secret_value;
-mod shell_snapshot_rpcs;
 mod sidecar;
 mod socket;
-mod speech {
-    #[path = "platform.rs"]
-    pub mod platform;
-}
-#[path = "environment/stale_while_revalidate.rs"]
-mod stale_while_revalidate;
-#[path = "utils/subscribe_before_snapshot.rs"]
-mod subscribe_before_snapshot;
 mod task_detail;
 mod task_folder;
-#[path = "tasks/task_rollup.rs"]
-mod task_rollup;
 mod team_workspace;
-mod terminal_history;
 mod terminal_process;
 mod terminal_sanitize;
-mod terminal_sequence;
-mod thread_projection_rpcs;
-mod thread_search_rpcs;
 mod thread_titles;
-mod turn_diff;
-mod turn_diff_authored;
-mod turn_diff_repositories;
 mod turn_item;
-mod usage_aggregator;
-mod usage_antigravity;
-mod usage_claude;
-mod usage_codex;
-mod usage_codex_history;
-mod usage_codex_state;
-mod usage_grok;
-mod usage_instances;
-mod usage_muse;
-mod usage_opencode;
-mod usage_pi;
-mod usage_pricing;
-mod usage_records;
-mod usage_service;
-mod usage_summary;
-mod usage_transcript;
 mod vcs_branch;
 mod vcs_status;
-mod vcs_write;
 mod webhook_deliveries;
-#[path = "scheduled_tasks/webhook_template.rs"]
-mod webhook_template;
-#[path = "process/windows_verbatim_spawn.rs"]
-mod windows_verbatim_spawn;
 mod workflow_run;
 mod workspace;
 mod worktree_thread_ids;
@@ -276,45 +88,15 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> anyhow::Result<Args> {
 }
 
 fn main() -> anyhow::Result<()> {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(requested) = attach::requested(&argv) {
-        let result = requested
-            .map_err(anyhow::Error::from)
-            .and_then(|()| runtime()?.block_on(run_attach()));
-        // Exit here: a blocking stdin read would keep the runtime from dropping.
-        let code = match result {
-            Ok(()) => 0,
-            Err(error) => {
-                eprintln!("Error: {error:#}");
-                error
-                    .downcast_ref::<attach::Error>()
-                    .map_or(1, attach::Error::exit_code)
-            }
-        };
-        std::process::exit(code);
-    }
-    let args = parse_args(argv.into_iter())?;
-    runtime()?.block_on(run(args))
-}
-
-fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    let args = parse_args(std::env::args().skip(1))?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .max_blocking_threads(8)
-        .build()
+        .build()?
+        .block_on(run(args))
 }
 
-/// What ortresd sets up before the Node server reports its listener: the
-/// loopback port Node serves on, the secret, and ortresd's internal listener.
-struct Prepared {
-    internal_port: u16,
-    secret: String,
-    ortresd_url: String,
-    vcs: Arc<vcs_branch::VcsState>,
-    servers: tokio::task::JoinSet<std::io::Result<()>>,
-}
-
-async fn prepare() -> anyhow::Result<Prepared> {
+async fn run(args: Args) -> anyhow::Result<()> {
     let internal_port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
     let secret = format!(
         "{}{}",
@@ -323,6 +105,7 @@ async fn prepare() -> anyhow::Result<Prepared> {
     );
     let ortresd_listener = TcpListener::bind("127.0.0.1:0").await?;
     let ortresd_url = internal::url(ortresd_listener.local_addr()?);
+    // Node's broadcaster and the clients ortresd answers share one view of git.
     let vcs = Arc::new(vcs_branch::VcsState::default());
     let mut servers = tokio::task::JoinSet::new();
     servers.spawn(internal::serve(
@@ -330,97 +113,26 @@ async fn prepare() -> anyhow::Result<Prepared> {
         secret.clone(),
         vcs.clone(),
     ));
-    Ok(Prepared {
-        internal_port,
-        secret,
-        ortresd_url,
-        vcs,
-        servers,
-    })
-}
-
-async fn run(args: Args) -> anyhow::Result<()> {
-    let mut prepared = prepare().await?;
     let mut sidecar = sidecar::start(
         &args.node,
         &args.entry,
         &args.rest,
-        prepared.internal_port,
-        &prepared.secret,
-        &prepared.ortresd_url,
+        internal_port,
+        &secret,
+        &ortresd_url,
     )
     .await?;
     let listen = sidecar.listen.clone();
     if listen.mtls {
         bail!("ortresd cannot serve local mTLS yet; run the Node server directly");
     }
-    serve(&listen, &mut prepared).await?;
-    tokio::select! {
-        status = sidecar.child.wait() => {
-            let status: std::process::ExitStatus = status?;
-            std::process::exit(status.code().unwrap_or(1));
-        }
-        Some(result) = prepared.servers.join_next() => {
-            result??;
-            bail!("a listener stopped");
-        }
-        _ = tokio::signal::ctrl_c() => {
-            let _ = sidecar.child.kill().await;
-        }
-    }
-    Ok(())
-}
-
-/// `ortresd --attach` (see `attach`): Node is started by the parent, which
-/// feeds its stdout to our stdin; we serve until stdin closes.
-async fn run_attach() -> anyhow::Result<()> {
-    use std::io::Write;
-    use tokio::io::AsyncBufReadExt;
-
-    let mut prepared = prepare().await?;
-    let header = attach::Header {
-        internal_port: prepared.internal_port,
-        ortresd_url: prepared.ortresd_url.clone(),
-        secret: prepared.secret.clone(),
-    };
-    let mut stdout = std::io::stdout().lock();
-    writeln!(stdout, "{}", header.line())?;
-    stdout.flush()?;
-    drop(stdout);
-    let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
-    let listen = attach::read_listen(&mut lines).await?;
-    let addresses = serve(&listen, &mut prepared).await?;
-    let port = addresses.first().map_or(listen.port, SocketAddr::port);
-    let mut stdout = std::io::stdout().lock();
-    writeln!(stdout, "{}", attach::ready_line(port))?;
-    stdout.flush()?;
-    drop(stdout);
-    tokio::select! {
-        () = attach::until_closed(&mut lines) => {}
-        Some(result) = prepared.servers.join_next() => {
-            result??;
-            bail!("a listener stopped");
-        }
-        _ = tokio::signal::ctrl_c() => {}
-    }
-    Ok(())
-}
-
-/// Everything after Node's listen line: point ortresd's methods at Node's
-/// paths and open the public listeners, which run on `prepared.servers`.
-/// Returns the addresses bound.
-async fn serve(
-    listen: &sidecar::Listen,
-    prepared: &mut Prepared,
-) -> anyhow::Result<Vec<SocketAddr>> {
-    rpc_log::start(std::path::Path::new(&listen.state_dir));
-    let vcs = prepared.vcs.clone();
     vcs.set_git(listen.git_command.clone());
-    let english_collation = ortres_fs::collation::set_node_locale(&listen.collation_locale);
+    let english_collation =
+        listen.collation_locale == "en" || listen.collation_locale.starts_with("en-");
     vcs.set_english_collation(english_collation);
     let state = Arc::new(AppState {
-        upstream_port: prepared.internal_port,
-        secret: prepared.secret.clone(),
+        upstream_port: internal_port,
+        secret,
         http: reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -452,32 +164,41 @@ async fn serve(
         .with_state(state)
         .into_make_service_with_connect_info::<proxy::Peer>();
 
-    let mut addresses = Vec::new();
     for listener in bind(listen.host.as_deref(), listen.port).await? {
-        addresses.push(listener.local_addr()?);
         let listener = Filtered {
             inner: listener,
             private_only: listen.private_network_only,
         };
-        prepared
-            .servers
-            .spawn(axum::serve(listener, app.clone()).into_future());
+        servers.spawn(axum::serve(listener, app.clone()).into_future());
     }
-    Ok(addresses)
+    tokio::select! {
+        status = sidecar.child.wait() => {
+            let status: std::process::ExitStatus = status?;
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        Some(result) = servers.join_next() => {
+            result??;
+            bail!("a listener stopped");
+        }
+        _ = tokio::signal::ctrl_c() => {
+            let _ = sidecar.child.kill().await;
+        }
+    }
+    Ok(())
 }
 
+/// Node without a host listens on every interface, IPv4 and IPv6.
 async fn bind(host: Option<&str>, port: u16) -> anyhow::Result<Vec<TcpListener>> {
     if let Some(host) = host {
-        return Ok(vec![TcpListener::bind((host, port)).await.map_err(
-            |error| {
-                anyhow::Error::new(error).context(attach::Error::Bind(format!(
-                    "could not listen on {host}:{port}"
-                )))
-            },
-        )?]);
+        return Ok(vec![
+            TcpListener::bind((host, port))
+                .await
+                .with_context(|| format!("could not listen on {host}:{port}"))?,
+        ]);
     }
     let mut listeners = Vec::new();
     let mut last_error = None;
+    // Where [::] is dual-stack, the IPv4 bind fails as taken, which is fine.
     for address in ["[::]", "0.0.0.0"] {
         match TcpListener::bind(format!("{address}:{port}")).await {
             Ok(listener) => listeners.push(listener),
@@ -486,13 +207,12 @@ async fn bind(host: Option<&str>, port: u16) -> anyhow::Result<Vec<TcpListener>>
     }
     if listeners.is_empty() {
         let error = last_error.map_or_else(|| "no address".to_string(), |e| e.to_string());
-        return Err(
-            attach::Error::Bind(format!("could not listen on port {port}: {error}")).into(),
-        );
+        bail!("could not listen on port {port}: {error}");
     }
     Ok(listeners)
 }
 
+/// Drops connections outside the private network when Node was started with `--lan`.
 struct Filtered {
     inner: TcpListener,
     private_only: bool,
@@ -527,50 +247,4 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
         Self(*stream.remote_addr())
     }
 }
-mod keybindings_file;
-mod milestones;
-
-#[cfg(test)]
-mod attach_serve_tests {
-    use super::*;
-    use axum::http::HeaderMap;
-
-    /// `serve()` in front of a fake Node: a forwarded GET reaches it carrying
-    /// the sidecar secret, as Node's `isSidecarRequest` expects.
-    #[tokio::test]
-    async fn attach_serve_forwards_to_the_upstream_with_the_sidecar_header() -> anyhow::Result<()> {
-        let upstream = TcpListener::bind("127.0.0.1:0").await?;
-        let upstream_port = upstream.local_addr()?.port();
-        let fake_node = Router::new().fallback(|headers: HeaderMap| async move {
-            headers
-                .get(net::SIDECAR_HEADER)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("missing")
-                .to_string()
-        });
-        tokio::spawn(axum::serve(upstream, fake_node).into_future());
-
-        let home = tempfile::tempdir()?;
-        let dir = home.path().to_string_lossy().replace('\\', "/");
-        let listen = sidecar::Listen::parse(&format!(
-            r#"ORTRES_SIDECAR_LISTEN {{"host":"127.0.0.1","port":0,"privateNetworkOnly":false,"mtls":false,"homeDir":"{dir}","stateDir":"{dir}/u","secretsDir":"{dir}/u/secrets","mtlsDir":"{dir}/u/mtls","dbPath":"{dir}/u/state.sqlite","migrationHead":1,"gitCommand":null,"collationLocale":"en-US","managedPolicy":false,"marketplaceLibraryDir":"{dir}/library","marketplaceCatalog":null}}"#
-        ))
-        .context("listen line")?;
-        let mut prepared = prepare().await?;
-        prepared.internal_port = upstream_port;
-        let addresses = serve(&listen, &mut prepared).await?;
-        let address = addresses.first().context("a public listener")?;
-        assert!(address.ip().is_loopback());
-
-        let body = reqwest::Client::builder()
-            .no_proxy()
-            .build()?
-            .get(format!("http://{address}/some/path?x=1"))
-            .send()
-            .await?
-            .text()
-            .await?;
-        assert_eq!(body, prepared.secret);
-        Ok(())
-    }
-}
+mod active_shell_index;
