@@ -192,6 +192,7 @@ mod turn_diff_repositories;
 mod turn_item;
 mod usage_aggregator;
 mod usage_claude;
+mod usage_codex;
 mod usage_pricing;
 mod usage_records;
 mod usage_service;

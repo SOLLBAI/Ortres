@@ -38,7 +38,7 @@ fn token_count(value: Option<&Value>) -> Option<u64> {
 
 /// `parseTimestampMs`: `Some(None)` for a non-string (Node's `null`), `None` for a string Rust
 /// does not parse the way `Date.parse` does.
-fn timestamp_ms(value: Option<&Value>) -> Option<Option<i64>> {
+pub(crate) fn timestamp_ms(value: Option<&Value>) -> Option<Option<i64>> {
     match value {
         Some(Value::String(text)) => crate::iso::parse(text).map(Some),
         _ => Some(None),
@@ -88,15 +88,25 @@ fn escapes_a_surrogate(line: &str) -> bool {
     })
 }
 
-/// `parseClaudeLine`.
-pub fn parse_claude_line(line: &str) -> Option<Vec<UsageRecord>> {
+/// `JSON.parse(line)` as a usage parser sees it: `Some(Some(value))`, `Some(None)` when
+/// `JSON.parse` throws too (the parser then reads nothing), or `None` when Node would read what
+/// `serde_json` cannot hold.
+pub(crate) fn parse_json_line(line: &str) -> Option<Option<Value>> {
     if escapes_a_surrogate(line) {
         return None;
     }
     match serde_json::from_str::<Value>(line) {
-        Ok(parsed) => parse_claude_record(&parsed),
+        Ok(parsed) => Some(Some(parsed)),
         Err(error) if rejects_what_node_reads(&error) => None,
-        Err(_) => Some(Vec::new()),
+        Err(_) => Some(None),
+    }
+}
+
+/// `parseClaudeLine`.
+pub fn parse_claude_line(line: &str) -> Option<Vec<UsageRecord>> {
+    match parse_json_line(line)? {
+        Some(parsed) => parse_claude_record(&parsed),
+        None => Some(Vec::new()),
     }
 }
 
