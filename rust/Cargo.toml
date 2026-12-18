@@ -6,6 +6,9 @@ members = ["crates/*"]
 # Time zones for usage day buckets (#1129). The tz database is bundled on every
 # platform, so day boundaries do not depend on the OS's zoneinfo.
 jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# ES256 (ECDSA P-256) verification for DPoP proofs (#1137). RustCrypto, pure Rust,
+# no C or assembly. ortresd only verifies; its signing half is unused.
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 
 [workspace.package]
 edition = "2024"
