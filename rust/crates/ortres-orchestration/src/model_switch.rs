@@ -107,12 +107,38 @@ pub struct ThreadProjection {
 
 const IDLE_COMPACTION_TEXT: &str = "/compact";
 
+fn is_ecma_whitespace(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0009}'
+            | '\u{000A}'
+            | '\u{000B}'
+            | '\u{000C}'
+            | '\u{000D}'
+            | '\u{0020}'
+            | '\u{00A0}'
+            | '\u{1680}'
+            | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+    )
+}
+
+fn ecma_trim(s: &str) -> &str {
+    s.trim_matches(is_ecma_whitespace)
+}
+
 fn is_compaction_message(
     text: &Option<String>,
     attachments: &Option<Vec<serde_json::Value>>,
 ) -> bool {
     let Some(t) = text else { return false };
-    if t.trim().to_lowercase() != IDLE_COMPACTION_TEXT {
+    if ecma_trim(t).to_lowercase() != IDLE_COMPACTION_TEXT {
         return false;
     }
     let len = attachments.as_ref().map(|a| a.len()).unwrap_or(0);
@@ -460,5 +486,32 @@ mod tests {
             }]),
         };
         assert!(model_selections_equal(&with_bool, &with_bool2));
+    }
+
+    #[test]
+    fn compaction_uses_ecma_trim_for_bom_and_u0085() {
+        // Regression: Rust trim() differs from JS trim() for BOM and U+0085
+        // "\u{FEFF}/compact\u{FEFF}" should be recognized as compaction (BOM trimmed)
+        // "\u{0085}/compact\u{0085}" should NOT be recognized (U+0085 not trimmed by JS)
+
+        let bom_compaction = Some(format!("\u{FEFF}/compact\u{FEFF}"));
+        assert!(
+            is_compaction_message(&bom_compaction, &Some(vec![])),
+            "BOM should be trimmed per ECMA, /compact with BOM should be compaction"
+        );
+
+        let next_line_compaction = Some(format!("\u{0085}/compact\u{0085}"));
+        assert!(
+            !is_compaction_message(&next_line_compaction, &Some(vec![])),
+            "U+0085 NEXT LINE should NOT be trimmed per ECMA, so \\u{{0085}}/compact\\u{{0085}} should NOT be compaction"
+        );
+
+        // Normal /compact still works
+        let normal = Some("/compact".to_string());
+        assert!(is_compaction_message(&normal, &Some(vec![])));
+
+        // With spaces (ECMA whitespace) should still be compaction
+        let spaced = Some("  /compact  ".to_string());
+        assert!(is_compaction_message(&spaced, &Some(vec![])));
     }
 }
