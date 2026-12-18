@@ -600,6 +600,141 @@ pub fn title_candidates(
     )
 }
 
+fn project_ids_param(project_ids: Option<&[String]>) -> Sql {
+    project_ids.map_or(Sql::Null, |ids| Sql::Text(json!(ids).to_string()))
+}
+
+/// An `OlderSettledTitleRow` as SQLite returns it: the JSON columns are still text, for the
+/// caller to decode with the schemas' rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OlderSettledTitleRow {
+    pub id: String,
+    pub title: String,
+    pub branch: Option<String>,
+    pub pull_requests: Option<String>,
+    pub linked_pull_request: Option<String>,
+    pub branch_pull_request: Option<String>,
+    pub opens: Option<String>,
+    pub created_at: String,
+    pub project_title: String,
+    pub latest_user_message_at: Option<String>,
+}
+
+/// `olderSettledTitleCandidates`: the settled threads before `before` that title search ranks,
+/// in SQLite's row order.
+pub fn older_settled_title_candidates(
+    connection: &Connection,
+    before: &str,
+    project_ids: Option<&[String]>,
+) -> Option<Vec<OlderSettledTitleRow>> {
+    let sql = format!(
+        "
+      SELECT
+        threads.thread_id AS id,
+        json_extract(threads.payload_json, '$.title') AS title,
+        json_extract(threads.payload_json, '$.branch') AS branch,
+        json_extract(threads.payload_json, '$.pullRequests') AS \"pullRequests\",
+        json_extract(threads.payload_json, '$.linkedPullRequest') AS \"linkedPullRequest\",
+        json_extract(threads.payload_json, '$.branchPullRequest') AS \"branchPullRequest\",
+        json_extract(threads.payload_json, '$.opens') AS opens,
+        json_extract(threads.payload_json, '$.createdAt') AS \"createdAt\",
+        projects.title AS \"projectTitle\",
+        {LATEST_USER_MESSAGE_AT} AS \"latestUserMessageAt\"
+      FROM orchestration_v2_projection_threads AS threads
+      INNER JOIN projection_projects AS projects
+        ON projects.project_id = threads.project_id
+      WHERE threads.deleted_at IS NULL
+        AND threads.archived_at IS NULL
+        AND projects.deleted_at IS NULL
+        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
+          IS NOT 'subagent'
+        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
+        AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
+        AND json_extract(threads.payload_json, '$.settledAt') < ?1
+        AND (?2 IS NULL
+          OR threads.project_id IN (SELECT value FROM json_each(?2)))
+    "
+    );
+    collect(
+        connection,
+        &sql,
+        &[Sql::Text(before.to_owned()), project_ids_param(project_ids)],
+        |row| {
+            let (Some(id), Some(title), Some(created_at), Some(project_title)) = (
+                text_column(row, 0)?,
+                text_column(row, 1)?,
+                text_column(row, 7)?,
+                text_column(row, 8)?,
+            ) else {
+                return Ok(None);
+            };
+            let (
+                Some(branch),
+                Some(pull_requests),
+                Some(linked_pull_request),
+                Some(branch_pull_request),
+                Some(opens),
+                Some(latest_user_message_at),
+            ) = (
+                nullable_text_column(row, 2)?,
+                nullable_text_column(row, 3)?,
+                nullable_text_column(row, 4)?,
+                nullable_text_column(row, 5)?,
+                nullable_text_column(row, 6)?,
+                nullable_text_column(row, 9)?,
+            )
+            else {
+                return Ok(None);
+            };
+            Ok(Some(OlderSettledTitleRow {
+                id,
+                title,
+                branch,
+                pull_requests,
+                linked_pull_request,
+                branch_pull_request,
+                opens,
+                created_at,
+                project_title,
+                latest_user_message_at,
+            }))
+        },
+    )
+}
+
+/// `olderSettledIds`: which of `thread_ids` were settled before `before`, in SQLite's row order.
+pub fn older_settled_ids(
+    connection: &Connection,
+    before: &str,
+    thread_ids: &[String],
+    project_ids: Option<&[String]>,
+) -> Option<Vec<String>> {
+    let sql = "
+      SELECT threads.thread_id AS id
+      FROM orchestration_v2_projection_threads AS threads
+      WHERE threads.thread_id IN (SELECT value FROM json_each(?1))
+        AND threads.deleted_at IS NULL
+        AND threads.archived_at IS NULL
+        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
+          IS NOT 'subagent'
+        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
+        AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
+        AND json_extract(threads.payload_json, '$.settledAt') < ?2
+        AND (?3 IS NULL
+          OR threads.project_id IN (SELECT value FROM json_each(?3)))
+    ";
+    collect(
+        connection,
+        sql,
+        &[
+            Sql::Text(json!(thread_ids).to_string()),
+            Sql::Text(before.to_owned()),
+            project_ids_param(project_ids),
+        ],
+        |row| text_column(row, 0),
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {

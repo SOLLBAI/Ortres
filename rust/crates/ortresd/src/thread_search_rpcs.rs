@@ -12,11 +12,12 @@
 //!
 //! Not ported here, and so always answered by Node: `orchestration.searchThread` and
 //! `orchestration.searchThreadStream` (in-thread find, `ThreadFind.ts`, which renders markdown
-//! through the remark pipeline), and `searchThreads` requests with `olderSettledBefore`, which
-//! need the shell rows of `loadOlderSettledThreadsPage`.
+//! through the remark pipeline). `searchThreads` requests with `olderSettledBefore` are answered
+//! here (`searchOlderSettled` and `searchThreadsWithOlderSettledRows`), with the shell rows from
+//! `crate::older_settled::load_page`.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ortres_shared::js_text::{is_js_space, locale_compare};
 use ortres_shared::palette_search::{
@@ -24,10 +25,13 @@ use ortres_shared::palette_search::{
     ThreadSearchPullRequest, ThreadSearchSubject, fold_search_query, message_matcher,
     rank_message_matches, rank_search_items, score_thread_search,
 };
+use ortres_store::pull_request_links::{
+    normalize_linked_pull_request, normalize_pull_request_link,
+};
 use ortres_store::search_snippet::build_search_snippet;
 use ortres_store::thread_search::{
-    SearchRow, build_message_search, has_message_search_index, message_hits, thread_opens,
-    title_candidates,
+    OlderSettledTitleRow, SearchRow, build_message_search, has_message_search_index, message_hits,
+    older_settled_ids, older_settled_title_candidates, thread_opens, title_candidates,
 };
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
@@ -600,22 +604,45 @@ pub fn search_threads(
     Some(json!({ "matches": matches }))
 }
 
+/// `OLDER_SETTLED_TITLE_ROWS`: title rows a client gets per search.
+const OLDER_SETTLED_TITLE_ROWS: usize = 15;
+/// `OLDER_SETTLED_MESSAGE_ROWS`: message rows a client gets per search.
+const OLDER_SETTLED_MESSAGE_ROWS: usize = 5;
+
+/// The older-settled keys of a search, which add the rows of the best older settled matches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OlderSettledScope {
+    pub before: String,
+    pub project_ids: Option<Vec<String>>,
+    pub environment_label: Option<String>,
+}
+
 /// An `orchestration.searchThreads` request ortresd answers itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchThreadsRequest {
     pub query: String,
     pub limit: usize,
     pub titles_only: bool,
+    /// `olderSettledBefore` with `projectIds` and `environmentLabel`; `None` without
+    /// `olderSettledBefore`, where those two keys are read and then dropped, as Node drops them.
+    pub older_settled: Option<OlderSettledScope>,
 }
 
-/// `OrchestrationV2SearchThreadsInput` without the older-settled keys. Anything else, including a
-/// query the schema would trim or reject, goes to Node.
+/// `OrchestrationV2SearchThreadsInput`. Anything else, including a query the schema would trim or
+/// reject, goes to Node.
 pub fn parse_search_threads(payload: &Value) -> Option<SearchThreadsRequest> {
     let object = payload.as_object()?;
-    if object
-        .keys()
-        .any(|key| !matches!(key.as_str(), "query" | "limit" | "titlesOnly"))
-    {
+    if object.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "query"
+                | "limit"
+                | "titlesOnly"
+                | "olderSettledBefore"
+                | "projectIds"
+                | "environmentLabel"
+        )
+    }) {
         return None;
     }
     let query = object.get("query")?.as_str()?;
@@ -633,24 +660,186 @@ pub fn parse_search_threads(payload: &Value) -> Option<SearchThreadsRequest> {
         None => false,
         Some(flag) => flag.as_bool()?,
     };
+    let project_ids = match object.get("projectIds") {
+        None => None,
+        Some(ids) => Some(
+            ids.as_array()?
+                .iter()
+                .map(|id| crate::older_settled::entity_id(id.as_str()?))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+    };
+    let environment_label = match object.get("environmentLabel") {
+        None => None,
+        Some(label) => Some(label.as_str()?.to_owned()),
+    };
+    let older_settled = match object.get("olderSettledBefore") {
+        None => None,
+        Some(before) => Some(OlderSettledScope {
+            before: before.as_str()?.to_owned(),
+            project_ids,
+            environment_label,
+        }),
+    };
     Some(SearchThreadsRequest {
         query: query.to_owned(),
         limit,
         titles_only,
+        older_settled,
     })
 }
 
-/// The `orchestration.searchThreads` answer (`searchThreadsWithOlderSettledRows` without
-/// `olderSettledBefore`).
+/// An `OlderSettledTitleRow` as the palette scorer reads it.
+struct OlderSettledCandidate {
+    id: String,
+    subject: ThreadSearchSubject,
+}
+
+/// `Schema.fromJsonString(schema)` of a nullable JSON column: `None` when it does not decode.
+fn json_column(text: Option<&str>, decode: fn(&Value) -> Option<Value>) -> Option<Value> {
+    match text {
+        None => Some(Value::Null),
+        Some(text) => decode(&serde_json::from_str::<Value>(text).ok()?),
+    }
+}
+
+fn pull_request_links(value: &Value) -> Option<Value> {
+    value
+        .as_array()?
+        .iter()
+        .map(normalize_pull_request_link)
+        .collect::<Option<Vec<_>>>()
+        .map(Value::Array)
+}
+
+/// `OlderSettledTitleRow` decoded and turned into a search subject (`subjectOf`); `None` where the
+/// row's schema rejects it, which fails Node's read.
+fn older_settled_candidate(
+    row: OlderSettledTitleRow,
+    environment_label: Option<&str>,
+) -> Option<OlderSettledCandidate> {
+    crate::older_settled::entity_id(&row.id)?;
+    let thread = json!({
+        "pullRequests": json_column(row.pull_requests.as_deref(), pull_request_links)?,
+        "linkedPullRequest":
+            json_column(row.linked_pull_request.as_deref(), normalize_linked_pull_request)?,
+        "branchPullRequest":
+            json_column(row.branch_pull_request.as_deref(), normalize_linked_pull_request)?,
+    });
+    let opens = row
+        .opens
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .and_then(|value| thread_open_stats(&value));
+    Some(OlderSettledCandidate {
+        subject: ThreadSearchSubject {
+            id: Some(row.id.clone()),
+            title: row.title,
+            branch: row.branch,
+            project_title: Some(row.project_title),
+            environment_label: environment_label.map(str::to_owned),
+            pull_requests: thread_search_pull_requests(&thread)?,
+            // Like the clients: what the user last wrote, else when the thread began.
+            activity_at: Some(epoch_ms(
+                row.latest_user_message_at
+                    .as_deref()
+                    .unwrap_or(&row.created_at),
+            )?),
+            opens,
+        },
+        id: row.id,
+    })
+}
+
+/// `ThreadSearch.searchOlderSettled`: the settled threads before `before` a client omitting older
+/// settled threads should receive for the query. The best title, branch, pull request and project
+/// matches, ranked as the palette ranks them with picks on, then the older ones among
+/// `message_thread_ids`, in their order.
+pub fn search_older_settled(
+    connection: &Connection,
+    query: &str,
+    scope: &OlderSettledScope,
+    message_thread_ids: &[String],
+    now: f64,
+) -> Option<Vec<String>> {
+    let normalized_query = fold_search_query(query);
+    let project_ids = scope.project_ids.as_deref();
+    let candidates = older_settled_title_candidates(connection, &scope.before, project_ids)?
+        .into_iter()
+        .map(|row| older_settled_candidate(row, scope.environment_label.as_deref()))
+        .collect::<Option<Vec<_>>>()?;
+    // Picks on, as in the command palette: a thread picked for this query must make the cut.
+    let title_ids: Vec<String> = rank_search_items(&candidates, |candidate, typos| {
+        score_thread_search(
+            &normalized_query,
+            &candidate.subject,
+            now,
+            ThreadSearchOptions { typos, picks: true },
+        )
+    })
+    .into_iter()
+    .take(OLDER_SETTLED_TITLE_ROWS)
+    .map(|ranked| ranked.item.id.clone())
+    .collect();
+    let mut message_candidates: Vec<String> = Vec::new();
+    for id in message_thread_ids {
+        if !title_ids.contains(id) && !message_candidates.contains(id) {
+            message_candidates.push(id.clone());
+        }
+    }
+    let older: HashSet<String> = if message_candidates.is_empty() {
+        HashSet::new()
+    } else {
+        older_settled_ids(connection, &scope.before, &message_candidates, project_ids)?
+            .into_iter()
+            .collect()
+    };
+    Some(
+        title_ids
+            .into_iter()
+            .chain(
+                message_candidates
+                    .into_iter()
+                    .filter(|id| older.contains(id))
+                    .take(OLDER_SETTLED_MESSAGE_ROWS),
+            )
+            .collect(),
+    )
+}
+
+/// The `orchestration.searchThreads` answer, `searchThreadsWithOlderSettledRows`: message hits
+/// (none for `titlesOnly`), and with `olderSettledBefore`, the `snapshotSequence` and shells of the
+/// best older settled matches.
 pub fn search_threads_rpc_answer(
     connection: &Connection,
     request: &SearchThreadsRequest,
     now: f64,
 ) -> Option<Value> {
-    if request.titles_only {
-        return Some(json!({ "matches": [] }));
-    }
-    search_answer(connection, &request.query, request.limit, now)
+    let messages = if request.titles_only {
+        json!({ "matches": [] })
+    } else {
+        search_answer(connection, &request.query, request.limit, now)?
+    };
+    let Some(scope) = &request.older_settled else {
+        return Some(messages);
+    };
+    let message_thread_ids = messages["matches"]
+        .as_array()?
+        .iter()
+        .map(|found| Some(found.get("threadId")?.as_str()?.to_owned()))
+        .collect::<Option<Vec<_>>>()?;
+    let thread_ids =
+        search_older_settled(connection, &request.query, scope, &message_thread_ids, now)?;
+    let page = crate::older_settled::load_page(connection, &thread_ids)?;
+    let Value::Object(mut answer) = messages else {
+        return None;
+    };
+    answer.insert(
+        "snapshotSequence".into(),
+        Value::from(page.snapshot_sequence),
+    );
+    answer.insert("threads".into(), Value::Array(page.threads));
+    Some(Value::Object(answer))
 }
 
 /// `DateTime.now` in epoch milliseconds.
@@ -766,6 +955,61 @@ mod tests {
         assert_eq!(checked, 110);
     }
 
+    // Recorded by `rust/fixtures/golden/thread_search/older_settled_generate.mts` from the real
+    // `searchThreadsWithOlderSettledRows` and `loadOlderSettledThreadsPage`.
+    const OLDER_SETTLED_GOLDENS: &str =
+        include_str!("../../../fixtures/golden/thread_search/older_settled.json");
+
+    #[test]
+    fn thread_search_rpcs_match_node_older_settled_goldens() {
+        let goldens: Value = serde_json::from_str(OLDER_SETTLED_GOLDENS).expect("goldens");
+        let now = goldens["now"].as_f64().expect("now");
+        let connection = database(&goldens, true);
+        let mut checked = 0;
+        for case in goldens["cases"].as_array().expect("cases") {
+            let input = &case["input"];
+            let answer = if case["method"] == "searchThreads" {
+                let request = parse_search_threads(input).expect("a local request");
+                search_threads_rpc_answer(&connection, &request, now)
+            } else {
+                let query = crate::older_settled::parse_input(input).expect("a page input");
+                crate::older_settled::answer(&connection, &query)
+            }
+            .expect("answered here");
+            assert_eq!(
+                serde_json::to_string(&answer).expect("json"),
+                case["expected"].as_str().expect("expected"),
+                "{} {}",
+                case["method"],
+                input
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 26);
+    }
+
+    #[test]
+    fn thread_search_rpcs_hand_back_undecodable_older_settled_rows() {
+        let goldens: Value = serde_json::from_str(OLDER_SETTLED_GOLDENS).expect("goldens");
+        let connection = database(&goldens, true);
+        let request = parse_search_threads(&json!({
+            "query": "falcon",
+            "olderSettledBefore": "2026-09-27T08:20:00.000Z",
+        }))
+        .expect("a local request");
+        assert!(search_threads_rpc_answer(&connection, &request, 0.0).is_some());
+        // `ThreadPullRequestLink` needs a known source; Node's read fails on this row.
+        connection
+            .execute(
+                "UPDATE orchestration_v2_projection_threads
+                 SET payload_json = json_set(payload_json, '$.pullRequests[0].source', 'bogus')
+                 WHERE thread_id = 'thread:pr'",
+                [],
+            )
+            .expect("break the row");
+        assert_eq!(search_threads_rpc_answer(&connection, &request, 0.0), None);
+    }
+
     #[test]
     fn thread_search_rpcs_hand_unusual_requests_to_node() {
         for payload in [
@@ -774,12 +1018,23 @@ mod tests {
             json!({ "query": "rust", "limit": 0 }),
             json!({ "query": "rust", "limit": 51 }),
             json!({ "query": "rust", "limit": 2.5 }),
-            json!({ "query": "rust", "olderSettledBefore": "2026-01-01T00:00:00.000Z" }),
-            json!({ "query": "rust", "projectIds": [] }),
+            json!({ "query": "rust", "olderSettledBefore": 5 }),
+            json!({ "query": "rust", "projectIds": [" p"] }),
+            json!({ "query": "rust", "projectIds": "p" }),
+            json!({ "query": "rust", "environmentLabel": null }),
+            json!({ "query": "rust", "other": true }),
             json!({ "query": "x".repeat(201) }),
         ] {
             assert_eq!(parse_search_threads(&payload), None, "{payload}");
         }
+        // Without `olderSettledBefore`, Node reads and then drops the other older-settled keys.
+        assert_eq!(
+            parse_search_threads(
+                &json!({ "query": "rust", "projectIds": [], "environmentLabel": "" })
+            )
+            .map(|request| request.older_settled),
+            Some(None)
+        );
         let request = parse_search_threads(&json!({ "query": "rust", "titlesOnly": true }))
             .expect("titles only");
         let connection = Connection::open_in_memory().expect("open database");
