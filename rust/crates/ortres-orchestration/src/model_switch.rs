@@ -42,7 +42,13 @@ fn canonical_options(selection: &ModelSelection) -> Vec<(String, ProviderOptionV
     // localeCompare with default locale considers canonical equivalence (é == e\u{0301}) as equal (0), so stable sort keeps original order
     // Implement via NFC normalization for locale-aware equality: if NFC normalized strings equal, return Equal to keep stable order
     opts.sort_by(|a, b| {
-        let ord = a.0.cmp(&b.0);
+        let a_id_nfc: String = a.0.nfc().collect();
+        let b_id_nfc: String = b.0.nfc().collect();
+        let ord = if a_id_nfc == b_id_nfc {
+            std::cmp::Ordering::Equal
+        } else {
+            a_id_nfc.cmp(&b_id_nfc)
+        };
         if ord != std::cmp::Ordering::Equal {
             ord
         } else {
@@ -615,6 +621,60 @@ mod tests {
         assert!(
             !model_selections_equal(&selection_a, &selection_b),
             "[é, e+acute] vs [e+acute, é] same ID should be different per TS stable sort keeping order when localeCompare 0"
+        );
+    }
+
+    #[test]
+    fn same_id_with_id_composed_vs_decomposed_order_matters() {
+        // Regression for ID comparator: Rust cmp byte vs TS localeCompare
+        // ID "é" vs "e\u{0301}" – byte cmp different, but localeCompare 0 (canonical equivalence)
+        // With same value, two lists [id=é, value=1] and [id=e+acute, value=1] same value but different ID byte representation
+        // Actually same ID case: IDs é and e+acute are considered equal via localeCompare (0), so stable sort keeps original order
+        // Then strict ID equality check: "é" !== "e\u{0301}" byte-wise, so selections should be different? No, ID equality in model_selections_equal is after canonical sort, it compares (id, value) tuples with strict equality
+        // For this test, we have same value but different ID representation (é vs e+acute) – after NFC, IDs equal, so sort keeps original order, but strict ID compare: "é" vs "e\u{0301}" different strings byte-wise, so not equal? Actually ID strings "é" and "e\u{0301}" are different byte-wise, so (id, value) tuples differ
+        // To test ID comparator, we have two selections each with single option, IDs é vs e+acute, same value "x" – they should be considered different? No, after NFC, IDs equal, so sort comparator returns Equal, stable keeps order, but then equality check: id "é" vs "e\u{0301}" different byte-wise, so not equal? Actually model_selections_equal compares (id, value) tuples with strict equality: id "é" != "e\u{0301}" byte-wise, so not equal – meaning selections with IDs that are canonical equivalent but byte different are considered different? In TS, localeCompare for ID would say 0, so stable keeps order, but then id === comparison would be false for "é" !== "e\u{0301}" (strict string compare in JS, "é" === "e\u{0301}" is false because different code units), so not equal – matches our Rust strict compare.
+
+        // For this regression, we test two selections:
+        // selection_a: options [(id=é, value="1"), (id=e+acute, value="1")] – same value "1", IDs é and e+acute locale-equal
+        // selection_b: options [(id=e+acute, value="1"), (id=é, value="1")] – same IDs but swapped order
+        // With byte cmp for ID, é (C3 A9) vs e+acute (65 CC 81) – byte cmp would order e+acute first (65 < 195), so both lists would be sorted to [e+acute, é] same order and be considered equal (bug)
+        // With NFC locale-aware, IDs equal via NFC, so comparator returns Equal, stable keeps original order, so selections remain [é, e+acute] vs [e+acute, é] different order, and strict ID compare at index0: é vs e+acute different -> not equal (correct per TS keeping order)
+
+        let precomposed = "é".to_string();
+        let decomposed = format!("e\u{0301}");
+
+        let selection_a = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: precomposed.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+                ProviderOptionSelection {
+                    id: decomposed.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+            ]),
+        };
+        let selection_b = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: decomposed.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+                ProviderOptionSelection {
+                    id: precomposed.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+            ]),
+        };
+
+        assert!(
+            !model_selections_equal(&selection_a, &selection_b),
+            "[é, e+acute] IDs vs [e+acute, é] same values should be different per TS stable sort when ID localeCompare 0"
         );
     }
 
