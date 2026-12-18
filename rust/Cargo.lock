@@ -1889,6 +1889,7 @@ dependencies = [
  "hmac",
  "icu_collator",
  "icu_locale_core",
+ "indexmap",
  "jiff",
  "notify",
  "ortres-db",
