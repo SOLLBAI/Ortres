@@ -1,5 +1,7 @@
 mod active_shell_index;
 mod active_threads;
+#[path = "project/agent_session_json.rs"]
+mod agent_session_json;
 mod agent_sessions;
 mod assets;
 #[path = "auth/utils.rs"]
