@@ -1,6 +1,6 @@
 name: Rust workspace
 
-# Builds, tests and formats the rust/ Cargo workspace (ortresd and its crates).
+# Builds, tests, lints and formats the rust/ Cargo workspace (ortresd and its crates).
 # The `rust` job in ci.yml covers only the standalone native/* crates.
 # macOS minutes cost ten Linux minutes on this plan, so macOS only builds.
 
@@ -35,13 +35,13 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            fmt: true
+            lint: true
             test: true
           - os: windows-latest
-            fmt: false
+            lint: false
             test: true
           - os: macos-latest
-            fmt: false
+            lint: false
             test: false
     steps:
       - name: Checkout
@@ -65,9 +65,14 @@ jobs:
           workspaces: rust
 
       - name: Check formatting
-        if: ${{ matrix.fmt }}
+        if: ${{ matrix.lint }}
         working-directory: rust
         run: cargo fmt --check
+
+      - name: Clippy
+        if: ${{ matrix.lint }}
+        working-directory: rust
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       # ortres-types is generated code (~4 MB of Rust) that no other crate
       # depends on. Compiling it in the dev profile takes more than 8 GB of
