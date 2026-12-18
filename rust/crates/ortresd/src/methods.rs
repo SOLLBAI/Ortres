@@ -16,12 +16,15 @@ const GET_METADATA: &str = "filesystem.getMetadata";
 const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
 const GET_INFERENCE_USAGE: &str = "server.getInferenceUsage";
+const GET_USAGE_SUMMARY: &str = "server.getUsageSummary";
 const PEER_LINK_NAMES: &str = "peerLinks.names";
 const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
 const BROWSE: &str = "filesystem.browse";
 const GET_THREAD_TITLES: &str = "orchestration.getThreadTitles";
 const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
 const GET_TURN_ITEM: &str = "orchestration.getTurnItem";
+const GET_TURN_DIFF: &str = "orchestration.getTurnDiff";
+const GET_FULL_THREAD_DIFF: &str = "orchestration.getFullThreadDiff";
 const GET_WORKFLOW_SCRIPT: &str = "orchestration.getWorkflowScript";
 const LIST_REFS: &str = "vcs.listRefs";
 const REVIEW_BRANCH_COMMITS: &str = "review.getBranchCommits";
@@ -83,6 +86,12 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(is_valid_thread_ids)
                     }
                     Some(GET_TURN_ITEM) => payload.is_some_and(is_valid_get_turn_item),
+                    Some(GET_TURN_DIFF) => {
+                        payload.is_some_and(crate::turn_diff::is_valid_turn_diff_input)
+                    }
+                    Some(GET_FULL_THREAD_DIFF) => {
+                        payload.is_some_and(crate::turn_diff::is_valid_full_thread_diff_input)
+                    }
                     Some(SUBSCRIBE_VCS_BRANCH) => payload.is_some_and(is_valid_vcs_status_input),
                     Some(SUBSCRIBE_VCS_STATUS) => payload.is_some_and(|payload| {
                         is_valid_vcs_status_input(payload)
@@ -123,6 +132,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             Some("24h" | "7d")
                         )
                     }),
+                    // Only the window errors; every summary is scanned in Node.
+                    Some(GET_USAGE_SUMMARY) => payload.is_some_and(crate::usage_summary::is_local),
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -378,12 +389,15 @@ pub fn may_hand_back(tag: &str) -> bool {
             | SEARCH_ENTRIES
             | GET_THREAD_INFERENCE_REQUEST
             | GET_INFERENCE_USAGE
+            | GET_USAGE_SUMMARY
             | PEER_LINK_NAMES
             | LIST_IGNORED_FILES
             | BROWSE
             | GET_THREAD_TITLES
             | GET_THREAD_LINK_METADATA
             | GET_TURN_ITEM
+            | GET_TURN_DIFF
+            | GET_FULL_THREAD_DIFF
             | GET_WORKFLOW_SCRIPT
             | LIST_REFS
             | REVIEW_BRANCH_COMMITS
@@ -455,6 +469,32 @@ fn thread_ids(payload: &Value) -> Vec<String> {
         .collect()
 }
 
+/// `getTurnDiff` / `getFullThreadDiff`: the database plan off the runtime, then git.
+async fn answer_turn_diff(
+    db: Arc<crate::db::Store>,
+    git: Arc<Option<String>>,
+    request: crate::turn_diff::Request,
+) -> Result<Value, Failure> {
+    let planned = request.clone();
+    let plan = tokio::task::spawn_blocking(move || {
+        db.read(|connection| crate::turn_diff::plan(connection, &planned))
+    })
+    .await
+    .map_err(|join| Failure::Die(json!(join.to_string())))?
+    .ok_or_else(hand_back)?;
+    let needs_git = matches!(plan, crate::turn_diff::Plan::Patch { .. });
+    let git = match git.as_ref() {
+        Some(git) => git.clone(),
+        None if needs_git => return Err(hand_back()),
+        None => String::new(),
+    };
+    match crate::turn_diff::answer(&git, &request, plan).await {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(error)) => Err(Failure::Fail(error)),
+        None => Err(hand_back()),
+    }
+}
+
 /// Runs a blocking read off the async runtime; `None` hands the request to Node.
 async fn read_db(read: impl FnOnce() -> Option<Value> + Send + 'static) -> Result<Value, Failure> {
     match tokio::task::spawn_blocking(read).await {
@@ -486,6 +526,7 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
     let usage_scopes = scopes.clone();
+    let usage_summary_scopes = scopes.clone();
     let usage_db = db.clone();
     let peer_scopes = scopes.clone();
     let peer_db = db.clone();
@@ -495,6 +536,12 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let link_db = db.clone();
     let turn_item_scopes = scopes.clone();
     let turn_item_db = db.clone();
+    let turn_diff_scopes = scopes.clone();
+    let turn_diff_db = db.clone();
+    let turn_diff_git = git.clone();
+    let full_diff_scopes = scopes.clone();
+    let full_diff_db = db.clone();
+    let full_diff_git = git.clone();
     let issue_scopes = scopes.clone();
     let issue_db = db.clone();
     let pr_link_scopes = scopes.clone();
@@ -784,6 +831,29 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
             }
             .boxed()
         })
+        .unary(GET_TURN_DIFF, move |payload, _| {
+            let scopes = turn_diff_scopes.clone();
+            let db = turn_diff_db.clone();
+            let git = turn_diff_git.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let request = crate::turn_diff::Request::turn(&payload).ok_or_else(hand_back)?;
+                answer_turn_diff(db, git, request).await
+            }
+            .boxed()
+        })
+        .unary(GET_FULL_THREAD_DIFF, move |payload, _| {
+            let scopes = full_diff_scopes.clone();
+            let db = full_diff_db.clone();
+            let git = full_diff_git.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let request =
+                    crate::turn_diff::Request::full_thread(&payload).ok_or_else(hand_back)?;
+                answer_turn_diff(db, git, request).await
+            }
+            .boxed()
+        })
         .unary(LIST_WEBHOOK_DELIVERIES, move |payload, _| {
             let scopes = webhook_scopes.clone();
             let db = webhook_db.clone();
@@ -987,6 +1057,17 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     db.read(|connection| crate::inference::usage(connection, &window, now?))
                 })
                 .await
+            }
+            .boxed()
+        })
+        .unary(GET_USAGE_SUMMARY, move |payload, _| {
+            let scopes = usage_summary_scopes.clone();
+            async move {
+                require_scope(&scopes, "diagnostics:read")?;
+                match crate::usage_summary::window_error(&payload) {
+                    Some(error) => Err(Failure::Fail(error)),
+                    None => Err(hand_back()),
+                }
             }
             .boxed()
         })
@@ -1206,6 +1287,18 @@ mod tests {
         assert!(!is_local(&request(json!(null)), &session));
         assert!(!is_local(&request(json!([])), &session));
         assert!(may_hand_back(AGENT_SESSIONS_SCAN));
+    }
+
+    #[test]
+    fn usage_summary_takes_only_window_errors() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": GET_USAGE_SUMMARY, "payload": payload, "headers": [] });
+        let input = |since_day: &str| json!({ "sinceDay": since_day, "untilDay": "2026-03-08", "timeZone": "UTC" });
+        assert!(is_local(&request(input("2026-03-09")), &session));
+        assert!(is_local(&request(input("2026-03-00")), &session));
+        assert!(!is_local(&request(input("2026-03-01")), &session));
+        assert!(!is_local(&request(json!(null)), &session));
+        assert!(may_hand_back(GET_USAGE_SUMMARY));
     }
 
     #[test]

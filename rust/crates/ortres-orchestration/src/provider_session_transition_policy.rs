@@ -141,18 +141,18 @@ pub fn decide_provider_session_transition(
     if selection_changed && !instance_changed {
         match &input.selection_transition {
             Some(ProviderSelectionTransitionPlan::CreateWithHandoff) => {
-                return ProviderSessionTransition::CreateWithHandoff
+                return ProviderSessionTransition::CreateWithHandoff;
             }
             Some(ProviderSelectionTransitionPlan::Reject { reason }) => {
                 return ProviderSessionTransition::Reject {
                     reason: reason.clone(),
-                }
+                };
             }
             None => {
                 return ProviderSessionTransition::Reject {
                     reason: "The provider adapter did not classify the selection change."
                         .to_string(),
-                }
+                };
             }
             Some(ProviderSelectionTransitionPlan::ApplyOnNextTurn)
             | Some(ProviderSelectionTransitionPlan::RestartSession) => {}
@@ -166,10 +166,10 @@ pub fn decide_provider_session_transition(
     if selection_changed {
         match input.selection_transition {
             Some(ProviderSelectionTransitionPlan::ApplyOnNextTurn) => {
-                return ProviderSessionTransition::SwitchModelInSession
+                return ProviderSessionTransition::SwitchModelInSession;
             }
             Some(ProviderSelectionTransitionPlan::RestartSession) => {
-                return ProviderSessionTransition::RestartAndResume
+                return ProviderSessionTransition::RestartAndResume;
             }
             _ => {}
         }
@@ -625,7 +625,8 @@ mod tests {
             RuntimeMode::FullAccess,
             "/w",
         );
-        cur.interaction_mode = crate::provider_session_transition_policy::ProviderInteractionMode::Plan;
+        cur.interaction_mode =
+            crate::provider_session_transition_policy::ProviderInteractionMode::Plan;
         let mut tgt = target(
             ProviderDriverKind::Codex,
             "k",
@@ -635,7 +636,8 @@ mod tests {
             "/w",
             true,
         );
-        tgt.interaction_mode = crate::provider_session_transition_policy::ProviderInteractionMode::Default;
+        tgt.interaction_mode =
+            crate::provider_session_transition_policy::ProviderInteractionMode::Default;
         let input = DecideProviderSessionTransitionInput {
             current: Some(cur),
             target: tgt,
@@ -647,4 +649,3 @@ mod tests {
         );
     }
 }
-

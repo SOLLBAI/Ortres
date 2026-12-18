@@ -2,6 +2,7 @@
 //! The catalog is code, so Node hands it over already encoded on its listen line; this reads
 //! the state file and builds each installation. Anything Node would fail on, or might encode
 //! differently, is `None`: the request goes to Node.
+pub mod catalog;
 
 use crate::methods::is_untrimmed;
 use ortres_fs::metadata::namespaced_path;
