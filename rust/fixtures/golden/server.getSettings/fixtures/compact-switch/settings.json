@@ -1,0 +1,7 @@
+{
+  "projectSettingsFolded": true,
+  "compactIdleThreads": true,
+  "textGenerationModelSelectionExplicit": false,
+  "textGenerationModelSelection": { "instanceId": "codex", "model": "gpt-6-luna" },
+  "textGenerationFallback": "none"
+}
