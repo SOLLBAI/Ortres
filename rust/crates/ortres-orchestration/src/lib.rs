@@ -10,6 +10,7 @@ pub mod project_commands;
 pub mod provider_commit_batch;
 pub mod provider_session_transition_policy;
 pub mod queued_run_order;
+pub mod run_output;
 pub mod session_admission;
 pub mod thread_deletion;
 pub mod thread_fork_service;
