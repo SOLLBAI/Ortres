@@ -922,6 +922,12 @@ impl Index {
                 .chain(symlinks)
                 .collect(),
         );
+        if !entries
+            .iter()
+            .all(|entry| ortres_fs::collation::sortable(&entry.path))
+        {
+            return None;
+        }
         entries.sort_by(|left, right| collator.compare(&left.path, &right.path));
         let truncated = incomplete || mapped.truncated || entries.len() > MAX_ENTRIES;
         entries.truncate(MAX_ENTRIES);

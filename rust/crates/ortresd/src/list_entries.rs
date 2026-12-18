@@ -23,7 +23,10 @@ struct Entry {
 }
 
 /// `Ok(value)` is the success value; `Err(value)` is the encoded `ProjectListEntriesError`.
-pub fn list(cwd: &str, directory_path: &str) -> Result<Value, Value> {
+/// `git` is the command Node resolved (`AppState.git`). Node runs `git check-ignore` through
+/// `VcsProcess` and treats any failure as "not ignored" (`Effect.orElseSucceed(() => undefined)`
+/// in WorkspaceEntries.ts), so `None` labels nothing ignored, as Node does without git.
+pub fn list(git: Option<&str>, cwd: &str, directory_path: &str) -> Result<Value, Value> {
     let normalized_cwd = resolve(&[&expand_home(cwd.trim())]);
     match std::fs::metadata(&normalized_cwd) {
         Err(_) => {
@@ -91,7 +94,14 @@ pub fn list(cwd: &str, directory_path: &str) -> Result<Value, Value> {
     let mut git_prefix = String::new();
     for nested in &nested_git_roots {
         let probe = format!("{nested}/.git");
-        if check_ignore(&normalized_cwd, &git_root, &git_prefix, &[probe.as_str()]).map(|r| r.code)
+        if check_ignore(
+            git,
+            &normalized_cwd,
+            &git_root,
+            &git_prefix,
+            &[probe.as_str()],
+        )
+        .map(|r| r.code)
             != Some(128)
         {
             continue;
@@ -105,6 +115,7 @@ pub fn list(cwd: &str, directory_path: &str) -> Result<Value, Value> {
         && !through_symlink
         && !directory_git_path.contains(['*', '?', '[', '\\'])
         && check_ignore(
+            git,
             &normalized_cwd,
             &git_root,
             &git_prefix,
@@ -121,7 +132,8 @@ pub fn list(cwd: &str, directory_path: &str) -> Result<Value, Value> {
     let mut ignored = HashSet::new();
     for chunk in entries.chunks(IGNORE_CHECK_CHUNK_SIZE) {
         let paths: Vec<&str> = chunk.iter().map(|e| e.path.as_str()).collect();
-        let Some(result) = check_ignore(&normalized_cwd, &git_root, &git_prefix, &paths) else {
+        let Some(result) = check_ignore(git, &normalized_cwd, &git_root, &git_prefix, &paths)
+        else {
             break;
         };
         if result.code != 0 && result.code != 1 {
@@ -332,6 +344,7 @@ struct GitResult {
 }
 
 fn check_ignore(
+    git: Option<&str>,
     normalized_cwd: &str,
     git_root: &str,
     git_prefix: &str,
@@ -343,7 +356,7 @@ fn check_ignore(
         stdin.push_str(path.get(git_prefix.len()..).unwrap_or(""));
         stdin.push('\0');
     }
-    let mut command = Command::new("git");
+    let mut command = Command::new(git?);
     command
         .args([
             "-c",
@@ -482,4 +495,39 @@ fn realpath(path: &str) -> std::io::Result<String> {
         Some(rest) => format!(r"\\{rest}"),
         None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// Node runs the git it resolved; when that fails (or there is none), `checkIgnore` succeeds
+    /// with `undefined` and nothing is labelled ignored.
+    #[test]
+    fn check_ignore_runs_the_git_it_is_given_and_labels_nothing_without_it() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join(".gitignore"), "ignored.txt\n").unwrap();
+        std::fs::write(root.path().join("ignored.txt"), "").unwrap();
+        std::fs::write(root.path().join("kept.txt"), "").unwrap();
+        let cwd = root.path().to_str().unwrap();
+        let missing = root.path().join("no-such-git");
+        for git in [None, Some(missing.to_str().unwrap())] {
+            let listed = list(git, cwd, "").unwrap();
+            let entries = listed["entries"].as_array().unwrap();
+            assert_eq!(entries.len(), 3);
+            assert!(entries.iter().all(|entry| entry.get("ignored").is_none()));
+        }
+        assert!(check_ignore(None, cwd, "", "", &["ignored.txt"]).is_none());
+        assert!(
+            check_ignore(
+                Some(missing.to_str().unwrap()),
+                cwd,
+                "",
+                "",
+                &["ignored.txt"]
+            )
+            .is_none()
+        );
+    }
 }

@@ -633,6 +633,11 @@ fn prepare(sources: &SummarySources) -> Option<Prepared> {
     })
 }
 
+/// A non-blank `ORTRES_DESKTOP_HOST_SCOPE` (the desktop always sets it) goes to Node.
+fn hands_back_for_host_scope(scope: Option<&str>) -> bool {
+    scope.is_some_and(|scope| !scope.trim().is_empty())
+}
+
 fn now_millis() -> Option<f64> {
     let since = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -653,6 +658,11 @@ pub async fn answer(payload: Value, sources: SummarySources) -> Option<Value> {
             .await
             .ok()??
     };
+    // `scanSummary` hands a desktop host scope to Node (`usage_service::scan_summary`); check it
+    // before `usageSummaryPlan`, which may start a cold scan in Node for nothing.
+    if hands_back_for_host_scope(prepared.desktop_host_scope.as_deref()) {
+        return None;
+    }
     let plan = sources
         .node
         .call(USAGE_SUMMARY_PLAN, payload.clone(), PLAN_TIMEOUT)
@@ -703,6 +713,15 @@ pub async fn answer(payload: Value, sources: SummarySources) -> Option<Value> {
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_desktop_host_scope_hands_back_before_node_is_asked() {
+        // The desktop always sets ORTRES_DESKTOP_HOST_SCOPE; Node's usageSummaryPlan may start a
+        // cold scan, so the scope is checked first.
+        assert!(hands_back_for_host_scope(Some("desktop-host")));
+        assert!(!hands_back_for_host_scope(Some("  ")));
+        assert!(!hands_back_for_host_scope(None));
+    }
     use serde_json::json;
 
     fn host_with<'a>(
