@@ -192,6 +192,12 @@ export const VcsCreateRefInput = Schema.Struct({
   /** Where the new branch starts; HEAD of `cwd` when absent. */
   startPoint: Schema.optional(GitRefName),
   switchRef: Schema.optional(Schema.Boolean),
+  /**
+   * With `switchRef`, removes the build caches the checkout holds (folders tagged with a
+   * `CACHEDIR.TAG`, such as cargo's `target`) once it is on the new branch, so a worktree that
+   * moves to a new task does not keep the last task's build output.
+   */
+  clearCaches: Schema.optional(Schema.Boolean),
 });
 export type VcsCreateRefInput = typeof VcsCreateRefInput.Type;
 

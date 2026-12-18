@@ -192,26 +192,59 @@ function mergeAcpAppContext(
   return merged;
 }
 
+// Kilo (an OpenCode fork) sometimes refuses `session/prompt` with a bare -32603 "OpenCode service
+// failure" before it starts any work, and the same prompt goes through moments later. Nothing ran,
+// so a few spaced resends are safe; a refusal after the agent made progress still fails the turn.
+const ACP_REFUSED_PROMPT_RESEND_DELAYS: ReadonlyArray<Duration.Input> = ["2 seconds", "5 seconds"];
+
+// Only Kilo's own refusal: other -32603 answers are real prompt failures and still fail the turn.
+function isRefusedPromptError(error: EffectAcpErrors.AcpError): boolean {
+  return (
+    error._tag === "AcpRequestError" &&
+    error.code === -32603 &&
+    error.errorMessage.includes("OpenCode service failure")
+  );
+}
+
 function sendPromptWhenIdle<A>(
-  turn: { readonly interrupted: boolean; readonly finalized: boolean },
+  turn: {
+    readonly interrupted: boolean;
+    readonly finalized: boolean;
+    readonly lastAgentUpdateAt: number | null;
+  },
   prompt: () => Effect.Effect<A, EffectAcpErrors.AcpError>,
   superseded: () => boolean = () => false,
+  refusedResends = 0,
 ): Effect.Effect<A, EffectAcpErrors.AcpError> {
   // A Stop or a prompt-steer can land during the wait, so both are rechecked before each resend.
   const stopped = () => turn.interrupted || turn.finalized || superseded();
-  return prompt().pipe(
-    Effect.catchIf(
-      (error) => isAgentBusyPromptError(error) && !stopped(),
-      (error) =>
-        Effect.sleep(ACP_BUSY_PROMPT_RETRY_INTERVAL).pipe(
-          Effect.andThen(
-            Effect.suspend(() =>
-              stopped() ? Effect.fail(error) : sendPromptWhenIdle(turn, prompt, superseded),
-            ),
-          ),
+  const resendAfter = (delay: Duration.Input, error: EffectAcpErrors.AcpError, resends: number) =>
+    Effect.sleep(delay).pipe(
+      Effect.andThen(
+        Effect.suspend(() =>
+          stopped() ? Effect.fail(error) : sendPromptWhenIdle(turn, prompt, superseded, resends),
         ),
-    ),
-  );
+      ),
+    );
+  return Effect.gen(function* () {
+    const sentAt = yield* Clock.currentTimeMillis;
+    return yield* prompt().pipe(
+      Effect.catchIf(
+        (error) => !stopped() && (isAgentBusyPromptError(error) || isRefusedPromptError(error)),
+        (error) => {
+          if (isAgentBusyPromptError(error)) {
+            return resendAfter(ACP_BUSY_PROMPT_RETRY_INTERVAL, error, refusedResends);
+          }
+          const delay = ACP_REFUSED_PROMPT_RESEND_DELAYS[refusedResends];
+          const progressed = turn.lastAgentUpdateAt !== null && turn.lastAgentUpdateAt >= sentAt;
+          if (delay === undefined || progressed) return Effect.fail(error);
+          return Effect.logWarning("ACP agent refused the prompt before starting; resending", {
+            attempt: refusedResends + 1,
+          }).pipe(Effect.andThen(resendAfter(delay, error, refusedResends + 1)));
+        },
+      ),
+    );
+  });
 }
 
 /**
@@ -1867,6 +1900,8 @@ interface ActiveAcpTurn {
   nativePromptId: string | undefined;
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
   lastProgressAt: number;
+  /** Clock millis of the agent's last work update (message, thought, tool, plan) for this turn. */
+  lastAgentUpdateAt: number | null;
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
 }
 
@@ -2935,6 +2970,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return;
             }
             context.lastProgressAt = yield* Clock.currentTimeMillis;
+          });
+        const noteAgentUpdate =
+          /* Provider events include streaming deltas; avoid a span for each update. */
+          Effect.fnUntraced(function* (notification: EffectAcpSchema.SessionNotification) {
+            if (!ACP_PROMPT_ACTIVITY_UPDATES.has(notification.update.sessionUpdate)) return;
+            const context = yield* Ref.get(activeTurn);
+            if (
+              context === null ||
+              (notification.sessionId !== context.nativeThreadId &&
+                !context.subagentsBySessionId.has(notification.sessionId))
+            ) {
+              return;
+            }
+            context.lastAgentUpdateAt = yield* Clock.currentTimeMillis;
           });
         const closeAgentRequest = (agentRequests: Set<string>, requestId: string) =>
           Effect.suspend(() =>
@@ -7353,6 +7402,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 return;
               }
               yield* notePromptProgress(rawNotification);
+              yield* noteAgentUpdate(rawNotification);
               const nativePromptId = flavor.forkFromTurn?.nativeTurnId(rawNotification);
               if (nativePromptId !== undefined) {
                 const context = yield* Ref.get(activeTurn);
@@ -9994,6 +10044,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               replyOpen: false,
               nativePromptId: undefined,
               lastProgressAt: 0,
+              lastAgentUpdateAt: null,
               inactivityWatchdog: undefined,
             };
             const carryover = yield* Ref.getAndSet(carryoverSubagents, null);

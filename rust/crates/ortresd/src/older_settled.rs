@@ -3,7 +3,11 @@
 //! `listOlderSettledThreads` in `apps/server/src/orchestration-v2/ProjectionStore.ts` and
 //! `loadOlderSettledThreadsPage` in `apps/server/src/orchestration-v2/ShellStream.ts`.
 
+use std::collections::HashMap;
+
 use crate::methods::is_untrimmed;
+use ortres_store::shell_snapshot::get_shell_snapshot;
+use ortres_store::shell_thread_rows::{ShellLocation, ShellRowOptions};
 use rusqlite::Connection;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as Sql;
@@ -22,7 +26,7 @@ pub struct Listing {
     pub counts: Vec<(String, i64)>,
 }
 
-fn entity_id(text: &str) -> Option<String> {
+pub(crate) fn entity_id(text: &str) -> Option<String> {
     (!text.is_empty() && is_untrimmed(text)).then(|| text.to_string())
 }
 
@@ -170,22 +174,85 @@ pub fn latest_application_sequence(connection: &Connection) -> Option<i64> {
     Some(sequence.unwrap_or(0))
 }
 
-/// The whole RPC result when the listing has no thread ids; `None` otherwise (Node builds the
-/// shells).
-pub fn answer(connection: &Connection, query: &Query) -> Option<Value> {
-    let listing = list(connection, query)?;
-    if !listing.thread_ids.is_empty() {
+/// A loaded page: `snapshotSequence` and the shells of the listed threads, in listed order.
+pub struct Page {
+    pub snapshot_sequence: i64,
+    pub threads: Vec<Value>,
+}
+
+const PAGE_SAVEPOINT: &str = "ortres_older_settled_page";
+
+/// `loadOlderSettledThreadsPage` for an already listed page: in one read, the active shells of
+/// `thread_ids` (`readShellSnapshot({ location: "active", threadIds })`, skipped when there are
+/// none) and `latestApplicationSequence`; then the shells in `thread_ids` order. `None` when a
+/// read fails or a stored payload does not decode, where Node fails too.
+pub fn load_page(connection: &Connection, thread_ids: &[String]) -> Option<Page> {
+    connection
+        .execute_batch(&format!("SAVEPOINT {PAGE_SAVEPOINT}"))
+        .ok()?;
+    let read = || -> Option<Page> {
+        let threads = if thread_ids.is_empty() {
+            Vec::new()
+        } else {
+            let snapshot = get_shell_snapshot(
+                connection,
+                &ShellRowOptions {
+                    location: Some(ShellLocation::Active),
+                    thread_ids: Some(thread_ids.to_vec()),
+                    ..ShellRowOptions::default()
+                },
+            )?;
+            let Value::Object(mut snapshot) = snapshot else {
+                return None;
+            };
+            let Some(Value::Array(threads)) = snapshot.remove("threads") else {
+                return None;
+            };
+            threads
+        };
+        let snapshot_sequence = latest_application_sequence(connection)?;
+        Some(Page {
+            snapshot_sequence,
+            threads,
+        })
+    };
+    let page = read();
+    let released = connection
+        .execute_batch(&format!("RELEASE {PAGE_SAVEPOINT}"))
+        .is_ok();
+    let mut page = page.filter(|_| released)?;
+    let order: HashMap<&str, usize> = thread_ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (id.as_str(), index))
+        .collect();
+    let position = |shell: &Value| {
+        shell
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|id| order.get(id).copied())
+    };
+    // Every shell is one of the listed threads; anything else would sort as Node's NaN does.
+    if page.threads.iter().any(|shell| position(shell).is_none()) {
         return None;
     }
-    let snapshot_sequence = latest_application_sequence(connection)?;
+    page.threads.sort_by_key(|shell| position(shell));
+    Some(page)
+}
+
+/// The whole `orchestration.getOlderSettledThreads` result. `None` when a read fails or a
+/// stored payload does not decode.
+pub fn answer(connection: &Connection, query: &Query) -> Option<Value> {
+    let listing = list(connection, query)?;
+    let page = load_page(connection, &listing.thread_ids)?;
     let counts: Vec<Value> = listing
         .counts
         .iter()
         .map(|(project_id, count)| json!({ "projectId": project_id, "count": count }))
         .collect();
     Some(json!({
-        "snapshotSequence": snapshot_sequence,
-        "threads": [],
+        "snapshotSequence": page.snapshot_sequence,
+        "threads": page.threads,
         "counts": counts,
     }))
 }
@@ -370,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn answers_only_the_pages_with_no_threads() {
+    fn answers_pages_and_hands_back_failed_shell_reads() {
         let connection = connection();
         assert_eq!(
             answer(
@@ -398,6 +465,7 @@ mod tests {
                 &connection,
                 &query("2026-01-04T00:00:00.000Z", None, None, 10)
             ),
+            // This database has no shell tables, so the shell read fails and Node answers.
             None
         );
     }
