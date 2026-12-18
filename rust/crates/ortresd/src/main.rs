@@ -6,6 +6,18 @@ mod agent_sessions;
 #[path = "provider/acp/antigravity_profile_paths.rs"]
 mod antigravity_profile_paths;
 mod assets;
+#[path = "auth/desktop_bootstrap_token.rs"]
+mod auth_desktop_bootstrap_token;
+#[path = "auth/dpop.rs"]
+mod auth_dpop;
+#[path = "auth/policy.rs"]
+mod auth_policy;
+#[path = "auth/replay_markers.rs"]
+mod auth_replay_markers;
+#[path = "auth/session_tokens.rs"]
+mod auth_session_tokens;
+#[path = "auth/transport_security.rs"]
+mod auth_transport_security;
 #[path = "auth/utils.rs"]
 mod auth_utils;
 mod cloud {
@@ -23,8 +35,12 @@ mod checkpoint_context;
 mod checkpoint_diff;
 mod checkpoint_turn_range;
 mod claude_model_options;
+#[path = "provider/codex_chat_gpt_models.rs"]
+mod codex_chat_gpt_models;
 #[path = "provider/codex_chat_gpt_session_lock.rs"]
 mod codex_chat_gpt_session_lock;
+#[path = "provider/codex_mcp_elicitation.rs"]
+mod codex_mcp_elicitation;
 mod codex_model_options;
 mod compile_cache;
 mod db;
@@ -84,10 +100,23 @@ mod peer_links;
 mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
+mod project {
+    #[path = "git_clone_progress.rs"]
+    pub mod git_clone_progress;
+}
 mod project_shells;
+mod preview {
+    #[path = "session_control.rs"]
+    pub mod session_control;
+}
+#[path = "provider/provider_installation_gate.rs"]
+mod provider_installation_gate;
 mod provider {
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
+    pub mod drivers {
+        pub mod claude_skill_dispatch;
+    }
 }
 mod proxy;
 #[path = "pull_request/pull_request_viewed_files.rs"]

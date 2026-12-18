@@ -1,5 +1,6 @@
 pub mod attachment_segment;
 pub mod background_task_goal;
+pub mod errors;
 pub mod initialize_v2_database;
 pub mod model_selection;
 pub mod payload_scalars;
