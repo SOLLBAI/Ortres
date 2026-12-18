@@ -3,6 +3,8 @@
 //! Ported from `packages/shared/src/shell.ts` lines 1–304.
 //! Part 1 holds shared types and mod lines for other parts.
 
+pub mod resolve_command_path;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
