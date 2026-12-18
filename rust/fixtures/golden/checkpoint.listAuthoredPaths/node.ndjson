@@ -1,0 +1,5 @@
+{"name":"imported","authored":["early.txt","mine.txt","wip.txt"]}
+"diff --git a/mine.txt b/mine.txt\nnew file mode 100644\nindex 0000000..351be5b\n--- /dev/null\n+++ b/mine.txt\n@@ -0,0 +1 @@\n+mine\ndiff --git a/wip.txt b/wip.txt\nnew file mode 100644\nindex 0000000..e712304\n--- /dev/null\n+++ b/wip.txt\n@@ -0,0 +1 @@\n+wip\n"
+{"name":"merge","authored":["shared.txt"]}
+{"name":"unmoved","authored":null}
+{"name":"reset","authored":["shared.txt","wip.txt"]}
