@@ -197,8 +197,13 @@ function mergeAcpAppContext(
 // so a few spaced resends are safe; a refusal after the agent made progress still fails the turn.
 const ACP_REFUSED_PROMPT_RESEND_DELAYS: ReadonlyArray<Duration.Input> = ["2 seconds", "5 seconds"];
 
+// Only Kilo's own refusal: other -32603 answers are real prompt failures and still fail the turn.
 function isRefusedPromptError(error: EffectAcpErrors.AcpError): boolean {
-  return error._tag === "AcpRequestError" && error.code === -32603;
+  return (
+    error._tag === "AcpRequestError" &&
+    error.code === -32603 &&
+    error.errorMessage.includes("OpenCode service failure")
+  );
 }
 
 function sendPromptWhenIdle<A>(
