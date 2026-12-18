@@ -1,0 +1,9 @@
+{
+  "threadId": "hmissing",
+  "pages": [
+    {
+      "cursor": "eyJ2IjoxLCJzZXEiOjAsInN0IjoiaG1pc3NpbmciLCJzaSI6Imhpc3RvcnktZW5kIiwicCI6MTAwMDAwMH0",
+      "page": { "error": "ProjectionStoreThreadNotFoundError", "threadId": "hmissing" }
+    }
+  ]
+}

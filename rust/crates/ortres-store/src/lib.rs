@@ -27,6 +27,7 @@ pub mod shell_turn_item;
 pub mod shell_work_rows;
 pub mod thread_attachment_ids;
 pub mod thread_counts;
+pub mod thread_history_page;
 pub mod thread_issues_guest_share;
 pub mod thread_lookups;
 pub mod thread_origin_fields;
