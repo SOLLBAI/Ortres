@@ -69,6 +69,8 @@ mod older_settled;
 mod payload_signer;
 mod peer_links;
 mod pr_linked_threads;
+#[path = "preview/preview_agent_activity.rs"]
+mod preview_agent_activity;
 mod project_shells;
 mod proxy;
 mod request_url;
