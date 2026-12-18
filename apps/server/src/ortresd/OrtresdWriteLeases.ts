@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 /**
  * Leases ortresd holds on this server's git write locks while it runs a `vcs.*` write
@@ -22,20 +23,36 @@ const CANCELLED_CAPACITY = 1024;
 
 /**
  * `none`: no lock, as for `vcs.init`; `repository`: no lock, but only in a repository this
- * server would run the write in, as for `vcs.createWorktree` and `vcs.removeWorktree`;
- * `config`: the repository's shared-config lock.
+ * server would run the write in, as for `vcs.createWorktree`, `vcs.removeWorktree` and
+ * `vcs.pull`; `config`: the repository's shared-config lock; `pull`: `remote`'s background
+ * status fetch, claimed (or awaited) before a pull's own fetch, as `pullCurrentBranch` does.
  */
-export const WriteLock = Schema.Literals(["none", "repository", "config"]);
+export const WriteLock = Schema.Literals(["none", "repository", "config", "pull"]);
 export type WriteLock = typeof WriteLock.Type;
 
 export const WriteLeaseInput = Schema.Struct({
   leaseId: Schema.String,
   cwd: Schema.String,
   lock: WriteLock,
+  /** The remote a `pull` lease is for: `branch.<b>.remote`. */
+  remote: Schema.optionalKey(Schema.String),
 });
 export type WriteLeaseInput = typeof WriteLeaseInput.Type;
 
 export const LeaseIdInput = Schema.Struct({ leaseId: Schema.String });
+
+/**
+ * A give-back. For a `pull` lease, `ok` and `fetchedUpstreamOnly` say how the pull ended:
+ * the claimed status fetch is skipped only when it succeeded with a full fetch
+ * (`ok && !fetchedUpstreamOnly`, as `pullCurrentBranch` settles it). Missing, it still runs.
+ */
+export const ReleaseInput = Schema.Struct({
+  leaseId: Schema.String,
+  ok: Schema.optionalKey(Schema.Boolean),
+  fetchedUpstreamOnly: Schema.optionalKey(Schema.Boolean),
+});
+export type ReleaseInput = typeof ReleaseInput.Type;
+export type PullOutcome = Omit<ReleaseInput, "leaseId">;
 
 export interface WriteLeaseDependencies {
   /** Dies when `cwd` is not a repository this server would run the write in. */
@@ -46,12 +63,23 @@ export interface WriteLeaseDependencies {
   ) => Effect.Effect<A, E>;
   /** Drops what this server caches of the refs of `cwd`'s repository. */
   readonly invalidateRefs: (cwd: string) => Effect.Effect<void>;
+  /**
+   * Claims `remote`'s queued status fetch, or waits for a running one, until the scope
+   * closes; `fetchedAll` is read then. Dies when `cwd`'s repository cannot be resolved.
+   */
+  readonly claimStatusFetch: (
+    cwd: string,
+    remote: string,
+    fetchedAll: () => boolean,
+  ) => Effect.Effect<void, never, Scope.Scope>;
 }
 
 interface Held {
   readonly cwd: string;
   fiber: Fiber.Fiber<void> | null;
   renewedAt: number;
+  /** Set by the give-back of a `pull` lease: its pull fetched what the status fetch would. */
+  fetchedAll: boolean;
 }
 
 export interface WriteLeases {
@@ -60,7 +88,7 @@ export interface WriteLeases {
   /** Whether the lease is still held; a renewal keeps it from expiring. */
   readonly renew: (leaseId: string) => Effect.Effect<boolean>;
   /** Drops the caches of the write, then releases the lock. A lease not yet held is cancelled. */
-  readonly release: (leaseId: string) => Effect.Effect<null>;
+  readonly release: (leaseId: string, outcome?: PullOutcome) => Effect.Effect<null>;
   /** How many leases are held or being acquired. */
   readonly size: Effect.Effect<number>;
 }
@@ -103,6 +131,10 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
     if (leases.has(input.leaseId)) {
       return yield* Effect.die(`Write lease ${input.leaseId} is already taken`);
     }
+    const remote = input.remote;
+    if (input.lock === "pull" && remote === undefined) {
+      return yield* Effect.die(`Write lease ${input.leaseId} is a pull lease without a remote`);
+    }
     if (input.lock !== "none") {
       yield* dependencies.resolveRepository(input.cwd);
     }
@@ -110,7 +142,7 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
       return yield* Effect.die(`Write lease ${input.leaseId} was given back before it was held`);
     }
     const acquired = yield* Deferred.make<void>();
-    const lease: Held = { cwd: input.cwd, fiber: null, renewedAt: 0 };
+    const lease: Held = { cwd: input.cwd, fiber: null, renewedAt: 0, fetchedAll: false };
     const holding = Clock.currentTimeMillis.pipe(
       Effect.flatMap((now) =>
         Effect.sync(() => {
@@ -121,7 +153,14 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
       Effect.andThen(holdUntilExpired(lease)),
     );
     const locked =
-      input.lock === "config" ? dependencies.withSharedConfigLock(input.cwd, holding) : holding;
+      input.lock === "config"
+        ? dependencies.withSharedConfigLock(input.cwd, holding)
+        : input.lock === "pull" && remote !== undefined
+          ? // The claim settles when this scope closes: on the give-back, or when the lease lapses.
+            dependencies
+              .claimStatusFetch(input.cwd, remote, () => lease.fetchedAll)
+              .pipe(Effect.andThen(holding), Effect.scoped)
+          : holding;
     leases.set(input.leaseId, lease);
     lease.fiber = yield* locked.pipe(
       Effect.ensuring(drop(input.leaseId, lease)),
@@ -156,12 +195,16 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
       }),
     );
 
-  const release = Effect.fn("OrtresdWriteLeases.release")(function* (leaseId: string) {
+  const release = Effect.fn("OrtresdWriteLeases.release")(function* (
+    leaseId: string,
+    outcome: PullOutcome = {},
+  ) {
     const lease = leases.get(leaseId);
     if (lease === undefined) {
       cancel(leaseId);
       return null;
     }
+    lease.fetchedAll = outcome.ok === true && outcome.fetchedUpstreamOnly === false;
     // Inside the lock, as the driver drops them before its own writes give it back.
     yield* dependencies.invalidateRefs(lease.cwd);
     if (lease.fiber !== null) yield* Fiber.interrupt(lease.fiber);

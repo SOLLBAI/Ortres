@@ -114,6 +114,7 @@ const decodeAutoPull = Schema.decodeUnknownEffect(
 );
 const decodeWriteLease = Schema.decodeUnknownEffect(OrtresdWriteLeases.WriteLeaseInput);
 const decodeLeaseId = Schema.decodeUnknownEffect(OrtresdWriteLeases.LeaseIdInput);
+const decodeRelease = Schema.decodeUnknownEffect(OrtresdWriteLeases.ReleaseInput);
 
 /**
  * What ortresd, which owns detailed git status, asks of this server: the pull
@@ -133,6 +134,8 @@ export const makeHandlers = Effect.gen(function* () {
     resolveRepository: (cwd) => registry.resolve({ cwd }).pipe(Effect.orDie, Effect.asVoid),
     withSharedConfigLock: (cwd, effect) => driver.withSharedConfigLock(cwd, effect),
     invalidateRefs: (cwd) => driver.invalidateRefs(cwd),
+    claimStatusFetch: (cwd, remote, fetchedAll) =>
+      driver.claimStatusFetch(cwd, remote, () => fetchedAll()).pipe(Effect.orDie),
   });
   return {
     pullRequestStatus: (payload) =>
@@ -223,9 +226,9 @@ export const makeHandlers = Effect.gen(function* () {
         Effect.flatMap(({ leaseId }) => writeLeases.renew(leaseId)),
       ),
     vcsWriteRelease: (payload) =>
-      decodeLeaseId(payload).pipe(
+      decodeRelease(payload).pipe(
         Effect.orDie,
-        Effect.flatMap(({ leaseId }) => writeLeases.release(leaseId)),
+        Effect.flatMap(({ leaseId, ...outcome }) => writeLeases.release(leaseId, outcome)),
       ),
   } satisfies NodeRequestHandlers;
 });

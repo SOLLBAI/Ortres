@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -11,15 +12,38 @@ import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
 const makeLeases = Effect.gen(function* () {
   const lock = Semaphore.makeUnsafe(1);
   const invalidated: Array<string> = [];
+  /** Each claim of a status fetch, and how it was settled once the claim ended. */
+  const claims: Array<{ cwd: string; remote: string; settled: boolean | undefined }> = [];
+  /** While open, a status fetch is running and a claim waits for it, as the driver's does. */
+  const running = yield* Deferred.make<void>();
+  yield* Deferred.succeed(running, undefined);
+  const statusFetch = { running };
   const leases = yield* OrtresdWriteLeases.make({
     resolveRepository: (cwd) =>
       cwd === "/not-a-repo" ? Effect.die("No supported VCS repository") : Effect.void,
     withSharedConfigLock: (_cwd, effect) => lock.withPermit(effect),
     invalidateRefs: (cwd) => Effect.sync(() => void invalidated.push(cwd)),
+    claimStatusFetch: (cwd, remote, fetchedAll) =>
+      Deferred.await(statusFetch.running).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            const claim = { cwd, remote, settled: undefined as boolean | undefined };
+            claims.push(claim);
+            return claim;
+          }),
+        ),
+        Effect.flatMap((claim) =>
+          Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              claim.settled = fetchedAll();
+            }),
+          ),
+        ),
+      ),
   });
   /** What this server's own config write does: wait for the lock. */
   const nodeWrite = lock.withPermit(Effect.succeed("node wrote"));
-  return { leases, invalidated, nodeWrite };
+  return { leases, invalidated, nodeWrite, claims, statusFetch };
 });
 
 it.effect("a held lease makes this server's config writes wait until it is given back", () =>
@@ -144,6 +168,73 @@ it.effect("an acquisition gives up after its timeout", () =>
     }
     assert.isTrue(Exit.isFailure(yield* Fiber.join(waiting)));
     yield* leases.release("a");
+    assert.strictEqual(yield* leases.size, 0);
+  }),
+);
+
+it.effect("a pull lease claims the remote's status fetch and settles it as the pull ended", () =>
+  Effect.gen(function* () {
+    const { leases, claims, invalidated } = yield* makeLeases;
+    yield* leases.acquire({ leaseId: "a", cwd: "/repo", lock: "pull", remote: "origin" });
+    assert.deepStrictEqual(claims, [{ cwd: "/repo", remote: "origin", settled: undefined }]);
+    yield* leases.release("a", { ok: true, fetchedUpstreamOnly: false });
+    assert.isTrue(claims[0]?.settled);
+    assert.deepStrictEqual(invalidated, ["/repo"]);
+
+    // Only the upstream fetched, a failed pull, or no outcome: the status fetch still runs.
+    const outcomes: Array<OrtresdWriteLeases.PullOutcome> = [
+      { ok: true, fetchedUpstreamOnly: true },
+      { ok: false, fetchedUpstreamOnly: false },
+      {},
+    ];
+    for (const [index, outcome] of outcomes.entries()) {
+      const leaseId = `b${index}`;
+      yield* leases.acquire({ leaseId, cwd: "/repo", lock: "pull", remote: "origin" });
+      yield* leases.release(leaseId, outcome);
+      assert.isFalse(claims[index + 1]?.settled);
+    }
+    assert.strictEqual(yield* leases.size, 0);
+  }),
+);
+
+it.effect("a pull lease waits for a running status fetch before it is held", () =>
+  Effect.gen(function* () {
+    const { leases, claims, statusFetch } = yield* makeLeases;
+    statusFetch.running = yield* Deferred.make<void>();
+    const acquiring = yield* Effect.forkChild(
+      leases.acquire({ leaseId: "a", cwd: "/repo", lock: "pull", remote: "origin" }),
+    );
+    yield* Effect.yieldNow;
+    assert.isUndefined(acquiring.pollUnsafe());
+    yield* Deferred.succeed(statusFetch.running, undefined);
+    assert.strictEqual(yield* Fiber.join(acquiring), null);
+    assert.strictEqual(claims.length, 1);
+    yield* leases.release("a", { ok: true, fetchedUpstreamOnly: false });
+  }),
+);
+
+it.effect("a pull lease needs a remote and a repository", () =>
+  Effect.gen(function* () {
+    const { leases, claims } = yield* makeLeases;
+    const noRemote = yield* Effect.exit(
+      leases.acquire({ leaseId: "a", cwd: "/repo", lock: "pull" }),
+    );
+    assert.isTrue(Exit.isFailure(noRemote));
+    const notRepo = yield* Effect.exit(
+      leases.acquire({ leaseId: "b", cwd: "/not-a-repo", lock: "pull", remote: "origin" }),
+    );
+    assert.isTrue(Exit.isFailure(notRepo));
+    assert.deepStrictEqual(claims, []);
+    assert.strictEqual(yield* leases.size, 0);
+  }),
+);
+
+it.effect("a pull lease that lapses lets the claimed status fetch run", () =>
+  Effect.gen(function* () {
+    const { leases, claims } = yield* makeLeases;
+    yield* leases.acquire({ leaseId: "a", cwd: "/repo", lock: "pull", remote: "origin" });
+    yield* TestClock.adjust(OrtresdWriteLeases.LEASE_TTL_MILLIS * 2);
+    assert.isFalse(claims[0]?.settled);
     assert.strictEqual(yield* leases.size, 0);
   }),
 );
