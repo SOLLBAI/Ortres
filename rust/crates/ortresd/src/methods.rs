@@ -519,8 +519,13 @@ async fn read_db(read: impl FnOnce() -> Option<Value> + Send + 'static) -> Resul
     }
 }
 
-/// Methods for one connection, authorized with that session's scopes.
-pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
+/// Methods for one connection, authorized with that session's scopes. `settings_client` is the
+/// connection's `readSettingsClient` (ws.ts), read from its upgrade URL.
+pub fn router(
+    scopes: Vec<String>,
+    state: &AppState,
+    settings_client: crate::server_settings::SettingsClient,
+) -> Router {
     let files = state.files.clone();
     let db = state.db.clone();
     let git = state.git.clone();
@@ -1089,10 +1094,12 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
             let settings = get_settings_source.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                // The same for every `SettingsClient`: nothing it answers holds a secret, and
-                // provider environment variables are redacted the same way for every client.
                 read_db(move || {
-                    crate::server_settings::get_settings(&settings.path, settings.managed_policy)
+                    crate::server_settings::get_settings(
+                        &settings.path,
+                        settings.managed_policy,
+                        settings_client,
+                    )
                 })
                 .await
             }

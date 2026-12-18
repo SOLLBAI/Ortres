@@ -1,5 +1,8 @@
 {
   "bootstrap": { "input": "answers", "after": "answers", "migratesOnLoad": false },
+  "cloud-speech-empty-stored": { "input": "answers", "after": "answers", "migratesOnLoad": false },
+  "cloud-speech-inline": { "input": "handsBack", "after": "answers", "migratesOnLoad": true },
+  "cloud-speech-secrets": { "input": "answers", "after": "answers", "migratesOnLoad": false },
   "compact-switch": { "input": "answers", "after": "answers", "migratesOnLoad": false },
   "fallback-picks": { "input": "handsBack", "after": "handsBack", "migratesOnLoad": false },
   "instance-env": { "input": "answers", "after": "answers", "migratesOnLoad": false },

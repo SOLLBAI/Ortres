@@ -35,3 +35,20 @@ shadow value, and with no stored file), defaults, a name with spaces around it, 
 reference with spaces and an extra key, and an unknown key. Its `secrets/` folder holds the two
 fake stored values and is copied to `<base>/userdata/secrets/`. The test reads each fixture's
 `secrets/` folder as the secret store.
+
+The `cloud-speech-*` fixtures cover `cloudSpeechCredentials` field secrets, which ortresd answers
+per `SettingsClient`:
+
+- `cloud-speech-secrets`: `openai` stored (`secrets/voice-cloud-openai.bin` holds a fake value),
+  `xai` a `SecretReference` with spaces and an extra key (a reference for `secretReferences`
+  clients, the `SECRET_REDACTED` marker for the others), `openrouter` marked stored with no file
+  (`""`).
+- `cloud-speech-empty-stored`: both markers point at stored files that decode to `""` (an empty
+  file, and a UTF-8 BOM alone, which `TextDecoder` drops).
+- `cloud-speech-inline`: an inline value, which Node moves to the store and writes back on load
+  (Rust hands the input back). Its `secrets/` folder is the file Node wrote, with the same fake
+  value, so the after file is answered.
+
+`SECRET_REDACTED` is six U+2022 BULLET characters, stored as UTF-8 (`e2 80 a2`). A viewer that
+reads the files as Windows-1252 (Windows PowerShell 5.1's `Get-Content` without
+`-Encoding UTF8`) shows each one as `â€¢`; the bytes are correct.
