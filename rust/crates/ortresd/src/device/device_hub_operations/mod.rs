@@ -79,14 +79,43 @@ pub struct HubActionResult {
 }
 
 fn parse_hub_device(value: &Value) -> Option<HubDevice> {
+    let platform = value.get("platform")?.as_str()?;
+    if platform != "ios" && platform != "android" {
+        return None;
+    }
     Some(HubDevice {
         id: value.get("id")?.as_str()?.to_string(),
         name: value.get("name")?.as_str()?.to_string(),
         version: value.get("version")?.as_str()?.to_string(),
-        platform: value.get("platform")?.as_str()?.to_string(),
+        platform: platform.to_string(),
         booted: value.get("booted")?.as_bool()?,
         physical: value.get("physical")?.as_bool()?,
     })
+}
+
+fn parse_hub_errors(value: Option<&Value>) -> Option<Option<Vec<Value>>> {
+    let Some(value) = value else {
+        return Some(None);
+    };
+    let items = value.as_array()?;
+    for item in items {
+        let object = item.as_object()?;
+        object.get("message")?.as_str()?;
+        if let Some(error) = object.get("error")
+            && error.as_str().is_none()
+        {
+            return None;
+        }
+    }
+    Some(Some(items.clone()))
+}
+
+fn optional_string(object: &Map<String, Value>, key: &str) -> Option<Option<String>> {
+    match object.get(key) {
+        None => Some(None),
+        Some(Value::String(value)) => Some(Some(value.clone())),
+        Some(_) => None,
+    }
 }
 
 fn parse_hub_device_list(value: &Value) -> Option<HubDeviceList> {
@@ -103,7 +132,7 @@ fn parse_hub_device_list(value: &Value) -> Option<HubDeviceList> {
         .iter()
         .map(parse_hub_device)
         .collect::<Option<Vec<_>>>()?;
-    let errors = object.get("errors").and_then(Value::as_array).cloned();
+    let errors = parse_hub_errors(object.get("errors"))?;
     Some(HubDeviceList {
         simulators,
         emulators,
@@ -113,18 +142,12 @@ fn parse_hub_device_list(value: &Value) -> Option<HubDeviceList> {
 
 fn parse_hub_action_result(value: &Value) -> Option<HubActionResult> {
     let object = value.as_object()?;
-    let errors = object.get("errors").and_then(Value::as_array).cloned();
+    let errors = parse_hub_errors(object.get("errors"))?;
     Some(HubActionResult {
         ok: object.get("ok")?.as_bool()?,
-        id: object.get("id").and_then(Value::as_str).map(str::to_string),
-        serial: object
-            .get("serial")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        error: object
-            .get("error")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+        id: optional_string(object, "id")?,
+        serial: optional_string(object, "serial")?,
+        error: optional_string(object, "error")?,
         errors,
     })
 }
@@ -1760,5 +1783,117 @@ mod tests {
             physical: false,
         };
         assert_eq!(operations.screenshot(&device).await.unwrap(), b"png-bytes");
+    }
+
+    #[test]
+    fn hub_device_parser_rejects_unknown_platforms_and_invalid_fields() {
+        let base = json!({
+            "id": "SIM-1",
+            "name": "iPhone 16",
+            "version": "18.0",
+            "platform": "ios",
+            "booted": true,
+            "physical": false,
+        });
+        assert!(parse_hub_device(&base).is_some());
+        let mut android = base.clone();
+        android["platform"] = json!("android");
+        assert_eq!(parse_hub_device(&android).unwrap().platform, "android");
+        let mut windows = base.clone();
+        windows["platform"] = json!("windows");
+        assert_eq!(parse_hub_device(&windows), None);
+        let mut missing_name = base.clone();
+        missing_name.as_object_mut().unwrap().remove("name");
+        assert_eq!(parse_hub_device(&missing_name), None);
+        let mut bad_booted = base;
+        bad_booted["booted"] = json!("yes");
+        assert_eq!(parse_hub_device(&bad_booted), None);
+    }
+
+    #[test]
+    fn hub_device_list_parser_validates_errors_structure() {
+        let base = json!({
+            "simulators": [hub_device("SIM-1", "iPhone 16", "ios", true)],
+            "emulators": [],
+        });
+        let parsed = parse_hub_device_list(&base).unwrap();
+        assert_eq!(parsed.errors, None);
+        let mut with_valid_error = base.clone();
+        with_valid_error["errors"] = json!([
+            {"message": "warning"},
+            {"message": "warning with detail", "error": "stack"}
+        ]);
+        assert_eq!(
+            parse_hub_device_list(&with_valid_error)
+                .unwrap()
+                .errors
+                .unwrap()
+                .len(),
+            2
+        );
+        for invalid_errors in [
+            json!("not-an-array"),
+            json!({}),
+            json!([42]),
+            json!([{"error": "missing message"}]),
+            json!([{"message": 7}]),
+            json!([{"message": "null error", "error": null}]),
+            json!([{"message": "numeric error", "error": 1}]),
+        ] {
+            let mut invalid = base.clone();
+            invalid["errors"] = invalid_errors;
+            assert_eq!(parse_hub_device_list(&invalid), None);
+        }
+        let mut bad_platform = base;
+        bad_platform["simulators"] = json!([{
+            "id": "W-1",
+            "name": "Windows",
+            "version": "1",
+            "platform": "windows",
+            "booted": true,
+            "physical": false,
+        }]);
+        assert_eq!(parse_hub_device_list(&bad_platform), None);
+    }
+
+    #[test]
+    fn hub_action_result_parser_validates_optional_fields_and_errors() {
+        assert_eq!(
+            parse_hub_action_result(&json!({"ok": true})),
+            Some(HubActionResult {
+                ok: true,
+                id: None,
+                serial: None,
+                error: None,
+                errors: None,
+            })
+        );
+        assert_eq!(
+            parse_hub_action_result(&json!({
+                "ok": false,
+                "id": "id-1",
+                "serial": "serial-1",
+                "error": "failed",
+                "errors": [{"message": "m", "error": "e"}],
+            })),
+            Some(HubActionResult {
+                ok: false,
+                id: Some("id-1".to_string()),
+                serial: Some("serial-1".to_string()),
+                error: Some("failed".to_string()),
+                errors: Some(vec![json!({"message": "m", "error": "e"})]),
+            })
+        );
+        for invalid in [
+            json!({"ok": "true"}),
+            json!({"ok": true, "id": null}),
+            json!({"ok": true, "serial": 1}),
+            json!({"ok": true, "error": null}),
+            json!({"ok": true, "errors": "not-an-array"}),
+            json!({"ok": true, "errors": [{"message": 1}]}),
+            json!({"ok": true, "errors": [{"message": "m", "error": 1}]}),
+        ] {
+            assert_eq!(parse_hub_action_result(&invalid), None, "{invalid}");
+        }
     }
 }
