@@ -133,6 +133,10 @@ mod provider {
     pub mod unavailable_provider_snapshot;
 }
 mod proxy;
+mod pull_request {
+    #[path = "pull_request_review_guide_normalize.rs"]
+    pub mod pull_request_review_guide_normalize;
+}
 #[path = "pull_request/pull_request_viewed_files.rs"]
 mod pull_request_viewed_files;
 mod request_url;
