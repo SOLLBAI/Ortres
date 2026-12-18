@@ -69,10 +69,15 @@ jobs:
         working-directory: rust
         run: cargo fmt --check
 
+      # ortres-types is generated code (~4 MB of Rust) that no other crate
+      # depends on. Compiling it in the dev profile takes more than 8 GB of
+      # RAM, more than a standard runner has: the Linux runner was shut down
+      # and Windows swapped until the timeout. Its one round-trip test runs
+      # locally with `cargo test --workspace`.
       - name: Test
         if: ${{ matrix.test }}
         working-directory: rust
-        run: cargo test --locked --workspace
+        run: cargo test --locked --workspace --exclude ortres-types
 
       - name: Build ortresd (release)
         working-directory: rust
