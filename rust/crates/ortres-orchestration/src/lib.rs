@@ -6,6 +6,7 @@ pub mod dispatch_mode_limit;
 pub mod event_store;
 pub mod guest_share_decider;
 pub mod live_stream_budget;
+pub mod model_switch;
 pub mod no_pull_request_rechecks;
 pub mod project_commands;
 pub mod provider_commit_batch;
