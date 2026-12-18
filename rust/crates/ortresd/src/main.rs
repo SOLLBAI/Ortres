@@ -154,6 +154,7 @@ mod resource_monitor {
 }
 mod review_commits;
 mod rpc_initial_items;
+mod rpc_log;
 mod rpc_scopes;
 mod scheduled_tasks;
 mod scheduling {
@@ -291,6 +292,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
     if listen.mtls {
         bail!("ortresd cannot serve local mTLS yet; run the Node server directly");
     }
+    rpc_log::start(std::path::Path::new(&listen.state_dir));
     vcs.set_git(listen.git_command.clone());
     let english_collation =
         listen.collation_locale == "en" || listen.collation_locale.starts_with("en-");
