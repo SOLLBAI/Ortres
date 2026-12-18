@@ -84,6 +84,10 @@ mod peer_links;
 mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
+mod project {
+    #[path = "git_clone_progress.rs"]
+    pub mod git_clone_progress;
+}
 mod project_shells;
 mod provider {
     #[path = "codex_managed_token_protocol.rs"]
