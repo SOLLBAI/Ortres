@@ -1,0 +1,44 @@
+# claude_session_runtime goldens
+
+The `ProviderAdapterV2Event`s the **real TS Claude adapter** (`ClaudeAdapterV2.ts`) emits when it
+replays CLI transcripts that are already in the repo
+(`apps/server/src/orchestration-v2/testkit/fixtures/<name>/claude_transcript.ndjson`). No CLI runs
+and no account is used: the transcripts drive the adapter through the testkit's fake query runner.
+
+Each `<name>.ndjson` line is either
+
+- `{"call": "startTurn" | "interruptTurn", "input": ...}`: the input orchestration passed to the
+  adapter (the replay's temporary cwd is written as `<cwd>`), or
+- `{"event": ...}`: one event, in emission order.
+
+`claude_session_runtime_tests.rs` walks the same transcript the way the replay query runner does
+(`query.open` starts a process, `prompt.offer` starts the next recorded turn, `query.interrupt`
+interrupts it, inbound frames are SDK messages, `runtime_exit` ends the process), feeds the
+recorded inputs to `ClaudeSessionRuntime`, and asserts the same event list. Timestamps come from
+each side's clock, so ISO timestamps are compared as `<time>`; ids are compared exactly (the Rust
+runtime derives them from the same inputs).
+
+## Recording
+
+From a scratch directory outside the repo whose `node_modules` is a junction to a checkout's
+`apps/server/node_modules`, holding copies of `record.mts` and `golden.mjs`:
+
+```sh
+ORTRES_SRC=file:///<checkout>/apps/server/src/ node record.mts \
+  simple multi_turn turn_interrupt turn_interrupt_mid_tool claude_result_is_error \
+  tool_call_read_only > out.tsv
+ORTRES_SRC=file:///<checkout>/apps/server/src/ node record.mts \
+  queued_turn tool_call_workspace_never web_search turn_interrupt_restart claude_idle_resume \
+  multi_turn_restart > out2.tsv
+node golden.mjs out.tsv <repo>/rust/fixtures/claude_session_runtime
+node golden.mjs out2.tsv <repo>/rust/fixtures/claude_session_runtime
+```
+
+`record.mts` runs `runReplayFixture` (`ProviderReplayFixtures.ts`) with
+`ClaudeOrchestratorReplayHarness`, wrapping its adapter registry layer so every Claude session's
+`events` stream is tapped and its turn calls are logged. Remove the junction afterwards (`rmdir`,
+which leaves its target alone).
+
+Recorded on Windows with Node 24.21. `claude_result_is_error` ends with an unrelated assertion of
+the TS fixture test (`expected 'missing' to equal 'ready'`, a checkpoint check after the run on this
+machine); every adapter event is emitted before it.
