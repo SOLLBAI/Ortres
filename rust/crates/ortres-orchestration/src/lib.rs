@@ -17,6 +17,7 @@ pub mod notification_mailbox;
 pub mod placeholder_thread_title;
 pub mod project_commands;
 pub mod provider_commit_batch;
+pub mod provider_event_ingestor;
 pub mod provider_session_transition_policy;
 pub mod pull_request_watch;
 pub mod queued_run_order;
