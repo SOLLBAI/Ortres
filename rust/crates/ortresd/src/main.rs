@@ -58,6 +58,11 @@ mod desktop_update {
 mod device;
 mod diff_contents;
 mod file_search;
+mod forge {
+    pub mod ssh {
+        pub mod errors;
+    }
+}
 mod git;
 mod git_branch_run;
 mod git_command_error;
