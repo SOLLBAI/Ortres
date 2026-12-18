@@ -6,10 +6,18 @@ mod agent_sessions;
 #[path = "provider/acp/antigravity_profile_paths.rs"]
 mod antigravity_profile_paths;
 mod assets;
+#[path = "auth/desktop_bootstrap_token.rs"]
+mod auth_desktop_bootstrap_token;
 #[path = "auth/dpop.rs"]
 mod auth_dpop;
+#[path = "auth/policy.rs"]
+mod auth_policy;
+#[path = "auth/replay_markers.rs"]
+mod auth_replay_markers;
 #[path = "auth/session_tokens.rs"]
 mod auth_session_tokens;
+#[path = "auth/transport_security.rs"]
+mod auth_transport_security;
 #[path = "auth/utils.rs"]
 mod auth_utils;
 mod cloud {
