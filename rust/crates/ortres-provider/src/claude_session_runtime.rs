@@ -30,22 +30,26 @@
 //!   `message_delta` usage (with the prompt cache's expiry), streamed thinking and text through the
 //!   P50 coalescers with their timed flushes, snapshots that complete streamed blocks, the
 //!   completed or cut-off streams at the turn's end, and the `connecting` startup phase.
-//!
 //! - prompt-echo gating (`claude_session_runtime_echo.rs`): root frames held until the CLI echoes
 //!   the prompt's uuid, results of other turns dropped, `command_lifecycle` acknowledgements, and
 //!   a prompt that completes without a turn.
-//!
 //! - plan projections (`claude_session_runtime_plans.rs`): a root `TodoWrite` list and
 //!   `ExitPlanMode`'s proposed plan, superseding the thread's previous plan of that kind.
+//! - provider retries (`claude_session_runtime_retry.rs`): `api_retry` items, recovery, and the
+//!   retry a failed turn carries.
+//! - steers (`claude_session_runtime_steers.rs`): `steerTurn`, acceptance by echo or prompt
+//!   lifecycle, steering aborts, results held for an unread steer, and steers settled with the
+//!   turn.
+//! - the bypass-downgrade notice of a Full access turn run with approval checks.
 //!
 //! Not ported yet (each is a `TODO(#967)` where it would run): wake buffers and
 //! continuation turns, background-task rosters and monitors, subagents and workflows (frames with
-//! a `parent_tool_use_id`, `Agent` calls, `task_*` frames), steers, compaction, provider retries
-//! (`api_retry`), the unanswered-request watch, the usage-limit notice of a blocked
-//! `rate_limit_event`, the task tools' todo list (`TaskCreate`, `TaskUpdate`, `TaskList`), MCP apps and
-//! sign-ins, the bypass-downgrade notice, and the rewritten-version failure hint.
+//! a `parent_tool_use_id`, `Agent` calls, `task_*` frames), compaction, the unanswered-request
+//! watch and the retry budget (timers), the usage-limit notice of a blocked `rate_limit_event`,
+//! the task tools' todo list (`TaskCreate`, `TaskUpdate`, `TaskList`), MCP apps and sign-ins, and
+//! the rewritten-version failure hint.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
@@ -62,6 +66,9 @@ use crate::claude_message_text::{
     normalize_claude_session_title, result_text_from_sdk_message,
 };
 use crate::claude_plan_steps::claude_todo_steps;
+use crate::claude_query_options::{
+    ClaudeRuntimeQueryPolicy, permission_mode_for_claude_runtime_policy,
+};
 use crate::claude_result::{
     ClaudePromptEchoMode, ClaudeTerminalStatus, is_claude_task_notification_origin_result,
     terminal_status_from_result,
@@ -125,13 +132,23 @@ pub trait ClaudeSessionHost {
 }
 
 /// The parts of the turn's `ClaudeRuntimeQueryPolicy` the session reads
-/// (`claudeRuntimeQueryPolicyForRuntimePolicy`, computed by whoever builds the query options).
+/// (`claude_runtime_query_policy_for_runtime_policy`, computed by whoever builds the query
+/// options; `From<&ClaudeRuntimeQueryPolicy>` takes them).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClaudeTurnQueryPolicy {
     /// `permissionMode`.
     pub permission_mode: String,
     /// `installPermissionCallback`.
     pub install_permission_callback: bool,
+}
+
+impl From<&ClaudeRuntimeQueryPolicy> for ClaudeTurnQueryPolicy {
+    fn from(policy: &ClaudeRuntimeQueryPolicy) -> Self {
+        Self {
+            permission_mode: policy.permission_mode.to_owned(),
+            install_permission_callback: policy.install_permission_callback,
+        }
+    }
 }
 
 /// The bytes and pages the turn's prompt reserved from the native session's attachment budget
@@ -419,6 +436,8 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     latest_plan_by_kind: HashMap<String, Value>,
     /// `heldProposedPlansByToolUseId`.
     held_proposed_plans: HashMap<String, String>,
+    /// `announcedBypassDowngrades`: app threads already told, oldest first (at most 1000).
+    announced_bypass_downgrades: VecDeque<String>,
     next_query_id: u64,
     /// The prompt-echo mode each query learned, for steers of a query that has ended.
     query_echo_modes: HashMap<u64, ClaudePromptEchoMode>,
@@ -455,6 +474,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             pending_requests: Vec::new(),
             latest_plan_by_kind: HashMap::new(),
             held_proposed_plans: HashMap::new(),
+            announced_bypass_downgrades: VecDeque::new(),
             next_query_id: 0,
             query_echo_modes: HashMap::new(),
             steered_turns: HashSet::new(),
@@ -736,7 +756,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             }
         }
 
-        let context = TurnContext {
+        let mut context = TurnContext {
             thread_id: required_str(&input, "threadId")?,
             run_id: required_str(&input, "runId")?,
             run_ordinal: required_u64(&input, "runOrdinal")?,
@@ -808,7 +828,22 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         if !attached {
             return Err(protocol(CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL.to_owned()));
         }
-        // TODO(#967): the bypass-downgrade notice needs the turn's query policy.
+        let requested_mode = input
+            .get("runtimePolicy")
+            .and_then(permission_mode_for_claude_runtime_policy);
+        if requested_mode == Some("bypassPermissions")
+            && context.query_policy.permission_mode != "bypassPermissions"
+            && !self
+                .announced_bypass_downgrades
+                .contains(&context.thread_id)
+        {
+            self.announced_bypass_downgrades
+                .push_back(context.thread_id.clone());
+            if self.announced_bypass_downgrades.len() > 1000 {
+                self.announced_bypass_downgrades.pop_front();
+            }
+            self.emit_bypass_downgrade_notice(&mut context);
+        }
         let running = provider_turn_payload(&context, "running", None);
         self.active = Some(context);
         self.emit_provider_turn(None, running);
@@ -1399,6 +1434,34 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             }
         }
         // TODO(#967): subagent model updates.
+    }
+
+    /// The notice of a Full access turn that runs with approval checks because bypass
+    /// permissions could not be confirmed.
+    fn emit_bypass_downgrade_notice(&mut self, context: &mut TurnContext) {
+        let native_item_id = format!("bypass-policy-downgrade:{}", context.provider_turn_id);
+        let notice = "T3 could not confirm Claude bypass permissions here, so Full access is running with approval checks.";
+        let ordinal = context.resolve_item_ordinal(&native_item_id);
+        let started_at = iso(context.started_at);
+        let item = json!({
+            "id": derive_id(&["turn-item", "provider", CLAUDE_PROVIDER, "native-item", &native_item_id]),
+            "threadId": context.thread_id,
+            "runId": context.run_id,
+            "nodeId": context.root_node_id,
+            "providerThreadId": context.provider_thread_id,
+            "providerTurnId": context.provider_turn_id,
+            "nativeItemRef": native_ref(&native_item_id, "weak"),
+            "parentItemId": null,
+            "ordinal": ordinal,
+            "type": "system_notice",
+            "status": "completed",
+            "title": notice,
+            "message": notice,
+            "startedAt": started_at,
+            "completedAt": started_at,
+            "updatedAt": started_at,
+        });
+        self.emit_turn_item(item);
     }
 
     fn handle_notice(&mut self, context: &mut TurnContext, message: &Value) {

@@ -201,7 +201,10 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
                 if runtime.query.is_none() {
                     runtime.open_query(&native, permission_mode.as_deref());
                 }
-                let query_policy = replay_query_policy(&input, permission_mode.as_deref());
+                let query_policy = replay_query_policy(&input);
+                if let Some(mode) = &permission_mode {
+                    assert_eq!(&query_policy.permission_mode, mode, "{name}: query policy");
+                }
                 let title = input["appThread"]["title"].as_str().unwrap_or_default();
                 let renamed = runtime
                     .session_title_needs_rename(&native, title)
@@ -271,22 +274,15 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
     (actual, expected)
 }
 
-/// `claudeRuntimeQueryPolicyForRuntimePolicy` for the replayed policies (no bypass downgrade).
-fn replay_query_policy(input: &Value, permission_mode: Option<&str>) -> ClaudeTurnQueryPolicy {
-    let policy = &input["runtimePolicy"];
-    let permission_mode = permission_mode.unwrap_or("default").to_owned();
-    let install_permission_callback = permission_mode == "plan"
-        || match policy.get("approvalPolicy") {
-            None | Some(Value::Null) => matches!(
-                policy["runtimeMode"].as_str(),
-                Some("approval-required" | "auto-accept-edits")
-            ),
-            Some(approval) => approval != "never",
-        };
-    ClaudeTurnQueryPolicy {
-        permission_mode,
-        install_permission_callback,
-    }
+/// The turn's query policy (`queryPolicyForTurn`; the replays run with bypass available). The
+/// replay checks its permission mode against the transcript's `query.open`.
+fn replay_query_policy(input: &Value) -> ClaudeTurnQueryPolicy {
+    let policy = crate::claude_query_options::claude_runtime_query_policy_for_runtime_policy(
+        &input["runtimePolicy"],
+        crate::claude_query_options::ClaudeBypassAvailability::default(),
+    )
+    .expect("a replayed runtime policy");
+    ClaudeTurnQueryPolicy::from(&policy)
 }
 
 /// The transcript's `permission.request` (the SDK's `canUseTool` arguments) as the CLI's
@@ -1803,4 +1799,54 @@ fn a_stopped_turn_notes_steers_an_echoing_cli_never_confirmed() {
     );
     assert_eq!(notice["turnItem"]["nativeItemRef"]["strength"], "weak");
     assert_eq!(events.last().unwrap()["status"], "interrupted");
+}
+
+#[test]
+fn a_full_access_turn_without_bypass_says_it_runs_with_approval_checks() {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("auto"));
+    let mut input = turn_input(1);
+    input["runtimePolicy"] =
+        json!({ "cwd": null, "interactionMode": "default", "runtimeMode": "full-access" });
+    let policy = crate::claude_query_options::claude_runtime_query_policy_for_runtime_policy(
+        &input["runtimePolicy"],
+        crate::claude_query_options::ClaudeBypassAvailability {
+            bypass_disabled: true,
+            auto_disabled: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(policy.permission_mode, "auto");
+    for ordinal in [1, 2] {
+        let mut input = input.clone();
+        input["attemptId"] = json!(format!("attempt:{ordinal}"));
+        input["providerTurnOrdinal"] = json!(ordinal);
+        runtime
+            .start_turn(ClaudeTurnStart {
+                input,
+                prompt: ClaudePromptReservation::plain_text("hi"),
+                session_title_renamed: None,
+                query_policy: ClaudeTurnQueryPolicy::from(&policy),
+                prompt_uuid: None,
+            })
+            .unwrap();
+        let events = event_values(&mut runtime);
+        let notices: Vec<&Value> = events
+            .iter()
+            .filter(|event| event["turnItem"]["type"] == "system_notice")
+            .collect();
+        if ordinal == 1 {
+            // Once per app thread, before the running turn.
+            assert_eq!(events[0]["type"], "turn_item.updated");
+            assert_eq!(
+                notices[0]["turnItem"]["message"],
+                "T3 could not confirm Claude bypass permissions here, so Full access is running with approval checks."
+            );
+            assert_eq!(notices[0]["turnItem"]["ordinal"], 101);
+        } else {
+            assert!(notices.is_empty());
+        }
+        runtime.handle_message(&result_frame(&format!("r-{ordinal}"), &[], 1));
+        runtime.take_events();
+    }
 }
