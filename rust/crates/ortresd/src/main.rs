@@ -1,7 +1,29 @@
 mod active_shell_index;
 mod active_threads;
+#[path = "project/agent_session_json.rs"]
+mod agent_session_json;
 mod agent_sessions;
+#[path = "provider/antigravity_callback.rs"]
+mod antigravity_callback;
+#[path = "provider/antigravity_cli_release.rs"]
+mod antigravity_cli_release;
+#[path = "provider/acp/antigravity_profile_paths.rs"]
+mod antigravity_profile_paths;
+#[path = "provider/drivers/antigravity_skills/mod.rs"]
+mod antigravity_skills;
 mod assets;
+#[path = "auth/desktop_bootstrap_token.rs"]
+mod auth_desktop_bootstrap_token;
+#[path = "auth/dpop.rs"]
+mod auth_dpop;
+#[path = "auth/policy.rs"]
+mod auth_policy;
+#[path = "auth/replay_markers.rs"]
+mod auth_replay_markers;
+#[path = "auth/session_tokens.rs"]
+mod auth_session_tokens;
+#[path = "auth/transport_security.rs"]
+mod auth_transport_security;
 #[path = "auth/utils.rs"]
 mod auth_utils;
 mod cloud {
@@ -14,10 +36,17 @@ mod cloud {
     #[path = "user_manager_oom.rs"]
     pub mod user_manager_oom;
 }
+mod checkpoint_authored_paths;
 mod checkpoint_context;
 mod checkpoint_diff;
 mod checkpoint_turn_range;
 mod claude_model_options;
+#[path = "provider/codex_chat_gpt_models.rs"]
+mod codex_chat_gpt_models;
+#[path = "provider/codex_chat_gpt_session_lock.rs"]
+mod codex_chat_gpt_session_lock;
+#[path = "provider/codex_mcp_elicitation.rs"]
+mod codex_mcp_elicitation;
 mod codex_model_options;
 mod compile_cache;
 mod db;
@@ -41,10 +70,12 @@ mod git_switch_ref;
 mod git_switch_ref_run;
 mod git_worktree_add;
 mod git_worktree_remove;
+mod git_worktree_run;
 #[path = "guest/guest_view.rs"]
 mod guest_view;
 mod http_cors;
 mod ignore_patterns;
+mod image_mime;
 mod inference;
 #[path = "inference/inference_stops.rs"]
 mod inference_stops;
@@ -59,6 +90,8 @@ mod linked_threads;
 mod list_entries;
 mod list_folders;
 mod list_refs;
+#[path = "policy/managed_updates.rs"]
+mod managed_updates;
 mod marketplace;
 mod methods;
 mod net;
@@ -67,35 +100,89 @@ mod node_calls;
 mod older_settled;
 #[path = "auth/payload_signer.rs"]
 mod payload_signer;
+#[path = "preview/pdf_document_navigation.rs"]
+mod pdf_document_navigation;
 mod peer_links;
 mod pr_linked_threads;
+#[path = "preview/preview_agent_activity.rs"]
+mod preview_agent_activity;
+mod project {
+    #[path = "git_clone_progress.rs"]
+    pub mod git_clone_progress;
+}
 mod project_shells;
+mod preview {
+    #[path = "session_control.rs"]
+    pub mod session_control;
+}
+#[path = "provider/provider_installation_gate.rs"]
+mod provider_installation_gate;
+mod provider {
+    mod acp {
+        #[path = "antigravity_client_files.rs"]
+        pub mod antigravity_client_files;
+    }
+    #[path = "codex_managed_token_protocol.rs"]
+    pub mod codex_managed_token_protocol;
+    pub mod drivers {
+        pub mod claude_skill_dispatch;
+    }
+    #[path = "provider_workspace_id.rs"]
+    pub mod provider_workspace_id;
+    #[path = "unavailable_provider_snapshot.rs"]
+    pub mod unavailable_provider_snapshot;
+}
 mod proxy;
+#[path = "pull_request/pull_request_viewed_files.rs"]
+mod pull_request_viewed_files;
 mod request_url;
+#[path = "provider/reset_credit_coordinator.rs"]
+mod reset_credit_coordinator;
 #[path = "resource_monitor/resource_attribution.rs"]
 mod resource_attribution;
 mod review_commits;
+mod rpc_initial_items;
 mod rpc_scopes;
+mod server_activation;
+mod server_settings;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
+#[path = "secrets/settings_secret_value.rs"]
+mod settings_secret_value;
 mod sidecar;
 mod socket;
+mod speech {
+    #[path = "platform.rs"]
+    pub mod platform;
+}
+#[path = "environment/stale_while_revalidate.rs"]
+mod stale_while_revalidate;
 mod task_detail;
 mod task_folder;
+#[path = "tasks/task_rollup.rs"]
+mod task_rollup;
 mod team_workspace;
 mod terminal_history;
 mod terminal_process;
 mod terminal_sanitize;
 mod terminal_sequence;
+mod thread_search_rpcs;
 mod thread_titles;
+mod turn_diff;
+mod turn_diff_authored;
 mod turn_item;
 mod usage_aggregator;
+mod usage_claude;
 mod usage_pricing;
 mod usage_records;
+mod usage_summary;
 mod vcs_branch;
 mod vcs_status;
+mod vcs_write;
 mod webhook_deliveries;
+#[path = "process/windows_verbatim_spawn.rs"]
+mod windows_verbatim_spawn;
 mod workflow_run;
 mod workspace;
 mod worktree_thread_ids;
@@ -287,3 +374,4 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
     }
 }
 mod keybindings_file;
+mod milestones;
