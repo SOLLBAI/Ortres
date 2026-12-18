@@ -13,9 +13,16 @@
 //!   migrates and writes back;
 //! - `projectSettingsFolded` not `true`, where Node may fold `projection_projects` rows and
 //!   write the file;
-//! - a provider instance with an `environment`, an `inferenceServerId`, or a `config` key the
-//!   driver's settings schema does not list as a plain field (`DRIVER_PLAIN_CONFIG_FIELDS`);
+//! - a provider instance with an `inferenceServerId`, or a `config` key the driver's settings
+//!   schema does not list as a plain field (`DRIVER_PLAIN_CONFIG_FIELDS`);
+//! - a provider `environment` that is not exactly the stored shape, or whose stored secret Node
+//!   could not read (anything but a readable file or no file fails Node's materialize);
 //! - a text generation selection `resolveTextGenerationProvider` would replace.
+//!
+//! Provider instance `environment` variables are answered: `materializeSettingsSecrets` then
+//! `redactServerSettingsForClient` leave each one in a form that never depends on the secret
+//! (see [`environment_variable`]), and `mapSettingsSecretValues` does not touch them, so the
+//! answer is still the same for every `SettingsClient`.
 //!
 //! The file is read on every request, so a hand edit or a `server.updateSettings` that Node
 //! wrote is seen at once; Node's cache follows the same file through its watcher.
@@ -248,11 +255,14 @@ pub fn get_settings(path: &Path, managed_policy: bool) -> Option<Value> {
     }
     // A missing file reads as the defaults, which are not folded: Node may fold and write.
     let raw = std::fs::read(path).ok()?;
-    answer_from_file(&String::from_utf8(raw).ok()?)
+    // `ServerConfig.secretsDir` is `<stateDir>/secrets`, beside `settings.json`.
+    let secrets_dir = path.parent()?.join("secrets");
+    answer_from_file(&String::from_utf8(raw).ok()?, &secrets_dir)
 }
 
-/// The answer for this settings file text, the same for every `SettingsClient`.
-pub fn answer_from_file(text: &str) -> Option<Value> {
+/// The answer for this settings file text, the same for every `SettingsClient`. `secrets_dir`
+/// is `ServerSecretStore`'s folder, only checked for files Node would read.
+pub fn answer_from_file(text: &str, secrets_dir: &Path) -> Option<Value> {
     // Node reads the BOM as text and its JSON parser rejects it; leave the outcome to Node.
     if text.starts_with('\u{feff}') {
         return None;
@@ -282,7 +292,7 @@ pub fn answer_from_file(text: &str) -> Option<Value> {
     }
     let instances = match file.get("providerInstances") {
         None => Map::new(),
-        Some(value) => provider_instances(value)?,
+        Some(value) => provider_instances(value, secrets_dir)?,
     };
     fields.insert(
         "providerInstances".to_owned(),
@@ -365,21 +375,21 @@ fn plain_config_fields(driver: &str) -> Option<&'static [&'static str]> {
 
 /// `Schema.Record(ProviderInstanceId, ProviderInstanceConfig)`, for instances that carry no
 /// secret. Keys that decode to another string go to Node.
-fn provider_instances(value: &Value) -> Option<Map<String, Value>> {
+fn provider_instances(value: &Value, secrets_dir: &Path) -> Option<Map<String, Value>> {
     let mut out = Map::new();
     for (key, entry) in value.as_object()? {
         if provider_instance_id(&Value::String(key.clone()))? != *key {
             return None;
         }
-        out.insert(key.clone(), provider_instance(entry)?);
+        out.insert(key.clone(), provider_instance(key, entry, secrets_dir)?);
     }
     Some(out)
 }
 
 /// One `ProviderInstanceConfig`, encoded in its field order; unknown keys are dropped.
-fn provider_instance(value: &Value) -> Option<Value> {
+fn provider_instance(instance_id: &str, value: &Value, secrets_dir: &Path) -> Option<Value> {
     let entry = value.as_object()?;
-    if entry.contains_key("environment") || entry.contains_key("inferenceServerId") {
+    if entry.contains_key("inferenceServerId") {
         return None;
     }
     let driver = entry.get("driver")?;
@@ -401,6 +411,14 @@ fn provider_instance(value: &Value) -> Option<Value> {
         }
         out.insert("inference".to_owned(), inference.clone());
     }
+    if let Some(environment) = entry.get("environment") {
+        let variables = environment
+            .as_array()?
+            .iter()
+            .map(|variable| environment_variable(instance_id, variable, secrets_dir))
+            .collect::<Option<Vec<Value>>>()?;
+        out.insert("environment".to_owned(), Value::Array(variables));
+    }
     if let Some(enabled) = entry.get("enabled") {
         out.insert("enabled".to_owned(), Value::Bool(enabled.as_bool()?));
     }
@@ -414,6 +432,123 @@ fn provider_instance(value: &Value) -> Option<Value> {
             return None;
         }
         out.insert("config".to_owned(), config.clone());
+    }
+    Some(Value::Object(out))
+}
+
+/// `ProviderInstanceEnvironmentVariableName`: `TrimmedNonEmptyString`, at most 128 characters
+/// matching `/^[a-zA-Z_][a-zA-Z0-9_]*$/`.
+fn environment_variable_name(value: &Value) -> Option<String> {
+    let name = trimmed_non_empty(value)?;
+    let mut chars = name.chars();
+    let first = chars.next()?;
+    (name.len() <= 128
+        && (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    .then_some(name)
+}
+
+/// `SecretReference`, encoded as `{ provider, reference }` (unknown keys dropped).
+fn secret_reference(value: &Value) -> Option<Value> {
+    let entry = value.as_object()?;
+    let provider = trimmed_non_empty(entry.get("provider")?)?;
+    let mut chars = provider.chars();
+    let first = chars.next()?;
+    if provider.len() > 64
+        || !first.is_ascii_alphanumeric()
+        || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return None;
+    }
+    let reference = trimmed_non_empty(entry.get("reference")?)?;
+    // `isMaxLength(1024)` counts UTF-16 code units.
+    if reference.encode_utf16().count() > 1024 || reference.contains(['\r', '\n']) {
+        return None;
+    }
+    let mut out = Map::new();
+    out.insert("provider".to_owned(), Value::String(provider));
+    out.insert("reference".to_owned(), Value::String(reference));
+    Some(Value::Object(out))
+}
+
+/// Whether `ServerSecretStore.get` succeeds for `name`: the file is missing (`NotFound`) or can
+/// be read. Its bytes are read and dropped; they never reach the answer.
+fn stored_secret_readable(secrets_dir: &Path, name: &str) -> bool {
+    use std::io::Read;
+    let path = secrets_dir.join(format!("{name}.bin"));
+    match std::fs::File::open(&path) {
+        Ok(mut file) => {
+            let mut sink = [0u8; 4096];
+            loop {
+                match file.read(&mut sink) {
+                    Ok(0) => return true,
+                    Ok(_) => {}
+                    Err(_) => return false,
+                }
+            }
+        }
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// One environment variable as Node sends it, after `ProviderInstanceEnvironmentVariable`'s
+/// decode, `materializeSettingsSecrets`, `redactServerSettingsForClient` and the encode:
+///
+/// - a `secret` reference: `{ name, value: "", sensitive: true, secret }` (Node forces
+///   `sensitive` and drops `valueRedacted`; references are not secrets);
+/// - sensitive: `{ name, value: "", sensitive: true }`, plus `valueRedacted: true` when the
+///   stored flag was set or an inline value was not empty. A stored flag makes Node read
+///   `provider-env-<id>-<name>`; the value read is blanked again, so only whether the read
+///   succeeds matters;
+/// - not sensitive: `{ name, value, sensitive: false }`, any `valueRedacted` dropped.
+///
+/// Inline sensitive values are not moved to the store on load (`moveInlineSettingsSecrets`
+/// moves `field` secrets only), so none of these makes Node write the file.
+fn environment_variable(instance_id: &str, value: &Value, secrets_dir: &Path) -> Option<Value> {
+    let entry = value.as_object()?;
+    let name = environment_variable_name(entry.get("name")?)?;
+    let text = match entry.get("value") {
+        None => String::new(),
+        Some(value) => value.as_str()?.to_owned(),
+    };
+    let sensitive = match entry.get("sensitive") {
+        None => false,
+        Some(value) => value.as_bool()?,
+    };
+    let value_redacted = match entry.get("valueRedacted") {
+        None => false,
+        Some(value) => value.as_bool()?,
+    };
+    let reference = match entry.get("secret") {
+        None => None,
+        Some(value) => Some(secret_reference(value)?),
+    };
+
+    let mut out = Map::new();
+    out.insert("name".to_owned(), Value::String(name.clone()));
+    out.insert("value".to_owned(), Value::String(String::new()));
+    if let Some(reference) = reference {
+        out.insert("sensitive".to_owned(), Value::Bool(true));
+        out.insert("secret".to_owned(), reference);
+        return Some(Value::Object(out));
+    }
+    out.insert("sensitive".to_owned(), Value::Bool(sensitive));
+    if !sensitive {
+        out.insert("value".to_owned(), Value::String(text));
+        return Some(Value::Object(out));
+    }
+    if value_redacted {
+        let secret_name = format!(
+            "provider-env-{}-{}",
+            crate::auth_utils::base64_url_encode(instance_id),
+            crate::auth_utils::base64_url_encode(&name)
+        );
+        if !stored_secret_readable(secrets_dir, &secret_name) {
+            return None;
+        }
+    }
+    if value_redacted || !text.is_empty() {
+        out.insert("valueRedacted".to_owned(), Value::Bool(true));
     }
     Some(Value::Object(out))
 }
@@ -520,6 +655,15 @@ mod tests {
     use pretty_assertions::assert_eq;
     use std::path::PathBuf;
 
+    /// The answer with no secret store folder (every stored secret is missing).
+    fn answer(text: &str) -> Option<Value> {
+        answer_from_file(text, Path::new("<no secrets folder>"))
+    }
+
+    fn fixture_secrets(fixture: &str) -> PathBuf {
+        golden_dir().join("fixtures").join(fixture).join("secrets")
+    }
+
     fn golden_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/golden/server.getSettings")
     }
@@ -603,10 +747,10 @@ mod tests {
                     "{fixture}: missing client {secret_references}/{http_sources}"
                 );
             }
-            let input = answer_from_file(&fixture_text(fixture, false));
+            let input = answer_from_file(&fixture_text(fixture, false), &fixture_secrets(fixture));
             expect(fixture, "settings.json", &expectation["input"], &input);
             // Node answered from the file as it left it; compare with that file.
-            let after = answer_from_file(&fixture_text(fixture, true));
+            let after = answer_from_file(&fixture_text(fixture, true), &fixture_secrets(fixture));
             expect(
                 fixture,
                 "settings.after.json",
@@ -635,7 +779,7 @@ mod tests {
             if expectation["migratesOnLoad"] == Value::Bool(true) {
                 migrating += 1;
                 assert_eq!(
-                    answer_from_file(&fixture_text(fixture, false)),
+                    answer_from_file(&fixture_text(fixture, false), &fixture_secrets(fixture)),
                     None,
                     "{fixture}: Node migrates this file"
                 );
@@ -694,27 +838,48 @@ mod tests {
     #[test]
     fn hands_back_what_it_cannot_promise() {
         let folded = |rest: &str| format!(r#"{{"projectSettingsFolded":true{rest}}}"#);
-        assert!(answer_from_file(&folded("")).is_some());
-        assert_eq!(answer_from_file(&format!("\u{feff}{}", folded(""))), None);
-        assert_eq!(answer_from_file("{}"), None);
-        assert_eq!(answer_from_file(r#"{"projectSettingsFolded":false}"#), None);
-        assert_eq!(answer_from_file("[]"), None);
-        assert_eq!(answer_from_file(""), None);
+        assert!(answer(&folded("")).is_some());
+        assert_eq!(answer(&format!("\u{feff}{}", folded(""))), None);
+        assert_eq!(answer("{}"), None);
+        assert_eq!(answer(r#"{"projectSettingsFolded":false}"#), None);
+        assert_eq!(answer("[]"), None);
+        assert_eq!(answer(""), None);
         for field in SECRET_BEARING_FIELDS.iter().chain(LEGACY_FIELDS.iter()) {
             assert_eq!(
-                answer_from_file(&folded(&format!(r#","{field}":{{}}"#))),
+                answer(&folded(&format!(r#","{field}":{{}}"#))),
                 None,
                 "{field}"
             );
         }
-        assert_eq!(answer_from_file(&folded(r#","__proto__":{}"#)), None);
+        assert_eq!(answer(&folded(r#","__proto__":{}"#)), None);
         let instance = |body: &str| {
-            answer_from_file(&folded(&format!(
+            answer(&folded(&format!(
                 r#","providerInstances":{{"x":{{"driver":"codex",{body}}}}}"#
             )))
         };
         assert!(instance(r#""enabled":false,"config":{"binaryPath":"/b"}"#).is_some());
-        assert_eq!(instance(r#""environment":[]"#), None);
+        assert!(instance(r#""environment":[]"#).is_some());
+        assert!(instance(r#""environment":[{"name":" X ","extra":1}]"#).is_some());
+        for environment in [
+            r#"{}"#,
+            r#"[1]"#,
+            r#"[{}]"#,
+            r#"[{"name":"1X"}]"#,
+            r#"[{"name":"X-Y"}]"#,
+            r#"[{"name":"X","value":1}]"#,
+            r#"[{"name":"X","sensitive":"yes"}]"#,
+            r#"[{"name":"X","valueRedacted":null}]"#,
+            r#"[{"name":"X","secret":{"provider":"v"}}]"#,
+            r#"[{"name":"X","secret":{"provider":"-v","reference":"r"}}]"#,
+            r#"[{"name":"X","secret":{"provider":"v","reference":"a
+b"}}]"#,
+        ] {
+            assert_eq!(
+                instance(&format!(r#""environment":{environment}"#)),
+                None,
+                "{environment}"
+            );
+        }
         assert_eq!(instance(r#""inferenceServerId":"llama""#), None);
         assert_eq!(instance(r#""config":{"apiKey":"k"}"#), None);
         assert_eq!(instance(r#""config":"text""#), None);
@@ -723,7 +888,7 @@ mod tests {
         assert_eq!(instance(r#""enabled":"yes""#), None);
         // A driver outside the table may hold any secret field: only a config-less one is kept.
         let other = |body: &str| {
-            answer_from_file(&folded(&format!(
+            answer(&folded(&format!(
                 r#","providerInstances":{{"x":{{"driver":"fx"{body}}}}}"#
             )))
         };
@@ -731,13 +896,38 @@ mod tests {
         assert_eq!(other(r#","config":{}"#), None);
         // Keys and drivers that decode to another string.
         assert_eq!(
-            answer_from_file(&folded(r#","providerInstances":{" x":{"driver":"codex"}}"#)),
+            answer(&folded(r#","providerInstances":{" x":{"driver":"codex"}}"#)),
             None
         );
         assert_eq!(
-            answer_from_file(&folded(r#","providerInstances":{"x":{"driver":" codex"}}"#)),
+            answer(&folded(r#","providerInstances":{"x":{"driver":" codex"}}"#)),
             None
         );
+    }
+
+    #[test]
+    fn hands_back_when_node_could_not_read_a_stored_environment_secret() {
+        let file = r#"{"projectSettingsFolded":true,"providerInstances":{"codex":{"driver":"codex","enabled":true,"environment":[{"name":"FAKE_STORED","sensitive":true,"valueRedacted":true}]}}}"#;
+        let secrets = tempfile::tempdir().unwrap();
+        // Missing: Node reads "" and answers.
+        let answered = answer_from_file(file, secrets.path()).unwrap();
+        assert_eq!(
+            answered["providerInstances"]["codex"]["environment"][0],
+            serde_json::json!({ "name": "FAKE_STORED", "value": "", "sensitive": true, "valueRedacted": true })
+        );
+        // Readable: the stored value never reaches the answer.
+        let name = "provider-env-Y29kZXg-RkFLRV9TVE9SRUQ.bin";
+        std::fs::write(secrets.path().join(name), "fake-stored-env-0009").unwrap();
+        let with_file = answer_from_file(file, secrets.path()).unwrap();
+        assert_eq!(with_file, answered);
+        assert!(!serde_json::to_string(&with_file).unwrap().contains("fake-"));
+        // Unreadable (a folder): Node's `ServerSecretStore.get` fails, so Node answers.
+        std::fs::remove_file(secrets.path().join(name)).unwrap();
+        std::fs::create_dir(secrets.path().join(name)).unwrap();
+        assert_eq!(answer_from_file(file, secrets.path()), None);
+        // An unflagged sensitive value is never read from the store.
+        let unflagged = file.replace(r#","valueRedacted":true"#, "");
+        assert!(answer_from_file(&unflagged, secrets.path()).is_some());
     }
 
     #[test]
@@ -750,15 +940,15 @@ mod tests {
         let on = r#"{"driver":"claudeAgent","enabled":true}"#;
         let on_local = r#"{"driver":"claudeAgent","enabled":true,"inference":"local"}"#;
         let unknown = r#"{"driver":"claudeAgent"}"#;
-        assert_eq!(answer_from_file(&file("any", on)), None);
-        assert!(answer_from_file(&file("local", on)).is_some());
-        assert_eq!(answer_from_file(&file("local", on_local)), None);
-        assert!(answer_from_file(&file("none", on)).is_some());
+        assert_eq!(answer(&file("any", on)), None);
+        assert!(answer(&file("local", on)).is_some());
+        assert_eq!(answer(&file("local", on_local)), None);
+        assert!(answer(&file("none", on)).is_some());
         // Its default is the driver's, which only Node knows.
-        assert_eq!(answer_from_file(&file("any", unknown)), None);
+        assert_eq!(answer(&file("any", unknown)), None);
         // An enabled selection is kept whatever the policy.
         let selected = r#"{"projectSettingsFolded":true,"textGenerationFallback":"any","textGenerationModelSelection":{"instanceId":"claudeAgent","model":"m"},"providerInstances":{"claudeAgent":{"driver":"claudeAgent","enabled":true}}}"#;
-        assert!(answer_from_file(selected).is_some());
+        assert!(answer(selected).is_some());
     }
 
     #[test]

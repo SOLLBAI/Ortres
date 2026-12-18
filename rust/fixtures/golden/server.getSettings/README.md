@@ -28,3 +28,10 @@ cp "$tmp/base/userdata/settings.json" fixtures/<name>/settings.after.json
 ```
 
 Then stop that server (its PID only) and repeat with a fresh directory for the next fixture.
+
+`instance-env-secrets` covers provider `environment` variables: plain, plain with a stale
+`valueRedacted`, sensitive inline, sensitive empty, sensitive stored (with and without an inline
+shadow value, and with no stored file), defaults, a name with spaces around it, a `secret`
+reference with spaces and an extra key, and an unknown key. Its `secrets/` folder holds the two
+fake stored values and is copied to `<base>/userdata/secrets/`. The test reads each fixture's
+`secrets/` folder as the secret store.
