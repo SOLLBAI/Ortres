@@ -16,13 +16,21 @@ const GET_METADATA: &str = "filesystem.getMetadata";
 const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
 const GET_INFERENCE_USAGE: &str = "server.getInferenceUsage";
+const GET_USAGE_SUMMARY: &str = "server.getUsageSummary";
 const PEER_LINK_NAMES: &str = "peerLinks.names";
 const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
 const BROWSE: &str = "filesystem.browse";
 const GET_THREAD_TITLES: &str = "orchestration.getThreadTitles";
 const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
+const SEARCH_THREADS: &str = "orchestration.searchThreads";
 const GET_TURN_ITEM: &str = "orchestration.getTurnItem";
+const GET_THREAD_PROJECTION: &str = "orchestration.getThreadProjection";
+const GET_TURN_DIFF: &str = "orchestration.getTurnDiff";
+const GET_FULL_THREAD_DIFF: &str = "orchestration.getFullThreadDiff";
 const GET_WORKFLOW_SCRIPT: &str = "orchestration.getWorkflowScript";
+const GET_THREAD_FAMILY: &str = "orchestration.getThreadFamily";
+const GET_ARCHIVED_SHELL_SNAPSHOT: &str = "orchestration.getArchivedShellSnapshot";
+const GET_OLDER_SETTLED_THREADS: &str = "orchestration.getOlderSettledThreads";
 const LIST_REFS: &str = "vcs.listRefs";
 const REVIEW_BRANCH_COMMITS: &str = "review.getBranchCommits";
 const GET_DIFF_FILE_CONTENTS: &str = "review.getDiffFileContents";
@@ -37,9 +45,16 @@ const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
+const GET_SETTINGS: &str = "server.getSettings";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
 const VCS_REFRESH_STATUS: &str = "vcs.refreshStatus";
+const VCS_CREATE_REF: &str = "vcs.createRef";
+const VCS_INIT: &str = "vcs.init";
+const VCS_CREATE_WORKTREE: &str = "vcs.createWorktree";
+const VCS_REMOVE_WORKTREE: &str = "vcs.removeWorktree";
+const VCS_PULL: &str = "vcs.pull";
+const VCS_SWITCH_REF: &str = "vcs.switchRef";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -75,7 +90,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_DIFF_FILE_CONTENTS) => {
                         payload.is_some_and(is_valid_diff_file_contents)
                     }
-                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN) => {
+                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS) => {
                         payload.is_some_and(Value::is_object)
                     }
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
@@ -83,6 +98,28 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(is_valid_thread_ids)
                     }
                     Some(GET_TURN_ITEM) => payload.is_some_and(is_valid_get_turn_item),
+                    Some(GET_THREAD_PROJECTION) => {
+                        payload.is_some_and(crate::thread_projection_rpcs::is_valid_input)
+                    }
+                    Some(GET_THREAD_FAMILY) => payload.is_some_and(|payload| {
+                        payload
+                            .get("threadId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| !id.is_empty() && is_untrimmed(id))
+                    }),
+                    Some(GET_ARCHIVED_SHELL_SNAPSHOT) => payload.is_some_and(Value::is_object),
+                    Some(GET_OLDER_SETTLED_THREADS) => payload.is_some_and(|payload| {
+                        crate::older_settled::parse_input(payload).is_some()
+                    }),
+                    Some(SEARCH_THREADS) => payload.is_some_and(|payload| {
+                        crate::thread_search_rpcs::parse_search_threads(payload).is_some()
+                    }),
+                    Some(GET_TURN_DIFF) => {
+                        payload.is_some_and(crate::turn_diff::is_valid_turn_diff_input)
+                    }
+                    Some(GET_FULL_THREAD_DIFF) => {
+                        payload.is_some_and(crate::turn_diff::is_valid_full_thread_diff_input)
+                    }
                     Some(SUBSCRIBE_VCS_BRANCH) => payload.is_some_and(is_valid_vcs_status_input),
                     Some(SUBSCRIBE_VCS_STATUS) => payload.is_some_and(|payload| {
                         is_valid_vcs_status_input(payload)
@@ -91,6 +128,20 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(VCS_REFRESH_STATUS) => payload.is_some_and(|payload| {
                         is_valid_vcs_status_input(payload) && is_optional_bool(payload, "localOnly")
                     }),
+                    Some(VCS_CREATE_REF) => {
+                        payload.is_some_and(crate::vcs_write::is_local_create_ref)
+                    }
+                    Some(VCS_INIT) => payload.is_some_and(crate::vcs_write::is_local_init),
+                    Some(VCS_CREATE_WORKTREE) => {
+                        payload.is_some_and(crate::vcs_write::is_local_create_worktree)
+                    }
+                    Some(VCS_REMOVE_WORKTREE) => {
+                        payload.is_some_and(crate::vcs_write::is_local_remove_worktree)
+                    }
+                    Some(VCS_PULL) => payload.is_some_and(crate::vcs_write::is_local_pull),
+                    Some(VCS_SWITCH_REF) => {
+                        payload.is_some_and(crate::vcs_write::is_local_switch_ref)
+                    }
                     Some(ISSUES_LINKED_THREADS) => {
                         payload.is_some_and(crate::linked_threads::is_valid_input)
                     }
@@ -123,6 +174,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             Some("24h" | "7d")
                         )
                     }),
+                    Some(GET_USAGE_SUMMARY) => {
+                        payload.is_some_and(crate::usage_summary::is_valid_input)
+                    }
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -378,12 +432,20 @@ pub fn may_hand_back(tag: &str) -> bool {
             | SEARCH_ENTRIES
             | GET_THREAD_INFERENCE_REQUEST
             | GET_INFERENCE_USAGE
+            | GET_USAGE_SUMMARY
             | PEER_LINK_NAMES
             | LIST_IGNORED_FILES
             | BROWSE
             | GET_THREAD_TITLES
             | GET_THREAD_LINK_METADATA
+            | SEARCH_THREADS
             | GET_TURN_ITEM
+            | GET_THREAD_PROJECTION
+            | GET_THREAD_FAMILY
+            | GET_ARCHIVED_SHELL_SNAPSHOT
+            | GET_OLDER_SETTLED_THREADS
+            | GET_TURN_DIFF
+            | GET_FULL_THREAD_DIFF
             | GET_WORKFLOW_SCRIPT
             | LIST_REFS
             | REVIEW_BRANCH_COMMITS
@@ -399,9 +461,16 @@ pub fn may_hand_back(tag: &str) -> bool {
             | WORKSPACE_LIST_FOLDERS
             | MARKETPLACE_LIST
             | AGENT_SESSIONS_SCAN
+            | GET_SETTINGS
             | SUBSCRIBE_VCS_BRANCH
             | SUBSCRIBE_VCS_STATUS
             | VCS_REFRESH_STATUS
+            | VCS_CREATE_REF
+            | VCS_INIT
+            | VCS_CREATE_WORKTREE
+            | VCS_REMOVE_WORKTREE
+            | VCS_PULL
+            | VCS_SWITCH_REF
     )
 }
 
@@ -455,6 +524,32 @@ fn thread_ids(payload: &Value) -> Vec<String> {
         .collect()
 }
 
+/// `getTurnDiff` / `getFullThreadDiff`: the database plan off the runtime, then git.
+async fn answer_turn_diff(
+    db: Arc<crate::db::Store>,
+    git: Arc<Option<String>>,
+    request: crate::turn_diff::Request,
+) -> Result<Value, Failure> {
+    let planned = request.clone();
+    let plan = tokio::task::spawn_blocking(move || {
+        db.read(|connection| crate::turn_diff::plan(connection, &planned))
+    })
+    .await
+    .map_err(|join| Failure::Die(json!(join.to_string())))?
+    .ok_or_else(hand_back)?;
+    let needs_git = matches!(plan, crate::turn_diff::Plan::Diff(_));
+    let git = match git.as_ref() {
+        Some(git) => git.clone(),
+        None if needs_git => return Err(hand_back()),
+        None => String::new(),
+    };
+    match crate::turn_diff::answer(&git, &request, plan).await {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(error)) => Err(Failure::Fail(error)),
+        None => Err(hand_back()),
+    }
+}
+
 /// Runs a blocking read off the async runtime; `None` hands the request to Node.
 async fn read_db(read: impl FnOnce() -> Option<Value> + Send + 'static) -> Result<Value, Failure> {
     match tokio::task::spawn_blocking(read).await {
@@ -464,8 +559,13 @@ async fn read_db(read: impl FnOnce() -> Option<Value> + Send + 'static) -> Resul
     }
 }
 
-/// Methods for one connection, authorized with that session's scopes.
-pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
+/// Methods for one connection, authorized with that session's scopes. `settings_client` is the
+/// connection's `readSettingsClient` (ws.ts), read from its upgrade URL.
+pub fn router(
+    scopes: Vec<String>,
+    state: &AppState,
+    settings_client: crate::server_settings::SettingsClient,
+) -> Router {
     let files = state.files.clone();
     let db = state.db.clone();
     let git = state.git.clone();
@@ -486,15 +586,36 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
     let usage_scopes = scopes.clone();
+    let usage_summary_scopes = scopes.clone();
+    let usage_summary_settings = state.settings.clone();
+    let usage_summary_files = state.files.clone();
+    let usage_summary_db = state.db.clone();
+    let usage_summary_vcs = state.vcs.clone();
     let usage_db = db.clone();
     let peer_scopes = scopes.clone();
     let peer_db = db.clone();
     let titles_scopes = scopes.clone();
     let titles_db = db.clone();
+    let thread_search_scopes = scopes.clone();
+    let thread_search_db = db.clone();
     let link_scopes = scopes.clone();
     let link_db = db.clone();
     let turn_item_scopes = scopes.clone();
     let turn_item_db = db.clone();
+    let projection_scopes = scopes.clone();
+    let projection_db = db.clone();
+    let family_scopes = scopes.clone();
+    let family_db = db.clone();
+    let archived_scopes = scopes.clone();
+    let archived_db = db.clone();
+    let older_scopes = scopes.clone();
+    let older_db = db.clone();
+    let turn_diff_scopes = scopes.clone();
+    let turn_diff_db = db.clone();
+    let turn_diff_git = git.clone();
+    let full_diff_scopes = scopes.clone();
+    let full_diff_db = db.clone();
+    let full_diff_git = git.clone();
     let issue_scopes = scopes.clone();
     let issue_db = db.clone();
     let pr_link_scopes = scopes.clone();
@@ -529,12 +650,32 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let list_indexes = state.search_indexes.clone();
     let scan_scopes = scopes.clone();
     let scan_settings = state.settings.clone();
+    let get_settings_scopes = scopes.clone();
+    let get_settings_source = state.settings.clone();
     let branch_scopes = scopes.clone();
     let branch_vcs = state.vcs.clone();
     let status_scopes = scopes.clone();
     let status_vcs = state.vcs.clone();
     let refresh_status_scopes = scopes.clone();
     let refresh_status_vcs = state.vcs.clone();
+    let create_ref_scopes = scopes.clone();
+    let create_ref_vcs = state.vcs.clone();
+    let create_ref_git = git.clone();
+    let init_scopes = scopes.clone();
+    let init_vcs = state.vcs.clone();
+    let init_git = git.clone();
+    let create_worktree_scopes = scopes.clone();
+    let create_worktree_vcs = state.vcs.clone();
+    let create_worktree_git = git.clone();
+    let remove_worktree_scopes = scopes.clone();
+    let remove_worktree_vcs = state.vcs.clone();
+    let remove_worktree_git = git.clone();
+    let pull_scopes = scopes.clone();
+    let pull_vcs = state.vcs.clone();
+    let pull_git = git.clone();
+    let switch_ref_scopes = scopes.clone();
+    let switch_ref_vcs = state.vcs.clone();
+    let switch_ref_git = git.clone();
     Router::new()
         .stream(SUBSCRIBE_VCS_STATUS, move |payload, _| {
             if let Err(failure) = require_scope(&status_scopes, "orchestration:read") {
@@ -554,6 +695,72 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 crate::vcs_status::owner::refresh_status(&vcs, cwd, local_only)
                     .await
                     .map_err(|_| hand_back())
+            }
+            .boxed()
+        })
+        .unary(VCS_CREATE_REF, move |payload, _| {
+            let scopes = create_ref_scopes.clone();
+            let vcs = create_ref_vcs.clone();
+            let git = create_ref_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::create_ref(&vcs, git, &payload).await
+            }
+            .boxed()
+        })
+        .unary(VCS_INIT, move |payload, _| {
+            let scopes = init_scopes.clone();
+            let vcs = init_vcs.clone();
+            let git = init_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::init(&vcs, git, &payload).await
+            }
+            .boxed()
+        })
+        .unary(VCS_CREATE_WORKTREE, move |payload, _| {
+            let scopes = create_worktree_scopes.clone();
+            let vcs = create_worktree_vcs.clone();
+            let git = create_worktree_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::create_worktree(&vcs, git, &payload).await
+            }
+            .boxed()
+        })
+        .unary(VCS_REMOVE_WORKTREE, move |payload, _| {
+            let scopes = remove_worktree_scopes.clone();
+            let vcs = remove_worktree_vcs.clone();
+            let git = remove_worktree_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::remove_worktree(&vcs, git, &payload).await
+            }
+            .boxed()
+        })
+        .unary(VCS_PULL, move |payload, _| {
+            let scopes = pull_scopes.clone();
+            let vcs = pull_vcs.clone();
+            let git = pull_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::pull(&vcs, git, &payload).await
+            }
+            .boxed()
+        })
+        .unary(VCS_SWITCH_REF, move |payload, _| {
+            let scopes = switch_ref_scopes.clone();
+            let vcs = switch_ref_vcs.clone();
+            let git = switch_ref_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::switch_ref(&vcs, git, &payload).await
             }
             .boxed()
         })
@@ -770,6 +977,87 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
             }
             .boxed()
         })
+        .unary(GET_THREAD_FAMILY, move |payload, _| {
+            let scopes = family_scopes.clone();
+            let db = family_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
+                read_db(move || {
+                    db.read(|connection| {
+                        crate::shell_snapshot_rpcs::thread_family(connection, &thread_id)
+                    })
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(GET_ARCHIVED_SHELL_SNAPSHOT, move |_payload, _| {
+            let scopes = archived_scopes.clone();
+            let db = archived_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                read_db(move || db.read(crate::shell_snapshot_rpcs::archived_shell_snapshot)).await
+            }
+            .boxed()
+        })
+        .unary(GET_OLDER_SETTLED_THREADS, move |payload, _| {
+            let scopes = older_scopes.clone();
+            let db = older_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let Some(query) = crate::older_settled::parse_input(&payload) else {
+                    return Err(hand_back());
+                };
+                read_db(move || {
+                    db.read(|connection| {
+                        crate::shell_snapshot_rpcs::older_settled_page(connection, &query)
+                    })
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(SEARCH_THREADS, move |payload, _| {
+            let scopes = thread_search_scopes.clone();
+            let db = thread_search_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let request = crate::thread_search_rpcs::parse_search_threads(&payload)
+                    .ok_or_else(hand_back)?;
+                let now = crate::thread_search_rpcs::now_ms();
+                read_db(move || {
+                    db.read(|connection| {
+                        crate::thread_search_rpcs::search_threads_rpc_answer(
+                            connection, &request, now,
+                        )
+                    })
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(GET_THREAD_PROJECTION, move |payload, _| {
+            let scopes = projection_scopes.clone();
+            let db = projection_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
+                let answer = tokio::task::spawn_blocking(move || {
+                    db.read(|connection| {
+                        crate::thread_projection_rpcs::answer(connection, &thread_id)
+                    })
+                })
+                .await
+                .map_err(|join| Failure::Die(json!(join.to_string())))?;
+                match answer {
+                    Some(Ok(projection)) => Ok(projection),
+                    Some(Err(error)) => Err(Failure::Fail(error)),
+                    None => Err(hand_back()),
+                }
+            }
+            .boxed()
+        })
         .unary(GET_TURN_ITEM, move |payload, _| {
             let scopes = turn_item_scopes.clone();
             let db = turn_item_db.clone();
@@ -781,6 +1069,29 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     db.read(|connection| crate::turn_item::answer(connection, &thread_id, &item_id))
                 })
                 .await
+            }
+            .boxed()
+        })
+        .unary(GET_TURN_DIFF, move |payload, _| {
+            let scopes = turn_diff_scopes.clone();
+            let db = turn_diff_db.clone();
+            let git = turn_diff_git.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let request = crate::turn_diff::Request::turn(&payload).ok_or_else(hand_back)?;
+                answer_turn_diff(db, git, request).await
+            }
+            .boxed()
+        })
+        .unary(GET_FULL_THREAD_DIFF, move |payload, _| {
+            let scopes = full_diff_scopes.clone();
+            let db = full_diff_db.clone();
+            let git = full_diff_git.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let request =
+                    crate::turn_diff::Request::full_thread(&payload).ok_or_else(hand_back)?;
+                answer_turn_diff(db, git, request).await
             }
             .boxed()
         })
@@ -948,6 +1259,22 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
             }
             .boxed()
         })
+        .unary(GET_SETTINGS, move |_, _| {
+            let scopes = get_settings_scopes.clone();
+            let settings = get_settings_source.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                read_db(move || {
+                    crate::server_settings::get_settings(
+                        &settings.path,
+                        settings.managed_policy,
+                        settings_client,
+                    )
+                })
+                .await
+            }
+            .boxed()
+        })
         .unary(PEER_LINK_NAMES, move |_, _| {
             let scopes = peer_scopes.clone();
             let db = peer_db.clone();
@@ -987,6 +1314,25 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     db.read(|connection| crate::inference::usage(connection, &window, now?))
                 })
                 .await
+            }
+            .boxed()
+        })
+        .unary(GET_USAGE_SUMMARY, move |payload, _| {
+            let scopes = usage_summary_scopes.clone();
+            let sources = crate::usage_instances::SummarySources {
+                settings: usage_summary_settings.clone(),
+                files: usage_summary_files.clone(),
+                db: usage_summary_db.clone(),
+                node: usage_summary_vcs.node().clone(),
+            };
+            async move {
+                require_scope(&scopes, "diagnostics:read")?;
+                if let Some(error) = crate::usage_summary::window_error(&payload) {
+                    return Err(Failure::Fail(error));
+                }
+                crate::usage_instances::answer(payload, sources)
+                    .await
+                    .ok_or_else(hand_back)
             }
             .boxed()
         })
@@ -1209,6 +1555,19 @@ mod tests {
     }
 
     #[test]
+    fn usage_summary_takes_every_valid_input() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": GET_USAGE_SUMMARY, "payload": payload, "headers": [] });
+        let input = |since_day: &str| json!({ "sinceDay": since_day, "untilDay": "2026-03-08", "timeZone": "UTC" });
+        assert!(is_local(&request(input("2026-03-09")), &session));
+        assert!(is_local(&request(input("2026-03-00")), &session));
+        // The handler scans or hands back.
+        assert!(is_local(&request(input("2026-03-01")), &session));
+        assert!(!is_local(&request(json!(null)), &session));
+        assert!(may_hand_back(GET_USAGE_SUMMARY));
+    }
+
+    #[test]
     fn takes_list_entries_forms_node_decodes() {
         let session = Session::new(Arc::new(Router::new()), Vec::new());
         let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": LIST_ENTRIES, "payload": payload, "headers": [] });
@@ -1348,6 +1707,52 @@ mod tests {
             &session
         ));
         assert!(may_hand_back(GET_TURN_ITEM));
+    }
+
+    #[test]
+    fn takes_only_valid_shell_snapshot_rpcs_input() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |tag: &str, payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        assert!(is_local(
+            &request(GET_THREAD_FAMILY, json!({ "threadId": "t-1" })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(GET_THREAD_FAMILY, json!({ "threadId": " t-1" })),
+            &session
+        ));
+        assert!(!is_local(&request(GET_THREAD_FAMILY, json!({})), &session));
+        assert!(is_local(
+            &request(GET_ARCHIVED_SHELL_SNAPSHOT, json!({})),
+            &session
+        ));
+        assert!(!is_local(
+            &request(GET_ARCHIVED_SHELL_SNAPSHOT, json!(null)),
+            &session
+        ));
+        let before = json!({ "settledAt": "2026-01-01T00:00:00.000Z" });
+        assert!(is_local(
+            &request(
+                GET_OLDER_SETTLED_THREADS,
+                json!({ "before": before, "limit": 10 })
+            ),
+            &session
+        ));
+        assert!(!is_local(
+            &request(
+                GET_OLDER_SETTLED_THREADS,
+                json!({ "before": before, "limit": 51 })
+            ),
+            &session
+        ));
+        for tag in [
+            GET_THREAD_FAMILY,
+            GET_ARCHIVED_SHELL_SNAPSHOT,
+            GET_OLDER_SETTLED_THREADS,
+        ] {
+            assert!(may_hand_back(tag));
+            assert!(crate::rpc_scopes::required_scope(tag).is_some(), "{tag}");
+        }
     }
 
     #[test]

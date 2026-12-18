@@ -1,0 +1,51 @@
+{
+  "projectSettingsFolded": true,
+  "usageLimitSources": {
+    "proxy": {
+      "kind": "cliproxy",
+      "url": " http://127.0.0.1:59317 ",
+      "managementKey": "••••••",
+      "extra": 1
+    },
+    "meter": {
+      "kind": "http",
+      "label": "  Meter  ",
+      "url": "https://usage.example.test/v1",
+      "managementKey": {
+        "provider": "vault",
+        "reference": " op://Fake/meter/key ",
+        "extra": 1
+      }
+    },
+    "quiet": {
+      "kind": "http",
+      "url": "https://quiet.example.test",
+      "managementKey": "",
+      "enabled": false
+    },
+    "nofile": {
+      "kind": "cliproxy",
+      "url": "http://127.0.0.1:59318",
+      "managementKey": "••••••",
+      "enabled": false
+    },
+    "empty": {
+      "kind": "cliproxy",
+      "url": "http://127.0.0.1:59319",
+      "managementKey": "••••••",
+      "enabled": false
+    },
+    "bare": {
+      "kind": "cliproxy",
+      "label": "Bare",
+      "url": "http://127.0.0.1:59320",
+      "enabled": false
+    },
+    "hidden": {
+      "kind": "http",
+      "url": "https://hidden.example.test",
+      "managementKey": "••••••",
+      "enabled": false
+    }
+  }
+}

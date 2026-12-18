@@ -1,0 +1,22 @@
+{
+  "projectSettingsFolded": true,
+  "textGenerationModelSelection": { "instanceId": "writer", "model": "test-model" },
+  "textGenerators": {
+    "writer": {
+      "kind": "openaiCompatible",
+      "label": "  Writer  ",
+      "baseUrl": " https://llm.example.test/v1 ",
+      "apiKey": "\u2022\u2022\u2022\u2022\u2022\u2022",
+      "extra": 1
+    },
+    "claudeish": {
+      "kind": "anthropic",
+      "baseUrl": "http://127.0.0.1:59408",
+      "apiKey": { "provider": "vault", "reference": " op://Fake/claudeish/key ", "extra": 1 },
+      "enabled": false
+    },
+    "nofile": { "kind": "anthropic", "baseUrl": "http://localhost:59409/", "apiKey": "\u2022\u2022\u2022\u2022\u2022\u2022", "enabled": false },
+    "empty": { "kind": "openaiCompatible", "baseUrl": "http://127.0.0.1:59410/v1", "apiKey": "\u2022\u2022\u2022\u2022\u2022\u2022", "enabled": false },
+    "bare": { "kind": "openaiCompatible", "baseUrl": "http://127.0.0.1:59411/v1" }
+  }
+}

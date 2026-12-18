@@ -147,6 +147,15 @@ export class GitWorkflowService extends Context.Service<
     readonly switchRef: (
       input: VcsSwitchRefInput,
     ) => Effect.Effect<VcsSwitchRefResult, GitCommandError>;
+    /**
+     * Runs `effect` under the checkout lease `switchRef` and `createRef` with `switchRef` hold:
+     * the workspace lease on the real path of `cwd`'s repository root. For ortresd, which runs
+     * those writes in this server's place.
+     */
+    readonly withCheckoutLease: <A, E>(
+      cwd: string,
+      effect: Effect.Effect<A, E>,
+    ) => Effect.Effect<A, E | GitCommandError>;
     readonly renameBranch: (input: {
       readonly exactName?: boolean;
       readonly cwd: string;
@@ -205,6 +214,12 @@ export const make = Effect.gen(function* () {
     fileSystem.realPath(rootPath).pipe(
       Effect.orElseSucceed(() => rootPath),
       Effect.flatMap((cwd) => withWorkspaceLease(cwd, effect)),
+    );
+
+  /** `withCheckoutLease` on `cwd`'s repository root, for ortresd's ref switches. */
+  const withRepositoryCheckoutLease = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
+    ensureGitCommand("GitWorkflowService.withCheckoutLease", cwd).pipe(
+      Effect.flatMap((handle) => withCheckoutLease(handle.repository.rootPath, effect)),
     );
 
   const ensureGit = Effect.fn("GitWorkflowService.ensureGit")(function* (
@@ -571,6 +586,7 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
+    withCheckoutLease: withRepositoryCheckoutLease,
     renameBranch: Effect.fn("GitWorkflowService.renameBranch")(function (input) {
       return ensureGit("GitWorkflowService.renameBranch", input.cwd).pipe(
         Effect.andThen(git.renameBranch(input)),

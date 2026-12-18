@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 2,
+  "snapshotSequence": 0,
+  "projection": {
+    "thread": {
+      "createdBy": "user",
+      "creationSource": "web",
+      "id": "turns",
+      "projectId": "project:one",
+      "title": "Thread turns",
+      "providerInstanceId": "codex",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "branch": null,
+      "worktreePath": null,
+      "activeProviderThreadId": null,
+      "lineage": { "parentThreadId": null, "relationshipToParent": null, "rootThreadId": "turns" },
+      "forkedFrom": null,
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T14:24:00.000Z",
+      "archivedAt": null,
+      "settledOverride": null,
+      "settledAt": null,
+      "lastVisitedAt": null,
+      "deletedAt": null
+    },
+    "runs": [
+      {
+        "id": "run-t14",
+        "threadId": "turns",
+        "ordinal": 14,
+        "providerInstanceId": "codex",
+        "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+        "providerThreadId": null,
+        "userMessageId": "message:run-t14",
+        "rootNodeId": null,
+        "activeAttemptId": null,
+        "status": "completed",
+        "requestedAt": "2026-01-01T00:14:00.000Z",
+        "startedAt": "2026-01-01T00:14:00.000Z",
+        "completedAt": "2026-01-01T00:15:00.000Z",
+        "checkpointId": null,
+        "contextHandoffId": null
+      }
+    ],
+    "attempts": [],
+    "nodes": [],
+    "subagents": [],
+    "providerSessions": [],
+    "providerThreads": [],
+    "providerTurns": [],
+    "runtimeRequests": [],
+    "messages": [],
+    "plans": [],
+    "turnItems": [
+      {
+        "id": "item-t14-answer",
+        "threadId": "turns",
+        "runId": "run-t14",
+        "nodeId": null,
+        "providerThreadId": null,
+        "providerTurnId": null,
+        "nativeItemRef": null,
+        "parentItemId": null,
+        "ordinal": 56,
+        "status": "completed",
+        "title": null,
+        "startedAt": "2026-01-01T00:56:00.000Z",
+        "completedAt": "2026-01-01T00:56:00.000Z",
+        "updatedAt": "2026-01-01T00:56:00.000Z",
+        "type": "assistant_message",
+        "messageId": "message:item-t14-answer",
+        "text": "answer",
+        "streaming": false
+      }
+    ],
+    "checkpointScopes": [],
+    "checkpoints": [],
+    "contextHandoffs": [],
+    "contextTransfers": [],
+    "visibleTurnItems": [
+      {
+        "position": 0,
+        "visibility": "local",
+        "sourceThreadId": "turns",
+        "sourceItemId": "item-t14-answer",
+        "item": {
+          "id": "item-t14-answer",
+          "threadId": "turns",
+          "runId": "run-t14",
+          "nodeId": null,
+          "providerThreadId": null,
+          "providerTurnId": null,
+          "nativeItemRef": null,
+          "parentItemId": null,
+          "ordinal": 56,
+          "status": "completed",
+          "title": null,
+          "startedAt": "2026-01-01T00:56:00.000Z",
+          "completedAt": "2026-01-01T00:56:00.000Z",
+          "updatedAt": "2026-01-01T00:56:00.000Z",
+          "type": "assistant_message",
+          "messageId": "message:item-t14-answer",
+          "text": "answer",
+          "streaming": false
+        }
+      }
+    ],
+    "updatedAt": "2026-01-01T14:24:00.000Z"
+  }
+}

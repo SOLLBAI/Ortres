@@ -76,6 +76,8 @@ vi.mock("./useAgentsWorkspace", () => ({
     dispatchEarlyHandoffs: vi.fn(),
     startQueuedTurn: vi.fn(),
     cancelQueuedTurn: vi.fn(),
+    heldTeamIds: new Set(),
+    heldFollowUpCounts: new Map(),
   }),
 }));
 

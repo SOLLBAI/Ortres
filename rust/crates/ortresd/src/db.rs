@@ -20,6 +20,12 @@ impl Store {
         }
     }
 
+    /// A connection of its own, for a long read that must not hold the shared one. `None`
+    /// while Node's migrations have not reached the expected head.
+    pub fn open_separate(&self) -> Option<Database> {
+        Database::open(&self.path, self.migration_head).ok()
+    }
+
     /// Runs `read` on the connection, opening it on first use. Node may print its
     /// listen line before its migrations finish, so a refused open is retried on
     /// the next call. `None` means Node answers.

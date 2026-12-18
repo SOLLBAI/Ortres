@@ -78,6 +78,7 @@ pub async fn handle(
             // An encrypted socket carries records ortresd cannot read.
             local: !has_query_param(query, "e2ee"),
             split_frames: has_query_param(query, FRAME_PARTS_QUERY_PARAM),
+            settings_client: crate::server_settings::SettingsClient::from_query(query),
         }
     };
     let upgrade = match protocol {
@@ -99,7 +100,11 @@ fn has_query_param(query: &str, name: &str) -> bool {
 #[derive(Clone, Copy)]
 enum Mode {
     Passthrough,
-    Rpc { local: bool, split_frames: bool },
+    Rpc {
+        local: bool,
+        split_frames: bool,
+        settings_client: crate::server_settings::SettingsClient,
+    },
 }
 
 async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: Arc<AppState>) {
@@ -108,6 +113,7 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
     if let Mode::Rpc {
         local: answer_locally,
         split_frames: split,
+        settings_client,
     } = mode
     {
         // Node writes the session's scopes first on every socket it gets from us.
@@ -119,7 +125,7 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
         split_frames = split;
         if answer_locally {
             local = Some(Session::new(
-                Arc::new(methods::router(scopes, &state)),
+                Arc::new(methods::router(scopes, &state, settings_client)),
                 Vec::new(),
             ));
         }

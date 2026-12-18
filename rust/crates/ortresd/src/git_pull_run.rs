@@ -24,8 +24,48 @@ fn handback_as_context_error(operation: &str, cwd: &str, args: &[String]) -> Git
     ))
 }
 
+/// The background status fetch of the branch's remote, which Node's `pullCurrentBranch`
+/// claims (if queued) or waits for (if running) before its own fetch
+/// (`claimStatusFetch` in `GitVcsDriverCore.ts`). The status fetches run in Node.
+pub trait StatusFetchClaim: Sync {
+    type Guard: Send;
+    /// Holds the claim until `settle`; `None` when it could not be taken, and then nothing
+    /// has been written yet.
+    fn claim(&self, remote: &str) -> impl Future<Output = Option<Self::Guard>> + Send;
+    /// Ends the claim. The claimed fetch is skipped only when `ok && !fetched_upstream_only`,
+    /// as Node settles it.
+    fn settle(
+        &self,
+        guard: Self::Guard,
+        ok: bool,
+        fetched_upstream_only: bool,
+    ) -> impl Future<Output = ()> + Send;
+}
+
+/// No status fetch to claim, for a caller that is alone with the repository.
+pub struct NoStatusFetchClaim;
+
+impl StatusFetchClaim for NoStatusFetchClaim {
+    type Guard = ();
+    async fn claim(&self, _remote: &str) -> Option<()> {
+        Some(())
+    }
+    async fn settle(&self, (): (), _ok: bool, _fetched_upstream_only: bool) {}
+}
+
 /// `pullCurrentBranch`: `VcsPullResult` JSON or the error.
 pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailure> {
+    pull_current_branch_claimed(git, cwd, &NoStatusFetchClaim).await
+}
+
+/// `pullCurrentBranch`, which reads `branch.<b>.remote` once the prechecks pass and claims
+/// that remote's status fetch before the pull. Every `GitFailure::HandBack` it returns is
+/// from before the pull ran.
+pub async fn pull_current_branch_claimed<C: StatusFetchClaim>(
+    git: &str,
+    cwd: &str,
+    claim: &C,
+) -> Result<Value, GitFailure> {
     // 1. Concurrently read branch and upstream
     let branch_run = GitRun {
         operation: "GitVcsDriver.pullCurrentBranch.branch",
@@ -159,7 +199,52 @@ pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailu
         }
     };
 
-    // 4. beforeSha
+    // 4. The remote whose status fetch the pull claims: `readConfigValue(branch.<b>.remote)`.
+    let remote_run = GitRun {
+        operation: "GitVcsDriver.readConfigValue",
+        cwd,
+        args: config_get_args(&branch_remote_key(&ref_name_str)),
+        env: Vec::new(),
+        stdin: None,
+        timeout: Some(crate::git_execute::DEFAULT_TIMEOUT),
+        max_output: crate::git_execute::DEFAULT_MAX_OUTPUT_BYTES,
+        append_truncation_marker: false,
+        allow_non_zero_exit: true,
+        fallback_error_detail: None,
+    };
+    let remote = parse_config_value(&execute_git(git, &remote_run).await?.stdout);
+    let guard = match remote {
+        Some(remote) => Some(claim.claim(&remote).await.ok_or(GitFailure::HandBack)?),
+        None => None,
+    };
+    let mut fetched_upstream_only = false;
+    let result = pull_claimed(
+        git,
+        cwd,
+        &ref_name_str,
+        upstream_ref.as_deref(),
+        &mut fetched_upstream_only,
+    )
+    .await;
+    if let Some(guard) = guard {
+        claim
+            .settle(guard, result.is_ok(), fetched_upstream_only)
+            .await;
+    }
+    result
+}
+
+/// The pull itself, once its remote's status fetch is claimed. `fetched_upstream_only` is
+/// set when the ref-lock retry fetched only the configured upstream, leaving the other
+/// remote-tracking refs stale.
+async fn pull_claimed(
+    git: &str,
+    cwd: &str,
+    ref_name_str: &str,
+    upstream_ref: Option<&str>,
+    fetched_upstream_only: &mut bool,
+) -> Result<Value, GitFailure> {
+    // 5. beforeSha
     let before_run = GitRun {
         operation: "GitVcsDriver.pullCurrentBranch.beforeSha",
         cwd,
@@ -178,7 +263,7 @@ pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailu
     };
     let before_sha = parse_sha(&before_res.stdout);
 
-    // 5. pull
+    // 6. pull
     let mut pull_args_vec = pull_args();
     let pull_run = GitRun {
         operation: "GitVcsDriver.pullCurrentBranch.pull",
@@ -204,10 +289,10 @@ pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailu
         Err(e) => return Err(e),
     };
 
-    // 6. retry on ref lock failure
+    // 7. retry on ref lock failure
     if result.exit_code != Some(0) && is_ref_lock_failure(&result.stderr) {
         // concurrently read remote, merge_refs, current_branch, current_sha
-        let remote_key = branch_remote_key(&ref_name_str);
+        let remote_key = branch_remote_key(ref_name_str);
         let remote_run2 = GitRun {
             operation: "GitVcsDriver.readConfigValue",
             cwd,
@@ -223,7 +308,7 @@ pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailu
         let merge_refs_run = GitRun {
             operation: "GitVcsDriver.pullCurrentBranch.mergeRefs",
             cwd,
-            args: merge_refs_args(&ref_name_str),
+            args: merge_refs_args(ref_name_str),
             env: Vec::new(),
             stdin: None,
             timeout: Some(crate::git_execute::DEFAULT_TIMEOUT),
@@ -271,7 +356,7 @@ pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailu
                 return Err(handback_as_context_error(
                     "GitVcsDriver.readConfigValue",
                     cwd,
-                    &config_get_args(&branch_remote_key(&ref_name_str)),
+                    &config_get_args(&branch_remote_key(ref_name_str)),
                 ));
             }
             Err(e) => return Err(e),
@@ -282,7 +367,7 @@ pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailu
                 return Err(handback_as_context_error(
                     "GitVcsDriver.pullCurrentBranch.mergeRefs",
                     cwd,
-                    &merge_refs_args(&ref_name_str),
+                    &merge_refs_args(ref_name_str),
                 ));
             }
             Err(e) => return Err(e),
@@ -318,7 +403,7 @@ pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailu
 
         if let Some(retry_vec) = retry_args(
             true,
-            &ref_name_str,
+            ref_name_str,
             remote_val.as_deref(),
             &merge_refs_vec,
             current_branch_val.as_deref(),
@@ -326,6 +411,7 @@ pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailu
             &before_sha,
         ) {
             pull_args_vec = retry_vec.clone();
+            *fetched_upstream_only = true;
             let retry_run = GitRun {
                 operation: "GitVcsDriver.pullCurrentBranch.pull",
                 cwd,
@@ -352,7 +438,7 @@ pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailu
         }
     }
 
-    // 7. If still non-zero
+    // 8. If still non-zero
     if result.exit_code != Some(0) {
         let detail = fetch_failure_detail(&result.stderr).unwrap_or("git pull failed");
         return Err(GitFailure::Error(exit_error(
@@ -366,7 +452,7 @@ pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailu
         )));
     }
 
-    // 8. afterSha
+    // 9. afterSha
     let after_run = GitRun {
         operation: "GitVcsDriver.pullCurrentBranch.afterSha",
         cwd,
@@ -394,8 +480,8 @@ pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailu
 
     Ok(pull_result(
         pull_status(&before_sha, &after_sha),
-        &ref_name_str,
-        upstream_ref.as_deref(),
+        ref_name_str,
+        upstream_ref,
     ))
 }
 
