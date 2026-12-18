@@ -71,14 +71,115 @@ pub struct PageInput {
     pub height: Option<Value>,
 }
 
+fn is_js_whitespace(character: char) -> bool {
+    matches!(
+        character,
+        '\u{0009}'..='\u{000d}'
+            | '\u{0020}'
+            | '\u{00a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{3000}'
+            | '\u{feff}'
+    )
+}
+
+fn js_trim(text: &str) -> &str {
+    text.trim_matches(is_js_whitespace)
+}
+
+fn radix_digit(byte: u8) -> Option<u32> {
+    match byte {
+        b'0'..=b'9' => Some(u32::from(byte - b'0')),
+        b'a'..=b'f' => Some(u32::from(byte - b'a') + 10),
+        b'A'..=b'F' => Some(u32::from(byte - b'A') + 10),
+        _ => None,
+    }
+}
+
+fn js_number_parse(text: &str) -> Option<f64> {
+    let trimmed = js_trim(text);
+    if trimmed.is_empty() {
+        return Some(0.0);
+    }
+    for (prefix, radix) in [
+        ("0x", 16.0),
+        ("0X", 16.0),
+        ("0b", 2.0),
+        ("0B", 2.0),
+        ("0o", 8.0),
+        ("0O", 8.0),
+    ] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if rest.is_empty() {
+                return None;
+            }
+            let mut value = 0.0;
+            for byte in rest.bytes() {
+                let digit = radix_digit(byte)?;
+                if f64::from(digit) >= radix {
+                    return None;
+                }
+                value = value * radix + f64::from(digit);
+            }
+            return Some(value);
+        }
+    }
+    match trimmed {
+        "Infinity" | "+Infinity" => return Some(f64::INFINITY),
+        "-Infinity" => return Some(f64::NEG_INFINITY),
+        _ => {}
+    }
+    let bytes = trimmed.as_bytes();
+    let mut index = 0usize;
+    if matches!(bytes.first(), Some(b'+' | b'-')) {
+        index += 1;
+    }
+    let mut digits = 0usize;
+    while index < bytes.len() && bytes[index].is_ascii_digit() {
+        digits += 1;
+        index += 1;
+    }
+    if index < bytes.len() && bytes[index] == b'.' {
+        index += 1;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            digits += 1;
+            index += 1;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    if index < bytes.len() && matches!(bytes[index], b'e' | b'E') {
+        index += 1;
+        if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
+            index += 1;
+        }
+        let mut exponent_digits = 0usize;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            exponent_digits += 1;
+            index += 1;
+        }
+        if exponent_digits == 0 {
+            return None;
+        }
+    }
+    if index != bytes.len() {
+        return None;
+    }
+    trimmed.parse::<f64>().ok()
+}
+
 fn height_matches(page_height: f64, input_height: &Option<Value>) -> bool {
-    if let Some(Value::String(text)) = input_height
-        && !text.trim().is_empty()
-    {
-        return text
-            .trim()
-            .parse::<f64>()
-            .is_ok_and(|height| height == page_height);
+    if let Some(Value::String(text)) = input_height {
+        if js_trim(text).is_empty() {
+            return false;
+        }
+        return js_number_parse(text).is_some_and(|height| height == page_height);
     }
     match input_height {
         Some(Value::Number(number)) => number.as_f64() == Some(page_height),
@@ -607,6 +708,76 @@ mod tests {
                 None
             ),
             None
+        );
+    }
+
+    #[test]
+    fn js_number_parse_matches_number_conversion() {
+        assert_eq!(js_number_parse("0x10"), Some(16.0));
+        assert_eq!(js_number_parse(" 0X1f "), Some(31.0));
+        assert_eq!(js_number_parse("0b101"), Some(5.0));
+        assert_eq!(js_number_parse("0o17"), Some(15.0));
+        assert_eq!(js_number_parse(" 16 "), Some(16.0));
+        assert_eq!(js_number_parse("+16.5"), Some(16.5));
+        assert_eq!(js_number_parse("-1e2"), Some(-100.0));
+        assert_eq!(js_number_parse(""), Some(0.0));
+        assert_eq!(js_number_parse(" \t\n"), Some(0.0));
+        assert_eq!(js_number_parse("Infinity"), Some(f64::INFINITY));
+        assert_eq!(js_number_parse("+Infinity"), Some(f64::INFINITY));
+        assert_eq!(js_number_parse("-Infinity"), Some(f64::NEG_INFINITY));
+        assert_eq!(js_number_parse("0x"), None);
+        assert_eq!(js_number_parse("0xgg"), None);
+        assert_eq!(js_number_parse("0b102"), None);
+        assert_eq!(js_number_parse("infinity"), None);
+        assert_eq!(js_number_parse("NaN"), None);
+        assert_eq!(js_number_parse("16px"), None);
+        assert_eq!(js_number_parse("+0x10"), None);
+    }
+
+    #[test]
+    fn height_matches_uses_javascript_number_conversion() {
+        let hex = Some(Value::String("0x10".to_owned()));
+        assert!(height_matches(16.0, &hex));
+        assert!(height_matches(
+            16.0,
+            &Some(Value::String(" 0x10 ".to_owned()))
+        ));
+        let page_from_hex = js_number_parse("0x10").unwrap();
+        assert!(height_matches(page_from_hex, &hex));
+        assert!(!height_matches(
+            16.0,
+            &Some(Value::String("0x11".to_owned()))
+        ));
+        assert!(!height_matches(
+            16.0,
+            &Some(Value::String("   ".to_owned()))
+        ));
+
+        let sessions = layer();
+        let thread_id = "thread-height";
+        let reference = HtmlRenderReference {
+            attachment_id: "att-1".to_owned(),
+            title: "Title".to_owned(),
+            height: 16.0,
+            heights: None,
+        };
+        sessions.record_html_render(
+            thread_id,
+            "<p>hi</p>",
+            Some("/page"),
+            "Title",
+            16.0,
+            reference.clone(),
+        );
+        let input = PageInput {
+            html: None,
+            path: Some(json!("/page")),
+            title: Some(json!("Title")),
+            height: hex,
+        };
+        assert_eq!(
+            sessions.take_html_render(thread_id, &input, None),
+            Some(reference)
         );
     }
 }
