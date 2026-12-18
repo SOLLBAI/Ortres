@@ -23,6 +23,9 @@ const GET_THREAD_TITLES: &str = "orchestration.getThreadTitles";
 const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
 const GET_TURN_ITEM: &str = "orchestration.getTurnItem";
 const GET_WORKFLOW_SCRIPT: &str = "orchestration.getWorkflowScript";
+const GET_THREAD_FAMILY: &str = "orchestration.getThreadFamily";
+const GET_ARCHIVED_SHELL_SNAPSHOT: &str = "orchestration.getArchivedShellSnapshot";
+const GET_OLDER_SETTLED_THREADS: &str = "orchestration.getOlderSettledThreads";
 const LIST_REFS: &str = "vcs.listRefs";
 const REVIEW_BRANCH_COMMITS: &str = "review.getBranchCommits";
 const GET_DIFF_FILE_CONTENTS: &str = "review.getDiffFileContents";
@@ -83,6 +86,16 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(is_valid_thread_ids)
                     }
                     Some(GET_TURN_ITEM) => payload.is_some_and(is_valid_get_turn_item),
+                    Some(GET_THREAD_FAMILY) => payload.is_some_and(|payload| {
+                        payload
+                            .get("threadId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| !id.is_empty() && is_untrimmed(id))
+                    }),
+                    Some(GET_ARCHIVED_SHELL_SNAPSHOT) => payload.is_some_and(Value::is_object),
+                    Some(GET_OLDER_SETTLED_THREADS) => payload.is_some_and(|payload| {
+                        crate::older_settled::parse_input(payload).is_some()
+                    }),
                     Some(SUBSCRIBE_VCS_BRANCH) => payload.is_some_and(is_valid_vcs_status_input),
                     Some(SUBSCRIBE_VCS_STATUS) => payload.is_some_and(|payload| {
                         is_valid_vcs_status_input(payload)
@@ -384,6 +397,9 @@ pub fn may_hand_back(tag: &str) -> bool {
             | GET_THREAD_TITLES
             | GET_THREAD_LINK_METADATA
             | GET_TURN_ITEM
+            | GET_THREAD_FAMILY
+            | GET_ARCHIVED_SHELL_SNAPSHOT
+            | GET_OLDER_SETTLED_THREADS
             | GET_WORKFLOW_SCRIPT
             | LIST_REFS
             | REVIEW_BRANCH_COMMITS
@@ -495,6 +511,12 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let link_db = db.clone();
     let turn_item_scopes = scopes.clone();
     let turn_item_db = db.clone();
+    let family_scopes = scopes.clone();
+    let family_db = db.clone();
+    let archived_scopes = scopes.clone();
+    let archived_db = db.clone();
+    let older_scopes = scopes.clone();
+    let older_db = db.clone();
     let issue_scopes = scopes.clone();
     let issue_db = db.clone();
     let pr_link_scopes = scopes.clone();
@@ -764,6 +786,47 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 read_db(move || {
                     db.read(|connection| {
                         crate::thread_titles::link_metadata_answer(connection, &ids)
+                    })
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(GET_THREAD_FAMILY, move |payload, _| {
+            let scopes = family_scopes.clone();
+            let db = family_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
+                read_db(move || {
+                    db.read(|connection| {
+                        crate::shell_snapshot_rpcs::thread_family(connection, &thread_id)
+                    })
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(GET_ARCHIVED_SHELL_SNAPSHOT, move |_payload, _| {
+            let scopes = archived_scopes.clone();
+            let db = archived_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                read_db(move || db.read(crate::shell_snapshot_rpcs::archived_shell_snapshot)).await
+            }
+            .boxed()
+        })
+        .unary(GET_OLDER_SETTLED_THREADS, move |payload, _| {
+            let scopes = older_scopes.clone();
+            let db = older_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let Some(query) = crate::older_settled::parse_input(&payload) else {
+                    return Err(hand_back());
+                };
+                read_db(move || {
+                    db.read(|connection| {
+                        crate::shell_snapshot_rpcs::older_settled_page(connection, &query)
                     })
                 })
                 .await
@@ -1348,6 +1411,52 @@ mod tests {
             &session
         ));
         assert!(may_hand_back(GET_TURN_ITEM));
+    }
+
+    #[test]
+    fn takes_only_valid_shell_snapshot_rpcs_input() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |tag: &str, payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        assert!(is_local(
+            &request(GET_THREAD_FAMILY, json!({ "threadId": "t-1" })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(GET_THREAD_FAMILY, json!({ "threadId": " t-1" })),
+            &session
+        ));
+        assert!(!is_local(&request(GET_THREAD_FAMILY, json!({})), &session));
+        assert!(is_local(
+            &request(GET_ARCHIVED_SHELL_SNAPSHOT, json!({})),
+            &session
+        ));
+        assert!(!is_local(
+            &request(GET_ARCHIVED_SHELL_SNAPSHOT, json!(null)),
+            &session
+        ));
+        let before = json!({ "settledAt": "2026-01-01T00:00:00.000Z" });
+        assert!(is_local(
+            &request(
+                GET_OLDER_SETTLED_THREADS,
+                json!({ "before": before, "limit": 10 })
+            ),
+            &session
+        ));
+        assert!(!is_local(
+            &request(
+                GET_OLDER_SETTLED_THREADS,
+                json!({ "before": before, "limit": 51 })
+            ),
+            &session
+        ));
+        for tag in [
+            GET_THREAD_FAMILY,
+            GET_ARCHIVED_SHELL_SNAPSHOT,
+            GET_OLDER_SETTLED_THREADS,
+        ] {
+            assert!(may_hand_back(tag));
+            assert!(crate::rpc_scopes::required_scope(tag).is_some(), "{tag}");
+        }
     }
 
     #[test]

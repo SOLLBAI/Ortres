@@ -6,7 +6,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { OrchestrationV2ThreadShell, OrchestrationV2ThreadShellSnapshot } from "@ortres/contracts";
+import {
+  OrchestrationV2ArchivedShellSnapshot,
+  OrchestrationV2OlderSettledThreadsPage,
+  OrchestrationV2ThreadFamily,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadShellSnapshot,
+} from "@ortres/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,12 +21,22 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "./src/persistence/Sqlite.ts";
 import * as ProjectionStore from "./src/orchestration-v2/ProjectionStore.ts";
+import {
+  loadOlderSettledThreadsPage,
+  loadShellSnapshotParts,
+} from "./src/orchestration-v2/ShellStream.ts";
+import * as OrchestrationEventStore from "./src/persistence/OrchestrationEventStore.ts";
 
 const outDir = process.argv[2] ?? "out";
 fs.mkdirSync(outDir, { recursive: true });
 
 const encodeSnapshot = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadShellSnapshot));
 const encodeShell = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadShell));
+const encodeFamily = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadFamily));
+const encodeOlderPage = Schema.encodeSync(
+  Schema.toCodecJson(OrchestrationV2OlderSettledThreadsPage),
+);
+const encodeArchived = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ArchivedShellSnapshot));
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const at = (minutes: number) => DateTime.makeUnsafe(T0 + minutes * 60_000);
@@ -671,6 +687,25 @@ const buildWorld2 = (w: World) =>
     yield* insertEvents(7, 0);
   });
 
+// World 3: older settled threads for getOlderSettledThreads.
+const buildWorld3 = (w: World) =>
+  Effect.gen(function* () {
+    const settled = (minutes: number) => ({ settledOverride: "settled", settledAt: at(minutes) });
+    yield* w.thread("s1", settled(30));
+    yield* w.run("s1", "run-s1-1", 1, "completed");
+    yield* w.userItem("s1", "run-s1-1", "item-s1-1", 1);
+    yield* w.thread("s2", settled(31));
+    yield* w.thread("s3", { projectId: "project:two", ...settled(31) });
+    yield* w.thread("s4", {
+      ...settled(32),
+      lineage: { parentThreadId: "s1", relationshipToParent: "subagent", rootThreadId: "s1" },
+    });
+    yield* w.thread("s5", { ...settled(33), archivedAt: at(34) });
+    yield* w.thread("s6", {});
+    yield* w.thread("s7", { ...settled(29), tags: ["agents-team-session"] });
+    yield* insertEvents(4, 2);
+  });
+
 const quote = (value: unknown): string => {
   if (value === null || value === undefined) return "NULL";
   if (typeof value === "number" || typeof value === "bigint") return String(value);
@@ -683,7 +718,7 @@ const dumpDatabase = Effect.gen(function* () {
   const objects = yield* sql<{ type: string; name: string; tbl_name: string; sql: string }>`
     SELECT type, name, tbl_name, sql FROM sqlite_master
     WHERE sql IS NOT NULL AND type IN ('table', 'index')
-      AND (tbl_name LIKE 'orchestration_v2_projection_%' OR tbl_name = 'orchestration_events')
+      AND (tbl_name LIKE 'orchestration_v2_projection_%' OR tbl_name IN ('orchestration_events', 'projection_projects'))
     ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, rowid`;
   const tables = objects.filter(
     (object) => object.type === "table" && !/CREATE VIRTUAL TABLE/i.test(object.sql),
@@ -712,11 +747,62 @@ const dumpDatabase = Effect.gen(function* () {
   return { ddl, data: inserts.join("\n") };
 });
 
+type RpcCases = {
+  readonly family: ReadonlyArray<string>;
+  readonly older: ReadonlyArray<readonly [string, Any]>;
+};
+
+const recordRpcs = (name: string, rpc: RpcCases) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const answers: Record<string, unknown> = {};
+    // getOrchestrationV2ArchivedShellSnapshot; these worlds hold no projects, so the
+    // enrichment of their shells has nothing to add.
+    const archived = yield* loadShellSnapshotParts({
+      sql,
+      readThreads: store.readShellSnapshot({ location: "archive" }),
+      listProjects: Effect.succeed([]),
+      latestSequence: events.latestApplicationSequence,
+    });
+    answers["archived"] = encodeArchived({
+      schemaVersion: archived.threads.schemaVersion,
+      snapshotSequence: archived.snapshotSequence,
+      projects: archived.projects,
+      threads: archived.threads.archivedThreads,
+    });
+    for (const threadId of rpc.family) {
+      // readOmittableShellRows({ familyOf })
+      const family = yield* loadShellSnapshotParts({
+        sql,
+        readThreads: store.readShellSnapshot({ location: "active", familyOf: threadId as never }),
+        listProjects: Effect.succeed([]),
+        latestSequence: events.latestApplicationSequence,
+      });
+      answers[`family:${threadId}`] = encodeFamily({
+        snapshotSequence: family.snapshotSequence,
+        threads: family.threads.threads,
+      });
+    }
+    for (const [caseName, input] of rpc.older) {
+      const page = yield* loadOlderSettledThreadsPage({
+        sql,
+        listThreads: store.listOlderSettledThreads(input as never),
+        readThreads: (threadIds) => store.readShellSnapshot({ location: "active", threadIds }),
+        latestSequence: events.latestApplicationSequence,
+      });
+      answers[`older:${caseName}`] = { input, output: encodeOlderPage(page) };
+    }
+    fs.writeFileSync(path.join(outDir, `${name}_rpcs.json`), `${JSON.stringify(answers)}\n`);
+  });
+
 const record = (
   name: string,
   build: (w: World) => Effect.Effect<void, unknown, SqlClient.SqlClient>,
   cases: ReadonlyArray<readonly [string, ProjectionStore.ShellSnapshotOptions | undefined]>,
   ids: ReadonlyArray<string>,
+  rpc: RpcCases,
 ) =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -740,8 +826,13 @@ const record = (
       path.join(outDir, `${name}_thread_shells.json`),
       `${JSON.stringify(shells)}\n`,
     );
+    yield* recordRpcs(name, rpc);
   }).pipe(
-    Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory))),
+    Effect.provide(
+      Layer.mergeAll(ProjectionStore.layer, OrchestrationEventStore.layer).pipe(
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+      ),
+    ),
   );
 
 const program = Effect.gen(function* () {
@@ -758,6 +849,7 @@ const program = Effect.gen(function* () {
       ["thread_ids", { threadIds: ["h", "a", "g", "zz"] as never }],
     ],
     ["a", "b", "c", "d", "e", "f", "g", "h", "zz"],
+    { family: ["b", "a", "g", "zz"], older: [] },
   );
   yield* record(
     "world2",
@@ -772,7 +864,22 @@ const program = Effect.gen(function* () {
       ["thread_ids", { threadIds: ["p3", "k4"] as never }],
     ],
     ["p1", "p2", "p3", "p4", "p5", "p6", "k1", "k2", "k3", "k4", "zz"],
+    { family: ["p3", "k2"], older: [] },
   );
+  const before = { settledAt: "2026-01-02T00:00:00.000Z" };
+  yield* record("world3", buildWorld3, [["default", undefined]], ["s1", "s4"], {
+    family: ["s4"],
+    older: [
+      ["page", { before, limit: 10 }],
+      ["counts", { before, limit: 0 }],
+      ["cursor", { before: { settledAt: iso(31), threadId: "s2" }, limit: 10 }],
+      ["strict", { before: { settledAt: iso(31) }, limit: 1 }],
+      ["projects", { before, projectIds: ["project:two"], limit: 5 }],
+      ["projects_counts", { before, projectIds: ["project:one", "project:two"], limit: 0 }],
+      ["no_projects", { before, projectIds: [], limit: 5 }],
+      ["empty", { before: { settledAt: "2025-01-01T00:00:00.000Z" }, limit: 5 }],
+    ],
+  });
 });
 
 Effect.runPromise(program as never).then(

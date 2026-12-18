@@ -1738,6 +1738,7 @@ dependencies = [
  "ortres-fs",
  "ortres-paths",
  "ortres-protocol",
+ "ortres-store",
  "pretty_assertions",
  "reqwest",
  "rusqlite",

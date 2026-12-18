@@ -78,6 +78,7 @@ mod rpc_scopes;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
+mod shell_snapshot_rpcs;
 mod sidecar;
 mod socket;
 #[path = "environment/stale_while_revalidate.rs"]
