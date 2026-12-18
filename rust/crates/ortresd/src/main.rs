@@ -104,6 +104,10 @@ mod settings_plain;
 mod settings_secret_value;
 mod sidecar;
 mod socket;
+mod speech {
+    #[path = "platform.rs"]
+    pub mod platform;
+}
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 mod task_detail;
