@@ -94,6 +94,7 @@ mod turn_item;
 mod usage_aggregator;
 mod usage_pricing;
 mod usage_records;
+mod usage_summary;
 mod vcs_branch;
 mod vcs_status;
 mod webhook_deliveries;

@@ -16,6 +16,7 @@ const GET_METADATA: &str = "filesystem.getMetadata";
 const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
 const GET_INFERENCE_USAGE: &str = "server.getInferenceUsage";
+const GET_USAGE_SUMMARY: &str = "server.getUsageSummary";
 const PEER_LINK_NAMES: &str = "peerLinks.names";
 const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
 const BROWSE: &str = "filesystem.browse";
@@ -123,6 +124,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             Some("24h" | "7d")
                         )
                     }),
+                    // Only the window errors; every summary is scanned in Node.
+                    Some(GET_USAGE_SUMMARY) => payload.is_some_and(crate::usage_summary::is_local),
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -378,6 +381,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | SEARCH_ENTRIES
             | GET_THREAD_INFERENCE_REQUEST
             | GET_INFERENCE_USAGE
+            | GET_USAGE_SUMMARY
             | PEER_LINK_NAMES
             | LIST_IGNORED_FILES
             | BROWSE
@@ -486,6 +490,7 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
     let usage_scopes = scopes.clone();
+    let usage_summary_scopes = scopes.clone();
     let usage_db = db.clone();
     let peer_scopes = scopes.clone();
     let peer_db = db.clone();
@@ -990,6 +995,17 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
             }
             .boxed()
         })
+        .unary(GET_USAGE_SUMMARY, move |payload, _| {
+            let scopes = usage_summary_scopes.clone();
+            async move {
+                require_scope(&scopes, "diagnostics:read")?;
+                match crate::usage_summary::window_error(&payload) {
+                    Some(error) => Err(Failure::Fail(error)),
+                    None => Err(hand_back()),
+                }
+            }
+            .boxed()
+        })
         .unary(GET_THREAD_INFERENCE_REQUEST, move |payload, _| {
             let scopes = inference_scopes.clone();
             let db = db.clone();
@@ -1206,6 +1222,18 @@ mod tests {
         assert!(!is_local(&request(json!(null)), &session));
         assert!(!is_local(&request(json!([])), &session));
         assert!(may_hand_back(AGENT_SESSIONS_SCAN));
+    }
+
+    #[test]
+    fn usage_summary_takes_only_window_errors() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": GET_USAGE_SUMMARY, "payload": payload, "headers": [] });
+        let input = |since_day: &str| json!({ "sinceDay": since_day, "untilDay": "2026-03-08", "timeZone": "UTC" });
+        assert!(is_local(&request(input("2026-03-09")), &session));
+        assert!(is_local(&request(input("2026-03-00")), &session));
+        assert!(!is_local(&request(input("2026-03-01")), &session));
+        assert!(!is_local(&request(json!(null)), &session));
+        assert!(may_hand_back(GET_USAGE_SUMMARY));
     }
 
     #[test]
