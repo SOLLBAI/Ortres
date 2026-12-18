@@ -32,14 +32,15 @@ fn string_value_of(v: &ProviderOptionValue) -> String {
 }
 
 fn canonical_options(selection: &ModelSelection) -> Vec<(String, ProviderOptionValue)> {
+    use unicode_normalization::UnicodeNormalization;
     let mut opts: Vec<(String, ProviderOptionValue)> = selection
         .options
         .as_ref()
         .map(|o| o.iter().map(|s| (s.id.clone(), s.value.clone())).collect())
         .unwrap_or_default();
     // TS: copySorted(..., (left, right) => idOrder !==0 ? idOrder : String(leftValue).localeCompare(String(rightValue)))
-    // String(value) in JS: String(true) = "true", String("true") = "true", so same string for true and "true"
-    // Sort is stable, so equal String(value) keeps original order
+    // localeCompare with default locale considers canonical equivalence (é == e\u{0301}) as equal (0), so stable sort keeps original order
+    // Implement via NFC normalization for locale-aware equality: if NFC normalized strings equal, return Equal to keep stable order
     opts.sort_by(|a, b| {
         let ord = a.0.cmp(&b.0);
         if ord != std::cmp::Ordering::Equal {
@@ -47,7 +48,13 @@ fn canonical_options(selection: &ModelSelection) -> Vec<(String, ProviderOptionV
         } else {
             let sa = string_value_of(&a.1);
             let sb = string_value_of(&b.1);
-            sa.cmp(&sb)
+            let sa_nfc: String = sa.nfc().collect();
+            let sb_nfc: String = sb.nfc().collect();
+            if sa_nfc == sb_nfc {
+                std::cmp::Ordering::Equal
+            } else {
+                sa_nfc.cmp(&sb_nfc)
+            }
         }
     });
     opts
@@ -528,6 +535,86 @@ mod tests {
         assert!(
             !model_selections_equal(&selection_a, &selection_b),
             "[true, \"true\"] vs [\"true\", true] same ID should be different per TS stable sort"
+        );
+    }
+
+    #[test]
+    fn same_id_with_composed_vs_decomposed_unicode_order_matters() {
+        // TS localeCompare with default locale considers é (precomposed U+00E9) and e + combining acute U+0301 as equal (canonical equivalence)
+        // So stable sort keeps original order when String(value) are locale-equal
+        // Byte comparison would say é (C3 A9) vs e + \u{0301} (65 CC 81) different and reorder, losing divider
+        // Fix: use NFC normalization for locale-aware equality, returning Equal to keep stable order
+
+        let precomposed = "é".to_string(); // U+00E9
+        let decomposed = format!("e\u{0301}"); // e + combining acute
+
+        // Same ID, values é and e+acute – should be considered different order matters, but localeCompare says equal, so stable keeps original order
+        // Then strict equality will compare different byte sequences? Actually precomposed vs decomposed are different byte sequences but NFC normalized equal
+        // For model_selections_equal, after NFC normalization, they would be considered equal in sort (Equal), stable keeps original order
+        // Then strict value equality: String "é" vs String "e\u{0301}" are different byte-wise, so not equal as ProviderOptionValue::String (different content)
+        // So selections with same ID but values é vs e+acute should be considered different? Let's test.
+
+        // Two selections same ID, one has é, other has e+acute – after NFC both become é, so String(value) equal, stable keeps order, but strict value compare: "é" vs "e\u{0301}" are different strings (byte different), so not equal -> different per strict equality, which matches TS? Actually TS String("é") = "é", String("e\u{0301}") = "e\u{0301}" – they are different strings byte-wise but localeCompare says 0? localeCompare returns 0 for canonical equivalence, but strict === says different. So modelSelectionsEqual should compare with === which distinguishes é vs e+acute? In JS, "é" === "e\u{0301}" is false (different code units), but localeCompare returns 0. So for sorting, localeCompare says equal (keep order), but for final equality check, === says different if one is precomposed and other decomposed. So selections with é vs e+acute should be different.
+
+        // Our test: two selections each have one option with same ID but different values (é vs e+acute) – they should be considered different because strict value compare different
+
+        let selection_precomposed = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![ProviderOptionSelection {
+                id: "opt".to_string(),
+                value: ProviderOptionValue::String(precomposed.clone()),
+            }]),
+        };
+        let selection_decomposed = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![ProviderOptionSelection {
+                id: "opt".to_string(),
+                value: ProviderOptionValue::String(decomposed.clone()),
+            }]),
+        };
+
+        // With NFC normalization, string values "é" and "e\u{0301}" both NFC to "é", so sort comparator returns Equal, stable keeps order, but strict equality of values: "é" != "e\u{0301}" byte-wise, so not equal
+        assert!(
+            !model_selections_equal(&selection_precomposed, &selection_decomposed),
+            "é vs e+\\u{{0301}} same ID should be different per strict === even though localeCompare 0"
+        );
+
+        // Same ID with [é, e+acute] vs [e+acute, é] – stable sort keeps original order because localeCompare 0, then strict compare at index0: é vs e+acute different -> not equal
+        let selection_a = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: "opt".to_string(),
+                    value: ProviderOptionValue::String(precomposed.clone()),
+                },
+                ProviderOptionSelection {
+                    id: "opt".to_string(),
+                    value: ProviderOptionValue::String(decomposed.clone()),
+                },
+            ]),
+        };
+        let selection_b = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: "opt".to_string(),
+                    value: ProviderOptionValue::String(decomposed.clone()),
+                },
+                ProviderOptionSelection {
+                    id: "opt".to_string(),
+                    value: ProviderOptionValue::String(precomposed.clone()),
+                },
+            ]),
+        };
+
+        // With byte cmp, é (C3 A9) vs e+acute (65 CC 81) – byte cmp would order differently and could make them equal after sort? Let's see: byte cmp of "é" vs "e\u{0301}" – "é" bytes C3 A9, "e\u{0301}" bytes 65 CC 81 – first byte C3 (195) vs 65 (101), so C3 > 65, so "é" > "e\u{0301}" byte-wise, so sort would swap order vs stable keep original. With NFC normalization, both become "é", Equal, stable keeps original order, so selections remain different order and strict compare fails at index0 -> not equal, which matches TS keeping original order and concluding different.
+        assert!(
+            !model_selections_equal(&selection_a, &selection_b),
+            "[é, e+acute] vs [e+acute, é] same ID should be different per TS stable sort keeping order when localeCompare 0"
         );
     }
 
