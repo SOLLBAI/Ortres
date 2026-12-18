@@ -26,6 +26,7 @@ pub mod pull_request_diff_fold;
 pub mod pull_request_editing;
 pub mod pull_request_markdown;
 pub mod pull_request_query;
+pub mod pull_request_review_guide_input;
 pub mod pull_request_reviewers;
 pub mod pull_request_selection;
 pub mod question_answer;
