@@ -10,6 +10,7 @@ pub mod model_switch;
 pub mod no_pull_request_rechecks;
 pub mod project_commands;
 pub mod provider_commit_batch;
+pub mod provider_event_ingestor;
 pub mod provider_session_transition_policy;
 pub mod pull_request_watch;
 pub mod queued_run_order;
