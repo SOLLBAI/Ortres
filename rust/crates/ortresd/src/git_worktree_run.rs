@@ -7,8 +7,6 @@
 //! not own is answered with `GitFailure::HandBack` before the first write:
 //!
 //! - `fast_checkout` on macOS (Node's clonefile checkout cache stays in Node);
-//! - `new_ref_name` with `base_ref_name` (`resolveBranchBase` and the base config writes
-//!   are not ported);
 //! - a `t3.json` at the ref that `task_folder::project_file` is unsure about (Node's
 //!   lenient decode, or an invalid file Node only warns about);
 //! - paths that are not a plain `C:\…` (Windows) or `/…` root, which `path.resolve`
@@ -25,9 +23,10 @@ use serde_json::{Map, Value, json};
 
 use crate::git_branch_run::{create_branch_at, delete_local_branch, prune_worktrees};
 use crate::git_command_error::{context_error, plain_error, utf16_len};
-use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git};
+use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git, retry_while_config_locked};
 use crate::git_failure_detail::is_missing_worktree_stderr;
 use crate::git_failure_reason::is_non_repository_stderr;
+use crate::git_switch_ref::{parse_remote_names, parse_remote_ref_with_remote_names};
 use crate::git_worktree_add::{
     ADD_FAILED_DETAIL, AddRetry, CHECKOUT_FAILED_DETAIL, OPTION_LIKE_REF_DETAIL, add_args,
     add_help_args, add_retry, check_ref_names, checkout_workers, folder_name, location_detail,
@@ -40,7 +39,7 @@ use crate::git_worktree_remove::{
     lock_unreadable_detail, locked_detail, ls_files_args, modified_detail, not_a_worktree_detail,
     remove_args, replace_failed_detail, status_args, trash_name,
 };
-use crate::list_refs::trim_ascii;
+use crate::list_refs::{remote_names, trim_ascii};
 use crate::task_folder::project_file;
 
 const CREATE_OPERATION: &str = "GitVcsDriver.createWorktree";
@@ -453,9 +452,6 @@ pub async fn create_worktree_locked<L: ConfigLock>(
     if !is_plain_root(cwd) {
         return Err(GitFailure::HandBack);
     }
-    if input.new_ref_name.is_some() && input.base_ref_name.is_some() {
-        return Err(GitFailure::HandBack);
-    }
     if options.fast_checkout && cfg!(target_os = "macos") {
         return Err(GitFailure::HandBack);
     }
@@ -560,7 +556,21 @@ pub async fn create_worktree_locked<L: ConfigLock>(
         ],
     );
     config_run.allow_non_zero_exit = true;
-    let configured = run_git(git, &config_run, wrote).await?;
+    let configured = run_git(git, &config_run, wrote).await;
+    // Read beside `checkout.workers` in Node, once the branch exists.
+    let base = match (input.new_ref_name, input.base_ref_name) {
+        (Some(_), Some(base_ref_name)) => resolve_branch_base(git, cwd, base_ref_name).await,
+        _ => Ok(None),
+    };
+    let (configured, base) = match (configured, base) {
+        (Ok(configured), Ok(base)) => (configured, base),
+        (Err(error), _) | (_, Err(error)) => {
+            if let Some(guard) = config.take() {
+                config_lock.release(guard).await;
+            }
+            return Err(error);
+        }
+    };
     let configured = trim_ascii(&configured.stdout);
     let workers = checkout_workers((!configured.is_empty()).then_some(configured));
 
@@ -629,12 +639,175 @@ pub async fn create_worktree_locked<L: ConfigLock>(
     // Logged and ignored in Node ("worktree index refresh failed; …").
     let _ = refresh_new_worktree_index(git, &worktree_path).await;
 
+    if let (Some(new_ref_name), Some(base)) = (input.new_ref_name, &base) {
+        // Logged and ignored in Node ("worktree base-ref configuration failed; …").
+        let _ = under_lock(
+            config_lock,
+            record_branch_base(git, cwd, new_ref_name, base),
+        )
+        .await;
+    }
+
     Ok(json!({
         "worktree": {
             "path": worktree_path,
             "refName": branch,
         }
     }))
+}
+
+/// `resolveBranchBase`'s answer: the full ref a new branch is cut from, and the branch name on
+/// the host it stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchBase {
+    pub base_ref: String,
+    pub branch_name: String,
+}
+
+/// `resolvePrimaryRemoteName`, with its failure read as no remote (`orElseSucceed(null)`):
+/// `origin` when it exists, else the first remote in git's order.
+async fn primary_remote_name(git: &str, cwd: &str) -> Option<String> {
+    let mut list = GitRun::new(
+        "GitVcsDriver.listRemoteNames",
+        cwd,
+        vec!["remote".to_string()],
+    );
+    list.allow_non_zero_exit = true;
+    let listed = execute_git(git, &list).await.ok()?;
+    if listed.exit_code != Some(0) {
+        return None;
+    }
+    let names = remote_names(&listed.stdout);
+    let first = names.first()?.clone();
+    let mut origin = GitRun::new(
+        "GitVcsDriver.remoteExists",
+        cwd,
+        ["remote", "get-url", "--", "origin"]
+            .map(str::to_string)
+            .to_vec(),
+    );
+    origin.allow_non_zero_exit = true;
+    if execute_git(git, &origin).await.ok()?.exit_code == Some(0) {
+        return Some("origin".to_string());
+    }
+    Some(first)
+}
+
+/// `resolveBranchBase` (`GitVcsDriverCore.ts`): `ref_name` as a local branch, a remote-tracking
+/// ref, or a branch name the primary remote has. Runs after `git branch`, so a git that cannot
+/// spawn fails rather than hands back.
+pub async fn resolve_branch_base(
+    git: &str,
+    cwd: &str,
+    ref_name: &str,
+) -> Result<Option<BranchBase>, GitFailure> {
+    let mut resolve = GitRun::new(
+        "GitVcsDriver.resolveBranchName.resolveRef",
+        cwd,
+        [
+            "rev-parse",
+            "--symbolic-full-name",
+            "--verify",
+            "--end-of-options",
+            ref_name,
+        ]
+        .map(str::to_string)
+        .to_vec(),
+    );
+    resolve.allow_non_zero_exit = true;
+    let resolved = run_git(git, &resolve, true).await?;
+    if resolved.exit_code != Some(0) {
+        let Some(remote) = primary_remote_name(git, cwd).await else {
+            return Ok(None);
+        };
+        let base_ref = format!("refs/remotes/{remote}/{ref_name}");
+        let mut exists = GitRun::new(
+            "GitVcsDriver.remoteBranchExists",
+            cwd,
+            vec![
+                "show-ref".to_string(),
+                "--verify".to_string(),
+                "--quiet".to_string(),
+                base_ref.clone(),
+            ],
+        );
+        exists.allow_non_zero_exit = true;
+        let exists = run_git(git, &exists, true).await?;
+        return Ok((exists.exit_code == Some(0)).then(|| BranchBase {
+            base_ref,
+            branch_name: ref_name.to_string(),
+        }));
+    }
+    let full = trim_ascii(&resolved.stdout);
+    if let Some(branch_name) = full.strip_prefix("refs/heads/") {
+        return Ok(Some(BranchBase {
+            base_ref: full.to_string(),
+            branch_name: branch_name.to_string(),
+        }));
+    }
+    let Some(remote_ref) = full.strip_prefix("refs/remotes/") else {
+        return Ok(None);
+    };
+    let list = GitRun::new(
+        "GitVcsDriver.listRemoteNames",
+        cwd,
+        vec!["remote".to_string()],
+    );
+    let listed = run_git(git, &list, true).await?;
+    let names = parse_remote_names(&listed.stdout);
+    Ok(
+        parse_remote_ref_with_remote_names(remote_ref, &names).map(|branch_name| BranchBase {
+            base_ref: full.to_string(),
+            branch_name,
+        }),
+    )
+}
+
+/// `writeConfigValue`: `git config <key> <value>`, retried while the config is locked.
+async fn write_config_value(
+    git: &str,
+    cwd: &str,
+    key: &str,
+    value: &str,
+) -> Result<(), GitFailure> {
+    let args = vec!["config".to_string(), key.to_string(), value.to_string()];
+    retry_while_config_locked(|| {
+        let run = stable(GitRun::new(
+            "GitVcsDriver.writeConfigValue",
+            cwd,
+            args.clone(),
+        ));
+        async move { run_git(git, &run, true).await }
+    })
+    .await
+    .map(|_| ())
+}
+
+/// The base a new worktree branch was cut from, for `readBranchBase` and the host's tools:
+/// `branch.<b>.t3-merge-base`, and for a remote-tracking base `branch.<b>.t3-merge-base-ref`.
+async fn record_branch_base(
+    git: &str,
+    cwd: &str,
+    branch: &str,
+    base: &BranchBase,
+) -> Result<(), GitFailure> {
+    write_config_value(
+        git,
+        cwd,
+        &format!("branch.{branch}.t3-merge-base"),
+        &base.branch_name,
+    )
+    .await?;
+    if base.base_ref.starts_with("refs/remotes/") {
+        write_config_value(
+            git,
+            cwd,
+            &format!("branch.{branch}.t3-merge-base-ref"),
+            &base.base_ref,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// `stockCheckout`: `stockCheckoutOnce`, retried once when git left nothing behind.
@@ -1328,6 +1501,77 @@ mod tests {
             .count()
     }
 
+    fn config_value(repo: &str, key: &str) -> Option<String> {
+        let (ok, value) = git_in(repo, &["config", "--get", key]);
+        ok.then(|| value.trim().to_string())
+    }
+
+    /// `resolveBranchBase` and the base config writes that follow a new branch with a base.
+    #[tokio::test]
+    async fn records_the_base_a_new_worktree_branch_was_cut_from() {
+        let f = fixture();
+        run(&f.repo, &["remote", "add", "origin", "../nowhere.git"]);
+        run(&f.repo, &["update-ref", "refs/remotes/origin/dev", "HEAD"]);
+        run(&f.repo, &["update-ref", "refs/remotes/origin/feat", "HEAD"]);
+        run(&f.repo, &["tag", "v1"]);
+        let managed = join(&f.root, "managed");
+        // (new branch, base, t3-merge-base, t3-merge-base-ref)
+        let cases = [
+            ("b-local", "main", Some("main"), None),
+            (
+                "b-remote",
+                "origin/dev",
+                Some("dev"),
+                Some("refs/remotes/origin/dev"),
+            ),
+            // Not a ref git resolves, but a branch the primary remote has.
+            (
+                "b-bare",
+                "feat",
+                Some("feat"),
+                Some("refs/remotes/origin/feat"),
+            ),
+            ("b-tag", "v1", None, None),
+            ("b-none", "nope", None, None),
+        ];
+        for (branch, base, merge_base, merge_base_ref) in cases {
+            let mut based = input(&f.repo, "main", Some(branch), None);
+            based.base_ref_name = Some(base);
+            create_worktree("git", based, options(&managed))
+                .await
+                .expect("created");
+            assert_eq!(
+                config_value(&f.repo, &format!("branch.{branch}.t3-merge-base")).as_deref(),
+                merge_base,
+                "{branch}"
+            );
+            assert_eq!(
+                config_value(&f.repo, &format!("branch.{branch}.t3-merge-base-ref")).as_deref(),
+                merge_base_ref,
+                "{branch}"
+            );
+        }
+        let primary = |remotes: &[&str]| {
+            let f = fixture();
+            for remote in remotes {
+                run(&f.repo, &["remote", "add", remote, "../nowhere.git"]);
+            }
+            f
+        };
+        // No remote at all, and a primary remote that is not `origin`.
+        let none = primary(&[]);
+        assert_eq!(primary_remote_name("git", &none.repo).await, None);
+        let others = primary(&["zeta", "alpha"]);
+        let (_, listed) = git_in(&others.repo, &["remote"]);
+        let first = listed.lines().next().map(str::to_string);
+        assert_eq!(primary_remote_name("git", &others.repo).await, first);
+        let both = primary(&["zeta", "origin"]);
+        assert_eq!(
+            primary_remote_name("git", &both.repo).await.as_deref(),
+            Some("origin")
+        );
+    }
+
     #[tokio::test]
     async fn creates_a_managed_worktree_with_a_new_branch_and_unlocks_it() {
         let f = fixture();
@@ -1444,13 +1688,6 @@ mod tests {
     #[tokio::test]
     async fn hands_back_what_it_does_not_own_before_git_writes() {
         let f = fixture();
-        let mut based = input(&f.repo, "main", Some("b1"), None);
-        based.base_ref_name = Some("main");
-        assert_eq!(
-            create_worktree("git", based, options(&f.root)).await,
-            Err(GitFailure::HandBack)
-        );
-        assert!(!branch_exists(&f.repo, "b1"));
 
         // A t3.json Node reads leniently (a comment) is Node's.
         std::fs::write(join(&f.repo, "t3.json"), "{ // c\n}\n").expect("t3.json");

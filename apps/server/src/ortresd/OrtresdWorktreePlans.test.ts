@@ -15,6 +15,7 @@ const taskFolderRoot = "/projects/app/.task";
 
 const handlers = (input: { readonly failPlan?: boolean } = {}) => {
   const asked: Array<VcsCreateWorktreeInput> = [];
+  const shared: Array<{ readonly cwd: string; readonly branch: string }> = [];
   const layer = Layer.mergeAll(
     Layer.mock(TaskFolders.TaskFolders)({
       createsForProjectFolder: (request) =>
@@ -29,12 +30,16 @@ const handlers = (input: { readonly failPlan?: boolean } = {}) => {
           asked.push(request);
           return { worktreesDirectory: "~/trees", fastCheckout: true, submodules: "none" };
         }),
+      shareBranchBase: (cwd, branch) =>
+        Effect.sync(() => {
+          shared.push({ cwd, branch });
+        }),
     }),
     Layer.mock(ServerConfig.ServerConfig)({ worktreesDir: "/base/worktrees" }),
   );
   return OrtresdWorktreePlans.makeHandlers.pipe(
     Effect.provide(layer),
-    Effect.map((made) => ({ ...made, asked })),
+    Effect.map((made) => ({ ...made, asked, shared })),
   );
 };
 
@@ -79,5 +84,14 @@ it.effect("a removal says whether the path is a task folder", () =>
     assert.deepStrictEqual(yield* vcsRemoveWorktreePlan({ path: "/trees/x" }), {
       taskFolder: false,
     });
+  }),
+);
+
+it.effect("a new branch cut from a base has its base shared, as createWorktree does", () =>
+  Effect.gen(function* () {
+    const { vcsShareBranchBase, shared } = yield* handlers();
+    assert.isNull(yield* vcsShareBranchBase({ cwd: "/repo", branch: "feature" }));
+    assert.deepStrictEqual(shared, [{ cwd: "/repo", branch: "feature" }]);
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(vcsShareBranchBase({ cwd: "/repo" }))));
   }),
 );
