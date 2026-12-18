@@ -71,6 +71,10 @@ pub mod provider_core;
 pub mod provider_failure;
 pub mod provider_failure_text;
 pub mod provider_options;
+pub mod provider_pi {
+    #[path = "server_flavor.rs"]
+    pub mod server_flavor;
+}
 pub mod runtime_instructions;
 pub mod semver;
 #[path = "provider_core/server_mcp_provider_sessions.rs"]
