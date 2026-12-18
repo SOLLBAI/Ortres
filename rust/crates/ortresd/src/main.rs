@@ -6,6 +6,7 @@
 
 mod active_threads;
 mod agent_sessions;
+mod checkpoint_authored_paths;
 mod checkpoint_context;
 mod checkpoint_diff;
 mod db;
