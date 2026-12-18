@@ -1,0 +1,10 @@
+{
+  "projectSettingsFolded": true,
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true,
+      "environment": [{ "name": "FAKE_PLAIN", "value": "plain-value-0001", "sensitive": false }]
+    }
+  }
+}
