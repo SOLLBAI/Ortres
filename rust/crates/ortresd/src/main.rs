@@ -132,6 +132,8 @@ mod provider {
     pub mod drivers {
         pub mod claude_skill_dispatch;
     }
+    #[path = "provider_compatibility.rs"]
+    pub mod provider_compatibility;
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     #[path = "unavailable_provider_snapshot.rs"]

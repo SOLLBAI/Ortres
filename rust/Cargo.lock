@@ -1893,6 +1893,7 @@ dependencies = [
  "ortres-store",
  "p256",
  "pretty_assertions",
+ "regex",
  "reqwest",
  "rusqlite",
  "rustix",
