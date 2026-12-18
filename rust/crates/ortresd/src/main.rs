@@ -112,6 +112,10 @@ mod preview {
 #[path = "provider/provider_installation_gate.rs"]
 mod provider_installation_gate;
 mod provider {
+    mod acp {
+        #[path = "antigravity_client_files.rs"]
+        pub mod antigravity_client_files;
+    }
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
     pub mod drivers {
