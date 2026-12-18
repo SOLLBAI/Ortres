@@ -202,6 +202,7 @@ mod usage_codex;
 mod usage_codex_history;
 mod usage_codex_state;
 mod usage_grok;
+mod usage_instances;
 mod usage_muse;
 mod usage_opencode;
 mod usage_pi;

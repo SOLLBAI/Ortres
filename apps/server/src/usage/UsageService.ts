@@ -166,6 +166,16 @@ export class UsageService extends Context.Service<
       localModels?: ReadonlySet<string>,
     ) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    /**
+     * For ortresd (apps/server/src/ortresd/OrtresdUsagePlan.ts), which answers only what a cold
+     * service would: whether no scan cache is loaded, saved or being filled. When so, this
+     * service starts its own scan of the same window, so its cache keeps the history of
+     * transcripts deleted later, as if it had answered.
+     */
+    readonly claimColdScan: (
+      input: UsageSummaryInput,
+      localModels: ReadonlySet<string>,
+    ) => Effect.Effect<boolean>;
   }
 >()("ortres/usage/UsageService") {}
 
@@ -1239,7 +1249,21 @@ export const make = Effect.gen(function* () {
     return yield* Deferred.await(deferred);
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const claimColdScan = Effect.fn("UsageService.claimColdScan")(function* (
+    input: UsageSummaryInput,
+    localModels: ReadonlySet<string>,
+  ) {
+    yield* ensureScanCacheLoaded;
+    const cold =
+      fileCache.size === 0 &&
+      sourceCache.size === 0 &&
+      coveredSince.size === 0 &&
+      inflightScans.size === 0;
+    if (cold) yield* readSummary(input, localModels).pipe(Effect.ignore, Effect.forkDetach);
+    return cold;
+  });
+
+  return { readSummary, refreshRates, claimColdScan, awaitPersisted } as const;
 });
 
 export const layer = Layer.effect(UsageService, make);

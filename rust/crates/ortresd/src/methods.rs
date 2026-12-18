@@ -174,8 +174,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             Some("24h" | "7d")
                         )
                     }),
-                    // Only the window errors; every summary is scanned in Node.
-                    Some(GET_USAGE_SUMMARY) => payload.is_some_and(crate::usage_summary::is_local),
+                    Some(GET_USAGE_SUMMARY) => {
+                        payload.is_some_and(crate::usage_summary::is_valid_input)
+                    }
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -586,6 +587,10 @@ pub fn router(
     let inference_scopes = scopes.clone();
     let usage_scopes = scopes.clone();
     let usage_summary_scopes = scopes.clone();
+    let usage_summary_settings = state.settings.clone();
+    let usage_summary_files = state.files.clone();
+    let usage_summary_db = state.db.clone();
+    let usage_summary_vcs = state.vcs.clone();
     let usage_db = db.clone();
     let peer_scopes = scopes.clone();
     let peer_db = db.clone();
@@ -1314,12 +1319,20 @@ pub fn router(
         })
         .unary(GET_USAGE_SUMMARY, move |payload, _| {
             let scopes = usage_summary_scopes.clone();
+            let sources = crate::usage_instances::SummarySources {
+                settings: usage_summary_settings.clone(),
+                files: usage_summary_files.clone(),
+                db: usage_summary_db.clone(),
+                node: usage_summary_vcs.node().clone(),
+            };
             async move {
                 require_scope(&scopes, "diagnostics:read")?;
-                match crate::usage_summary::window_error(&payload) {
-                    Some(error) => Err(Failure::Fail(error)),
-                    None => Err(hand_back()),
+                if let Some(error) = crate::usage_summary::window_error(&payload) {
+                    return Err(Failure::Fail(error));
                 }
+                crate::usage_instances::answer(payload, sources)
+                    .await
+                    .ok_or_else(hand_back)
             }
             .boxed()
         })
@@ -1542,13 +1555,14 @@ mod tests {
     }
 
     #[test]
-    fn usage_summary_takes_only_window_errors() {
+    fn usage_summary_takes_every_valid_input() {
         let session = Session::new(Arc::new(Router::new()), Vec::new());
         let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": GET_USAGE_SUMMARY, "payload": payload, "headers": [] });
         let input = |since_day: &str| json!({ "sinceDay": since_day, "untilDay": "2026-03-08", "timeZone": "UTC" });
         assert!(is_local(&request(input("2026-03-09")), &session));
         assert!(is_local(&request(input("2026-03-00")), &session));
-        assert!(!is_local(&request(input("2026-03-01")), &session));
+        // The handler scans or hands back.
+        assert!(is_local(&request(input("2026-03-01")), &session));
         assert!(!is_local(&request(json!(null)), &session));
         assert!(may_hand_back(GET_USAGE_SUMMARY));
     }

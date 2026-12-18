@@ -144,11 +144,6 @@ pub fn window_error(payload: &Value) -> Option<Value> {
     None
 }
 
-/// Whether ortresd answers this payload itself: only the errors above.
-pub fn is_local(payload: &Value) -> bool {
-    is_valid_input(payload) && window_error(payload).is_some()
-}
-
 /// Zones whose rules in jiff's bundled tz database (2026f) differ from Node's
 /// ICU data (2026c in Node 24.21) somewhere in 1970-2099. Requests in them go to Node.
 const NODE_DIFFERS: [&str; 9] = [
@@ -361,7 +356,11 @@ mod tests {
             let payload = input(fields.clone());
             assert!(is_valid_input(&payload), "{fields}");
             assert_eq!(window_error(&payload), expected, "{fields}");
-            assert_eq!(is_local(&payload), expected.is_some(), "{fields}");
+            assert_eq!(
+                is_valid_input(&payload) && window_error(&payload).is_some(),
+                expected.is_some(),
+                "{fields}"
+            );
         }
     }
 
