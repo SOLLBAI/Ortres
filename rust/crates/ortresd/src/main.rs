@@ -89,6 +89,8 @@ mod provider {
 }
 mod proxy;
 mod request_url;
+#[path = "provider/reset_credit_coordinator.rs"]
+mod reset_credit_coordinator;
 mod review_commits;
 mod rpc_scopes;
 mod settings_models;
