@@ -31,6 +31,8 @@ mod claude_model_options;
 mod codex_chat_gpt_models;
 #[path = "provider/codex_chat_gpt_session_lock.rs"]
 mod codex_chat_gpt_session_lock;
+#[path = "provider/codex_mcp_elicitation.rs"]
+mod codex_mcp_elicitation;
 mod codex_model_options;
 mod compile_cache;
 mod db;
