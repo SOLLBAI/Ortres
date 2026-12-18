@@ -28,6 +28,12 @@ mod desktop_update {
 mod device;
 mod diff_contents;
 mod file_search;
+mod forge {
+    pub mod secret_provider_core {
+        #[path = "server_secret_resolver.rs"]
+        pub mod server_secret_resolver;
+    }
+}
 mod git;
 mod git_branch_run;
 mod git_command_error;
