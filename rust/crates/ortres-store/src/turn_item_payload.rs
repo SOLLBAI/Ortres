@@ -21,12 +21,12 @@ pub enum TurnItemPayload {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Fail {
+pub(crate) enum Fail {
     Reject,
     HandBack,
 }
 
-type D = Result<Value, Fail>;
+pub(crate) type D = Result<Value, Fail>;
 
 /// Decode one stored `orchestration_v2_projection_turn_items.payload_json`.
 pub fn decode_turn_item_payload(payload_json: &str) -> TurnItemPayload {
@@ -53,7 +53,7 @@ fn object(value: &Value) -> Result<&Map<String, Value>, Fail> {
     value.as_object().ok_or(Fail::Reject)
 }
 
-fn string(value: &Value) -> D {
+pub(crate) fn string(value: &Value) -> D {
     match value {
         Value::String(_) => Ok(value.clone()),
         _ => Err(Fail::Reject),
@@ -61,14 +61,14 @@ fn string(value: &Value) -> D {
 }
 
 /// `Schema.NonEmptyString`: not trimmed.
-fn non_empty_string(value: &Value) -> D {
+pub(crate) fn non_empty_string(value: &Value) -> D {
     match value {
         Value::String(text) if !text.is_empty() => Ok(value.clone()),
         _ => Err(Fail::Reject),
     }
 }
 
-fn boolean(value: &Value) -> D {
+pub(crate) fn boolean(value: &Value) -> D {
     match value {
         Value::Bool(_) => Ok(value.clone()),
         _ => Err(Fail::Reject),
@@ -85,7 +85,7 @@ fn trimmed_text(value: &Value) -> Result<String, Fail> {
 }
 
 /// `TrimmedNonEmptyString` and every entity id built on it.
-fn trimmed(value: &Value) -> D {
+pub(crate) fn trimmed(value: &Value) -> D {
     trimmed_text(value).map(Value::String)
 }
 
@@ -100,7 +100,7 @@ fn trimmed_max(max: usize) -> impl Fn(&Value) -> D {
 }
 
 /// `ProviderDriverKind` and `ProviderInstanceId`.
-fn slug(value: &Value) -> D {
+pub(crate) fn slug(value: &Value) -> D {
     provider_slug(value).map(Value::String).ok_or(Fail::Reject)
 }
 
@@ -135,27 +135,27 @@ fn int_at_least(min: i64, max: Option<i64>) -> impl Fn(&Value) -> D {
     }
 }
 
-fn non_negative_int(value: &Value) -> D {
+pub(crate) fn non_negative_int(value: &Value) -> D {
     int_at_least(0, None)(value)
 }
 
-fn positive_int(value: &Value) -> D {
+pub(crate) fn positive_int(value: &Value) -> D {
     int_at_least(1, None)(value)
 }
 
 /// `Schema.DateTimeUtcFromString`, encoded back with `toISOString()`.
-fn date(value: &Value) -> D {
+pub(crate) fn date(value: &Value) -> D {
     iso_time(value).map(Value::String).ok_or(Fail::Reject)
 }
 
-fn literal(allowed: &'static [&'static str]) -> impl Fn(&Value) -> D {
+pub(crate) fn literal(allowed: &'static [&'static str]) -> impl Fn(&Value) -> D {
     move |value| match value.as_str() {
         Some(text) if allowed.contains(&text) => Ok(value.clone()),
         _ => Err(Fail::Reject),
     }
 }
 
-fn nullable(f: impl Fn(&Value) -> D) -> impl Fn(&Value) -> D {
+pub(crate) fn nullable(f: impl Fn(&Value) -> D) -> impl Fn(&Value) -> D {
     move |value| {
         if value.is_null() {
             Ok(Value::Null)
@@ -165,7 +165,7 @@ fn nullable(f: impl Fn(&Value) -> D) -> impl Fn(&Value) -> D {
     }
 }
 
-fn array(f: impl Fn(&Value) -> D) -> impl Fn(&Value) -> D {
+pub(crate) fn array(f: impl Fn(&Value) -> D) -> impl Fn(&Value) -> D {
     move |value| {
         let items = value.as_array().ok_or(Fail::Reject)?;
         items
@@ -176,7 +176,7 @@ fn array(f: impl Fn(&Value) -> D) -> impl Fn(&Value) -> D {
     }
 }
 
-fn array_max(max: usize, f: impl Fn(&Value) -> D) -> impl Fn(&Value) -> D {
+pub(crate) fn array_max(max: usize, f: impl Fn(&Value) -> D) -> impl Fn(&Value) -> D {
     let decode = array(f);
     move |value| {
         let decoded = decode(value)?;
@@ -218,7 +218,7 @@ fn js_key_order(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
 }
 
 /// `Schema.Record(Schema.String, value)`.
-fn record(f: impl Fn(&Value) -> D) -> impl Fn(&Value) -> D {
+pub(crate) fn record(f: impl Fn(&Value) -> D) -> impl Fn(&Value) -> D {
     move |value| {
         let map = object(value)?;
         let mut out = Map::new();
@@ -230,7 +230,7 @@ fn record(f: impl Fn(&Value) -> D) -> impl Fn(&Value) -> D {
 }
 
 /// `Schema.Unknown`: the value `JSON.parse` then `JSON.stringify` give.
-fn unknown(value: &Value) -> D {
+pub(crate) fn unknown(value: &Value) -> D {
     match value {
         Value::Null | Value::Bool(_) | Value::String(_) => Ok(value.clone()),
         Value::Number(number) => js_number(number),
@@ -283,33 +283,41 @@ fn js_number(number: &serde_json::Number) -> D {
 // Structs
 
 /// Builds an encoded struct in schema field order; undeclared keys never reach `out`.
-struct Fields<'a> {
+pub(crate) struct Fields<'a> {
     source: &'a Map<String, Value>,
     out: Map<String, Value>,
 }
 
 impl<'a> Fields<'a> {
-    fn of(value: &'a Value) -> Result<Self, Fail> {
+    pub(crate) fn of(value: &'a Value) -> Result<Self, Fail> {
         Ok(Self {
             source: object(value)?,
             out: Map::new(),
         })
     }
 
-    fn required(&mut self, key: &str, f: impl Fn(&Value) -> D) -> Result<&mut Self, Fail> {
+    pub(crate) fn required(
+        &mut self,
+        key: &str,
+        f: impl Fn(&Value) -> D,
+    ) -> Result<&mut Self, Fail> {
         let value = self.source.get(key).ok_or(Fail::Reject)?;
         self.out.insert(key.to_owned(), f(value)?);
         Ok(self)
     }
 
-    fn optional(&mut self, key: &str, f: impl Fn(&Value) -> D) -> Result<&mut Self, Fail> {
+    pub(crate) fn optional(
+        &mut self,
+        key: &str,
+        f: impl Fn(&Value) -> D,
+    ) -> Result<&mut Self, Fail> {
         if let Some(value) = self.source.get(key) {
             self.out.insert(key.to_owned(), f(value)?);
         }
         Ok(self)
     }
 
-    fn tag(&mut self, key: &str, expected: &'static str) -> Result<&mut Self, Fail> {
+    pub(crate) fn tag(&mut self, key: &str, expected: &'static str) -> Result<&mut Self, Fail> {
         match self.source.get(key).and_then(Value::as_str) {
             Some(text) if text == expected => {
                 self.out
@@ -321,21 +329,21 @@ impl<'a> Fields<'a> {
     }
 
     /// A key whose presence needs a schema this port leaves to Node.
-    fn hand_back_if_present(&mut self, key: &str) -> Result<&mut Self, Fail> {
+    pub(crate) fn hand_back_if_present(&mut self, key: &str) -> Result<&mut Self, Fail> {
         if self.source.contains_key(key) {
             return Err(Fail::HandBack);
         }
         Ok(self)
     }
 
-    fn done(&mut self) -> D {
+    pub(crate) fn done(&mut self) -> D {
         Ok(Value::Object(std::mem::take(&mut self.out)))
     }
 }
 
 /// Members tried in order like `Schema.Union`: the first that decodes wins. A member that
 /// hands back stops the search, since Node may or may not accept it.
-fn first_of(value: &Value, members: &[&dyn Fn(&Value) -> D]) -> D {
+pub(crate) fn first_of(value: &Value, members: &[&dyn Fn(&Value) -> D]) -> D {
     for member in members {
         match member(value) {
             Err(Fail::Reject) => continue,
@@ -365,16 +373,17 @@ const MCP_CLIENT_ACCESS: &[&str] = &[
     "auto",
     "full-access",
 ];
-const NOTIFICATION_OUTCOME: &[&str] = &["completed", "failed", "cancelled", "updated", "unknown"];
+pub(crate) const NOTIFICATION_OUTCOME: &[&str] =
+    &["completed", "failed", "cancelled", "updated", "unknown"];
 const IMAGE_MAX_BYTES: i64 = 10 * 1024 * 1024;
 const FILE_MAX_BYTES: i64 = 50 * 1024 * 1024;
 const MAX_ATTACHMENTS: usize = 100;
 
-fn model_selection(value: &Value) -> D {
+pub(crate) fn model_selection(value: &Value) -> D {
     normalize_model_selection(value).ok_or(Fail::Reject)
 }
 
-fn provider_ref(value: &Value) -> D {
+pub(crate) fn provider_ref(value: &Value) -> D {
     Fields::of(value)?
         .required("driver", slug)?
         .required("nativeId", nullable(trimmed))?
@@ -519,7 +528,7 @@ fn chat_unknown_attachment(value: &Value) -> D {
         .done()
 }
 
-fn chat_attachment(value: &Value) -> D {
+pub(crate) fn chat_attachment(value: &Value) -> D {
     first_of(
         value,
         &[
@@ -534,7 +543,7 @@ fn user_input_attachment(value: &Value) -> D {
     first_of(value, &[&chat_image_attachment, &chat_file_attachment])
 }
 
-fn linked_sender(value: &Value) -> D {
+pub(crate) fn linked_sender(value: &Value) -> D {
     Fields::of(value)?
         .required("environmentId", trimmed)?
         .required("threadId", trimmed)?
@@ -549,7 +558,7 @@ fn model_switch(value: &Value) -> D {
         .done()
 }
 
-fn plan_step(value: &Value) -> D {
+pub(crate) fn plan_step(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .required("text", trimmed)?
@@ -675,7 +684,7 @@ fn web_search_result(value: &Value) -> D {
         .done()
 }
 
-fn remote_task_child(value: &Value) -> D {
+pub(crate) fn remote_task_child(value: &Value) -> D {
     Fields::of(value)?
         .required("environmentId", trimmed)?
         .required("threadId", trimmed)?
@@ -740,7 +749,7 @@ fn optional_child_thread_id(source: &Map<String, Value>) -> Result<Option<Value>
 }
 
 /// `OrchestrationV2NotificationSource`: decoded, then encoded with the legacy shapes first.
-fn notification_source(value: &Value) -> D {
+pub(crate) fn notification_source(value: &Value) -> D {
     let source = object(value)?;
     let kind = match source.get("kind") {
         None => None,
