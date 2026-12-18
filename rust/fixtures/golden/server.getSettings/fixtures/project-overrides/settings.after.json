@@ -1,0 +1,68 @@
+{
+  "projectSettingsFolded": true,
+  "projectSettingsOverrides": {
+    "proj-a": {
+      "futureSetting": { "nested": [1, "two", true, null], "deep": { "z": 1, "a": "b" } },
+      "responseStreamingMode": "token",
+      "branchNamePrefix": "  feat  ",
+      "defaultModelSelection": {
+        "instanceId": " codex ",
+        "model": " gpt-6-luna ",
+        "options": [{ "id": " reasoningEffort ", "value": " high " }]
+      },
+      "worktreeCleanup": {
+        "mode": "custom",
+        "rules": {
+          "worktreeAfterDays": 30,
+          "worktreeOnMerge": true,
+          "worktreeOnDelete": false,
+          "worktreeUnchanged": true
+        }
+      },
+      "anotherFuture": "kept as written",
+      "defaultAutoPull": true,
+      "providerInstances": { "codex": { "enabled": false }, "claudeAgent": {} },
+      "worktreeSubmodules": "none",
+      "defaultThreadEnvMode": "worktree",
+      "pullRequestMergeMethod": null,
+      "sidebarAutoSettleAfterDays": null,
+      "sourceControlWritingStyle": { "mode": "custom", "customInstructions": "  be brief  " },
+      "defaultProjectScripts": [
+        {
+          "id": " dev ",
+          "name": " Dev ",
+          "command": " vp dev ",
+          "icon": "play",
+          "runOnWorktreeCreate": false,
+          "extra": 1
+        }
+      ],
+      "enableAgentBrowserAccess": false,
+      "textGenerationModelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+      "threadTitleInstructions": "  short  ",
+      "defaultRuntimeMode": "approval-required",
+      "newWorktreesStartFromOrigin": false,
+      "enableAgentDeviceAccess": true,
+      "sourceControlWriterModelSelection": null,
+      "reviewGuideModelSelection": { "instanceId": "codex", "model": "gpt-6-luna" },
+      "reviewGuideInstructions": " review ",
+      "removeAgentCreditsOnMerge": true,
+      "branchNamingMode": "static",
+      "branchNameInstructions": "",
+      "sidebarAutoSettleOnMerge": false,
+      "sidebarAutoSettleKeepPullRequests": true,
+      "continueThreadsAfterServerUpdate": true,
+      "speechProjectCustomWords": [],
+      "zLast": false
+    },
+    "proj-b": {
+      "zFuture": 1,
+      "responseStreamingMode": "turn",
+      "aFuture": "x",
+      "sourceControlWritingStyle": "  legacy text  "
+    },
+    "proj-c": {}
+  },
+  "projectAutoPullOverrides": { "proj-a": true },
+  "providerInstances": { "codex": { "driver": "codex", "enabled": true } }
+}

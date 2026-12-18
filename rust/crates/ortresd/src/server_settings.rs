@@ -5,10 +5,15 @@
 //! exactly for the connection's `SettingsClient` ([`SettingsClient::from_query`], ws.ts
 //! `readSettingsClient`); anything else goes back to Node:
 //!
-//! - an administrator's policy (`managed.withDefaults`, `applyLocks`, `applyLimits`);
+//! - an administrator's policy (`managed.withDefaults`, `applyLocks`, `applyLimits`,
+//!   `isDriverAllowed`). Node reads it once at startup, from the Windows `Policies` registry key,
+//!   a macOS configuration profile or a system file (and refuses to start on a bad one), so this
+//!   port does not read it: the sidecar's listen line says whether one applies;
 //! - a file that is missing, unreadable, not UTF-8, starts with a BOM, or that
 //!   `decodeSettingsFile` rejects (Node then answers with fallback defaults and logs);
-//! - `projectSettingsOverrides` (`SECRET_BEARING_FIELDS`), whose unknown keys round-trip;
+//! - a key that a secret-bearing struct (or `ServerSettings` itself) does not list: it may be a
+//!   field a newer Node added, possibly a secret, which this port would drop (see
+//!   [`only_known_keys`]);
 //! - the legacy `providers`, `bitbucket` and `github` blocks, which `loadSettingsFromDisk`
 //!   migrates and writes back;
 //! - `projectSettingsFolded` not `true`, where Node may fold `projection_projects` rows and
@@ -54,6 +59,9 @@
 //! Provider `config` secret fields (`providerSecretFields`: antigravity `apiKey`, opencode
 //! `serverPassword`) are answered like source control secret fields (see [`host_field_secret`]),
 //! named `provider-config-<instance>-<driver>-<field>`.
+//!
+//! `projectSettingsOverrides` is answered (see [`project_settings_overrides`]): known keys in
+//! `ProjectSettingsOverrides` order, then unknown keys as written.
 //!
 //! The file is read on every request, so a hand edit or a `server.updateSettings` that Node
 //! wrote is seen at once; Node's cache follows the same file through its watcher.
@@ -167,12 +175,40 @@ const FIELD_ORDER: [&str; 96] = [
 /// Fields the wire object leaves out when they have no value.
 const OPTIONAL_FIELDS: [&str; 3] = ["idleCompaction", "defaultThreadEnvMode", "usageModelFilter"];
 
-/// `projectSettingsOverrides`, whose unknown keys round-trip (`keepUnknownOverrideKeys`). A file
-/// holding it goes to Node. Every field `mapSettingsSecrets` (apps/server/src/settingsSecrets.ts)
-/// walks (`providerInstances`, `cloudSpeechCredentials`, `usageLimitSources`, the three device
-/// host lists, `sourceControlHosts`, `inferenceServers`, `textGenerators`) and `secretProviders`
-/// is decoded here, under the narrower rules of its own function.
-const SECRET_BEARING_FIELDS: [&str; 1] = ["projectSettingsOverrides"];
+/// `ProjectSettingsOverrides` field order (packages/contracts/src/settings.ts). Each entry of
+/// `projectSettingsOverrides` is encoded with these keys first, then its unknown keys as written
+/// (`keepUnknownOverrideKeys`). `PersistedServerSettings` only swaps `responseStreamingMode` for
+/// its persisted form, in place.
+const PROJECT_OVERRIDE_FIELDS: [&str; 28] = [
+    "worktreeCleanup",
+    "defaultModelSelection",
+    "defaultRuntimeMode",
+    "defaultThreadEnvMode",
+    "newWorktreesStartFromOrigin",
+    "worktreeSubmodules",
+    "defaultAutoPull",
+    "defaultProjectScripts",
+    "enableAgentBrowserAccess",
+    "enableAgentDeviceAccess",
+    "textGenerationModelSelection",
+    "threadTitleInstructions",
+    "sourceControlWriterModelSelection",
+    "reviewGuideModelSelection",
+    "reviewGuideInstructions",
+    "sourceControlWritingStyle",
+    "removeAgentCreditsOnMerge",
+    "branchNamingMode",
+    "branchNamePrefix",
+    "branchNameInstructions",
+    "pullRequestMergeMethod",
+    "sidebarAutoSettleOnMerge",
+    "sidebarAutoSettleAfterDays",
+    "sidebarAutoSettleKeepPullRequests",
+    "continueThreadsAfterServerUpdate",
+    "responseStreamingMode",
+    "speechProjectCustomWords",
+    "providerInstances",
+];
 
 /// `SOURCE_CONTROL_HOST_SECRET_FIELDS` (apps/server/src/sourceControl/sourceControlHostSecrets.ts)
 /// and the plain fields beside them (`Object.keys(definition.settings.fields)`), per host kind
@@ -280,6 +316,51 @@ const DRIVER_PLAIN_CONFIG_FIELDS: [(&str, &[&str]); 10] = [
 const DRIVER_SECRET_CONFIG_FIELDS: [(&str, &[&str]); 2] = [
     ("antigravity", &["apiKey"]),
     ("opencode", &["serverPassword"]),
+];
+
+/// The keys of each secret-bearing struct (packages/contracts/src/{settings,device,
+/// providerInstance}.ts). Any other key goes to Node (see [`only_known_keys`]).
+const PROVIDER_INSTANCE_FIELDS: [&str; 8] = [
+    "driver",
+    "displayName",
+    "accentColor",
+    "inference",
+    "inferenceServerId",
+    "environment",
+    "enabled",
+    "config",
+];
+const USAGE_LIMIT_SOURCE_FIELDS: [&str; 5] = ["kind", "label", "url", "managementKey", "enabled"];
+const INFERENCE_SERVER_FIELDS: [&str; 8] = [
+    "displayName",
+    "baseUrl",
+    "apiKey",
+    "enabled",
+    "maxConcurrency",
+    "fallbackServerId",
+    "watchdog",
+    "thinkingLevels",
+];
+const TEXT_GENERATOR_FIELDS: [&str; 5] = ["kind", "label", "baseUrl", "apiKey", "enabled"];
+const SSH_DEVICE_HOST_FIELDS: [&str; 6] = ["kind", "id", "label", "target", "identityFile", "port"];
+const EAS_DEVICE_HOST_FIELDS: [&str; 8] = [
+    "kind",
+    "id",
+    "label",
+    "appId",
+    "accessToken",
+    "maxSessionMinutes",
+    "idleMinutes",
+    "maxConcurrentSessions",
+];
+const SIMLOCK_DEVICE_HOST_FIELDS: [&str; 7] = [
+    "kind",
+    "id",
+    "label",
+    "gatewayUrl",
+    "agentToken",
+    "maxLeases",
+    "maxLeaseMinutes",
 ];
 
 /// `InferenceThinkingLevel` (packages/contracts/src/settings.ts).
@@ -390,12 +471,13 @@ pub fn answer_from_file(text: &str, secrets_dir: &Path, client: SettingsClient) 
     }
     let parsed = crate::lenient_json::parse_lenient_json(text)?;
     let file = parsed.as_object()?;
-    if file.contains_key("__proto__")
-        || SECRET_BEARING_FIELDS
-            .iter()
-            .chain(LEGACY_FIELDS.iter())
-            .any(|field| file.contains_key(*field))
+    if file.contains_key("__proto__") || LEGACY_FIELDS.iter().any(|field| file.contains_key(*field))
     {
+        return None;
+    }
+    // `ServerSettings` itself holds secrets: a top-level key it does not list may be a secret
+    // field a newer Node added, which this port would drop. Node answers.
+    if !file.keys().all(|key| FIELD_ORDER.contains(&key.as_str())) {
         return None;
     }
     // `foldLegacyProjectSettings` returns early only once folded.
@@ -421,6 +503,12 @@ pub fn answer_from_file(text: &str, secrets_dir: &Path, client: SettingsClient) 
     );
     for (name, value) in secret_bearing_defaults() {
         fields.insert(name.to_owned(), value);
+    }
+    if let Some(overrides) = file.get("projectSettingsOverrides") {
+        fields.insert(
+            "projectSettingsOverrides".to_owned(),
+            project_settings_overrides(overrides)?,
+        );
     }
     if let Some(credentials) = file.get("cloudSpeechCredentials") {
         fields.insert(
@@ -514,7 +602,7 @@ pub fn answer_from_file(text: &str, secrets_dir: &Path, client: SettingsClient) 
     fields.is_empty().then_some(Value::Object(answer))
 }
 
-/// The decoding defaults of the fields in `SECRET_BEARING_FIELDS`.
+/// The decoding defaults of the secret-bearing fields and `projectSettingsOverrides`.
 fn secret_bearing_defaults() -> Vec<(&'static str, Value)> {
     let empty = || Value::Object(Map::new());
     let mut speech = Map::new();
@@ -562,7 +650,7 @@ fn provider_instances(
     Some(out)
 }
 
-/// One `ProviderInstanceConfig`, encoded in its field order; unknown keys are dropped. `config`
+/// One `ProviderInstanceConfig`, encoded in its field order; an unknown key goes to Node. `config`
 /// is `Schema.Unknown`: its keys are kept in place, a plain field as written and a secret field
 /// of the driver (`DRIVER_SECRET_CONFIG_FIELDS`) through [`host_field_secret`].
 fn provider_instance(
@@ -572,6 +660,9 @@ fn provider_instance(
     client: SettingsClient,
 ) -> Option<Value> {
     let entry = value.as_object()?;
+    if !only_known_keys(entry, &PROVIDER_INSTANCE_FIELDS) {
+        return None;
+    }
     let driver = entry.get("driver")?;
     let driver_text = driver.as_str()?;
     // `ProviderDriverKind` is the same slug schema as `ProviderInstanceId`.
@@ -649,9 +740,12 @@ fn environment_variable_name(value: &Value) -> Option<String> {
     .then_some(name)
 }
 
-/// `SecretReference`, encoded as `{ provider, reference }` (unknown keys dropped).
+/// `SecretReference`, encoded as `{ provider, reference }`; an unknown key goes to Node.
 fn secret_reference(value: &Value) -> Option<Value> {
     let entry = value.as_object()?;
+    if !only_known_keys(entry, &["provider", "reference"]) {
+        return None;
+    }
     let provider = trimmed_non_empty(entry.get("provider")?)?;
     let mut chars = provider.chars();
     let first = chars.next()?;
@@ -790,8 +884,8 @@ fn cloud_speech_credentials(
 
 /// `Schema.Record(UsageLimitSourceId, UsageLimitSourceConfig)` as Node sends it to `client`:
 ///
-/// - each source encoded as `{ kind, label?, url, managementKey, enabled }` (unknown keys
-///   dropped; `label` and `url` trimmed; `managementKey` defaults to `""`, `enabled` to `true`);
+/// - each source encoded as `{ kind, label?, url, managementKey, enabled }` (an unknown key goes
+///   to Node; `label` and `url` trimmed; `managementKey` defaults to `""`, `enabled` to `true`);
 /// - `managementKey` is a field secret (see [`field_secret`]) stored as
 ///   `usage-limit-source-<base64url(id)>`. Node materializes every source before it filters, so a
 ///   failed read of a source the client will not see still fails the RPC (hand back);
@@ -807,6 +901,9 @@ fn usage_limit_sources(value: &Value, secrets_dir: &Path, client: SettingsClient
             return None;
         }
         let source = source.as_object()?;
+        if !only_known_keys(source, &USAGE_LIMIT_SOURCE_FIELDS) {
+            return None;
+        }
         let kind = source.get("kind")?.as_str()?;
         if kind != "cliproxy" && kind != "http" {
             return None;
@@ -855,6 +952,13 @@ fn positive_int(value: &Value) -> Option<Value> {
         .then(|| Value::from(number))
 }
 
+/// Whether `entry` holds only keys its struct lists. A secret-bearing struct with any other key
+/// goes to Node: the key may be a field a newer Node added (possibly a secret), which this port
+/// would drop and so answer differently from Node, or answer without the redaction Node applies.
+fn only_known_keys(entry: &Map<String, Value>, known: &[&str]) -> bool {
+    entry.keys().all(|key| known.contains(&key.as_str()))
+}
+
 /// `enabled` with its decoding default `true`.
 fn enabled_or_true(entry: &Map<String, Value>) -> Option<bool> {
     match entry.get("enabled") {
@@ -865,7 +969,7 @@ fn enabled_or_true(entry: &Map<String, Value>) -> Option<bool> {
 
 /// `Schema.Record(InferenceServerId, InferenceServerConfig)` as Node sends it to `client`:
 /// each server encoded as `{ displayName?, baseUrl, apiKey, enabled, maxConcurrency?,
-/// fallbackServerId?, watchdog?, thinkingLevels? }` (unknown keys dropped, texts trimmed,
+/// fallbackServerId?, watchdog?, thinkingLevels? }` (an unknown key goes to Node, texts trimmed,
 /// `apiKey` defaults to `""` and `enabled` to `true`). `apiKey` is a field secret (see
 /// [`field_secret`]) stored as `inference-server-<b64url(id)>-<b64url("apiKey")>`. An id that
 /// decodes to another string and anything the decode rejects go to Node.
@@ -878,6 +982,9 @@ fn inference_servers(value: &Value, secrets_dir: &Path, client: SettingsClient) 
             return None;
         }
         let server = server.as_object()?;
+        if !only_known_keys(server, &INFERENCE_SERVER_FIELDS) {
+            return None;
+        }
         let mut encoded = Map::new();
         if let Some(name) = server.get("displayName") {
             encoded.insert(
@@ -914,8 +1021,12 @@ fn inference_servers(value: &Value, secrets_dir: &Path, client: SettingsClient) 
             );
         }
         if let Some(watchdog) = server.get("watchdog") {
+            let watchdog = watchdog.as_object()?;
+            if !only_known_keys(watchdog, &["enabled"]) {
+                return None;
+            }
             let mut flags = Map::new();
-            if let Some(enabled) = watchdog.as_object()?.get("enabled") {
+            if let Some(enabled) = watchdog.get("enabled") {
                 flags.insert("enabled".to_owned(), Value::Bool(enabled.as_bool()?));
             }
             encoded.insert("watchdog".to_owned(), Value::Object(flags));
@@ -1004,7 +1115,7 @@ fn surely_plain_http_url(url: &str) -> bool {
 }
 
 /// `Schema.Record(ProviderInstanceId, TextGeneratorConfig)` as Node sends it to `client`: each
-/// generator encoded as `{ kind, label?, baseUrl, apiKey, enabled }` (unknown keys dropped, texts
+/// generator encoded as `{ kind, label?, baseUrl, apiKey, enabled }` (an unknown key goes to Node, texts
 /// trimmed, `apiKey` defaults to `""` and `enabled` to `true`). `apiKey` is a field secret (see
 /// [`field_secret`]) stored as `text-generator-<b64url(id)>-<b64url("apiKey")>`. A `baseUrl`
 /// outside [`surely_plain_http_url`], an id that decodes to another string and anything the
@@ -1016,6 +1127,9 @@ fn text_generators(value: &Value, secrets_dir: &Path, client: SettingsClient) ->
             return None;
         }
         let generator = generator.as_object()?;
+        if !only_known_keys(generator, &TEXT_GENERATOR_FIELDS) {
+            return None;
+        }
         let kind = generator.get("kind")?.as_str()?;
         if kind != "openaiCompatible" && kind != "anthropic" {
             return None;
@@ -1116,7 +1230,7 @@ fn unique_host_ids(hosts: &[Value]) -> bool {
 }
 
 /// `SshDeviceHostConfigs`, encoded as `{ kind, id, label, target, identityFile?, port? }`. These
-/// hold no secret. `kind` defaults to `ssh`; unknown keys are dropped. A `target` that is not
+/// hold no secret. `kind` defaults to `ssh`; an unknown key goes to Node. A `target` that is not
 /// ASCII goes to Node (JavaScript's `\s` is wider than ASCII).
 fn ssh_device_hosts(value: &Value) -> Option<Value> {
     let hosts = value
@@ -1124,7 +1238,9 @@ fn ssh_device_hosts(value: &Value) -> Option<Value> {
         .iter()
         .map(|host| {
             let host = host.as_object()?;
-            if host.get("kind").is_some_and(|kind| kind != "ssh") {
+            if !only_known_keys(host, &SSH_DEVICE_HOST_FIELDS)
+                || host.get("kind").is_some_and(|kind| kind != "ssh")
+            {
                 return None;
             }
             let mut out = Map::new();
@@ -1197,7 +1313,7 @@ fn eas_device_hosts(value: &Value, secrets_dir: &Path, client: SettingsClient) -
         .iter()
         .map(|host| {
             let host = host.as_object()?;
-            if host.get("kind")? != "eas" {
+            if !only_known_keys(host, &EAS_DEVICE_HOST_FIELDS) || host.get("kind")? != "eas" {
                 return None;
             }
             let id = device_host_id(host.get("id")?)?;
@@ -1250,7 +1366,8 @@ fn simlock_device_hosts(
         .iter()
         .map(|host| {
             let host = host.as_object()?;
-            if host.get("kind")? != "simlock" {
+            if !only_known_keys(host, &SIMLOCK_DEVICE_HOST_FIELDS) || host.get("kind")? != "simlock"
+            {
                 return None;
             }
             let id = device_host_id(host.get("id")?)?;
@@ -1430,8 +1547,8 @@ fn source_control_hosts(
 }
 
 /// `Schema.Record(SecretProviderId, SecretProviderConfig)` after
-/// `withoutUnknownSecretProviderConfigs`, encoded as `{ kind, label, config? }` (unknown keys
-/// dropped; `kind` and `label` trimmed). A kind Node has not loaded loses its `config`, which
+/// `withoutUnknownSecretProviderConfigs`, encoded as `{ kind, label, config? }` (an unknown key
+/// goes to Node; `kind` and `label` trimmed). A kind Node has not loaded loses its `config`, which
 /// may hold credentials this build cannot recognize; a known kind's config is sent as written
 /// (`Schema.Unknown`) when it holds only the keys in [`SECRET_PROVIDER_CONFIG_FIELDS`]. Ids that
 /// decode to another string or that JavaScript reorders, and anything Node's decode rejects, go
@@ -1454,6 +1571,9 @@ fn secret_providers(value: &Value) -> Option<Value> {
             return None;
         }
         let entry = entry.as_object()?;
+        if !only_known_keys(entry, &["kind", "label", "config"]) {
+            return None;
+        }
         let kind = slug(entry.get("kind")?)?;
         let label = trimmed_non_empty(entry.get("label")?)?;
         let mut encoded = Map::new();
@@ -1494,6 +1614,12 @@ fn secret_providers(value: &Value) -> Option<Value> {
 /// moves `field` secrets only), so none of these makes Node write the file.
 fn environment_variable(instance_id: &str, value: &Value, secrets_dir: &Path) -> Option<Value> {
     let entry = value.as_object()?;
+    if !only_known_keys(
+        entry,
+        &["name", "value", "sensitive", "valueRedacted", "secret"],
+    ) {
+        return None;
+    }
     let name = environment_variable_name(entry.get("name")?)?;
     let text = match entry.get("value") {
         None => String::new(),
@@ -1537,6 +1663,94 @@ fn environment_variable(instance_id: &str, value: &Value, secrets_dir: &Path) ->
         out.insert("valueRedacted".to_owned(), Value::Bool(true));
     }
     Some(Value::Object(out))
+}
+
+/// `Schema.Record(ProjectId, keepUnknownOverrideKeys(ProjectSettingsOverrides))` (with the
+/// persisted `responseStreamingMode`) as Node sends it. Node reads the file's entries as they are:
+/// `foldLegacyProjectSettings` returns early once folded, and `deriveLegacyProjectOverrides` only
+/// runs when Node writes. No field here is a secret (`mapSettingsSecrets` does not walk it), so the
+/// answer is the same for every `SettingsClient`.
+///
+/// A project id that is not already trimmed and non-empty or that JavaScript reorders, an entry
+/// that is not an object, any value [`project_override_field`] cannot promise, and an unknown key
+/// JavaScript reorders or whose value serde would print differently go to Node.
+fn project_settings_overrides(value: &Value) -> Option<Value> {
+    let mut out = Map::new();
+    for (project_id, entry) in value.as_object()? {
+        // `ProjectId` is a `TrimmedNonEmptyString`.
+        if js_reorders_key(project_id)
+            || trimmed_non_empty(&Value::String(project_id.clone()))? != *project_id
+        {
+            return None;
+        }
+        let entry = entry.as_object()?;
+        let mut encoded = Map::new();
+        for field in PROJECT_OVERRIDE_FIELDS {
+            if let Some(value) = entry.get(field) {
+                encoded.insert(field.to_owned(), project_override_field(field, value)?);
+            }
+        }
+        // `StructWithRest`'s rest (`Record(String, Unknown)`): the other keys, as written.
+        for (key, value) in entry {
+            if PROJECT_OVERRIDE_FIELDS.contains(&key.as_str()) {
+                continue;
+            }
+            if js_reorders_key(key) || !round_trips_verbatim(value) {
+                return None;
+            }
+            encoded.insert(key.clone(), value.clone());
+        }
+        out.insert(project_id.clone(), Value::Object(encoded));
+    }
+    Some(Value::Object(out))
+}
+
+/// One known `ProjectSettingsOverrides` field, decoded and encoded.
+///
+/// - Most share the base schema of the `ServerSettings` field of that name (only its decoding
+///   default differs, and a present key never uses it), so they decode like a file holding just
+///   that key.
+/// - `defaultThreadEnvMode` (`ThreadEnvMode`) and `worktreeSubmodules`
+///   (`ForwardCompatibleOptional`, which drops an unreadable value) are narrower here than at the
+///   top level (`OmittedWhenNull`, `ForwardCompatibleNullable`): only a valid literal is answered.
+/// - `providerInstances` is `Record(ProviderInstanceId, { enabled? })`; ids that decode to
+///   another string and any other key in an entry go to Node.
+fn project_override_field(field: &str, value: &Value) -> Option<Value> {
+    match field {
+        "defaultThreadEnvMode" => {
+            matches!(value.as_str(), Some("local" | "worktree")).then(|| value.clone())
+        }
+        "worktreeSubmodules" => matches!(value.as_str(), Some("recursive" | "top-level" | "none"))
+            .then(|| value.clone()),
+        "providerInstances" => {
+            let mut out = Map::new();
+            for (id, entry) in value.as_object()? {
+                if provider_instance_id(&Value::String(id.clone()))? != *id {
+                    return None;
+                }
+                let entry = entry.as_object()?;
+                if !only_known_keys(entry, &["enabled"]) {
+                    return None;
+                }
+                let mut encoded = Map::new();
+                if let Some(enabled) = entry.get("enabled") {
+                    encoded.insert("enabled".to_owned(), Value::Bool(enabled.as_bool()?));
+                }
+                out.insert(id.clone(), Value::Object(encoded));
+            }
+            Some(Value::Object(out))
+        }
+        _ => {
+            let mut file = Map::new();
+            file.insert(field.to_owned(), value.clone());
+            decode_plain_fields(&file)?
+                .into_iter()
+                .chain(decode_nested_fields(&file)?)
+                .chain(decode_model_fields(&file)?)
+                .find(|(name, _)| *name == field)
+                .map(|(_, value)| value)
+        }
+    }
 }
 
 /// `foldProviderInstanceEnabledFlags`: a boolean `config.enabled` moves to the instance, and
@@ -1925,6 +2139,8 @@ mod tests {
             r#"{"c":{"kind":"cliproxy","url":"u","label":null}}"#,
             r#"{"c":{"kind":"cliproxy","url":"u","enabled":"yes"}}"#,
             r#"{"c":{"kind":"cliproxy","url":"u","managementKey":"fake-inline-0001"}}"#,
+            // An unknown key may be a secret field a newer Node added.
+            r#"{"c":{"kind":"cliproxy","url":"u","x":1}}"#,
             r#"{"c":"cliproxy"}"#,
             r#"[]"#,
         ] {
@@ -1935,17 +2151,10 @@ mod tests {
     #[test]
     fn answers_like_the_file_node_rewrote() {
         // Node normalizes these on load and writes the file back (it also enables a detected
-        // provider at startup); the input answers these fields as the after file does.
-        for (fixture, fields) in [
-            (
-                "device-hosts",
-                &["deviceHosts", "easDeviceHosts", "simlockDeviceHosts"][..],
-            ),
-            ("source-control-hosts", &["sourceControlHosts"][..]),
-            ("secret-providers", &["secretProviders"][..]),
-            ("inference-servers", &["inferenceServers"][..]),
-            ("text-generators", &["textGenerators"][..]),
-        ] {
+        // provider at startup); the input answers these fields as the after file does. The
+        // inputs of `device-hosts`, `secret-providers`, `inference-servers` and `text-generators`
+        // hold keys their structs do not list, which Node drops while Rust hands them back.
+        for (fixture, fields) in [("source-control-hosts", &["sourceControlHosts"][..])] {
             for client in [
                 SettingsClient::default(),
                 SettingsClient {
@@ -2033,7 +2242,7 @@ mod tests {
             hosts("simlockDeviceHosts", &simlock(&simlock_stored), new_client).unwrap()[0]["agentToken"],
             ""
         );
-        let reference = r#","agentToken":{"provider":"v","reference":" r ","x":1}"#;
+        let reference = r#","agentToken":{"provider":"v","reference":" r "}"#;
         assert_eq!(
             hosts("simlockDeviceHosts", &simlock(reference), new_client).unwrap()[0]["agentToken"],
             serde_json::json!({ "provider": "v", "reference": "r" })
@@ -2069,6 +2278,13 @@ mod tests {
             ("easDeviceHosts", eas(r#","maxSessionMinutes":116"#)),
             ("easDeviceHosts", eas(r#","maxConcurrentSessions":2.0"#)),
             ("easDeviceHosts", eas(r#","appId":"  ""#)),
+            // An unknown key may be a secret field a newer Node added.
+            (
+                "easDeviceHosts",
+                eas(r#","refreshToken":"fake-refresh-0009""#),
+            ),
+            ("simlockDeviceHosts", simlock(r#","x":1"#)),
+            ("deviceHosts", ssh(r#","password":"fake-ssh-0009""#)),
             (
                 "easDeviceHosts",
                 r#"[{"kind":"ssh","id":"e","label":"E"}]"#.to_owned(),
@@ -2200,6 +2416,8 @@ mod tests {
             r#"{"v":{"kind":"-x","label":"V"}}"#,
             r#"{"v":{"kind":"x","label":" "}}"#,
             r#"{"v":"x"}"#,
+            // An unknown key next to `config` may be a credential a newer Node added.
+            r#"{"v":{"kind":"one_password","label":"V","token":"fake-0009"}}"#,
         ] {
             assert_eq!(providers(rejected), None, "{rejected}");
         }
@@ -2219,7 +2437,7 @@ mod tests {
             secret_references: true,
             http_usage_limit_sources: false,
         };
-        let reference = r#"{"provider":"vault","reference":" op://Fake/x ","extra":1}"#;
+        let reference = r#"{"provider":"vault","reference":" op://Fake/x "}"#;
         let stored = format!(
             r#"{{"openai":"{SECRET_REDACTED}","xai":{reference},"openrouter":"{SECRET_REDACTED}"}}"#
         );
@@ -2276,6 +2494,8 @@ mod tests {
             r#"{"openai":" "}"#,
             r#"{"google":""}"#,
             r#"{"openai":{"provider":"vault"}}"#,
+            // A key `SecretReference` does not list may be a field a newer Node added.
+            r#"{"openai":{"provider":"vault","reference":"r","extra":1}}"#,
             r#"{"openai":1}"#,
             r#"{"openai":null}"#,
             "[]",
@@ -2347,6 +2567,10 @@ mod tests {
             r#"{"i":{"baseUrl":"http://h","watchdog":true}}"#,
             r#"{"i":{"baseUrl":"http://h","thinkingLevels":["none"]}}"#,
             r#"{"i":{"baseUrl":"http://h","thinkingLevels":"low"}}"#,
+            // An unknown key, here or in `watchdog`, may be a secret field a newer Node added.
+            r#"{"i":{"baseUrl":"http://h","headerToken":"fake-header-0009"}}"#,
+            r#"{"i":{"baseUrl":"http://h","watchdog":{"enabled":true,"x":1}}}"#,
+            r#"{"i":{"baseUrl":"http://h","apiKey":{"provider":"v","reference":"r","x":1}}}"#,
         ] {
             assert_eq!(servers(body, new), None, "{body}");
         }
@@ -2370,7 +2594,7 @@ mod tests {
         )
         .unwrap();
         let answered = generators(&format!(
-            r#"{{"g":{{"kind":"anthropic","label":" L ","baseUrl":" https://a.example.test/v1 ","apiKey":"{marker}","x":1}}}}"#
+            r#"{{"g":{{"kind":"anthropic","label":" L ","baseUrl":" https://a.example.test/v1 ","apiKey":"{marker}"}}}}"#
         ))
         .unwrap();
         assert_eq!(
@@ -2387,6 +2611,9 @@ mod tests {
             r#"{"g":{"kind":"anthropic","baseUrl":"http://h/#x"}}"#,
             r#"{"g":{"kind":"anthropic","label":"","baseUrl":"http://h"}}"#,
             r#"{"_g":{"kind":"anthropic","baseUrl":"http://h"}}"#,
+            // An unknown key may be a secret field a newer Node added.
+            r#"{"g":{"kind":"anthropic","baseUrl":"http://h","x":1}}"#,
+            r#"{"g":{"kind":"anthropic","baseUrl":"http://h","headerToken":"fake-header-0009"}}"#,
         ] {
             assert_eq!(generators(body), None, "{body}");
         }
@@ -2560,6 +2787,61 @@ mod tests {
     }
 
     #[test]
+    fn answers_project_settings_overrides() {
+        let overrides = |body: &str| {
+            answer(&format!(
+                r#"{{"projectSettingsFolded":true,"projectSettingsOverrides":{body}}}"#
+            ))
+            .map(|answer| serde_json::to_string(&answer["projectSettingsOverrides"]).unwrap())
+        };
+        // Known keys in `ProjectSettingsOverrides` order, decoded; unknown keys after, as written.
+        assert_eq!(
+            overrides(
+                r#"{"p":{"z":{"b":[1,"x",null],"a":true},"responseStreamingMode":"token","branchNamePrefix":" f ","defaultThreadEnvMode":"local","providerInstances":{"codex":{}},"a":1}}"#
+            )
+            .as_deref(),
+            Some(
+                r#"{"p":{"defaultThreadEnvMode":"local","branchNamePrefix":"f","responseStreamingMode":"paragraph","providerInstances":{"codex":{}},"z":{"b":[1,"x",null],"a":true},"a":1}}"#
+            )
+        );
+        assert_eq!(overrides(r#"{"p":{}}"#).as_deref(), Some(r#"{"p":{}}"#));
+        // The file's legacy maps are answered as written: Node derives them only when it writes.
+        let answered = answer(
+            r#"{"projectSettingsFolded":true,"projectSettingsOverrides":{"p":{"defaultAutoPull":true}}}"#,
+        )
+        .unwrap();
+        assert_eq!(answered["projectAutoPullOverrides"], serde_json::json!({}));
+        for rejected in [
+            // Ids `ProjectId` would trim or reject, and keys JavaScript reorders.
+            r#"{" p":{}}"#,
+            r#"{"":{}}"#,
+            r#"{"1":{}}"#,
+            r#"{"p":{"1":true}}"#,
+            r#"{"p":{"__proto__":{}}}"#,
+            // Unknown values serde may print differently from `JSON.stringify`.
+            r#"{"p":{"future":1.5}}"#,
+            r#"{"p":{"future":{"2":true}}}"#,
+            // Values the decode rejects, or that `ForwardCompatibleOptional` would drop.
+            r#"{"p":"x"}"#,
+            r#"{"p":{"defaultThreadEnvMode":null}}"#,
+            r#"{"p":{"worktreeSubmodules":"some"}}"#,
+            r#"{"p":{"worktreeSubmodules":null}}"#,
+            r#"{"p":{"responseStreamingMode":"word"}}"#,
+            r#"{"p":{"textGenerationModelSelection":null}}"#,
+            r#"{"p":{"defaultModelSelection":{"provider":"codex","model":"m"}}}"#,
+            r#"{"p":{"defaultAutoPull":"yes"}}"#,
+            r#"{"p":{"sidebarAutoSettleAfterDays":0}}"#,
+            r#"{"p":{"speechProjectCustomWords":[{"term":"t","aliases":[]}]}}"#,
+            r#"{"p":{"providerInstances":{" codex":{}}}}"#,
+            r#"{"p":{"providerInstances":{"codex":{"enabled":1}}}}"#,
+            r#"{"p":{"providerInstances":{"codex":{"enabled":true,"x":1}}}}"#,
+            "[]",
+        ] {
+            assert_eq!(overrides(rejected), None, "{rejected}");
+        }
+    }
+
+    #[test]
     fn hands_back_what_it_cannot_promise() {
         let folded = |rest: &str| format!(r#"{{"projectSettingsFolded":true{rest}}}"#);
         assert!(answer(&folded("")).is_some());
@@ -2568,7 +2850,7 @@ mod tests {
         assert_eq!(answer(r#"{"projectSettingsFolded":false}"#), None);
         assert_eq!(answer("[]"), None);
         assert_eq!(answer(""), None);
-        for field in SECRET_BEARING_FIELDS.iter().chain(LEGACY_FIELDS.iter()) {
+        for field in LEGACY_FIELDS {
             assert_eq!(
                 answer(&folded(&format!(r#","{field}":{{}}"#))),
                 None,
@@ -2576,6 +2858,12 @@ mod tests {
             );
         }
         assert_eq!(answer(&folded(r#","__proto__":{}"#)), None);
+        // A top-level key `ServerSettings` does not list may be a secret a newer Node added.
+        assert_eq!(answer(&folded(r#","someFutureSetting":1"#)), None);
+        assert_eq!(
+            answer(&folded(r#","futureApiKey":"fake-future-0009""#)),
+            None
+        );
         let instance = |body: &str| {
             answer(&folded(&format!(
                 r#","providerInstances":{{"x":{{"driver":"codex",{body}}}}}"#
@@ -2583,7 +2871,13 @@ mod tests {
         };
         assert!(instance(r#""enabled":false,"config":{"binaryPath":"/b"}"#).is_some());
         assert!(instance(r#""environment":[]"#).is_some());
-        assert!(instance(r#""environment":[{"name":" X ","extra":1}]"#).is_some());
+        assert!(instance(r#""environment":[{"name":" X "}]"#).is_some());
+        // A key the struct does not list may be a secret field a newer Node added.
+        assert_eq!(
+            instance(r#""environment":[{"name":" X ","extra":1}]"#),
+            None
+        );
+        assert_eq!(instance(r#""futureEnvelopeKey":true"#), None);
         for environment in [
             r#"{}"#,
             r#"[1]"#,

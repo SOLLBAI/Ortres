@@ -1,0 +1,28 @@
+{
+  "projectSettingsFolded": true,
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true,
+      "environment": [
+        { "name": "FAKE_PLAIN", "value": "plain-value-0002", "sensitive": false },
+        { "name": "FAKE_PLAIN_FLAGGED", "value": "plain-value-0003", "sensitive": false, "valueRedacted": true },
+        { "name": "FAKE_INLINE", "value": "fake-inline-env-0001", "sensitive": true },
+        { "name": "FAKE_EMPTY", "value": "", "sensitive": true },
+        { "name": "FAKE_STORED", "value": "", "sensitive": true, "valueRedacted": true },
+        { "name": "FAKE_STORED_INLINE", "value": "fake-shadowed-env-0001", "sensitive": true, "valueRedacted": true },
+        { "name": "FAKE_MISSING", "sensitive": true, "valueRedacted": true },
+        { "name": "FAKE_DEFAULTS" },
+        { "name": "  FAKE_TRIMMED  ", "value": "plain-value-0004" },
+        {
+          "name": "FAKE_REF",
+          "value": "fake-ignored-env-0001",
+          "sensitive": false,
+          "valueRedacted": true,
+          "secret": { "provider": " vault ", "reference": " op://Fake/env/one " }
+        },
+        { "name": "FAKE_EXTRA", "value": "plain-value-0005", "sensitive": false }
+      ]
+    }
+  }
+}

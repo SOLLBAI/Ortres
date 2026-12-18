@@ -116,3 +116,34 @@ The `inference-servers*`, `text-generators*` and `provider-config-secrets*` fixt
   folders are the files Node wrote, so the after files are answered.
 
 `secrets-stored` is now answered for every client.
+
+## Unknown keys hand back
+
+A key that a secret-bearing struct does not list (a provider instance and its `environment`
+variables, a `SecretReference`, a usage limit source, an SSH, Expo or Simlock device host, an
+inference server and its `watchdog`, a text generator, a secret provider) or that
+`ServerSettings` itself does not list may be a field a newer Node added, possibly a secret, which
+Rust would drop. Rust hands such a file back. Node drops these keys, so the inputs of
+`cloud-speech-secrets`, `device-hosts`, `inference-servers`, `secret-providers`,
+`text-generators` and `usage-limit-sources` (which hold one) now hand back, while their after
+files (which Node rewrote without them) are still answered. `plain-edited` and
+`instance-env-secrets` keep their unknown keys after Node starts, so both files hand back;
+`plain-edited-known-keys` and `instance-env-secrets-known-keys` are the same files without those
+keys, recorded from Node. Their answers are byte for byte the ones Node gave for the originals.
+
+## `projectSettingsOverrides`
+
+`project-overrides` covers `projectSettingsOverrides` (`keepUnknownOverrideKeys`): every known
+field, untrimmed texts, the persisted `responseStreamingMode: "token"` (answered as `paragraph`),
+a legacy text `sourceControlWritingStyle`, per-instance `providerInstances`, unknown keys before,
+between and after the known ones, and an empty entry. Node encodes the known keys in
+`ProjectSettingsOverrides` order and then the unknown keys as written. The file's
+`projectAutoPullOverrides` does not match the overrides on purpose: Node answers the legacy maps
+as the file holds them (`deriveLegacyProjectOverrides` only runs when Node writes).
+
+Node's startup sweep (`ProjectSettingsOverrideSweep`) removes the overrides of projects that are
+not in `projection_projects`, so this fixture is recorded in two steps: start Node once on the
+fresh base directory with `{"projectSettingsFolded":true}` and stop it, insert one
+`projection_projects` row per id in `fixtures/project-overrides/projects.txt` into
+`<base>/userdata/statev2.sqlite`, then copy the fixture's `settings.json` in and record as above.
+The fixture configures `providerInstances.codex`, so Node does not rewrite the file at startup.
