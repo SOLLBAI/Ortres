@@ -198,13 +198,13 @@ pub fn parse_claude_record(parsed: &Value) -> Option<Vec<UsageRecord>> {
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
     /// A record as Node's `JSON.stringify` writes it, keys in `parseClaudeRecord`'s order.
-    fn record_json(record: &UsageRecord) -> Value {
+    pub(crate) fn record_json(record: &UsageRecord) -> Value {
         let mut map = Map::new();
         map.insert("provider".into(), json!(record.provider));
         map.insert("timestampMs".into(), json!(record.timestamp_ms));
@@ -237,7 +237,7 @@ mod tests {
     }
 
     /// JSON numbers compared by value (Node writes `3` where Rust has `3.0`).
-    fn numbers_as_f64(value: &Value) -> Value {
+    pub(crate) fn numbers_as_f64(value: &Value) -> Value {
         match value {
             Value::Number(number) => json!(number.as_f64()),
             Value::Array(items) => Value::Array(items.iter().map(numbers_as_f64).collect()),
