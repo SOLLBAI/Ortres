@@ -1,0 +1,21 @@
+{
+  "projectSettingsFolded": true,
+  "deviceHosts": [
+    { "id": " lab ", "label": "  Lab  ", "target": " fake@lab.example.test ", "port": 2222, "extra": 1 },
+    { "kind": "ssh", "id": "mini", "label": "Mini", "target": "mini.example.test", "identityFile": " ~/.ssh/fake_id " }
+  ],
+  "easDeviceHosts": [
+    { "kind": "eas", "id": "expo", "label": " Expo ", "appId": " sample-app ", "accessToken": "••••••", "extra": 1 },
+    { "kind": "eas", "id": "expo2", "label": "Expo 2", "accessToken": { "provider": "vault", "reference": " op://Fake/expo/token ", "extra": 1 }, "maxSessionMinutes": 115, "idleMinutes": 60, "maxConcurrentSessions": 20 },
+    { "kind": "eas", "id": "nofile", "label": "No file", "accessToken": "••••••" },
+    { "kind": "eas", "id": "empty", "label": "Empty", "accessToken": "••••••" },
+    { "kind": "eas", "id": "bare", "label": "Bare" },
+    { "kind": "eas", "id": "quiet", "label": "Quiet", "accessToken": "" }
+  ],
+  "simlockDeviceHosts": [
+    { "kind": "simlock", "id": "expo", "label": "Sim", "gatewayUrl": " https://gateway.example.test:4700/ ", "agentToken": "••••••", "extra": 1 },
+    { "kind": "simlock", "id": "ref", "label": "Ref", "gatewayUrl": "http://gw.example.test", "agentToken": { "provider": "vault", "reference": "op://Fake/sim/token" }, "maxLeases": 20, "maxLeaseMinutes": 5 },
+    { "kind": "simlock", "id": "bare", "label": "Bare", "gatewayUrl": "https://bare.example.test" }
+  ],
+  "simlockDeviceHostsEnabled": true
+}

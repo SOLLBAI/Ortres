@@ -1,0 +1,45 @@
+{
+  "projectSettingsFolded": true,
+  "idleCompaction": "onReturn",
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    }
+  },
+  "sourceControlHosts": {
+    "github": {
+      "hosts": [
+        "github.com",
+        "GHE.example.test"
+      ],
+      "tokens": {
+        "ghe.example.test": {
+          "provider": "vault",
+          "reference": "op://Fake/ghe/token"
+        },
+        "github.com": "••••••",
+        "quiet.example.test": "",
+        "nofile.example.test": "••••••"
+      },
+      "signIns": {
+        "github.com": "••••••"
+      }
+    },
+    "gitcafe": {
+      "token": "••••••"
+    },
+    "tanstack-source": {
+      "tokens": "",
+      "signIns": {}
+    },
+    "bitbucket": {
+      "email": "fake@bitbucket.example.test",
+      "accessToken": {
+        "provider": "vault",
+        "reference": "op://Fake/bitbucket/token"
+      },
+      "apiToken": "••••••"
+    }
+  }
+}

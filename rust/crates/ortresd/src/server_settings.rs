@@ -34,6 +34,17 @@
 //! secret like the speech credentials, and a client without `httpUsageLimitSources` only gets the
 //! `cliproxy` sources.
 //!
+//! The device host lists are answered (see [`ssh_device_hosts`], [`eas_device_hosts`] and
+//! [`simlock_device_hosts`]): the SSH hosts hold no secret, and each Expo `accessToken` and
+//! Simlock `agentToken` is a field secret named after its host's id.
+//!
+//! `sourceControlHosts` are answered for the host kinds Node lists secret fields for (see
+//! [`source_control_hosts`]): a secret field holds a text, a reference, or one of either per
+//! server host, and each text is a field secret.
+//!
+//! `secretProviders` are answered with `withoutUnknownSecretProviderConfigs` (see
+//! [`secret_providers`]): a kind Node has not loaded never sends its `config`.
+//!
 //! The file is read on every request, so a hand edit or a `server.updateSettings` that Node
 //! wrote is seen at once; Node's cache follows the same file through its watcher.
 
@@ -148,19 +159,32 @@ const OPTIONAL_FIELDS: [&str; 3] = ["idleCompaction", "defaultThreadEnvMode", "u
 
 /// Fields `mapSettingsSecrets` (apps/server/src/settingsSecrets.ts) walks, plus
 /// `projectSettingsOverrides`, whose unknown keys round-trip. A file holding any of them goes to
-/// Node. `providerInstances`, `cloudSpeechCredentials` and `usageLimitSources` are decoded here,
-/// under the narrower rules of `provider_instances`, `cloud_speech_credentials` and
-/// `usage_limit_sources`.
-const SECRET_BEARING_FIELDS: [&str; 8] = [
-    "deviceHosts",
-    "easDeviceHosts",
-    "simlockDeviceHosts",
-    "sourceControlHosts",
+/// Node. `providerInstances`, `cloudSpeechCredentials`, `usageLimitSources`, the three device
+/// host lists, `sourceControlHosts` and `secretProviders` are decoded here, under the narrower
+/// rules of their own functions.
+const SECRET_BEARING_FIELDS: [&str; 3] = [
     "inferenceServers",
     "textGenerators",
-    "secretProviders",
     "projectSettingsOverrides",
 ];
+
+/// `SOURCE_CONTROL_HOST_SECRET_FIELDS` (apps/server/src/sourceControl/sourceControlHostSecrets.ts)
+/// and the plain fields beside them (`Object.keys(definition.settings.fields)`), per host kind
+/// that has a settings schema. A kind outside this table, or a field outside its kind's lists,
+/// goes to Node: Node passes such a value through verbatim, and a field added later may be a
+/// secret this build cannot see. Recorded from Node in
+/// rust/fixtures/golden/server.getSettings/host-secret-fields.json.
+const SOURCE_CONTROL_HOST_FIELDS: [(&str, &[&str], &[&str]); 4] = [
+    ("github", &["hosts"], &["tokens", "signIns"]),
+    ("gitcafe", &[], &["token"]),
+    ("tanstack-source", &["hosts"], &["tokens", "signIns"]),
+    ("bitbucket", &["email"], &["accessToken", "apiToken"]),
+];
+
+/// `secretProviderConfigGuards` (serverSettings.ts): the kinds whose `config` Node sends, with
+/// the config keys this port lets through (`OnePasswordSecretProviderConfig`). Any other kind's
+/// config is dropped, as `withoutUnknownSecretProviderConfigs` does.
+const SECRET_PROVIDER_CONFIG_FIELDS: [(&str, &[&str]); 1] = [("one_password", &["account"])];
 
 /// `LegacyProviderSettingsJson` in serverSettings.ts: Node migrates these and rewrites the file.
 const LEGACY_FIELDS: [&str; 3] = ["providers", "bitbucket", "github"];
@@ -391,6 +415,30 @@ pub fn answer_from_file(text: &str, secrets_dir: &Path, client: SettingsClient) 
             "usageLimitSources".to_owned(),
             usage_limit_sources(sources, secrets_dir, client)?,
         );
+    }
+    if let Some(hosts) = file.get("deviceHosts") {
+        fields.insert("deviceHosts".to_owned(), ssh_device_hosts(hosts)?);
+    }
+    if let Some(hosts) = file.get("easDeviceHosts") {
+        fields.insert(
+            "easDeviceHosts".to_owned(),
+            eas_device_hosts(hosts, secrets_dir, client)?,
+        );
+    }
+    if let Some(hosts) = file.get("simlockDeviceHosts") {
+        fields.insert(
+            "simlockDeviceHosts".to_owned(),
+            simlock_device_hosts(hosts, secrets_dir, client)?,
+        );
+    }
+    if let Some(hosts) = file.get("sourceControlHosts") {
+        fields.insert(
+            "sourceControlHosts".to_owned(),
+            source_control_hosts(hosts, secrets_dir, client)?,
+        );
+    }
+    if let Some(providers) = file.get("secretProviders") {
+        fields.insert("secretProviders".to_owned(), secret_providers(providers)?);
     }
 
     // `withStoredTextGenerationIntent`.
@@ -731,6 +779,421 @@ fn usage_limit_sources(value: &Value, secrets_dir: &Path, client: SettingsClient
         if client.http_usage_limit_sources || kind == "cliproxy" {
             out.insert(id.clone(), Value::Object(encoded));
         }
+    }
+    Some(Value::Object(out))
+}
+
+/// Whether `key` is one JavaScript orders before the other keys of an object (an array index;
+/// any all-digit key is treated as one) or `__proto__`. Objects holding one go to Node.
+fn js_reorders_key(key: &str) -> bool {
+    key == "__proto__" || (!key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// Whether `value` (kept as `Schema.Unknown`) prints the same from `JSON.stringify` as from
+/// serde: no key JavaScript reorders and only integers it holds exactly.
+fn round_trips_verbatim(value: &Value) -> bool {
+    const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+    match value {
+        Value::Null | Value::Bool(_) | Value::String(_) => true,
+        Value::Number(number) => number
+            .as_u64()
+            .or_else(|| number.as_i64().map(i64::unsigned_abs))
+            .is_some_and(|magnitude| magnitude <= MAX_SAFE_INTEGER),
+        Value::Array(items) => items.iter().all(round_trips_verbatim),
+        Value::Object(entries) => entries
+            .iter()
+            .all(|(key, entry)| !js_reorders_key(key) && round_trips_verbatim(entry)),
+    }
+}
+
+/// `Schema.Int.check(isBetween({ minimum, maximum }))` with an optional decoding default. A
+/// number serde does not read as an integer (`2.0`, `1e3`) goes to Node.
+fn int_between(value: Option<&Value>, minimum: u64, maximum: u64, default: u64) -> Option<Value> {
+    let number = match value {
+        None => default,
+        Some(value) => value.as_u64()?,
+    };
+    (minimum..=maximum)
+        .contains(&number)
+        .then(|| Value::from(number))
+}
+
+/// The ASCII characters JavaScript's `\s` matches.
+fn is_js_ascii_space(byte: u8) -> bool {
+    matches!(byte, b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ')
+}
+
+/// `ConfiguredDeviceHostId` (packages/contracts/src/device.ts): `TrimmedNonEmptyString`, at most
+/// 128 characters matching `/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/`, and not `local`.
+fn device_host_id(value: &Value) -> Option<String> {
+    let id = trimmed_non_empty(value)?;
+    let mut bytes = id.bytes();
+    let first = bytes.next()?;
+    (id.len() <= 128
+        && first.is_ascii_alphanumeric()
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+        && id != "local")
+        .then_some(id)
+}
+
+/// `uniqueHostIds`: the decoded ids of one list are distinct.
+fn unique_host_ids(hosts: &[Value]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    hosts
+        .iter()
+        .all(|host| seen.insert(host.get("id").and_then(Value::as_str).unwrap_or_default()))
+}
+
+/// `SshDeviceHostConfigs`, encoded as `{ kind, id, label, target, identityFile?, port? }`. These
+/// hold no secret. `kind` defaults to `ssh`; unknown keys are dropped. A `target` that is not
+/// ASCII goes to Node (JavaScript's `\s` is wider than ASCII).
+fn ssh_device_hosts(value: &Value) -> Option<Value> {
+    let hosts = value
+        .as_array()?
+        .iter()
+        .map(|host| {
+            let host = host.as_object()?;
+            if host.get("kind").is_some_and(|kind| kind != "ssh") {
+                return None;
+            }
+            let mut out = Map::new();
+            out.insert("kind".to_owned(), Value::String("ssh".to_owned()));
+            out.insert(
+                "id".to_owned(),
+                Value::String(device_host_id(host.get("id")?)?),
+            );
+            out.insert(
+                "label".to_owned(),
+                Value::String(trimmed_non_empty(host.get("label")?)?),
+            );
+            // `/^[^\s-][^\s]*$/`.
+            let target = trimmed_non_empty(host.get("target")?)?;
+            if !target.is_ascii()
+                || target.starts_with('-')
+                || target.bytes().any(is_js_ascii_space)
+            {
+                return None;
+            }
+            out.insert("target".to_owned(), Value::String(target));
+            if let Some(identity_file) = host.get("identityFile") {
+                out.insert(
+                    "identityFile".to_owned(),
+                    Value::String(trimmed_non_empty(identity_file)?),
+                );
+            }
+            if let Some(port) = host.get("port") {
+                out.insert("port".to_owned(), int_between(Some(port), 1, 65535, 0)?);
+            }
+            Some(Value::Object(out))
+        })
+        .collect::<Option<Vec<Value>>>()?;
+    unique_host_ids(&hosts).then_some(Value::Array(hosts))
+}
+
+/// A device host's `SettingsSecretValue` field (default `""`), stored as
+/// `<prefix>-<base64url(id)>-<base64url(field)>` (`mapSecretFieldGroups`), as Node sends it to
+/// `client` (see [`field_secret`]).
+fn device_host_secret(
+    host: &Map<String, Value>,
+    id: &str,
+    prefix: &str,
+    field: &str,
+    secrets_dir: &Path,
+    client: SettingsClient,
+) -> Option<Value> {
+    match host.get(field) {
+        None => Some(Value::String(String::new())),
+        Some(stored) => field_secret(
+            stored,
+            &format!(
+                "{prefix}-{}-{}",
+                crate::auth_utils::base64_url_encode(id),
+                crate::auth_utils::base64_url_encode(field)
+            ),
+            secrets_dir,
+            client,
+        ),
+    }
+}
+
+/// `EasDeviceHostConfigs`, encoded as `{ kind, id, label, appId?, accessToken,
+/// maxSessionMinutes, idleMinutes, maxConcurrentSessions }`. `accessToken` is a field secret
+/// stored as `device-host-<id>-accessToken`; Node reads every host's before it answers, so a
+/// failed read anywhere goes to Node.
+fn eas_device_hosts(value: &Value, secrets_dir: &Path, client: SettingsClient) -> Option<Value> {
+    let hosts = value
+        .as_array()?
+        .iter()
+        .map(|host| {
+            let host = host.as_object()?;
+            if host.get("kind")? != "eas" {
+                return None;
+            }
+            let id = device_host_id(host.get("id")?)?;
+            let mut out = Map::new();
+            out.insert("kind".to_owned(), Value::String("eas".to_owned()));
+            out.insert("id".to_owned(), Value::String(id.clone()));
+            out.insert(
+                "label".to_owned(),
+                Value::String(trimmed_non_empty(host.get("label")?)?),
+            );
+            if let Some(app_id) = host.get("appId") {
+                out.insert(
+                    "appId".to_owned(),
+                    Value::String(trimmed_non_empty(app_id)?),
+                );
+            }
+            out.insert(
+                "accessToken".to_owned(),
+                device_host_secret(host, &id, "device-host", "accessToken", secrets_dir, client)?,
+            );
+            let session = int_between(host.get("maxSessionMinutes"), 1, 115, 30)?;
+            let idle = int_between(host.get("idleMinutes"), 1, 60, 10)?;
+            // Expo requires the idle limit to be smaller than the session limit.
+            if idle.as_u64()? >= session.as_u64()? {
+                return None;
+            }
+            out.insert("maxSessionMinutes".to_owned(), session);
+            out.insert("idleMinutes".to_owned(), idle);
+            out.insert(
+                "maxConcurrentSessions".to_owned(),
+                int_between(host.get("maxConcurrentSessions"), 1, 20, 2)?,
+            );
+            Some(Value::Object(out))
+        })
+        .collect::<Option<Vec<Value>>>()?;
+    unique_host_ids(&hosts).then_some(Value::Array(hosts))
+}
+
+/// `SimlockDeviceHostConfigs`, encoded as `{ kind, id, label, gatewayUrl, agentToken, maxLeases,
+/// maxLeaseMinutes }`. `agentToken` is a field secret stored as
+/// `simlock-device-host-<id>-agentToken` (its own prefix: an Expo and a Simlock host may share an
+/// id). A `gatewayUrl` that is not ASCII goes to Node.
+fn simlock_device_hosts(
+    value: &Value,
+    secrets_dir: &Path,
+    client: SettingsClient,
+) -> Option<Value> {
+    let hosts = value
+        .as_array()?
+        .iter()
+        .map(|host| {
+            let host = host.as_object()?;
+            if host.get("kind")? != "simlock" {
+                return None;
+            }
+            let id = device_host_id(host.get("id")?)?;
+            let mut out = Map::new();
+            out.insert("kind".to_owned(), Value::String("simlock".to_owned()));
+            out.insert("id".to_owned(), Value::String(id.clone()));
+            out.insert(
+                "label".to_owned(),
+                Value::String(trimmed_non_empty(host.get("label")?)?),
+            );
+            // `/^https?:\/\/[^\s/]+\/?$/`.
+            let gateway_url = trimmed_non_empty(host.get("gatewayUrl")?)?;
+            let authority = gateway_url
+                .strip_prefix("https://")
+                .or_else(|| gateway_url.strip_prefix("http://"))?;
+            let authority = authority.strip_suffix('/').unwrap_or(authority);
+            if !gateway_url.is_ascii()
+                || authority.is_empty()
+                || authority
+                    .bytes()
+                    .any(|byte| byte == b'/' || is_js_ascii_space(byte))
+            {
+                return None;
+            }
+            out.insert("gatewayUrl".to_owned(), Value::String(gateway_url));
+            out.insert(
+                "agentToken".to_owned(),
+                device_host_secret(
+                    host,
+                    &id,
+                    "simlock-device-host",
+                    "agentToken",
+                    secrets_dir,
+                    client,
+                )?,
+            );
+            out.insert(
+                "maxLeases".to_owned(),
+                int_between(host.get("maxLeases"), 1, 20, 2)?,
+            );
+            out.insert(
+                "maxLeaseMinutes".to_owned(),
+                int_between(host.get("maxLeaseMinutes"), 5, 240, 60)?,
+            );
+            Some(Value::Object(out))
+        })
+        .collect::<Option<Vec<Value>>>()?;
+    unique_host_ids(&hosts).then_some(Value::Array(hosts))
+}
+
+/// A value `isSecretReference` accepts and that Node therefore sends as written: exactly
+/// `provider` and `reference`, both already in their decoded form. An object holding either key
+/// in any other shape goes to Node, which may read it as a reference or as a per-host map.
+fn verbatim_reference(entry: &Map<String, Value>) -> Option<bool> {
+    if !entry.contains_key("provider") && !entry.contains_key("reference") {
+        return Some(false);
+    }
+    let decoded = secret_reference(&Value::Object(entry.clone()))?;
+    (entry.len() == 2
+        && entry.get("provider") == decoded.get("provider")
+        && entry.get("reference") == decoded.get("reference"))
+    .then_some(true)
+}
+
+/// One source control secret field (`SourceControlHostSettings` is `Record(String, Unknown)`, so
+/// nothing is decoded) as Node sends it to `client`:
+///
+/// - a text or a reference is answered like any field secret (see [`field_secret`]), stored as
+///   `source-control-<base64url(kind)>-<base64url(field)>`; a reference is sent as written;
+/// - an object of server hosts (`readSecretFieldValues` / `writeSecretFieldValues`) has each key
+///   trimmed and lowercased, its references first and its texts after, each text a field secret
+///   stored with `-<base64url(host)>` appended.
+///
+/// A host key that is not ASCII, empty, reordered by JavaScript or that collides once
+/// normalized, an entry that is neither a text nor a reference, and any other value go to Node.
+fn source_control_secret(
+    kind: &str,
+    field: &str,
+    value: &Value,
+    secrets_dir: &Path,
+    client: SettingsClient,
+) -> Option<Value> {
+    let name = |server_host: Option<&str>| {
+        let base = format!(
+            "source-control-{}-{}",
+            crate::auth_utils::base64_url_encode(kind),
+            crate::auth_utils::base64_url_encode(field)
+        );
+        match server_host {
+            None => base,
+            Some(host) => format!("{base}-{}", crate::auth_utils::base64_url_encode(host)),
+        }
+    };
+    let reference = |entry: &Value| {
+        if client.secret_references {
+            entry.clone()
+        } else {
+            Value::String(SECRET_REDACTED.to_owned())
+        }
+    };
+    match value {
+        Value::String(_) => field_secret(value, &name(None), secrets_dir, client),
+        Value::Object(entries) if verbatim_reference(entries)? => Some(reference(value)),
+        Value::Object(entries) => {
+            let mut seen = std::collections::HashSet::new();
+            let mut references = Map::new();
+            let mut texts = Map::new();
+            for (server_host, entry) in entries {
+                let server_host = crate::settings_plain::js_trim(server_host);
+                if !server_host.is_ascii() {
+                    return None;
+                }
+                let server_host = server_host.to_ascii_lowercase();
+                if server_host.is_empty()
+                    || js_reorders_key(&server_host)
+                    || !seen.insert(server_host.clone())
+                {
+                    return None;
+                }
+                match entry {
+                    Value::String(_) => {
+                        let answer =
+                            field_secret(entry, &name(Some(&server_host)), secrets_dir, client)?;
+                        texts.insert(server_host, answer);
+                    }
+                    Value::Object(object) if verbatim_reference(object)? => {
+                        references.insert(server_host, reference(entry));
+                    }
+                    _ => return None,
+                }
+            }
+            references.extend(texts);
+            Some(Value::Object(references))
+        }
+        _ => None,
+    }
+}
+
+/// `sourceControlHosts` as Node sends it to `client`: each known kind's plain fields as written,
+/// its secret fields through [`source_control_secret`]. A kind or a field outside
+/// [`SOURCE_CONTROL_HOST_FIELDS`], a key JavaScript reorders, a kind that is not an object and a
+/// plain value serde would print differently go to Node.
+fn source_control_hosts(
+    value: &Value,
+    secrets_dir: &Path,
+    client: SettingsClient,
+) -> Option<Value> {
+    let mut out = Map::new();
+    for (kind, fields) in value.as_object()? {
+        let (_, plain, secret) = SOURCE_CONTROL_HOST_FIELDS
+            .iter()
+            .find(|(name, _, _)| name == kind)?;
+        let mut encoded = Map::new();
+        for (field, entry) in fields.as_object()? {
+            let answer = if plain.contains(&field.as_str()) {
+                round_trips_verbatim(entry).then(|| entry.clone())?
+            } else if secret.contains(&field.as_str()) {
+                source_control_secret(kind, field, entry, secrets_dir, client)?
+            } else {
+                return None;
+            };
+            encoded.insert(field.clone(), answer);
+        }
+        out.insert(kind.clone(), Value::Object(encoded));
+    }
+    Some(Value::Object(out))
+}
+
+/// `Schema.Record(SecretProviderId, SecretProviderConfig)` after
+/// `withoutUnknownSecretProviderConfigs`, encoded as `{ kind, label, config? }` (unknown keys
+/// dropped; `kind` and `label` trimmed). A kind Node has not loaded loses its `config`, which
+/// may hold credentials this build cannot recognize; a known kind's config is sent as written
+/// (`Schema.Unknown`) when it holds only the keys in [`SECRET_PROVIDER_CONFIG_FIELDS`]. Ids that
+/// decode to another string or that JavaScript reorders, and anything Node's decode rejects, go
+/// to Node.
+fn secret_providers(value: &Value) -> Option<Value> {
+    // `SecretProviderSlug`: `TrimmedNonEmptyString`, at most 64 characters matching
+    // `/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/`.
+    let slug = |value: &Value| {
+        let text = trimmed_non_empty(value)?;
+        let mut bytes = text.bytes();
+        let first = bytes.next()?;
+        (text.len() <= 64
+            && first.is_ascii_alphanumeric()
+            && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'))
+        .then_some(text)
+    };
+    let mut out = Map::new();
+    for (id, entry) in value.as_object()? {
+        if js_reorders_key(id) || slug(&Value::String(id.clone()))? != *id {
+            return None;
+        }
+        let entry = entry.as_object()?;
+        let kind = slug(entry.get("kind")?)?;
+        let label = trimmed_non_empty(entry.get("label")?)?;
+        let mut encoded = Map::new();
+        encoded.insert("kind".to_owned(), Value::String(kind.clone()));
+        encoded.insert("label".to_owned(), Value::String(label));
+        if let Some(config) = entry.get("config")
+            && let Some((_, keys)) = SECRET_PROVIDER_CONFIG_FIELDS
+                .iter()
+                .find(|(name, _)| *name == kind)
+        {
+            if !config
+                .as_object()?
+                .keys()
+                .all(|key| keys.contains(&key.as_str()))
+                || !round_trips_verbatim(config)
+            {
+                return None;
+            }
+            encoded.insert("config".to_owned(), config.clone());
+        }
+        out.insert(id.clone(), Value::Object(encoded));
     }
     Some(Value::Object(out))
 }
@@ -1170,6 +1633,277 @@ mod tests {
             r#"[]"#,
         ] {
             assert_eq!(sources(rejected, both), None, "{rejected}");
+        }
+    }
+
+    #[test]
+    fn answers_like_the_file_node_rewrote() {
+        // Node normalizes these on load and writes the file back (it also enables a detected
+        // provider at startup); the input answers these fields as the after file does.
+        for (fixture, fields) in [
+            (
+                "device-hosts",
+                &["deviceHosts", "easDeviceHosts", "simlockDeviceHosts"][..],
+            ),
+            ("source-control-hosts", &["sourceControlHosts"][..]),
+            ("secret-providers", &["secretProviders"][..]),
+        ] {
+            for client in [
+                SettingsClient::default(),
+                SettingsClient {
+                    secret_references: true,
+                    http_usage_limit_sources: true,
+                },
+            ] {
+                let secrets = fixture_secrets(fixture);
+                let input =
+                    answer_from_file(&fixture_text(fixture, false), &secrets, client).unwrap();
+                let after =
+                    answer_from_file(&fixture_text(fixture, true), &secrets, client).unwrap();
+                for field in fields {
+                    assert_eq!(
+                        serde_json::to_string(&input[field]).unwrap(),
+                        serde_json::to_string(&after[field]).unwrap(),
+                        "{fixture} {field}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn host_tables_match_node() {
+        let recorded: Value =
+            serde_json::from_str(&read(golden_dir().join("host-secret-fields.json"))).unwrap();
+        let hosts = recorded["sourceControlHosts"].as_object().unwrap();
+        assert_eq!(hosts.len(), SOURCE_CONTROL_HOST_FIELDS.len());
+        let names = |value: &Value| -> Vec<String> {
+            value
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|field| field.as_str().unwrap().to_owned())
+                .collect()
+        };
+        for (kind, plain, secret) in SOURCE_CONTROL_HOST_FIELDS {
+            assert_eq!(names(&hosts[kind]["plain"]), plain.to_vec(), "{kind}");
+            assert_eq!(names(&hosts[kind]["secret"]), secret.to_vec(), "{kind}");
+        }
+        let kinds = names(&recorded["secretProviderKinds"]);
+        assert_eq!(
+            kinds,
+            SECRET_PROVIDER_CONFIG_FIELDS
+                .iter()
+                .map(|(kind, _)| (*kind).to_owned())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn answers_device_hosts_per_client() {
+        let secrets = tempfile::tempdir().unwrap();
+        let hosts = |field: &str, hosts: &str, client: SettingsClient| {
+            answer_from_file(
+                &format!(r#"{{"projectSettingsFolded":true,"{field}":{hosts}}}"#),
+                secrets.path(),
+                client,
+            )
+            .map(|answer| answer[field].clone())
+        };
+        let new_client = SettingsClient {
+            secret_references: true,
+            http_usage_limit_sources: false,
+        };
+        let eas = |body: &str| format!(r#"[{{"kind":"eas","id":"e","label":"E"{body}}}]"#);
+        let simlock = |body: &str| {
+            format!(r#"[{{"kind":"simlock","id":"s","label":"S","gatewayUrl":"https://g"{body}}}]"#)
+        };
+        let ssh = |body: &str| format!(r#"[{{"id":"h","label":"H","target":"t"{body}}}]"#);
+        // A stored token is only ever the marker; the secret's bytes never reach the answer.
+        std::fs::write(
+            secrets.path().join("device-host-ZQ-YWNjZXNzVG9rZW4.bin"),
+            "fake-expo-token-0009",
+        )
+        .unwrap();
+        let stored = format!(r#","accessToken":"{SECRET_REDACTED}""#);
+        let answered = hosts("easDeviceHosts", &eas(&stored), new_client).unwrap();
+        assert_eq!(answered[0]["accessToken"], SECRET_REDACTED);
+        assert!(!answered.to_string().contains("fake-"));
+        // The Simlock token of a host with the same id has its own name, and no file here.
+        let simlock_stored = format!(r#","agentToken":"{SECRET_REDACTED}""#);
+        assert_eq!(
+            hosts("simlockDeviceHosts", &simlock(&simlock_stored), new_client).unwrap()[0]["agentToken"],
+            ""
+        );
+        let reference = r#","agentToken":{"provider":"v","reference":" r ","x":1}"#;
+        assert_eq!(
+            hosts("simlockDeviceHosts", &simlock(reference), new_client).unwrap()[0]["agentToken"],
+            serde_json::json!({ "provider": "v", "reference": "r" })
+        );
+        assert_eq!(
+            hosts(
+                "simlockDeviceHosts",
+                &simlock(reference),
+                SettingsClient::default()
+            )
+            .unwrap()[0]["agentToken"],
+            SECRET_REDACTED
+        );
+        // A store Node cannot read fails its RPC.
+        std::fs::create_dir(
+            secrets
+                .path()
+                .join("simlock-device-host-cw-YWdlbnRUb2tlbg.bin"),
+        )
+        .unwrap();
+        assert_eq!(
+            hosts("simlockDeviceHosts", &simlock(&simlock_stored), new_client),
+            None
+        );
+        // Whatever Node's decode rejects or moves goes to Node.
+        for (field, rejected) in [
+            (
+                "easDeviceHosts",
+                eas(r#","accessToken":"fake-inline-0009""#),
+            ),
+            ("easDeviceHosts", eas(r#","accessToken":" ""#)),
+            ("easDeviceHosts", eas(r#","idleMinutes":30"#)),
+            ("easDeviceHosts", eas(r#","maxSessionMinutes":116"#)),
+            ("easDeviceHosts", eas(r#","maxConcurrentSessions":2.0"#)),
+            ("easDeviceHosts", eas(r#","appId":"  ""#)),
+            (
+                "easDeviceHosts",
+                r#"[{"kind":"ssh","id":"e","label":"E"}]"#.to_owned(),
+            ),
+            (
+                "easDeviceHosts",
+                r#"[{"kind":"eas","id":"local","label":"E"}]"#.to_owned(),
+            ),
+            (
+                "easDeviceHosts",
+                r#"[{"kind":"eas","id":"-e","label":"E"}]"#.to_owned(),
+            ),
+            (
+                "easDeviceHosts",
+                r#"[{"kind":"eas","id":"e","label":"E"},{"kind":"eas","id":" e ","label":"F"}]"#
+                    .to_owned(),
+            ),
+            ("simlockDeviceHosts", simlock(r#","maxLeaseMinutes":4"#)),
+            (
+                "simlockDeviceHosts",
+                r#"[{"kind":"simlock","id":"s","label":"S","gatewayUrl":"https://g/x"}]"#
+                    .to_owned(),
+            ),
+            (
+                "simlockDeviceHosts",
+                r#"[{"kind":"simlock","id":"s","label":"S","gatewayUrl":"ftp://g"}]"#.to_owned(),
+            ),
+            ("deviceHosts", ssh(r#","kind":"eas""#)),
+            ("deviceHosts", ssh(r#","port":0"#)),
+            ("deviceHosts", ssh(r#","identityFile":null"#)),
+            (
+                "deviceHosts",
+                r#"[{"id":"h","label":"H","target":"-oProxy"}]"#.to_owned(),
+            ),
+            (
+                "deviceHosts",
+                r#"[{"id":"h","label":"H","target":"a b"}]"#.to_owned(),
+            ),
+            (
+                "deviceHosts",
+                "[{\"id\":\"h\",\"label\":\"H\",\"target\":\"a\u{a0}b\"}]".to_owned(),
+            ),
+            ("deviceHosts", "{}".to_owned()),
+        ] {
+            assert_eq!(hosts(field, &rejected, new_client), None, "{rejected}");
+        }
+    }
+
+    #[test]
+    fn answers_source_control_hosts_per_client() {
+        let secrets = tempfile::tempdir().unwrap();
+        let hosts = |hosts: &str, client: SettingsClient| {
+            answer_from_file(
+                &format!(r#"{{"projectSettingsFolded":true,"sourceControlHosts":{hosts}}}"#),
+                secrets.path(),
+                client,
+            )
+            .map(|answer| answer["sourceControlHosts"].clone())
+        };
+        let new_client = SettingsClient {
+            secret_references: true,
+            http_usage_limit_sources: false,
+        };
+        // References come first and host keys are normalized, as `writeSecretFieldValues` does.
+        let mixed = format!(
+            r#"{{"github":{{"tokens":{{"A.test":"{SECRET_REDACTED}"," B.Test ":{{"provider":"v","reference":"r"}}}}}}}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&hosts(&mixed, new_client).unwrap()).unwrap(),
+            r#"{"github":{"tokens":{"b.test":{"provider":"v","reference":"r"},"a.test":""}}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&hosts(&mixed, SettingsClient::default()).unwrap()).unwrap(),
+            format!(r#"{{"github":{{"tokens":{{"b.test":"{SECRET_REDACTED}","a.test":""}}}}}}"#)
+        );
+        std::fs::write(
+            secrets
+                .path()
+                .join("source-control-Z2l0aHVi-dG9rZW5z-YS50ZXN0.bin"),
+            "fake-github-token-0009",
+        )
+        .unwrap();
+        let stored = hosts(&mixed, new_client).unwrap();
+        assert_eq!(stored["github"]["tokens"]["a.test"], SECRET_REDACTED);
+        assert!(!stored.to_string().contains("fake-"));
+        // Whatever Node passes through unchecked, reorders, drops or moves goes to Node.
+        for rejected in [
+            r#"{"futurehost":{"token":"x"}}"#,
+            r#"{"gitlab":{}}"#,
+            r#"{"github":{"apiKey":""}}"#,
+            r#"{"github":"x"}"#,
+            r#"{"github":{"tokens":"fake-inline-0009"}}"#,
+            r#"{"github":{"tokens":1}}"#,
+            r#"{"github":{"tokens":null}}"#,
+            r#"{"github":{"tokens":{"a":1}}}"#,
+            r#"{"github":{"tokens":{"a":"","A":""}}}"#,
+            r#"{"github":{"tokens":{"":""}}}"#,
+            r#"{"github":{"tokens":{"1":""}}}"#,
+            r#"{"github":{"tokens":{"é.test":""}}}"#,
+            r#"{"github":{"tokens":{"provider":"v","reference":" r "}}}"#,
+            r#"{"github":{"tokens":{"provider":"v","reference":"r","x":1}}}"#,
+            r#"{"github":{"tokens":{"a":{"reference":"r","provider":"v","x":1}}}}"#,
+            r#"{"github":{"hosts":[1.5]}}"#,
+            r#"{"github":{"hosts":{"2":"x"}}}"#,
+            r#"{"bitbucket":{"email":9007199254740993}}"#,
+        ] {
+            assert_eq!(hosts(rejected, new_client), None, "{rejected}");
+        }
+    }
+
+    #[test]
+    fn answers_secret_providers_without_unknown_configs() {
+        let providers = |providers: &str| {
+            answer(&format!(
+                r#"{{"projectSettingsFolded":true,"secretProviders":{providers}}}"#
+            ))
+            .map(|answer| answer["secretProviders"].clone())
+        };
+        assert_eq!(
+            providers(r#"{"f":{"kind":"future","label":"F","config":{"token":"fake-0009"}}}"#),
+            Some(serde_json::json!({ "f": { "kind": "future", "label": "F" } }))
+        );
+        for rejected in [
+            r#"{"v":{"kind":"one_password","label":"V","config":{"token":"x"}}}"#,
+            r#"{"v":{"kind":"one_password","label":"V","config":"x"}}"#,
+            r#"{"v":{"kind":"one_password","label":"V","config":{"account":1.5}}}"#,
+            r#"{" v":{"kind":"one_password","label":"V"}}"#,
+            r#"{"1":{"kind":"one_password","label":"V"}}"#,
+            r#"{"v":{"kind":"-x","label":"V"}}"#,
+            r#"{"v":{"kind":"x","label":" "}}"#,
+            r#"{"v":"x"}"#,
+        ] {
+            assert_eq!(providers(rejected), None, "{rejected}");
         }
     }
 
