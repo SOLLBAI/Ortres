@@ -45,6 +45,8 @@ const GET_SETTINGS: &str = "server.getSettings";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
 const VCS_REFRESH_STATUS: &str = "vcs.refreshStatus";
+const VCS_CREATE_REF: &str = "vcs.createRef";
+const VCS_INIT: &str = "vcs.init";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -105,6 +107,10 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(VCS_REFRESH_STATUS) => payload.is_some_and(|payload| {
                         is_valid_vcs_status_input(payload) && is_optional_bool(payload, "localOnly")
                     }),
+                    Some(VCS_CREATE_REF) => {
+                        payload.is_some_and(crate::vcs_write::is_local_create_ref)
+                    }
+                    Some(VCS_INIT) => payload.is_some_and(crate::vcs_write::is_local_init),
                     Some(ISSUES_LINKED_THREADS) => {
                         payload.is_some_and(crate::linked_threads::is_valid_input)
                     }
@@ -423,6 +429,8 @@ pub fn may_hand_back(tag: &str) -> bool {
             | SUBSCRIBE_VCS_BRANCH
             | SUBSCRIBE_VCS_STATUS
             | VCS_REFRESH_STATUS
+            | VCS_CREATE_REF
+            | VCS_INIT
     )
 }
 
@@ -593,6 +601,12 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let status_vcs = state.vcs.clone();
     let refresh_status_scopes = scopes.clone();
     let refresh_status_vcs = state.vcs.clone();
+    let create_ref_scopes = scopes.clone();
+    let create_ref_vcs = state.vcs.clone();
+    let create_ref_git = git.clone();
+    let init_scopes = scopes.clone();
+    let init_vcs = state.vcs.clone();
+    let init_git = git.clone();
     Router::new()
         .stream(SUBSCRIBE_VCS_STATUS, move |payload, _| {
             if let Err(failure) = require_scope(&status_scopes, "orchestration:read") {
@@ -612,6 +626,28 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 crate::vcs_status::owner::refresh_status(&vcs, cwd, local_only)
                     .await
                     .map_err(|_| hand_back())
+            }
+            .boxed()
+        })
+        .unary(VCS_CREATE_REF, move |payload, _| {
+            let scopes = create_ref_scopes.clone();
+            let vcs = create_ref_vcs.clone();
+            let git = create_ref_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::create_ref(&vcs, git, &payload).await
+            }
+            .boxed()
+        })
+        .unary(VCS_INIT, move |payload, _| {
+            let scopes = init_scopes.clone();
+            let vcs = init_vcs.clone();
+            let git = init_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::init(&vcs, git, &payload).await
             }
             .boxed()
         })

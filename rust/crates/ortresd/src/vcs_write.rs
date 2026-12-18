@@ -1,0 +1,496 @@
+//! `vcs.createRef` without `switchRef` and `vcs.init`, answered here while Node
+//! keeps running beside ortresd (`[WS_METHODS.vcsCreateRef]` and
+//! `[WS_METHODS.vcsInit]` in apps/server/src/ws.ts).
+//!
+//! A request handed back after git wrote would run the write twice, so everything
+//! that sends one to Node is decided before the first write: the payload (only
+//! what `VcsCreateRefInput` / `VcsInitInput` keep as is), the `kind` of `vcs.init`,
+//! and the lease below. After the lease is held, only an executor that ran nothing
+//! (`GitFailure::HandBack`) hands back, and for `git init`, which rewrites nothing
+//! when run again, a failed init.
+//!
+//! # Locks
+//!
+//! Node serializes its git writes with locks that live in its process. Rather than
+//! keep a second set here, ortresd takes Node's: before its first write it asks Node
+//! for a write lease (`vcsWriteLease`, apps/server/src/ortresd/OrtresdWriteLeases.ts)
+//! and holds it until after its last. For `createRef` the lease is the repository's
+//! shared-config lock, which Node's own `git branch` takes (`writesSharedConfig`), so
+//! a Rust `createRef` and any Node `.git/config` write on the same repository wait for
+//! each other as two Node writes do. `vcs.init` takes no lock in Node, so its lease
+//! holds none. A lease Node cannot give (Node not connected, `cwd` not a repository,
+//! 30 s of waiting) hands the request back before anything ran.
+//!
+//! The lease is renewed every `RENEW_EVERY` while held; Node lets a lease lapse after
+//! 20 s without one, so an ortresd that dies mid-write cannot block Node for good.
+//!
+//! # Caches and status
+//!
+//! Giving the lease back makes Node drop its caches of the repository's refs
+//! (`invalidateRefs`: the `listRefs` snapshot, `repositoryPaths`, the default branch
+//! and primary remote), as `withListRefsInvalidation` does after Node's own writes.
+//! The same entries are dropped from ortresd's status caches. Then the status refresh
+//! `ws.ts` forks after either write (`refreshGitStatus`) runs here, since ortresd owns
+//! git status while it runs Node.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ortres_protocol::Failure;
+use serde_json::{Value, json};
+
+use crate::git_execute::GitFailure;
+use crate::list_refs::trim_ascii;
+use crate::methods::{hand_back, is_untrimmed};
+use crate::node_calls::NodeCalls;
+use crate::vcs_branch::VcsState;
+
+pub const WRITE_LEASE: &str = "vcsWriteLease";
+pub const WRITE_LEASE_RENEW: &str = "vcsWriteLeaseRenew";
+pub const WRITE_RELEASE: &str = "vcsWriteRelease";
+/// Past Node's own 30 s wait for the lock (`ACQUIRE_TIMEOUT`), so Node answers first.
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(35);
+const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+/// Well inside Node's 20 s `LEASE_TTL`.
+const RENEW_EVERY: Duration = Duration::from_secs(5);
+
+/// A trimmed, non-empty `TrimmedNonEmptyString`; anything else goes to Node.
+fn is_cwd(payload: &Value) -> bool {
+    payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .is_some_and(|cwd| !cwd.is_empty() && is_untrimmed(cwd))
+}
+
+/// A `GitRefName` its decode keeps as is: non-empty, no ASCII edge whitespace.
+fn is_ref_name(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|name| !name.is_empty() && trim_ascii(name) == name)
+}
+
+/// `VcsCreateRefInput` without a switch: `switchRef` absent or false. A switch
+/// (`assertCheckoutIdle`, the checkout lease, `clearCaches`) stays with Node.
+pub fn is_local_create_ref(payload: &Value) -> bool {
+    is_cwd(payload)
+        && payload.get("refName").is_some_and(is_ref_name)
+        && payload.get("startPoint").is_none_or(is_ref_name)
+        && payload
+            .get("switchRef")
+            .is_none_or(|switch| switch == &Value::Bool(false))
+        && payload.get("clearCaches").is_none_or(Value::is_boolean)
+}
+
+/// `VcsInitInput` with a git `kind`; `jj` and `unknown` stay with Node.
+pub fn is_local_init(payload: &Value) -> bool {
+    is_cwd(payload)
+        && payload
+            .get("kind")
+            .is_none_or(|kind| kind.as_str() == Some("git"))
+}
+
+/// Which of Node's locks a lease holds (`WriteLock` in OrtresdWriteLeases.ts).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WriteLock {
+    None,
+    SharedConfig,
+}
+
+impl WriteLock {
+    fn tag(self) -> &'static str {
+        match self {
+            WriteLock::None => "none",
+            WriteLock::SharedConfig => "config",
+        }
+    }
+}
+
+/// Node's write lease, held from `acquire` until `release` (or drop).
+pub struct WriteLease {
+    node: Arc<NodeCalls>,
+    id: String,
+    renewer: tokio::task::JoinHandle<()>,
+    released: bool,
+}
+
+impl WriteLease {
+    /// `None` when Node did not give it; nothing is held then.
+    pub async fn acquire(node: &Arc<NodeCalls>, cwd: &str, lock: WriteLock) -> Option<Self> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let payload = json!({ "leaseId": id, "cwd": cwd, "lock": lock.tag() });
+        if node
+            .call(WRITE_LEASE, payload, ACQUIRE_TIMEOUT)
+            .await
+            .is_err()
+        {
+            // Cancels an acquisition still running in Node, or a lease it took late.
+            give_back(node.clone(), id);
+            return None;
+        }
+        let renewer = tokio::spawn(renew(node.clone(), id.clone()));
+        Some(Self {
+            node: node.clone(),
+            id,
+            renewer,
+            released: false,
+        })
+    }
+
+    /// Node drops its ref caches, then the lock is released.
+    pub async fn release(mut self) {
+        self.released = true;
+        self.renewer.abort();
+        let payload = json!({ "leaseId": self.id });
+        if self
+            .node
+            .call(WRITE_RELEASE, payload, CALL_TIMEOUT)
+            .await
+            .is_err()
+        {
+            eprintln!("ortresd: Node did not take back a git write lease; it lapses on its own");
+        }
+    }
+}
+
+impl Drop for WriteLease {
+    /// A request dropped mid-write (its client interrupted it) still gives the lease back.
+    fn drop(&mut self) {
+        self.renewer.abort();
+        if !self.released {
+            give_back(self.node.clone(), std::mem::take(&mut self.id));
+        }
+    }
+}
+
+fn give_back(node: Arc<NodeCalls>, id: String) {
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(async move {
+            let _ = node
+                .call(WRITE_RELEASE, json!({ "leaseId": id }), CALL_TIMEOUT)
+                .await;
+        });
+    }
+}
+
+async fn renew(node: Arc<NodeCalls>, id: String) {
+    loop {
+        tokio::time::sleep(RENEW_EVERY).await;
+        let held = node
+            .call(WRITE_LEASE_RENEW, json!({ "leaseId": id }), CALL_TIMEOUT)
+            .await;
+        if held == Ok(Value::Bool(false)) {
+            eprintln!("ortresd: a git write outlived its lease");
+            return;
+        }
+    }
+}
+
+/// What `ws.ts` forks after the write: `refreshGitStatus(cwd)`, errors logged.
+fn refresh_status_after(vcs: &Arc<VcsState>, cwd: &str) {
+    vcs.status_caches().forget_refs(cwd);
+    let vcs = vcs.clone();
+    let cwd = cwd.to_string();
+    tokio::spawn(async move {
+        if crate::vcs_status::owner::refresh_status(&vcs, cwd, false)
+            .await
+            .is_err()
+        {
+            eprintln!("ortresd: refreshing git status after a write failed");
+        }
+    });
+}
+
+fn failure(error: GitFailure) -> Failure {
+    match error {
+        GitFailure::Error(error) => Failure::Fail(error),
+        GitFailure::HandBack => hand_back(),
+    }
+}
+
+/// `vcs.createRef` without `switchRef`: `GitWorkflowService.createRef`, which is
+/// `ensureGitCommand` (Node's lease resolves the repository the same way) and the
+/// driver's `createRef` (`git branch` under the shared-config lock).
+pub async fn create_ref(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
+    let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
+    let ref_name = payload["refName"].as_str().ok_or_else(hand_back)?;
+    let start_point = payload.get("startPoint").and_then(Value::as_str);
+    let lease = WriteLease::acquire(vcs.node(), cwd, WriteLock::SharedConfig)
+        .await
+        .ok_or_else(hand_back)?;
+    let result = crate::git_ref_run::create_ref(git, cwd, ref_name, start_point).await;
+    lease.release().await;
+    let value = result.map_err(failure)?;
+    refresh_status_after(vcs, cwd);
+    Ok(value)
+}
+
+/// `vcs.init`: `VcsProvisioningService.initRepository`, `git init` in `cwd`. Its
+/// failure is a `VcsError` this port does not build, so Node answers it, running
+/// `git init` again, which changes nothing a first failed run left.
+pub async fn init(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
+    let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
+    let lease = WriteLease::acquire(vcs.node(), cwd, WriteLock::None)
+        .await
+        .ok_or_else(hand_back)?;
+    let result = crate::git_ref_run::init_repo(git, cwd).await;
+    lease.release().await;
+    let value = result.map_err(failure)?;
+    refresh_status_after(vcs, cwd);
+    Ok(value)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use futures::StreamExt;
+    use pretty_assertions::assert_eq;
+    use std::path::Path;
+    use std::process::Command;
+    use std::sync::Mutex;
+
+    #[test]
+    fn takes_only_payloads_node_would_keep_as_is() {
+        let cwd = "/repo";
+        assert!(is_local_create_ref(&json!({ "cwd": cwd, "refName": "a" })));
+        assert!(is_local_create_ref(
+            &json!({ "cwd": cwd, "refName": "a", "startPoint": "origin/main", "switchRef": false })
+        ));
+        for payload in [
+            json!({ "cwd": cwd, "refName": "a", "switchRef": true }),
+            json!({ "cwd": cwd, "refName": " a" }),
+            json!({ "cwd": cwd, "refName": "" }),
+            json!({ "cwd": cwd, "refName": "a", "startPoint": "b\t" }),
+            json!({ "cwd": cwd, "refName": "a", "switchRef": "no" }),
+            json!({ "cwd": cwd, "refName": "a", "clearCaches": 1 }),
+            json!({ "cwd": " /repo", "refName": "a" }),
+            json!({ "refName": "a" }),
+        ] {
+            assert!(!is_local_create_ref(&payload), "{payload}");
+        }
+        assert!(is_local_init(&json!({ "cwd": cwd })));
+        assert!(is_local_init(&json!({ "cwd": cwd, "kind": "git" })));
+        assert!(!is_local_init(&json!({ "cwd": cwd, "kind": "jj" })));
+        assert!(!is_local_init(&json!({ "cwd": cwd, "kind": "unknown" })));
+        assert!(!is_local_init(&json!({ "cwd": "" })));
+    }
+
+    fn run_git(cwd: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?} failed");
+    }
+
+    fn git_output(cwd: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .expect("run git");
+        String::from_utf8(output.stdout).expect("utf-8")
+    }
+
+    /// The repositories `rust/fixtures/golden/vcs.writes/node.ndjson` was recorded in.
+    fn repositories() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let r1 = dir.path().join("r1");
+        std::fs::create_dir(&r1).expect("r1");
+        run_git(&r1, &["init", "-q", "-b", "main"]);
+        run_git(&r1, &["config", "user.name", "T"]);
+        run_git(&r1, &["config", "user.email", "t@example.test"]);
+        run_git(&r1, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(r1.join("a.txt"), "a\n").expect("a.txt");
+        run_git(&r1, &["add", "."]);
+        run_git(&r1, &["commit", "-q", "-m", "init"]);
+        run_git(dir.path(), &["clone", "-q", "r1", "r2"]);
+        let r3 = dir.path().join("r3");
+        std::fs::create_dir(&r3).expect("r3");
+        run_git(&r3, &["init", "-q", "-b", "main"]);
+        std::fs::create_dir(dir.path().join("plain")).expect("plain");
+        std::fs::create_dir(dir.path().join("fresh")).expect("fresh");
+        dir
+    }
+
+    /// A stand-in for Node's write leases: one lock for every repository, given
+    /// only for repositories, and a log of each request.
+    struct FakeNode {
+        log: Arc<Mutex<Vec<(String, Value)>>>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    fn fake_node(state: &Arc<VcsState>, held: Arc<tokio::sync::Mutex<()>>) -> FakeNode {
+        let mut requests = state.node().subscribe();
+        let calls = state.node().clone();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        let task = tokio::spawn(async move {
+            let mut guards = std::collections::HashMap::new();
+            while let Some(Ok(batch)) = requests.next().await {
+                for request in batch {
+                    let tag = request["tag"].as_str().unwrap_or_default().to_string();
+                    let id = request["id"].as_u64().unwrap_or_default();
+                    let payload = request["payload"].clone();
+                    seen.lock().unwrap().push((tag.clone(), payload.clone()));
+                    let lease = payload["leaseId"].as_str().unwrap_or_default().to_string();
+                    let exit = match tag.as_str() {
+                        WRITE_LEASE => {
+                            let cwd = payload["cwd"].as_str().unwrap_or_default();
+                            if payload["lock"] == "config" && !Path::new(cwd).join(".git").exists()
+                            {
+                                ortres_protocol::Exit::Failure(vec![
+                                    ortres_protocol::CauseReason::Die(json!("not a repository")),
+                                ])
+                            } else {
+                                if payload["lock"] == "config" {
+                                    guards.insert(lease, held.clone().lock_owned().await);
+                                }
+                                ortres_protocol::Exit::Success(Value::Null)
+                            }
+                        }
+                        WRITE_RELEASE => {
+                            guards.remove(&lease);
+                            ortres_protocol::Exit::Success(Value::Null)
+                        }
+                        _ => ortres_protocol::Exit::Success(Value::Bool(true)),
+                    };
+                    calls.answer(id, exit);
+                }
+            }
+        });
+        FakeNode { log, task }
+    }
+
+    fn state() -> Arc<VcsState> {
+        let state = Arc::new(VcsState::default());
+        state.set_git(Some("git".into()));
+        state
+    }
+
+    /// Replays the cases Node answered and compares each answer.
+    #[tokio::test]
+    async fn answers_like_node_in_the_recorded_cases() {
+        let dir = repositories();
+        let repos = dir.path().to_string_lossy().into_owned();
+        let sep = std::path::MAIN_SEPARATOR_STR;
+        let place = |line: &str| {
+            fn walk(value: &mut Value, prefix: &str) {
+                match value {
+                    Value::String(text) => *text = text.replace("<repos>/", prefix),
+                    Value::Array(items) => items.iter_mut().for_each(|item| walk(item, prefix)),
+                    Value::Object(fields) => {
+                        fields.values_mut().for_each(|item| walk(item, prefix))
+                    }
+                    _ => {}
+                }
+            }
+            let mut value: Value = serde_json::from_str(line).expect("case");
+            walk(&mut value, &format!("{repos}{sep}"));
+            value
+        };
+        let state = state();
+        let node = fake_node(&state, Arc::new(tokio::sync::Mutex::new(())));
+        let fixture = include_str!("../../../fixtures/golden/vcs.writes/node.ndjson");
+        let mut compared = 0;
+        for line in fixture.lines().filter(|line| !line.is_empty()) {
+            let case = place(line);
+            let name = case["name"].as_str().unwrap_or_default();
+            let payload = &case["payload"];
+            let answer = match case["method"].as_str() {
+                Some("vcs.createRef") => create_ref(&state, "git", payload).await,
+                Some("vcs.init") => init(&state, "git", payload).await,
+                Some("vcs.listRefs") => crate::list_refs::answer("git", payload)
+                    .await
+                    .ok_or_else(hand_back),
+                other => panic!("unexpected method {other:?}"),
+            };
+            let expected = &case["exit"];
+            match name {
+                // Not a repository: Node's lease refuses, so Node answers.
+                // A failed `git init`: a `VcsError` only Node builds.
+                "createRef.notRepo" | "init.missing" => {
+                    let Err(failure) = answer else {
+                        panic!("{name}: expected a hand-back");
+                    };
+                    assert_eq!(failure, hand_back(), "{name}");
+                    continue;
+                }
+                _ => {}
+            }
+            let actual = match answer {
+                Ok(Value::Null) => json!({}),
+                Ok(value) => json!({ "ok": value }),
+                Err(Failure::Fail(error)) => json!({
+                    "err": { "_id": "Cause", "reasons": [{ "_tag": "Fail", "error": error }] }
+                }),
+                Err(other) => panic!("{name}: {other:?}"),
+            };
+            assert_eq!(&actual, expected, "{name}");
+            compared += 1;
+        }
+        assert_eq!(compared, 10);
+        // `branch.autoSetupMerge` wrote the upstream inside the lease.
+        assert_eq!(
+            git_output(
+                &dir.path().join("r2"),
+                &["config", "--get", "branch.track.merge"]
+            )
+            .trim(),
+            "refs/heads/main"
+        );
+        let log = node.log.lock().unwrap().clone();
+        let leases = log.iter().filter(|(tag, _)| tag == WRITE_LEASE).count();
+        let releases = log.iter().filter(|(tag, _)| tag == WRITE_RELEASE).count();
+        // Every lease taken was given back: 8 `createRef` (one refused) and 3 `init`.
+        assert_eq!((leases, releases), (11, 11));
+        node.task.abort();
+    }
+
+    #[tokio::test]
+    async fn hands_back_before_any_write_without_node() {
+        let dir = repositories();
+        let r1 = dir.path().join("r1");
+        let state = state();
+        let payload = json!({ "cwd": r1.to_string_lossy(), "refName": "never" });
+        assert_eq!(create_ref(&state, "git", &payload).await, Err(hand_back()));
+        assert_eq!(git_output(&r1, &["branch", "--list", "never"]), "");
+        let fresh = dir.path().join("fresh");
+        let payload = json!({ "cwd": fresh.to_string_lossy() });
+        assert_eq!(init(&state, "git", &payload).await, Err(hand_back()));
+        assert!(!fresh.join(".git").exists());
+    }
+
+    #[tokio::test]
+    async fn waits_for_node_s_lock_and_writes_only_once_it_is_held() {
+        let dir = repositories();
+        let r1 = dir.path().join("r1");
+        let state = state();
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        let node = fake_node(&state, lock.clone());
+        // Node is in a `.git/config` write of its own.
+        let node_write = lock.clone().lock_owned().await;
+        let payload = json!({ "cwd": r1.to_string_lossy(), "refName": "waited" });
+        let write = tokio::spawn({
+            let state = state.clone();
+            async move { create_ref(&state, "git", &payload).await }
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!write.is_finished());
+        assert_eq!(git_output(&r1, &["branch", "--list", "waited"]), "");
+        drop(node_write);
+        assert_eq!(
+            write.await.expect("join"),
+            Ok(json!({ "refName": "waited" }))
+        );
+        assert_eq!(
+            git_output(&r1, &["branch", "--list", "waited"]).trim(),
+            "waited"
+        );
+        // The lease was given back, so Node's next write takes the lock at once.
+        let again = tokio::time::timeout(Duration::from_secs(5), lock.lock()).await;
+        assert!(again.is_ok());
+        node.task.abort();
+    }
+}
