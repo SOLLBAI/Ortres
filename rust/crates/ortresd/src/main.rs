@@ -131,6 +131,7 @@ mod usage_records;
 mod usage_summary;
 mod vcs_branch;
 mod vcs_status;
+mod vcs_write;
 mod webhook_deliveries;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
