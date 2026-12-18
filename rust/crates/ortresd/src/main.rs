@@ -1,6 +1,8 @@
 mod active_shell_index;
 mod active_threads;
 mod agent_sessions;
+#[path = "provider/drivers/antigravity_skills/mod.rs"]
+mod antigravity_skills;
 mod assets;
 #[path = "auth/utils.rs"]
 mod auth_utils;
