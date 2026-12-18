@@ -21,6 +21,17 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# Every agent worktree builds its own rust/target, and with full debug info and
+# incremental data one build took 2-4 GB; ten agents at once filled the disk.
+# Keep file and line numbers for panic backtraces, drop the rest. Tests inherit
+# from dev.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
+
 # The generated types are hundreds of thousands of lines; their debug info alone
 # pushes the library past the 4 GB archive limit of the MSVC linker.
 [profile.dev.package.ortres-types]
