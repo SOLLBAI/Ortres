@@ -1,0 +1,372 @@
+#![allow(dead_code)]
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum AppendEventsErrorTag {
+    #[serde(rename = "EventStoreAppendEventsError")]
+    EventStoreAppendEventsError,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum ReadEventsErrorTag {
+    #[serde(rename = "EventStoreReadEventsError")]
+    EventStoreReadEventsError,
+}
+
+/// The `EventStoreAppendEventsError` tagged error.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventStoreAppendEventsError {
+    #[serde(rename = "_tag")]
+    tag: AppendEventsErrorTag,
+    pub event_count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Value>,
+}
+
+impl EventStoreAppendEventsError {
+    pub fn new(event_count: u64, cause: Option<Value>) -> Self {
+        Self {
+            tag: AppendEventsErrorTag::EventStoreAppendEventsError,
+            event_count,
+            cause,
+        }
+    }
+
+    pub fn message(&self) -> String {
+        format!(
+            "Failed to append {} agent orchestration event(s).",
+            self.event_count
+        )
+    }
+}
+
+impl fmt::Display for EventStoreAppendEventsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message())
+    }
+}
+
+impl std::error::Error for EventStoreAppendEventsError {}
+
+/// The `EventStoreReadEventsError` tagged error.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventStoreReadEventsError {
+    #[serde(rename = "_tag")]
+    tag: ReadEventsErrorTag,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_sequence: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Value>,
+}
+
+impl EventStoreReadEventsError {
+    pub fn new(
+        after_sequence: Option<i64>,
+        thread_id: Option<String>,
+        cause: Option<Value>,
+    ) -> Self {
+        Self {
+            tag: ReadEventsErrorTag::EventStoreReadEventsError,
+            after_sequence,
+            thread_id,
+            cause,
+        }
+    }
+
+    /// Without a `thread_id`: `Failed to read agent orchestration events.`
+    pub fn message(&self) -> String {
+        match &self.thread_id {
+            None => "Failed to read agent orchestration events.".to_owned(),
+            Some(thread_id) => {
+                format!("Failed to read agent orchestration events for thread {thread_id}.")
+            }
+        }
+    }
+}
+
+impl fmt::Display for EventStoreReadEventsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message())
+    }
+}
+
+impl std::error::Error for EventStoreReadEventsError {}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "_tag")]
+enum EventStoreV2ErrorRepr {
+    #[serde(rename = "EventStoreAppendEventsError")]
+    AppendEvents {
+        #[serde(rename = "eventCount")]
+        event_count: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<Value>,
+    },
+    #[serde(rename = "EventStoreReadEventsError")]
+    ReadEvents {
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "afterSequence"
+        )]
+        after_sequence: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none", rename = "threadId")]
+        thread_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<Value>,
+    },
+}
+
+/// `EventStoreV2Error` (the `Schema.Union` of the two tagged errors).
+#[derive(Debug, Clone, PartialEq)]
+pub enum EventStoreV2Error {
+    AppendEvents(EventStoreAppendEventsError),
+    ReadEvents(EventStoreReadEventsError),
+}
+
+impl Serialize for EventStoreV2Error {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            Self::AppendEvents(error) => EventStoreV2ErrorRepr::AppendEvents {
+                event_count: error.event_count,
+                cause: error.cause.clone(),
+            }
+            .serialize(serializer),
+            Self::ReadEvents(error) => EventStoreV2ErrorRepr::ReadEvents {
+                after_sequence: error.after_sequence,
+                thread_id: error.thread_id.clone(),
+                cause: error.cause.clone(),
+            }
+            .serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for EventStoreV2Error {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        match EventStoreV2ErrorRepr::deserialize(deserializer)? {
+            EventStoreV2ErrorRepr::AppendEvents { event_count, cause } => Ok(Self::AppendEvents(
+                EventStoreAppendEventsError::new(event_count, cause),
+            )),
+            EventStoreV2ErrorRepr::ReadEvents {
+                after_sequence,
+                thread_id,
+                cause,
+            } => Ok(Self::ReadEvents(EventStoreReadEventsError::new(
+                after_sequence,
+                thread_id,
+                cause,
+            ))),
+        }
+    }
+}
+
+impl EventStoreV2Error {
+    /// The TypeScript class `_tag`.
+    pub fn tag(&self) -> &'static str {
+        match self {
+            Self::AppendEvents(_) => "EventStoreAppendEventsError",
+            Self::ReadEvents(_) => "EventStoreReadEventsError",
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Self::AppendEvents(error) => error.message(),
+            Self::ReadEvents(error) => error.message(),
+        }
+    }
+}
+
+impl fmt::Display for EventStoreV2Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message())
+    }
+}
+
+impl std::error::Error for EventStoreV2Error {}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn formats_the_append_error_message_and_json() {
+        let error = EventStoreAppendEventsError::new(0, None);
+        assert_eq!(
+            error.message(),
+            "Failed to append 0 agent orchestration event(s)."
+        );
+        assert_eq!(
+            serde_json::to_string(&error).unwrap(),
+            r#"{"_tag":"EventStoreAppendEventsError","eventCount":0}"#
+        );
+
+        let error = EventStoreAppendEventsError::new(3, Some(json!({"name": "SqlError"})));
+        assert_eq!(
+            error.message(),
+            "Failed to append 3 agent orchestration event(s)."
+        );
+        assert_eq!(
+            serde_json::to_string(&error).unwrap(),
+            r#"{"_tag":"EventStoreAppendEventsError","eventCount":3,"cause":{"name":"SqlError"}}"#
+        );
+    }
+
+    #[test]
+    fn formats_the_read_error_message_with_and_without_thread() {
+        let without_thread = EventStoreReadEventsError::new(None, None, None);
+        assert_eq!(
+            without_thread.message(),
+            "Failed to read agent orchestration events."
+        );
+        assert_eq!(
+            serde_json::to_string(&without_thread).unwrap(),
+            r#"{"_tag":"EventStoreReadEventsError"}"#
+        );
+
+        let with_thread = EventStoreReadEventsError::new(
+            Some(7),
+            Some("thread-1".to_owned()),
+            Some(json!("cause")),
+        );
+        assert_eq!(
+            with_thread.message(),
+            "Failed to read agent orchestration events for thread thread-1."
+        );
+        assert_eq!(
+            serde_json::to_string(&with_thread).unwrap(),
+            r#"{"_tag":"EventStoreReadEventsError","afterSequence":7,"threadId":"thread-1","cause":"cause"}"#
+        );
+
+        let only_after = EventStoreReadEventsError::new(Some(0), None, None);
+        assert_eq!(
+            only_after.message(),
+            "Failed to read agent orchestration events."
+        );
+        assert_eq!(
+            serde_json::to_string(&only_after).unwrap(),
+            r#"{"_tag":"EventStoreReadEventsError","afterSequence":0}"#
+        );
+    }
+
+    #[test]
+    fn wraps_both_errors_in_event_store_v2_error() {
+        let append = EventStoreV2Error::AppendEvents(EventStoreAppendEventsError::new(1, None));
+        assert_eq!(append.tag(), "EventStoreAppendEventsError");
+        assert_eq!(
+            append.message(),
+            "Failed to append 1 agent orchestration event(s)."
+        );
+        assert_eq!(
+            serde_json::to_string(&append).unwrap(),
+            r#"{"_tag":"EventStoreAppendEventsError","eventCount":1}"#
+        );
+        assert_eq!(
+            append.to_string(),
+            "Failed to append 1 agent orchestration event(s)."
+        );
+
+        let read = EventStoreV2Error::ReadEvents(EventStoreReadEventsError::new(
+            None,
+            Some("t".to_owned()),
+            None,
+        ));
+        assert_eq!(read.tag(), "EventStoreReadEventsError");
+        assert_eq!(
+            read.message(),
+            "Failed to read agent orchestration events for thread t."
+        );
+        assert_eq!(
+            serde_json::to_string(&read).unwrap(),
+            r#"{"_tag":"EventStoreReadEventsError","threadId":"t"}"#
+        );
+
+        let decoded: EventStoreV2Error =
+            serde_json::from_str(r#"{"_tag":"EventStoreReadEventsError","afterSequence":4}"#)
+                .unwrap();
+        assert_eq!(
+            decoded,
+            EventStoreV2Error::ReadEvents(EventStoreReadEventsError::new(Some(4), None, None))
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_and_missing_error_tags() {
+        for input in [
+            r#"{"_tag":"wrong"}"#,
+            r#"{"_tag":"EventStoreWrongError","afterSequence":4}"#,
+            r#"{"afterSequence":4}"#,
+            r#"{}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<EventStoreV2Error>(input).is_err(),
+                "expected unknown or missing tag to fail: {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_tag_and_payload_mismatches() {
+        for input in [
+            r#"{"_tag":"EventStoreAppendEventsError"}"#,
+            r#"{"_tag":"EventStoreAppendEventsError","afterSequence":4}"#,
+            r#"{"_tag":"EventStoreAppendEventsError","eventCount":"3"}"#,
+            r#"{"_tag":"EventStoreReadEventsError","afterSequence":"4"}"#,
+            r#"{"_tag":"EventStoreReadEventsError","threadId":7}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<EventStoreV2Error>(input).is_err(),
+                "expected tag/payload mismatch to fail: {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn validates_literal_tags_when_decoding_errors_directly() {
+        assert!(
+            serde_json::from_str::<EventStoreAppendEventsError>(
+                r#"{"_tag":"wrong","eventCount":2}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<EventStoreAppendEventsError>(r#"{"eventCount":2}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<EventStoreReadEventsError>(
+                r#"{"_tag":"wrong","afterSequence":4}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<EventStoreReadEventsError>(r#"{"afterSequence":4}"#).is_err()
+        );
+
+        let append: EventStoreAppendEventsError =
+            serde_json::from_str(r#"{"_tag":"EventStoreAppendEventsError","eventCount":2}"#)
+                .unwrap();
+        assert_eq!(append.event_count, 2);
+        let read: EventStoreReadEventsError =
+            serde_json::from_str(r#"{"_tag":"EventStoreReadEventsError","afterSequence":4}"#)
+                .unwrap();
+        assert_eq!(read.after_sequence, Some(4));
+    }
+}
