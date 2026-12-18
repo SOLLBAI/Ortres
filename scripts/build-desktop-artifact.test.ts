@@ -32,8 +32,10 @@ import {
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
   MAC_SIGNED_RESOURCE_BINARIES,
+  ORTRESD_POLICY_FILE,
   ORTRESD_VERSION_FILE,
   PackagedOrtresdInvalidError,
+  resolveOrtresdPolicy,
   verifyWindowsResourceSignatures,
   WINDOWS_SIGNED_RESOURCE_EXECUTABLES,
   windowsConfigSignsExtraResource,
@@ -191,6 +193,10 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
     path.join(resourcesDir, "ortresd", ORTRESD_VERSION_FILE),
     '{"version":"0.1.0"}\n',
   );
+  yield* fs.writeFileString(
+    path.join(resourcesDir, "ortresd", ORTRESD_POLICY_FILE),
+    '{"defaultOn":false,"forceOff":false}\n',
+  );
   const appExecutableName = "t3code.exe";
   yield* fs.writeFileString(path.join(packagedAppDir, appExecutableName), "electron");
   yield* fs.writeFileString(path.join(packagedAppDir, "chrome_crashpad_handler.exe"), "crashpad");
@@ -265,6 +271,10 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
     yield* fs.writeFileString(
       path.join(resourcesDir, "ortresd", ORTRESD_VERSION_FILE),
       '{"version":"0.1.0"}\n',
+    );
+    yield* fs.writeFileString(
+      path.join(resourcesDir, "ortresd", ORTRESD_POLICY_FILE),
+      '{"defaultOn":false,"forceOff":false}\n',
     );
   }
   return { stageDistDir, resourcesDir } as const;
@@ -1387,6 +1397,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           platform: "win",
           arch: "x64",
           verbose: false,
+          policy: resolveOrtresdPolicy("1.2.3-preview.20261201.4", false),
         });
 
         assert.lengthOf(commands, 0);
@@ -1398,6 +1409,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.equal(
           yield* fs.readFileString(path.join(stageResourcesDir, "ortresd", ORTRESD_VERSION_FILE)),
           '{"version":"7.8.9"}\n',
+        );
+        assert.equal(
+          yield* fs.readFileString(path.join(stageResourcesDir, "ortresd", ORTRESD_POLICY_FILE)),
+          '{"defaultOn":true,"forceOff":false}\n',
         );
       }),
     ).pipe(
@@ -1440,6 +1455,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           platform: "linux",
           arch: "arm64",
           verbose: false,
+          policy: resolveOrtresdPolicy("1.2.3", true),
         });
 
         assert.lengthOf(commands, 1);
@@ -1463,6 +1479,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           yield* fs.readFileString(path.join(stageResourcesDir, "ortresd", ORTRESD_VERSION_FILE)),
           '{"version":"7.8.9+deadbee"}\n',
         );
+        assert.equal(
+          yield* fs.readFileString(path.join(stageResourcesDir, "ortresd", ORTRESD_POLICY_FILE)),
+          '{"defaultOn":false,"forceOff":true}\n',
+        );
       }),
     ).pipe(
       Effect.provide(
@@ -1473,6 +1493,28 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     );
+  });
+
+  it("turns ortresd on by default for preview builds only", () => {
+    const cases: ReadonlyArray<readonly [string, boolean]> = [
+      ["1.2.3", false],
+      ["1.2.3-nightly.20261201.4", false],
+      ["1.2.3-preview.20261201.4", true],
+      ["1.2.3-pr.3153.1", true],
+    ];
+    for (const [version, defaultOn] of cases) {
+      assert.deepStrictEqual(
+        resolveOrtresdPolicy(version, false),
+        { defaultOn, forceOff: false },
+        version,
+      );
+      // --ortresd-force-off sets only forceOff; DesktopOrtresd lets it win over defaultOn.
+      assert.deepStrictEqual(
+        resolveOrtresdPolicy(version, true),
+        { defaultOn, forceOff: true },
+        version,
+      );
+    }
   });
 
   it.effect("refuses to stage ortresd without a literal crate version", () =>
@@ -1489,6 +1531,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           platform: "mac",
           arch: "arm64",
           verbose: false,
+          policy: resolveOrtresdPolicy("1.2.3", false),
         }).pipe(Effect.flip);
         assert.instanceOf(error, OrtresdVersionUnresolvedError);
       }),
@@ -1692,6 +1735,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.instanceOf(ortresdError, WindowsPackagedPayloadValidationError);
         assert.equal(ortresdError.reason, "ortresd-missing");
         assert.deepStrictEqual(ortresdError.missingFiles, [`ortresd/${ORTRESD_VERSION_FILE}`]);
+
+        yield* fs.writeFileString(
+          path.join(fixture.packagedAppDir, "resources/ortresd", ORTRESD_VERSION_FILE),
+          '{"version":"0.1.0"}\n',
+        );
+        yield* fs.remove(
+          path.join(fixture.packagedAppDir, "resources/ortresd", ORTRESD_POLICY_FILE),
+        );
+        const policyError = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+        }).pipe(Effect.flip);
+        assert.instanceOf(policyError, WindowsPackagedPayloadValidationError);
+        assert.equal(policyError.reason, "ortresd-missing");
+        assert.deepStrictEqual(policyError.missingFiles, [`ortresd/${ORTRESD_POLICY_FILE}`]);
       }),
     ),
   );
@@ -1917,33 +1977,48 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }).pipe(Effect.provide(spawnerLayer));
   });
 
-  it.effect("rejects packaged macOS and Linux apps without ortresd or its version file", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const mac = yield* makePackagedAppFixture({ ortresd: false });
-        const macError = yield* validateMacPackagedPayload({
-          stageDistDir: mac.stageDistDir,
-        }).pipe(Effect.flip);
-        assert.instanceOf(macError, PackagedOrtresdInvalidError);
-        assert.deepStrictEqual(macError.problems, [
-          "ortresd/ortresd is missing",
-          `ortresd/${ORTRESD_VERSION_FILE} is missing`,
-        ]);
+  it.effect(
+    "rejects packaged macOS and Linux apps without ortresd, its version or policy file",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const mac = yield* makePackagedAppFixture({ ortresd: false });
+          const macError = yield* validateMacPackagedPayload({
+            stageDistDir: mac.stageDistDir,
+          }).pipe(Effect.flip);
+          assert.instanceOf(macError, PackagedOrtresdInvalidError);
+          assert.deepStrictEqual(macError.problems, [
+            "ortresd/ortresd is missing",
+            `ortresd/${ORTRESD_VERSION_FILE} is missing`,
+            `ortresd/${ORTRESD_POLICY_FILE} is missing`,
+          ]);
 
-        const linux = yield* makePackagedAppFixture({
-          resourcesPath: "linux-x64-unpacked/resources",
-        });
-        yield* validateLinuxPackagedPayload({ stageDistDir: linux.stageDistDir });
-        yield* fs.remove(path.join(linux.resourcesDir, "ortresd", ORTRESD_VERSION_FILE));
-        const linuxError = yield* validateLinuxPackagedPayload({
-          stageDistDir: linux.stageDistDir,
-        }).pipe(Effect.flip);
-        assert.instanceOf(linuxError, PackagedOrtresdInvalidError);
-        assert.deepStrictEqual(linuxError.problems, [`ortresd/${ORTRESD_VERSION_FILE} is missing`]);
-      }),
-    ),
+          const linux = yield* makePackagedAppFixture({
+            resourcesPath: "linux-x64-unpacked/resources",
+          });
+          yield* validateLinuxPackagedPayload({ stageDistDir: linux.stageDistDir });
+          yield* fs.remove(path.join(linux.resourcesDir, "ortresd", ORTRESD_VERSION_FILE));
+          const linuxError = yield* validateLinuxPackagedPayload({
+            stageDistDir: linux.stageDistDir,
+          }).pipe(Effect.flip);
+          assert.instanceOf(linuxError, PackagedOrtresdInvalidError);
+          assert.deepStrictEqual(linuxError.problems, [
+            `ortresd/${ORTRESD_VERSION_FILE} is missing`,
+          ]);
+
+          const macPolicy = yield* makePackagedAppFixture({});
+          yield* fs.remove(path.join(macPolicy.resourcesDir, "ortresd", ORTRESD_POLICY_FILE));
+          const macPolicyError = yield* validateMacPackagedPayload({
+            stageDistDir: macPolicy.stageDistDir,
+          }).pipe(Effect.flip);
+          assert.instanceOf(macPolicyError, PackagedOrtresdInvalidError);
+          assert.deepStrictEqual(macPolicyError.problems, [
+            `ortresd/${ORTRESD_POLICY_FILE} is missing`,
+          ]);
+        }),
+      ),
   );
 
   it.effect("rejects a packaged Linux ortresd that is not mode 0755", () =>
@@ -2306,6 +2381,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             mockUpdates: Option.none(),
             mockUpdateServerPort: Option.none(),
             wslRuntime: Option.none(),
+            ortresdForceOff: Option.none(),
           }),
         );
 
@@ -2330,6 +2406,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         mockUpdates: Option.some(false),
         mockUpdateServerPort: Option.none(),
         wslRuntime: Option.none(),
+        ortresdForceOff: Option.some(false),
       }).pipe(
         Effect.provide(
           ConfigProvider.layer(
@@ -2340,6 +2417,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
                 ORTRES_DESKTOP_SIGNED: "true",
                 ORTRES_DESKTOP_VERBOSE: "true",
                 ORTRES_DESKTOP_MOCK_UPDATES: "true",
+                ORTRES_DESKTOP_ORTRESD_FORCE_OFF: "true",
               },
             }),
           ),
@@ -2351,6 +2429,36 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(resolved.signed, false);
       assert.equal(resolved.verbose, false);
       assert.equal(resolved.mockUpdates, false);
+      assert.equal(resolved.ortresdForceOff, false);
+    }),
+  );
+
+  it.effect("forces ortresd off from --ortresd-force-off or its env var only", () =>
+    Effect.gen(function* () {
+      const resolve = (ortresdForceOff: Option.Option<boolean>, env: Record<string, string>) =>
+        resolveBuildOptions({
+          platform: Option.some("mac"),
+          target: Option.none(),
+          arch: Option.some("arm64"),
+          buildVersion: Option.none(),
+          outputDir: Option.some("release-test"),
+          skipBuild: Option.none(),
+          keepStage: Option.none(),
+          signed: Option.none(),
+          verbose: Option.none(),
+          mockUpdates: Option.none(),
+          mockUpdateServerPort: Option.none(),
+          wslRuntime: Option.none(),
+          ortresdForceOff,
+        }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
+
+      assert.equal((yield* resolve(Option.none(), {})).ortresdForceOff, false);
+      assert.equal((yield* resolve(Option.some(true), {})).ortresdForceOff, true);
+      assert.equal(
+        (yield* resolve(Option.none(), { ORTRES_DESKTOP_ORTRESD_FORCE_OFF: "true" }))
+          .ortresdForceOff,
+        true,
+      );
     }),
   );
 });

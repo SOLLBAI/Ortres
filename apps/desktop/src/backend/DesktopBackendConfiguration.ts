@@ -773,6 +773,7 @@ export const make = Effect.gen(function* () {
     const ortresd = yield* DesktopOrtresd.resolveLaunch({
       backend: "local",
       sessionFallback: ortresdSessionFallback,
+      setting: (yield* settings.get).experimentalOrtresd,
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
