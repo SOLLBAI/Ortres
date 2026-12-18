@@ -1,0 +1,107 @@
+{
+  "codex": {
+    "secret": [],
+    "plain": [
+      "setupMode",
+      "enabled",
+      "binaryPath",
+      "homePath",
+      "shadowHomePath",
+      "launchArgs",
+      "customModels"
+    ]
+  },
+  "claudeAgent": {
+    "secret": [],
+    "plain": [
+      "enabled",
+      "binaryPath",
+      "homePath",
+      "customModels",
+      "launchArgs",
+      "autoCompactWindow",
+      "idleCompaction"
+    ]
+  },
+  "antigravity": {
+    "secret": [
+      "apiKey"
+    ],
+    "plain": [
+      "enabled",
+      "authMethod",
+      "gcpProject",
+      "gcpLocation",
+      "binaryPath",
+      "customModels"
+    ]
+  },
+  "cursor": {
+    "secret": [],
+    "plain": [
+      "enabled",
+      "binaryPath",
+      "apiEndpoint",
+      "customModels"
+    ]
+  },
+  "grok": {
+    "secret": [],
+    "plain": [
+      "enabled",
+      "binaryPath",
+      "customModels"
+    ]
+  },
+  "kiro": {
+    "secret": [],
+    "plain": [
+      "enabled",
+      "binaryPath",
+      "customModels"
+    ]
+  },
+  "muse": {
+    "secret": [],
+    "plain": [
+      "enabled",
+      "binaryPath",
+      "customModels"
+    ]
+  },
+  "opencode": {
+    "secret": [
+      "serverPassword"
+    ],
+    "plain": [
+      "enabled",
+      "binaryPath",
+      "serverUrl",
+      "customModels"
+    ]
+  },
+  "pi": {
+    "secret": [],
+    "plain": [
+      "enabled",
+      "binaryPath",
+      "launchArgs",
+      "toolProfile",
+      "customModels"
+    ]
+  },
+  "acpRegistry": {
+    "secret": [],
+    "plain": [
+      "source",
+      "enabled",
+      "agentId",
+      "commandPath",
+      "commandArgs",
+      "authMethodId",
+      "thinking",
+      "distribution",
+      "customModels"
+    ]
+  }
+}

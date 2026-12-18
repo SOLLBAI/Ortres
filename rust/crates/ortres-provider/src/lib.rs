@@ -1,4 +1,5 @@
 pub mod acp_content;
+pub mod acp_decode;
 pub mod acp_mcp_identity;
 pub mod acp_normalize;
 pub mod acp_normalize_setup;
@@ -29,6 +30,7 @@ pub mod claude_process;
 pub mod claude_requests;
 pub mod claude_result;
 pub mod claude_result_failure;
+pub mod claude_session;
 pub mod claude_subagent_text;
 pub mod claude_tool_input;
 pub mod claude_tool_result;
