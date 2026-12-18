@@ -119,6 +119,7 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
     )));
     let mut starts: VecDeque<Value> = VecDeque::new();
     let mut interrupts: VecDeque<Value> = VecDeque::new();
+    let mut steers: VecDeque<Value> = VecDeque::new();
     let mut responses: VecDeque<Value> = VecDeque::new();
     let mut expected = Vec::new();
     let mut provider_session = None;
@@ -127,6 +128,7 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
             Some("openSession") => provider_session = Some(line["input"].clone()),
             Some("startTurn") => starts.push_back(line["input"].clone()),
             Some("interruptTurn") => interrupts.push_back(line["input"].clone()),
+            Some("steerTurn") => steers.push_back(line["input"].clone()),
             Some("respondToRuntimeRequest") => responses.push_back(line["input"].clone()),
             Some(other) => panic!("{name}: unexpected call {other}"),
             None => expected.push(without_times(&line["event"])),
@@ -166,6 +168,26 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
             Some("expect_outbound") if label.starts_with("permission.response") => {
                 let answered = expected_answers.pop_front().expect("an answered request");
                 assert_eq!(answered, entry["frame"]["result"], "{name}: {label}");
+            }
+            // A prompt offered into the running turn is a steer.
+            Some("expect_outbound")
+                if label.starts_with("prompt.offer")
+                    && entry["frame"]["message"]["priority"] == "next" =>
+            {
+                let input = steers.pop_front().expect("a recorded steerTurn");
+                let prompt =
+                    ClaudePromptReservation::plain_text(input["message"]["text"].as_str().unwrap());
+                let steer_uuid = entry["frame"]["message"]["uuid"]
+                    .as_str()
+                    .unwrap_or("steer-uuid")
+                    .to_owned();
+                runtime
+                    .steer_turn(ClaudeSteerStart {
+                        input,
+                        steer_uuid,
+                        prompt,
+                    })
+                    .unwrap();
             }
             Some("expect_outbound") if label.starts_with("prompt.offer") => {
                 let input = starts.pop_front().expect("a recorded startTurn");
@@ -232,6 +254,7 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
     }
     assert!(starts.is_empty(), "{name}: unused startTurn inputs");
     assert!(interrupts.is_empty(), "{name}: unused interruptTurn inputs");
+    assert!(steers.is_empty(), "{name}: unused steerTurn inputs");
     assert!(
         responses.is_empty(),
         "{name}: unused respondToRuntimeRequest inputs"
@@ -1108,6 +1131,11 @@ fn replays_a_rollback_and_a_third_turn() {
 }
 
 #[test]
+fn replays_a_steer_into_the_running_turn() {
+    assert_replay("message_steering");
+}
+
+#[test]
 fn replays_provider_retries_ending_in_a_usage_limit() {
     assert_replay("usage_limit");
 }
@@ -1578,4 +1606,201 @@ fn a_proposed_plan_of_a_held_call_waits_for_the_call() {
         ]
     );
     assert_eq!(events[4]["turnItem"]["markdown"], "Plan");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Steers
+// ---------------------------------------------------------------------------------------------
+
+fn steer(runtime: &mut ClaudeSessionRuntime<TestHost>, ordinal: u64, uuid: &str, text: &str) {
+    let provider_turn_id = runtime.active_provider_turn_id().unwrap().to_owned();
+    runtime
+        .steer_turn(ClaudeSteerStart {
+            input: json!({
+                "threadId": "thread:1",
+                "runId": format!("run:{ordinal}"),
+                "providerThread": turn_input(ordinal)["providerThread"],
+                "providerTurnId": provider_turn_id,
+                "message": { "messageId": format!("message:{uuid}"), "text": text, "attachments": [] }
+            }),
+            steer_uuid: uuid.to_owned(),
+            prompt: ClaudePromptReservation::plain_text(text),
+        })
+        .unwrap();
+}
+
+fn steer_statuses(events: &[Value]) -> Vec<(String, String)> {
+    events
+        .iter()
+        .filter(|event| event["type"] == "steer.updated")
+        .map(|event| {
+            (
+                event["messageId"].as_str().unwrap().to_owned(),
+                event["status"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_steer_is_pending_until_claude_echoes_it() {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("default"));
+    start_echoed_turn(&mut runtime, 1, "p-1", ClaudeTurnQueryPolicy::default());
+    runtime.handle_message(&echo("p-1"));
+    runtime.take_events();
+    steer(&mut runtime, 1, "s-1", "also this");
+    let events = event_values(&mut runtime);
+    assert_eq!(
+        steer_statuses(&events),
+        [("message:s-1".to_owned(), "pending".to_owned())]
+    );
+    // The steer's bytes join the attachment budget.
+    assert_eq!(
+        events[1]["providerThread"]["nativeMetadata"]["claudeAttachmentBudget"]["bytesUsed"],
+        json!(4 + 11)
+    );
+    runtime.handle_message(&echo("s-1"));
+    assert_eq!(
+        steer_statuses(&event_values(&mut runtime)),
+        [("message:s-1".to_owned(), "completed".to_owned())]
+    );
+}
+
+#[test]
+fn steering_refuses_another_turn_or_no_query() {
+    let mut runtime = started(1);
+    let error = runtime
+        .steer_turn(ClaudeSteerStart {
+            input: json!({ "providerTurnId": "other", "message": { "messageId": "m", "text": "x" } }),
+            steer_uuid: "s".to_owned(),
+            prompt: ClaudePromptReservation::default(),
+        })
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Claude provider turn other is not the active turn."
+    );
+    runtime.query_exited(ClaudeQueryExit::default());
+    let error = runtime
+        .steer_turn(ClaudeSteerStart {
+            input: json!({ "providerThread": { "id": "pt" }, "providerTurnId": "other" }),
+            steer_uuid: "s".to_owned(),
+            prompt: ClaudePromptReservation::default(),
+        })
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Claude provider thread pt has no live query."
+    );
+}
+
+#[test]
+fn a_result_before_the_steer_is_read_is_held_for_the_steers_answer() {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("default"));
+    start_echoed_turn(&mut runtime, 1, "p-1", ClaudeTurnQueryPolicy::default());
+    runtime.handle_message(&echo("p-1"));
+    runtime.handle_message(&root_text("a-1", "first answer"));
+    steer(&mut runtime, 1, "s-1", "also this");
+    runtime.take_events();
+    // Claude ends its native turn on the first answer; the steer is still unread.
+    runtime.handle_message(&result_frame("r-1", &["p-1"], 1));
+    let events = event_values(&mut runtime);
+    assert_eq!(
+        types_of(&events),
+        ["node.updated", "message.updated", "turn_item.updated"]
+    );
+    assert_eq!(events[2]["turnItem"]["phase"], "final_answer");
+    assert_eq!(events[2]["turnItem"]["text"], "first answer");
+    assert!(runtime.active_provider_turn_id().is_some());
+    // The steer's answer settles the turn.
+    runtime.handle_message(&echo("s-1"));
+    runtime.handle_message(&root_text("a-2", "steered answer"));
+    runtime.handle_message(&result_frame("r-2", &["s-1"], 1));
+    let events = event_values(&mut runtime);
+    assert_eq!(
+        steer_statuses(&events),
+        [("message:s-1".to_owned(), "completed".to_owned())]
+    );
+    assert_eq!(assistant_texts(&events), ["steered answer".to_owned()]);
+    assert_eq!(events.last().unwrap()["status"], "completed");
+}
+
+#[test]
+fn a_steer_claude_drops_unread_refunds_its_bytes_and_settles_a_held_result() {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("default"));
+    start_echoed_turn(&mut runtime, 1, "p-1", ClaudeTurnQueryPolicy::default());
+    runtime.handle_message(&echo("p-1"));
+    steer(&mut runtime, 1, "s-1", "also this");
+    runtime.handle_message(&result_frame("r-1", &["p-1"], 1));
+    runtime.take_events();
+    runtime.handle_message(
+        &json!({ "type": "command_lifecycle", "command_uuid": "s-1", "state": "cancelled" }),
+    );
+    let events = event_values(&mut runtime);
+    // The refund is persisted, then the held result completes the turn; the steer stays
+    // pending for the orchestrator to send again.
+    assert_eq!(
+        events[0]["providerThread"]["nativeMetadata"]["claudeAttachmentBudget"]["bytesUsed"],
+        json!(4)
+    );
+    assert_eq!(steer_statuses(&events), Vec::<(String, String)>::new());
+    assert_eq!(events.last().unwrap()["status"], "completed");
+}
+
+#[test]
+fn a_steering_abort_cuts_off_the_reply_and_ends_no_turn() {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("default"));
+    start_echoed_turn(&mut runtime, 1, "p-1", ClaudeTurnQueryPolicy::default());
+    runtime.handle_message(&echo("p-1"));
+    runtime.handle_message(&root_text("a-1", "partial answer"));
+    steer(&mut runtime, 1, "s-1", "stop, do this");
+    runtime.take_events();
+    runtime.handle_message(&json!({
+        "type": "result", "subtype": "error_during_execution", "is_error": true,
+        "terminal_reason": "aborted_streaming", "num_turns": 1, "uuid": "r-abort",
+        "session_id": "native-1", "usage": { "input_tokens": 5, "output_tokens": 2 }, "modelUsage": {}
+    }));
+    let events = event_values(&mut runtime);
+    assert_eq!(
+        types_of(&events),
+        ["node.updated", "message.updated", "turn_item.updated"]
+    );
+    assert_eq!(events[2]["turnItem"]["status"], "interrupted");
+    assert_eq!(events[2]["turnItem"]["text"], "partial answer");
+    assert!(runtime.active_provider_turn_id().is_some());
+}
+
+#[test]
+fn a_stopped_turn_notes_steers_an_echoing_cli_never_confirmed() {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("default"));
+    start_echoed_turn(&mut runtime, 1, "p-1", ClaudeTurnQueryPolicy::default());
+    runtime.handle_message(&echo("p-1"));
+    steer(&mut runtime, 1, "s-1", "also this");
+    runtime.take_events();
+    let provider_turn_id = runtime.active_provider_turn_id().unwrap().to_owned();
+    runtime
+        .interrupt_turn(&json!({ "providerTurnId": provider_turn_id }))
+        .unwrap();
+    runtime.query_exited(ClaudeQueryExit::default());
+    let events = event_values(&mut runtime);
+    assert_eq!(
+        steer_statuses(&events),
+        [("message:s-1".to_owned(), "cancelled".to_owned())]
+    );
+    let notice = events
+        .iter()
+        .find(|event| event["turnItem"]["type"] == "system_notice")
+        .unwrap();
+    assert_eq!(notice["turnItem"]["title"], "Steer delivery not confirmed");
+    assert_eq!(
+        notice["turnItem"]["message"],
+        "Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: \"also this\""
+    );
+    assert_eq!(notice["turnItem"]["nativeItemRef"]["strength"], "weak");
+    assert_eq!(events.last().unwrap()["status"], "interrupted");
 }

@@ -10,7 +10,7 @@
 use serde_json::{Value, json};
 
 use super::{
-    CLAUDE_PROVIDER, ClaudeSessionHost, ClaudeSessionRuntime, ContextUsage, StreamItem,
+    CLAUDE_PROVIDER, ClaudeSessionHost, ClaudeSessionRuntime, ContextUsage, LastReply, StreamItem,
     StreamUsage, TurnContext, iso, optional_usage_count, str_field,
 };
 use crate::adapter_event::{ProviderAdapterV2Event, ProviderSessionUpdated};
@@ -22,7 +22,8 @@ use crate::text_delta_coalescer::ProviderTextDeltaUpdate;
 #[derive(Debug, Default)]
 pub(super) struct SnapshotText {
     pub(super) unstreamed: Vec<String>,
-    pub(super) streamed_reply: bool,
+    /// `streamedSnapshotReply`.
+    pub(super) streamed_reply: Option<LastReply>,
 }
 
 fn clock(now_ms: i64) -> u64 {
@@ -265,6 +266,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                         .assistant_stream_blocks
                         .insert(index, item_id.clone());
                 }
+                context.last_reply = None;
                 let started_at = self.now();
                 let item = StreamItem {
                     item_id: item_id.clone(),
@@ -387,6 +389,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             item.started_at,
             now,
             Some(item.started_at),
+            false,
         );
     }
 
@@ -432,12 +435,26 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             item.text = Some(text.clone());
         }
         if !text.is_empty() {
-            out.streamed_reply = true;
+            out.streamed_reply = Some(LastReply {
+                native_item_id: item_id,
+                text,
+                started_at: streamed.started_at,
+            });
         }
     }
 
     /// The finalize half of streaming: the startup phase ends, streamed thinking completes, and
     /// streamed text completes (a completed turn) or is cut off (`cutOffStreamedText`).
+    /// `cutOffStreamedText`.
+    pub(super) fn cut_off_streamed_text(&mut self, context: &mut TurnContext) {
+        for item in &mut context.stream_items {
+            item.status = "interrupted";
+        }
+        for update in self.assistant_deltas.flush_turn(&context.native_turn_id) {
+            self.emit_assistant_delta_update(context, &update);
+        }
+    }
+
     pub(super) fn finish_streams(&mut self, context: &mut TurnContext, completed: bool) {
         if self.connecting_turn.as_deref() == Some(context.provider_turn_id.as_str()) {
             self.connecting_turn = None;

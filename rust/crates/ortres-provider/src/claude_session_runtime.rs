@@ -212,6 +212,8 @@ struct AttachmentBudget {
 /// The live query the session's turns run on (`ClaudeLiveQueryContext`).
 #[derive(Debug, Clone)]
 struct LiveQuery {
+    /// Tells queries apart (`liveQuery` identity in TS).
+    id: u64,
     native_thread_id: String,
     stopping: bool,
     last_turn: Option<String>,
@@ -334,6 +336,12 @@ struct TurnContext {
     echo: echo::PromptEcho,
     /// `planIds`: plan ids by projection item id.
     plan_ids: HashMap<String, String>,
+    /// `assistant.lastReply`: the root reply the latest assistant frame carried.
+    last_reply: Option<LastReply>,
+    /// `assistant.earlierFallbackText`: fallback text of results a steer superseded.
+    earlier_fallback_text: String,
+    /// Steers (`claude_session_runtime_steers.rs`).
+    steers: steers::TurnSteers,
     /// The turn's entry of `providerRetries`.
     provider_retry: Option<retry::ProviderRetryState>,
 }
@@ -359,6 +367,14 @@ impl TurnContext {
             .iter()
             .find(|call| call.native_item_id == native_item_id)
     }
+}
+
+/// `assistant.lastReply`.
+#[derive(Debug, Clone)]
+pub(super) struct LastReply {
+    pub(super) native_item_id: String,
+    pub(super) text: String,
+    pub(super) started_at: i64,
 }
 
 /// A completed turn a later `prompt_suggestion` may belong to (`settledTurnByNativeThread`).
@@ -403,6 +419,11 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     latest_plan_by_kind: HashMap<String, Value>,
     /// `heldProposedPlansByToolUseId`.
     held_proposed_plans: HashMap<String, String>,
+    next_query_id: u64,
+    /// The prompt-echo mode each query learned, for steers of a query that has ended.
+    query_echo_modes: HashMap<u64, ClaudePromptEchoMode>,
+    /// `steeredTurns`.
+    steered_turns: HashSet<String>,
 }
 
 impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
@@ -434,6 +455,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             pending_requests: Vec::new(),
             latest_plan_by_kind: HashMap::new(),
             held_proposed_plans: HashMap::new(),
+            next_query_id: 0,
+            query_echo_modes: HashMap::new(),
+            steered_turns: HashSet::new(),
         }
     }
 
@@ -460,7 +484,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     /// A query was opened for `native_thread_id` (`openQuery`) with the query options'
     /// `permission_mode`. It replaces any earlier one.
     pub fn open_query(&mut self, native_thread_id: &str, permission_mode: Option<&str>) {
+        self.next_query_id += 1;
+        let id = self.next_query_id;
+        self.query_echo_modes
+            .insert(id, ClaudePromptEchoMode::Unknown);
         self.query = Some(LiveQuery {
+            id,
             native_thread_id: native_thread_id.to_owned(),
             stopping: false,
             last_turn: None,
@@ -763,6 +792,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             ),
             plan_ids: HashMap::new(),
             provider_retry: None,
+            last_reply: None,
+            earlier_fallback_text: String::new(),
+            steers: steers::TurnSteers::default(),
         };
 
         // attachTurn
@@ -1018,13 +1050,21 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         if let Some(text) = assistant_text
             && !text.text.is_empty()
         {
-            let reply = if snapshot_text.streamed_reply {
+            let reply = if snapshot_text.streamed_reply.is_some() {
                 snapshot_text.unstreamed.concat()
             } else {
                 text.text
             };
             if !reply.is_empty() {
-                self.emit_assistant_text_artifacts(&mut context, &text.native_item_id, &reply);
+                if let Some(started_at) =
+                    self.emit_assistant_text_artifacts(&mut context, &text.native_item_id, &reply)
+                {
+                    context.last_reply = Some(LastReply {
+                        native_item_id: text.native_item_id.clone(),
+                        text: reply,
+                        started_at,
+                    });
+                }
             }
             self.active = Some(context);
             return;
@@ -1266,7 +1306,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             });
         }
         // A repeated snapshot frame must not re-emit streamed text under its uuid.
-        if snapshot_text.streamed_reply && snapshot_text.unstreamed.concat().is_empty() {
+        if snapshot_text.streamed_reply.is_some() && snapshot_text.unstreamed.concat().is_empty() {
             context.emitted_native_item_ids.insert(uuid);
         }
         snapshot_text
@@ -1647,15 +1687,16 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         context: &mut TurnContext,
         native_item_id: &str,
         text: &str,
-    ) {
+    ) -> Option<i64> {
         if !context
             .emitted_native_item_ids
             .insert(native_item_id.to_owned())
         {
-            return;
+            return None;
         }
         let now = self.now();
         self.publish_assistant_artifacts(context, native_item_id, text, now, now);
+        Some(now)
     }
 
     /// `publishAssistantArtifacts` / `buildAssistantArtifacts` for a completed reply.
@@ -1675,11 +1716,13 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             started_at,
             completed_at,
             None,
+            false,
         );
     }
 
-    /// `publishAssistantArtifacts` with a `status` (`running` while it streams) and the
-    /// `createdAt` a streamed message keeps across updates.
+    /// `publishAssistantArtifacts` with a `status` (`running` while it streams), the
+    /// `createdAt` a streamed message keeps across updates, and `finalAnswer` (the
+    /// `final_answer` phase of a reply held for a steer).
     #[allow(clippy::too_many_arguments)]
     fn publish_assistant_artifacts_with(
         &mut self,
@@ -1690,6 +1733,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         started_at: i64,
         completed_at: i64,
         created_at: Option<i64>,
+        final_answer: bool,
     ) {
         let streaming = status == "running";
         let ended_at = if streaming {
@@ -1750,7 +1794,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             "createdAt": iso(created_at.unwrap_or(completed_at)),
             "updatedAt": iso(completed_at),
         });
-        let item = json!({
+        let mut item = json!({
             "id": turn_item_id,
             "threadId": context.thread_id,
             "runId": context.run_id,
@@ -1770,6 +1814,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             "text": text,
             "streaming": streaming,
         });
+        if final_answer && let Some(object) = item.as_object_mut() {
+            object.insert("phase".to_owned(), json!("final_answer"));
+        }
         self.emit_node(node);
         self.events
             .push(ProviderAdapterV2Event::MessageUpdated(MessageUpdated {
@@ -1880,7 +1927,17 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         }
         let completed_at = self.now();
         let interrupted = self.interrupted_turns.contains(&context.provider_turn_id);
-        // TODO(#967): steered turns, subagent models and absorbed wakes.
+        if self.handle_steering_abort(
+            &mut context,
+            message,
+            interrupted,
+            completed_at,
+            result_ledger_usage,
+        ) {
+            self.active = Some(context);
+            return;
+        }
+        // TODO(#967): subagent models and absorbed wakes.
         let subtype = str_field(message, "subtype");
         let api_error_status = message.get("api_error_status").and_then(Value::as_f64);
         let terminal_reason = str_field(message, "terminal_reason");
@@ -1972,6 +2029,13 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 ClaudeTerminalStatus::Cancelled => RuntimeTurnState::Cancelled,
             }
         };
+        if status == RuntimeTurnState::Completed
+            && terminal_failure.is_none()
+            && self.hold_result_for_steers(&mut context, message, completed_at, result_ledger_usage)
+        {
+            self.active = Some(context);
+            return;
+        }
         self.active = Some(context);
         self.finalize_active_turn(
             status,
@@ -1992,8 +2056,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let Some(mut context) = self.active.take() else {
             return;
         };
-        // TODO(#967): the retry-budget failure, steers and compaction items.
+        // TODO(#967): the retry-budget failure and compaction items.
         self.finish_streams(&mut context, status == RuntimeTurnState::Completed);
+        let dropped_steers = self.settle_dropped_steers(&mut context, status);
         // TODO(#967): workflow subagents of a failed turn are stopped here.
         let ending_status = match status {
             RuntimeTurnState::Completed => "failed",
@@ -2014,9 +2079,11 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.emit_node(node);
             self.emit_turn_item(item);
         }
-        if context.emitted_native_item_ids.is_empty() && !context.fallback_text.is_empty() {
+        let fallback_text =
+            steers::join_fallback_text(&context.earlier_fallback_text, &context.fallback_text);
+        if context.emitted_native_item_ids.is_empty() && !fallback_text.is_empty() {
             let native_item_id = context.fallback_native_item_id.clone();
-            let text = context.fallback_text.clone();
+            let text = fallback_text;
             let started_at = context.started_at;
             self.publish_assistant_artifacts(
                 &mut context,
@@ -2038,26 +2105,21 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             let item = retry::retry_turn_item(&context, state, item_status, completed_at);
             self.emit_turn_item(item);
         }
-        // TODO(#967): the unread-steer notice of an interrupted turn.
+        if status == RuntimeTurnState::Interrupted {
+            self.emit_unread_steer_notices(&mut context, &dropped_steers, completed_at);
+        }
         let status_name = runtime_state_name(status);
         let failure_item_ordinal = (status == RuntimeTurnState::Failed).then(|| {
             context.resolve_item_ordinal(&format!("terminal-failure:{}", context.provider_turn_id))
         });
         let mut provider_turn = provider_turn_payload(&context, status_name, Some(completed_at));
-        let ledger = result.map(|(_, growth)| {
-            add_claude_ledger_usage(
-                Some(ClaudeLedgerUsage {
-                    input_tokens: 0,
-                    output_tokens: 0,
-                }),
-                growth,
-            )
-        });
+        let ledger =
+            result.map(|(_, growth)| add_claude_ledger_usage(context.steers.ledger_usage, growth));
         let token_usage = normalize_claude_turn_token_usage(
             result.map(|(message, _)| message),
             false,
             status,
-            &[],
+            &context.steers.segment_usage,
             &ClaudeTurnObservations {
                 root_models: Some(context.root_models.clone()),
                 ledger: ledger.flatten(),
@@ -2739,9 +2801,12 @@ mod plans;
 mod requests;
 #[path = "claude_session_runtime_retry.rs"]
 mod retry;
+#[path = "claude_session_runtime_steers.rs"]
+mod steers;
 #[path = "claude_session_runtime_stream.rs"]
 mod stream;
 pub use requests::{ClaudePermissionAnswer, ClaudeToolPermissionOutcome};
+pub use steers::ClaudeSteerStart;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]

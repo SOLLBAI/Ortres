@@ -105,7 +105,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.complete_provider_retry(&mut context);
             self.active = Some(context);
         }
-        // TODO(#967): steer acceptance and `nativeWakeStarted` run here.
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|context| !context.steers.pending.is_empty())
+        {
+            self.mark_steers_accepted(message);
+        }
+        // TODO(#967): `nativeWakeStarted` (continuation turns) is set here.
         let gate = self.active.as_ref().and_then(|context| {
             if context.echo.confirmed {
                 None
@@ -193,7 +200,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         }
         context.echo.gated_frames_before_echo += 1;
         if message_type == Some("result")
-            && is_claude_result_for_other_turn(message, &prompt_uuid, &HashSet::new(), mode)
+            && is_claude_result_for_other_turn(message, &prompt_uuid, &context.steers.uuids, mode)
         {
             let held = std::mem::take(&mut context.echo.held_root_frames);
             context.echo.gated_frames_before_echo = 0;
@@ -226,6 +233,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     fn set_prompt_echo_mode(&mut self, mode: ClaudePromptEchoMode) {
         if let Some(query) = self.query.as_mut() {
             query.prompt_echo_mode = mode;
+            self.query_echo_modes.insert(query.id, mode);
         }
     }
 }
