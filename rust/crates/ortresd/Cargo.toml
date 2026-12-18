@@ -23,7 +23,7 @@ p256.workspace = true
 rusqlite = "0.44"
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "http2", "rustls-tls-manual-roots"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1.0", features = ["preserve_order"] }
+serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.10"
 subtle = "2.6"
 tempfile = "3.11"
