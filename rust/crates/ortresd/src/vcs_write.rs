@@ -1,8 +1,8 @@
-//! `vcs.createRef` without `switchRef`, `vcs.init`, `vcs.createWorktree` and
-//! `vcs.removeWorktree`, answered here while Node keeps running beside ortresd
-//! (`[WS_METHODS.vcsCreateRef]`, `[WS_METHODS.vcsInit]`,
-//! `[WS_METHODS.vcsCreateWorktree]` and `[WS_METHODS.vcsRemoveWorktree]` in
-//! apps/server/src/ws.ts).
+//! `vcs.createRef` without `switchRef`, `vcs.init`, `vcs.createWorktree`,
+//! `vcs.removeWorktree` and `vcs.pull`, answered here while Node keeps running beside
+//! ortresd (`[WS_METHODS.vcsCreateRef]`, `[WS_METHODS.vcsInit]`,
+//! `[WS_METHODS.vcsCreateWorktree]`, `[WS_METHODS.vcsRemoveWorktree]` and
+//! `[WS_METHODS.vcsPull]` in apps/server/src/ws.ts).
 //!
 //! The worktree methods first ask Node whether a task folder takes the request
 //! (`vcsCreateWorktreePlan` / `vcsRemoveWorktreePlan`, which write nothing): task
@@ -29,7 +29,11 @@
 //! holds none. The worktree methods hold a `repository` lease (no lock; given only
 //! for a repository, like `ensureGitCommand`) for the whole write, and `createWorktree`
 //! leases the shared-config lock again around each of its config writes, where Node
-//! takes it (`git_worktree_run::ConfigLock`). A lease Node cannot give (Node not
+//! takes it (`git_worktree_run::ConfigLock`). `vcs.pull` holds a `repository` lease too,
+//! and, once it has read `branch.<b>.remote`, a `pull` lease that claims that remote's
+//! background status fetch in Node (or waits for a running one) until the pull is done;
+//! its give-back says whether the pull fetched everything, so Node skips or still runs the
+//! claimed fetch exactly as its own `pullCurrentBranch` would. A lease Node cannot give (Node not
 //! connected, `cwd` not a repository, 30 s of waiting) before the first write hands
 //! the request back before anything ran.
 //!
@@ -52,6 +56,7 @@ use ortres_protocol::Failure;
 use serde_json::{Value, json};
 
 use crate::git_execute::GitFailure;
+use crate::git_pull_run::StatusFetchClaim;
 use crate::git_worktree_run::{ConfigLock, CreateWorktreeInput, CreateWorktreeOptions};
 use crate::list_refs::trim_ascii;
 use crate::methods::{hand_back, is_untrimmed};
@@ -119,6 +124,11 @@ pub fn is_local_create_worktree(payload: &Value) -> bool {
         && payload.get("path") == Some(&Value::Null)
 }
 
+/// `VcsPullInput`: a `cwd` its decode keeps as is.
+pub fn is_local_pull(payload: &Value) -> bool {
+    is_cwd(payload)
+}
+
 /// `VcsRemoveWorktreeInput`.
 pub fn is_local_remove_worktree(payload: &Value) -> bool {
     is_cwd(payload)
@@ -131,20 +141,31 @@ pub fn is_local_remove_worktree(payload: &Value) -> bool {
 
 /// Which of Node's locks a lease holds (`WriteLock` in OrtresdWriteLeases.ts).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum WriteLock {
+pub enum WriteLock<'a> {
     None,
     /// No lock, but given only for a repository Node would run the write in.
     Repository,
     SharedConfig,
+    /// The remote's background status fetch, claimed (or awaited, when it already runs)
+    /// before a pull's own fetch: `claimStatusFetch` in `GitVcsDriverCore.ts`.
+    StatusFetch {
+        remote: &'a str,
+    },
 }
 
-impl WriteLock {
-    fn tag(self) -> &'static str {
-        match self {
+impl WriteLock<'_> {
+    fn payload(self, id: &str, cwd: &str) -> Value {
+        let tag = match self {
             WriteLock::None => "none",
             WriteLock::Repository => "repository",
             WriteLock::SharedConfig => "config",
+            WriteLock::StatusFetch { .. } => "pull",
+        };
+        let mut payload = json!({ "leaseId": id, "cwd": cwd, "lock": tag });
+        if let WriteLock::StatusFetch { remote } = self {
+            payload["remote"] = json!(remote);
         }
+        payload
     }
 }
 
@@ -158,9 +179,9 @@ pub struct WriteLease {
 
 impl WriteLease {
     /// `None` when Node did not give it; nothing is held then.
-    pub async fn acquire(node: &Arc<NodeCalls>, cwd: &str, lock: WriteLock) -> Option<Self> {
+    pub async fn acquire(node: &Arc<NodeCalls>, cwd: &str, lock: WriteLock<'_>) -> Option<Self> {
         let id = uuid::Uuid::new_v4().to_string();
-        let payload = json!({ "leaseId": id, "cwd": cwd, "lock": lock.tag() });
+        let payload = lock.payload(&id, cwd);
         if node
             .call(WRITE_LEASE, payload, ACQUIRE_TIMEOUT)
             .await
@@ -180,10 +201,26 @@ impl WriteLease {
     }
 
     /// Node drops its ref caches, then the lock is released.
-    pub async fn release(mut self) {
+    pub async fn release(self) {
+        let payload = json!({ "leaseId": self.id });
+        self.send_release(payload).await;
+    }
+
+    /// `release` for a `StatusFetch` lease: how the pull ended, so Node settles the claimed
+    /// fetch as `pullCurrentBranch` does (skipped only for `ok && !fetched_upstream_only`).
+    /// A lease given back without this (dropped, or lapsed) lets the fetch run.
+    pub async fn release_pull(self, ok: bool, fetched_upstream_only: bool) {
+        let payload = json!({
+            "leaseId": self.id,
+            "ok": ok,
+            "fetchedUpstreamOnly": fetched_upstream_only,
+        });
+        self.send_release(payload).await;
+    }
+
+    async fn send_release(mut self, payload: Value) {
         self.released = true;
         self.renewer.abort();
-        let payload = json!({ "leaseId": self.id });
         if self
             .node
             .call(WRITE_RELEASE, payload, CALL_TIMEOUT)
@@ -416,6 +453,42 @@ pub async fn remove_worktree(
     Ok(Value::Null)
 }
 
+/// The remote's background status fetch, claimed through a `StatusFetch` lease for the
+/// length of the pull and settled by its give-back.
+struct LeasedStatusFetch<'a> {
+    node: &'a Arc<NodeCalls>,
+    cwd: &'a str,
+}
+
+impl StatusFetchClaim for LeasedStatusFetch<'_> {
+    type Guard = WriteLease;
+    async fn claim(&self, remote: &str) -> Option<WriteLease> {
+        WriteLease::acquire(self.node, self.cwd, WriteLock::StatusFetch { remote }).await
+    }
+    async fn settle(&self, guard: WriteLease, ok: bool, fetched_upstream_only: bool) {
+        guard.release_pull(ok, fetched_upstream_only).await;
+    }
+}
+
+/// `vcs.pull`: `GitWorkflowService.pullCurrentBranch`, which is `ensureGitCommand` (the
+/// `repository` lease resolves the repository the same way, and its give-back drops the ref
+/// caches as `withListRefsInvalidation` does) and the driver's `pullCurrentBranch`. Its
+/// claim of the remote's status fetch is a second lease, taken once the remote is read and
+/// before the pull; one Node refuses hands the request back with nothing written.
+pub async fn pull(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
+    let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
+    let node = vcs.node();
+    let lease = WriteLease::acquire(node, cwd, WriteLock::Repository)
+        .await
+        .ok_or_else(hand_back)?;
+    let claim = LeasedStatusFetch { node, cwd };
+    let result = crate::git_pull_run::pull_current_branch_claimed(git, cwd, &claim).await;
+    lease.release().await;
+    let value = result.map_err(failure)?;
+    refresh_status_after(vcs, cwd);
+    Ok(value)
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
@@ -502,7 +575,8 @@ mod tests {
         fake_node_with(state, held, json!({}))
     }
 
-    /// `plans` holds Node's answers to the worktree plans: `create` and `remove`.
+    /// `plans` holds Node's answers to the worktree plans: `create` and `remove`; with
+    /// `refusePull`, Node does not give `pull` leases.
     fn fake_node_with(
         state: &Arc<VcsState>,
         held: Arc<tokio::sync::Mutex<()>>,
@@ -533,7 +607,11 @@ mod tests {
                         ),
                         WRITE_LEASE => {
                             let cwd = payload["cwd"].as_str().unwrap_or_default();
-                            if payload["lock"] != "none" && !Path::new(cwd).join(".git").exists() {
+                            let refused = payload["lock"] == "pull" && plans["refusePull"] == true;
+                            if refused
+                                || payload["lock"] != "none"
+                                    && !Path::new(cwd).join(".git").exists()
+                            {
                                 ortres_protocol::Exit::Failure(vec![
                                     ortres_protocol::CauseReason::Die(json!("not a repository")),
                                 ])
@@ -891,6 +969,190 @@ mod tests {
         assert_eq!(created["worktree"]["refName"], "waited");
         let again = tokio::time::timeout(Duration::from_secs(5), lock.lock()).await;
         assert!(again.is_ok());
+        node.task.abort();
+    }
+
+    #[test]
+    fn takes_only_pull_payloads_node_would_keep_as_is() {
+        assert!(is_local_pull(&json!({ "cwd": "/repo" })));
+        for payload in [json!({ "cwd": "" }), json!({ "cwd": "/repo " }), json!({})] {
+            assert!(!is_local_pull(&payload), "{payload}");
+        }
+    }
+
+    fn commit(repo: &Path, file: &str) {
+        std::fs::write(repo.join(file), format!("{file}\n")).expect("write");
+        run_git(repo, &["add", "."]);
+        run_git(
+            repo,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.test",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                file,
+            ],
+        );
+    }
+
+    /// The lease requests Node saw, without their ids: `(tag, lock, remote, ok, fetchedUpstreamOnly)`.
+    fn lease_calls(node: &FakeNode) -> Vec<Value> {
+        node.log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(tag, _)| tag == WRITE_LEASE || tag == WRITE_RELEASE)
+            .map(|(tag, payload)| {
+                let mut payload = payload.clone();
+                payload.as_object_mut().unwrap().remove("leaseId");
+                payload.as_object_mut().unwrap().remove("cwd");
+                json!([tag, payload])
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn pulls_under_node_s_leases_and_settles_the_claimed_status_fetch() {
+        let dir = repositories();
+        let (r1, r2) = (dir.path().join("r1"), dir.path().join("r2"));
+        let state = state();
+        let node = fake_node(&state, Arc::new(tokio::sync::Mutex::new(())));
+        let payload = json!({ "cwd": r2.to_string_lossy() });
+        commit(&r1, "b.txt");
+        assert_eq!(
+            pull(&state, "git", &payload).await,
+            Ok(json!({ "status": "pulled", "refName": "main", "upstreamRef": "origin/main" }))
+        );
+        assert_eq!(
+            git_output(&r2, &["rev-parse", "HEAD"]),
+            git_output(&r1, &["rev-parse", "HEAD"])
+        );
+        assert_eq!(
+            lease_calls(&node),
+            vec![
+                json!([WRITE_LEASE, { "lock": "repository" }]),
+                json!([WRITE_LEASE, { "lock": "pull", "remote": "origin" }]),
+                json!([WRITE_RELEASE, { "ok": true, "fetchedUpstreamOnly": false }]),
+                json!([WRITE_RELEASE, {}]),
+            ]
+        );
+        node.log.lock().unwrap().clear();
+
+        // A failed pull settles the claim as failed, so Node's status fetch still runs.
+        commit(&r1, "c.txt");
+        commit(&r2, "d.txt");
+        let Err(Failure::Fail(error)) = pull(&state, "git", &payload).await else {
+            panic!("diverged pull should fail");
+        };
+        assert_eq!(error["operation"], "GitVcsDriver.pullCurrentBranch.pull");
+        assert_eq!(
+            lease_calls(&node),
+            vec![
+                json!([WRITE_LEASE, { "lock": "repository" }]),
+                json!([WRITE_LEASE, { "lock": "pull", "remote": "origin" }]),
+                json!([WRITE_RELEASE, { "ok": false, "fetchedUpstreamOnly": false }]),
+                json!([WRITE_RELEASE, {}]),
+            ]
+        );
+        node.log.lock().unwrap().clear();
+
+        // No upstream: the precheck answers before a remote is read or claimed.
+        run_git(&r2, &["checkout", "-q", "-b", "local"]);
+        let Err(Failure::Fail(error)) = pull(&state, "git", &payload).await else {
+            panic!("a branch without upstream should fail");
+        };
+        assert_eq!(
+            error["detail"],
+            "Current branch has no upstream configured. Push with upstream first."
+        );
+        assert_eq!(
+            lease_calls(&node),
+            vec![
+                json!([WRITE_LEASE, { "lock": "repository" }]),
+                json!([WRITE_RELEASE, {}]),
+            ]
+        );
+        node.task.abort();
+    }
+
+    /// The ref-lock retry fetches only the upstream, which leaves the claimed status fetch to run.
+    #[tokio::test]
+    async fn reports_a_retry_that_fetched_only_the_upstream() {
+        let dir = repositories();
+        let (r1, r2) = (dir.path().join("r1"), dir.path().join("r2"));
+        run_git(&r1, &["branch", "other"]);
+        run_git(&r2, &["fetch", "-q"]);
+        commit(&r1, "b.txt");
+        run_git(&r1, &["checkout", "-q", "other"]);
+        commit(&r1, "o.txt");
+        run_git(&r1, &["checkout", "-q", "main"]);
+        // Someone else's fetch holds the lock of an unrelated remote-tracking ref.
+        std::fs::write(r2.join(".git/refs/remotes/origin/other.lock"), "").expect("lock");
+        let state = state();
+        let node = fake_node(&state, Arc::new(tokio::sync::Mutex::new(())));
+        let payload = json!({ "cwd": r2.to_string_lossy() });
+        assert_eq!(
+            pull(&state, "git", &payload).await,
+            Ok(json!({ "status": "pulled", "refName": "main", "upstreamRef": "origin/main" }))
+        );
+        assert_eq!(
+            lease_calls(&node),
+            vec![
+                json!([WRITE_LEASE, { "lock": "repository" }]),
+                json!([WRITE_LEASE, { "lock": "pull", "remote": "origin" }]),
+                json!([WRITE_RELEASE, { "ok": true, "fetchedUpstreamOnly": true }]),
+                json!([WRITE_RELEASE, {}]),
+            ]
+        );
+        node.task.abort();
+    }
+
+    /// A claim Node refuses, or no Node at all, hands the pull back with nothing written.
+    #[tokio::test]
+    async fn hands_a_pull_back_before_it_runs_when_node_refuses() {
+        let dir = repositories();
+        let (r1, r2) = (dir.path().join("r1"), dir.path().join("r2"));
+        commit(&r1, "b.txt");
+        let before = git_output(&r2, &["rev-parse", "HEAD"]);
+        let payload = json!({ "cwd": r2.to_string_lossy() });
+
+        let alone = state();
+        assert_eq!(pull(&alone, "git", &payload).await, Err(hand_back()));
+
+        let state = state();
+        let node = fake_node_with(
+            &state,
+            Arc::new(tokio::sync::Mutex::new(())),
+            json!({ "refusePull": true }),
+        );
+        assert_eq!(pull(&state, "git", &payload).await, Err(hand_back()));
+        assert_eq!(git_output(&r2, &["rev-parse", "HEAD"]), before);
+        assert_eq!(
+            git_output(&r2, &["rev-parse", "origin/main"]),
+            before,
+            "nothing was fetched"
+        );
+        // Both leases were given back: the refused one cancelled, the repository one released.
+        let calls = lease_calls(&node);
+        assert_eq!(calls[0], json!([WRITE_LEASE, { "lock": "repository" }]));
+        assert_eq!(
+            calls[1],
+            json!([WRITE_LEASE, { "lock": "pull", "remote": "origin" }])
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let releases = lease_calls(&node)
+            .iter()
+            .filter(|call| call[0] == WRITE_RELEASE)
+            .count();
+        assert_eq!(releases, 2);
+
+        let not_repo = json!({ "cwd": dir.path().join("plain").to_string_lossy() });
+        assert_eq!(pull(&state, "git", &not_repo).await, Err(hand_back()));
         node.task.abort();
     }
 }

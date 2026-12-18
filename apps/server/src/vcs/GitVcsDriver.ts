@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import { ChildProcessSpawner } from "effect/process";
 
 import {
@@ -533,6 +534,17 @@ export class GitVcsDriver extends Context.Service<
       cwd: string,
       effect: Effect.Effect<A, E>,
     ) => Effect.Effect<A, E>;
+    /**
+     * Before a pull's own fetch from `remote`: claims that remote's queued background status
+     * fetch for `cwd`'s repository, or waits for a running one, as `pullCurrentBranch` does.
+     * The claim lasts until the scope closes. `fetchedAll` then says, from the scope's exit,
+     * whether the pull fetched what the claimed fetch would have; if not, that fetch still runs.
+     */
+    readonly claimStatusFetch: (
+      cwd: string,
+      remote: string,
+      fetchedAll: (exit: Exit.Exit<unknown, unknown>) => boolean,
+    ) => Effect.Effect<void, GitCommandError, Scope.Scope>;
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
   }
 >()("ortres/vcs/GitVcsDriver") {}

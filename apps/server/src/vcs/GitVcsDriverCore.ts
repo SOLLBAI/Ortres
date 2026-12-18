@@ -3957,6 +3957,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  const claimStatusFetch: GitVcsDriver.GitVcsDriver["Service"]["claimStatusFetch"] = Effect.fn(
+    "claimStatusFetch",
+  )(function* (cwd, remote, fetchedAll) {
+    const gitCommonDir = yield* resolveGitCommonDir(cwd);
+    const pending = statusFetches.get(`${gitCommonDir}\0${remote}`);
+    // The status wait can finish while its fetch still owns reference locks.
+    // Let our existing writer finish before starting the pull's fetch.
+    if (!pending) return;
+    const claimed = yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        if (pending.state.phase !== "queued") return false;
+        pending.state.phase = "claimed";
+        yield* Effect.addFinalizer((exit) =>
+          Deferred.succeed(pending.state.finished, fetchedAll(exit)),
+        );
+        yield* Deferred.succeed(pending.state.claimed, undefined);
+        return true;
+      }),
+    );
+    if (!claimed) yield* Fiber.await(pending.fiber);
+  });
+
   const pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"] = Effect.fn(
     "pullCurrentBranch",
   )(function* (cwd) {
@@ -4013,27 +4035,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // fetch must still run after it.
     let fetchedUpstreamOnly = false;
     if (remote) {
-      const gitCommonDir = yield* resolveGitCommonDir(cwd);
-      const pending = statusFetches.get(`${gitCommonDir}\0${remote}`);
-      // The status wait can finish while its fetch still owns reference locks.
-      // Let our existing writer finish before starting the pull's fetch.
-      if (pending) {
-        const claimed = yield* Effect.uninterruptible(
-          Effect.gen(function* () {
-            if (pending.state.phase !== "queued") return false;
-            pending.state.phase = "claimed";
-            yield* Effect.addFinalizer((exit) =>
-              Deferred.succeed(
-                pending.state.finished,
-                Exit.isSuccess(exit) && !fetchedUpstreamOnly,
-              ),
-            );
-            yield* Deferred.succeed(pending.state.claimed, undefined);
-            return true;
-          }),
-        );
-        if (!claimed) yield* Fiber.await(pending.fiber);
-      }
+      yield* claimStatusFetch(cwd, remote, (exit) => Exit.isSuccess(exit) && !fetchedUpstreamOnly);
     }
     const beforeSha = yield* runGitStdout(
       "GitVcsDriver.pullCurrentBranch.beforeSha",
@@ -7261,5 +7263,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     listLocalBranchNames,
     listWorktreePaths,
     withSharedConfigLock,
+    claimStatusFetch,
   });
 });

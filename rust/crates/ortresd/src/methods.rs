@@ -52,6 +52,7 @@ const VCS_CREATE_REF: &str = "vcs.createRef";
 const VCS_INIT: &str = "vcs.init";
 const VCS_CREATE_WORKTREE: &str = "vcs.createWorktree";
 const VCS_REMOVE_WORKTREE: &str = "vcs.removeWorktree";
+const VCS_PULL: &str = "vcs.pull";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -132,6 +133,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(VCS_REMOVE_WORKTREE) => {
                         payload.is_some_and(crate::vcs_write::is_local_remove_worktree)
                     }
+                    Some(VCS_PULL) => payload.is_some_and(crate::vcs_write::is_local_pull),
                     Some(ISSUES_LINKED_THREADS) => {
                         payload.is_some_and(crate::linked_threads::is_valid_input)
                     }
@@ -457,6 +459,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | VCS_INIT
             | VCS_CREATE_WORKTREE
             | VCS_REMOVE_WORKTREE
+            | VCS_PULL
     )
 }
 
@@ -650,6 +653,9 @@ pub fn router(
     let remove_worktree_scopes = scopes.clone();
     let remove_worktree_vcs = state.vcs.clone();
     let remove_worktree_git = git.clone();
+    let pull_scopes = scopes.clone();
+    let pull_vcs = state.vcs.clone();
+    let pull_git = git.clone();
     Router::new()
         .stream(SUBSCRIBE_VCS_STATUS, move |payload, _| {
             if let Err(failure) = require_scope(&status_scopes, "orchestration:read") {
@@ -713,6 +719,17 @@ pub fn router(
                 require_scope(&scopes, "source-control:write")?;
                 let git = git.as_deref().ok_or_else(hand_back)?;
                 crate::vcs_write::remove_worktree(&vcs, git, &payload).await
+            }
+            .boxed()
+        })
+        .unary(VCS_PULL, move |payload, _| {
+            let scopes = pull_scopes.clone();
+            let vcs = pull_vcs.clone();
+            let git = pull_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::pull(&vcs, git, &payload).await
             }
             .boxed()
         })
