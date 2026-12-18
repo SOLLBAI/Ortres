@@ -188,7 +188,12 @@
     },
     "packages/effect-acp": {
       "includeEntryExports": true,
-      "entry": ["test/fixtures/*.ts"],
+      // The Rust ACP decode table and its parity cases are written by running these scripts.
+      "entry": [
+        "test/fixtures/*.ts",
+        "scripts/export-rust-acp-decode.ts",
+        "scripts/rust-acp-decode-parity.ts",
+      ],
       // Generated upstream protocol definitions are retained as a complete set.
       "ignoreIssues": { "src/_generated/**": ["exports", "types"] },
     },
