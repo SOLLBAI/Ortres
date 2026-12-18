@@ -16,6 +16,7 @@ pub mod git_patch_path;
 pub mod git_remote;
 pub mod grep_output;
 pub mod host_classification;
+pub mod host_process;
 pub mod image;
 pub mod image_dimensions;
 pub mod js_text;
