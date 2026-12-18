@@ -152,6 +152,8 @@ mod reset_credit_coordinator;
 mod resource_attribution;
 mod resource_monitor {
     pub mod model;
+    pub mod native_monitor_client;
+    pub mod resource_monitor_binary;
 }
 mod review_commits;
 mod rpc_initial_items;
@@ -181,6 +183,8 @@ mod speech {
 }
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
+#[path = "utils/subscribe_before_snapshot.rs"]
+mod subscribe_before_snapshot;
 mod task_detail;
 mod task_folder;
 #[path = "tasks/task_rollup.rs"]
