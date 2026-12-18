@@ -13,6 +13,15 @@ CREATE TABLE orchestration_events (
       payload_json TEXT NOT NULL,
       metadata_json TEXT NOT NULL
     , application_event_version INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE projection_projects (
+      project_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      workspace_root TEXT NOT NULL,
+      scripts_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    , default_model_selection_json TEXT, default_thread_env_mode TEXT, favicon_path TEXT, auto_pull INTEGER NOT NULL DEFAULT 0, project_icon_json TEXT, pinned_at TEXT, archived_at TEXT, has_custom_title INTEGER NOT NULL DEFAULT 0, tracked_folders_json TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE orchestration_v2_projection_threads (
       thread_id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -238,6 +247,12 @@ CREATE INDEX idx_orch_events_stream_sequence
   ;
 CREATE INDEX idx_orch_events_command_id
     ON orchestration_events(command_id)
+  ;
+CREATE INDEX idx_projection_projects_updated_at
+    ON projection_projects(updated_at)
+  ;
+CREATE INDEX idx_projection_projects_workspace_root_deleted_at
+    ON projection_projects(workspace_root, deleted_at)
   ;
 CREATE INDEX orchestration_v2_projection_threads_project_updated_idx ON orchestration_v2_projection_threads(project_id, updated_at);
 CREATE UNIQUE INDEX orchestration_v2_projection_runs_thread_ordinal_idx ON orchestration_v2_projection_runs(thread_id, ordinal);

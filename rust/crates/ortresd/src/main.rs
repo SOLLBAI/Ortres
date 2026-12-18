@@ -165,6 +165,7 @@ mod settings_nested;
 mod settings_plain;
 #[path = "secrets/settings_secret_value.rs"]
 mod settings_secret_value;
+mod shell_snapshot_rpcs;
 mod sidecar;
 mod socket;
 mod speech {
