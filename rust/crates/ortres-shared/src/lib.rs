@@ -22,6 +22,7 @@ pub mod js_text;
 pub mod markdown_frontmatter;
 pub mod orchestration_timing;
 pub mod ortres_env;
+pub mod palette_search;
 pub mod pin_order_key;
 pub mod png;
 pub mod product_name;
