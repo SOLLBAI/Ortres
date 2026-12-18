@@ -40,6 +40,7 @@ const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
+const GET_SETTINGS: &str = "server.getSettings";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
 const VCS_REFRESH_STATUS: &str = "vcs.refreshStatus";
@@ -78,7 +79,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_DIFF_FILE_CONTENTS) => {
                         payload.is_some_and(is_valid_diff_file_contents)
                     }
-                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN) => {
+                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS) => {
                         payload.is_some_and(Value::is_object)
                     }
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
@@ -413,6 +414,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | WORKSPACE_LIST_FOLDERS
             | MARKETPLACE_LIST
             | AGENT_SESSIONS_SCAN
+            | GET_SETTINGS
             | SUBSCRIBE_VCS_BRANCH
             | SUBSCRIBE_VCS_STATUS
             | VCS_REFRESH_STATUS
@@ -576,6 +578,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let list_indexes = state.search_indexes.clone();
     let scan_scopes = scopes.clone();
     let scan_settings = state.settings.clone();
+    let get_settings_scopes = scopes.clone();
+    let get_settings_source = state.settings.clone();
     let branch_scopes = scopes.clone();
     let branch_vcs = state.vcs.clone();
     let status_scopes = scopes.clone();
@@ -1013,6 +1017,19 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                         .duration_since(std::time::UNIX_EPOCH)
                         .ok()?;
                     crate::agent_sessions::scan(&settings, now.as_millis() as f64)
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(GET_SETTINGS, move |_, _| {
+            let scopes = get_settings_scopes.clone();
+            let settings = get_settings_source.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                // The same for every `SettingsClient`: nothing it answers has a secret.
+                read_db(move || {
+                    crate::server_settings::get_settings(&settings.path, settings.managed_policy)
                 })
                 .await
             }
