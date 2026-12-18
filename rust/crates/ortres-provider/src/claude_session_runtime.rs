@@ -43,12 +43,23 @@
 //! - the bypass-downgrade notice of a Full access turn run with approval checks.
 //! - the stall budgets (`claude_session_runtime_watch.rs`): an unanswered request or a retry
 //!   that outlasts `PROVIDER_RETRY_BUDGET_MS` stops the turn and fails it.
+//! - subagents (`claude_session_runtime_subagents.rs`): `Agent` launches, `task_*` frames,
+//!   frames with a `parent_tool_use_id` projected into the subagent's child thread (held until
+//!   the subagent is known), subagent models and results, and subagents that end with their
+//!   process.
+//! - compaction (`claude_session_runtime_compaction.rs`): the `compaction` item from
+//!   `status: compacting` to its result status and `compact_boundary`, context usage after it,
+//!   `conversation_reset`, `/compact`'s synthetic reply, and a usage-limited `/compact`.
+//! - wake buffers and continuation turns (`claude_session_runtime_wake.rs`): frames of a turn
+//!   Claude runs on its own are buffered, a continuation is requested
+//!   ([`ClaudeSessionRuntime::take_continuation_requests`]), and the continuation turn replays
+//!   them.
+//! - the usage-limit notice of a blocked `rate_limit_event`.
 //!
-//! Not ported yet (each is a `TODO(#967)` where it would run): wake buffers and
-//! continuation turns, background-task rosters and monitors, subagents and workflows (frames with
-//! a `parent_tool_use_id`, `Agent` calls, `task_*` frames), compaction, the usage-limit notice
-//! of a blocked `rate_limit_event`, the task tools' todo list (`TaskCreate`, `TaskUpdate`, `TaskList`), MCP apps and sign-ins, and
-//! the rewritten-version failure hint.
+//! Not ported yet (each is a `TODO(#967)` where it would run): wake reports, retiring an offered
+//! wake and the wake-start deadline, background-task rosters and monitors, workflow members, the
+//! task tools' todo list (`TaskCreate`, `TaskUpdate`, `TaskList`), MCP apps and sign-ins, and the
+//! rewritten-version failure hint.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -120,6 +131,11 @@ const CLAUDE_USAGE_LIMIT_HINT: &str =
 pub trait ClaudeSessionHost {
     /// `DateTime.now`, in milliseconds since 1970.
     fn now_ms(&mut self) -> i64;
+    /// `scopedLimitNames.overageIncluded`: the account's name for the models its 7-day
+    /// overage-included limit covers, when known.
+    fn overage_included_limit_name(&self) -> Option<String> {
+        None
+    }
     /// `resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection)`.
     fn catalog_context_window(&self, model_selection: &Value) -> Option<u64>;
     /// `compileClaudeModelSelection(modelSelection, modelCatalog).apiModelId`.
@@ -130,6 +146,21 @@ pub trait ClaudeSessionHost {
     fn href(&self, url: &str) -> Option<String>;
     /// `randomUuidV4`, for the ids `IdAllocator` allocates (runtime requests).
     fn random_uuid(&mut self) -> String;
+    /// `resolveClaudeModelSlug(modelCatalog, slugOrAlias)` (`canonicalClaudeSubagentModel`).
+    fn model_slug(&self, slug_or_alias: &str) -> String;
+    /// Whether the catalog's `effort` option of `model` offers `effort`
+    /// (`claudeSubagentModelSelection`).
+    fn offers_effort(&self, model: &str, effort: &str) -> bool;
+    /// `readSubagentTranscriptEffort`: the effort Claude recorded in the subagent's transcript
+    /// (`<config>/projects/*/<native thread>/subagents/agent-<task>.jsonl`), if it can be read.
+    /// `completed` subagents may still be flushing their first reply.
+    fn subagent_transcript_effort(
+        &mut self,
+        cwd: Option<&str>,
+        native_thread_id: &str,
+        task_id: &str,
+        completed: bool,
+    ) -> Option<String>;
 }
 
 /// The parts of the turn's `ClaudeRuntimeQueryPolicy` the session reads
@@ -246,6 +277,11 @@ struct LiveQuery {
 struct ToolCall {
     native_item_id: String,
     tool_name: String,
+    /// The app thread, run and root node the call belongs to: the turn's, or a subagent's child
+    /// thread (no run) for calls a subagent made (`ActiveClaudeToolCall`).
+    thread_id: String,
+    run_id: Option<String>,
+    root_node_id: String,
     classification: ClaudeToolClassification,
     input: ClaudeNativeToolInput,
     ordinal: u64,
@@ -366,6 +402,24 @@ struct TurnContext {
     unanswered_request_since: Option<i64>,
     /// `retryBudgetFailure`: the failure a stalled turn settles with once stopped.
     retry_budget_failure: Option<OrchestrationV2ProviderFailure>,
+    /// `context.input.appThread`, which subagent child threads inherit.
+    app_thread: Value,
+    /// The task ids of `subagentsByTaskId`, in insertion order.
+    subagent_task_ids: Vec<String>,
+    /// `subagentsByToolUseId`: task ids by launching tool use.
+    subagent_tool_use_ids: HashMap<String, String>,
+    /// `ignoredTaskIds`: tasks that are not subagents.
+    ignored_task_ids: HashSet<String>,
+    /// The `compaction` item of a compaction still running, or completed by its status and
+    /// waiting for its boundary.
+    compaction: Option<Value>,
+    /// `compactionFailure`: set while the latest compaction status reports a failure, with
+    /// Claude's error text when it sent one.
+    compaction_failure: Option<Option<String>>,
+    /// Whether the turn's prompt is `/compact` (`isCompactionCommandMessage`).
+    compact_prompt: bool,
+    /// `nativeWakeStarted`: a continuation turn saw a root frame of its wake.
+    native_wake_started: bool,
 }
 
 impl TurnContext {
@@ -405,6 +459,8 @@ struct SettledTurn {
     thread_id: String,
     run_id: String,
     continuation: bool,
+    /// The settled turn's context, for subagent frames that arrive after it.
+    context: Box<TurnContext>,
 }
 
 /// The session runtime. See the module documentation.
@@ -448,6 +504,13 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     query_echo_modes: HashMap<u64, ClaudePromptEchoMode>,
     /// `steeredTurns`.
     steered_turns: HashSet<String>,
+    /// Subagents (`claude_session_runtime_subagents.rs`).
+    subagents: subagents::SessionSubagents,
+    /// The context of the turn finalized last (a closed query's `lastTurn`).
+    last_finalized: Option<Box<TurnContext>>,
+    /// The attachment budget committed when a compaction started (`budget.compacting`).
+    compacting_budgets: HashMap<String, AttachmentBudget>,
+    wakes: wake::SessionWakes,
 }
 
 impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
@@ -483,6 +546,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             next_query_id: 0,
             query_echo_modes: HashMap::new(),
             steered_turns: HashSet::new(),
+            subagents: subagents::SessionSubagents::default(),
+            last_finalized: None,
+            compacting_budgets: HashMap::new(),
+            wakes: wake::SessionWakes::default(),
         }
     }
 
@@ -671,8 +738,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     // startTurn
     // -----------------------------------------------------------------------------------------
 
-    /// `startTurn` for a turn that offers a prompt. The caller opened the query
-    /// ([`Self::open_query`]) and offers the prompt once this returns.
+    /// `startTurn`. The caller opened the query ([`Self::open_query`]) and offers the prompt once
+    /// this returns. A continuation turn (a provider-created message) offers no prompt: it replays
+    /// the wake buffer as its output, and can settle before this returns.
     pub fn start_turn(&mut self, start: ClaudeTurnStart) -> Result<(), ClaudeSessionRuntimeError> {
         let input = start.input;
         let started_at = self.now();
@@ -687,10 +755,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             ))
         })?;
         let continuation = is_claude_provider_continuation_turn(&input);
-        if continuation {
-            // TODO(#967): continuation turns drain the wake buffer instead of offering a prompt.
-            return Err(ClaudeSessionRuntimeError::Unsupported("continuation turns"));
-        }
+        let resume = input.get("resume") == Some(&Value::Bool(true));
         let attempt_id = required_str(&input, "attemptId")?;
         let native_turn_id = format!("turn:{attempt_id}");
         let provider_turn_id = derive_id(&[
@@ -810,10 +875,15 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             continuation,
             input_runtime_policy: input.get("runtimePolicy").cloned(),
             query_policy: start.query_policy,
-            // A resumed turn's prompt was already recorded: there is no echo to wait for.
+            // A continuation offers no prompt, and a resumed turn's prompt was already recorded:
+            // there is no echo to wait for.
             echo: echo::PromptEcho::new(
-                start.prompt_uuid,
-                input.get("resume") == Some(&Value::Bool(true)),
+                if continuation {
+                    None
+                } else {
+                    start.prompt_uuid
+                },
+                continuation || resume,
             ),
             plan_ids: HashMap::new(),
             provider_retry: None,
@@ -822,6 +892,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             last_reply: None,
             earlier_fallback_text: String::new(),
             steers: steers::TurnSteers::default(),
+            app_thread: input.get("appThread").cloned().unwrap_or(Value::Null),
+            subagent_task_ids: Vec::new(),
+            subagent_tool_use_ids: HashMap::new(),
+            ignored_task_ids: HashSet::new(),
+            compaction: None,
+            compaction_failure: None,
+            compact_prompt: compaction::is_compaction_command_message(input.get("message")),
+            native_wake_started: false,
         };
 
         // attachTurn
@@ -838,7 +916,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let requested_mode = input
             .get("runtimePolicy")
             .and_then(permission_mode_for_claude_runtime_policy);
-        if requested_mode == Some("bypassPermissions")
+        if !continuation
+            && requested_mode == Some("bypassPermissions")
             && context.query_policy.permission_mode != "bypassPermissions"
             && !self
                 .announced_bypass_downgrades
@@ -852,8 +931,22 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.emit_bypass_downgrade_notice(&mut context);
         }
         let running = provider_turn_payload(&context, "running", None);
+        self.remember_turn_route(
+            &native_thread_id,
+            &context.thread_id,
+            &context.provider_thread_id,
+        );
         self.active = Some(context);
         self.emit_provider_turn(None, running);
+        if continuation || resume {
+            // Transcript reads suspend replay; the buffer is applied before later frames.
+            self.drain_wake_buffer(&native_thread_id, resume);
+        }
+        if continuation {
+            // No prompt is offered; the reservation's scope still persists the budget.
+            self.persist_attachment_budget(&native_thread_id);
+            return Ok(());
+        }
         // offer: the reservation is committed, then the reservation's scope persists the budget.
         if let Some(budget) = self.budgets.get_mut(&native_thread_id) {
             budget.bytes = budget.bytes.saturating_add(start.prompt.bytes);
@@ -941,9 +1034,34 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 None,
             );
         }
-        // TODO(#967): otherwise reset the native thread's background-task state, and end the
-        // closed query's subagents.
+        // TODO(#967): otherwise reset the native thread's background-task state.
+        // The closed query's subagents end with it.
+        if let Some(mut context) = self
+            .last_finalized
+            .as_deref()
+            .filter(|context| context.provider_turn_id == last_turn)
+            .cloned()
+        {
+            let task_ids = self.subagents.task_ids();
+            self.end_subagents_of_closed_query(&mut context, &task_ids, interrupted);
+            self.restore_settled_turn(context.clone());
+            self.last_finalized = Some(Box::new(context));
+        }
         self.interrupted_turns.remove(&last_turn);
+        if let Some(settled) = self
+            .settled_turns
+            .get(&query.native_thread_id)
+            .map(|settled| settled.context.as_ref().clone())
+        {
+            self.end_subagent_calls_of_closed_query(
+                &settled,
+                if query.stopping {
+                    "interrupted"
+                } else {
+                    "failed"
+                },
+            );
+        }
     }
 
     // -----------------------------------------------------------------------------------------
@@ -996,12 +1114,39 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         self.handle_gated_message(message, reports_new_context_window, result_ledger_usage);
     }
 
-    /// `handleSdkMessageFrame`, for root frames.
+    /// `handleRoutedSdkMessage`: frames held for a subagent are handled once its `task_*`
+    /// frame names it, around the frame itself.
+    pub(super) fn handle_routed(
+        &mut self,
+        message: &Value,
+        reports_new_context_window: bool,
+        result_ledger_usage: Option<ClaudeLedgerUsage>,
+    ) {
+        let task_started = str_field(message, "type") == Some("system")
+            && str_field(message, "subtype") == Some("task_started");
+        if !task_started {
+            for frame in self.take_releasable_subagent_frames(message) {
+                self.handle_frame(&frame, false, None, true);
+            }
+        }
+        self.handle_frame(
+            message,
+            reports_new_context_window,
+            result_ledger_usage,
+            false,
+        );
+        for frame in self.take_releasable_subagent_frames(message) {
+            self.handle_frame(&frame, false, None, true);
+        }
+    }
+
+    /// `handleSdkMessageFrame`. `replayed` frames were held for their subagent.
     fn handle_frame(
         &mut self,
         message: &Value,
         reports_new_context_window: bool,
         result_ledger_usage: Option<ClaudeLedgerUsage>,
+        replayed: bool,
     ) {
         let Some(native_thread_id) = self
             .query
@@ -1011,72 +1156,108 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             return;
         };
         let message_type = str_field(message, "type").unwrap_or_default();
-        let subtype = str_field(message, "subtype");
         if message_type == "prompt_suggestion" {
             self.handle_prompt_suggestion(&native_thread_id, message);
             return;
         }
-        // TODO(#967): Monitor calls, scheduled wakeups and nested subagent task ids.
+        // TODO(#967): Monitor calls and scheduled wakeups.
+        // Update before routing because the idle wake gate reads this.
+        self.note_nested_subagent_task(message);
         if message_type == "rate_limit_event" {
             self.handle_rate_limit_event(message);
             return;
         }
-        let Some(mut context) = self.active.take() else {
-            // TODO(#967): frames without a turn feed the wake buffer and the background roster.
-            return;
+        let (mut context, active) = match self.active.take() {
+            Some(context) => (context, true),
+            None => match self.take_settled_turn_for_subagent_frame(&native_thread_id, message) {
+                Some(context) => (context, false),
+                None => {
+                    self.handle_frame_without_turn(&native_thread_id, message);
+                    return;
+                }
+            },
         };
-        self.track_request_lifecycle(&mut context, message);
+        let is_result =
+            self.handle_frame_in(&mut context, active, &native_thread_id, message, replayed);
+        if !active {
+            self.restore_settled_turn(context);
+            return;
+        }
+        self.active = Some(context);
+        if is_result {
+            self.handle_result(message, reports_new_context_window, result_ledger_usage);
+        }
+    }
+
+    /// The body of `handleSdkMessageFrame` for a turn's context: the active turn's, or the
+    /// settled turn a late subagent frame belongs to. Returns `true` for a result the active
+    /// turn settles with.
+    fn handle_frame_in(
+        &mut self,
+        context: &mut TurnContext,
+        active: bool,
+        native_thread_id: &str,
+        message: &Value,
+        replayed: bool,
+    ) -> bool {
+        let message_type = str_field(message, "type").unwrap_or_default();
+        let subtype = str_field(message, "subtype");
+        if active {
+            self.track_request_lifecycle(context, message);
+        }
         // TODO(#967): mod pane focus (`claudeFocusRequestedPanePlugin`).
-        self.track_goal(&native_thread_id, &context, message);
+        self.track_goal(native_thread_id, context, message);
 
         if message_type == "stream_event" && parent_tool_use_id_from_sdk_message(message).is_none()
         {
-            self.handle_stream_event(&mut context, message);
-            self.active = Some(context);
-            return;
+            self.handle_stream_event(context, message);
+            return false;
         }
         let is_root_assistant = message_type == "assistant"
             && message.get("parent_tool_use_id").is_none_or(Value::is_null);
         let mut snapshot_text = stream::SnapshotText::default();
         if is_root_assistant {
-            snapshot_text = self.apply_assistant_snapshot(&mut context, message);
-            self.apply_root_assistant_evidence(&mut context, message);
+            snapshot_text = self.apply_assistant_snapshot(context, message);
+            if !replayed {
+                self.apply_root_assistant_evidence(context, message);
+            }
         }
-        // TODO(#967): compaction status, conversation_reset and compact_boundary.
+        if self.apply_compaction_frame(context, message) {
+            return false;
+        }
         if message_type == "system"
             && (subtype == Some("model_refusal_fallback")
                 || (subtype == Some("informational")
                     && str_field(message, "level") != Some("info")))
         {
-            self.handle_notice(&mut context, message);
-            self.active = Some(context);
-            return;
+            self.handle_notice(context, message);
+            return false;
         }
         if message_type == "system" && subtype == Some("api_retry") {
-            self.handle_api_retry(&mut context, message);
-            self.active = Some(context);
-            return;
+            self.handle_api_retry(context, message);
+            return false;
         }
         if message_type == "assistant"
+            && !replayed
             && message
                 .get("message")
                 .and_then(|inner| inner.get("model"))
                 .and_then(Value::as_str)
                 != Some(CLAUDE_SYNTHETIC_MODEL)
         {
-            self.complete_provider_retry(&mut context);
+            self.complete_provider_retry(context);
         }
-        if is_root_assistant {
-            self.apply_assistant_usage(&mut context, message);
+        if is_root_assistant && !replayed {
+            self.apply_assistant_usage(context, message);
         }
-        if parent_tool_use_id_from_sdk_message(message).is_some() {
-            // TODO(#967): subagent frames wait for their subagent.
-            self.active = Some(context);
-            return;
+        if self.apply_subagent_frame_start(context, message, replayed) {
+            return false;
         }
-        // TODO(#967): background-task roster and task_* frames.
-        self.start_tool_calls(&mut context, message);
-        self.settle_tool_results(&mut context, message);
+        self.start_tool_calls(context, message);
+        self.settle_tool_results(context, message);
+        if self.apply_subagent_assistant_output(context, message) {
+            return false;
+        }
 
         let assistant_text = assistant_text_from_sdk_message(message);
         if is_claude_goal_acknowledgement(message) {
@@ -1085,10 +1266,16 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .notice_texts
                     .insert(normalize_claude_result_text(&text.text));
             }
-            self.active = Some(context);
-            return;
+            return false;
         }
-        // TODO(#967): /compact's synthetic echo is not a reply.
+        // Claude Code echoes /compact's stdout ("Not enough messages to compact.") as a synthetic
+        // assistant message. The compaction item reports that outcome; it is not a reply.
+        if message_type == "assistant"
+            && message.get("local_command_source").is_some()
+            && context.compact_prompt
+        {
+            return false;
+        }
         if let Some(text) = assistant_text
             && !text.text.is_empty()
         {
@@ -1099,7 +1286,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             };
             if !reply.is_empty()
                 && let Some(started_at) =
-                    self.emit_assistant_text_artifacts(&mut context, &text.native_item_id, &reply)
+                    self.emit_assistant_text_artifacts(context, &text.native_item_id, &reply)
             {
                 context.last_reply = Some(LastReply {
                     native_item_id: text.native_item_id.clone(),
@@ -1107,16 +1294,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     started_at,
                 });
             }
-            self.active = Some(context);
-            return;
+            return false;
         }
         if message_type == "result"
             && is_claude_task_notification_origin_result(message)
             && !context.continuation
             && number_field(message, "num_turns") == Some(0.0)
         {
-            self.active = Some(context);
-            return;
+            return false;
         }
         // TODO(#967): an accepted task-notification result clears the wake reports.
         let result_text = if message_type == "result"
@@ -1142,12 +1327,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             context.fallback_text = result_text.text;
             context.fallback_native_item_id = result_text.native_item_id;
         }
-        if message_type == "result" {
-            self.active = Some(context);
-            self.handle_result(message, reports_new_context_window, result_ledger_usage);
-            return;
-        }
-        self.active = Some(context);
+        active && message_type == "result"
     }
 
     fn handle_prompt_suggestion(&mut self, native_thread_id: &str, message: &Value) {
@@ -1180,7 +1360,13 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         };
         // TODO(#967): onUsageLimits.
         let Some(context) = self.active.as_mut() else {
-            // TODO(#967): the wake buffer keeps it.
+            if let Some(native_thread_id) = self
+                .query
+                .as_ref()
+                .map(|query| query.native_thread_id.clone())
+            {
+                self.buffer_wake_message(&native_thread_id, message);
+            }
             return;
         };
         let overage_allowed = overage_allowed(info);
@@ -1210,8 +1396,32 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .filter(|value| !value.is_null())
                     .map_or_else(|| "unknown".to_owned(), js_string)
             );
-            if context.announced_usage_limits.insert(limit_key) {
-                // TODO(#967): the usage-limit notice (`describeClaudeUsageLimit`).
+            if context.announced_usage_limits.insert(limit_key.clone()) {
+                let now = self.host.now_ms();
+                let names = self.host.overage_included_limit_name();
+                let notice = describe_claude_usage_limit(info, now, names.as_deref());
+                let native_item_id =
+                    format!("usage-limit:{}:{limit_key}", context.provider_turn_id);
+                let ordinal = context.resolve_item_ordinal(&native_item_id);
+                let item = json!({
+                    "id": derive_id(&["turn-item", "provider", CLAUDE_PROVIDER, "native-item", &native_item_id]),
+                    "threadId": context.thread_id,
+                    "runId": context.run_id,
+                    "nodeId": context.root_node_id,
+                    "providerThreadId": context.provider_thread_id,
+                    "providerTurnId": context.provider_turn_id,
+                    "nativeItemRef": native_ref(&native_item_id, "weak"),
+                    "parentItemId": null,
+                    "ordinal": ordinal,
+                    "type": "system_notice",
+                    "status": "completed",
+                    "title": notice,
+                    "message": notice,
+                    "startedAt": iso(now),
+                    "completedAt": iso(now),
+                    "updatedAt": iso(now),
+                });
+                self.emit_turn_item(item);
             }
         } else if matches!(status, Some("allowed" | "allowed_warning")) || overage_allowed {
             context.rejected_rate_limit_types.remove(&limit_type);
@@ -1506,16 +1716,18 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
 
     fn start_tool_calls(&mut self, context: &mut TurnContext, message: &Value) {
         let presentations = self.tool_presentations(message);
+        let parent = parent_tool_use_id_from_sdk_message(message);
         for tool_use in claude_tool_use_blocks_from_assistant_message(message) {
             let id = str_field(&tool_use, "id").unwrap_or_default().to_owned();
             let name = str_field(&tool_use, "name").unwrap_or_default().to_owned();
             let input =
                 ClaudeNativeToolInput::from_value(tool_use.get("input").unwrap_or(&Value::Null));
             if name == "Agent" {
-                // TODO(#967): Agent calls project as subagents.
+                // Agent calls project as subagents once their task starts.
+                self.remember_subagent_launch(context, &id, &input, parent.as_deref());
                 continue;
             }
-            if name == "TodoWrite" {
+            if name == "TodoWrite" && parent.is_none() {
                 let steps = claude_todo_steps(&plans::native_tool_input_json(&input));
                 self.emit_plan_projection(context, &id, plans::PlanProjection::TodoList(steps));
             }
@@ -1529,7 +1741,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     &|url| self.host.href(url),
                 )
             });
-            self.ensure_tool_call_started(context, &id, &name, input, Some(presentation));
+            self.ensure_tool_call_started(
+                context,
+                &id,
+                &name,
+                input,
+                parent.as_deref(),
+                Some(presentation),
+            );
             if let Some(markdown) = self.held_proposed_plans.remove(&id) {
                 self.emit_plan_projection(
                     context,
@@ -1582,32 +1801,55 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         presentations
     }
 
-    /// `ensureToolCallStarted` for root calls.
+    /// `findToolCall`: a call of the turn, or one a subagent made.
+    fn find_tool_call(&self, context: &TurnContext, native_item_id: &str) -> Option<ToolCall> {
+        context
+            .tool_call(native_item_id)
+            .or_else(|| self.subagents.find_tool_call(native_item_id))
+            .cloned()
+    }
+
+    /// Writes `call` back to its registry (`toolCallsFor`).
+    fn replace_tool_call(&mut self, context: &mut TurnContext, call: ToolCall) {
+        let registry = if call.run_id.is_none() {
+            &mut self.subagents.tool_calls
+        } else {
+            &mut context.tool_calls
+        };
+        if let Some(known) = registry
+            .iter_mut()
+            .find(|known| known.native_item_id == call.native_item_id)
+        {
+            *known = call;
+        }
+    }
+
+    /// `ensureToolCallStarted`. A call whose `parent_tool_use_id` names a known subagent starts
+    /// in that subagent's child thread.
     fn ensure_tool_call_started(
         &mut self,
         context: &mut TurnContext,
         native_item_id: &str,
         tool_name: &str,
         tool_input: ClaudeNativeToolInput,
+        parent_tool_use_id: Option<&str>,
         presentation: Option<McpToolPresentation>,
     ) {
-        if let Some(index) = context
-            .tool_calls
-            .iter()
-            .position(|call| call.native_item_id == native_item_id)
-        {
+        if let Some(mut existing) = self.find_tool_call(context, native_item_id) {
+            // Permission callbacks can start calls before assistant frames provide their display
+            // name and icon.
             let Some(presentation) = presentation else {
                 return;
             };
-            if context.tool_calls[index].presentation.is_some() {
+            if existing.presentation.is_some() {
                 return;
             }
-            context.tool_calls[index].presentation = Some(presentation);
-            let call = context.tool_calls[index].clone();
+            existing.presentation = Some(presentation);
+            self.replace_tool_call(context, existing.clone());
             let updated_at = self.now();
             let (node, item) = build_tool_call_artifacts(
                 context,
-                &call,
+                &existing,
                 &ClaudeNativeToolOutput::None,
                 "running",
                 updated_at,
@@ -1617,16 +1859,28 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.emit_turn_item(item);
             return;
         }
+        let subagent = parent_tool_use_id
+            .and_then(|parent| self.resolve_subagent_by_tool_use_id(context, parent));
         let started_at = self.now();
-        let ordinal = context.resolve_item_ordinal(native_item_id);
         let call = ToolCall {
             native_item_id: native_item_id.to_owned(),
             tool_name: tool_name.to_owned(),
+            thread_id: context.thread_id.clone(),
+            run_id: Some(context.run_id.clone()),
+            root_node_id: context.root_node_id.clone(),
             classification: classify_claude_native_tool(tool_name),
             input: tool_input,
-            ordinal,
+            ordinal: 0,
             started_at,
             presentation,
+        };
+        if let Some(task_id) = subagent {
+            self.start_subagent_tool_call(context, &task_id, call);
+            return;
+        }
+        let call = ToolCall {
+            ordinal: context.resolve_item_ordinal(native_item_id),
+            ..call
         };
         context.tool_calls.push(call.clone());
         let (node, item) = build_tool_call_artifacts(
@@ -1647,20 +1901,24 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             let tool_use_id = str_field(&entry.tool_result, "tool_use_id")
                 .unwrap_or_default()
                 .to_owned();
+            // A foreground fork's stream opens with a placeholder result for its own launch call.
             if parent.as_deref() == Some(tool_use_id.as_str()) {
                 continue;
             }
-            // TODO(#967): subagent and workflow results.
-            if context.tool_call(&tool_use_id).is_none() {
+            if self.apply_subagent_tool_result(context, &entry.tool_result, &entry.output) {
+                continue;
+            }
+            if self.find_tool_call(context, &tool_use_id).is_none() {
                 self.ensure_tool_call_started(
                     context,
                     &tool_use_id,
                     tool_name_from_claude_tool_result(&entry.tool_result),
                     ClaudeNativeToolInput::Record(Map::new()),
+                    parent.as_deref(),
                     None,
                 );
             }
-            let Some(call) = context.tool_call(&tool_use_id).cloned() else {
+            let Some(call) = self.find_tool_call(context, &tool_use_id) else {
                 continue;
             };
             // TODO(#967): MCP app capture, and `withoutForgedMcpApp` for `mcp__` tools.
@@ -1689,9 +1947,15 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             );
             self.emit_node(node);
             self.emit_turn_item(item);
-            context
-                .tool_calls
-                .retain(|known| known.native_item_id != tool_use_id);
+            if call.run_id.is_none() {
+                self.subagents
+                    .tool_calls
+                    .retain(|known| known.native_item_id != tool_use_id);
+            } else {
+                context
+                    .tool_calls
+                    .retain(|known| known.native_item_id != tool_use_id);
+            }
             // TODO(#967): task tools update the turn's task list.
         }
     }
@@ -2006,7 +2270,11 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.active = Some(context);
             return;
         }
-        // TODO(#967): subagent models and absorbed wakes.
+        // TODO(#967): subagent models from the CLI's transcripts (`transcriptModel`).
+        if !context.continuation {
+            let native_thread_id = context.native_thread_id.clone();
+            self.mark_absorbed_wake(&native_thread_id);
+        }
         let subtype = str_field(message, "subtype");
         let api_error_status = message.get("api_error_status").and_then(Value::as_f64);
         let terminal_reason = str_field(message, "terminal_reason");
@@ -2030,9 +2298,27 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 .clone()
                 .or_else(|| usage_limited.then(|| CLAUDE_USAGE_LIMIT_HINT.to_owned()))
         };
-        // TODO(#967): a usage-limited /compact fails with its compaction error.
+        // Usage-limited /compact reports success; fail it so queued messages wait for the limit
+        // to clear.
+        let limited_compaction = if usage_limited
+            && subtype == Some("success")
+            && str_field(message, "local_command") == Some("compact")
+        {
+            context.compaction_failure.clone()
+        } else {
+            None
+        };
         let result_failure = if interrupted {
             None
+        } else if let Some(compaction_error) = limited_compaction {
+            Some(make_provider_failure(&ProviderFailureInput {
+                cause: None,
+                message: compaction_error.as_deref().or(failure_hint.as_deref()),
+                code: Some("compaction_failed"),
+                class: Some(OrchestrationV2ProviderFailureClass::UsageLimit),
+                retryable: None,
+                reset_at: None,
+            }))
         } else {
             provider_failure_from_result(
                 message,
@@ -2130,17 +2416,33 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             (RuntimeTurnState::Interrupted, Some(stall)) => (RuntimeTurnState::Failed, Some(stall)),
             (status, _) => (status, failure),
         };
-        // TODO(#967): compaction items.
         self.finish_streams(&mut context, status == RuntimeTurnState::Completed);
         let dropped_steers = self.settle_dropped_steers(&mut context, status);
-        // TODO(#967): workflow subagents of a failed turn are stopped here.
+        self.end_running_compaction(
+            &mut context,
+            status,
+            result.map(|(message, _)| message),
+            completed_at,
+        );
+        if status != RuntimeTurnState::Completed {
+            self.stop_workflow_subagents(&mut context, status == RuntimeTurnState::Failed);
+        }
         let ending_status = match status {
             RuntimeTurnState::Completed => "failed",
             RuntimeTurnState::Failed => "failed",
             RuntimeTurnState::Interrupted => "interrupted",
             RuntimeTurnState::Cancelled => "cancelled",
         };
-        let ending: Vec<ToolCall> = std::mem::take(&mut context.tool_calls);
+        // Calls of subagents that keep running past this turn stay open.
+        let running_child_threads =
+            self.running_child_thread_ids(&context, status == RuntimeTurnState::Completed);
+        let (ending_subagent_calls, kept): (Vec<ToolCall>, Vec<ToolCall>) =
+            std::mem::take(&mut self.subagents.tool_calls)
+                .into_iter()
+                .partition(|call| !running_child_threads.contains(&call.thread_id));
+        self.subagents.tool_calls = kept;
+        let mut ending: Vec<ToolCall> = std::mem::take(&mut context.tool_calls);
+        ending.extend(ending_subagent_calls);
         for call in &ending {
             let (node, item) = build_tool_call_artifacts(
                 &context,
@@ -2191,7 +2493,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             result.map(|(_, growth)| add_claude_ledger_usage(context.steers.ledger_usage, growth));
         let token_usage = normalize_claude_turn_token_usage(
             result.map(|(message, _)| message),
-            false,
+            !context.subagent_task_ids.is_empty() || !context.subagent_tool_use_ids.is_empty(),
             status,
             &context.steers.segment_usage,
             &ClaudeTurnObservations {
@@ -2324,12 +2626,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     thread_id: context.thread_id.clone(),
                     run_id: context.run_id.clone(),
                     continuation: context.continuation,
+                    context: Box::new(context.clone()),
                 },
             );
         } else {
             self.settled_turns.remove(&context.native_thread_id);
         }
         self.interrupted_turns.remove(&context.provider_turn_id);
+        self.last_finalized = Some(Box::new(context));
     }
 }
 
@@ -2391,6 +2695,59 @@ fn native_thread_id_of(provider_thread: &Value) -> Option<String> {
         .and_then(|reference| reference.get("nativeId"))
         .and_then(Value::as_str)
         .map(str::to_owned)
+}
+
+/// `CLAUDE_USAGE_LIMIT_MAX_WAIT_MS`: resets further away than this are not counted down.
+const CLAUDE_USAGE_LIMIT_MAX_WAIT_MS: f64 = 30.0 * 24.0 * 60.0 * 60.0 * 1000.0;
+
+/// `describeClaudeUsageLimit`.
+fn describe_claude_usage_limit(
+    info: &Value,
+    now_ms: i64,
+    overage_included_name: Option<&str>,
+) -> String {
+    let limit_type = str_field(info, "rateLimitType");
+    let label = match (limit_type, overage_included_name) {
+        (Some("seven_day_overage_included"), Some(name)) if !name.is_empty() => {
+            Some(format!("7-day {name}"))
+        }
+        (Some(kind), _) => match kind {
+            "five_hour" => Some("5-hour"),
+            "seven_day" => Some("7-day"),
+            "seven_day_opus" => Some("7-day Opus"),
+            "seven_day_sonnet" => Some("7-day Sonnet"),
+            "seven_day_overage_included" => Some("7-day model"),
+            "overage" => Some("overage"),
+            _ => None,
+        }
+        .map(str::to_owned),
+        (None, _) => None,
+    };
+    let wait = info
+        .get("resetsAt")
+        .and_then(Value::as_f64)
+        .map(|resets_at| resets_at * 1000.0 - now_ms as f64)
+        .filter(|wait| *wait > 0.0 && *wait <= CLAUDE_USAGE_LIMIT_MAX_WAIT_MS)
+        .map(format_claude_usage_limit_wait);
+    format!(
+        "Claude usage limit reached. This turn is paused until the {}limit resets{}.",
+        label.map(|label| format!("{label} ")).unwrap_or_default(),
+        wait.map(|wait| format!(" in {wait}")).unwrap_or_default(),
+    )
+}
+
+/// `formatClaudeUsageLimitWait`.
+fn format_claude_usage_limit_wait(wait_ms: f64) -> String {
+    let total_minutes = (wait_ms / 60_000.0).ceil() as u64;
+    let hours = total_minutes / 60;
+    let minutes = total_minutes % 60;
+    if hours == 0 {
+        format!("{total_minutes}m")
+    } else if minutes == 0 {
+        format!("{hours}h")
+    } else {
+        format!("{hours}h {minutes}m")
+    }
 }
 
 /// `isClaudeProviderContinuationTurn`.
@@ -2714,17 +3071,25 @@ fn build_tool_call_artifacts(
         "native-item",
         &call.native_item_id,
     ]);
+    // A subagent's calls belong to no run, so to no provider turn either.
+    let (provider_thread_id, provider_turn_id) = match &call.run_id {
+        Some(_) => (
+            json!(context.provider_thread_id),
+            json!(context.provider_turn_id),
+        ),
+        None => (Value::Null, Value::Null),
+    };
     let node = json!({
         "id": node_id,
-        "threadId": context.thread_id,
-        "runId": context.run_id,
-        "parentNodeId": context.root_node_id,
-        "rootNodeId": context.root_node_id,
+        "threadId": call.thread_id,
+        "runId": call.run_id,
+        "parentNodeId": call.root_node_id,
+        "rootNodeId": call.root_node_id,
         "kind": "tool_call",
         "status": status,
         "countsForRun": false,
-        "providerThreadId": context.provider_thread_id,
-        "providerTurnId": context.provider_turn_id,
+        "providerThreadId": provider_thread_id,
+        "providerTurnId": provider_turn_id,
         "nativeItemRef": native_ref(&call.native_item_id, "strong"),
         "runtimeRequestId": null,
         "checkpointScopeId": null,
@@ -2755,14 +3120,11 @@ fn build_tool_call_artifacts(
         item.insert("toolNonExecutionKind".to_owned(), json!(kind));
     }
     item.insert("id".to_owned(), json!(turn_item_id));
-    item.insert("threadId".to_owned(), json!(context.thread_id));
-    item.insert("runId".to_owned(), json!(context.run_id));
+    item.insert("threadId".to_owned(), json!(call.thread_id));
+    item.insert("runId".to_owned(), json!(call.run_id));
     item.insert("nodeId".to_owned(), json!(node_id));
-    item.insert(
-        "providerThreadId".to_owned(),
-        json!(context.provider_thread_id),
-    );
-    item.insert("providerTurnId".to_owned(), json!(context.provider_turn_id));
+    item.insert("providerThreadId".to_owned(), provider_thread_id);
+    item.insert("providerTurnId".to_owned(), provider_turn_id);
     item.insert(
         "nativeItemRef".to_owned(),
         native_ref(&call.native_item_id, "strong"),
@@ -2867,6 +3229,8 @@ fn build_tool_call_artifacts(
     (node, Value::Object(item))
 }
 
+#[path = "claude_session_runtime_compaction.rs"]
+mod compaction;
 #[path = "claude_session_runtime_echo.rs"]
 mod echo;
 #[path = "claude_session_runtime_plans.rs"]
@@ -2879,10 +3243,15 @@ mod retry;
 mod steers;
 #[path = "claude_session_runtime_stream.rs"]
 mod stream;
+#[path = "claude_session_runtime_subagents.rs"]
+mod subagents;
+#[path = "claude_session_runtime_wake.rs"]
+mod wake;
 #[path = "claude_session_runtime_watch.rs"]
 mod watch;
 pub use requests::{ClaudePermissionAnswer, ClaudeToolPermissionOutcome};
 pub use steers::ClaudeSteerStart;
+pub use wake::ClaudeContinuationRequest;
 pub use watch::{CLAUDE_STOP_CONFIRM_TIMEOUT_MS, ClaudeStallKind, ClaudeStalledTurn};
 
 #[cfg(test)]

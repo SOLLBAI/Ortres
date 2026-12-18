@@ -51,6 +51,32 @@ impl ClaudeSessionHost for TestHost {
         }
         "4d5d9862-e86b-4ae5-89bd-fef707188ea9".to_owned()
     }
+
+    /// The built-in catalog resolves the `haiku` alias the nested-subagent fixture asks for, and
+    /// lists the dated API id Claude reports for Haiku 4.5.
+    fn model_slug(&self, slug_or_alias: &str) -> String {
+        match slug_or_alias {
+            "haiku" => "claude-haiku-5-5".to_owned(),
+            "claude-haiku-4-5-20251001" => "claude-haiku-4-5".to_owned(),
+            other => other.to_owned(),
+        }
+    }
+
+    /// The fixtures' models offer the catalog's usual efforts.
+    fn offers_effort(&self, _model: &str, effort: &str) -> bool {
+        matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
+    }
+
+    /// The replays write no subagent transcripts.
+    fn subagent_transcript_effort(
+        &mut self,
+        _cwd: Option<&str>,
+        _native_thread_id: &str,
+        _task_id: &str,
+        _completed: bool,
+    ) -> Option<String> {
+        None
+    }
 }
 
 fn runtime() -> ClaudeSessionRuntime<TestHost> {
@@ -126,7 +152,8 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
     for line in &golden {
         match line.get("call").and_then(Value::as_str) {
             Some("openSession") => provider_session = Some(line["input"].clone()),
-            Some("startTurn") => starts.push_back(line["input"].clone()),
+            // compactThread is startTurn with the `/compact` prompt.
+            Some("startTurn" | "compactThread") => starts.push_back(line["input"].clone()),
             Some("interruptTurn") => interrupts.push_back(line["input"].clone()),
             Some("steerTurn") => steers.push_back(line["input"].clone()),
             Some("respondToRuntimeRequest") => responses.push_back(line["input"].clone()),
@@ -152,6 +179,7 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
     let mut permission_mode: Option<String> = None;
     let mut channel = ClaudeControlChannel::new();
     let mut expected_answers: VecDeque<Value> = VecDeque::new();
+    let mut continuations = 0_usize;
     for entry in &transcript {
         let label = entry
             .get("label")
@@ -250,12 +278,16 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
                 let written: Value = serde_json::from_str(&line).unwrap();
                 expected_answers.push_back(written["response"]["response"].clone());
             }
-            Some("emit_inbound") if !closed => runtime.handle_message(&entry["frame"]),
+            Some("emit_inbound") if !closed => {
+                runtime.handle_message(&entry["frame"]);
+                start_continuations(&mut runtime, &mut starts, &mut continuations);
+            }
             Some("runtime_exit") if !closed => runtime.query_exited(ClaudeQueryExit::default()),
             _ => {}
         }
     }
     assert!(starts.is_empty(), "{name}: unused startTurn inputs");
+    assert_eq!(continuations, 0, "{name}: unstarted continuation requests");
     assert!(interrupts.is_empty(), "{name}: unused interruptTurn inputs");
     assert!(steers.is_empty(), "{name}: unused steerTurn inputs");
     assert!(
@@ -272,6 +304,36 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
         .map(|event| without_times(&serde_json::to_value(event).unwrap()))
         .collect();
     (actual, expected)
+}
+
+/// Orchestration starts a requested continuation once the thread is idle: the next recorded
+/// startTurn, which a provider-created message marks as the continuation.
+fn start_continuations(
+    runtime: &mut ClaudeSessionRuntime<TestHost>,
+    starts: &mut VecDeque<Value>,
+    continuations: &mut usize,
+) {
+    *continuations += runtime.take_continuation_requests().len();
+    while *continuations > 0
+        && runtime.active_provider_turn_id().is_none()
+        && starts
+            .front()
+            .is_some_and(|input| input["message"]["creationSource"] == "provider")
+    {
+        *continuations -= 1;
+        let input = starts.pop_front().unwrap();
+        let query_policy = replay_query_policy(&input);
+        runtime
+            .start_turn(ClaudeTurnStart {
+                input,
+                prompt: ClaudePromptReservation::plain_text(""),
+                session_title_renamed: None,
+                query_policy,
+                prompt_uuid: None,
+            })
+            .unwrap();
+        *continuations += runtime.take_continuation_requests().len();
+    }
 }
 
 /// The turn's query policy (`queryPolicyForTurn`; the replays run with bypass available). The
@@ -415,6 +477,26 @@ fn replays_streamed_text_around_a_command() {
 #[test]
 fn replays_streamed_mcp_tool_calls() {
     assert_replay("claude_mcp_tool_presentation");
+}
+
+#[test]
+fn replays_two_foreground_subagents() {
+    assert_replay("subagent");
+}
+
+#[test]
+fn replays_a_nested_subagent_with_its_model() {
+    assert_replay("claude_nested_subagent_model");
+}
+
+#[test]
+fn replays_a_compaction_after_a_peer_turn_and_its_continuation() {
+    assert_replay("claude_compact_after_peer_turn");
+}
+
+#[test]
+fn replays_a_compaction_that_settles_with_a_peer_turn_without_echoes() {
+    assert_replay("claude_compact_after_peer_turn_no_echo");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1963,5 +2045,374 @@ fn a_user_stop_keeps_its_interrupted_outcome() {
     assert_eq!(
         event_values(&mut runtime).last().unwrap()["status"],
         "interrupted"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Subagents
+// ---------------------------------------------------------------------------------------------
+
+fn agent_launch(tool_use_id: &str) -> Value {
+    json!({
+        "type": "assistant",
+        "uuid": format!("launch-{tool_use_id}"),
+        "parent_tool_use_id": null,
+        "message": {
+            "id": "msg-root",
+            "model": "claude-sonnet-4-6",
+            "content": [{
+                "type": "tool_use",
+                "id": tool_use_id,
+                "name": "Agent",
+                "input": { "description": "Check", "prompt": "Check the file", "model": "haiku" }
+            }]
+        }
+    })
+}
+
+fn task_started(task_id: &str, tool_use_id: &str) -> Value {
+    json!({
+        "type": "system",
+        "subtype": "task_started",
+        "uuid": format!("started-{task_id}"),
+        "task_id": task_id,
+        "tool_use_id": tool_use_id,
+        "description": "Check",
+        "prompt": "Check the file",
+        "task_type": "local_agent"
+    })
+}
+
+fn child_reply(tool_use_id: &str, text: &str) -> Value {
+    json!({
+        "type": "assistant",
+        "uuid": format!("reply-{text}"),
+        "parent_tool_use_id": tool_use_id,
+        "message": {
+            "id": format!("msg-{text}"),
+            "model": "claude-haiku-4-5-20251001",
+            "content": [{ "type": "text", "text": text }]
+        }
+    })
+}
+
+fn of_type<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    events
+        .iter()
+        .filter(|event| event["type"] == kind)
+        .collect()
+}
+
+#[test]
+fn subagent_frames_wait_for_their_task_started() {
+    let mut runtime = started(1);
+    runtime.handle_message(&agent_launch("toolu_agent"));
+    let launched = event_values(&mut runtime);
+    assert!(of_type(&launched, "subagent.updated").is_empty());
+    // The child's reply arrives before the CLI reports its task.
+    runtime.handle_message(&child_reply("toolu_agent", "CHILD_REPLY"));
+    assert!(event_values(&mut runtime).is_empty());
+    runtime.handle_message(&task_started("task-1", "toolu_agent"));
+    let events = event_values(&mut runtime);
+    let types: Vec<&str> = events
+        .iter()
+        .map(|event| event["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types[0], "app_thread.created");
+    let subagent = &of_type(&events, "subagent.updated")[0]["subagent"];
+    assert_eq!(subagent["status"], "running");
+    // The launch asked for haiku, but the held reply already reported the model the child
+    // runs on, which replaces it.
+    assert_eq!(subagent["model"], "claude-haiku-4-5");
+    let child_thread = subagent["childThreadId"].as_str().unwrap();
+    let reply = of_type(&events, "message.updated")
+        .into_iter()
+        .find(|event| event["message"]["text"] == "CHILD_REPLY")
+        .expect("the held reply is released");
+    assert_eq!(reply["message"]["threadId"], child_thread);
+    assert_eq!(reply["message"]["runId"], Value::Null);
+    // A released frame does not report its model again.
+    assert_eq!(of_type(&events, "subagent.updated").len(), 1);
+}
+
+#[test]
+fn subagent_tool_calls_run_in_the_child_thread_and_end_with_the_process() {
+    let mut runtime = started(1);
+    runtime.handle_message(&agent_launch("toolu_agent"));
+    runtime.handle_message(&task_started("task-1", "toolu_agent"));
+    event_values(&mut runtime);
+    runtime.handle_message(&json!({
+        "type": "assistant",
+        "uuid": "child-call",
+        "parent_tool_use_id": "toolu_agent",
+        "message": {
+            "id": "msg-child",
+            "model": "claude-haiku-4-5",
+            "content": [{ "type": "tool_use", "id": "toolu_read", "name": "Read", "input": { "file_path": "a.txt" } }]
+        }
+    }));
+    let events = event_values(&mut runtime);
+    let node = &of_type(&events, "node.updated")[0]["node"];
+    assert_eq!(node["kind"], "tool_call");
+    assert_eq!(node["runId"], Value::Null);
+    assert_eq!(node["providerTurnId"], Value::Null);
+    let item = &of_type(&events, "turn_item.updated")[0]["turnItem"];
+    // Child items count from 100: the prompt is 100.
+    assert_eq!(item["ordinal"], 101);
+    // The process exits mid-subagent: its call and the subagent fail with it.
+    runtime.query_exited(ClaudeQueryExit::default());
+    let events = event_values(&mut runtime);
+    let ended_call = of_type(&events, "node.updated")
+        .into_iter()
+        .find(|event| event["node"]["kind"] == "tool_call")
+        .expect("the open call ends");
+    assert_eq!(ended_call["node"]["status"], "failed");
+    let subagent = of_type(&events, "subagent.updated");
+    assert_eq!(subagent.last().unwrap()["subagent"]["status"], "failed");
+}
+
+#[test]
+fn subagent_thread_titles_are_short() {
+    use super::subagents::subagent_thread_title;
+    assert_eq!(
+        subagent_thread_title("Parent", Some("  "), " ", 2),
+        "Parent subagent 2"
+    );
+    assert_eq!(
+        subagent_thread_title("Parent", None, " Prompt ", 1),
+        "Prompt"
+    );
+    let long = "x".repeat(80);
+    let title = subagent_thread_title("Parent", Some(&long), "", 1);
+    assert_eq!(title, format!("{}...", "x".repeat(69)));
+    // A surrogate pair at the cut is not split.
+    let emoji = format!("{}😀{}", "y".repeat(68), "z".repeat(10));
+    assert_eq!(
+        subagent_thread_title("Parent", Some(&emoji), "", 1),
+        format!("{}...", "y".repeat(68))
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Compaction and wakes
+// ---------------------------------------------------------------------------------------------
+
+fn compaction_items(events: &[Value]) -> Vec<Value> {
+    events
+        .iter()
+        .filter(|event| {
+            event["type"] == "turn_item.updated" && event["turnItem"]["type"] == "compaction"
+        })
+        .map(|event| event["turnItem"].clone())
+        .collect()
+}
+
+fn compacting(uuid: &str) -> Value {
+    json!({ "type": "system", "subtype": "status", "status": "compacting", "uuid": uuid })
+}
+
+#[test]
+fn a_failed_compaction_reports_claudes_error() {
+    let mut runtime = started(1);
+    runtime.take_events();
+    runtime.handle_message(&compacting("c-1"));
+    // A second compacting status while it runs changes nothing.
+    runtime.handle_message(&compacting("c-2"));
+    runtime.handle_message(&json!({
+        "type": "system", "subtype": "status", "status": null,
+        "compact_result": "failed", "compact_error": "Conversation too long", "uuid": "c-3"
+    }));
+    let items = compaction_items(&event_values(&mut runtime));
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["status"], "running");
+    assert_eq!(items[0]["title"], "Compacting context");
+    assert_eq!(items[1]["id"], items[0]["id"]);
+    assert_eq!(items[1]["status"], "failed");
+    assert_eq!(items[1]["title"], "Context compaction failed");
+    assert_eq!(items[1]["summary"], "Conversation too long");
+    // The turn ends without reporting it again.
+    runtime.handle_message(&result_frame("r-1", &[], 1));
+    assert!(compaction_items(&event_values(&mut runtime)).is_empty());
+}
+
+#[test]
+fn a_boundary_completes_the_compaction_with_its_token_counts() {
+    let mut runtime = started(1);
+    runtime.take_events();
+    runtime.handle_message(&compacting("c-1"));
+    runtime.handle_message(&json!({
+        "type": "system", "subtype": "compact_boundary", "uuid": "b-1",
+        "compact_metadata": { "trigger": "manual", "pre_tokens": 27445, "post_tokens": 1192.4 }
+    }));
+    let events = event_values(&mut runtime);
+    let items = compaction_items(&events);
+    assert_eq!(items.len(), 2);
+    // The boundary completes the item the status opened.
+    assert_eq!(items[1]["nativeItemRef"]["nativeId"], "c-1");
+    assert_eq!(items[1]["status"], "completed");
+    assert_eq!(items[1]["beforeTokenCount"], 27445);
+    assert_eq!(items[1]["afterTokenCount"], 1192);
+    let usage = events
+        .iter()
+        .find(|event| event["type"] == "provider_turn.updated")
+        .expect("the context usage after compaction");
+    assert_eq!(usage["providerTurn"]["tokenUsage"]["usedTokens"], 1192);
+}
+
+#[test]
+fn a_compaction_still_running_stops_with_an_interrupted_turn() {
+    let mut runtime = started(1);
+    runtime.take_events();
+    runtime.handle_message(&compacting("c-1"));
+    let turn = turn_input(1);
+    runtime
+        .interrupt_turn(&json!({
+            "providerThread": turn["providerThread"],
+            "providerTurnId": runtime.active_provider_turn_id().unwrap(),
+        }))
+        .unwrap();
+    runtime.query_exited(ClaudeQueryExit::default());
+    let items = compaction_items(&event_values(&mut runtime));
+    assert_eq!(items.last().unwrap()["status"], "interrupted");
+    assert_eq!(items.last().unwrap()["title"], "Context compaction stopped");
+}
+
+#[test]
+fn the_compact_commands_synthetic_reply_is_not_shown() {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("default"));
+    let mut input = turn_input(1);
+    input["message"]["text"] = json!("/compact");
+    runtime
+        .start_turn(ClaudeTurnStart {
+            input,
+            prompt: ClaudePromptReservation::plain_text("/compact"),
+            session_title_renamed: None,
+            query_policy: ClaudeTurnQueryPolicy::default(),
+            prompt_uuid: None,
+        })
+        .unwrap();
+    let mut reply = root_text("a-1", "Not enough messages to compact.");
+    reply["local_command_source"] = json!("compact");
+    runtime.handle_message(&reply);
+    assert!(assistant_texts(&event_values(&mut runtime)).is_empty());
+}
+
+#[test]
+fn an_idle_peer_turn_asks_for_a_continuation_that_replays_it() {
+    let mut runtime = started(1);
+    runtime.handle_message(&result_frame("r-1", &[], 1));
+    assert_eq!(runtime.active_provider_turn_id(), None);
+    runtime.take_events();
+    // A peer turn runs while no turn of ours is active.
+    runtime.handle_message(
+        &json!({ "type": "system", "subtype": "init", "uuid": "init-2", "session_id": "native-1" }),
+    );
+    // The root init proves a wake began: the runtime asks for its continuation.
+    let requests = runtime.take_continuation_requests();
+    assert_eq!(
+        requests,
+        vec![ClaudeContinuationRequest {
+            thread_id: "thread:1".to_owned(),
+            provider_thread_id: "provider-thread:1".to_owned(),
+            detail: None,
+        }]
+    );
+    runtime.handle_message(&root_text("a-2", "PEER_ACK"));
+    let mut peer_result = result_frame("r-2", &[], 1);
+    peer_result["origin"] = json!({ "kind": "peer" });
+    runtime.handle_message(&peer_result);
+    assert!(event_values(&mut runtime).is_empty());
+    // One request per wake.
+    runtime.handle_message(
+        &json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "allowed" } }),
+    );
+    assert!(runtime.take_continuation_requests().is_empty());
+    let mut input = turn_input(2);
+    input["message"] = json!({
+        "text": "Background task completed.", "attachments": [],
+        "createdBy": "agent", "creationSource": "provider"
+    });
+    runtime
+        .start_turn(ClaudeTurnStart {
+            input,
+            prompt: ClaudePromptReservation::plain_text(""),
+            session_title_renamed: None,
+            query_policy: ClaudeTurnQueryPolicy::default(),
+            prompt_uuid: None,
+        })
+        .unwrap();
+    let events = event_values(&mut runtime);
+    assert_eq!(assistant_texts(&events), vec!["PEER_ACK".to_owned()]);
+    let terminal = events
+        .iter()
+        .find(|event| event["type"] == "turn.terminal")
+        .expect("the continuation settles with the buffered result");
+    assert_eq!(terminal["status"], "completed");
+    assert_eq!(runtime.active_provider_turn_id(), None);
+}
+
+#[test]
+fn an_empty_continuation_completes_at_once() {
+    let mut runtime = started(1);
+    runtime.handle_message(&result_frame("r-1", &[], 1));
+    runtime.take_events();
+    let mut input = turn_input(2);
+    input["message"]["createdBy"] = json!("agent");
+    input["message"]["creationSource"] = json!("provider");
+    runtime
+        .start_turn(ClaudeTurnStart {
+            input,
+            prompt: ClaudePromptReservation::plain_text(""),
+            session_title_renamed: None,
+            query_policy: ClaudeTurnQueryPolicy::default(),
+            prompt_uuid: None,
+        })
+        .unwrap();
+    let events = event_values(&mut runtime);
+    assert!(types_of(&events).contains(&"turn.terminal".to_owned()));
+    assert_eq!(runtime.active_provider_turn_id(), None);
+}
+
+#[test]
+fn a_blocked_rate_limit_is_announced_once() {
+    let mut runtime = started(1);
+    runtime.take_events();
+    // TestHost time is a few milliseconds after 1970; the limit resets 90 minutes later.
+    let blocked = json!({ "type": "rate_limit_event", "rate_limit_info": {
+        "status": "rejected", "rateLimitType": "five_hour", "resetsAt": 5400
+    } });
+    runtime.handle_message(&blocked);
+    runtime.handle_message(&blocked);
+    let notices: Vec<Value> = event_values(&mut runtime)
+        .into_iter()
+        .filter(|event| event["turnItem"]["type"] == "system_notice")
+        .map(|event| event["turnItem"].clone())
+        .collect();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(
+        notices[0]["message"],
+        "Claude usage limit reached. This turn is paused until the 5-hour limit resets in 1h 30m."
+    );
+    assert_eq!(notices[0]["nativeItemRef"]["strength"], "weak");
+    assert!(
+        notices[0]["nativeItemRef"]["nativeId"]
+            .as_str()
+            .unwrap()
+            .ends_with(":five_hour:5400")
+    );
+}
+
+#[test]
+fn usage_limit_waits_beyond_a_month_are_not_counted_down() {
+    let info = json!({ "status": "rejected", "resetsAt": 40.0 * 24.0 * 3600.0 });
+    assert_eq!(
+        describe_claude_usage_limit(&info, 0, None),
+        "Claude usage limit reached. This turn is paused until the limit resets."
+    );
+    let info = json!({ "rateLimitType": "seven_day_overage_included", "resetsAt": 120 });
+    assert_eq!(
+        describe_claude_usage_limit(&info, 0, Some("Opus")),
+        "Claude usage limit reached. This turn is paused until the 7-day Opus limit resets in 2m."
     );
 }

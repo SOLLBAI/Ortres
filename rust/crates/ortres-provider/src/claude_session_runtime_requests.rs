@@ -169,7 +169,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let native_request_id = request.tool_use_id.clone().unwrap_or_default();
         let tool_input = ClaudeNativeToolInput::from_value(&request.input);
         if plan.remember_subagent_launch {
-            // TODO(#967): `rememberClaudeSubagentLaunch` (subagents are not ported yet).
+            self.with_active_turn(|runtime, context| {
+                runtime.remember_subagent_launch(context, &native_request_id, &tool_input, None);
+            });
         }
         if plan.start_tool_call_first {
             self.with_active_turn(|runtime, context| {
@@ -178,6 +180,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     &native_request_id,
                     &request.tool_name,
                     tool_input.clone(),
+                    None,
                     None,
                 );
             });
@@ -193,6 +196,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     &native_request_id,
                     &request.tool_name,
                     tool_input,
+                    None,
                     None,
                 );
             });
