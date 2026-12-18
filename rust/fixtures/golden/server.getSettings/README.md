@@ -49,6 +49,18 @@ per `SettingsClient`:
   (Rust hands the input back). Its `secrets/` folder is the file Node wrote, with the same fake
   value, so the after file is answered.
 
+The `usage-limit-sources*` fixtures cover `usageLimitSources`, which ortresd answers per
+`SettingsClient` (a client without `httpUsageLimitSources` gets only the `cliproxy` sources):
+
+- `usage-limit-sources`: `proxy` stored (`secrets/usage-limit-source-cHJveHk.bin` holds a fake
+  value), with an untrimmed `url`, an unknown key and the `enabled` default; `meter` an `http`
+  source with an untrimmed `label` and a `SecretReference` with spaces and an extra key;
+  `quiet` an empty key; `nofile` marked stored with no file; `empty` marked stored over an empty
+  file; `bare` no `managementKey`; `hidden` an `http` source marked stored over a fake value.
+- `usage-limit-sources-inline`: an inline `managementKey`, which Node moves to the store and
+  writes back on load (Rust hands the input back). Its `secrets/` folder is the file Node wrote,
+  with the same fake value, so the after file is answered.
+
 `SECRET_REDACTED` is six U+2022 BULLET characters, stored as UTF-8 (`e2 80 a2`). A viewer that
 reads the files as Windows-1252 (Windows PowerShell 5.1's `Get-Content` without
 `-Encoding UTF8`) shows each one as `â€¢`; the bytes are correct.

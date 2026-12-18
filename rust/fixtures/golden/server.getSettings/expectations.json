@@ -14,5 +14,7 @@
   "plain-edited": { "input": "answers", "after": "answers", "migratesOnLoad": false },
   "secrets-inline": { "input": "handsBack", "after": "handsBack", "migratesOnLoad": true },
   "secrets-stored": { "input": "handsBack", "after": "handsBack", "migratesOnLoad": false },
-  "unfolded": { "input": "handsBack", "after": "answers", "migratesOnLoad": true }
+  "unfolded": { "input": "handsBack", "after": "answers", "migratesOnLoad": true },
+  "usage-limit-sources": { "input": "answers", "after": "answers", "migratesOnLoad": false },
+  "usage-limit-sources-inline": { "input": "handsBack", "after": "answers", "migratesOnLoad": true }
 }
