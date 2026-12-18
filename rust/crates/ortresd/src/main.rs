@@ -150,10 +150,7 @@ mod resource_monitor {
 mod review_commits;
 mod rpc_initial_items;
 mod rpc_scopes;
-mod scheduled_tasks {
-    #[path = "webhook_verification.rs"]
-    pub mod webhook_verification;
-}
+mod scheduled_tasks;
 mod scheduling {
     #[path = "due_hint.rs"]
     pub mod due_hint;
