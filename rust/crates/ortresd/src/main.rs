@@ -73,6 +73,9 @@ mod project_shells;
 mod proxy;
 mod request_url;
 mod review_commits;
+mod resource_monitor {
+    pub mod model;
+}
 mod rpc_scopes;
 mod settings_models;
 mod settings_nested;
