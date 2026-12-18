@@ -108,3 +108,39 @@ fn hands_back_what_javascript_would_store_differently() {
         ["2", "10", "b", "thinking-display"]
     );
 }
+
+/// `claudeRuntimeQueryPolicyForRuntimePolicy`, against Node over a grid of runtime policies and
+/// bypass availabilities (`rust/fixtures/claude_query_options/runtime_query_policy.mts`).
+#[test]
+fn runtime_query_policies_match_node() {
+    let golden =
+        std::fs::read_to_string(fixture_dir().join("runtime_query_policy.ndjson")).unwrap();
+    let mut cases = 0;
+    for line in golden.lines().filter(|line| !line.trim().is_empty()) {
+        let case: Value = serde_json::from_str(line).unwrap();
+        let availability = case
+            .get("availability")
+            .map(|availability| ClaudeBypassAvailability {
+                bypass_disabled: availability["bypassDisabled"] == true,
+                auto_disabled: availability["autoDisabled"] == true,
+            })
+            .unwrap_or_default();
+        let policy =
+            claude_runtime_query_policy_for_runtime_policy(&case["runtimePolicy"], availability)
+                .unwrap();
+        assert_eq!(policy.to_json(), case["output"], "{line}");
+        cases += 1;
+    }
+    assert_eq!(cases, 768);
+}
+
+#[test]
+fn an_unknown_runtime_mode_has_no_policy() {
+    assert_eq!(
+        claude_runtime_query_policy_for_runtime_policy(
+            &json!({ "interactionMode": "default", "runtimeMode": "other" }),
+            ClaudeBypassAvailability::default(),
+        ),
+        None
+    );
+}

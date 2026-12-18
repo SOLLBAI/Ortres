@@ -32,3 +32,14 @@ ORTRES_SRC=file:///<checkout>/apps/server/src/ node record.mts scenarios.json \
 ```
 
 Recorded with Node 24.21 on Windows from `c36f8ba2a`.
+
+## `runtime_query_policy.ndjson`
+
+`claudeRuntimeQueryPolicyForRuntimePolicy` (exported from `ClaudeAdapterV2.ts`) over a grid of
+runtime policies (interaction mode, approval policy, runtime mode, sandbox policy) and bypass
+availabilities, one `{ runtimePolicy, availability?, output }` line per case. From the same kind
+of scratch directory:
+
+```sh
+ORTRES_SRC=file:///<checkout>/apps/server/src/ node runtime_query_policy.mts > runtime_query_policy.ndjson
+```
