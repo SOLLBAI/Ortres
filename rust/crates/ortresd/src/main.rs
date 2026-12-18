@@ -42,6 +42,7 @@ mod git_worktree_add;
 mod git_worktree_remove;
 mod http_cors;
 mod ignore_patterns;
+mod image_mime;
 mod inference;
 mod internal;
 mod iso;
