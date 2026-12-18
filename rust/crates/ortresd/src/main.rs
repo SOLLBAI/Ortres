@@ -147,6 +147,10 @@ mod scheduled_tasks {
     #[path = "webhook_verification.rs"]
     pub mod webhook_verification;
 }
+mod scheduling {
+    #[path = "due_hint.rs"]
+    pub mod due_hint;
+}
 mod server_activation;
 mod server_settings;
 mod settings_models;
