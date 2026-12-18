@@ -50,15 +50,31 @@ pub struct ThreadPullRequestWatch {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PullRequestWatchChange {
-    ChecksFailed { failed: Vec<PullRequestCheck> },
-    ChecksPassed { count: usize, required: bool },
-    ChecksFinished { passed: usize, failing: Vec<PullRequestCheck> },
-    ChecksAwaitingApproval { checks: Vec<PullRequestCheck> },
-    Remarks { remarks: Vec<PullRequestComment> },
-    NoChecks { minutes: usize },
+    ChecksFailed {
+        failed: Vec<PullRequestCheck>,
+    },
+    ChecksPassed {
+        count: usize,
+        required: bool,
+    },
+    ChecksFinished {
+        passed: usize,
+        failing: Vec<PullRequestCheck>,
+    },
+    ChecksAwaitingApproval {
+        checks: Vec<PullRequestCheck>,
+    },
+    Remarks {
+        remarks: Vec<PullRequestComment>,
+    },
+    NoChecks {
+        minutes: usize,
+    },
     Conflicting,
     NeedsRebase,
-    MergeQueueRemoved { reason: Option<String> },
+    MergeQueueRemoved {
+        reason: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -145,20 +161,14 @@ pub struct PullRequestDetail {
 }
 
 fn parse_iso_millis(s: &str) -> Option<u64> {
-    let dt = time::OffsetDateTime::parse(
-        s,
-        &time::format_description::well_known::Rfc3339,
-    )
-    .ok()?;
+    let dt = time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()?;
     Some((dt.unix_timestamp() * 1000 + dt.millisecond() as i64) as u64)
 }
 
 fn format_iso(millis: u64) -> String {
     let dt = time::OffsetDateTime::from_unix_timestamp((millis / 1000) as i64).ok();
     if let Some(dt) = dt {
-        let dt = dt
-            .replace_millisecond((millis % 1000) as u16)
-            .unwrap_or(dt);
+        let dt = dt.replace_millisecond((millis % 1000) as u16).unwrap_or(dt);
         dt.format(&time::format_description::well_known::Rfc3339)
             .unwrap_or_else(|_| "2026-01-01T00:00:00.000Z".to_string())
     } else {
@@ -218,7 +228,11 @@ pub fn evaluate_pull_request_watch(
         .filter(|c| c.placeholder != Some(true))
         .cloned()
         .collect();
-    let failed: Vec<PullRequestCheck> = checks.iter().filter(|c| is_failed_check(c)).cloned().collect();
+    let failed: Vec<PullRequestCheck> = checks
+        .iter()
+        .filter(|c| is_failed_check(c))
+        .cloned()
+        .collect();
     let awaiting: Vec<PullRequestCheck> = checks
         .iter()
         .filter(|c| c.status == "action-required")
@@ -262,7 +276,8 @@ pub fn evaluate_pull_request_watch(
         };
 
         let name_unfinished = |name: &str| -> bool {
-            let matching: Vec<&PullRequestCheck> = checks.iter().filter(|c| c.name == name).collect();
+            let matching: Vec<&PullRequestCheck> =
+                checks.iter().filter(|c| c.name == name).collect();
             matching.is_empty()
                 || matching
                     .iter()
@@ -270,7 +285,8 @@ pub fn evaluate_pull_request_watch(
         };
 
         let jobs_pending = checks.iter().any(|c| {
-            c.status == "pending" && (c.url.is_none() || workflow_run_of(c.url.as_deref()).is_some())
+            c.status == "pending"
+                && (c.url.is_none() || workflow_run_of(c.url.as_deref()).is_some())
         });
 
         let finished: HashSet<String> = if jobs_pending {
@@ -322,8 +338,7 @@ pub fn evaluate_pull_request_watch(
         } else {
             passed_checks.clone()
         };
-        let gate_grew =
-            !required.is_empty() && gate_names.iter().any(|n| !told.contains(n));
+        let gate_grew = !required.is_empty() && gate_names.iter().any(|n| !told.contains(n));
         let owed = if passed_now && passed {
             checks
                 .iter()
@@ -359,8 +374,10 @@ pub fn evaluate_pull_request_watch(
                 required: false,
             });
             owed_checks = vec![];
-        } else if gate.iter().any(|c| is_failed_check(c)) {
-            let rerun = failed_before.iter().any(|name| !failed_checks.contains(name));
+        } else if gate.iter().any(is_failed_check) {
+            let rerun = failed_before
+                .iter()
+                .any(|name| !failed_checks.contains(name));
             let running = unread
                 || !awaiting_approval.is_empty()
                 || checks
@@ -381,13 +398,12 @@ pub fn evaluate_pull_request_watch(
         passed_checks = if passed_now { gate_names } else { vec![] };
     }
 
-    let awaited_before: Option<String> = if head_moved
-        || watch.awaiting_baseline.as_deref() == Some("all")
-    {
-        Some(format_iso(now))
-    } else {
-        watch.checks_awaited_since.clone().flatten()
-    };
+    let awaited_before: Option<String> =
+        if head_moved || watch.awaiting_baseline.as_deref() == Some("all") {
+            Some(format_iso(now))
+        } else {
+            watch.checks_awaited_since.clone().flatten()
+        };
     let mut checks_awaited_since: Option<Option<String>> = if !checks.is_empty() {
         Some(None)
     } else if let Some(s) = awaited_before.clone() {
@@ -423,10 +439,10 @@ pub fn evaluate_pull_request_watch(
         .map(|s| s.to_lowercase());
     let through = parse_iso_millis(&watch.remarks_through).unwrap_or(0);
     let active_at = |r: &PullRequestComment| -> u64 {
-        if let Some(ref ed) = r.edited_at {
-            if let Some(m) = parse_iso_millis(ed) {
-                return m;
-            }
+        if let Some(ref ed) = r.edited_at
+            && let Some(m) = parse_iso_millis(ed)
+        {
+            return m;
         }
         parse_iso_millis(&r.created_at).unwrap_or(0)
     };
@@ -435,13 +451,8 @@ pub fn evaluate_pull_request_watch(
         .into_iter()
         .filter(|remark| {
             let at = active_at(remark);
-            (at > through
-                || (at == through && !watch.remark_ids.contains(&remark.id)))
-                && remark
-                    .author
-                    .as_ref()
-                    .map(|a| a.login.to_lowercase())
-                    != own
+            (at > through || (at == through && !watch.remark_ids.contains(&remark.id)))
+                && remark.author.as_ref().map(|a| a.login.to_lowercase()) != own
         })
         .collect();
     let actionable: Vec<PullRequestComment> = fresh
@@ -456,7 +467,7 @@ pub fn evaluate_pull_request_watch(
     }
     let latest = std::cmp::max(
         through,
-        fresh.iter().map(|r| active_at(r)).max().unwrap_or(through),
+        fresh.iter().map(active_at).max().unwrap_or(through),
     );
     let at_latest: Vec<PullRequestComment> = fresh
         .iter()
@@ -468,8 +479,8 @@ pub fn evaluate_pull_request_watch(
     } else {
         at_latest
             .first()
-            .and_then(|r| r.edited_at.clone())
-            .unwrap_or_else(|| at_latest.first().unwrap().created_at.clone())
+            .map(|r| r.edited_at.clone().unwrap_or_else(|| r.created_at.clone()))
+            .unwrap_or_else(|| watch.remarks_through.clone())
     };
     let mut remark_ids = if latest == through {
         watch.remark_ids.clone()
@@ -503,7 +514,12 @@ pub fn evaluate_pull_request_watch(
     let mut merge_queue_removal_id = watch.merge_queue_removal_id.clone();
     if let Some(ref rem) = removal {
         if rem.reason.as_deref() != Some("merged")
-            && rem.id != watch.merge_queue_removal_id.clone().flatten().unwrap_or_default()
+            && rem.id
+                != watch
+                    .merge_queue_removal_id
+                    .clone()
+                    .flatten()
+                    .unwrap_or_default()
         {
             let should_wake = if watch.merge_queue_removal_id.is_some() {
                 true
@@ -572,7 +588,7 @@ pub fn evaluate_pull_request_watch(
 mod tests {
     use super::*;
 
-    fn watch(overrides: ThreadPullRequestWatch) -> ThreadPullRequestWatch {
+    fn watch(_overrides: ThreadPullRequestWatch) -> ThreadPullRequestWatch {
         ThreadPullRequestWatch {
             started_at: "2026-10-02T12:00:00.000Z".to_string(),
             head_sha: None,
@@ -592,7 +608,6 @@ mod tests {
             checks_awaited_since: None,
             checks_pending: None,
             until: None,
-            ..overrides
         }
     }
 
@@ -606,7 +621,7 @@ mod tests {
         }
     }
 
-    fn detail(overrides: PullRequestDetail) -> PullRequestDetail {
+    fn detail(_overrides: PullRequestDetail) -> PullRequestDetail {
         PullRequestDetail {
             capabilities: Capabilities {
                 checks_always_report: true,
@@ -620,7 +635,6 @@ mod tests {
             }),
             rebase_required: None,
             merge_queue_removal: None,
-            ..overrides
         }
     }
 
@@ -646,10 +660,13 @@ mod tests {
                 merge_queue_removal: None,
             })
         };
-        let first = evaluate_pull_request_watch(watch(Default::default()), blocked.clone(), None, 0);
-        assert!(first
-            .changes
-            .iter()
-            .any(|c| matches!(c, PullRequestWatchChange::NeedsRebase)));
+        let first =
+            evaluate_pull_request_watch(watch(Default::default()), blocked.clone(), None, 0);
+        assert!(
+            first
+                .changes
+                .iter()
+                .any(|c| matches!(c, PullRequestWatchChange::NeedsRebase))
+        );
     }
 }
