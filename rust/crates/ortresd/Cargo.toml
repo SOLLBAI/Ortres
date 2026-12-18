@@ -10,6 +10,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 futures = "0.3"
 hex = "0.4"
 hmac = "0.12"
+jiff.workspace = true
 fff-search = { version = "=0.11.0", default-features = false, features = ["ripgrep"] }
 notify = "=9.0.0-rc.4"
 ortres-db = { path = "../ortres-db" }
