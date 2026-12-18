@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,13 +95,13 @@ pub fn plan_claude_skill_dispatch(
                 }
             }
             let remaining = after.collect::<String>();
-            if remaining.is_empty() || remaining.chars().next().is_some_and(|ch| is_js_space(ch)) {
+            if remaining.is_empty() || remaining.chars().next().is_some_and(is_js_space) {
                 i += 1;
                 byte_pos += c.len_utf8();
                 continue;
             }
         }
-        let mut j = i + 1;
+        let j = i + 1;
         if j >= chars.len() {
             i += 1;
             byte_pos += c.len_utf8();
@@ -115,7 +117,10 @@ pub fn plan_claude_skill_dispatch(
             k += 1;
         }
         if name.is_empty()
-            || !name.chars().next().unwrap().is_ascii_alphanumeric()
+            || !name
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric())
             || !name.chars().any(|ch| ch.is_ascii_alphabetic())
         {
             i += 1;
