@@ -419,7 +419,7 @@ fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
             "truncated": false,
             "exists": false,
         })),
-        ReadFile::Defer => Err(hand_back()),
+        ReadFile::Defer => Err(hand_back_because(HandBack::Io)),
     }
 }
 
@@ -474,12 +474,73 @@ pub fn may_hand_back(tag: &str) -> bool {
     )
 }
 
-pub fn hand_back() -> Failure {
-    Failure::Die(json!({ "_tag": DEFER_TAG }))
+/// Why a local method hands its request back to Node, for the local RPC log
+/// (`rpc_log`). Only the code is recorded, never the request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandBack {
+    /// The server's collation locale is not English, and the answer is ordered by it.
+    Locale,
+    /// Node sent no git command ortresd can spawn without a shell.
+    NoGit,
+    /// The database could not be read (not open yet, migrations differ, or locked).
+    Db,
+    /// A request the routing gate let through but the handler would not answer.
+    Gate,
+    /// A call ortresd makes to Node failed.
+    NodeCall,
+    /// The directory is not in a project ortresd may read.
+    NotInProject,
+    /// Node did not give a git write lease (or the checkout was busy).
+    Lease,
+    /// The port has no answer exactly like Node's for this input.
+    Unsupported,
+    /// A file or process could not be read.
+    Io,
+    /// Not classified.
+    Other,
 }
 
-/// The request a reply hands back to Node, when it does.
-pub fn deferred_request(reply: &FromServer) -> Option<&RequestId> {
+impl HandBack {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Locale => "locale",
+            Self::NoGit => "no_git",
+            Self::Db => "db",
+            Self::Gate => "gate",
+            Self::NodeCall => "node_call",
+            Self::NotInProject => "not_in_project",
+            Self::Lease => "lease",
+            Self::Unsupported => "unsupported",
+            Self::Io => "io",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// The defect that hands a request back to Node, with its reason. `Other` carries no
+/// reason, so `hand_back()` is exactly the defect it always was.
+pub fn hand_back_because(reason: HandBack) -> Failure {
+    match reason {
+        HandBack::Other => Failure::Die(json!({ "_tag": DEFER_TAG })),
+        reason => Failure::Die(json!({ "_tag": DEFER_TAG, "reason": reason.code() })),
+    }
+}
+
+pub fn hand_back() -> Failure {
+    hand_back_because(HandBack::Other)
+}
+
+/// A hand-back whose module had no answer like Node's.
+fn unsupported() -> Failure {
+    hand_back_because(HandBack::Unsupported)
+}
+
+/// A hand-back of a payload `is_local` took but the handler does not read.
+fn gate() -> Failure {
+    hand_back_because(HandBack::Gate)
+}
+
+fn deferral(reply: &FromServer) -> Option<(&RequestId, &Value)> {
     let FromServer::Exit {
         request_id,
         exit: Exit::Failure(reasons),
@@ -491,9 +552,41 @@ pub fn deferred_request(reply: &FromServer) -> Option<&RequestId> {
         [CauseReason::Die(defect)]
             if defect.get("_tag").and_then(Value::as_str) == Some(DEFER_TAG) =>
         {
-            Some(request_id)
+            Some((request_id, defect))
         }
         _ => None,
+    }
+}
+
+/// The request a reply hands back to Node, when it does.
+pub fn deferred_request(reply: &FromServer) -> Option<&RequestId> {
+    deferral(reply).map(|(request_id, _)| request_id)
+}
+
+/// Why a reply hands its request back, when it does: `"other"` when no reason was given.
+pub fn deferred_reason(reply: &FromServer) -> Option<&str> {
+    deferral(reply).map(|(_, defect)| {
+        defect
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or(HandBack::Other.code())
+    })
+}
+
+/// Drops the reason from a hand-back the client receives (a stream's after its first
+/// chunk), so its bytes are the defect Node's clients always got.
+pub fn strip_reason(reply: &mut FromServer) {
+    let FromServer::Exit {
+        exit: Exit::Failure(reasons),
+        ..
+    } = reply
+    else {
+        return;
+    };
+    if let [CauseReason::Die(Value::Object(defect))] = reasons.as_mut_slice()
+        && defect.get("_tag").and_then(Value::as_str) == Some(DEFER_TAG)
+    {
+        defect.remove("reason");
     }
 }
 
@@ -532,21 +625,22 @@ async fn answer_turn_diff(
 ) -> Result<Value, Failure> {
     let planned = request.clone();
     let plan = tokio::task::spawn_blocking(move || {
-        db.read(|connection| crate::turn_diff::plan(connection, &planned))
+        db.read(|connection| Some(crate::turn_diff::plan(connection, &planned)))
     })
     .await
     .map_err(|join| Failure::Die(json!(join.to_string())))?
-    .ok_or_else(hand_back)?;
+    .ok_or_else(|| hand_back_because(HandBack::Db))?
+    .ok_or_else(unsupported)?;
     let needs_git = matches!(plan, crate::turn_diff::Plan::Diff(_));
     let git = match git.as_ref() {
         Some(git) => git.clone(),
-        None if needs_git => return Err(hand_back()),
+        None if needs_git => return Err(hand_back_because(HandBack::NoGit)),
         None => String::new(),
     };
     match crate::turn_diff::answer(&git, &request, plan).await {
         Some(Ok(value)) => Ok(value),
         Some(Err(error)) => Err(Failure::Fail(error)),
-        None => Err(hand_back()),
+        None => Err(unsupported()),
     }
 }
 
@@ -554,7 +648,21 @@ async fn answer_turn_diff(
 async fn read_db(read: impl FnOnce() -> Option<Value> + Send + 'static) -> Result<Value, Failure> {
     match tokio::task::spawn_blocking(read).await {
         Ok(Some(value)) => Ok(value),
-        Ok(None) => Err(hand_back()),
+        Ok(None) => Err(unsupported()),
+        Err(join) => Err(Failure::Die(json!(join.to_string()))),
+    }
+}
+
+/// `read_db` of one database read: the store not read hands back as `Db`, the module's
+/// own `None` as `Unsupported`.
+async fn read_store(
+    db: Arc<crate::db::Store>,
+    read: impl FnOnce(&rusqlite::Connection) -> Option<Value> + Send + 'static,
+) -> Result<Value, Failure> {
+    match tokio::task::spawn_blocking(move || db.read(|connection| Some(read(connection)))).await {
+        Ok(Some(Some(value))) => Ok(value),
+        Ok(Some(None)) => Err(unsupported()),
+        Ok(None) => Err(hand_back_because(HandBack::Db)),
         Err(join) => Err(Failure::Die(json!(join.to_string()))),
     }
 }
@@ -694,7 +802,7 @@ pub fn router(
                 let local_only = payload.get("localOnly") == Some(&Value::Bool(true));
                 crate::vcs_status::owner::refresh_status(&vcs, cwd, local_only)
                     .await
-                    .map_err(|_| hand_back())
+                    .map_err(|_| unsupported())
             }
             .boxed()
         })
@@ -704,7 +812,9 @@ pub fn router(
             let git = create_ref_git.clone();
             async move {
                 require_scope(&scopes, "source-control:write")?;
-                let git = git.as_deref().ok_or_else(hand_back)?;
+                let git = git
+                    .as_deref()
+                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
                 crate::vcs_write::create_ref(&vcs, git, &payload).await
             }
             .boxed()
@@ -715,7 +825,9 @@ pub fn router(
             let git = init_git.clone();
             async move {
                 require_scope(&scopes, "source-control:write")?;
-                let git = git.as_deref().ok_or_else(hand_back)?;
+                let git = git
+                    .as_deref()
+                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
                 crate::vcs_write::init(&vcs, git, &payload).await
             }
             .boxed()
@@ -726,7 +838,9 @@ pub fn router(
             let git = create_worktree_git.clone();
             async move {
                 require_scope(&scopes, "source-control:write")?;
-                let git = git.as_deref().ok_or_else(hand_back)?;
+                let git = git
+                    .as_deref()
+                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
                 crate::vcs_write::create_worktree(&vcs, git, &payload).await
             }
             .boxed()
@@ -737,7 +851,9 @@ pub fn router(
             let git = remove_worktree_git.clone();
             async move {
                 require_scope(&scopes, "source-control:write")?;
-                let git = git.as_deref().ok_or_else(hand_back)?;
+                let git = git
+                    .as_deref()
+                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
                 crate::vcs_write::remove_worktree(&vcs, git, &payload).await
             }
             .boxed()
@@ -748,7 +864,9 @@ pub fn router(
             let git = pull_git.clone();
             async move {
                 require_scope(&scopes, "source-control:write")?;
-                let git = git.as_deref().ok_or_else(hand_back)?;
+                let git = git
+                    .as_deref()
+                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
                 crate::vcs_write::pull(&vcs, git, &payload).await
             }
             .boxed()
@@ -759,7 +877,9 @@ pub fn router(
             let git = switch_ref_git.clone();
             async move {
                 require_scope(&scopes, "source-control:write")?;
-                let git = git.as_deref().ok_or_else(hand_back)?;
+                let git = git
+                    .as_deref()
+                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
                 crate::vcs_write::switch_ref(&vcs, git, &payload).await
             }
             .boxed()
@@ -778,16 +898,15 @@ pub fn router(
             let indexes = search_indexes.clone();
             async move {
                 require_scope(&scopes, "filesystem:read")?;
-                let (Some(git), Some(input)) =
-                    (git.as_deref(), crate::file_search::parse_input(&payload))
-                else {
-                    return Err(hand_back());
+                let Some(git) = git.as_deref() else {
+                    return Err(hand_back_because(HandBack::NoGit));
                 };
+                let input = crate::file_search::parse_input(&payload).ok_or_else(gate)?;
                 crate::file_search::search(&indexes, git, &files.home, &input)
                     .await
                     .as_ref()
                     .and_then(crate::file_search::to_json)
-                    .ok_or_else(hand_back)
+                    .ok_or_else(unsupported)
             }
             .boxed()
         })
@@ -811,7 +930,7 @@ pub fn router(
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 if !english_collation {
-                    return Err(hand_back());
+                    return Err(hand_back_because(HandBack::Locale));
                 }
                 tokio::task::spawn_blocking(move || {
                     ortres_fs::browse::browse(
@@ -823,7 +942,7 @@ pub fn router(
                 .await
                 .ok()
                 .flatten()
-                .ok_or_else(hand_back)
+                .ok_or_else(unsupported)
             }
             .boxed()
         })
@@ -832,12 +951,15 @@ pub fn router(
             let git = refs_git.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                let Some(git) = git.as_deref().filter(|_| english_collation) else {
-                    return Err(hand_back());
+                let Some(git) = git.as_deref() else {
+                    return Err(hand_back_because(HandBack::NoGit));
                 };
+                if !english_collation {
+                    return Err(hand_back_because(HandBack::Locale));
+                }
                 crate::list_refs::answer(git, &payload)
                     .await
-                    .ok_or_else(hand_back)
+                    .ok_or_else(unsupported)
             }
             .boxed()
         })
@@ -848,7 +970,7 @@ pub fn router(
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let Some(git) = git.as_deref() else {
-                    return Err(hand_back());
+                    return Err(hand_back_because(HandBack::NoGit));
                 };
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let workspace_cwd = cwd.clone();
@@ -861,11 +983,11 @@ pub fn router(
                 .ok()
                 .flatten();
                 if in_project != Some(true) {
-                    return Err(hand_back());
+                    return Err(hand_back_because(HandBack::NotInProject));
                 }
                 crate::review_commits::answer(git, &cwd, payload["baseRef"].as_str())
                     .await
-                    .ok_or_else(hand_back)
+                    .ok_or_else(unsupported)
             }
             .boxed()
         })
@@ -877,18 +999,21 @@ pub fn router(
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let Some(git) = git.as_deref() else {
-                    return Err(hand_back());
+                    return Err(hand_back_because(HandBack::NoGit));
                 };
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
-                read_db(move || {
+                match tokio::task::spawn_blocking(move || {
                     db.read(|connection| crate::workspace::is_in_project(connection, &cwd))
-                        .filter(|in_project| *in_project)
-                        .map(Value::Bool)
                 })
-                .await?;
+                .await
+                {
+                    Ok(Some(true)) => {}
+                    Ok(_) => return Err(hand_back_because(HandBack::NotInProject)),
+                    Err(join) => return Err(Failure::Die(json!(join.to_string()))),
+                }
                 crate::diff_contents::answer(git, &payload, &files.server)
                     .await
-                    .ok_or_else(hand_back)
+                    .ok_or_else(unsupported)
             }
             .boxed()
         })
@@ -899,7 +1024,7 @@ pub fn router(
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let Some(git) = git.as_deref() else {
-                    return Err(hand_back());
+                    return Err(hand_back_because(HandBack::NoGit));
                 };
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let query = payload["query"].as_str().unwrap_or_default().to_string();
@@ -909,7 +1034,7 @@ pub fn router(
                 .await
                 .ok()
                 .flatten()
-                .ok_or_else(hand_back)?;
+                .ok_or_else(unsupported)?;
                 let stdout = match crate::git::run(
                     git,
                     ortres_fs::ignored::GIT_ARGS,
@@ -921,7 +1046,7 @@ pub fn router(
                 {
                     crate::git::GitRun::Output(stdout) => stdout,
                     crate::git::GitRun::Failed => return Ok(ortres_fs::ignored::empty()),
-                    crate::git::GitRun::Defer => return Err(hand_back()),
+                    crate::git::GitRun::Defer => return Err(hand_back_because(HandBack::Io)),
                 };
                 tokio::task::spawn_blocking(move || {
                     ortres_fs::ignored::select(&stdout, &query, &root)
@@ -929,7 +1054,7 @@ pub fn router(
                 .await
                 .ok()
                 .flatten()
-                .ok_or_else(hand_back)
+                .ok_or_else(unsupported)
             }
             .boxed()
         })
@@ -955,8 +1080,8 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let ids = thread_ids(&payload);
-                read_db(move || {
-                    db.read(|connection| crate::thread_titles::titles_answer(connection, &ids))
+                read_store(db, move |connection| {
+                    crate::thread_titles::titles_answer(connection, &ids)
                 })
                 .await
             }
@@ -968,10 +1093,8 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let ids = thread_ids(&payload);
-                read_db(move || {
-                    db.read(|connection| {
-                        crate::thread_titles::link_metadata_answer(connection, &ids)
-                    })
+                read_store(db, move |connection| {
+                    crate::thread_titles::link_metadata_answer(connection, &ids)
                 })
                 .await
             }
@@ -983,10 +1106,8 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
-                read_db(move || {
-                    db.read(|connection| {
-                        crate::shell_snapshot_rpcs::thread_family(connection, &thread_id)
-                    })
+                read_store(db, move |connection| {
+                    crate::shell_snapshot_rpcs::thread_family(connection, &thread_id)
                 })
                 .await
             }
@@ -997,7 +1118,7 @@ pub fn router(
             let db = archived_db.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                read_db(move || db.read(crate::shell_snapshot_rpcs::archived_shell_snapshot)).await
+                read_store(db, crate::shell_snapshot_rpcs::archived_shell_snapshot).await
             }
             .boxed()
         })
@@ -1007,12 +1128,10 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let Some(query) = crate::older_settled::parse_input(&payload) else {
-                    return Err(hand_back());
+                    return Err(gate());
                 };
-                read_db(move || {
-                    db.read(|connection| {
-                        crate::shell_snapshot_rpcs::older_settled_page(connection, &query)
-                    })
+                read_store(db, move |connection| {
+                    crate::shell_snapshot_rpcs::older_settled_page(connection, &query)
                 })
                 .await
             }
@@ -1023,15 +1142,11 @@ pub fn router(
             let db = thread_search_db.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                let request = crate::thread_search_rpcs::parse_search_threads(&payload)
-                    .ok_or_else(hand_back)?;
+                let request =
+                    crate::thread_search_rpcs::parse_search_threads(&payload).ok_or_else(gate)?;
                 let now = crate::thread_search_rpcs::now_ms();
-                read_db(move || {
-                    db.read(|connection| {
-                        crate::thread_search_rpcs::search_threads_rpc_answer(
-                            connection, &request, now,
-                        )
-                    })
+                read_store(db, move |connection| {
+                    crate::thread_search_rpcs::search_threads_rpc_answer(connection, &request, now)
                 })
                 .await
             }
@@ -1045,15 +1160,18 @@ pub fn router(
                 let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
                 let answer = tokio::task::spawn_blocking(move || {
                     db.read(|connection| {
-                        crate::thread_projection_rpcs::answer(connection, &thread_id)
+                        Some(crate::thread_projection_rpcs::answer(
+                            connection, &thread_id,
+                        ))
                     })
                 })
                 .await
                 .map_err(|join| Failure::Die(json!(join.to_string())))?;
                 match answer {
-                    Some(Ok(projection)) => Ok(projection),
-                    Some(Err(error)) => Err(Failure::Fail(error)),
-                    None => Err(hand_back()),
+                    Some(Some(Ok(projection))) => Ok(projection),
+                    Some(Some(Err(error))) => Err(Failure::Fail(error)),
+                    Some(None) => Err(unsupported()),
+                    None => Err(hand_back_because(HandBack::Db)),
                 }
             }
             .boxed()
@@ -1065,8 +1183,8 @@ pub fn router(
                 require_scope(&scopes, "orchestration:read")?;
                 let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
                 let item_id = payload["itemId"].as_str().unwrap_or_default().to_string();
-                read_db(move || {
-                    db.read(|connection| crate::turn_item::answer(connection, &thread_id, &item_id))
+                read_store(db, move |connection| {
+                    crate::turn_item::answer(connection, &thread_id, &item_id)
                 })
                 .await
             }
@@ -1078,7 +1196,7 @@ pub fn router(
             let git = turn_diff_git.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                let request = crate::turn_diff::Request::turn(&payload).ok_or_else(hand_back)?;
+                let request = crate::turn_diff::Request::turn(&payload).ok_or_else(gate)?;
                 answer_turn_diff(db, git, request).await
             }
             .boxed()
@@ -1089,8 +1207,7 @@ pub fn router(
             let git = full_diff_git.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                let request =
-                    crate::turn_diff::Request::full_thread(&payload).ok_or_else(hand_back)?;
+                let request = crate::turn_diff::Request::full_thread(&payload).ok_or_else(gate)?;
                 answer_turn_diff(db, git, request).await
             }
             .boxed()
@@ -1102,10 +1219,8 @@ pub fn router(
                 require_scope(&scopes, "orchestration:operate")?;
                 let task_id = payload["id"].as_str().unwrap_or_default().to_string();
                 let accept_any = payload["acceptAnyOutcome"].as_bool() == Some(true);
-                read_db(move || {
-                    db.read(|connection| {
-                        crate::webhook_deliveries::list(connection, &task_id, accept_any)
-                    })
+                read_store(db, move |connection| {
+                    crate::webhook_deliveries::list(connection, &task_id, accept_any)
                 })
                 .await
             }
@@ -1122,22 +1237,10 @@ pub fn router(
                     .unwrap_or_default()
                     .to_string();
                 let accept_any = payload["acceptAnyOutcome"].as_bool() == Some(true);
-                match tokio::task::spawn_blocking(move || {
-                    db.read(|connection| {
-                        crate::webhook_deliveries::get(
-                            connection,
-                            &task_id,
-                            &delivery_id,
-                            accept_any,
-                        )
-                    })
+                read_store(db, move |connection| {
+                    crate::webhook_deliveries::get(connection, &task_id, &delivery_id, accept_any)
                 })
                 .await
-                {
-                    Ok(Some(value)) => Ok(value),
-                    Ok(None) => Err(hand_back()),
-                    Err(join) => Err(Failure::Die(json!(join.to_string()))),
-                }
             }
             .boxed()
         })
@@ -1169,10 +1272,8 @@ pub fn router(
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
-                read_db(move || {
-                    db.read(|connection| {
-                        crate::task_folder::layout_commands_answer(connection, &project_id)
-                    })
+                read_store(db, move |connection| {
+                    crate::task_folder::layout_commands_answer(connection, &project_id)
                 })
                 .await
             }
@@ -1203,8 +1304,10 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let id = payload["id"].as_str().unwrap_or_default().to_string();
-                read_db(move || db.read(|connection| crate::task_detail::answer(connection, &id)))
-                    .await
+                read_store(db, move |connection| {
+                    crate::task_detail::answer(connection, &id)
+                })
+                .await
             }
             .boxed()
         })
@@ -1213,8 +1316,8 @@ pub fn router(
             let db = team_db.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                read_db(move || {
-                    db.read(|connection| crate::team_workspace::answer(connection, &payload))
+                read_store(db, move |connection| {
+                    crate::team_workspace::answer(connection, &payload)
                 })
                 .await
             }
@@ -1225,8 +1328,8 @@ pub fn router(
             let db = issue_db.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                read_db(move || {
-                    db.read(|connection| crate::linked_threads::answer(connection, &payload))
+                read_store(db, move |connection| {
+                    crate::linked_threads::answer(connection, &payload)
                 })
                 .await
             }
@@ -1237,8 +1340,8 @@ pub fn router(
             let db = pr_link_db.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                read_db(move || {
-                    db.read(|connection| crate::pr_linked_threads::answer(connection, &payload))
+                read_store(db, move |connection| {
+                    crate::pr_linked_threads::answer(connection, &payload)
                 })
                 .await
             }
@@ -1284,15 +1387,10 @@ pub fn router(
                     .duration_since(std::time::UNIX_EPOCH)
                     .ok()
                     .and_then(|since| i64::try_from(since.as_millis()).ok());
-                match tokio::task::spawn_blocking(move || {
-                    db.read(|connection| crate::peer_links::names(connection, now?))
+                read_store(db, move |connection| {
+                    crate::peer_links::names(connection, now?)
                 })
                 .await
-                {
-                    Ok(Some(value)) => Ok(value),
-                    Ok(None) => Err(hand_back()),
-                    Err(join) => Err(Failure::Die(json!(join.to_string()))),
-                }
             }
             .boxed()
         })
@@ -1303,15 +1401,15 @@ pub fn router(
                 require_scope(&scopes, "orchestration:read")?;
                 // `localeCompare` orders the rows; only its English order is ported.
                 if !english_collation {
-                    return Err(hand_back());
+                    return Err(hand_back_because(HandBack::Locale));
                 }
                 let window = payload["window"].as_str().unwrap_or_default().to_string();
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .ok()
                     .and_then(|since| i64::try_from(since.as_millis()).ok());
-                read_db(move || {
-                    db.read(|connection| crate::inference::usage(connection, &window, now?))
+                read_store(db, move |connection| {
+                    crate::inference::usage(connection, &window, now?)
                 })
                 .await
             }
@@ -1332,7 +1430,7 @@ pub fn router(
                 }
                 crate::usage_instances::answer(payload, sources)
                     .await
-                    .ok_or_else(hand_back)
+                    .ok_or_else(unsupported)
             }
             .boxed()
         })
@@ -1342,15 +1440,10 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
-                match tokio::task::spawn_blocking(move || {
-                    db.read(|connection| latest_for_thread(connection, &thread_id))
+                read_store(db, move |connection| {
+                    latest_for_thread(connection, &thread_id)
                 })
                 .await
-                {
-                    Ok(Some(value)) => Ok(value),
-                    Ok(None) => Err(hand_back()),
-                    Err(join) => Err(Failure::Die(json!(join.to_string()))),
-                }
             }
             .boxed()
         })
@@ -1408,16 +1501,18 @@ pub fn router(
                 require_scope(&scopes, "filesystem:read")?;
                 if !payload["directoryPath"].is_string() {
                     // `localeCompare` orders the listing; other locales go to Node.
-                    let (Some(git), Some(cwd), true) =
-                        (git.as_deref(), payload["cwd"].as_str(), english_collation)
-                    else {
-                        return Err(hand_back());
+                    let Some(git) = git.as_deref() else {
+                        return Err(hand_back_because(HandBack::NoGit));
                     };
+                    if !english_collation {
+                        return Err(hand_back_because(HandBack::Locale));
+                    }
+                    let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
                     return crate::file_search::list(&indexes, git, &files.home, cwd)
                         .await
                         .as_ref()
                         .and_then(crate::file_search::to_json)
-                        .ok_or_else(hand_back);
+                        .ok_or_else(unsupported);
                 }
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let directory_path = payload["directoryPath"]
@@ -1867,5 +1962,61 @@ mod tests {
             exit: Exit::die(json!({ "_tag": "Other" })),
         };
         assert_eq!(deferred_request(&failed), None);
+        assert_eq!(deferred_reason(&failed), None);
+    }
+
+    fn exit_with(failure: Failure) -> FromServer {
+        let Failure::Die(defect) = failure else {
+            panic!("a hand-back is a defect");
+        };
+        FromServer::Exit {
+            request_id: RequestId::String("8".into()),
+            exit: Exit::die(defect),
+        }
+    }
+
+    #[test]
+    fn hand_back_without_a_reason_is_the_defect_it_always_was() {
+        assert_eq!(hand_back(), Failure::Die(json!({ "_tag": "OrtresdDefer" })));
+        let reply = exit_with(hand_back());
+        assert!(deferred_request(&reply).is_some());
+        assert_eq!(deferred_reason(&reply), Some("other"));
+    }
+
+    #[test]
+    fn a_hand_back_carries_its_reason_and_is_still_recognized() {
+        for (reason, code) in [
+            (HandBack::Locale, "locale"),
+            (HandBack::NoGit, "no_git"),
+            (HandBack::Db, "db"),
+            (HandBack::Gate, "gate"),
+            (HandBack::NodeCall, "node_call"),
+            (HandBack::NotInProject, "not_in_project"),
+            (HandBack::Lease, "lease"),
+            (HandBack::Unsupported, "unsupported"),
+            (HandBack::Io, "io"),
+        ] {
+            let reply = exit_with(hand_back_because(reason));
+            assert!(deferred_request(&reply).is_some(), "{code}");
+            assert_eq!(deferred_reason(&reply), Some(code));
+        }
+    }
+
+    #[test]
+    fn a_stripped_hand_back_encodes_as_before() {
+        let mut reply = exit_with(hand_back_because(HandBack::Locale));
+        strip_reason(&mut reply);
+        assert_eq!(
+            reply.encode().to_string(),
+            exit_with(hand_back()).encode().to_string()
+        );
+        // Other defects keep every field.
+        let mut other = FromServer::Exit {
+            request_id: RequestId::String("8".into()),
+            exit: Exit::die(json!({ "_tag": "Other", "reason": "x" })),
+        };
+        let before = other.clone();
+        strip_reason(&mut other);
+        assert_eq!(other, before);
     }
 }
