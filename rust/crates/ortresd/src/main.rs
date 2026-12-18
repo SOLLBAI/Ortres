@@ -91,6 +91,8 @@ mod project {
     pub mod git_clone_progress;
 }
 mod project_shells;
+#[path = "provider/provider_installation_gate.rs"]
+mod provider_installation_gate;
 mod provider {
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
