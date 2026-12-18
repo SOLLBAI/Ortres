@@ -1,6 +1,8 @@
 mod active_shell_index;
 mod active_threads;
 mod agent_sessions;
+#[path = "provider/acp/antigravity_profile_paths.rs"]
+mod antigravity_profile_paths;
 mod assets;
 #[path = "auth/utils.rs"]
 mod auth_utils;
