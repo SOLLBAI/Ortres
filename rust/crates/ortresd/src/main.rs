@@ -129,6 +129,8 @@ mod provider {
     }
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
+    #[path = "unavailable_provider_snapshot.rs"]
+    pub mod unavailable_provider_snapshot;
 }
 mod proxy;
 #[path = "pull_request/pull_request_viewed_files.rs"]
