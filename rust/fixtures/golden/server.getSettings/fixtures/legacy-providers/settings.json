@@ -1,0 +1,6 @@
+{
+  "projectSettingsFolded": true,
+  "providers": {
+    "codex": { "enabled": true, "binaryPath": "/opt/codex" }
+  }
+}
