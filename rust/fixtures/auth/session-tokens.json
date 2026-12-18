@@ -1,0 +1,2114 @@
+{
+  "note": "Recorded from apps/server/src/auth/SessionStore.ts (in-memory SQLite, TestClock). The secret is a random test key generated in a temp dir.",
+  "signingKeyBase64Url": "dTwBrHApCVi_ubi3PUtVB7Juzls1-u4pYr9FSgLo6kA",
+  "claimSamples": [
+    {
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6Im93bmVyIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYnJvd3Nlci1zZXNzaW9uLWNvb2tpZSIsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY5ODE3NjAwMDAwfQ.nkuK-9IeCNlZv-7_1lx4w-TOars8PXtDDW5RlRPPYXk",
+      "payloadJson": "{\"v\":1,\"kind\":\"session\",\"sid\":\"bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e\",\"sub\":\"owner\",\"scopes\":[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"],\"method\":\"browser-session-cookie\",\"iat\":1767225600000,\"exp\":1769817600000}"
+    },
+    {
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjIxMzZmZTQ4LTAxMGMtNDU1Mi1iNDFlLTFhYmNjN2Y1MjY3YyIsInN1YiI6InJlbW90ZS1kZXZpY2UiLCJzY29wZXMiOlsib3JjaGVzdHJhdGlvbjpyZWFkIiwidGVybWluYWw6cmVhZCJdLCJtZXRob2QiOiJkcG9wLWFjY2Vzcy10b2tlbiIsImprdCI6InRlc3QtcHJvb2Yta2V5IiwicnRjIjoiYXBwcm92YWwtcmVxdWlyZWQiLCJpYXQiOjE3NjcyMjU2MDAwMDAsImV4cCI6MTc2NzIyOTIwMDAwMH0.gxD4d840fnvLZdRKWHDxrBpcBzQNc6g9RBzguPLZM3w",
+      "payloadJson": "{\"v\":1,\"kind\":\"session\",\"sid\":\"2136fe48-010c-4552-b41e-1abcc7f5267c\",\"sub\":\"remote-device\",\"scopes\":[\"orchestration:read\",\"terminal:read\"],\"method\":\"dpop-access-token\",\"jkt\":\"test-proof-key\",\"rtc\":\"approval-required\",\"iat\":1767225600000,\"exp\":1767229200000}"
+    },
+    {
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjViNjgyYzAxLTNmODEtNDcwYS05NGZkLTYyNzgwZDUyMTc1MiIsInN1YiI6InBlZXItbGluayIsInNjb3BlcyI6WyJvcmNoZXN0cmF0aW9uOnJlYWQiLCJvcmNoZXN0cmF0aW9uOm9wZXJhdGUiLCJzZXR0aW5nczp3cml0ZSIsInByb3ZpZGVyczptYW5hZ2UiLCJlbnZpcm9ubWVudDptYWludGFpbiIsInByZXZpZXc6b3BlcmF0ZSIsImRpYWdub3N0aWNzOnJlYWQiLCJ0ZXJtaW5hbDpyZWFkIiwidGVybWluYWw6b3BlcmF0ZSIsInNvdXJjZS1jb250cm9sOndyaXRlIiwiZmlsZXN5c3RlbTpyZWFkIiwiZmlsZXN5c3RlbTp3cml0ZSIsInJlbGF5OnJlYWQiLCJhY2Nlc3M6cmVhZCIsImFjY2Vzczp3cml0ZSIsInJlbGF5OndyaXRlIl0sIm1ldGhvZCI6ImJlYXJlci1hY2Nlc3MtdG9rZW4iLCJwbGsiOjEsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY3MjI5MjAwMDAwfQ.TNXNi1Pa80Uuk6sK3duX5gEB4V5CX2kczmqNGJMP2So",
+      "payloadJson": "{\"v\":1,\"kind\":\"session\",\"sid\":\"5b682c01-3f81-470a-94fd-62780d521752\",\"sub\":\"peer-link\",\"scopes\":[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"],\"method\":\"bearer-access-token\",\"plk\":1,\"iat\":1767225600000,\"exp\":1767229200000}"
+    },
+    {
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjVkYjA2NGMzLTQxYmMtNGZhNy04MmQ4LTBkNTlmOTA4YmU0NiIsInN1YiI6InJlbmV3YWJsZSIsInNjb3BlcyI6WyJvcmNoZXN0cmF0aW9uOnJlYWQiLCJvcmNoZXN0cmF0aW9uOm9wZXJhdGUiLCJzZXR0aW5nczp3cml0ZSIsInByb3ZpZGVyczptYW5hZ2UiLCJlbnZpcm9ubWVudDptYWludGFpbiIsInByZXZpZXc6b3BlcmF0ZSIsImRpYWdub3N0aWNzOnJlYWQiLCJ0ZXJtaW5hbDpyZWFkIiwidGVybWluYWw6b3BlcmF0ZSIsInNvdXJjZS1jb250cm9sOndyaXRlIiwiZmlsZXN5c3RlbTpyZWFkIiwiZmlsZXN5c3RlbTp3cml0ZSIsInJlbGF5OnJlYWQiLCJhY2Nlc3M6cmVhZCIsImFjY2Vzczp3cml0ZSIsInJlbGF5OndyaXRlIl0sIm1ldGhvZCI6ImRwb3AtYWNjZXNzLXRva2VuIiwiamt0IjoicmVuZXcta2V5Iiwicm53IjoxLCJpYXQiOjE3NjcyMjU2MDAwMDAsImV4cCI6MTc2NzIyNjIwMDAwMH0.epYtADQVoilxkBaDY17oecrh8hVicY_AdCU2K9M7Zqg",
+      "payloadJson": "{\"v\":1,\"kind\":\"session\",\"sid\":\"5db064c3-41bc-4fa7-82d8-0d59f908be46\",\"sub\":\"renewable\",\"scopes\":[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"],\"method\":\"dpop-access-token\",\"jkt\":\"renew-key\",\"rnw\":1,\"iat\":1767225600000,\"exp\":1767226200000}"
+    },
+    {
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiYmI0YTBlZWMtOTJkMS00MDZjLWFlZmEtZDZiOGY1ZDI1ZTBlIiwiYXVkIjoicnBjIiwiamt0Ijoid3Mta2V5IiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU5MDAwMDB9.f5D7hfqXLTFM1QKxzPreKLPlaryD3C4FQmI9a6WxTlQ",
+      "payloadJson": "{\"v\":1,\"kind\":\"websocket\",\"sid\":\"bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e\",\"aud\":\"rpc\",\"jkt\":\"ws-key\",\"iat\":1767225600000,\"exp\":1767225900000}"
+    },
+    {
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiYmI0YTBlZWMtOTJkMS00MDZjLWFlZmEtZDZiOGY1ZDI1ZTBlIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU5MDAwMDB9.e-9Js6OwkoHJtImrRFIf24mkLehQO1jMQJ2qbr2U0Xs",
+      "payloadJson": "{\"v\":1,\"kind\":\"websocket\",\"sid\":\"bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e\",\"iat\":1767225600000,\"exp\":1767225900000}"
+    }
+  ],
+  "checks": [
+    {
+      "name": "browser session ok",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6Im93bmVyIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYnJvd3Nlci1zZXNzaW9uLWNvb2tpZSIsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY5ODE3NjAwMDAwfQ.nkuK-9IeCNlZv-7_1lx4w-TOars8PXtDDW5RlRPPYXk",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "method": "browser-session-cookie",
+          "subject": "owner",
+          "scopes": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write"
+          ],
+          "client": {
+            "deviceType": "unknown"
+          },
+          "expiresAtMs": 1769817600000
+        }
+      }
+    },
+    {
+      "name": "dpop session ok",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjIxMzZmZTQ4LTAxMGMtNDU1Mi1iNDFlLTFhYmNjN2Y1MjY3YyIsInN1YiI6InJlbW90ZS1kZXZpY2UiLCJzY29wZXMiOlsib3JjaGVzdHJhdGlvbjpyZWFkIiwidGVybWluYWw6cmVhZCJdLCJtZXRob2QiOiJkcG9wLWFjY2Vzcy10b2tlbiIsImprdCI6InRlc3QtcHJvb2Yta2V5IiwicnRjIjoiYXBwcm92YWwtcmVxdWlyZWQiLCJpYXQiOjE3NjcyMjU2MDAwMDAsImV4cCI6MTc2NzIyOTIwMDAwMH0.gxD4d840fnvLZdRKWHDxrBpcBzQNc6g9RBzguPLZM3w",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "2136fe48-010c-4552-b41e-1abcc7f5267c",
+        "subject": "remote-device",
+        "scopes": [
+          "orchestration:read",
+          "terminal:read"
+        ],
+        "method": "dpop-access-token",
+        "client": {
+          "label": "Golden phone",
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "mobile",
+          "os": "iOS",
+          "browser": null
+        },
+        "expiresAtMs": 1767229200000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "2136fe48-010c-4552-b41e-1abcc7f5267c",
+          "method": "dpop-access-token",
+          "subject": "remote-device",
+          "scopes": [
+            "orchestration:read",
+            "terminal:read"
+          ],
+          "client": {
+            "label": "Golden phone",
+            "deviceType": "mobile",
+            "os": "iOS"
+          },
+          "expiresAtMs": 1767229200000,
+          "proofKeyThumbprint": "test-proof-key",
+          "runtimeModeCeiling": "approval-required"
+        }
+      }
+    },
+    {
+      "name": "peer link ok",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjViNjgyYzAxLTNmODEtNDcwYS05NGZkLTYyNzgwZDUyMTc1MiIsInN1YiI6InBlZXItbGluayIsInNjb3BlcyI6WyJvcmNoZXN0cmF0aW9uOnJlYWQiLCJvcmNoZXN0cmF0aW9uOm9wZXJhdGUiLCJzZXR0aW5nczp3cml0ZSIsInByb3ZpZGVyczptYW5hZ2UiLCJlbnZpcm9ubWVudDptYWludGFpbiIsInByZXZpZXc6b3BlcmF0ZSIsImRpYWdub3N0aWNzOnJlYWQiLCJ0ZXJtaW5hbDpyZWFkIiwidGVybWluYWw6b3BlcmF0ZSIsInNvdXJjZS1jb250cm9sOndyaXRlIiwiZmlsZXN5c3RlbTpyZWFkIiwiZmlsZXN5c3RlbTp3cml0ZSIsInJlbGF5OnJlYWQiLCJhY2Nlc3M6cmVhZCIsImFjY2Vzczp3cml0ZSIsInJlbGF5OndyaXRlIl0sIm1ldGhvZCI6ImJlYXJlci1hY2Nlc3MtdG9rZW4iLCJwbGsiOjEsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY3MjI5MjAwMDAwfQ.TNXNi1Pa80Uuk6sK3duX5gEB4V5CX2kczmqNGJMP2So",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "5b682c01-3f81-470a-94fd-62780d521752",
+        "subject": "peer-link",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "bearer-access-token",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1767229200000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "5b682c01-3f81-470a-94fd-62780d521752",
+          "method": "bearer-access-token",
+          "subject": "peer-link",
+          "scopes": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write"
+          ],
+          "client": {
+            "deviceType": "unknown"
+          },
+          "expiresAtMs": 1767229200000,
+          "peerLink": true
+        }
+      }
+    },
+    {
+      "name": "renewable ok",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjVkYjA2NGMzLTQxYmMtNGZhNy04MmQ4LTBkNTlmOTA4YmU0NiIsInN1YiI6InJlbmV3YWJsZSIsInNjb3BlcyI6WyJvcmNoZXN0cmF0aW9uOnJlYWQiLCJvcmNoZXN0cmF0aW9uOm9wZXJhdGUiLCJzZXR0aW5nczp3cml0ZSIsInByb3ZpZGVyczptYW5hZ2UiLCJlbnZpcm9ubWVudDptYWludGFpbiIsInByZXZpZXc6b3BlcmF0ZSIsImRpYWdub3N0aWNzOnJlYWQiLCJ0ZXJtaW5hbDpyZWFkIiwidGVybWluYWw6b3BlcmF0ZSIsInNvdXJjZS1jb250cm9sOndyaXRlIiwiZmlsZXN5c3RlbTpyZWFkIiwiZmlsZXN5c3RlbTp3cml0ZSIsInJlbGF5OnJlYWQiLCJhY2Nlc3M6cmVhZCIsImFjY2Vzczp3cml0ZSIsInJlbGF5OndyaXRlIl0sIm1ldGhvZCI6ImRwb3AtYWNjZXNzLXRva2VuIiwiamt0IjoicmVuZXcta2V5Iiwicm53IjoxLCJpYXQiOjE3NjcyMjU2MDAwMDAsImV4cCI6MTc2NzIyNjIwMDAwMH0.epYtADQVoilxkBaDY17oecrh8hVicY_AdCU2K9M7Zqg",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "5db064c3-41bc-4fa7-82d8-0d59f908be46",
+        "subject": "renewable",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "dpop-access-token",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1767232800000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "5db064c3-41bc-4fa7-82d8-0d59f908be46",
+          "method": "dpop-access-token",
+          "subject": "renewable",
+          "scopes": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write"
+          ],
+          "client": {
+            "deviceType": "unknown"
+          },
+          "expiresAtMs": 1767226200000,
+          "proofKeyThumbprint": "renew-key"
+        }
+      }
+    },
+    {
+      "name": "revoked session",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6Ijk5YzZkZjgzLTg2ZjEtNDA3OS05NzIxLTA5ZjVlNDVjZmZjMSIsInN1YiI6InJldm9rZWQiLCJzY29wZXMiOlsib3JjaGVzdHJhdGlvbjpyZWFkIiwib3JjaGVzdHJhdGlvbjpvcGVyYXRlIiwic2V0dGluZ3M6d3JpdGUiLCJwcm92aWRlcnM6bWFuYWdlIiwiZW52aXJvbm1lbnQ6bWFpbnRhaW4iLCJwcmV2aWV3Om9wZXJhdGUiLCJkaWFnbm9zdGljczpyZWFkIiwidGVybWluYWw6cmVhZCIsInRlcm1pbmFsOm9wZXJhdGUiLCJzb3VyY2UtY29udHJvbDp3cml0ZSIsImZpbGVzeXN0ZW06cmVhZCIsImZpbGVzeXN0ZW06d3JpdGUiLCJyZWxheTpyZWFkIiwiYWNjZXNzOnJlYWQiLCJhY2Nlc3M6d3JpdGUiLCJyZWxheTp3cml0ZSJdLCJtZXRob2QiOiJicm93c2VyLXNlc3Npb24tY29va2llIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjkyMDAwMDB9.kJUm2rwyN6DK4Scg01ymnrx-1wAAOiNUlYDf3JXcGLs",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "99c6df83-86f1-4079-9721-09f5e45cffc1",
+        "subject": "revoked",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1767229200000,
+        "revokedAtMs": 1767225600000
+      },
+      "result": {
+        "error": {
+          "tag": "SessionTokenRevokedError",
+          "message": "Session token revoked.",
+          "sessionId": "99c6df83-86f1-4079-9721-09f5e45cffc1",
+          "revokedAtMs": 1767225600000
+        }
+      }
+    },
+    {
+      "name": "trailing extra part accepted",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6Im93bmVyIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYnJvd3Nlci1zZXNzaW9uLWNvb2tpZSIsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY5ODE3NjAwMDAwfQ.nkuK-9IeCNlZv-7_1lx4w-TOars8PXtDDW5RlRPPYXk.junk",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "method": "browser-session-cookie",
+          "subject": "owner",
+          "scopes": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write"
+          ],
+          "client": {
+            "deviceType": "unknown"
+          },
+          "expiresAtMs": 1769817600000
+        }
+      }
+    },
+    {
+      "name": "malformed no dot",
+      "kind": "session",
+      "token": "abc",
+      "nowMs": 1767225600000,
+      "row": null,
+      "result": {
+        "error": {
+          "tag": "MalformedSessionTokenError",
+          "message": "Malformed session token."
+        }
+      }
+    },
+    {
+      "name": "malformed empty signature",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6Im93bmVyIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYnJvd3Nlci1zZXNzaW9uLWNvb2tpZSIsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY5ODE3NjAwMDAwfQ.",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "MalformedSessionTokenError",
+          "message": "Malformed session token."
+        }
+      }
+    },
+    {
+      "name": "malformed empty payload",
+      "kind": "session",
+      "token": ".nkuK-9IeCNlZv-7_1lx4w-TOars8PXtDDW5RlRPPYXk",
+      "nowMs": 1767225600000,
+      "row": null,
+      "result": {
+        "error": {
+          "tag": "MalformedSessionTokenError",
+          "message": "Malformed session token."
+        }
+      }
+    },
+    {
+      "name": "malformed empty",
+      "kind": "session",
+      "token": "",
+      "nowMs": 1767225600000,
+      "row": null,
+      "result": {
+        "error": {
+          "tag": "MalformedSessionTokenError",
+          "message": "Malformed session token."
+        }
+      }
+    },
+    {
+      "name": "tampered signature",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6Im93bmVyIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYnJvd3Nlci1zZXNzaW9uLWNvb2tpZSIsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY5ODE3NjAwMDAwfQ.nkuK-9IeCNlZv-7_1lx4w-TOars8PXtDDW5RlRPPYAk",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidSessionTokenSignatureError",
+          "message": "Invalid session token signature."
+        }
+      }
+    },
+    {
+      "name": "signature bad base64",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6Im93bmVyIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYnJvd3Nlci1zZXNzaW9uLWNvb2tpZSIsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY5ODE3NjAwMDAwfQ.!!",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidSessionTokenSignatureError",
+          "message": "Invalid session token signature."
+        }
+      }
+    },
+    {
+      "name": "signature padded",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6Im93bmVyIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYnJvd3Nlci1zZXNzaW9uLWNvb2tpZSIsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY5ODE3NjAwMDAwfQ.nkuK-9IeCNlZv-7_1lx4w-TOars8PXtDDW5RlRPPYXk=",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "method": "browser-session-cookie",
+          "subject": "owner",
+          "scopes": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write"
+          ],
+          "client": {
+            "deviceType": "unknown"
+          },
+          "expiresAtMs": 1769817600000
+        }
+      }
+    },
+    {
+      "name": "payload swapped",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6ImFkbWluIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYnJvd3Nlci1zZXNzaW9uLWNvb2tpZSIsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY5ODE3NjAwMDAwfQ.nkuK-9IeCNlZv-7_1lx4w-TOars8PXtDDW5RlRPPYXk",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidSessionTokenSignatureError",
+          "message": "Invalid session token signature."
+        }
+      }
+    },
+    {
+      "name": "signed garbage json",
+      "kind": "session",
+      "token": "ew.4D-fH7cjQ9bumOuxq2iAgcssmUivRVlVWPvYEXebmOM",
+      "nowMs": 1767225600000,
+      "row": null,
+      "result": {
+        "error": {
+          "tag": "InvalidSessionTokenPayloadError",
+          "message": "Invalid session token payload."
+        }
+      }
+    },
+    {
+      "name": "signed unknown scope",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6IngiLCJzY29wZXMiOlsicm9vdDphbGwiXSwibWV0aG9kIjoiYnJvd3Nlci1zZXNzaW9uLWNvb2tpZSIsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY3MjI1NjAxMDAwfQ.TjWppB-MbFFi-lEGML_8BkTHrdp71ozrN-fePWrhVIc",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidSessionTokenPayloadError",
+          "message": "Invalid session token payload."
+        }
+      }
+    },
+    {
+      "name": "signed v3",
+      "kind": "session",
+      "token": "eyJ2IjozLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6IngiLCJzY29wZXMiOltdLCJtZXRob2QiOiJicm93c2VyLXNlc3Npb24tY29va2llIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU2MDEwMDB9.BCj-SnjRIy-AoTg_EniaMSs1oC27JVJyTNRsjwz_i2E",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidSessionTokenPayloadError",
+          "message": "Invalid session token payload."
+        }
+      }
+    },
+    {
+      "name": "signed v2 with padded sid",
+      "kind": "session",
+      "token": "eyJ2IjoyLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IiAgYmI0YTBlZWMtOTJkMS00MDZjLWFlZmEtZDZiOGY1ZDI1ZTBlICIsInN1YiI6ImZvcmdlZC1zdWIiLCJzY29wZXMiOltdLCJtZXRob2QiOiJiZWFyZXItYWNjZXNzLXRva2VuIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU2MDEwMDAsInBsayI6MSwiZXh0cmEiOnRydWV9.zlpfK3LKdreZHiSO0SG_maCE8inFky5i9NePBZJ-Dys",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "method": "bearer-access-token",
+          "subject": "forged-sub",
+          "scopes": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write"
+          ],
+          "client": {
+            "deviceType": "unknown"
+          },
+          "expiresAtMs": 1769817600000,
+          "peerLink": true
+        }
+      }
+    },
+    {
+      "name": "signed blank sid",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IiAgIiwic3ViIjoieCIsInNjb3BlcyI6W10sIm1ldGhvZCI6ImJyb3dzZXItc2Vzc2lvbi1jb29raWUiLCJpYXQiOjE3NjcyMjU2MDAwMDAsImV4cCI6MTc2NzIyNTYwMTAwMH0.-Gp6SwVupNBHp_3ysZCbH_vvFnyRzH-7nzZkRGohn8Q",
+      "nowMs": 1767225600000,
+      "row": null,
+      "result": {
+        "error": {
+          "tag": "InvalidSessionTokenPayloadError",
+          "message": "Invalid session token payload."
+        }
+      }
+    },
+    {
+      "name": "signed plk 2",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6IngiLCJzY29wZXMiOltdLCJtZXRob2QiOiJicm93c2VyLXNlc3Npb24tY29va2llIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU2MDEwMDAsInBsayI6Mn0.THcgP7icyqrSw23yJYgE8VYxfF0Jq-yC9d14v8hcxqY",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidSessionTokenPayloadError",
+          "message": "Invalid session token payload."
+        }
+      }
+    },
+    {
+      "name": "signed bad rtc",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6IngiLCJzY29wZXMiOltdLCJtZXRob2QiOiJicm93c2VyLXNlc3Npb24tY29va2llIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU2MDEwMDAsInJ0YyI6InlvbG8ifQ.b2Aqxr-G_cREAmBPcfZbYejAiMofQjhznS5eCTZLUAA",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidSessionTokenPayloadError",
+          "message": "Invalid session token payload."
+        }
+      }
+    },
+    {
+      "name": "signed unknown session",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6Im1pc3Npbmctc2Vzc2lvbiIsInN1YiI6IngiLCJzY29wZXMiOltdLCJtZXRob2QiOiJicm93c2VyLXNlc3Npb24tY29va2llIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU2MDEwMDB9.VQvX79ku1NV-m2A1D0S7LMgBpXDwUmRIMCyom5oQ0V8",
+      "nowMs": 1767225600000,
+      "row": null,
+      "result": {
+        "error": {
+          "tag": "UnknownSessionTokenError",
+          "message": "Unknown session token.",
+          "sessionId": "missing-session"
+        }
+      }
+    },
+    {
+      "name": "signed exp out of date range",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6IngiLCJzY29wZXMiOltdLCJtZXRob2QiOiJicm93c2VyLXNlc3Npb24tY29va2llIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjkwMDAwMDAwMDAwMDAwMDB9.xu1djLbC0aXs0QQUB5EWPwTPckSQ1W7kfUh028KPDJM",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidSessionExpirationClaimError",
+          "message": "Invalid `exp` claim",
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "expirationClaim": 9000000000000000
+        }
+      }
+    },
+    {
+      "name": "signed exp fractional",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6IngiLCJzY29wZXMiOlsib3JjaGVzdHJhdGlvbjpyZWFkIl0sIm1ldGhvZCI6ImJyb3dzZXItc2Vzc2lvbi1jb29raWUiLCJpYXQiOjE3NjcyMjU2MDAwMDAsImV4cCI6MTc2NzIyNTYwMTAwMC43NX0.YMOYypikF00FxooKgXJ8ufBIM8CKaX90ur_icERNfQQ",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "method": "browser-session-cookie",
+          "subject": "x",
+          "scopes": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write"
+          ],
+          "client": {
+            "deviceType": "unknown"
+          },
+          "expiresAtMs": 1767225601000
+        }
+      }
+    },
+    {
+      "name": "signed exp equals now",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6IngiLCJzY29wZXMiOltdLCJtZXRob2QiOiJicm93c2VyLXNlc3Npb24tY29va2llIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU2MDAwMDB9.fUYt3gRnopkYdvMWGx_kT9PaxfwUBMcV0pB5ChKW8ZU",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "SessionTokenExpiredError",
+          "message": "Session token expired.",
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "expiresAtMs": 1767225600000,
+          "observedAtMs": 1767225600000
+        }
+      }
+    },
+    {
+      "name": "session token as websocket",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6Im93bmVyIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYnJvd3Nlci1zZXNzaW9uLWNvb2tpZSIsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY5ODE3NjAwMDAwfQ.nkuK-9IeCNlZv-7_1lx4w-TOars8PXtDDW5RlRPPYXk",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidWebSocketTokenPayloadError",
+          "message": "Invalid websocket token payload."
+        }
+      }
+    },
+    {
+      "name": "websocket token as session",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiYmI0YTBlZWMtOTJkMS00MDZjLWFlZmEtZDZiOGY1ZDI1ZTBlIiwiYXVkIjoicnBjIiwiamt0Ijoid3Mta2V5IiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU5MDAwMDB9.f5D7hfqXLTFM1QKxzPreKLPlaryD3C4FQmI9a6WxTlQ",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidSessionTokenPayloadError",
+          "message": "Invalid session token payload."
+        }
+      }
+    },
+    {
+      "name": "websocket ok",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiYmI0YTBlZWMtOTJkMS00MDZjLWFlZmEtZDZiOGY1ZDI1ZTBlIiwiYXVkIjoicnBjIiwiamt0Ijoid3Mta2V5IiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU5MDAwMDB9.f5D7hfqXLTFM1QKxzPreKLPlaryD3C4FQmI9a6WxTlQ",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "method": "browser-session-cookie",
+          "subject": "owner",
+          "scopes": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write"
+          ],
+          "client": {
+            "deviceType": "unknown"
+          },
+          "expiresAtMs": 1769817600000,
+          "proofKeyThumbprint": "ws-key",
+          "audience": "rpc"
+        }
+      }
+    },
+    {
+      "name": "websocket plain ok",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiYmI0YTBlZWMtOTJkMS00MDZjLWFlZmEtZDZiOGY1ZDI1ZTBlIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU5MDAwMDB9.e-9Js6OwkoHJtImrRFIf24mkLehQO1jMQJ2qbr2U0Xs",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "method": "browser-session-cookie",
+          "subject": "owner",
+          "scopes": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write"
+          ],
+          "client": {
+            "deviceType": "unknown"
+          },
+          "expiresAtMs": 1769817600000
+        }
+      }
+    },
+    {
+      "name": "websocket revoked session",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiOTljNmRmODMtODZmMS00MDc5LTk3MjEtMDlmNWU0NWNmZmMxIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU5MDAwMDB9.e5360OwSDuVSrAsja2SGzvinbVXeTatPu3uZ2se2wGM",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "99c6df83-86f1-4079-9721-09f5e45cffc1",
+        "subject": "revoked",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1767229200000,
+        "revokedAtMs": 1767225600000
+      },
+      "result": {
+        "error": {
+          "tag": "WebSocketSessionRevokedError",
+          "message": "Websocket session revoked.",
+          "sessionId": "99c6df83-86f1-4079-9721-09f5e45cffc1",
+          "revokedAtMs": 1767225600000
+        }
+      }
+    },
+    {
+      "name": "websocket malformed",
+      "kind": "websocket",
+      "token": "x",
+      "nowMs": 1767225600000,
+      "row": null,
+      "result": {
+        "error": {
+          "tag": "MalformedWebSocketTokenError",
+          "message": "Malformed websocket token."
+        }
+      }
+    },
+    {
+      "name": "websocket tampered",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiYmI0YTBlZWMtOTJkMS00MDZjLWFlZmEtZDZiOGY1ZDI1ZTBlIiwiYXVkIjoicnBjIiwiamt0Ijoid3Mta2V5IiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU5MDAwMDB9.5D7hfqXLTFM1QKxzPreKLPlaryD3C4FQmI9a6WxTlQ",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidWebSocketTokenSignatureError",
+          "message": "Invalid websocket token signature."
+        }
+      }
+    },
+    {
+      "name": "websocket dev sid",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiZGV2LWF1dGgtYWJjIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU2MDEwMDB9.QRzD2n9q0Cct0dguRmW5dgIuX9quDpuQIzC0NymOw0M",
+      "nowMs": 1767225600000,
+      "row": null,
+      "result": {
+        "error": {
+          "tag": "UnknownWebSocketSessionError",
+          "message": "Unknown websocket session.",
+          "sessionId": "dev-auth-abc"
+        }
+      }
+    },
+    {
+      "name": "websocket unknown sid",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoibWlzc2luZy1zZXNzaW9uIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU2MDEwMDB9.yWgTVe9ldC5cr8HHNc_m1-RMdAF4YQN6iHESvVjV03w",
+      "nowMs": 1767225600000,
+      "row": null,
+      "result": {
+        "error": {
+          "tag": "UnknownWebSocketSessionError",
+          "message": "Unknown websocket session.",
+          "sessionId": "missing-session"
+        }
+      }
+    },
+    {
+      "name": "websocket v2",
+      "kind": "websocket",
+      "token": "eyJ2IjoyLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiYmI0YTBlZWMtOTJkMS00MDZjLWFlZmEtZDZiOGY1ZDI1ZTBlIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU2MDEwMDB9.5alaDu5dKSJqzHIcbQBtCjAXB6qnQkVUIJJYdDYteYI",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidWebSocketTokenPayloadError",
+          "message": "Invalid websocket token payload."
+        }
+      }
+    },
+    {
+      "name": "websocket bad aud",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiYmI0YTBlZWMtOTJkMS00MDZjLWFlZmEtZDZiOGY1ZDI1ZTBlIiwiYXVkIjoiYWRtaW4iLCJpYXQiOjE3NjcyMjU2MDAwMDAsImV4cCI6MTc2NzIyNTYwMTAwMH0.rfKamHbNrceEwysgZ_8JGO8qyr4GIzvfDC_uH_a1KuA",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidWebSocketTokenPayloadError",
+          "message": "Invalid websocket token payload."
+        }
+      }
+    },
+    {
+      "name": "websocket media aud",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiYmI0YTBlZWMtOTJkMS00MDZjLWFlZmEtZDZiOGY1ZDI1ZTBlIiwiYXVkIjoibWVkaWEiLCJpYXQiOjE3NjcyMjU2MDAwMDAsImV4cCI6MTc2NzIyNTYwMTAwMH0.O5IHI2ZqqIX0Fm7MwgCITrhvDC9LOumfo1c3J6cgkcA",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "method": "browser-session-cookie",
+          "subject": "owner",
+          "scopes": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write"
+          ],
+          "client": {
+            "deviceType": "unknown"
+          },
+          "expiresAtMs": 1769817600000,
+          "audience": "media"
+        }
+      }
+    },
+    {
+      "name": "websocket exp out of range",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiYmI0YTBlZWMtOTJkMS00MDZjLWFlZmEtZDZiOGY1ZDI1ZTBlIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOi05MDAwMDAwMDAwMDAwMDAwfQ.rA4QJP_JT-Xi_D_s7ZtqYuU4a6Hx77wPyFy3ryYtkec",
+      "nowMs": 1767225600000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "InvalidSessionExpirationClaimError",
+          "message": "Invalid `exp` claim",
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "expirationClaim": -9000000000000000
+        }
+      }
+    },
+    {
+      "name": "websocket expired",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiYmI0YTBlZWMtOTJkMS00MDZjLWFlZmEtZDZiOGY1ZDI1ZTBlIiwiYXVkIjoicnBjIiwiamt0Ijoid3Mta2V5IiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjU5MDAwMDB9.f5D7hfqXLTFM1QKxzPreKLPlaryD3C4FQmI9a6WxTlQ",
+      "nowMs": 1767225960000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "WebSocketTokenExpiredError",
+          "message": "Websocket token expired.",
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "expiresAtMs": 1767225900000,
+          "observedAtMs": 1767225960000
+        }
+      }
+    },
+    {
+      "name": "websocket long ticket ok",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiNWI2ODJjMDEtM2Y4MS00NzBhLTk0ZmQtNjI3ODBkNTIxNzUyIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMzY0MDAwMDB9.IQNm3QUcWC651wEmXxvyW9dWJWbd02XFem1AJAOJD7I",
+      "nowMs": 1767225960000,
+      "row": {
+        "sessionId": "5b682c01-3f81-470a-94fd-62780d521752",
+        "subject": "peer-link",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "bearer-access-token",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1767229200000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "5b682c01-3f81-470a-94fd-62780d521752",
+          "method": "bearer-access-token",
+          "subject": "peer-link",
+          "scopes": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write"
+          ],
+          "client": {
+            "deviceType": "unknown"
+          },
+          "expiresAtMs": 1767229200000
+        }
+      }
+    },
+    {
+      "name": "renewable token expired",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjVkYjA2NGMzLTQxYmMtNGZhNy04MmQ4LTBkNTlmOTA4YmU0NiIsInN1YiI6InJlbmV3YWJsZSIsInNjb3BlcyI6WyJvcmNoZXN0cmF0aW9uOnJlYWQiLCJvcmNoZXN0cmF0aW9uOm9wZXJhdGUiLCJzZXR0aW5nczp3cml0ZSIsInByb3ZpZGVyczptYW5hZ2UiLCJlbnZpcm9ubWVudDptYWludGFpbiIsInByZXZpZXc6b3BlcmF0ZSIsImRpYWdub3N0aWNzOnJlYWQiLCJ0ZXJtaW5hbDpyZWFkIiwidGVybWluYWw6b3BlcmF0ZSIsInNvdXJjZS1jb250cm9sOndyaXRlIiwiZmlsZXN5c3RlbTpyZWFkIiwiZmlsZXN5c3RlbTp3cml0ZSIsInJlbGF5OnJlYWQiLCJhY2Nlc3M6cmVhZCIsImFjY2Vzczp3cml0ZSIsInJlbGF5OndyaXRlIl0sIm1ldGhvZCI6ImRwb3AtYWNjZXNzLXRva2VuIiwiamt0IjoicmVuZXcta2V5Iiwicm53IjoxLCJpYXQiOjE3NjcyMjU2MDAwMDAsImV4cCI6MTc2NzIyNjIwMDAwMH0.epYtADQVoilxkBaDY17oecrh8hVicY_AdCU2K9M7Zqg",
+      "nowMs": 1767227400000,
+      "row": {
+        "sessionId": "5db064c3-41bc-4fa7-82d8-0d59f908be46",
+        "subject": "renewable",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "dpop-access-token",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1767232800000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "SessionTokenExpiredError",
+          "message": "Session token expired.",
+          "sessionId": "5db064c3-41bc-4fa7-82d8-0d59f908be46",
+          "expiresAtMs": 1767226200000,
+          "observedAtMs": 1767227400000
+        }
+      }
+    },
+    {
+      "name": "dpop session expired",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjIxMzZmZTQ4LTAxMGMtNDU1Mi1iNDFlLTFhYmNjN2Y1MjY3YyIsInN1YiI6InJlbW90ZS1kZXZpY2UiLCJzY29wZXMiOlsib3JjaGVzdHJhdGlvbjpyZWFkIiwidGVybWluYWw6cmVhZCJdLCJtZXRob2QiOiJkcG9wLWFjY2Vzcy10b2tlbiIsImprdCI6InRlc3QtcHJvb2Yta2V5IiwicnRjIjoiYXBwcm92YWwtcmVxdWlyZWQiLCJpYXQiOjE3NjcyMjU2MDAwMDAsImV4cCI6MTc2NzIyOTIwMDAwMH0.gxD4d840fnvLZdRKWHDxrBpcBzQNc6g9RBzguPLZM3w",
+      "nowMs": 1767229260000,
+      "row": {
+        "sessionId": "2136fe48-010c-4552-b41e-1abcc7f5267c",
+        "subject": "remote-device",
+        "scopes": [
+          "orchestration:read",
+          "terminal:read"
+        ],
+        "method": "dpop-access-token",
+        "client": {
+          "label": "Golden phone",
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "mobile",
+          "os": "iOS",
+          "browser": null
+        },
+        "expiresAtMs": 1767229200000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "SessionTokenExpiredError",
+          "message": "Session token expired.",
+          "sessionId": "2136fe48-010c-4552-b41e-1abcc7f5267c",
+          "expiresAtMs": 1767229200000,
+          "observedAtMs": 1767229260000
+        }
+      }
+    },
+    {
+      "name": "peer link row expired",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjViNjgyYzAxLTNmODEtNDcwYS05NGZkLTYyNzgwZDUyMTc1MiIsInN1YiI6InBlZXItbGluayIsInNjb3BlcyI6WyJvcmNoZXN0cmF0aW9uOnJlYWQiLCJvcmNoZXN0cmF0aW9uOm9wZXJhdGUiLCJzZXR0aW5nczp3cml0ZSIsInByb3ZpZGVyczptYW5hZ2UiLCJlbnZpcm9ubWVudDptYWludGFpbiIsInByZXZpZXc6b3BlcmF0ZSIsImRpYWdub3N0aWNzOnJlYWQiLCJ0ZXJtaW5hbDpyZWFkIiwidGVybWluYWw6b3BlcmF0ZSIsInNvdXJjZS1jb250cm9sOndyaXRlIiwiZmlsZXN5c3RlbTpyZWFkIiwiZmlsZXN5c3RlbTp3cml0ZSIsInJlbGF5OnJlYWQiLCJhY2Nlc3M6cmVhZCIsImFjY2Vzczp3cml0ZSIsInJlbGF5OndyaXRlIl0sIm1ldGhvZCI6ImJlYXJlci1hY2Nlc3MtdG9rZW4iLCJwbGsiOjEsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY3MjI5MjAwMDAwfQ.TNXNi1Pa80Uuk6sK3duX5gEB4V5CX2kczmqNGJMP2So",
+      "nowMs": 1767229260000,
+      "row": {
+        "sessionId": "5b682c01-3f81-470a-94fd-62780d521752",
+        "subject": "peer-link",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "bearer-access-token",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1767229200000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "SessionTokenExpiredError",
+          "message": "Session token expired.",
+          "sessionId": "5b682c01-3f81-470a-94fd-62780d521752",
+          "expiresAtMs": 1767229200000,
+          "observedAtMs": 1767229260000
+        }
+      }
+    },
+    {
+      "name": "websocket ticket outlives session row",
+      "kind": "websocket",
+      "token": "eyJ2IjoxLCJraW5kIjoid2Vic29ja2V0Iiwic2lkIjoiNWI2ODJjMDEtM2Y4MS00NzBhLTk0ZmQtNjI3ODBkNTIxNzUyIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMzY0MDAwMDB9.IQNm3QUcWC651wEmXxvyW9dWJWbd02XFem1AJAOJD7I",
+      "nowMs": 1767229260000,
+      "row": {
+        "sessionId": "5b682c01-3f81-470a-94fd-62780d521752",
+        "subject": "peer-link",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "bearer-access-token",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1767229200000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "error": {
+          "tag": "WebSocketSessionExpiredError",
+          "message": "Websocket session expired.",
+          "sessionId": "5b682c01-3f81-470a-94fd-62780d521752",
+          "expiresAtMs": 1767229200000,
+          "observedAtMs": 1767229260000
+        }
+      }
+    },
+    {
+      "name": "revoked and expired session",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6Ijk5YzZkZjgzLTg2ZjEtNDA3OS05NzIxLTA5ZjVlNDVjZmZjMSIsInN1YiI6InJldm9rZWQiLCJzY29wZXMiOlsib3JjaGVzdHJhdGlvbjpyZWFkIiwib3JjaGVzdHJhdGlvbjpvcGVyYXRlIiwic2V0dGluZ3M6d3JpdGUiLCJwcm92aWRlcnM6bWFuYWdlIiwiZW52aXJvbm1lbnQ6bWFpbnRhaW4iLCJwcmV2aWV3Om9wZXJhdGUiLCJkaWFnbm9zdGljczpyZWFkIiwidGVybWluYWw6cmVhZCIsInRlcm1pbmFsOm9wZXJhdGUiLCJzb3VyY2UtY29udHJvbDp3cml0ZSIsImZpbGVzeXN0ZW06cmVhZCIsImZpbGVzeXN0ZW06d3JpdGUiLCJyZWxheTpyZWFkIiwiYWNjZXNzOnJlYWQiLCJhY2Nlc3M6d3JpdGUiLCJyZWxheTp3cml0ZSJdLCJtZXRob2QiOiJicm93c2VyLXNlc3Npb24tY29va2llIiwiaWF0IjoxNzY3MjI1NjAwMDAwLCJleHAiOjE3NjcyMjkyMDAwMDB9.kJUm2rwyN6DK4Scg01ymnrx-1wAAOiNUlYDf3JXcGLs",
+      "nowMs": 1767229260000,
+      "row": {
+        "sessionId": "99c6df83-86f1-4079-9721-09f5e45cffc1",
+        "subject": "revoked",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1767229200000,
+        "revokedAtMs": 1767225600000
+      },
+      "result": {
+        "error": {
+          "tag": "SessionTokenExpiredError",
+          "message": "Session token expired.",
+          "sessionId": "99c6df83-86f1-4079-9721-09f5e45cffc1",
+          "expiresAtMs": 1767229200000,
+          "observedAtMs": 1767229260000
+        }
+      }
+    },
+    {
+      "name": "browser still ok",
+      "kind": "session",
+      "token": "eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6ImJiNGEwZWVjLTkyZDEtNDA2Yy1hZWZhLWQ2YjhmNWQyNWUwZSIsInN1YiI6Im93bmVyIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYnJvd3Nlci1zZXNzaW9uLWNvb2tpZSIsImlhdCI6MTc2NzIyNTYwMDAwMCwiZXhwIjoxNzY5ODE3NjAwMDAwfQ.nkuK-9IeCNlZv-7_1lx4w-TOars8PXtDDW5RlRPPYXk",
+      "nowMs": 1767229260000,
+      "row": {
+        "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+        "subject": "owner",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "browser-session-cookie",
+        "client": {
+          "label": null,
+          "ipAddress": null,
+          "userAgent": null,
+          "deviceType": "unknown",
+          "os": null,
+          "browser": null
+        },
+        "expiresAtMs": 1769817600000,
+        "revokedAtMs": null
+      },
+      "result": {
+        "ok": {
+          "sessionId": "bb4a0eec-92d1-406c-aefa-d6b8f5d25e0e",
+          "method": "browser-session-cookie",
+          "subject": "owner",
+          "scopes": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write"
+          ],
+          "client": {
+            "deviceType": "unknown"
+          },
+          "expiresAtMs": 1769817600000
+        }
+      }
+    }
+  ],
+  "rows": {}
+}

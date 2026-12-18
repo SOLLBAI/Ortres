@@ -1,0 +1,16 @@
+{
+  "projectSettingsFolded": true,
+  "compactIdleThreads": true,
+  "idleCompaction": "beforeCacheExpires",
+  "textGenerationModelSelection": {
+    "instanceId": "codex",
+    "model": "gpt-6-luna"
+  },
+  "textGenerationFallback": "none",
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    }
+  }
+}
