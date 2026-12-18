@@ -1,0 +1,23 @@
+{
+  "error": {
+    "_tag": "OrchestrationV2GetThreadProjectionError",
+    "threadId": "broken",
+    "message": "Failed to load orchestration V2 thread broken",
+    "cause": {
+      "name": "OrchestratorProjectionError",
+      "message": "Failed to load orchestration projection for thread broken.",
+      "cause": {
+        "name": "ProjectionStoreReadError",
+        "message": "Failed to read orchestration projection for thread broken.",
+        "cause": {
+          "name": "ProjectionStoreReadError",
+          "message": "Failed to read orchestration projection for thread broken.",
+          "cause": {
+            "name": "SchemaError",
+            "message": "Expected \"idle\" | \"pending\" | \"running\" | \"waiting\" | \"completed\" | \"failed\" | \"cancelled\" | \"interrupted\"\n  at [\"status\"]"
+          }
+        }
+      }
+    }
+  }
+}

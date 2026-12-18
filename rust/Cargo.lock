@@ -1839,6 +1839,7 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
  "ortres-paths",
+ "ortres-provider",
  "ortres-shared",
  "pretty_assertions",
  "rusqlite",

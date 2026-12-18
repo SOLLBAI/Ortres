@@ -24,6 +24,7 @@ const GET_THREAD_TITLES: &str = "orchestration.getThreadTitles";
 const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
 const SEARCH_THREADS: &str = "orchestration.searchThreads";
 const GET_TURN_ITEM: &str = "orchestration.getTurnItem";
+const GET_THREAD_PROJECTION: &str = "orchestration.getThreadProjection";
 const GET_TURN_DIFF: &str = "orchestration.getTurnDiff";
 const GET_FULL_THREAD_DIFF: &str = "orchestration.getFullThreadDiff";
 const GET_WORKFLOW_SCRIPT: &str = "orchestration.getWorkflowScript";
@@ -95,6 +96,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(is_valid_thread_ids)
                     }
                     Some(GET_TURN_ITEM) => payload.is_some_and(is_valid_get_turn_item),
+                    Some(GET_THREAD_PROJECTION) => {
+                        payload.is_some_and(crate::thread_projection_rpcs::is_valid_input)
+                    }
                     Some(GET_THREAD_FAMILY) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -429,6 +433,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | GET_THREAD_LINK_METADATA
             | SEARCH_THREADS
             | GET_TURN_ITEM
+            | GET_THREAD_PROJECTION
             | GET_THREAD_FAMILY
             | GET_ARCHIVED_SHELL_SNAPSHOT
             | GET_OLDER_SETTLED_THREADS
@@ -584,6 +589,8 @@ pub fn router(
     let link_db = db.clone();
     let turn_item_scopes = scopes.clone();
     let turn_item_db = db.clone();
+    let projection_scopes = scopes.clone();
+    let projection_db = db.clone();
     let family_scopes = scopes.clone();
     let family_db = db.clone();
     let archived_scopes = scopes.clone();
@@ -986,6 +993,27 @@ pub fn router(
                     })
                 })
                 .await
+            }
+            .boxed()
+        })
+        .unary(GET_THREAD_PROJECTION, move |payload, _| {
+            let scopes = projection_scopes.clone();
+            let db = projection_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
+                let answer = tokio::task::spawn_blocking(move || {
+                    db.read(|connection| {
+                        crate::thread_projection_rpcs::answer(connection, &thread_id)
+                    })
+                })
+                .await
+                .map_err(|join| Failure::Die(json!(join.to_string())))?;
+                match answer {
+                    Some(Ok(projection)) => Ok(projection),
+                    Some(Err(error)) => Err(Failure::Fail(error)),
+                    None => Err(hand_back()),
+                }
             }
             .boxed()
         })

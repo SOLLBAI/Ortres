@@ -32,6 +32,8 @@ const ProjectionStore = await import(
   fromRoot("apps/server/src/orchestration-v2/ProjectionStore.ts")
 );
 const Paging = await import(fromRoot("apps/server/src/orchestration-v2/threadHistoryPaging.ts"));
+const Wire = await import(fromRoot("apps/server/src/orchestration-v2/WireProjection.ts"));
+const Orchestrator = await import(fromRoot("apps/server/src/orchestration-v2/Orchestrator.ts"));
 
 const outDir = process.argv[2] ?? here;
 fs.mkdirSync(outDir, { recursive: true });
@@ -41,6 +43,9 @@ const decodeEvent = Schema.decodeUnknownSync(
 );
 const encodeProjection = Schema.encodeSync(
   Schema.toCodecJson(contracts.OrchestrationV2ThreadProjection),
+);
+const encodeRpcError = Schema.encodeSync(
+  Schema.toCodecJson(contracts.OrchestrationV2GetThreadProjectionError),
 );
 
 // The `<kind>_min` payloads of the O49a-c goldens, so every record here is one those codecs cover.
@@ -741,6 +746,269 @@ const buildWorkWorld = (w: World) =>
     }
   });
 
+// Rows the wire projection trims: long command output, large dynamic tool values, failed diffs,
+// long subagent bodies, handoff summaries, checkpoints over 200 files, plans and handoffs the
+// bounded snapshot keeps only a stub of.
+const buildWireWorld = (w: World) =>
+  Effect.gen(function* () {
+    let ordinal = 0;
+    const item = (runId: string, kind: string, id: string, extra: Any = {}) =>
+      w.item("wire", runId, kind, id, ++ordinal, extra);
+    const files = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        path: `src/file-${index}.ts`,
+        kind: "modified",
+        additions: index % 7,
+        deletions: index % 3,
+      }));
+    // A multi-byte character sits on each truncation boundary.
+    const long = (unit: string, length: number) => unit.repeat(Math.ceil(length / unit.length));
+
+    yield* w.thread("wire", { worktreePath: "/repo/wire", branch: "main" });
+    yield* w.run("wire", "run-x1", 1, "completed");
+    yield* item("run-x1", "user_message", "item-x-user", { messageId: "message:x-user" });
+    yield* item("run-x1", "run_interrupt_request", "item-x-stop");
+    yield* item("run-x1", "command_execution", "item-x-long", {
+      input: "cat big.log",
+      output: long("line é\n", 40_000),
+      exitCode: 0,
+    });
+    yield* item("run-x1", "command_execution", "item-x-fails", {
+      input: "grep x",
+      output: "grep: missing.txt: No such file or directory\n",
+    });
+    yield* item("run-x1", "command_execution", "item-x-exit", {
+      input: "false",
+      output: "   ",
+      exitCode: 1,
+    });
+    yield* item("run-x1", "command_execution", "item-x-exit-text", {
+      input: "make",
+      output: "make failed: exit code 2",
+      outputIndicatesFailure: false,
+    });
+    yield* item("run-x1", "dynamic_tool", "item-x-big-string", {
+      toolName: "read_file",
+      input: `   ${long("word  \t", 20_000)}`,
+      output: "",
+    });
+    yield* item("run-x1", "dynamic_tool", "item-x-big-object", {
+      toolName: "search",
+      input: {
+        query: "x",
+        rows: Array.from({ length: 900 }, (_, index) => ({ index, name: `row ${index}` })),
+      },
+      output: { result: { content: [{ type: "text", text: "found" }] } },
+    });
+    yield* item("run-x1", "dynamic_tool", "item-x-summary-emoji", {
+      toolName: "search",
+      input: `${"a".repeat(158)}😀${long("b", 20_000)}`,
+    });
+    yield* item("run-x1", "dynamic_tool", "item-x-blank", {
+      toolName: "search",
+      input: " \n ".repeat(6_000),
+      output: [],
+    });
+    yield* item("run-x1", "dynamic_tool", "item-x-team", {
+      toolName: "mcp__t3-code__team_queue_add",
+      input: { text: long("hand off é ", 20_000) },
+      output: { sentMessage: "queued", threadId: "thread:other" },
+    });
+    yield* item("run-x1", "dynamic_tool", "item-x-team-huge", {
+      toolName: "t3-code.TEAM_HANDOFF",
+      input: `😀${long("handoff ", 262_200)}é`,
+    });
+    yield* item("run-x1", "dynamic_tool", "item-x-render", {
+      toolName: "html_render",
+      input: { html: "<p>x</p>" },
+      output: {
+        htmlRender: {
+          attachmentId: "t-0123abcd-4567-89ab-cdef-0123456789ab",
+          title: "Page",
+          height: 300,
+        },
+      },
+    });
+    yield* item("run-x1", "dynamic_tool", "item-x-no-input", {
+      toolName: "team_cancel",
+      output: 7,
+    });
+    yield* item("run-x1", "file_change", "item-x-diff-failed", {
+      status: "failed",
+      diffStr: long("-é+ü\n", 40_000),
+      oldStr: "old",
+      newStr: "new",
+      changes: [],
+    });
+    yield* item("run-x1", "file_change", "item-x-diff", {
+      diffStr: "+a",
+      oldStr: "",
+      newStr: "a",
+    });
+    yield* item("run-x1", "file_change", "item-x-diff-failed-blank", {
+      status: "failed",
+      diffStr: "  ",
+    });
+    yield* item("run-x1", "subagent", "item-x-subagent", {
+      prompt: `${"p".repeat(32_734)}😀${long("q", 100)}`,
+      progress: long("ö", 40_000),
+      result: "done",
+    });
+    yield* item("run-x1", "handoff", "item-x-handoff", {
+      contextHandoffId: "handoff-x-done",
+      summary: "the summary",
+    });
+    yield* item("run-x1", "checkpoint", "item-x-checkpoint", {
+      checkpointId: "cp-x-big",
+      scopeId: "scope-x",
+      files: files(250),
+    });
+    yield* item("run-x1", "checkpoint", "item-x-checkpoint-small", {
+      checkpointId: "cp-x-small",
+      scopeId: "scope-x",
+      files: files(3),
+    });
+    yield* item("run-x1", "proposed_plan", "item-x-plan", { planId: "plan:x-proposed" });
+    yield* item("run-x1", "todo_list", "item-x-todo-old", { planId: "plan:x-todo-old" });
+    yield* item("run-x1", "assistant_message", "item-x-answer", { messageId: "message:x-answer" });
+    yield* w.run("wire", "run-x2", 2, "waiting", { rootNodeId: "node:x" });
+    yield* item("run-x2", "user_message", "item-x2-user", { messageId: "message:x2-user" });
+    yield* item("run-x2", "approval_request", "item-x2-approval", {
+      nodeId: "node:x",
+      status: "waiting",
+      completedAt: null,
+      requestId: "req-x",
+    });
+    yield* item("run-x2", "todo_list", "item-x2-todo", { planId: "plan:x-todo-new" });
+
+    yield* w.record("runtime-request.updated", "runtime_request", "wire", {
+      id: "req-x",
+      nodeId: "node:x",
+      kind: "command",
+      responseCapability: { type: "live", providerSessionId: "ps-x" },
+      createdAt: iso(2),
+    });
+    yield* w.record("checkpoint.captured", "checkpoint", "wire", {
+      id: "cp-x-big",
+      threadId: "wire",
+      scopeId: "scope-x",
+      files: files(250),
+    });
+    yield* w.record("checkpoint.captured", "checkpoint", "wire", {
+      id: "cp-x-small",
+      threadId: "wire",
+      scopeId: "scope-x",
+      ordinalWithinScope: 1,
+      files: files(3),
+    });
+    const handoff = (id: string, status: string, extra: Any = {}) =>
+      w.record("context-handoff.updated", "context_handoff", "wire", {
+        id,
+        threadId: "wire",
+        targetRunId: "run-x1",
+        status,
+        summaryText: `summary of ${id}`,
+        history: {
+          messages: [],
+          coverage: "full",
+          omittedItems: 0,
+        },
+        delivery: { nativeThreadId: "native", status: "injected", itemIds: [] },
+        ...extra,
+      });
+    yield* handoff("handoff-x-done", "superseded");
+    yield* handoff("handoff-x-ready", "ready");
+    yield* handoff("handoff-x-failed", "failed");
+    yield* w.record("plan.updated", "plan", "wire", {
+      id: "plan:x-proposed",
+      threadId: "wire",
+      runId: "run-x1",
+      status: "completed",
+      markdown: "# The plan",
+    });
+    yield* w.record("plan.updated", "plan", "wire", {
+      id: "plan:x-unseen",
+      threadId: "wire",
+      runId: "run-x1",
+      status: "completed",
+      markdown: "# Not in the window",
+    });
+    yield* w.record("plan.updated", "plan_todo", "wire", {
+      id: "plan:x-todo-old",
+      threadId: "wire",
+      runId: "run-x1",
+      status: "completed",
+      explanation: "older list",
+    });
+    yield* w.record("plan.updated", "plan_todo", "wire", {
+      id: "plan:x-todo-new",
+      threadId: "wire",
+      runId: "run-x2",
+      status: "completed",
+      explanation: "newest list",
+    });
+    yield* w.record("plan.updated", "plan", "wire", {
+      id: "plan:x-active",
+      threadId: "wire",
+      runId: "run-x1",
+      status: "active",
+      markdown: "# Active",
+    });
+    const message = (id: string, runId: string | null, extra: Any = {}) =>
+      w.record("message.updated", "message", "wire", {
+        id,
+        threadId: "wire",
+        runId,
+        createdAt: iso(1),
+        updatedAt: iso(1),
+        ...extra,
+      });
+    yield* message("message:x-user", "run-x1");
+    yield* message("message:x-answer", "run-x1", {
+      role: "assistant",
+      createdBy: "agent",
+      creationSource: "provider",
+    });
+    yield* message("message:x-orphan", null);
+    yield* message("message:x2-user", "run-x2");
+    yield* message("message:x2-later", "run-x2", {
+      role: "assistant",
+      createdBy: "agent",
+      creationSource: "provider",
+    });
+    yield* w.events("wire", 3);
+
+    // team: a team session uses the team page policy.
+    ordinal = 0;
+    yield* w.thread("team", { tags: ["agents-team-session"] });
+    yield* w.run("team", "run-tm1", 1, "completed");
+    yield* w.item("team", "run-tm1", "user_message", "item-tm-user", ++ordinal);
+    for (let index = 1; index <= 90; index++) {
+      yield* w.item("team", "run-tm1", "command_execution", `item-tm-cmd-${index}`, ++ordinal);
+    }
+
+    // heavy: a team session whose user turns overflow its byte budget.
+    ordinal = 0;
+    yield* w.thread("heavy", { tags: ["agents-team-session"] });
+    for (let turn = 1; turn <= 6; turn++) {
+      yield* w.run("heavy", `run-h${turn}`, turn, "completed");
+      yield* w.item("heavy", `run-h${turn}`, "user_message", `item-h${turn}-user`, ++ordinal, {
+        messageId: `message:h${turn}`,
+        text: `${turn} ${"é".repeat(30_000 + turn)}`,
+      });
+      yield* w.item(
+        "heavy",
+        `run-h${turn}`,
+        "assistant_message",
+        `item-h${turn}-answer`,
+        ++ordinal,
+        {
+          messageId: `message:h${turn}-answer`,
+        },
+      );
+    }
+  });
+
 const quote = (value: unknown): string => {
   if (value === null || value === undefined) return "NULL";
   if (typeof value === "number" || typeof value === "bigint") return String(value);
@@ -792,16 +1060,33 @@ type WindowOptions = {
 };
 
 // `getThreadProjection(threadId)`, or `getThreadSnapshotWindow(threadId, window)` encoded as
-// `{ schemaVersion, snapshotSequence, projection }`.
-const readCase = (store: any, threadId: string, window?: WindowOptions) =>
+// `{ schemaVersion, snapshotSequence, projection }`. "wire" is `projectThreadProjectionForWire` of
+// `getThreadProjection`; "rpc" is what the `orchestration.getThreadProjection` handler in
+// `apps/server/src/ws.ts` sends: the snapshot window, projected for the wire and bounded.
+const readCase = (store: any, threadId: string, window?: WindowOptions | "wire" | "rpc") =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(
-      window === undefined
+      window === undefined || window === "wire"
         ? store.getThreadProjection(threadId)
-        : store.getThreadSnapshotWindow(threadId, window),
+        : window === "rpc"
+          ? store.getThreadSnapshotWindow(threadId, {
+              rowLimit: Paging.THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+            })
+          : store.getThreadSnapshotWindow(threadId, window),
     );
     if (Exit.isSuccess(exit)) {
       if (window === undefined) return encodeProjection(exit.value);
+      if (window === "wire")
+        return encodeProjection(Wire.projectThreadProjectionForWire(exit.value));
+      if (window === "rpc") {
+        const snapshot = exit.value as Any;
+        return encodeProjection(
+          Paging.buildBoundedThreadProjection({
+            projection: Wire.projectThreadProjectionForWire(snapshot.projection),
+            snapshotSequence: snapshot.snapshotSequence,
+          }).projection,
+        );
+      }
       const snapshot = exit.value as Any;
       return {
         schemaVersion: snapshot.schemaVersion,
@@ -816,10 +1101,29 @@ const readCase = (store: any, threadId: string, window?: WindowOptions) =>
     ) {
       return yield* Effect.die(error);
     }
+    if (window === "rpc") {
+      // As `ws.ts` maps the orchestrator's `OrchestratorProjectionError`.
+      return {
+        error: encodeRpcError(
+          new contracts.OrchestrationV2GetThreadProjectionError({
+            threadId,
+            message: `Failed to load orchestration V2 thread ${threadId}`,
+            cause: new Orchestrator.OrchestratorProjectionError({ threadId, cause: error }),
+          }),
+        ),
+      };
+    }
     return { error: error._tag, threadId: error.threadId };
   });
 
-type Case = readonly [string, string] | readonly [string, string, WindowOptions];
+type Case = readonly [string, string] | readonly [string, string, WindowOptions | "wire" | "rpc"];
+
+// The wire projection and the RPC answer of each thread.
+const wired = (threadIds: ReadonlyArray<string>): ReadonlyArray<Case> =>
+  threadIds.flatMap((threadId): ReadonlyArray<Case> => [
+    [`wire_${threadId}`, threadId, "wire"],
+    [`rpc_${threadId}`, threadId, "rpc"],
+  ]);
 
 const recordWorld = (name: string, build: (w: World) => any, cases: ReadonlyArray<Case>) =>
   Effect.gen(function* () {
@@ -874,6 +1178,7 @@ const program = Effect.gen(function* () {
     ["window_plain_anchor", "plain", { rowLimit: 5, anchorItemId: "item-plain-checkpoint" }],
     ["window_missing_thread", "missing", { rowLimit: 5 }],
     ["window_rejected_item", "broken", { rowLimit: 5 }],
+    ...wired(["plain", "side", "rolled", "pending", "nodefork", "ptfork", "broken", "missing"]),
   ]);
   yield* recordWorld("forks", buildForkWorld, [
     ["run_fork", "f1"],
@@ -906,6 +1211,8 @@ const program = Effect.gen(function* () {
     ["window_fork_source_missing", "fmissing", { rowLimit: 5 }],
     ["window_fork_source_rejected", "fbadsrc", { rowLimit: 5 }],
     ["window_fork_run_rolled_back_after_fork", "fafter", { rowLimit: 5 }],
+    ...wired(["f1", "f2", "fbefore", "fafter", "fdeleted", "fnorun", "fmissing", "fbadsrc"]),
+    ...wired(["c1", "self", "fturns", "fquiet", "gone"]),
   ]);
   yield* recordWorld("work", buildWorkWorld, [
     ...windows("work", "work"),
@@ -936,6 +1243,13 @@ const program = Effect.gen(function* () {
       "turns",
       { rowLimit: 5, userTurnLimit: USER_TURNS, anchorItemId: "item-t6-cmd-1", deferWork: true },
     ],
+    ...wired(["turns"]),
+    ["rpc_work", "work", "rpc"],
+    ["rpc_inline", "inline", "rpc"],
+  ]);
+  yield* recordWorld("wire", buildWireWorld, [
+    ...wired(["wire", "team"]),
+    ["rpc_heavy", "heavy", "rpc"],
   ]);
 });
 
