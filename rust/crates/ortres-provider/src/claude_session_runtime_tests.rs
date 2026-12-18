@@ -51,6 +51,32 @@ impl ClaudeSessionHost for TestHost {
         }
         "4d5d9862-e86b-4ae5-89bd-fef707188ea9".to_owned()
     }
+
+    /// The built-in catalog resolves the `haiku` alias the nested-subagent fixture asks for, and
+    /// lists the dated API id Claude reports for Haiku 4.5.
+    fn model_slug(&self, slug_or_alias: &str) -> String {
+        match slug_or_alias {
+            "haiku" => "claude-haiku-5-5".to_owned(),
+            "claude-haiku-4-5-20251001" => "claude-haiku-4-5".to_owned(),
+            other => other.to_owned(),
+        }
+    }
+
+    /// The fixtures' models offer the catalog's usual efforts.
+    fn offers_effort(&self, _model: &str, effort: &str) -> bool {
+        matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
+    }
+
+    /// The replays write no subagent transcripts.
+    fn subagent_transcript_effort(
+        &mut self,
+        _cwd: Option<&str>,
+        _native_thread_id: &str,
+        _task_id: &str,
+        _completed: bool,
+    ) -> Option<String> {
+        None
+    }
 }
 
 fn runtime() -> ClaudeSessionRuntime<TestHost> {
@@ -415,6 +441,16 @@ fn replays_streamed_text_around_a_command() {
 #[test]
 fn replays_streamed_mcp_tool_calls() {
     assert_replay("claude_mcp_tool_presentation");
+}
+
+#[test]
+fn replays_two_foreground_subagents() {
+    assert_replay("subagent");
+}
+
+#[test]
+fn replays_a_nested_subagent_with_its_model() {
+    assert_replay("claude_nested_subagent_model");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1963,5 +1999,150 @@ fn a_user_stop_keeps_its_interrupted_outcome() {
     assert_eq!(
         event_values(&mut runtime).last().unwrap()["status"],
         "interrupted"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Subagents
+// ---------------------------------------------------------------------------------------------
+
+fn agent_launch(tool_use_id: &str) -> Value {
+    json!({
+        "type": "assistant",
+        "uuid": format!("launch-{tool_use_id}"),
+        "parent_tool_use_id": null,
+        "message": {
+            "id": "msg-root",
+            "model": "claude-sonnet-4-6",
+            "content": [{
+                "type": "tool_use",
+                "id": tool_use_id,
+                "name": "Agent",
+                "input": { "description": "Check", "prompt": "Check the file", "model": "haiku" }
+            }]
+        }
+    })
+}
+
+fn task_started(task_id: &str, tool_use_id: &str) -> Value {
+    json!({
+        "type": "system",
+        "subtype": "task_started",
+        "uuid": format!("started-{task_id}"),
+        "task_id": task_id,
+        "tool_use_id": tool_use_id,
+        "description": "Check",
+        "prompt": "Check the file",
+        "task_type": "local_agent"
+    })
+}
+
+fn child_reply(tool_use_id: &str, text: &str) -> Value {
+    json!({
+        "type": "assistant",
+        "uuid": format!("reply-{text}"),
+        "parent_tool_use_id": tool_use_id,
+        "message": {
+            "id": format!("msg-{text}"),
+            "model": "claude-haiku-4-5-20251001",
+            "content": [{ "type": "text", "text": text }]
+        }
+    })
+}
+
+fn of_type<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    events
+        .iter()
+        .filter(|event| event["type"] == kind)
+        .collect()
+}
+
+#[test]
+fn subagent_frames_wait_for_their_task_started() {
+    let mut runtime = started(1);
+    runtime.handle_message(&agent_launch("toolu_agent"));
+    let launched = event_values(&mut runtime);
+    assert!(of_type(&launched, "subagent.updated").is_empty());
+    // The child's reply arrives before the CLI reports its task.
+    runtime.handle_message(&child_reply("toolu_agent", "CHILD_REPLY"));
+    assert!(event_values(&mut runtime).is_empty());
+    runtime.handle_message(&task_started("task-1", "toolu_agent"));
+    let events = event_values(&mut runtime);
+    let types: Vec<&str> = events
+        .iter()
+        .map(|event| event["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types[0], "app_thread.created");
+    let subagent = &of_type(&events, "subagent.updated")[0]["subagent"];
+    assert_eq!(subagent["status"], "running");
+    // The launch asked for haiku, but the held reply already reported the model the child
+    // runs on, which replaces it.
+    assert_eq!(subagent["model"], "claude-haiku-4-5");
+    let child_thread = subagent["childThreadId"].as_str().unwrap();
+    let reply = of_type(&events, "message.updated")
+        .into_iter()
+        .find(|event| event["message"]["text"] == "CHILD_REPLY")
+        .expect("the held reply is released");
+    assert_eq!(reply["message"]["threadId"], child_thread);
+    assert_eq!(reply["message"]["runId"], Value::Null);
+    // A released frame does not report its model again.
+    assert_eq!(of_type(&events, "subagent.updated").len(), 1);
+}
+
+#[test]
+fn subagent_tool_calls_run_in_the_child_thread_and_end_with_the_process() {
+    let mut runtime = started(1);
+    runtime.handle_message(&agent_launch("toolu_agent"));
+    runtime.handle_message(&task_started("task-1", "toolu_agent"));
+    event_values(&mut runtime);
+    runtime.handle_message(&json!({
+        "type": "assistant",
+        "uuid": "child-call",
+        "parent_tool_use_id": "toolu_agent",
+        "message": {
+            "id": "msg-child",
+            "model": "claude-haiku-4-5",
+            "content": [{ "type": "tool_use", "id": "toolu_read", "name": "Read", "input": { "file_path": "a.txt" } }]
+        }
+    }));
+    let events = event_values(&mut runtime);
+    let node = &of_type(&events, "node.updated")[0]["node"];
+    assert_eq!(node["kind"], "tool_call");
+    assert_eq!(node["runId"], Value::Null);
+    assert_eq!(node["providerTurnId"], Value::Null);
+    let item = &of_type(&events, "turn_item.updated")[0]["turnItem"];
+    // Child items count from 100: the prompt is 100.
+    assert_eq!(item["ordinal"], 101);
+    // The process exits mid-subagent: its call and the subagent fail with it.
+    runtime.query_exited(ClaudeQueryExit::default());
+    let events = event_values(&mut runtime);
+    let ended_call = of_type(&events, "node.updated")
+        .into_iter()
+        .find(|event| event["node"]["kind"] == "tool_call")
+        .expect("the open call ends");
+    assert_eq!(ended_call["node"]["status"], "failed");
+    let subagent = of_type(&events, "subagent.updated");
+    assert_eq!(subagent.last().unwrap()["subagent"]["status"], "failed");
+}
+
+#[test]
+fn subagent_thread_titles_are_short() {
+    use super::subagents::subagent_thread_title;
+    assert_eq!(
+        subagent_thread_title("Parent", Some("  "), " ", 2),
+        "Parent subagent 2"
+    );
+    assert_eq!(
+        subagent_thread_title("Parent", None, " Prompt ", 1),
+        "Prompt"
+    );
+    let long = "x".repeat(80);
+    let title = subagent_thread_title("Parent", Some(&long), "", 1);
+    assert_eq!(title, format!("{}...", "x".repeat(69)));
+    // A surrogate pair at the cut is not split.
+    let emoji = format!("{}😀{}", "y".repeat(68), "z".repeat(10));
+    assert_eq!(
+        subagent_thread_title("Parent", Some(&emoji), "", 1),
+        format!("{}...", "y".repeat(68))
     );
 }

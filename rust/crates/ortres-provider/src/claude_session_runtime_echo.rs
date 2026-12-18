@@ -79,7 +79,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             return;
         }
         for message in &held {
-            self.handle_frame(message, false, None);
+            self.handle_routed(message, false, None);
         }
     }
 
@@ -121,7 +121,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             }
         });
         let Some(prompt_uuid) = gate else {
-            self.handle_frame(message, reports_new_context_window, result_ledger_usage);
+            self.handle_routed(message, reports_new_context_window, result_ledger_usage);
             return;
         };
         let message_type = str_field(message, "type");
@@ -141,7 +141,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 });
             }
             self.release_held_root_frames();
-            self.handle_frame(message, reports_new_context_window, result_ledger_usage);
+            self.handle_routed(message, reports_new_context_window, result_ledger_usage);
             return;
         }
         if let Some(lifecycle) = claude_prompt_lifecycle(message)
@@ -181,7 +181,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             .as_ref()
             .map_or(mode, |query| query.prompt_echo_mode);
         let Some(context) = self.active.as_mut() else {
-            self.handle_frame(message, reports_new_context_window, result_ledger_usage);
+            self.handle_routed(message, reports_new_context_window, result_ledger_usage);
             return;
         };
         if !is_claude_prompt_echo_gated_frame(message) {
@@ -195,7 +195,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     return;
                 }
             }
-            self.handle_frame(message, reports_new_context_window, result_ledger_usage);
+            self.handle_routed(message, reports_new_context_window, result_ledger_usage);
             return;
         }
         context.echo.gated_frames_before_echo += 1;
@@ -219,7 +219,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             return;
         }
         if mode != ClaudePromptEchoMode::Early {
-            self.handle_frame(message, reports_new_context_window, result_ledger_usage);
+            self.handle_routed(message, reports_new_context_window, result_ledger_usage);
             return;
         }
         if message_type != Some("result") {
@@ -227,7 +227,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             return;
         }
         self.release_held_root_frames();
-        self.handle_frame(message, reports_new_context_window, result_ledger_usage);
+        self.handle_routed(message, reports_new_context_window, result_ledger_usage);
     }
 
     fn set_prompt_echo_mode(&mut self, mode: ClaudePromptEchoMode) {
