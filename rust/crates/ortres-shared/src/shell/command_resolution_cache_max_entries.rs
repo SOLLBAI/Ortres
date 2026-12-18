@@ -691,4 +691,38 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn still_visits_a_path_entry_that_differs_only_in_case() {
+        let entries = path_entries_for_platform("C:\\bin;C:\\BIN", "win32");
+        assert_eq!(entries, vec!["C:\\bin".to_owned(), "C:\\BIN".to_owned()]);
+        let extensions = vec![".COM".to_owned(), ".EXE".to_owned()];
+        let candidates = resolve_command_candidates(
+            "definitely-not-installed",
+            "win32",
+            &extensions,
+            path_extname,
+        );
+        assert_eq!(candidates.len(), 4);
+        assert_eq!(entries.len() * candidates.len(), 8);
+    }
+
+    #[test]
+    fn probes_lowercase_candidates_for_windows_path_extensions() {
+        let extensions = vec![".CMD".to_owned()];
+        assert_eq!(
+            resolve_command_candidates("audit-command", "win32", &extensions, path_extname),
+            vec![
+                "audit-command.CMD".to_owned(),
+                "audit-command.cmd".to_owned()
+            ]
+        );
+        assert_eq!(
+            resolve_command_candidates("audit-command.CMD", "win32", &extensions, path_extname),
+            vec![
+                "audit-command.CMD".to_owned(),
+                "audit-command.cmd".to_owned()
+            ]
+        );
+    }
 }

@@ -4,20 +4,14 @@
 
 use std::fs;
 use std::io;
-use std::sync::LazyLock;
 
-use icu_collator::{CollatorBorrowed, options::CollatorOptions};
-use icu_locale_core::locale;
 use ortres_paths::{expand_home_path, is_explicit_relative_path, is_windows_absolute_path};
 use serde_json::{Map, Value};
 
 use crate::metadata::{is_sep, namespaced_path};
 use crate::read_file::{is_plain_root, resolve_absolute, separator};
 
-/// Node's `localeCompare` under an English locale (ortresd only calls `browse` then).
-pub static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> = LazyLock::new(|| {
-    icu_collator::Collator::try_new(locale!("en-US").into(), CollatorOptions::default()).ok()
-});
+pub use crate::collation::COLLATOR;
 
 /// The answer for `partialPath`, resolved against `cwd` when it starts with `./` or `../`.
 pub fn browse(partial_path: &str, cwd: Option<&str>, home: &str) -> Option<Value> {
@@ -58,7 +52,7 @@ pub fn browse(partial_path: &str, cwd: Option<&str>, home: &str) -> Option<Value
         };
         if is_folder {
             // The schema refuses edge whitespace, which ICU compares by rules not ported.
-            if name.trim() != name {
+            if name.trim() != name || !crate::collation::sortable(&name) {
                 return None;
             }
             entries.push((name, full_path));

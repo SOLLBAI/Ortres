@@ -3,6 +3,7 @@ import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { startupHoldScope, teamStartupHold } from "./teamStartupHold";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup, WorkspaceTask } from "./types";
 import { useAgentsWorkspace } from "./useAgentsWorkspace";
 import { seedWorkspace } from "./workspaceData";
@@ -157,7 +158,43 @@ function workspace(taskTitle: string, updatedAt: string): AgentsWorkspaceState {
   };
 }
 
-it("a reload dispatches a queued task after the server copy and Git status load", async () => {
+/**
+ * A hand-off a closed app left with no session. The load fails it in the same step that used to
+ * dispatch the queue, so once it is failed that step has run.
+ */
+const STRANDED: WorkspaceTask = {
+  id: "stranded",
+  agentId: "member",
+  title: "Old hand-off",
+  status: "queued",
+  progress: 0,
+  startedAt: AT,
+  finishedAt: null,
+  result: "",
+  assignedBy: "manager",
+  depth: 1,
+};
+
+function withStranded(state: AgentsWorkspaceState): AgentsWorkspaceState {
+  return { ...state, tasks: [...state.tasks, STRANDED] };
+}
+
+/** Waits for the load's restore step, then checks it started nothing. */
+async function expectNothingStarted(api: () => ReturnType<typeof useAgentsWorkspace> | null) {
+  await vi.waitFor(() =>
+    expect(api()?.state.tasks.find((task) => task.id === "stranded")?.status).toBe("failed"),
+  );
+  expect(api()?.state.tasks.find((task) => task.id === "task")?.status).toBe("queued");
+  expect(mock.startTurn).not.toHaveBeenCalled();
+  expect(api()?.heldTeamIds.has("team")).toBe(true);
+}
+
+/** The team was let go earlier in this app session, so a remounted runtime carries on its work. */
+function releasedThisSession(projectId: string) {
+  teamStartupHold.release(startupHoldScope("env", projectId), "team");
+}
+
+it("a reload starts nothing until Continue all, then dispatches the server copy's queued task", async () => {
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace("Task from local", AT)));
   mock.getTeamWorkspace.mockReturnValue(mock.serverLoad);
   mock.saveTeamWorkspace.mockResolvedValue({ _tag: "Success", value: {} });
@@ -177,13 +214,17 @@ it("a reload dispatches a queued task after the server copy and Git status load"
     mock[name].mockResolvedValue({ _tag: "Success", value: {} });
   }
 
+  const probe: { api: ReturnType<typeof useAgentsWorkspace> | null } = { api: null };
   function Probe({ gitStatusResolved }: { gitStatusResolved: boolean }) {
-    useAgentsWorkspace({
+    const api = useAgentsWorkspace({
       environmentId: "env",
       projectId: "project",
       workspaceRoot: "/repo",
       isGitRepo: true,
       gitStatusResolved,
+    });
+    useEffect(() => {
+      probe.api = api;
     });
     return null;
   }
@@ -198,10 +239,19 @@ it("a reload dispatches a queued task after the server copy and Git status load"
   // The server's copy is newer and holds a different task; that is the one that must run.
   mock.resolveServerLoad({
     _tag: "Success",
-    value: { state: JSON.stringify(workspace("Task from server", LATER)), olderMessages: [] },
+    value: {
+      state: JSON.stringify(withStranded(workspace("Task from server", LATER))),
+      olderMessages: [],
+    },
   });
 
+  // Loaded, with a free member and a queued task: the team still waits for the user.
+  await expectNothingStarted(() => probe.api);
+  expect(probe.api?.state.tasks[0]?.title).toBe("Task from server");
+
+  probe.api?.continueTeam("team");
   await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(probe.api?.heldTeamIds.has("team")).toBe(false));
   const input = mock.startTurn.mock.calls[0]?.[0] as {
     input: {
       message: { text: string };
@@ -211,6 +261,64 @@ it("a reload dispatches a queued task after the server copy and Git status load"
   expect(input.input.message.text).toContain("Task from server");
   expect(input.input.message.text).not.toContain("Task from local");
   expect(input.input.bootstrap?.prepareWorktree?.requireWorktree).toBe(true);
+});
+
+/** Loads a held team (queued task, free member) and returns the hook's latest value. */
+async function heldTeam(projectId: string, teamGroup: Partial<WorkspaceGroup> = {}) {
+  resetTeamMocks();
+  mock.getTeamWorkspace.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      state: JSON.stringify({
+        ...withStranded(workspace("Fix issue #1974", AT)),
+        projectId,
+        groups: [{ ...group, ...teamGroup }],
+      }),
+      olderMessages: [],
+    },
+  });
+  const probe: { api: ReturnType<typeof useAgentsWorkspace> | null } = { api: null };
+  function Probe() {
+    const api = useAgentsWorkspace({
+      environmentId: "env",
+      projectId,
+      workspaceRoot: "/repo",
+      isGitRepo: true,
+      gitStatusResolved: true,
+    });
+    useEffect(() => {
+      probe.api = api;
+    });
+    return null;
+  }
+  const screen = await render(<Probe />);
+  await expectNothingStarted(() => probe.api);
+  return { screen, probe };
+}
+
+const startedTexts = () =>
+  mock.startTurn.mock.calls.map(
+    (call) => (call[0] as { input: { message: { text: string } } }).input.message.text,
+  );
+
+it("the user's own message to a held team lets its queued work go out", async () => {
+  const { screen, probe } = await heldTeam("project-held-message", { replyDelaySeconds: 0 });
+  await using _screen = screen;
+  probe.api?.queueGroupMessage({ groupId: "team", agentId: "manager", text: "Status?" });
+  await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalledTimes(2));
+  expect(startedTexts().some((text) => text.includes("Status?"))).toBe(true);
+  expect(startedTexts().some((text) => text.includes("Fix issue #1974"))).toBe(true);
+});
+
+it("resuming a member of a held team lets the team go", async () => {
+  const { screen, probe } = await heldTeam("project-held-resume");
+  await using _screen = screen;
+  // Pausing is no release: the queued task stays put.
+  const paused = probe.api?.updateAgent("member", { pausedByUser: true });
+  expect(paused?.tasks.find((task) => task.id === "task")?.status).toBe("queued");
+  probe.api?.updateAgent("member", { pausedByUser: false });
+  await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalledTimes(1));
+  expect(startedTexts()[0]).toContain("Fix issue #1974");
 });
 
 it("a member whose kept worktree was cleaned up starts its next task in a fresh one", async () => {
@@ -263,6 +371,7 @@ it("a member whose kept worktree was cleaned up starts its next task in a fresh 
     },
   });
 
+  releasedThisSession("project-kept");
   function Probe() {
     useAgentsWorkspace({
       environmentId: "env",
@@ -339,6 +448,7 @@ async function memberTurnFor(input: {
       olderMessages: [],
     },
   });
+  releasedThisSession(input.projectId);
   function Probe() {
     useAgentsWorkspace({
       environmentId: "env",
@@ -450,6 +560,7 @@ it("a reload with unsaved local edits restores them from the migrated browser co
     value: { state: JSON.stringify(workspace("Task from server", AT)), olderMessages: [] },
   });
 
+  releasedThisSession("project-2");
   function Probe() {
     useAgentsWorkspace({
       environmentId: "env",
@@ -653,6 +764,9 @@ it("Stop all holds runs for Continue, and the user's next message clears them", 
   team.interrupted("manager");
   await vi.waitFor(() => expect(team.requestOf("member")?.interrupted).toBeDefined());
   expect(team.requestOf("manager")?.interrupted).toBeDefined();
+  // Stop all holds the team, not its members: nobody is left paused once it is let go.
+  expect(team.api().heldTeamIds.has("team")).toBe(true);
+  expect(team.api().state.agents.some((agent) => agent.pausedByUser === true)).toBe(false);
   // The manager hears of the stop at once, so it does not count on the member.
   expect(team.repliesTo("manager").map((reply) => reply.text.split("\n")[0])).toEqual([
     "[The user stopped this run; it waits for the user to press Continue or Dismiss. Do not restart it or hand its task to anyone else unless the user asks]",
@@ -670,6 +784,7 @@ it("Stop all holds runs for Continue, and the user's next message clears them", 
   expect(text.split("The user stopped this run before it finished")).toHaveLength(2);
   expect(text).toContain("member half done");
   expect(text).not.toContain("waits for the user to press Continue or Dismiss");
+  expect(team.api().heldTeamIds.has("team")).toBe(false);
 });
 
 it("retries a failed member's request in the same session and puts its task back to running", async () => {
