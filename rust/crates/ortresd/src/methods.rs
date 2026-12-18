@@ -1197,6 +1197,10 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let request = crate::turn_diff::Request::turn(&payload).ok_or_else(gate)?;
+                // Files are ordered by `localeCompare` (apps/server/src/checkpointing/Diffs.ts:34).
+                if !english_collation {
+                    return Err(hand_back_because(HandBack::Locale));
+                }
                 answer_turn_diff(db, git, request).await
             }
             .boxed()
@@ -1208,6 +1212,10 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let request = crate::turn_diff::Request::full_thread(&payload).ok_or_else(gate)?;
+                // Files are ordered by `localeCompare` (apps/server/src/checkpointing/Diffs.ts:34).
+                if !english_collation {
+                    return Err(hand_back_because(HandBack::Locale));
+                }
                 answer_turn_diff(db, git, request).await
             }
             .boxed()
@@ -1519,8 +1527,11 @@ pub fn router(
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
-                match tokio::task::spawn_blocking(move || list_entries::list(&cwd, &directory_path))
-                    .await
+                let git = git.as_deref().map(str::to_string);
+                match tokio::task::spawn_blocking(move || {
+                    list_entries::list(git.as_deref(), &cwd, &directory_path)
+                })
+                .await
                 {
                     Ok(Ok(value)) => Ok(value),
                     Ok(Err(error)) => Err(Failure::Fail(error)),
