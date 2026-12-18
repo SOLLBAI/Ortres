@@ -11,6 +11,10 @@ Each `<name>.ndjson` line is either
   adapter (the replay's temporary cwd is written as `<cwd>`), or
 - `{"event": ...}`: one event, in emission order.
 
+The first line is `{"call": "openSession", "input": ...}`: the session record the adapter built,
+which its `provider_session.updated` events (the startup phase) re-emit. `golden.mjs` replaces the
+replay's temporary cwd with `<cwd>` in every line.
+
 `claude_session_runtime_tests.rs` walks the same transcript the way the replay query runner does
 (`query.open` starts a process, `prompt.offer` starts the next recorded turn, `query.interrupt`
 interrupts it, inbound frames are SDK messages, `runtime_exit` ends the process), feeds the
@@ -31,7 +35,8 @@ ORTRES_SRC=file:///<checkout>/apps/server/src/ node record.mts \
   queued_turn tool_call_workspace_never web_search turn_interrupt_restart claude_idle_resume \
   multi_turn_restart > out2.tsv
 ORTRES_SRC=file:///<checkout>/apps/server/src/ node record.mts \
-  tool_call_read_only_on_request tool_call_restricted_granular > out3.tsv
+  tool_call_read_only_on_request tool_call_restricted_granular tool_call_denied_write \
+  command_output_streaming claude_mcp_tool_presentation > out3.tsv
 node golden.mjs out.tsv <repo>/rust/fixtures/claude_session_runtime
 node golden.mjs out2.tsv <repo>/rust/fixtures/claude_session_runtime
 node golden.mjs out3.tsv <repo>/rust/fixtures/claude_session_runtime
@@ -49,4 +54,7 @@ which leaves its target alone).
 
 Recorded on Windows with Node 24.21. `claude_result_is_error` ends with an unrelated assertion of
 the TS fixture test (`expected 'missing' to equal 'ready'`, a checkpoint check after the run on this
-machine); every adapter event is emitted before it.
+machine); every adapter event is emitted before it. `command_output_streaming` likewise ends with the fixture test's own
+`the running command must stream its output` assertion: the CLI's live output file is not read on
+this machine (and task output tails are not ported). The adapter events before it are recorded
+as they were emitted.
