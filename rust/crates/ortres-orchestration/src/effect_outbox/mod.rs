@@ -2,6 +2,8 @@
 
 //! Port of `apps/server/src/orchestration-v2/EffectOutbox.ts` lines 1–300.
 
+pub mod row_to_effect;
+
 use std::future::Future;
 use std::pin::Pin;
 
