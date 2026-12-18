@@ -1772,6 +1772,7 @@ name = "ortres-orchestration"
 version = "0.1.0"
 dependencies = [
  "futures",
+ "ortres-provider",
  "pretty_assertions",
  "rusqlite",
  "serde",

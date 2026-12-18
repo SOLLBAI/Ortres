@@ -19,6 +19,7 @@ pub mod session_admission;
 pub mod thread_deletion;
 pub mod thread_fork_service;
 pub mod thread_history_paging;
+pub mod tool_output_image_bytes;
 pub mod turn_item_position_store;
 pub mod user_facing_errors;
 pub mod workflow_agent_answers;
