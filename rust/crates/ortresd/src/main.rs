@@ -1,6 +1,8 @@
 mod active_shell_index;
 mod active_threads;
 mod agent_sessions;
+#[path = "provider/antigravity_callback.rs"]
+mod antigravity_callback;
 mod assets;
 #[path = "auth/utils.rs"]
 mod auth_utils;
