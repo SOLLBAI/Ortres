@@ -113,7 +113,7 @@ fn imported_paths_for_line(line: &str) -> Vec<String> {
         let rest = &chars[p..];
         let rest_str: String = rest.iter().collect();
         let lower = rest_str.to_lowercase();
-        let after;
+        let mut after = 0usize;
         if lower.starts_with("from") {
             after = 4;
         } else if lower.starts_with("import") {
@@ -230,10 +230,10 @@ fn tested_source_position(path: &str, source_positions: &HashMap<String, usize>)
     let mut name = base_name(path).to_owned();
     let mut cut_idx: Option<usize> = None;
     for needle in [".test.", ".spec."] {
-        if let Some(idx) = name.find(needle)
-            && cut_idx.is_none_or(|c| idx < c)
-        {
-            cut_idx = Some(idx);
+        if let Some(idx) = name.find(needle) {
+            if cut_idx.is_none_or(|c| idx < c) {
+                cut_idx = Some(idx);
+            }
         }
     }
     if let Some(idx) = cut_idx {
@@ -371,15 +371,19 @@ pub fn order_diff_files_for_review<F: OrderableDiffFile>(files: &[F]) -> Vec<&F>
         }
         let mut mapped = HashSet::new();
         for spec in all_specs {
-            let target = by_module_path
-                .get(&spec)
-                .or_else(|| by_module_path.get(&format!("{}/index", spec)))
-                .or_else(|| by_module_name.get(&module_name(&spec)))
-                .cloned();
-            if let Some(t) = target
-                && t != *path
-            {
-                mapped.insert(t);
+            let target = if let Some(p) = by_module_path.get(&spec) {
+                Some(p.clone())
+            } else if let Some(p) = by_module_path.get(&format!("{}/index", spec)) {
+                Some(p.clone())
+            } else if let Some(p) = by_module_name.get(&module_name(&spec)) {
+                Some(p.clone())
+            } else {
+                None
+            };
+            if let Some(t) = target {
+                if t != *path {
+                    mapped.insert(t);
+                }
             }
         }
         if !mapped.is_empty() {
@@ -470,15 +474,15 @@ mod tests {
 
     #[test]
     fn cases() {
-        let source = ["src/app.ts", "src/dist.ts", "src/testing.ts"];
-        let tests = [
+        let source = vec!["src/app.ts", "src/dist.ts", "src/testing.ts"];
+        let tests = vec![
             "src/__tests__/app.ts",
             "src/app.spec.tsx",
             "src/app.test.ts",
             "test/app.ts",
             "tests/helpers/app.ts",
         ];
-        let generated = [
+        let generated = vec![
             "apps/web/package-lock.json",
             "dist/app.js",
             "packages/core/vendor/lib.js",
