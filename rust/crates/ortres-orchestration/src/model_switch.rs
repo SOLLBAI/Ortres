@@ -24,28 +24,30 @@ pub enum ProviderOptionValue {
     Bool(bool),
 }
 
+fn string_value_of(v: &ProviderOptionValue) -> String {
+    match v {
+        ProviderOptionValue::String(s) => s.clone(),
+        ProviderOptionValue::Bool(b) => b.to_string(),
+    }
+}
+
 fn canonical_options(selection: &ModelSelection) -> Vec<(String, ProviderOptionValue)> {
     let mut opts: Vec<(String, ProviderOptionValue)> = selection
         .options
         .as_ref()
         .map(|o| o.iter().map(|s| (s.id.clone(), s.value.clone())).collect())
         .unwrap_or_default();
+    // TS: copySorted(..., (left, right) => idOrder !==0 ? idOrder : String(leftValue).localeCompare(String(rightValue)))
+    // String(value) in JS: String(true) = "true", String("true") = "true", so same string for true and "true"
+    // Sort is stable, so equal String(value) keeps original order
     opts.sort_by(|a, b| {
         let ord = a.0.cmp(&b.0);
         if ord != std::cmp::Ordering::Equal {
             ord
         } else {
-            // Compare by type and value strictly
-            match (&a.1, &b.1) {
-                (ProviderOptionValue::String(s1), ProviderOptionValue::String(s2)) => s1.cmp(s2),
-                (ProviderOptionValue::Bool(b1), ProviderOptionValue::Bool(b2)) => b1.cmp(b2),
-                (ProviderOptionValue::String(_), ProviderOptionValue::Bool(_)) => {
-                    std::cmp::Ordering::Less
-                }
-                (ProviderOptionValue::Bool(_), ProviderOptionValue::String(_)) => {
-                    std::cmp::Ordering::Greater
-                }
-            }
+            let sa = string_value_of(&a.1);
+            let sb = string_value_of(&b.1);
+            sa.cmp(&sb)
         }
     });
     opts
@@ -486,6 +488,47 @@ mod tests {
             }]),
         };
         assert!(model_selections_equal(&with_bool, &with_bool2));
+    }
+
+    #[test]
+    fn same_id_with_bool_and_string_order_matters() {
+        // TS sort stable by String(value), so [true, "true"] and ["true", true] same ID keep original order
+        // and are considered different because strict equality checks type at same index
+        let selection_a = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: "opt".to_string(),
+                    value: ProviderOptionValue::Bool(true),
+                },
+                ProviderOptionSelection {
+                    id: "opt".to_string(),
+                    value: ProviderOptionValue::String("true".to_string()),
+                },
+            ]),
+        };
+        let selection_b = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: "opt".to_string(),
+                    value: ProviderOptionValue::String("true".to_string()),
+                },
+                ProviderOptionSelection {
+                    id: "opt".to_string(),
+                    value: ProviderOptionValue::Bool(true),
+                },
+            ]),
+        };
+        // With stable sort by String(value) = "true" for both, order preserved, so [true, "true"] vs ["true", true] remain different order
+        // Then strict equality compares Bool true vs String "true" at index 0 -> different -> not equal
+        // Previous Rust impl sorted by type String < Bool, so both would become [String "true", Bool true] same order and be considered equal (bug)
+        assert!(
+            !model_selections_equal(&selection_a, &selection_b),
+            "[true, \"true\"] vs [\"true\", true] same ID should be different per TS stable sort"
+        );
     }
 
     #[test]
