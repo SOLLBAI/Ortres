@@ -1053,7 +1053,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
             let settings = get_settings_source.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                // The same for every `SettingsClient`: nothing it answers has a secret.
+                // The same for every `SettingsClient`: nothing it answers holds a secret, and
+                // provider environment variables are redacted the same way for every client.
                 read_db(move || {
                     crate::server_settings::get_settings(&settings.path, settings.managed_policy)
                 })
