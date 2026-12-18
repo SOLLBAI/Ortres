@@ -615,6 +615,8 @@ export function useAgentsWorkspace(input: {
           refName: branch as never,
           startPoint: startPoint as never,
           switchRef: true,
+          // The last task's build output (cargo's target can reach gigabytes) is not this task's.
+          clearCaches: true,
         },
       });
       if (created._tag !== "Success") return forget();
