@@ -159,6 +159,7 @@ mod scheduling {
     pub mod due_hint;
 }
 mod server_activation;
+mod server_lifecycle_events;
 mod server_settings;
 mod settings_models;
 mod settings_nested;
