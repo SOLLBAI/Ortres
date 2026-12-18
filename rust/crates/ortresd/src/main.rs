@@ -75,6 +75,7 @@ mod proxy;
 mod request_url;
 mod review_commits;
 mod rpc_scopes;
+mod server_lifecycle_events;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
