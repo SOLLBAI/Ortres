@@ -99,7 +99,7 @@ import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@ortres/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@ortres/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
-import type { ChangeRequest } from "@ortres/contracts";
+import type { ChangeRequest, WorktreeSubmodules } from "@ortres/contracts";
 
 export interface GitActionProgressReporter {
   readonly publish: (event: GitActionProgressEvent) => Effect.Effect<void, never>;
@@ -152,6 +152,17 @@ export class GitManager extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
+    /**
+     * After a worktree with a new branch cut from a base: hands the base recorded for `branch`
+     * to the host (`recordBranchBase`). Best-effort; never fails.
+     */
+    readonly shareBranchBase: (cwd: string, branch: string) => Effect.Effect<void>;
+    /** The settings `createWorktree` without options passes to the driver for `input`. */
+    readonly worktreeCreationOptions: (input: VcsCreateWorktreeInput) => Effect.Effect<{
+      readonly worktreesDirectory: string;
+      readonly fastCheckout?: boolean;
+      readonly submodules: WorktreeSubmodules | null;
+    }>;
     readonly status: (
       input: VcsStatusInput,
     ) => Effect.Effect<VcsStatusResult, GitManagerServiceError>;
@@ -962,16 +973,24 @@ export const make = Effect.gen(function* () {
     Stream.runForEach(() => gitCore.clearWorktreeCheckoutCache),
     Effect.forkScoped,
   );
+  const projectSubmodules = (input: VcsCreateWorktreeInput) =>
+    projectSettingsFor(input).pipe(
+      Effect.map(({ settings }) => settings.worktreeSubmodules),
+      Effect.orElseSucceed(() => null),
+    );
+  const worktreeCreationOptions: GitManager["Service"]["worktreeCreationOptions"] = Effect.fn(
+    "GitManager.worktreeCreationOptions",
+  )(function* (input) {
+    return {
+      ...(yield* readWorktreeCreationSettings),
+      submodules: yield* projectSubmodules(input),
+    };
+  });
   const createWorktree: GitManager["Service"]["createWorktree"] = Effect.fn(
     "GitManager.createWorktree",
   )(function* (input, options) {
     const submodules =
-      options?.submodules !== undefined
-        ? options.submodules
-        : yield* projectSettingsFor(input).pipe(
-            Effect.map(({ settings }) => settings.worktreeSubmodules),
-            Effect.orElseSucceed(() => null),
-          );
+      options?.submodules !== undefined ? options.submodules : yield* projectSubmodules(input);
     const result = yield* gitCore.createWorktree(input, {
       ...(yield* readWorktreeCreationSettings),
       ...options,
@@ -4312,6 +4331,8 @@ export const make = Effect.gen(function* () {
 
   return GitManager.of({
     createWorktree,
+    shareBranchBase,
+    worktreeCreationOptions,
     localStatus,
     remoteStatus,
     status,

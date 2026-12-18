@@ -1,0 +1,6 @@
+[
+  {
+    "options": { "limit": 2 },
+    "result": { "error": "ProjectionStoreThreadNotFoundError", "threadId": "nosuch" }
+  }
+]

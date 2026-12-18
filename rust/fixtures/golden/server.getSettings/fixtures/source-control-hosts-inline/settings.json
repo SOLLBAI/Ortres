@@ -1,0 +1,7 @@
+{
+  "projectSettingsFolded": true,
+  "sourceControlHosts": {
+    "github": { "tokens": { "github.com": "fake-github-inline-0005" } },
+    "bitbucket": { "email": "fake@bitbucket.example.test", "apiToken": "fake-bitbucket-inline-0005" }
+  }
+}

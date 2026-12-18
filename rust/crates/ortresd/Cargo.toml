@@ -10,22 +10,31 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 futures = "0.3"
 hex = "0.4"
 hmac = "0.12"
+icu_collator = "2.4"
+icu_locale_core = "2"
+jiff.workspace = true
 fff-search = { version = "=0.11.0", default-features = false, features = ["ripgrep"] }
 notify = "=9.0.0-rc.4"
 ortres-db = { path = "../ortres-db" }
 ortres-fs = { path = "../ortres-fs" }
 ortres-paths = { path = "../ortres-paths" }
 ortres-protocol = { path = "../ortres-protocol" }
+ortres-shared = { path = "../ortres-shared" }
+ortres-store = { path = "../ortres-store" }
+p256.workspace = true
 rusqlite = "0.44"
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "http2", "rustls-tls-manual-roots"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1.0", features = ["preserve_order"] }
+serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.10"
 subtle = "2.6"
 tempfile = "3.11"
 tokio = { version = "1", default-features = false, features = ["rt","rt-multi-thread","net","macros","sync","time","process","io-util","signal"] }
 tokio-tungstenite = "0.27"
 uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["process"] }

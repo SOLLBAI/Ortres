@@ -1,0 +1,14 @@
+{
+  "cloudSpeechCredentials": {
+    "openai": "••••••",
+    "openrouter": "••••••"
+  },
+  "projectSettingsFolded": true,
+  "idleCompaction": "onReturn",
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    }
+  }
+}

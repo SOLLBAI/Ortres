@@ -1,0 +1,6 @@
+{
+  "projectSettingsFolded": true,
+  "textGenerators": {
+    "inline": { "kind": "anthropic", "baseUrl": "https://inline.example.test", "apiKey": "fake-text-generator-inline-0001", "enabled": false }
+  }
+}

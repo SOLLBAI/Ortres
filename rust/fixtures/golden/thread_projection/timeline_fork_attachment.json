@@ -1,0 +1,306 @@
+[
+  {
+    "options": { "attachmentId": "att-tf2-1", "limit": 1 },
+    "result": {
+      "items": [
+        {
+          "position": 10,
+          "visibility": "local",
+          "sourceThreadId": "tf2",
+          "sourceItemId": "item-tf2-1",
+          "item": {
+            "id": "item-tf2-1",
+            "threadId": "tf2",
+            "runId": "run-f2a",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:01:00.000Z",
+            "completedAt": "2026-01-01T00:01:00.000Z",
+            "updatedAt": "2026-01-01T00:01:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": [
+              {
+                "type": "image",
+                "id": "att-tf2-1",
+                "name": "shot.png",
+                "mimeType": "image/png",
+                "sizeBytes": 10
+              }
+            ]
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "attachmentId": "att-tf1-1", "limit": 1 },
+    "result": {
+      "items": [
+        {
+          "position": 6,
+          "visibility": "inherited",
+          "sourceThreadId": "tf1",
+          "sourceItemId": "item-tf1-1",
+          "item": {
+            "id": "item-tf1-1",
+            "threadId": "tf1",
+            "runId": "run-f1a",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:01:00.000Z",
+            "completedAt": "2026-01-01T00:01:00.000Z",
+            "updatedAt": "2026-01-01T00:01:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": [
+              {
+                "type": "file",
+                "id": "att-tf1-1",
+                "name": "notes.txt",
+                "mimeType": "text/plain",
+                "sizeBytes": 5,
+                "source": { "_tag": "pasted-text" }
+              }
+            ]
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "attachmentId": "att-ts-1", "limit": 1 },
+    "result": {
+      "items": [
+        {
+          "position": 0,
+          "visibility": "inherited",
+          "sourceThreadId": "ts",
+          "sourceItemId": "item-ts-1",
+          "item": {
+            "id": "item-ts-1",
+            "threadId": "ts",
+            "runId": "run-s1",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:01:00.000Z",
+            "completedAt": "2026-01-01T00:01:00.000Z",
+            "updatedAt": "2026-01-01T00:01:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": [
+              {
+                "type": "image",
+                "id": "att-ts-1",
+                "name": "shot.png",
+                "mimeType": "image/png",
+                "sizeBytes": 10
+              }
+            ]
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "attachmentId": "att-ts-late", "limit": 1 },
+    "result": { "items": [], "totalItems": 13, "hasMore": false, "hasEarlier": false }
+  },
+  {
+    "options": { "attachmentId": "att-missing", "limit": 1 },
+    "result": { "items": [], "totalItems": 13, "hasMore": false, "hasEarlier": false }
+  },
+  {
+    "options": { "attachmentId": "att-ts-1", "limit": 0 },
+    "result": { "items": [], "totalItems": 13, "hasMore": true, "hasEarlier": false }
+  },
+  {
+    "options": { "attachmentId": "att-ts-1", "afterPosition": 0, "limit": 1 },
+    "result": { "items": [], "totalItems": 13, "hasMore": false, "hasEarlier": true }
+  },
+  {
+    "options": { "attachmentId": "att-tf1-1", "beforePosition": "Infinity", "limit": 1 },
+    "result": {
+      "items": [
+        {
+          "position": 6,
+          "visibility": "inherited",
+          "sourceThreadId": "tf1",
+          "sourceItemId": "item-tf1-1",
+          "item": {
+            "id": "item-tf1-1",
+            "threadId": "tf1",
+            "runId": "run-f1a",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:01:00.000Z",
+            "completedAt": "2026-01-01T00:01:00.000Z",
+            "updatedAt": "2026-01-01T00:01:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": [
+              {
+                "type": "file",
+                "id": "att-tf1-1",
+                "name": "notes.txt",
+                "mimeType": "text/plain",
+                "sizeBytes": 5,
+                "source": { "_tag": "pasted-text" }
+              }
+            ]
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "attachmentId": "att-tf2-1", "view": "activity", "limit": 3 },
+    "result": {
+      "items": [
+        {
+          "position": 10,
+          "visibility": "local",
+          "sourceThreadId": "tf2",
+          "sourceItemId": "item-tf2-1",
+          "item": {
+            "id": "item-tf2-1",
+            "threadId": "tf2",
+            "runId": "run-f2a",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:01:00.000Z",
+            "completedAt": "2026-01-01T00:01:00.000Z",
+            "updatedAt": "2026-01-01T00:01:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": [
+              {
+                "type": "image",
+                "id": "att-tf2-1",
+                "name": "shot.png",
+                "mimeType": "image/png",
+                "sizeBytes": 10
+              }
+            ]
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "attachmentId": "att-ts-1", "itemId": "item-ts-1", "limit": 1 },
+    "result": {
+      "items": [
+        {
+          "position": 0,
+          "visibility": "inherited",
+          "sourceThreadId": "ts",
+          "sourceItemId": "item-ts-1",
+          "item": {
+            "id": "item-ts-1",
+            "threadId": "ts",
+            "runId": "run-s1",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:01:00.000Z",
+            "completedAt": "2026-01-01T00:01:00.000Z",
+            "updatedAt": "2026-01-01T00:01:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": [
+              {
+                "type": "image",
+                "id": "att-ts-1",
+                "name": "shot.png",
+                "mimeType": "image/png",
+                "sizeBytes": 10
+              }
+            ]
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "attachmentId": "att-ts-1", "itemId": "item-ts-2", "limit": 1 },
+    "result": { "items": [], "totalItems": 13, "hasMore": false, "hasEarlier": false }
+  }
+]

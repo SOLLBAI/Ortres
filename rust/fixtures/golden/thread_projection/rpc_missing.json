@@ -1,0 +1,15 @@
+{
+  "error": {
+    "_tag": "OrchestrationV2GetThreadProjectionError",
+    "threadId": "missing",
+    "message": "Failed to load orchestration V2 thread missing",
+    "cause": {
+      "name": "OrchestratorProjectionError",
+      "message": "Failed to load orchestration projection for thread missing.",
+      "cause": {
+        "name": "ProjectionStoreThreadNotFoundError",
+        "message": "No orchestration projection exists for thread missing."
+      }
+    }
+  }
+}

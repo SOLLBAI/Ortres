@@ -1,0 +1,79 @@
+[
+  {
+    "options": { "limit": 2 },
+    "result": {
+      "items": [
+        {
+          "position": 0,
+          "visibility": "local",
+          "sourceThreadId": "tbroken",
+          "sourceItemId": "item-tb-1",
+          "item": {
+            "id": "item-tb-1",
+            "threadId": "tbroken",
+            "runId": "run-b1",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:01:00.000Z",
+            "completedAt": "2026-01-01T00:01:00.000Z",
+            "updatedAt": "2026-01-01T00:01:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": []
+          }
+        },
+        {
+          "position": 1,
+          "visibility": "local",
+          "sourceThreadId": "tbroken",
+          "sourceItemId": "item-tb-2",
+          "item": {
+            "id": "item-tb-2",
+            "threadId": "tbroken",
+            "runId": "run-b1",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 2,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:02:00.000Z",
+            "completedAt": "2026-01-01T00:02:00.000Z",
+            "updatedAt": "2026-01-01T00:02:00.000Z",
+            "type": "assistant_message",
+            "messageId": "msg:2",
+            "text": "answer",
+            "streaming": false
+          }
+        }
+      ],
+      "totalItems": 3,
+      "hasMore": true,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "limit": 3 },
+    "result": { "error": "ProjectionStoreReadError", "threadId": "tbroken" }
+  },
+  {
+    "options": { "beforePosition": "Infinity", "limit": 1 },
+    "result": { "error": "ProjectionStoreReadError", "threadId": "tbroken" }
+  },
+  {
+    "options": { "itemId": "item-tb-3", "limit": 1 },
+    "result": { "error": "ProjectionStoreReadError", "threadId": "tbroken" }
+  }
+]

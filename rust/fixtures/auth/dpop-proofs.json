@@ -1,0 +1,1268 @@
+{
+  "note": "Recorded from packages/shared/src/dpop.ts with freshly generated test keys.",
+  "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+  "thumbprintCases": [
+    {
+      "jwk": {
+        "kty": "EC",
+        "x": "U8KeE_AUdFvnXHZxP8bs-G_kGa3fz2AZtO_2o2vYH1Q",
+        "y": "BVHS16CIYPU0lX3oVhmBNqfT4fuRW3N-P452Uk5zE3k",
+        "crv": "P-256"
+      },
+      "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE"
+    },
+    {
+      "jwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "a\"\\\u0001b",
+        "y": "ü/ "
+      },
+      "thumbprint": "UD2xbtXRbbf6cR2Z4vaZgf1GaBdkNuqKMzwN4Krluyo"
+    }
+  ],
+  "accessTokenHashes": [
+    {
+      "token": "",
+      "hash": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+    },
+    {
+      "token": "test-access-token",
+      "hash": "WXSA1LYsphIZPxnnP-TMOtF_C_nPwWp8v0tQZBMcSAU"
+    },
+    {
+      "token": "ü😀",
+      "hash": "SA7sKskGdf1I3kWTtGd-Bj1PueF8vDNcrfx1jz09YKw"
+    }
+  ],
+  "replayKeys": [
+    {
+      "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+      "jti": "proof-1",
+      "key": "oADTZxS1h9P0k0f7j3dXw9q872fo2z2-TcYTLFREfGc"
+    },
+    {
+      "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+      "jti": "ü😀:x",
+      "key": "cFHY0KH8BOJWdApCSjXZl0NUQyN_f2cMKpUf354jofs"
+    }
+  ],
+  "cases": [
+    {
+      "name": "valid",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "valid with thumbprint",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg",
+        "expectedThumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "lowercase request method",
+      "input": {
+        "method": "post",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "wrong thumbprint",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg",
+        "expectedThumbprint": "other-thumbprint"
+      },
+      "result": {
+        "ok": false,
+        "code": "key_mismatch",
+        "reason": "DPoP key thumbprint mismatch."
+      }
+    },
+    {
+      "name": "wrong thumbprint before method",
+      "input": {
+        "method": "GET",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg",
+        "expectedThumbprint": "x"
+      },
+      "result": {
+        "ok": false,
+        "code": "key_mismatch",
+        "reason": "DPoP key thumbprint mismatch."
+      }
+    },
+    {
+      "name": "null proof",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": null
+      },
+      "result": {
+        "ok": false,
+        "code": "missing_proof",
+        "reason": "Missing DPoP proof."
+      }
+    },
+    {
+      "name": "empty proof",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": ""
+      },
+      "result": {
+        "ok": false,
+        "code": "missing_proof",
+        "reason": "Missing DPoP proof."
+      }
+    },
+    {
+      "name": "blank proof",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": " \t\n ﻿"
+      },
+      "result": {
+        "ok": false,
+        "code": "missing_proof",
+        "reason": "Missing DPoP proof."
+      }
+    },
+    {
+      "name": "two parts",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP compact JWT."
+      }
+    },
+    {
+      "name": "four parts",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg.x"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP compact JWT."
+      }
+    },
+    {
+      "name": "empty middle part",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19..NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP compact JWT."
+      }
+    },
+    {
+      "name": "empty signature part",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0."
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP compact JWT."
+      }
+    },
+    {
+      "name": "header bad base64",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "@@@.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_proof",
+        "reason": "Invalid DPoP proof."
+      }
+    },
+    {
+      "name": "payload bad base64",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.a.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_proof",
+        "reason": "Invalid DPoP proof."
+      }
+    },
+    {
+      "name": "header bad base64 and payload bad json",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "@@@.ew.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_proof",
+        "reason": "Invalid DPoP proof."
+      }
+    },
+    {
+      "name": "header bad json",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "ew.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "payload bad json",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.ew.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT payload."
+      }
+    },
+    {
+      "name": "header and payload bad json",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "ew.ew.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "header array",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "WzFd.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.7FM8wzGDlfmpSCdokGBUk10sMg5hthKdj9CaL5bjz0-AE9J9qiPKTNnT_QcCJwHmgK8Z1AXnwrYDyPwMxJQUqg"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "header wrong typ",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIsImp3ayI6eyJrdHkiOiJFQyIsIngiOiJVOEtlRV9BVWRGdm5YSFp4UDhicy1HX2tHYTNmejJBWnRPXzJvMnZZSDFRIiwieSI6IkJWSFMxNkNJWVBVMGxYM29WaG1CTnFmVDRmdVJXM04tUDQ1MlVrNXpFM2siLCJjcnYiOiJQLTI1NiJ9fQ.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.qa8LksiuqYhYgzgRvf3eEQ-AZ_C4JqrlQAuoRetqK_QdxAwego-O4u8DTHlvKx8kJ9nxQO-JzHVlqo1IuEfWQA"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "header wrong alg",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMzg0IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.uuunVGcJ43k7HYocQzLKt1le7jfe90baLV6CnEOUoGAcpXfBOC5M8YuYVHGOsv4xuFONOlCBhJxrhN0ohWh-eg"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "header alg none",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6Im5vbmUiLCJqd2siOnsia3R5IjoiRUMiLCJ4IjoiVThLZUVfQVVkRnZuWEhaeFA4YnMtR19rR2EzZnoyQVp0T18ybzJ2WUgxUSIsInkiOiJCVkhTMTZDSVlQVTBsWDNvVmhtQk5xZlQ0ZnVSVzNOLVA0NTJVazV6RTNrIiwiY3J2IjoiUC0yNTYifX0.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.O1Ued_bPy04k5MH0t1242uu8qUBHjAytEZ5NI2QNeYyyGqXFAb8GskCHa7HW-7P2e6SEQPpnsPCUavypv7HD1g"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "header missing jwk",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2In0.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.aH5c9bRpOsbULkJgFplUPcU3XhLJ9e3xksIS7tTffxjXqkq6SvrBvYPvmL_fBxTz9qes4fvNG7WuiYxp_-JvSw"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "jwk wrong kty",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IlJTQSIsIngiOiJVOEtlRV9BVWRGdm5YSFp4UDhicy1HX2tHYTNmejJBWnRPXzJvMnZZSDFRIiwieSI6IkJWSFMxNkNJWVBVMGxYM29WaG1CTnFmVDRmdVJXM04tUDQ1MlVrNXpFM2siLCJjcnYiOiJQLTI1NiJ9fQ.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.XGB_O5q17ISnubb1MMxn6wEuEgC96tiAsZQHEpYPT0VnMWABnUE-97KkCeqPn3Z2OjRBPVaRZb25LW69YqnSWg"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "jwk wrong crv",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMzg0In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.jc3Oa0Ixmfx5BrRT21h01ZatKyMHrcI56PGgZMlATdWDG7Hcr_oTxJcLuqWMD180lOVtrVK3Wo1hYxBeGK1dqw"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "jwk empty x",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IiIsInkiOiJCVkhTMTZDSVlQVTBsWDNvVmhtQk5xZlQ0ZnVSVzNOLVA0NTJVazV6RTNrIiwiY3J2IjoiUC0yNTYifX0.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.Z8I6QkQTFSXqmUMdZ3wkaYxd0_2pLUEsZ-q-GtLnqZskdoibAFdAT_6eMtGKYwKdk7qsY7hYrimFlOJ9XaqQBg"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "jwk numeric y",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5Ijo1LCJjcnYiOiJQLTI1NiJ9fQ.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.fzPLsu9QWicUlwkJuPHVGQGhqmj26_BmJtRLSCEoxPt2eU4PrxuAAViT5q_qoSJkXvjw7FhtHukKB8j28WScLA"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "jwk private d",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2IiwiZCI6ImdLbXFIdEdhbGRtTXJQbjQxNVgzVldWM2YteUxDbjRDYjJQSWU4dnQ4ZXcifX0.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.3TQueIAVnbUC44iKletw-YUGeBgbbFXs0-_vUmG80ggITZSWZmi_OaB_NKoKMEGvgXwz5wJYTPkaRVZLbGUhGw"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "jwk d null",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2IiwiZCI6bnVsbH19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.rOIuTzLFnZgPBamUyIOtRDC5O0C2EnsBFG1od9hapAY7brEhLsxS0x659j4D843aybtTCqOobFTbibZHsuONew"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT header."
+      }
+    },
+    {
+      "name": "jwk and header extra fields",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2IiwidXNlIjoic2lnIiwia2lkIjo3fSwia2lkIjoiayJ9.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.ugEou1-4B3Z_bQiByF4ARjP6t_tnLESEoB23V_it-yUggZ5j1w7E1psOSaIZRsGI2uZIw2Kldu6a5PYz6pox_Q",
+        "expectedThumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "jwk x short",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQSIsInkiOiJCVkhTMTZDSVlQVTBsWDNvVmhtQk5xZlQ0ZnVSVzNOLVA0NTJVazV6RTNrIiwiY3J2IjoiUC0yNTYifX0.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.KG3TqotlBOgBPmLDeb7Qhw2C3CQZQmi-JeyNRMdccnICfknOmQmZ5rU_X-SYEXchJoWnp3j-J_h9ll2H_O-XyA"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_proof",
+        "reason": "Invalid DPoP proof."
+      }
+    },
+    {
+      "name": "jwk x bad base64",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IiEhIiwieSI6IkJWSFMxNkNJWVBVMGxYM29WaG1CTnFmVDRmdVJXM04tUDQ1MlVrNXpFM2siLCJjcnYiOiJQLTI1NiJ9fQ.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.7vAYmTfQl9TBhNDfcWZAE3Ji3mhtEacgrDMHEo73b-OiZaaCTO1_qDR1h-RO5EneQGETbiMx-LWOgVcrtIAdZA"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_proof",
+        "reason": "Invalid DPoP proof."
+      }
+    },
+    {
+      "name": "jwk point off curve",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzZyIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.tWTqM2pfND_aWbo5RNt0STEEMQTYAMMyLM7Bff_cITJsG9t5oyccbqQqhYaC-bX5Hkuc6thMlpYY0HcSuMODPA"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_signature",
+        "reason": "Invalid DPoP signature."
+      }
+    },
+    {
+      "name": "jwk x above field prime",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6Il9fX19fX19fX19fX19fX19fX19fX19fX19fX19fX19fX19fX19fX19fXzgiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.6Uik6dSY8-Agu55mmXhWFwIgbMivtsvjlkIoi4pz3RDk8lT8q8Nck6Fe93lPE0xmH47_Y539fB860ZO-ac-7ZQ"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_signature",
+        "reason": "Invalid DPoP signature."
+      }
+    },
+    {
+      "name": "payload missing jti",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImlhdCI6MTAwfQ.rNI6cERR9Awai-DHgtWQjup-FdcjWeqKgdUBKwY5kQE-aqpHCe2QFLSu025uqHVWR2_4UqJrjUULymMZPNJwLg"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT payload."
+      }
+    },
+    {
+      "name": "payload empty jti",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6IiIsImlhdCI6MTAwfQ.6OLoOfx0KHzSZDnIZg7J_VfyEjwNKpwH04uced9EX5AUC_NO0VjLkLE8K3Hj5qYOWDGkvlLwwNfgFKaMfk-dvQ"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT payload."
+      }
+    },
+    {
+      "name": "payload empty htm",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiIiLCJodHUiOiJodHRwczovL2V4YW1wbGUuY29tL29hdXRoL3Rva2VuIiwianRpIjoicHJvb2YtMSIsImlhdCI6MTAwfQ.cSWFSYJRLKgL4RP5XN_sH-bRktGmPXmehYcPbL0eOorreCzsqHT0lsbQETuYLYFbchR0IKDrcpc9_61HGlGrCQ"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT payload."
+      }
+    },
+    {
+      "name": "payload iat fraction",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMC41fQ.dJC95VlaVYtgom6JXYBttDWxCuUk6PJSKEfBeYrKNiz_nQAtUDqlyc5XSz9YMi_GCDpeBzmXkG09bMz5j3XFAQ"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT payload."
+      }
+    },
+    {
+      "name": "payload iat string",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOiIxMDAifQ.xzD8PgWu-lMkQFi2ruzLE_nOTTlukLWNjGH9AHlQOMniTa4yXC3FkVhgtxvVLD8AX_ehDwH7E7gpfKIJtYrEqw"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT payload."
+      }
+    },
+    {
+      "name": "payload iat unsafe",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjkwMDcxOTkyNTQ3NDA5OTJ9.qPgumVVMQMnAPCXgU-n7gBfWswEGCNGeJt-uNvZQmIcIrI8Heuh427oKv-iSswPpt1IM-MLYIf1xGAAlVk41ew"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT payload."
+      }
+    },
+    {
+      "name": "payload iat max safe",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjkwMDcxOTkyNTQ3NDA5OTF9.8SSp2xv6_ZVa0z1JHKjGDbnw1suKsKu_VMmGKZ2akNsLvPCgxhN7UPEAgrVsDOGW7dWUhsNxbVjeczpo3ElDRw"
+      },
+      "result": {
+        "ok": false,
+        "code": "time_window",
+        "reason": "DPoP proof is outside the allowed time window."
+      }
+    },
+    {
+      "name": "payload iat 100.0",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMC4wfQ.51NFo2yCniYxRao6Wl72Q96xTW9vbN6BAQfSwmycq0bm891yiPS2WH-shXql3cDG4k-fKVvewnD00AvEoH-oEA"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "payload iat 1e2",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjFlMn0.-fXcydkWXtS1gc4CiO_JxCM4WK3KeKYNJUamX1VUShqukkvHVvjzgFS3fYERiJHiGOPhOcibKkj4adqYvst_tg"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "payload iat negative",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 0,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOi01fQ.LBxuOEhtX5zQ4sX_zhNUyIj8Cb3RJmLrBA-OBCJmU9NIXv3WaRotgmGDTKIzNms2sWFbwOrsijVMyIekHIzUew"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": -5
+      }
+    },
+    {
+      "name": "payload ath number",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMCwiYXRoIjoxfQ.5aNZhTYIbfNCSbEPSEDq1jHbmsyslJdPM1t4B9fjLfvCmM5U0exmjo3s144pnq7Jqg5ArJFaj4Ko3G2kcwDuKA"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT payload."
+      }
+    },
+    {
+      "name": "payload duplicate key last wins",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJHRVQiLCJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.nRAXZfacFw31oW3t4ZCYUhIdPkXHpfNT-KUXo4F6KZW4liHm6WGe_yLmr9lBuklyrgOLv5o4bZRo8dj-RtFgnw"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "payload with BOM",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.77u_eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.0RwCyCQJKfZ8Xol7Ht0qEcxrVZjpGtA4lA6yEch-yIuKkKaPuFU4SOpvAUAV9JM7FVWBOcGoqBt4I3w1ifY7uw"
+      },
+      "result": {
+        "ok": false,
+        "code": "malformed_proof",
+        "reason": "Invalid DPoP JWT payload."
+      }
+    },
+    {
+      "name": "payload unicode jti",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6IsO84oCo8J-YgCIsImlhdCI6MTAwfQ.gxQmlKxsSAU-EhWMf7IpcZeIDbjO_VgpAJqUKljzCElZdvGllZS_wxqLPbEDurOR9dpWSFBNKkrD6-OmjCmAzQ"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "ü 😀",
+        "iat": 100
+      }
+    },
+    {
+      "name": "method mismatch",
+      "input": {
+        "method": "GET",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "method_mismatch",
+        "reason": "DPoP method mismatch."
+      }
+    },
+    {
+      "name": "unicode method uppercase",
+      "input": {
+        "method": "ß",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJTUyIsImh0dSI6Imh0dHBzOi8vZXhhbXBsZS5jb20vb2F1dGgvdG9rZW4iLCJqdGkiOiJwcm9vZi0xIiwiaWF0IjoxMDB9.cGfAZQsD14yd7HxFH0ONQLsmfwa37WdJilI2hzekzQ2R0k02yQpFQCqGAGoSKtqiVP8U2Kqjj65uXeDL4IS0EQ"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "url mismatch",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/other",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "url_mismatch",
+        "reason": "DPoP URL mismatch."
+      }
+    },
+    {
+      "name": "url invalid",
+      "input": {
+        "method": "POST",
+        "url": "not a url",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "url_mismatch",
+        "reason": "DPoP URL mismatch."
+      }
+    },
+    {
+      "name": "url query and fragment stripped",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token?a=1#f",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "htu with query in proof",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token?a=1",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbj9hPTEiLCJqdGkiOiJwcm9vZi0xIiwiaWF0IjoxMDB9.Jd1d_pEWAU4bzKedgBDIQfGDZsJ7i7X-pO-D4CER3RdQEo78sURp8TasozaOTFmKig4QlwFE6wU7BT8m3QNfjg"
+      },
+      "result": {
+        "ok": false,
+        "code": "url_mismatch",
+        "reason": "DPoP URL mismatch."
+      }
+    },
+    {
+      "name": "url root slash",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS8iLCJqdGkiOiJwcm9vZi0xIiwiaWF0IjoxMDB9.g4sijxfRUeqY_mYuFv8KSlSBjNDy7R_Tj1Vf8ZQ1E9I_vUAlwCNBxMS2b-9jD016WSDROEOso6wCsdzeYzHsdA"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "url default port and case",
+      "input": {
+        "method": "POST",
+        "url": "HTTPS://EXAMPLE.com:443/A b",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9BJTIwYiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.-ApwVvz9aEu2ZHzS6jQhbenY0mFrChKN4zd2e-2itx5DzMcAdo9hWjO47UkXCGqfoxVXuFbNE3Mtv3IjlOH10g"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "url dot segments",
+      "input": {
+        "method": "POST",
+        "url": "http://example.com/a/b/../c?#",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cDovL2V4YW1wbGUuY29tL2EvYyIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.tw-2kEKFsfPHp-Wp_17x91OxuOfLVG1IsTZ8IfkxS6Qztt6euUdoCe23OcwoZh3P7hhaJxcqPF1KM4F8wLB-Ow"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "url ws scheme",
+      "input": {
+        "method": "POST",
+        "url": "ws://127.0.0.1:3773/ws?ticket=abc",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1Ijoid3M6Ly8xMjcuMC4wLjE6Mzc3My93cyIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.30AbrHXblkvRiTnqMkLDuPkW0wcEjoo7mzLEBDXaiBQI4IrXEIsGGPVilIkKOceTGVzVrdtR7ci8FffPDSt5kA"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "url ipv6 host",
+      "input": {
+        "method": "POST",
+        "url": "http://[0:0::1]:8080/x",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cDovL1s6OjFdOjgwODAveCIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NA-ypw4xM5T4P1nRRfh0JSQKHMPAhDPRnSVVnkWZ3APuSUqot2IFrfQTkXeTW4QHVK7QweVaeGa0fRZp7ThZIg"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "url userinfo",
+      "input": {
+        "method": "POST",
+        "url": "http://u:p@example.com?q",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cDovL3U6cEBleGFtcGxlLmNvbS8iLCJqdGkiOiJwcm9vZi0xIiwiaWF0IjoxMDB9.yp2NWpquLcggaAmhfiuF64ELqUUegossoXuOrVjci8oWz64mRVoD9P8PrssaUvKBTbMGhJacbBkHDwDWC6Xq4w"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "ath ok",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMCwiYXRoIjoiV1hTQTFMWXNwaElaUHhublAtVE1PdEZfQ19uUHdXcDh2MHRRWkJNY1NBVSJ9.B7JFoE5JVpG6hOvR-lw4WRLBhaa6qwWI3buKwQ79EkzgsZ_oIZ4TzrS290Li-a_gEYSR3TR-vYRQD3mZ6CR6yQ",
+        "expectedAccessToken": "test-access-token"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "ath mismatch",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMCwiYXRoIjoiV1hTQTFMWXNwaElaUHhublAtVE1PdEZfQ19uUHdXcDh2MHRRWkJNY1NBVSJ9.B7JFoE5JVpG6hOvR-lw4WRLBhaa6qwWI3buKwQ79EkzgsZ_oIZ4TzrS290Li-a_gEYSR3TR-vYRQD3mZ6CR6yQ",
+        "expectedAccessToken": "other-token"
+      },
+      "result": {
+        "ok": false,
+        "code": "access_token_hash_mismatch",
+        "reason": "DPoP access token hash mismatch."
+      }
+    },
+    {
+      "name": "ath missing",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg",
+        "expectedAccessToken": "test-access-token"
+      },
+      "result": {
+        "ok": false,
+        "code": "access_token_hash_mismatch",
+        "reason": "DPoP access token hash mismatch."
+      }
+    },
+    {
+      "name": "ath ignored without expected token",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMCwiYXRoIjoiV1hTQTFMWXNwaElaUHhublAtVE1PdEZfQ19uUHdXcDh2MHRRWkJNY1NBVSJ9.B7JFoE5JVpG6hOvR-lw4WRLBhaa6qwWI3buKwQ79EkzgsZ_oIZ4TzrS290Li-a_gEYSR3TR-vYRQD3mZ6CR6yQ"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "ath empty expected token ignored",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg",
+        "expectedAccessToken": ""
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "empty expected thumbprint ignored",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg",
+        "expectedThumbprint": ""
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "other key signature",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.w8PFqvjvpFugfcbu0ey5vrw0Dt3_8CNdyINxTz8LiAbX4VFb0vbumd7Kos2gEy318ZkKjP74-oHxLL3cT5eIMg"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_signature",
+        "reason": "Invalid DPoP signature."
+      }
+    },
+    {
+      "name": "other key signature out of window",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 1000,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.uryXMrMvepZIRjNOpBk-G8RdKwILV1R3FPfWTvwe1I31WxGPdX8Rv5UmjbG1bIbTX9N2uXJ5vZc5KA-ktsnP_w"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_signature",
+        "reason": "Invalid DPoP signature."
+      }
+    },
+    {
+      "name": "signature bad base64",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.!!"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_proof",
+        "reason": "Invalid DPoP proof."
+      }
+    },
+    {
+      "name": "signature 63 bytes",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_signature",
+        "reason": "Invalid DPoP signature."
+      }
+    },
+    {
+      "name": "signature 65 bytes",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2CgA"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_signature",
+        "reason": "Invalid DPoP signature."
+      }
+    },
+    {
+      "name": "signature zeros",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_signature",
+        "reason": "Invalid DPoP signature."
+      }
+    },
+    {
+      "name": "signature r equals n",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0._____wAAAAD__________7zm-q2nF56E87nKwvxjJVEvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_signature",
+        "reason": "Invalid DPoP signature."
+      }
+    },
+    {
+      "name": "signature DER",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.MEQCID85J7LvVnxxl8fgeSgiC6pFaSti9GdOAwJ3ArsiNwPyAiAJzgN4RB4sYCKRo-ny6Of6NEG7vn6aPZJzyzQt85_mTg"
+      },
+      "result": {
+        "ok": false,
+        "code": "invalid_signature",
+        "reason": "Invalid DPoP signature."
+      }
+    },
+    {
+      "name": "signature other S (malleated)",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOITQ4o7ZPuz1BHdViipvY7P-MBOGhOeowB5pKi0SNVJvRw"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "signature padded base64",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg=="
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "signature with newline",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 101,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskon\nQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "clock offset -301",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": -201,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "time_window",
+        "reason": "DPoP proof is outside the allowed time window."
+      }
+    },
+    {
+      "name": "clock offset -300",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": -200,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "clock offset 300",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 400,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "clock offset 301",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 401,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg"
+      },
+      "result": {
+        "ok": false,
+        "code": "time_window",
+        "reason": "DPoP proof is outside the allowed time window."
+      }
+    },
+    {
+      "name": "custom max age accepted",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 110,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg",
+        "maxAgeSeconds": 10
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    },
+    {
+      "name": "custom max age rejected",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 111,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg",
+        "maxAgeSeconds": 10
+      },
+      "result": {
+        "ok": false,
+        "code": "time_window",
+        "reason": "DPoP proof is outside the allowed time window."
+      }
+    },
+    {
+      "name": "max age zero",
+      "input": {
+        "method": "POST",
+        "url": "https://example.com/oauth/token",
+        "nowEpochSeconds": 100,
+        "proof": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IlU4S2VFX0FVZEZ2blhIWnhQOGJzLUdfa0dhM2Z6MkFadE9fMm8ydllIMVEiLCJ5IjoiQlZIUzE2Q0lZUFUwbFgzb1ZobUJOcWZUNGZ1UlczTi1QNDUyVWs1ekUzayIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9vYXV0aC90b2tlbiIsImp0aSI6InByb29mLTEiLCJpYXQiOjEwMH0.NwsQirskonQea-Cg3DcswLdkPHnWY3BWnPphNqmcOIQvHXElwRMK_IiqddWQnEwBjNN0KL9u3maKj52wxxC2Cg",
+        "maxAgeSeconds": 0
+      },
+      "result": {
+        "ok": true,
+        "thumbprint": "k5loqO6KLRUgfEMX85zsDq2VSaihhwe8cJ2lSmj-8sE",
+        "jti": "proof-1",
+        "iat": 100
+      }
+    }
+  ]
+}

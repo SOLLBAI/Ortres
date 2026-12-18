@@ -99,7 +99,7 @@ fn bounded_name(name: &str) -> Option<String> {
 }
 
 /// JavaScript's `\s`.
-fn is_js_space(c: char) -> bool {
+pub(crate) fn is_js_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
@@ -114,7 +114,7 @@ fn is_js_space(c: char) -> bool {
 }
 
 /// `parseGitmodulesPaths`. A line break the `/\r?\n/` split leaves inside a line goes to Node.
-fn gitmodules_paths(text: &str) -> Option<Vec<String>> {
+pub(crate) fn gitmodules_paths(text: &str) -> Option<Vec<String>> {
     if text.contains(['\u{2028}', '\u{2029}']) || text.replace("\r\n", "\n").contains('\r') {
         return None;
     }

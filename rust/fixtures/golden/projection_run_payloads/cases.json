@@ -1,0 +1,692 @@
+[
+  {
+    "schema": "run",
+    "name": "run_min",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null}"
+  },
+  {
+    "schema": "run",
+    "name": "run_full",
+    "payload": "{\"id\":\" run:1 \",\"threadId\":\"thread:1\",\"ordinal\":2,\"providerInstanceId\":\" codex \",\"modelSelection\":{\"provider\":\"claude\",\"model\":\" opus \",\"options\":[{\"id\":\"effort\",\"value\":\"high\"}]},\"providerThreadId\":\" pt:1 \",\"userMessageId\":\"msg:1\",\"rootNodeId\":\"node:1\",\"activeAttemptId\":\"attempt:1\",\"status\":\"running\",\"waitingForCapacity\":true,\"queuePosition\":3,\"queueHeld\":false,\"steerWhenReadyRunId\":\"run:0\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":\"2026-01-01T00:00:01.000Z\",\"completedAt\":\"2026-01-01T00:00:02.000Z\",\"checkpointId\":\"cp:1\",\"contextHandoffId\":\"h:1\",\"restartContinuationOfRunId\":\" run:a \",\"manualContinuationOfRunId\":\"run:b\",\"usageLimitContinuationOfRunId\":\"run:c\",\"delegatedTaskId\":\"node:9\",\"workStartedAt\":\"2026-01-01T00:00:01.500Z\",\"restartCancelledBackgroundWork\":[{\"kind\":\"shell\",\"label\":\" npm test \",\"id\":\" sh1 \",\"awaited\":true},{\"kind\":\"subagent\",\"label\":\"x\"}],\"sourcePlanRef\":{\"threadId\":\" thread:2 \",\"planId\":\"plan:1\",\"extra\":1},\"delegatedCompletion\":{\"disposition\":\"open\",\"nextGeneration\":2,\"delivery\":{\"generation\":1,\"messageId\":\" msg:2 \",\"taskIds\":[\" node:3 \",\"node:4\"]}},\"workspacePreparation\":{\"type\":\"worktree\",\"baseRef\":\" main \",\"branch\":\"\\tfeature \",\"startFromOrigin\":true,\"repositories\":[{\"path\":\" a \"},{\"path\":\"b\"}]},\"freshContext\":true,\"outputSchema\":{\"2\":[1.5,null],\"type\":\"object\",\"properties\":{\"b\":{},\"a\":true}},\"output\":{\"value\":{\"z\":[1,\"s\",null],\"a\":{\"1\":2,\"10\":1}},\"submittedAt\":\"whenever\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_keys_out_of_order",
+    "payload": "{\"output\":{\"value\":{\"z\":[1,\"s\",null],\"a\":{\"1\":2,\"10\":1}},\"submittedAt\":\"whenever\"},\"outputSchema\":{\"2\":[1.5,null],\"type\":\"object\",\"properties\":{\"b\":{},\"a\":true}},\"freshContext\":true,\"workspacePreparation\":{\"type\":\"worktree\",\"baseRef\":\" main \",\"branch\":\"\\tfeature \",\"startFromOrigin\":true,\"repositories\":[{\"path\":\" a \"},{\"path\":\"b\"}]},\"delegatedCompletion\":{\"disposition\":\"open\",\"nextGeneration\":2,\"delivery\":{\"generation\":1,\"messageId\":\" msg:2 \",\"taskIds\":[\" node:3 \",\"node:4\"]}},\"sourcePlanRef\":{\"threadId\":\" thread:2 \",\"planId\":\"plan:1\",\"extra\":1},\"restartCancelledBackgroundWork\":[{\"kind\":\"shell\",\"label\":\" npm test \",\"id\":\" sh1 \",\"awaited\":true},{\"kind\":\"subagent\",\"label\":\"x\"}],\"workStartedAt\":\"2026-01-01T00:00:01.500Z\",\"delegatedTaskId\":\"node:9\",\"usageLimitContinuationOfRunId\":\"run:c\",\"manualContinuationOfRunId\":\"run:b\",\"restartContinuationOfRunId\":\" run:a \",\"contextHandoffId\":\"h:1\",\"checkpointId\":\"cp:1\",\"completedAt\":\"2026-01-01T00:00:02.000Z\",\"startedAt\":\"2026-01-01T00:00:01.000Z\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"steerWhenReadyRunId\":\"run:0\",\"queueHeld\":false,\"queuePosition\":3,\"waitingForCapacity\":true,\"status\":\"running\",\"activeAttemptId\":\"attempt:1\",\"rootNodeId\":\"node:1\",\"userMessageId\":\"msg:1\",\"providerThreadId\":\" pt:1 \",\"modelSelection\":{\"provider\":\"claude\",\"model\":\" opus \",\"options\":[{\"id\":\"effort\",\"value\":\"high\"}]},\"providerInstanceId\":\" codex \",\"ordinal\":2,\"threadId\":\"thread:1\",\"id\":\" run:1 \"}"
+  },
+  {
+    "schema": "run",
+    "name": "run_dates_non_canonical",
+    "payload": "{\"id\":\" run:1 \",\"threadId\":\"thread:1\",\"ordinal\":2,\"providerInstanceId\":\" codex \",\"modelSelection\":{\"provider\":\"claude\",\"model\":\" opus \",\"options\":[{\"id\":\"effort\",\"value\":\"high\"}]},\"providerThreadId\":\" pt:1 \",\"userMessageId\":\"msg:1\",\"rootNodeId\":\"node:1\",\"activeAttemptId\":\"attempt:1\",\"status\":\"running\",\"waitingForCapacity\":true,\"queuePosition\":3,\"queueHeld\":false,\"steerWhenReadyRunId\":\"run:0\",\"requestedAt\":\"2026-01-01T00:00:00Z\",\"startedAt\":\"2026-01-01T05:00:00+05:00\",\"completedAt\":\"2026-01-01T00:00:02.5Z\",\"checkpointId\":\"cp:1\",\"contextHandoffId\":\"h:1\",\"restartContinuationOfRunId\":\" run:a \",\"manualContinuationOfRunId\":\"run:b\",\"usageLimitContinuationOfRunId\":\"run:c\",\"delegatedTaskId\":\"node:9\",\"workStartedAt\":\"2026-01-01T00:00:01.123456Z\",\"restartCancelledBackgroundWork\":[{\"kind\":\"shell\",\"label\":\" npm test \",\"id\":\" sh1 \",\"awaited\":true},{\"kind\":\"subagent\",\"label\":\"x\"}],\"sourcePlanRef\":{\"threadId\":\" thread:2 \",\"planId\":\"plan:1\",\"extra\":1},\"delegatedCompletion\":{\"disposition\":\"open\",\"nextGeneration\":2,\"delivery\":{\"generation\":1,\"messageId\":\" msg:2 \",\"taskIds\":[\" node:3 \",\"node:4\"]}},\"workspacePreparation\":{\"type\":\"worktree\",\"baseRef\":\" main \",\"branch\":\"\\tfeature \",\"startFromOrigin\":true,\"repositories\":[{\"path\":\" a \"},{\"path\":\"b\"}]},\"freshContext\":true,\"outputSchema\":{\"2\":[1.5,null],\"type\":\"object\",\"properties\":{\"b\":{},\"a\":true}},\"output\":{\"value\":{\"z\":[1,\"s\",null],\"a\":{\"1\":2,\"10\":1}},\"submittedAt\":\"whenever\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "run",
+    "name": "run_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "run",
+    "name": "run_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "run",
+    "name": "run_bad_status",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"paused\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null}"
+  },
+  {
+    "schema": "run",
+    "name": "run_ordinal_zero",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":0,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null}"
+  },
+  {
+    "schema": "run",
+    "name": "run_requested_missing",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null}"
+  },
+  {
+    "schema": "run",
+    "name": "run_requested_invalid",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"yesterday\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null}"
+  },
+  {
+    "schema": "run",
+    "name": "run_work_started_null",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"workStartedAt\":null}"
+  },
+  {
+    "schema": "run",
+    "name": "run_bad_model",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null}"
+  },
+  {
+    "schema": "run",
+    "name": "run_waiting_false",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"waitingForCapacity\":false}"
+  },
+  {
+    "schema": "run",
+    "name": "run_blank_id",
+    "payload": "{\"id\":\" \",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null}"
+  },
+  {
+    "schema": "run",
+    "name": "run_bad_provider_instance",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"9x\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null}"
+  },
+  {
+    "schema": "run",
+    "name": "run_queue_position_null",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"queuePosition\":null}"
+  },
+  {
+    "schema": "run",
+    "name": "run_queue_position_zero",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"queuePosition\":0}"
+  },
+  {
+    "schema": "run",
+    "name": "run_status_rolled_back",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"rolled_back\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null}"
+  },
+  {
+    "schema": "run",
+    "name": "run_workspace_root",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"workspacePreparation\":{\"type\":\"root\",\"extra\":1}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_workspace_root_branch",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"workspacePreparation\":{\"branch\":\" b \",\"type\":\"root\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_workspace_existing",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"workspacePreparation\":{\"type\":\"existing_worktree\",\"worktreePath\":\" /w \",\"branch\":\"x\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_workspace_existing_blank_path",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"workspacePreparation\":{\"type\":\"existing_worktree\",\"worktreePath\":\" \"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_workspace_bad_type",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"workspacePreparation\":{\"type\":\"other\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_workspace_blank_branch",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"workspacePreparation\":{\"type\":\"root\",\"branch\":\" \\t\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_workspace_unicode_space_branch",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"workspacePreparation\":{\"type\":\"root\",\"branch\":\"　\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_workspace_worktree_no_base",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"workspacePreparation\":{\"type\":\"worktree\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_workspace_too_many_repositories",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"workspacePreparation\":{\"type\":\"worktree\",\"baseRef\":\"main\",\"repositories\":[{\"path\":\"p0\"},{\"path\":\"p1\"},{\"path\":\"p2\"},{\"path\":\"p3\"},{\"path\":\"p4\"},{\"path\":\"p5\"},{\"path\":\"p6\"},{\"path\":\"p7\"},{\"path\":\"p8\"},{\"path\":\"p9\"},{\"path\":\"p10\"},{\"path\":\"p11\"},{\"path\":\"p12\"},{\"path\":\"p13\"},{\"path\":\"p14\"},{\"path\":\"p15\"},{\"path\":\"p16\"},{\"path\":\"p17\"},{\"path\":\"p18\"},{\"path\":\"p19\"},{\"path\":\"p20\"},{\"path\":\"p21\"},{\"path\":\"p22\"},{\"path\":\"p23\"},{\"path\":\"p24\"},{\"path\":\"p25\"},{\"path\":\"p26\"},{\"path\":\"p27\"},{\"path\":\"p28\"},{\"path\":\"p29\"},{\"path\":\"p30\"},{\"path\":\"p31\"},{\"path\":\"p32\"},{\"path\":\"p33\"},{\"path\":\"p34\"},{\"path\":\"p35\"},{\"path\":\"p36\"},{\"path\":\"p37\"},{\"path\":\"p38\"},{\"path\":\"p39\"},{\"path\":\"p40\"},{\"path\":\"p41\"},{\"path\":\"p42\"},{\"path\":\"p43\"},{\"path\":\"p44\"},{\"path\":\"p45\"},{\"path\":\"p46\"},{\"path\":\"p47\"},{\"path\":\"p48\"},{\"path\":\"p49\"},{\"path\":\"p50\"},{\"path\":\"p51\"},{\"path\":\"p52\"},{\"path\":\"p53\"},{\"path\":\"p54\"},{\"path\":\"p55\"},{\"path\":\"p56\"},{\"path\":\"p57\"},{\"path\":\"p58\"},{\"path\":\"p59\"},{\"path\":\"p60\"},{\"path\":\"p61\"},{\"path\":\"p62\"},{\"path\":\"p63\"},{\"path\":\"p64\"},{\"path\":\"p65\"},{\"path\":\"p66\"},{\"path\":\"p67\"},{\"path\":\"p68\"},{\"path\":\"p69\"},{\"path\":\"p70\"},{\"path\":\"p71\"},{\"path\":\"p72\"},{\"path\":\"p73\"},{\"path\":\"p74\"},{\"path\":\"p75\"},{\"path\":\"p76\"},{\"path\":\"p77\"},{\"path\":\"p78\"},{\"path\":\"p79\"},{\"path\":\"p80\"},{\"path\":\"p81\"},{\"path\":\"p82\"},{\"path\":\"p83\"},{\"path\":\"p84\"},{\"path\":\"p85\"},{\"path\":\"p86\"},{\"path\":\"p87\"},{\"path\":\"p88\"},{\"path\":\"p89\"},{\"path\":\"p90\"},{\"path\":\"p91\"},{\"path\":\"p92\"},{\"path\":\"p93\"},{\"path\":\"p94\"},{\"path\":\"p95\"},{\"path\":\"p96\"},{\"path\":\"p97\"},{\"path\":\"p98\"},{\"path\":\"p99\"},{\"path\":\"p100\"},{\"path\":\"p101\"},{\"path\":\"p102\"},{\"path\":\"p103\"},{\"path\":\"p104\"},{\"path\":\"p105\"},{\"path\":\"p106\"},{\"path\":\"p107\"},{\"path\":\"p108\"},{\"path\":\"p109\"},{\"path\":\"p110\"},{\"path\":\"p111\"},{\"path\":\"p112\"},{\"path\":\"p113\"},{\"path\":\"p114\"},{\"path\":\"p115\"},{\"path\":\"p116\"},{\"path\":\"p117\"},{\"path\":\"p118\"},{\"path\":\"p119\"},{\"path\":\"p120\"},{\"path\":\"p121\"},{\"path\":\"p122\"},{\"path\":\"p123\"},{\"path\":\"p124\"},{\"path\":\"p125\"},{\"path\":\"p126\"},{\"path\":\"p127\"},{\"path\":\"p128\"}]}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_workspace_max_repositories",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"workspacePreparation\":{\"type\":\"worktree\",\"baseRef\":\"main\",\"repositories\":[{\"path\":\"p0\"},{\"path\":\"p1\"},{\"path\":\"p2\"},{\"path\":\"p3\"},{\"path\":\"p4\"},{\"path\":\"p5\"},{\"path\":\"p6\"},{\"path\":\"p7\"},{\"path\":\"p8\"},{\"path\":\"p9\"},{\"path\":\"p10\"},{\"path\":\"p11\"},{\"path\":\"p12\"},{\"path\":\"p13\"},{\"path\":\"p14\"},{\"path\":\"p15\"},{\"path\":\"p16\"},{\"path\":\"p17\"},{\"path\":\"p18\"},{\"path\":\"p19\"},{\"path\":\"p20\"},{\"path\":\"p21\"},{\"path\":\"p22\"},{\"path\":\"p23\"},{\"path\":\"p24\"},{\"path\":\"p25\"},{\"path\":\"p26\"},{\"path\":\"p27\"},{\"path\":\"p28\"},{\"path\":\"p29\"},{\"path\":\"p30\"},{\"path\":\"p31\"},{\"path\":\"p32\"},{\"path\":\"p33\"},{\"path\":\"p34\"},{\"path\":\"p35\"},{\"path\":\"p36\"},{\"path\":\"p37\"},{\"path\":\"p38\"},{\"path\":\"p39\"},{\"path\":\"p40\"},{\"path\":\"p41\"},{\"path\":\"p42\"},{\"path\":\"p43\"},{\"path\":\"p44\"},{\"path\":\"p45\"},{\"path\":\"p46\"},{\"path\":\"p47\"},{\"path\":\"p48\"},{\"path\":\"p49\"},{\"path\":\"p50\"},{\"path\":\"p51\"},{\"path\":\"p52\"},{\"path\":\"p53\"},{\"path\":\"p54\"},{\"path\":\"p55\"},{\"path\":\"p56\"},{\"path\":\"p57\"},{\"path\":\"p58\"},{\"path\":\"p59\"},{\"path\":\"p60\"},{\"path\":\"p61\"},{\"path\":\"p62\"},{\"path\":\"p63\"},{\"path\":\"p64\"},{\"path\":\"p65\"},{\"path\":\"p66\"},{\"path\":\"p67\"},{\"path\":\"p68\"},{\"path\":\"p69\"},{\"path\":\"p70\"},{\"path\":\"p71\"},{\"path\":\"p72\"},{\"path\":\"p73\"},{\"path\":\"p74\"},{\"path\":\"p75\"},{\"path\":\"p76\"},{\"path\":\"p77\"},{\"path\":\"p78\"},{\"path\":\"p79\"},{\"path\":\"p80\"},{\"path\":\"p81\"},{\"path\":\"p82\"},{\"path\":\"p83\"},{\"path\":\"p84\"},{\"path\":\"p85\"},{\"path\":\"p86\"},{\"path\":\"p87\"},{\"path\":\"p88\"},{\"path\":\"p89\"},{\"path\":\"p90\"},{\"path\":\"p91\"},{\"path\":\"p92\"},{\"path\":\"p93\"},{\"path\":\"p94\"},{\"path\":\"p95\"},{\"path\":\"p96\"},{\"path\":\"p97\"},{\"path\":\"p98\"},{\"path\":\"p99\"},{\"path\":\"p100\"},{\"path\":\"p101\"},{\"path\":\"p102\"},{\"path\":\"p103\"},{\"path\":\"p104\"},{\"path\":\"p105\"},{\"path\":\"p106\"},{\"path\":\"p107\"},{\"path\":\"p108\"},{\"path\":\"p109\"},{\"path\":\"p110\"},{\"path\":\"p111\"},{\"path\":\"p112\"},{\"path\":\"p113\"},{\"path\":\"p114\"},{\"path\":\"p115\"},{\"path\":\"p116\"},{\"path\":\"p117\"},{\"path\":\"p118\"},{\"path\":\"p119\"},{\"path\":\"p120\"},{\"path\":\"p121\"},{\"path\":\"p122\"},{\"path\":\"p123\"},{\"path\":\"p124\"},{\"path\":\"p125\"},{\"path\":\"p126\"},{\"path\":\"p127\"}]}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_restart_work_bad_kind",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"restartCancelledBackgroundWork\":[{\"kind\":\"job\",\"label\":\"x\"}]}"
+  },
+  {
+    "schema": "run",
+    "name": "run_restart_work_awaited_false",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"restartCancelledBackgroundWork\":[{\"kind\":\"task\",\"label\":\"x\",\"awaited\":false}]}"
+  },
+  {
+    "schema": "run",
+    "name": "run_delegated_completion_null_delivery",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"delegatedCompletion\":{\"disposition\":\"stopped\",\"nextGeneration\":1,\"delivery\":null}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_delegated_completion_bad_disposition",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"delegatedCompletion\":{\"disposition\":\"closed\",\"nextGeneration\":1,\"delivery\":null}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_source_plan_ref_missing_plan",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"sourcePlanRef\":{\"threadId\":\"t\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_output_schema_array",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"outputSchema\":[1]}"
+  },
+  {
+    "schema": "run",
+    "name": "run_output_schema_null",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"outputSchema\":null}"
+  },
+  {
+    "schema": "run",
+    "name": "run_output_null_value",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"output\":{\"value\":null,\"submittedAt\":\"\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_output_missing_value",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"output\":{\"submittedAt\":\"x\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_output_bad_submitted",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"output\":{\"value\":1,\"submittedAt\":5}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_output_raw_numbers",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"output\":{\"value\":[1.0,-0,1e2,0.5],\"submittedAt\":\"x\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_output_raw_huge",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"output\":{\"value\":1e21,\"submittedAt\":\"x\"}}"
+  },
+  {
+    "schema": "run",
+    "name": "run_output_schema_raw_key_order",
+    "payload": "{\"id\":\"run:1\",\"threadId\":\"thread:1\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"providerThreadId\":null,\"userMessageId\":\"msg:1\",\"rootNodeId\":null,\"activeAttemptId\":null,\"status\":\"queued\",\"requestedAt\":\"2026-01-01T00:00:00.000Z\",\"startedAt\":null,\"completedAt\":null,\"checkpointId\":null,\"contextHandoffId\":null,\"outputSchema\":{\"b\":1,\"10\":2,\"a\":3,\"1\":4}}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_min",
+    "payload": "{\"id\":\"attempt:1\",\"runId\":\"run:1\",\"attemptOrdinal\":1,\"rootNodeId\":\"node:1\",\"providerInstanceId\":\"codex\",\"providerThreadId\":\"pt:1\",\"providerTurnId\":null,\"reason\":\"initial\",\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_full",
+    "payload": "{\"id\":\" attempt:1 \",\"nativeThreadId\":\" native \",\"runId\":\"run:1\",\"attemptOrdinal\":3,\"rootNodeId\":\"node:1\",\"providerInstanceId\":\"claude_2\",\"providerThreadId\":\" pt:1 \",\"providerTurnId\":\" pturn:1 \",\"reason\":\"provider_recovery\",\"status\":\"superseded\",\"startedAt\":\"2026-01-01T00:00:00.000Z\",\"completedAt\":\"2026-01-01T00:00:01.000Z\",\"startedModes\":{\"interactionMode\":\"plan\",\"runtimeMode\":\"auto-accept-edits\",\"extra\":1}}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"attempt:1\",\"runId\":\"run:1\",\"attemptOrdinal\":1,\"rootNodeId\":\"node:1\",\"providerInstanceId\":\"codex\",\"providerThreadId\":\"pt:1\",\"providerTurnId\":null,\"reason\":\"initial\",\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_keys_out_of_order",
+    "payload": "{\"startedModes\":{\"interactionMode\":\"plan\",\"runtimeMode\":\"auto-accept-edits\",\"extra\":1},\"completedAt\":\"2026-01-01T00:00:01.000Z\",\"startedAt\":\"2026-01-01T00:00:00.000Z\",\"status\":\"superseded\",\"reason\":\"provider_recovery\",\"providerTurnId\":\" pturn:1 \",\"providerThreadId\":\" pt:1 \",\"providerInstanceId\":\"claude_2\",\"rootNodeId\":\"node:1\",\"attemptOrdinal\":3,\"runId\":\"run:1\",\"nativeThreadId\":\" native \",\"id\":\" attempt:1 \"}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_dates_non_canonical",
+    "payload": "{\"id\":\" attempt:1 \",\"nativeThreadId\":\" native \",\"runId\":\"run:1\",\"attemptOrdinal\":3,\"rootNodeId\":\"node:1\",\"providerInstanceId\":\"claude_2\",\"providerThreadId\":\" pt:1 \",\"providerTurnId\":\" pturn:1 \",\"reason\":\"provider_recovery\",\"status\":\"superseded\",\"startedAt\":\"2026-01-01T00:00:00Z\",\"completedAt\":\"2025-12-31T19:00:01-05:00\",\"startedModes\":{\"interactionMode\":\"plan\",\"runtimeMode\":\"auto-accept-edits\",\"extra\":1}}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_bad_reason",
+    "payload": "{\"id\":\"attempt:1\",\"runId\":\"run:1\",\"attemptOrdinal\":1,\"rootNodeId\":\"node:1\",\"providerInstanceId\":\"codex\",\"providerThreadId\":\"pt:1\",\"providerTurnId\":null,\"reason\":\"restart\",\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_bad_status",
+    "payload": "{\"id\":\"attempt:1\",\"runId\":\"run:1\",\"attemptOrdinal\":1,\"rootNodeId\":\"node:1\",\"providerInstanceId\":\"codex\",\"providerThreadId\":\"pt:1\",\"providerTurnId\":null,\"reason\":\"initial\",\"status\":\"waiting\",\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_root_node_null",
+    "payload": "{\"id\":\"attempt:1\",\"runId\":\"run:1\",\"attemptOrdinal\":1,\"rootNodeId\":null,\"providerInstanceId\":\"codex\",\"providerThreadId\":\"pt:1\",\"providerTurnId\":null,\"reason\":\"initial\",\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_ordinal_fraction",
+    "payload": "{\"id\":\"attempt:1\",\"runId\":\"run:1\",\"attemptOrdinal\":1.5,\"rootNodeId\":\"node:1\",\"providerInstanceId\":\"codex\",\"providerThreadId\":\"pt:1\",\"providerTurnId\":null,\"reason\":\"initial\",\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_bad_modes",
+    "payload": "{\"id\":\"attempt:1\",\"runId\":\"run:1\",\"attemptOrdinal\":1,\"rootNodeId\":\"node:1\",\"providerInstanceId\":\"codex\",\"providerThreadId\":\"pt:1\",\"providerTurnId\":null,\"reason\":\"initial\",\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"startedModes\":{\"runtimeMode\":\"read-only\",\"interactionMode\":\"plan\"}}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_native_thread_number",
+    "payload": "{\"id\":\"attempt:1\",\"runId\":\"run:1\",\"attemptOrdinal\":1,\"rootNodeId\":\"node:1\",\"providerInstanceId\":\"codex\",\"providerThreadId\":\"pt:1\",\"providerTurnId\":null,\"reason\":\"initial\",\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"nativeThreadId\":5}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_started_invalid",
+    "payload": "{\"id\":\"attempt:1\",\"runId\":\"run:1\",\"attemptOrdinal\":1,\"rootNodeId\":\"node:1\",\"providerInstanceId\":\"codex\",\"providerThreadId\":\"pt:1\",\"providerTurnId\":null,\"reason\":\"initial\",\"status\":\"pending\",\"startedAt\":\"x\",\"completedAt\":null}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_native_thread_empty",
+    "payload": "{\"id\":\"attempt:1\",\"runId\":\"run:1\",\"attemptOrdinal\":1,\"rootNodeId\":\"node:1\",\"providerInstanceId\":\"codex\",\"providerThreadId\":\"pt:1\",\"providerTurnId\":null,\"reason\":\"initial\",\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"nativeThreadId\":\"\"}"
+  },
+  {
+    "schema": "run_attempt",
+    "name": "run_attempt_ordinal_integral_float",
+    "payload": "{\"id\":\"attempt:1\",\"runId\":\"run:1\",\"attemptOrdinal\":2,\"rootNodeId\":\"node:1\",\"providerInstanceId\":\"codex\",\"providerThreadId\":\"pt:1\",\"providerTurnId\":null,\"reason\":\"initial\",\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "node",
+    "name": "node_min",
+    "payload": "{\"id\":\"node:1\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":null,\"rootNodeId\":\"node:1\",\"kind\":\"root_turn\",\"status\":\"idle\",\"countsForRun\":false,\"providerThreadId\":null,\"providerTurnId\":null,\"nativeItemRef\":null,\"runtimeRequestId\":null,\"checkpointScopeId\":null,\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "node",
+    "name": "node_full",
+    "payload": "{\"id\":\" node:2 \",\"threadId\":\"thread:1\",\"runId\":\" run:1 \",\"parentNodeId\":\"node:1\",\"rootNodeId\":\"node:1\",\"kind\":\"tool_call\",\"status\":\"rolled_back\",\"countsForRun\":true,\"providerThreadId\":\"pt:1\",\"providerTurnId\":\"pturn:1\",\"nativeItemRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"runtimeRequestId\":\" req:1 \",\"checkpointScopeId\":\"scope:1\",\"startedAt\":\"2026-01-01T00:00:00.000Z\",\"completedAt\":\"2026-01-01T00:00:01.000Z\"}"
+  },
+  {
+    "schema": "node",
+    "name": "node_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"node:1\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":null,\"rootNodeId\":\"node:1\",\"kind\":\"root_turn\",\"status\":\"idle\",\"countsForRun\":false,\"providerThreadId\":null,\"providerTurnId\":null,\"nativeItemRef\":null,\"runtimeRequestId\":null,\"checkpointScopeId\":null,\"startedAt\":null,\"completedAt\":null,\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "node",
+    "name": "node_keys_out_of_order",
+    "payload": "{\"completedAt\":\"2026-01-01T00:00:01.000Z\",\"startedAt\":\"2026-01-01T00:00:00.000Z\",\"checkpointScopeId\":\"scope:1\",\"runtimeRequestId\":\" req:1 \",\"nativeItemRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"providerTurnId\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"countsForRun\":true,\"status\":\"rolled_back\",\"kind\":\"tool_call\",\"rootNodeId\":\"node:1\",\"parentNodeId\":\"node:1\",\"runId\":\" run:1 \",\"threadId\":\"thread:1\",\"id\":\" node:2 \"}"
+  },
+  {
+    "schema": "node",
+    "name": "node_dates_non_canonical",
+    "payload": "{\"id\":\" node:2 \",\"threadId\":\"thread:1\",\"runId\":\" run:1 \",\"parentNodeId\":\"node:1\",\"rootNodeId\":\"node:1\",\"kind\":\"tool_call\",\"status\":\"rolled_back\",\"countsForRun\":true,\"providerThreadId\":\"pt:1\",\"providerTurnId\":\"pturn:1\",\"nativeItemRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"runtimeRequestId\":\" req:1 \",\"checkpointScopeId\":\"scope:1\",\"startedAt\":\"2026-01-01T00:00:00.1Z\",\"completedAt\":\"2026-01-01T01:00:01+01:00\"}"
+  },
+  {
+    "schema": "node",
+    "name": "node_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "node",
+    "name": "node_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "node",
+    "name": "node_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "node",
+    "name": "node_bad_kind",
+    "payload": "{\"id\":\"node:1\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":null,\"rootNodeId\":\"node:1\",\"kind\":\"tool\",\"status\":\"idle\",\"countsForRun\":false,\"providerThreadId\":null,\"providerTurnId\":null,\"nativeItemRef\":null,\"runtimeRequestId\":null,\"checkpointScopeId\":null,\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "node",
+    "name": "node_bad_status",
+    "payload": "{\"id\":\"node:1\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":null,\"rootNodeId\":\"node:1\",\"kind\":\"root_turn\",\"status\":\"superseded\",\"countsForRun\":false,\"providerThreadId\":null,\"providerTurnId\":null,\"nativeItemRef\":null,\"runtimeRequestId\":null,\"checkpointScopeId\":null,\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "node",
+    "name": "node_counts_missing",
+    "payload": "{\"id\":\"node:1\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":null,\"rootNodeId\":\"node:1\",\"kind\":\"root_turn\",\"status\":\"idle\",\"providerThreadId\":null,\"providerTurnId\":null,\"nativeItemRef\":null,\"runtimeRequestId\":null,\"checkpointScopeId\":null,\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "node",
+    "name": "node_counts_string",
+    "payload": "{\"id\":\"node:1\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":null,\"rootNodeId\":\"node:1\",\"kind\":\"root_turn\",\"status\":\"idle\",\"countsForRun\":\"true\",\"providerThreadId\":null,\"providerTurnId\":null,\"nativeItemRef\":null,\"runtimeRequestId\":null,\"checkpointScopeId\":null,\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "node",
+    "name": "node_bad_native_ref",
+    "payload": "{\"id\":\"node:1\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":null,\"rootNodeId\":\"node:1\",\"kind\":\"root_turn\",\"status\":\"idle\",\"countsForRun\":false,\"providerThreadId\":null,\"providerTurnId\":null,\"nativeItemRef\":{\"driver\":\"codex\",\"strength\":\"strong\"},\"runtimeRequestId\":null,\"checkpointScopeId\":null,\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "node",
+    "name": "node_root_null",
+    "payload": "{\"id\":\"node:1\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":null,\"rootNodeId\":null,\"kind\":\"root_turn\",\"status\":\"idle\",\"countsForRun\":false,\"providerThreadId\":null,\"providerTurnId\":null,\"nativeItemRef\":null,\"runtimeRequestId\":null,\"checkpointScopeId\":null,\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "node",
+    "name": "node_native_ref_min",
+    "payload": "{\"id\":\"node:1\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":null,\"rootNodeId\":\"node:1\",\"kind\":\"root_turn\",\"status\":\"idle\",\"countsForRun\":false,\"providerThreadId\":null,\"providerTurnId\":null,\"nativeItemRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"runtimeRequestId\":null,\"checkpointScopeId\":null,\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_min",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_full",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\" thread:1 \",\"runId\":\"run:1\",\"parentNodeId\":\"node:1\",\"origin\":\"app_owned\",\"createdBy\":\"user\",\"driver\":\" claude \",\"providerInstanceId\":\"claude\",\"providerThreadId\":\"pt:7\",\"childThreadId\":\" thread:7 \",\"remoteChild\":{\"environmentId\":\" env:1 \",\"threadId\":\"thread:r\",\"label\":\" remote \",\"title\":\"T\",\"runId\":\"run:r\",\"stoppedThere\":false,\"stopCount\":2},\"nativeTaskRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"prompt\":\" do it \",\"title\":\" Title \",\"model\":\"opus\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"executedModel\":\" gpt-5-mini \",\"completionWake\":\"settled_only\",\"completionDelivery\":{\"state\":\"claimed\",\"observedByRunId\":\" run:2 \"},\"cancelledRunId\":\"run:3\",\"status\":\"completed\",\"progress\":\"half\",\"workflow\":{\"name\":\" wf \",\"runHandles\":{\"runId\":\" r1 \",\"transcriptDir\":\"/t\",\"scriptPath\":\"/s.js\",\"extra\":1},\"phases\":[{\"index\":0,\"title\":\" Plan \"}],\"agents\":[{\"index\":0,\"label\":\" a \",\"agentId\":\"ag1\",\"childThreadId\":\" thread:c \",\"state\":\"completed\",\"phaseIndex\":0,\"phaseTitle\":\"Plan\",\"model\":\"m\",\"effort\":\"high\",\"speed\":\"fast\",\"attempt\":1,\"totalTokens\":10,\"toolCalls\":2,\"durationMs\":3,\"queuedAt\":1700000000000,\"startedAt\":1700000000001,\"completedAt\":1700000000002,\"prompt\":\" p \",\"result\":\" r \"},{\"index\":1,\"label\":\"b\",\"state\":\"queued\"}],\"totalTokens\":10,\"toolCalls\":2,\"durationMs\":3},\"result\":\" done \",\"startedAt\":\"2026-01-01T00:00:00.000Z\",\"completedAt\":\"2026-01-01T00:00:01.000Z\",\"updatedAt\":\"2026-01-01T00:00:01.000Z\",\"promptOmitted\":true,\"resultOmitted\":true}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_keys_out_of_order",
+    "payload": "{\"resultOmitted\":true,\"promptOmitted\":true,\"updatedAt\":\"2026-01-01T00:00:01.000Z\",\"completedAt\":\"2026-01-01T00:00:01.000Z\",\"startedAt\":\"2026-01-01T00:00:00.000Z\",\"result\":\" done \",\"workflow\":{\"name\":\" wf \",\"runHandles\":{\"runId\":\" r1 \",\"transcriptDir\":\"/t\",\"scriptPath\":\"/s.js\",\"extra\":1},\"phases\":[{\"index\":0,\"title\":\" Plan \"}],\"agents\":[{\"index\":0,\"label\":\" a \",\"agentId\":\"ag1\",\"childThreadId\":\" thread:c \",\"state\":\"completed\",\"phaseIndex\":0,\"phaseTitle\":\"Plan\",\"model\":\"m\",\"effort\":\"high\",\"speed\":\"fast\",\"attempt\":1,\"totalTokens\":10,\"toolCalls\":2,\"durationMs\":3,\"queuedAt\":1700000000000,\"startedAt\":1700000000001,\"completedAt\":1700000000002,\"prompt\":\" p \",\"result\":\" r \"},{\"index\":1,\"label\":\"b\",\"state\":\"queued\"}],\"totalTokens\":10,\"toolCalls\":2,\"durationMs\":3},\"progress\":\"half\",\"status\":\"completed\",\"cancelledRunId\":\"run:3\",\"completionDelivery\":{\"state\":\"claimed\",\"observedByRunId\":\" run:2 \"},\"completionWake\":\"settled_only\",\"executedModel\":\" gpt-5-mini \",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"model\":\"opus\",\"title\":\" Title \",\"prompt\":\" do it \",\"nativeTaskRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"remoteChild\":{\"environmentId\":\" env:1 \",\"threadId\":\"thread:r\",\"label\":\" remote \",\"title\":\"T\",\"runId\":\"run:r\",\"stoppedThere\":false,\"stopCount\":2},\"childThreadId\":\" thread:7 \",\"providerThreadId\":\"pt:7\",\"providerInstanceId\":\"claude\",\"driver\":\" claude \",\"createdBy\":\"user\",\"origin\":\"app_owned\",\"parentNodeId\":\"node:1\",\"runId\":\"run:1\",\"threadId\":\" thread:1 \",\"id\":\"node:7\"}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_dates_non_canonical",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\" thread:1 \",\"runId\":\"run:1\",\"parentNodeId\":\"node:1\",\"origin\":\"app_owned\",\"createdBy\":\"user\",\"driver\":\" claude \",\"providerInstanceId\":\"claude\",\"providerThreadId\":\"pt:7\",\"childThreadId\":\" thread:7 \",\"remoteChild\":{\"environmentId\":\" env:1 \",\"threadId\":\"thread:r\",\"label\":\" remote \",\"title\":\"T\",\"runId\":\"run:r\",\"stoppedThere\":false,\"stopCount\":2},\"nativeTaskRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"prompt\":\" do it \",\"title\":\" Title \",\"model\":\"opus\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"executedModel\":\" gpt-5-mini \",\"completionWake\":\"settled_only\",\"completionDelivery\":{\"state\":\"claimed\",\"observedByRunId\":\" run:2 \"},\"cancelledRunId\":\"run:3\",\"status\":\"completed\",\"progress\":\"half\",\"workflow\":{\"name\":\" wf \",\"runHandles\":{\"runId\":\" r1 \",\"transcriptDir\":\"/t\",\"scriptPath\":\"/s.js\",\"extra\":1},\"phases\":[{\"index\":0,\"title\":\" Plan \"}],\"agents\":[{\"index\":0,\"label\":\" a \",\"agentId\":\"ag1\",\"childThreadId\":\" thread:c \",\"state\":\"completed\",\"phaseIndex\":0,\"phaseTitle\":\"Plan\",\"model\":\"m\",\"effort\":\"high\",\"speed\":\"fast\",\"attempt\":1,\"totalTokens\":10,\"toolCalls\":2,\"durationMs\":3,\"queuedAt\":1700000000000,\"startedAt\":1700000000001,\"completedAt\":1700000000002,\"prompt\":\" p \",\"result\":\" r \"},{\"index\":1,\"label\":\"b\",\"state\":\"queued\"}],\"totalTokens\":10,\"toolCalls\":2,\"durationMs\":3},\"result\":\" done \",\"startedAt\":\"2026-01-01T00:00:00Z\",\"completedAt\":\"2026-01-01T00:00:01.9999Z\",\"updatedAt\":\"2026-01-01T02:00:01+02:00\",\"promptOmitted\":true,\"resultOmitted\":true}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_bad_origin",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"remote\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_bad_actor",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"bot\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_updated_null",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":null}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_result_missing",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_prompt_omitted_false",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"promptOmitted\":false}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_bad_wake",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"completionWake\":\"never\"}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_bad_delivery_state",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"completionDelivery\":{\"state\":\"lost\",\"observedByRunId\":null}}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_workflow_empty_prompt",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"workflow\":{\"phases\":[],\"agents\":[{\"index\":0,\"label\":\"a\",\"state\":\"failed\",\"prompt\":\"\"}]}}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_workflow_missing_agents",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"workflow\":{\"phases\":[]}}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_workflow_bad_agent_state",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"workflow\":{\"phases\":[],\"agents\":[{\"index\":0,\"label\":\"a\",\"state\":\"done\"}]}}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_workflow_negative_index",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"workflow\":{\"phases\":[{\"index\":-1,\"title\":\"x\"}],\"agents\":[]}}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_bad_remote_child",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"remoteChild\":{\"environmentId\":\"e\",\"threadId\":\"t\"}}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_workflow_min",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"workflow\":{\"phases\":[],\"agents\":[]}}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_workflow_prompt_spaces",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"workflow\":{\"phases\":[],\"agents\":[{\"index\":0,\"label\":\"a\",\"state\":\"running\",\"prompt\":\"  \"}]}}"
+  },
+  {
+    "schema": "subagent",
+    "name": "subagent_delivery_null_observer",
+    "payload": "{\"id\":\"node:7\",\"threadId\":\"thread:1\",\"runId\":null,\"parentNodeId\":\"node:1\",\"origin\":\"provider_native\",\"createdBy\":\"agent\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerThreadId\":null,\"childThreadId\":null,\"nativeTaskRef\":null,\"prompt\":\"\",\"title\":null,\"model\":null,\"status\":\"running\",\"result\":null,\"startedAt\":null,\"completedAt\":null,\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"completionDelivery\":{\"state\":\"pending\",\"observedByRunId\":null}}"
+  },
+  {
+    "schema": "message",
+    "name": "message_min",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "message",
+    "name": "message_full",
+    "payload": "{\"notification\":{\"source\":{\"kind\":\"delegated_task\",\"taskIds\":[\" node:1 \"],\"childThreadId\":\"thread:2\"},\"outcome\":\"completed\",\"summary\":\" Done \",\"detail\":\"d\"},\"createdBy\":\"agent\",\"creationSource\":\"mcp\",\"scheduledTaskId\":\" task:1 \",\"followsThreadSelection\":true,\"senderThreadId\":\"thread:9\",\"linkedSender\":{\"environmentId\":\"env:1\",\"threadId\":\" thread:8 \",\"title\":\" T \"},\"idleCompaction\":\"beforeCacheExpires\",\"workflowScript\":false,\"id\":\" msg:1 \",\"threadId\":\"thread:1\",\"runId\":\"run:1\",\"nodeId\":\"node:1\",\"role\":\"assistant\",\"text\":\" hi \",\"attachments\":[{\"type\":\"image\",\"id\":\"img_1\",\"name\":\" shot.png \",\"mimeType\":\"image/png\",\"sizeBytes\":10},{\"type\":\"file\",\"id\":\"file-1\",\"name\":\"notes.txt\",\"mimeType\":\"text/plain\",\"sizeBytes\":5,\"source\":{\"_tag\":\"pasted-text\"}},{\"type\":\"audio\",\"id\":\"a1\",\"name\":\"a.mp3\",\"mimeType\":\"audio/mpeg\",\"sizeBytes\":0}],\"streaming\":true,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:01.000Z\",\"delegatedCompletion\":{\"parentRunId\":\" run:0 \",\"generation\":2,\"taskIds\":[\"node:3\"]}}"
+  },
+  {
+    "schema": "message",
+    "name": "message_extra_keys",
+    "payload": "{\"extra\":1,\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "message",
+    "name": "message_keys_out_of_order",
+    "payload": "{\"delegatedCompletion\":{\"parentRunId\":\" run:0 \",\"generation\":2,\"taskIds\":[\"node:3\"]},\"updatedAt\":\"2026-01-01T00:00:01.000Z\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"streaming\":true,\"attachments\":[{\"type\":\"image\",\"id\":\"img_1\",\"name\":\" shot.png \",\"mimeType\":\"image/png\",\"sizeBytes\":10},{\"type\":\"file\",\"id\":\"file-1\",\"name\":\"notes.txt\",\"mimeType\":\"text/plain\",\"sizeBytes\":5,\"source\":{\"_tag\":\"pasted-text\"}},{\"type\":\"audio\",\"id\":\"a1\",\"name\":\"a.mp3\",\"mimeType\":\"audio/mpeg\",\"sizeBytes\":0}],\"text\":\" hi \",\"role\":\"assistant\",\"nodeId\":\"node:1\",\"runId\":\"run:1\",\"threadId\":\"thread:1\",\"id\":\" msg:1 \",\"workflowScript\":false,\"idleCompaction\":\"beforeCacheExpires\",\"linkedSender\":{\"environmentId\":\"env:1\",\"threadId\":\" thread:8 \",\"title\":\" T \"},\"senderThreadId\":\"thread:9\",\"followsThreadSelection\":true,\"scheduledTaskId\":\" task:1 \",\"creationSource\":\"mcp\",\"createdBy\":\"agent\",\"notification\":{\"source\":{\"kind\":\"delegated_task\",\"taskIds\":[\" node:1 \"],\"childThreadId\":\"thread:2\"},\"outcome\":\"completed\",\"summary\":\" Done \",\"detail\":\"d\"}}"
+  },
+  {
+    "schema": "message",
+    "name": "message_dates_non_canonical",
+    "payload": "{\"notification\":{\"source\":{\"kind\":\"delegated_task\",\"taskIds\":[\" node:1 \"],\"childThreadId\":\"thread:2\"},\"outcome\":\"completed\",\"summary\":\" Done \",\"detail\":\"d\"},\"createdBy\":\"agent\",\"creationSource\":\"mcp\",\"scheduledTaskId\":\" task:1 \",\"followsThreadSelection\":true,\"senderThreadId\":\"thread:9\",\"linkedSender\":{\"environmentId\":\"env:1\",\"threadId\":\" thread:8 \",\"title\":\" T \"},\"idleCompaction\":\"beforeCacheExpires\",\"workflowScript\":false,\"id\":\" msg:1 \",\"threadId\":\"thread:1\",\"runId\":\"run:1\",\"nodeId\":\"node:1\",\"role\":\"assistant\",\"text\":\" hi \",\"attachments\":[{\"type\":\"image\",\"id\":\"img_1\",\"name\":\" shot.png \",\"mimeType\":\"image/png\",\"sizeBytes\":10},{\"type\":\"file\",\"id\":\"file-1\",\"name\":\"notes.txt\",\"mimeType\":\"text/plain\",\"sizeBytes\":5,\"source\":{\"_tag\":\"pasted-text\"}},{\"type\":\"audio\",\"id\":\"a1\",\"name\":\"a.mp3\",\"mimeType\":\"audio/mpeg\",\"sizeBytes\":0}],\"streaming\":true,\"createdAt\":\"2026-01-01T00:00:00Z\",\"updatedAt\":\"2026-01-01T09:00:01+09:00\",\"delegatedCompletion\":{\"parentRunId\":\" run:0 \",\"generation\":2,\"taskIds\":[\"node:3\"]}}"
+  },
+  {
+    "schema": "message",
+    "name": "message_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "message",
+    "name": "message_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "message",
+    "name": "message_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "message",
+    "name": "message_bad_role",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"tool\",\"text\":\"hello\",\"attachments\":[],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "message",
+    "name": "message_bad_source",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"cli\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "message",
+    "name": "message_attachments_missing",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "message",
+    "name": "message_streaming_missing",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[],\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "message",
+    "name": "message_created_invalid",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[],\"streaming\":false,\"createdAt\":\"now\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "message",
+    "name": "message_follows_false",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"followsThreadSelection\":false}"
+  },
+  {
+    "schema": "message",
+    "name": "message_bad_attachment",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[{\"type\":\"file\",\"id\":\"file-1\",\"name\":\"notes.txt\",\"mimeType\":\"text/plain\",\"sizeBytes\":0,\"source\":{\"_tag\":\"pasted-text\"}}],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "message",
+    "name": "message_bad_notification",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"notification\":{\"source\":{\"kind\":\"system\"},\"outcome\":\"meh\",\"summary\":\"s\"}}"
+  },
+  {
+    "schema": "message",
+    "name": "message_bad_delegated_completion",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"delegatedCompletion\":{\"parentRunId\":\"r\",\"generation\":0,\"taskIds\":[]}}"
+  },
+  {
+    "schema": "message",
+    "name": "message_context",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"context\":{\"version\":1,\"records\":[]}}"
+  },
+  {
+    "schema": "message",
+    "name": "message_notification_legacy_command",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"notification\":{\"source\":{\"kind\":\"command\"},\"outcome\":\"unknown\",\"summary\":\"s\"}}"
+  },
+  {
+    "schema": "message",
+    "name": "message_notification_subagent",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"notification\":{\"source\":{\"kind\":\"subagent\",\"childThreadId\":\" t:1 \"},\"outcome\":\"updated\",\"summary\":\"s\"}}"
+  },
+  {
+    "schema": "message",
+    "name": "message_notification_unknown_kind",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"notification\":{\"source\":{\"kind\":\"future\",\"x\":1},\"outcome\":\"failed\",\"summary\":\"s\"}}"
+  },
+  {
+    "schema": "message",
+    "name": "message_image_source",
+    "payload": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"msg:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"role\":\"user\",\"text\":\"hello\",\"attachments\":[{\"type\":\"image\",\"id\":\"img_1\",\"name\":\" shot.png \",\"mimeType\":\"image/png\",\"sizeBytes\":10,\"source\":{\"x\":1}}],\"streaming\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_min",
+    "payload": "{\"id\":\"plan:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"status\":\"draft\",\"kind\":\"proposed_plan\",\"markdown\":\"\"}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_full",
+    "payload": "{\"id\":\" plan:1 \",\"threadId\":\"thread:1\",\"runId\":\" run:1 \",\"nodeId\":\"node:1\",\"status\":\"superseded\",\"detailInTurnItem\":true,\"kind\":\"todo_list\",\"steps\":[{\"id\":\" s1 \",\"text\":\" Step \",\"status\":\"running\",\"durationAnchorAt\":\"x\",\"durationMs\":5},{\"id\":\"s2\",\"text\":\"Two\",\"status\":\"pending\",\"extra\":1}],\"explanation\":\"why\"}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"plan:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"status\":\"draft\",\"kind\":\"proposed_plan\",\"markdown\":\"\",\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_keys_out_of_order",
+    "payload": "{\"explanation\":\"why\",\"steps\":[{\"id\":\" s1 \",\"text\":\" Step \",\"status\":\"running\",\"durationAnchorAt\":\"x\",\"durationMs\":5},{\"id\":\"s2\",\"text\":\"Two\",\"status\":\"pending\",\"extra\":1}],\"kind\":\"todo_list\",\"detailInTurnItem\":true,\"status\":\"superseded\",\"nodeId\":\"node:1\",\"runId\":\" run:1 \",\"threadId\":\"thread:1\",\"id\":\" plan:1 \"}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_dates_non_canonical",
+    "payload": "{\"id\":\" plan:1 \",\"threadId\":\"thread:1\",\"runId\":\" run:1 \",\"nodeId\":\"node:1\",\"status\":\"superseded\",\"detailInTurnItem\":true,\"kind\":\"todo_list\",\"steps\":[{\"id\":\" s1 \",\"text\":\" Step \",\"status\":\"running\",\"durationAnchorAt\":\"x\",\"durationMs\":5},{\"id\":\"s2\",\"text\":\"Two\",\"status\":\"pending\",\"extra\":1}],\"explanation\":\"why\"}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_bad_kind",
+    "payload": "{\"id\":\"plan:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"status\":\"draft\",\"kind\":\"checklist\",\"markdown\":\"\"}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_bad_status",
+    "payload": "{\"id\":\"plan:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"status\":\"open\",\"kind\":\"proposed_plan\",\"markdown\":\"\"}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_markdown_missing",
+    "payload": "{\"id\":\"plan:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"status\":\"draft\",\"kind\":\"proposed_plan\"}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_steps_missing",
+    "payload": "{\"id\":\"plan:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"status\":\"draft\",\"kind\":\"todo_list\"}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_bad_step",
+    "payload": "{\"id\":\" plan:1 \",\"threadId\":\"thread:1\",\"runId\":\" run:1 \",\"nodeId\":\"node:1\",\"status\":\"superseded\",\"detailInTurnItem\":true,\"kind\":\"todo_list\",\"steps\":[{\"id\":\"s\",\"text\":\" \",\"status\":\"pending\"}],\"explanation\":\"why\"}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_node_null",
+    "payload": "{\"id\":\"plan:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":null,\"status\":\"draft\",\"kind\":\"proposed_plan\",\"markdown\":\"\"}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_detail_false",
+    "payload": "{\"id\":\"plan:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"status\":\"draft\",\"kind\":\"proposed_plan\",\"markdown\":\"\",\"detailInTurnItem\":false}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_todo_min",
+    "payload": "{\"id\":\"plan:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"status\":\"draft\",\"kind\":\"todo_list\",\"steps\":[]}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_proposed_with_steps",
+    "payload": "{\"id\":\"plan:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"status\":\"draft\",\"kind\":\"proposed_plan\",\"markdown\":\"\",\"steps\":[]}"
+  },
+  {
+    "schema": "plan",
+    "name": "plan_proposed_full",
+    "payload": "{\"id\":\"plan:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"status\":\"active\",\"kind\":\"proposed_plan\",\"markdown\":\"# P\",\"detailInTurnItem\":true}"
+  }
+]

@@ -32,3 +32,13 @@ for methods that take none. Each output line is `{"name","method","payload","exi
 
 Never commit a token, a full personal path, or a raw `out.ndjson` produced against a real home
 directory. Redact paths and secrets before adding a result to this directory.
+
+## `vcs.pull_switch`
+
+`vcs.pull_switch/node.ndjson` holds Node's answers to `vcs.pull`, `vcs.switchRef` and
+`vcs.createRef` with `switchRef: true`, recorded in local repositories with a bare `origin.git`
+and no network. The test `vcs_write::tests::build_pull_switch_recording_repositories` (ignored)
+builds them, in the empty folder named by `ORTRESD_GOLDEN_REPOS`; the remotes are the relative
+`../origin.git`, so git's output names no absolute path. Paths are redacted to `<repos>/`.
+`vcs_write::tests::pulls_and_switches_like_node_in_the_recorded_cases` rebuilds the same
+repositories and replays the cases.
