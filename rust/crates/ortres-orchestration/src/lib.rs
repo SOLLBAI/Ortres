@@ -5,6 +5,7 @@ pub mod command_policy;
 pub mod dispatch_mode_limit;
 pub mod guest_share_decider;
 pub mod live_stream_budget;
+pub mod no_pull_request_rechecks;
 pub mod project_commands;
 pub mod provider_commit_batch;
 pub mod provider_session_transition_policy;
