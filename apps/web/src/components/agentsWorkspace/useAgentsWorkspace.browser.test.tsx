@@ -764,6 +764,9 @@ it("Stop all holds runs for Continue, and the user's next message clears them", 
   team.interrupted("manager");
   await vi.waitFor(() => expect(team.requestOf("member")?.interrupted).toBeDefined());
   expect(team.requestOf("manager")?.interrupted).toBeDefined();
+  // Stop all holds the team, not its members: nobody is left paused once it is let go.
+  expect(team.api().heldTeamIds.has("team")).toBe(true);
+  expect(team.api().state.agents.some((agent) => agent.pausedByUser === true)).toBe(false);
   // The manager hears of the stop at once, so it does not count on the member.
   expect(team.repliesTo("manager").map((reply) => reply.text.split("\n")[0])).toEqual([
     "[The user stopped this run; it waits for the user to press Continue or Dismiss. Do not restart it or hand its task to anyone else unless the user asks]",
@@ -781,6 +784,7 @@ it("Stop all holds runs for Continue, and the user's next message clears them", 
   expect(text.split("The user stopped this run before it finished")).toHaveLength(2);
   expect(text).toContain("member half done");
   expect(text).not.toContain("waits for the user to press Continue or Dismiss");
+  expect(team.api().heldTeamIds.has("team")).toBe(false);
 });
 
 it("retries a failed member's request in the same session and puts its task back to running", async () => {

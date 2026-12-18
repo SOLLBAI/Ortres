@@ -12,6 +12,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2.0"
 rusqlite = { version = "0.44", features = ["bundled"] }
 sha2 = "0.10"
+futures = "0.3"
 tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4"] }
 

@@ -10,6 +10,8 @@ export interface TeamStartupHold {
   isReleased(scope: string, groupId: string): boolean;
   /** Lets the team work; true when it was held until now. */
   release(scope: string, groupId: string): boolean;
+  /** Holds the team again (Stop all), until the user lets it go the same way. */
+  hold(scope: string, groupId: string): void;
   /** Changes whenever a team is released, for useSyncExternalStore. */
   version(): number;
   subscribe(listener: () => void): () => void;
@@ -29,6 +31,11 @@ export function createTeamStartupHold(): TeamStartupHold {
       version += 1;
       for (const listener of listeners) listener();
       return true;
+    },
+    hold(scope, groupId) {
+      if (!released.delete(key(scope, groupId))) return;
+      version += 1;
+      for (const listener of listeners) listener();
     },
     version: () => version,
     subscribe(listener) {
