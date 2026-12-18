@@ -17,6 +17,22 @@ enum ReadEventsErrorTag {
     EventStoreReadEventsError,
 }
 
+fn deserialize_optional_non_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Err(serde::de::Error::invalid_type(
+            serde::de::Unexpected::Unit,
+            &"a non-null JSON value",
+        ));
+    }
+    let value = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+    Ok(Some(value))
+}
+
 fn js_number_to_string(number: &Number) -> String {
     let Some(value) = number.as_f64() else {
         return number.to_string();
@@ -94,7 +110,11 @@ pub struct EventStoreAppendEventsError {
     #[serde(rename = "_tag")]
     tag: AppendEventsErrorTag,
     pub event_count: Number,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_non_null"
+    )]
     pub cause: Option<Value>,
 }
 
@@ -129,11 +149,23 @@ impl std::error::Error for EventStoreAppendEventsError {}
 pub struct EventStoreReadEventsError {
     #[serde(rename = "_tag")]
     tag: ReadEventsErrorTag,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_non_null"
+    )]
     pub after_sequence: Option<Number>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_non_null"
+    )]
     pub thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_non_null"
+    )]
     pub cause: Option<Value>,
 }
 
@@ -177,7 +209,11 @@ enum EventStoreV2ErrorRepr {
     AppendEvents {
         #[serde(rename = "eventCount")]
         event_count: Number,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_optional_non_null"
+        )]
         cause: Option<Value>,
     },
     #[serde(rename = "EventStoreReadEventsError")]
@@ -185,12 +221,22 @@ enum EventStoreV2ErrorRepr {
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_optional_non_null",
             rename = "afterSequence"
         )]
         after_sequence: Option<Number>,
-        #[serde(default, skip_serializing_if = "Option::is_none", rename = "threadId")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_optional_non_null",
+            rename = "threadId"
+        )]
         thread_id: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_optional_non_null"
+        )]
         cause: Option<Value>,
     },
 }
@@ -540,6 +586,65 @@ mod tests {
         assert_eq!(
             error.message(),
             "Failed to append 1 agent orchestration event(s)."
+        );
+    }
+
+    #[test]
+    fn rejects_null_optional_fields_while_accepting_missing_fields() {
+        for input in [
+            r#"{"_tag":"EventStoreAppendEventsError","eventCount":1,"cause":null}"#,
+            r#"{"_tag":"EventStoreReadEventsError","afterSequence":null}"#,
+            r#"{"_tag":"EventStoreReadEventsError","threadId":null}"#,
+            r#"{"_tag":"EventStoreReadEventsError","cause":null}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<EventStoreV2Error>(input).is_err(),
+                "expected null optional field to fail in union: {input}"
+            );
+        }
+        assert!(
+            serde_json::from_str::<EventStoreAppendEventsError>(
+                r#"{"_tag":"EventStoreAppendEventsError","eventCount":1,"cause":null}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<EventStoreReadEventsError>(
+                r#"{"_tag":"EventStoreReadEventsError","afterSequence":null}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<EventStoreReadEventsError>(
+                r#"{"_tag":"EventStoreReadEventsError","threadId":null}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<EventStoreReadEventsError>(
+                r#"{"_tag":"EventStoreReadEventsError","cause":null}"#
+            )
+            .is_err()
+        );
+
+        let append: EventStoreAppendEventsError =
+            serde_json::from_str(r#"{"_tag":"EventStoreAppendEventsError","eventCount":1}"#)
+                .unwrap();
+        assert!(append.cause.is_none());
+        let read: EventStoreReadEventsError =
+            serde_json::from_str(r#"{"_tag":"EventStoreReadEventsError"}"#).unwrap();
+        assert!(read.after_sequence.is_none());
+        assert!(read.thread_id.is_none());
+        assert!(read.cause.is_none());
+        let union: EventStoreV2Error =
+            serde_json::from_str(r#"{"_tag":"EventStoreReadEventsError"}"#).unwrap();
+        assert_eq!(union.tag(), "EventStoreReadEventsError");
+        let union_append: EventStoreV2Error =
+            serde_json::from_str(r#"{"_tag":"EventStoreAppendEventsError","eventCount":2}"#)
+                .unwrap();
+        assert_eq!(
+            union_append.message(),
+            "Failed to append 2 agent orchestration event(s)."
         );
     }
 }
