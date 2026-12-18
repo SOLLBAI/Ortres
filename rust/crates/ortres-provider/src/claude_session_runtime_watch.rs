@@ -100,10 +100,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     ..retry.failure.clone()
                 },
             )
-        } else if let Some(since) = context
-            .unanswered_request_since
-            .filter(|_| unanswered_due.is_some())
-        {
+        } else {
+            unanswered_due?;
+            let since = context.unanswered_request_since?;
             let minutes = PROVIDER_RETRY_BUDGET_MS / 60_000;
             let message = format!(
                 "Claude sent nothing for {minutes} minutes. The API or a gateway in front of it is not responding."
@@ -119,8 +118,6 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     reset_at: None,
                 }),
             )
-        } else {
-            return None;
         };
         let provider_turn_id = context.provider_turn_id.clone();
         if let Some(context) = self.active.as_mut() {

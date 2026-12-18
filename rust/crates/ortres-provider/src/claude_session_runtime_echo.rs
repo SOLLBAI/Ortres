@@ -54,7 +54,7 @@ impl PromptEcho {
         self.held_root_frames
             .iter()
             .filter(|frame| parent_tool_use_id_from_sdk_message(frame).is_none())
-            .flat_map(|frame| claude_tool_use_blocks_from_assistant_message(frame))
+            .flat_map(claude_tool_use_blocks_from_assistant_message)
             .filter_map(|tool_use| str_field(&tool_use, "id").map(str::to_owned))
             .collect()
     }

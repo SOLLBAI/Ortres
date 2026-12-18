@@ -1097,16 +1097,15 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             } else {
                 text.text
             };
-            if !reply.is_empty() {
-                if let Some(started_at) =
+            if !reply.is_empty()
+                && let Some(started_at) =
                     self.emit_assistant_text_artifacts(&mut context, &text.native_item_id, &reply)
-                {
-                    context.last_reply = Some(LastReply {
-                        native_item_id: text.native_item_id.clone(),
-                        text: reply,
-                        started_at,
-                    });
-                }
+            {
+                context.last_reply = Some(LastReply {
+                    native_item_id: text.native_item_id.clone(),
+                    text: reply,
+                    started_at,
+                });
             }
             self.active = Some(context);
             return;
