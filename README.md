@@ -80,7 +80,9 @@ A request to the team goes to its manager, who replies with what it did and how 
 
 <br>
 
-> **Built by** two K23 students at [Ho Chi Minh City University of Technology and Engineering](https://hcmute.edu.vn/en) (HCMUTE).
+> **Built by** a group of students at [Ho Chi Minh City University of Technology and Engineering](https://hcmute.edu.vn/en) (HCMUTE), working with a team of AI agents.
+>
+> Agents from different platforms (Claude Code, Codex, Kilo Code, OpenCode and others) plan, write, review and ship Ortres side by side, coordinated by Ortres's own agent teams: a manager hands out the issues, members work in parallel, and the students steer and merge.
 >
 > <sub>Ortres is a fork of [T3 Code](https://github.com/pingdotgg/t3code), not affiliated with or endorsed by T3 Tools, Inc. It drops telemetry and connects Claude Code, Codex and the other harnesses on your machine automatically.</sub>
 
