@@ -353,9 +353,9 @@ mod tests {
             .map_err(|e| e.to_string())?;
         let read = json!({ "cwd": cwd, "includeBranchChanges": true });
         let deferred = Err(CallError::Die(json!({ "_tag": "OrtresdDefer" })));
-        // Paths sort by Node's localeCompare, which only an English collation matches.
+        // Paths sort by Node's localeCompare, which only a ported collation matches.
         assert_eq!(client.call(READ_LOCAL_STATUS, read.clone()).await, deferred);
-        vcs.set_english_collation(true);
+        vcs.set_collation_ported(true);
         assert_eq!(
             client.call(READ_LOCAL_STATUS, read).await,
             Ok(crate::vcs_status::local::non_repository())

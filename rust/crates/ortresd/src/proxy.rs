@@ -23,7 +23,7 @@ pub struct AppState {
     pub git: Arc<Option<String>>,
     /// Node's `localeCompare` sorts by a ported collation (English or Vietnamese, see
     /// `ortres_fs::collation`), so the locale-sorted methods may answer.
-    pub english_collation: bool,
+    pub collation_ported: bool,
     /// The server's `settings.json`, and whether a managed policy lays over it.
     pub settings: Arc<crate::agent_sessions::SettingsSource>,
     pub marketplace: Arc<crate::marketplace::Marketplace>,

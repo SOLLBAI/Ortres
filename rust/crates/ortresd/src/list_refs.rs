@@ -1,10 +1,12 @@
 //! `vcs.listRefs`, ported from `GitWorkflowService.listRefs` and `listRefs` in
 //! `apps/server/src/vcs/GitVcsDriverCore.ts`. Node caches the ref snapshot for
 //! minutes; this port reads git on every call, so it answers what Node answers
-//! with `refresh: true`. `None` means Node answers.
+//! with `refresh: true`. `None` means Node answers, and so does `Some(Err(Unsortable))`,
+//! for a ref name Rust may sort unlike Node's collation.
 
 use crate::git::{GitOutput, capture};
 use crate::methods::is_untrimmed;
+use ortres_fs::collation::{Unsortable, check_sortable};
 use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
@@ -38,7 +40,7 @@ pub fn non_repository() -> Value {
     json!({ "refs": [], "isRepo": false, "hasPrimaryRemote": false, "nextCursor": null, "totalCount": 0 })
 }
 
-pub async fn answer(git: &str, payload: &Value) -> Option<Value> {
+pub async fn answer(git: &str, payload: &Value) -> Option<Result<Value, Unsortable>> {
     let cwd = payload["cwd"].as_str()?;
     if !is_plain_root(cwd) || has_project_vcs_config(cwd) {
         return None;
@@ -51,12 +53,15 @@ pub async fn answer(git: &str, payload: &Value) -> Option<Value> {
         ref_kind: payload["refKind"].as_str().unwrap_or("all"),
     };
     let Some(layout) = probe(git, cwd).await? else {
-        return Some(non_repository());
+        return Some(Ok(non_repository()));
     };
     let git_common_dir = common_dir(cwd, &layout.common_dir_output);
     let worktree_root = resolve_absolute(&layout.toplevel.replace('/', &sep()));
     let fetch_cwd = parent_if_dot_git(&git_common_dir);
-    let snapshot = snapshot(git, &fetch_cwd, &git_common_dir).await?;
+    let snapshot = match snapshot(git, &fetch_cwd, &git_common_dir).await? {
+        Ok(snapshot) => snapshot,
+        Err(unsortable) => return Some(Err(unsortable)),
+    };
     let current_branch = run(
         git,
         cwd,
@@ -105,7 +110,7 @@ pub async fn answer(git: &str, payload: &Value) -> Option<Value> {
     );
     result.insert("nextCursor".into(), json!(next_cursor));
     result.insert("totalCount".into(), json!(total));
-    Some(Value::Object(result))
+    Some(Ok(Value::Object(result)))
 }
 
 /// `VcsProjectConfig.findConfigPath`: a `.t3code/vcs.json` may pick another VCS.
@@ -229,7 +234,11 @@ pub struct Snapshot {
 }
 
 /// `readGitRefsSnapshot`, with `readWorktreeBranchPaths`.
-async fn snapshot(git: &str, fetch_cwd: &str, git_common_dir: &str) -> Option<Snapshot> {
+async fn snapshot(
+    git: &str,
+    fetch_cwd: &str,
+    git_common_dir: &str,
+) -> Option<Result<Snapshot, Unsortable>> {
     let worktrees = worktree_paths(git, fetch_cwd, git_common_dir).await?;
     let refs = run(
         git,
@@ -436,7 +445,7 @@ pub fn parse_snapshot(
     default_remote: &str,
     remotes_by_length: &[String],
     worktrees: Option<&WorktreePaths>,
-) -> Option<Snapshot> {
+) -> Option<Result<Snapshot, Unsortable>> {
     let mut local = Vec::new();
     let mut remote = Vec::new();
     for line in stdout.split('\n') {
@@ -489,12 +498,10 @@ pub fn parse_snapshot(
         ));
     }
     let collator = ortres_fs::browse::COLLATOR.as_ref()?;
-    if !local
-        .iter()
-        .chain(&remote)
-        .all(|(r, _)| ortres_fs::collation::sortable(&r.name))
+    if let Err(unsortable) =
+        check_sortable(local.iter().chain(&remote).map(|(r, _)| r.name.as_str()))
     {
-        return None;
+        return Some(Err(unsortable));
     }
     let by_recency = |(left, l): &(Ref, i64), (right, r): &(Ref, i64)| {
         r.cmp(l)
@@ -502,12 +509,12 @@ pub fn parse_snapshot(
     };
     local.sort_by(by_recency);
     remote.sort_by(by_recency);
-    Some(Snapshot {
+    Some(Ok(Snapshot {
         default_branch,
         local: local.into_iter().map(|(r, _)| r).collect(),
         remote: remote.into_iter().map(|(r, _)| r).collect(),
         has_primary_remote: !remotes_by_length.is_empty(),
-    })
+    }))
 }
 
 /// `Number.parseInt(text, 10)`, with `NaN` as 0.

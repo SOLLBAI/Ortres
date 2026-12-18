@@ -478,7 +478,8 @@ pub fn may_hand_back(tag: &str) -> bool {
 /// (`rpc_log`). Only the code is recorded, never the request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandBack {
-    /// The server's collation locale is not English, and the answer is ordered by it.
+    /// The server's collation locale is not ported (`ortres_fs::collation`), and the answer
+    /// is ordered by it.
     Locale,
     /// Node sent no git command ortresd can spawn without a shell.
     NoGit,
@@ -533,6 +534,18 @@ pub fn hand_back() -> Failure {
 /// A hand-back whose module had no answer like Node's.
 fn unsupported() -> Failure {
     hand_back_because(HandBack::Unsupported)
+}
+
+/// A port's answer to a locale-sorted method: `None` has no answer like Node's, and
+/// `Some(Err(Unsortable))` holds text the collation may order unlike Node.
+pub(crate) fn sorted(
+    answer: Option<Result<Value, ortres_fs::collation::Unsortable>>,
+) -> Result<Value, Failure> {
+    match answer {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(ortres_fs::collation::Unsortable)) => Err(hand_back_because(HandBack::Locale)),
+        None => Err(unsupported()),
+    }
 }
 
 /// A hand-back of a payload `is_local` took but the handler does not read.
@@ -667,6 +680,20 @@ async fn read_store(
     }
 }
 
+/// `read_store` for a locale-sorted answer (see [`sorted`]).
+async fn read_sorted_store(
+    db: Arc<crate::db::Store>,
+    read: impl FnOnce(&rusqlite::Connection) -> Option<Result<Value, ortres_fs::collation::Unsortable>>
+    + Send
+    + 'static,
+) -> Result<Value, Failure> {
+    match tokio::task::spawn_blocking(move || db.read(|connection| Some(read(connection)))).await {
+        Ok(Some(answer)) => sorted(answer),
+        Ok(None) => Err(hand_back_because(HandBack::Db)),
+        Err(join) => Err(Failure::Die(json!(join.to_string()))),
+    }
+}
+
 /// Methods for one connection, authorized with that session's scopes. `settings_client` is the
 /// connection's `readSettingsClient` (ws.ts), read from its upgrade URL.
 pub fn router(
@@ -677,7 +704,7 @@ pub fn router(
     let files = state.files.clone();
     let db = state.db.clone();
     let git = state.git.clone();
-    let english_collation = state.english_collation;
+    let collation_ported = state.collation_ported;
     let browse_scopes = scopes.clone();
     let browse_files = files.clone();
     let scopes = Arc::new(scopes);
@@ -929,7 +956,7 @@ pub fn router(
             let files = browse_files.clone();
             async move {
                 require_scope(&scopes, "filesystem:read")?;
-                if !english_collation {
+                if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
                 tokio::task::spawn_blocking(move || {
@@ -940,9 +967,7 @@ pub fn router(
                     )
                 })
                 .await
-                .ok()
-                .flatten()
-                .ok_or_else(unsupported)
+                .map_or_else(|_| Err(unsupported()), sorted)
             }
             .boxed()
         })
@@ -954,12 +979,10 @@ pub fn router(
                 let Some(git) = git.as_deref() else {
                     return Err(hand_back_because(HandBack::NoGit));
                 };
-                if !english_collation {
+                if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
-                crate::list_refs::answer(git, &payload)
-                    .await
-                    .ok_or_else(unsupported)
+                sorted(crate::list_refs::answer(git, &payload).await)
             }
             .boxed()
         })
@@ -1145,7 +1168,7 @@ pub fn router(
                 let request =
                     crate::thread_search_rpcs::parse_search_threads(&payload).ok_or_else(gate)?;
                 let now = crate::thread_search_rpcs::now_ms();
-                read_store(db, move |connection| {
+                read_sorted_store(db, move |connection| {
                     crate::thread_search_rpcs::search_threads_rpc_answer(connection, &request, now)
                 })
                 .await
@@ -1198,7 +1221,7 @@ pub fn router(
                 require_scope(&scopes, "orchestration:read")?;
                 let request = crate::turn_diff::Request::turn(&payload).ok_or_else(gate)?;
                 // Files are ordered by `localeCompare` (apps/server/src/checkpointing/Diffs.ts:34).
-                if !english_collation {
+                if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
                 answer_turn_diff(db, git, request).await
@@ -1213,7 +1236,7 @@ pub fn router(
                 require_scope(&scopes, "orchestration:read")?;
                 let request = crate::turn_diff::Request::full_thread(&payload).ok_or_else(gate)?;
                 // Files are ordered by `localeCompare` (apps/server/src/checkpointing/Diffs.ts:34).
-                if !english_collation {
+                if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
                 answer_turn_diff(db, git, request).await
@@ -1407,8 +1430,8 @@ pub fn router(
             let db = usage_db.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                // `localeCompare` orders the rows; only its English order is ported.
-                if !english_collation {
+                // `localeCompare` orders the rows; only ported collations answer.
+                if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
                 let window = payload["window"].as_str().unwrap_or_default().to_string();
@@ -1416,7 +1439,7 @@ pub fn router(
                     .duration_since(std::time::UNIX_EPOCH)
                     .ok()
                     .and_then(|since| i64::try_from(since.as_millis()).ok());
-                read_store(db, move |connection| {
+                read_sorted_store(db, move |connection| {
                     crate::inference::usage(connection, &window, now?)
                 })
                 .await
@@ -1435,6 +1458,12 @@ pub fn router(
                 require_scope(&scopes, "diagnostics:read")?;
                 if let Some(error) = crate::usage_summary::window_error(&payload) {
                     return Err(Failure::Fail(error));
+                }
+                // Buckets and source files are ordered by `localeCompare`
+                // (usageAggregation.ts, antigravityUsageReader.ts); `None` below also covers a
+                // key `ortres_fs::collation::sortable` refuses.
+                if !collation_ported {
+                    return Err(hand_back_because(HandBack::Locale));
                 }
                 crate::usage_instances::answer(payload, sources)
                     .await
@@ -1512,15 +1541,16 @@ pub fn router(
                     let Some(git) = git.as_deref() else {
                         return Err(hand_back_because(HandBack::NoGit));
                     };
-                    if !english_collation {
+                    if !collation_ported {
                         return Err(hand_back_because(HandBack::Locale));
                     }
                     let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
-                    return crate::file_search::list(&indexes, git, &files.home, cwd)
-                        .await
-                        .as_ref()
-                        .and_then(crate::file_search::to_json)
-                        .ok_or_else(unsupported);
+                    let listed = crate::file_search::list(&indexes, git, &files.home, cwd).await;
+                    return sorted(
+                        listed
+                            .map(|found| found.map(|found| crate::file_search::to_json(&found)))
+                            .and_then(Result::transpose),
+                    );
                 }
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let directory_path = payload["directoryPath"]

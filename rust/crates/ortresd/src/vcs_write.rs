@@ -819,6 +819,7 @@ mod tests {
                 Some("vcs.init") => init(&state, "git", payload).await,
                 Some("vcs.listRefs") => crate::list_refs::answer("git", payload)
                     .await
+                    .and_then(Result::ok)
                     .ok_or_else(hand_back),
                 other => panic!("unexpected method {other:?}"),
             };
@@ -1727,6 +1728,7 @@ mod tests {
                 Some("vcs.createRef") => create_ref(&state, "git", payload).await,
                 Some("vcs.listRefs") => crate::list_refs::answer("git", payload)
                     .await
+                    .and_then(Result::ok)
                     .ok_or_else(hand_back),
                 // A status read, answered by ortresd's status owner; the end-to-end run
                 // compared it.

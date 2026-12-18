@@ -450,7 +450,8 @@ pub async fn numstat(
 }
 
 /// `retainedFilePaths`: `Some(None)` keeps every file (one unfiltered patch), `Some(Some(files))`
-/// the files to patch, `None` hands back (git unreadable, or no English collator for the sort).
+/// the files to patch, `None` hands back (git unreadable, or a path the collation may sort
+/// unlike Node).
 pub async fn retained_files(
     git: &str,
     cwd: &str,
