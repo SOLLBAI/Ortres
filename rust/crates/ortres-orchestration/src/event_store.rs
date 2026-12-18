@@ -3,7 +3,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Number, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum AppendEventsErrorTag {
@@ -23,16 +23,16 @@ enum ReadEventsErrorTag {
 pub struct EventStoreAppendEventsError {
     #[serde(rename = "_tag")]
     tag: AppendEventsErrorTag,
-    pub event_count: u64,
+    pub event_count: Number,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<Value>,
 }
 
 impl EventStoreAppendEventsError {
-    pub fn new(event_count: u64, cause: Option<Value>) -> Self {
+    pub fn new(event_count: impl Into<Number>, cause: Option<Value>) -> Self {
         Self {
             tag: AppendEventsErrorTag::EventStoreAppendEventsError,
-            event_count,
+            event_count: event_count.into(),
             cause,
         }
     }
@@ -60,7 +60,7 @@ pub struct EventStoreReadEventsError {
     #[serde(rename = "_tag")]
     tag: ReadEventsErrorTag,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after_sequence: Option<i64>,
+    pub after_sequence: Option<Number>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,7 +69,7 @@ pub struct EventStoreReadEventsError {
 
 impl EventStoreReadEventsError {
     pub fn new(
-        after_sequence: Option<i64>,
+        after_sequence: Option<Number>,
         thread_id: Option<String>,
         cause: Option<Value>,
     ) -> Self {
@@ -106,7 +106,7 @@ enum EventStoreV2ErrorRepr {
     #[serde(rename = "EventStoreAppendEventsError")]
     AppendEvents {
         #[serde(rename = "eventCount")]
-        event_count: u64,
+        event_count: Number,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<Value>,
     },
@@ -117,7 +117,7 @@ enum EventStoreV2ErrorRepr {
             skip_serializing_if = "Option::is_none",
             rename = "afterSequence"
         )]
-        after_sequence: Option<i64>,
+        after_sequence: Option<Number>,
         #[serde(default, skip_serializing_if = "Option::is_none", rename = "threadId")]
         thread_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,12 +139,12 @@ impl Serialize for EventStoreV2Error {
     {
         match self {
             Self::AppendEvents(error) => EventStoreV2ErrorRepr::AppendEvents {
-                event_count: error.event_count,
+                event_count: error.event_count.clone(),
                 cause: error.cause.clone(),
             }
             .serialize(serializer),
             Self::ReadEvents(error) => EventStoreV2ErrorRepr::ReadEvents {
-                after_sequence: error.after_sequence,
+                after_sequence: error.after_sequence.clone(),
                 thread_id: error.thread_id.clone(),
                 cause: error.cause.clone(),
             }
@@ -243,7 +243,7 @@ mod tests {
         );
 
         let with_thread = EventStoreReadEventsError::new(
-            Some(7),
+            Some(Number::from(7)),
             Some("thread-1".to_owned()),
             Some(json!("cause")),
         );
@@ -256,7 +256,7 @@ mod tests {
             r#"{"_tag":"EventStoreReadEventsError","afterSequence":7,"threadId":"thread-1","cause":"cause"}"#
         );
 
-        let only_after = EventStoreReadEventsError::new(Some(0), None, None);
+        let only_after = EventStoreReadEventsError::new(Some(Number::from(0)), None, None);
         assert_eq!(
             only_after.message(),
             "Failed to read agent orchestration events."
@@ -304,7 +304,11 @@ mod tests {
                 .unwrap();
         assert_eq!(
             decoded,
-            EventStoreV2Error::ReadEvents(EventStoreReadEventsError::new(Some(4), None, None))
+            EventStoreV2Error::ReadEvents(EventStoreReadEventsError::new(
+                Some(Number::from(4)),
+                None,
+                None
+            ))
         );
     }
 
@@ -363,10 +367,71 @@ mod tests {
         let append: EventStoreAppendEventsError =
             serde_json::from_str(r#"{"_tag":"EventStoreAppendEventsError","eventCount":2}"#)
                 .unwrap();
-        assert_eq!(append.event_count, 2);
+        assert_eq!(append.event_count, Number::from(2));
         let read: EventStoreReadEventsError =
             serde_json::from_str(r#"{"_tag":"EventStoreReadEventsError","afterSequence":4}"#)
                 .unwrap();
-        assert_eq!(read.after_sequence, Some(4));
+        assert_eq!(read.after_sequence, Some(Number::from(4)));
+    }
+
+    #[test]
+    fn accepts_typescript_number_domains_for_counts_and_sequences() {
+        let append_negative: EventStoreV2Error =
+            serde_json::from_str(r#"{"_tag":"EventStoreAppendEventsError","eventCount":-1}"#)
+                .unwrap();
+        assert_eq!(
+            append_negative.message(),
+            "Failed to append -1 agent orchestration event(s)."
+        );
+        assert_eq!(
+            serde_json::to_string(&append_negative).unwrap(),
+            r#"{"_tag":"EventStoreAppendEventsError","eventCount":-1}"#
+        );
+
+        let append_fraction: EventStoreV2Error =
+            serde_json::from_str(r#"{"_tag":"EventStoreAppendEventsError","eventCount":1.5}"#)
+                .unwrap();
+        assert_eq!(
+            append_fraction.message(),
+            "Failed to append 1.5 agent orchestration event(s)."
+        );
+        assert_eq!(
+            serde_json::to_string(&append_fraction).unwrap(),
+            r#"{"_tag":"EventStoreAppendEventsError","eventCount":1.5}"#
+        );
+
+        let read_fraction: EventStoreV2Error =
+            serde_json::from_str(r#"{"_tag":"EventStoreReadEventsError","afterSequence":1.5}"#)
+                .unwrap();
+        assert_eq!(
+            serde_json::to_string(&read_fraction).unwrap(),
+            r#"{"_tag":"EventStoreReadEventsError","afterSequence":1.5}"#
+        );
+        match read_fraction {
+            EventStoreV2Error::ReadEvents(error) => {
+                assert_eq!(
+                    error.after_sequence.and_then(|value| value.as_f64()),
+                    Some(1.5)
+                );
+            }
+            EventStoreV2Error::AppendEvents(_) => panic!("expected read error"),
+        }
+
+        let read_negative: EventStoreReadEventsError =
+            serde_json::from_str(r#"{"_tag":"EventStoreReadEventsError","afterSequence":-2}"#)
+                .unwrap();
+        assert_eq!(read_negative.after_sequence, Some(Number::from(-2)));
+
+        let direct_append: EventStoreAppendEventsError =
+            serde_json::from_str(r#"{"_tag":"EventStoreAppendEventsError","eventCount":0.25}"#)
+                .unwrap();
+        assert_eq!(direct_append.event_count.as_f64(), Some(0.25));
+        let direct_read: EventStoreReadEventsError =
+            serde_json::from_str(r#"{"_tag":"EventStoreReadEventsError","afterSequence":-1.5}"#)
+                .unwrap();
+        assert_eq!(
+            direct_read.after_sequence.and_then(|value| value.as_f64()),
+            Some(-1.5)
+        );
     }
 }
