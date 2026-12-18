@@ -59,9 +59,9 @@ pub fn guest_share_view(thread: &Value, model: &Value) -> Value {
     let Some(share) = thread.get("guestShare").and_then(Value::as_object) else {
         return Value::Null;
     };
-    if share.get("guestName") == Some(&Value::Null) {
+    let Some(guest_name) = share.get("guestName").and_then(Value::as_str) else {
         return Value::Null;
-    }
+    };
     let mut out = Map::new();
     out.insert(
         "shareId".to_owned(),
@@ -71,10 +71,7 @@ pub fn guest_share_view(thread: &Value, model: &Value) -> Value {
         "title".to_owned(),
         thread.get("title").cloned().unwrap_or(Value::Null),
     );
-    out.insert(
-        "guestName".to_owned(),
-        share.get("guestName").cloned().unwrap_or(Value::Null),
-    );
+    out.insert("guestName".to_owned(), Value::String(guest_name.to_owned()));
     out.insert(
         "expiresAt".to_owned(),
         share.get("expiresAt").cloned().unwrap_or(Value::Null),
@@ -154,6 +151,55 @@ mod tests {
                 &json!({
                     "title": "T",
                     "guestShare": {"id": "s", "guestName": null, "expiresAt": "e", "messages": []}
+                }),
+                &model
+            ),
+            Value::Null
+        );
+    }
+
+    #[test]
+    fn hides_the_share_when_guest_name_is_missing_or_not_a_string() {
+        let model = json!({"driver": null, "name": "gpt-5"});
+        assert_eq!(
+            guest_share_view(
+                &json!({
+                    "title": "T",
+                    "guestShare": {
+                        "id": "s",
+                        "expiresAt": "e",
+                        "messages": [{"id": "m1"}]
+                    }
+                }),
+                &model
+            ),
+            Value::Null
+        );
+        assert_eq!(
+            guest_share_view(
+                &json!({
+                    "title": "T",
+                    "guestShare": {
+                        "id": "s",
+                        "guestName": 42,
+                        "expiresAt": "e",
+                        "messages": [{"id": "m1"}]
+                    }
+                }),
+                &model
+            ),
+            Value::Null
+        );
+        assert_eq!(
+            guest_share_view(
+                &json!({
+                    "title": "T",
+                    "guestShare": {
+                        "id": "s",
+                        "guestName": [],
+                        "expiresAt": "e",
+                        "messages": [{"id": "m1"}]
+                    }
                 }),
                 &model
             ),
