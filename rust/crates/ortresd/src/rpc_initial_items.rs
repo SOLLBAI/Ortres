@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use futures::Stream;
 
 /// `rpcInitialItems`: emit the initial snapshot once, then end.
