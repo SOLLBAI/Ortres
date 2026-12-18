@@ -14,6 +14,7 @@ mod cloud {
     #[path = "user_manager_oom.rs"]
     pub mod user_manager_oom;
 }
+mod checkpoint_authored_paths;
 mod checkpoint_context;
 mod checkpoint_diff;
 mod checkpoint_turn_range;
@@ -90,6 +91,7 @@ mod terminal_process;
 mod terminal_sanitize;
 mod terminal_sequence;
 mod thread_titles;
+mod turn_diff;
 mod turn_item;
 mod usage_aggregator;
 mod usage_pricing;

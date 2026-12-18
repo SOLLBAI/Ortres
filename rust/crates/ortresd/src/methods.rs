@@ -22,6 +22,8 @@ const BROWSE: &str = "filesystem.browse";
 const GET_THREAD_TITLES: &str = "orchestration.getThreadTitles";
 const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
 const GET_TURN_ITEM: &str = "orchestration.getTurnItem";
+const GET_TURN_DIFF: &str = "orchestration.getTurnDiff";
+const GET_FULL_THREAD_DIFF: &str = "orchestration.getFullThreadDiff";
 const GET_WORKFLOW_SCRIPT: &str = "orchestration.getWorkflowScript";
 const LIST_REFS: &str = "vcs.listRefs";
 const REVIEW_BRANCH_COMMITS: &str = "review.getBranchCommits";
@@ -83,6 +85,12 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(is_valid_thread_ids)
                     }
                     Some(GET_TURN_ITEM) => payload.is_some_and(is_valid_get_turn_item),
+                    Some(GET_TURN_DIFF) => {
+                        payload.is_some_and(crate::turn_diff::is_valid_turn_diff_input)
+                    }
+                    Some(GET_FULL_THREAD_DIFF) => {
+                        payload.is_some_and(crate::turn_diff::is_valid_full_thread_diff_input)
+                    }
                     Some(SUBSCRIBE_VCS_BRANCH) => payload.is_some_and(is_valid_vcs_status_input),
                     Some(SUBSCRIBE_VCS_STATUS) => payload.is_some_and(|payload| {
                         is_valid_vcs_status_input(payload)
@@ -384,6 +392,8 @@ pub fn may_hand_back(tag: &str) -> bool {
             | GET_THREAD_TITLES
             | GET_THREAD_LINK_METADATA
             | GET_TURN_ITEM
+            | GET_TURN_DIFF
+            | GET_FULL_THREAD_DIFF
             | GET_WORKFLOW_SCRIPT
             | LIST_REFS
             | REVIEW_BRANCH_COMMITS
@@ -455,6 +465,32 @@ fn thread_ids(payload: &Value) -> Vec<String> {
         .collect()
 }
 
+/// `getTurnDiff` / `getFullThreadDiff`: the database plan off the runtime, then git.
+async fn answer_turn_diff(
+    db: Arc<crate::db::Store>,
+    git: Arc<Option<String>>,
+    request: crate::turn_diff::Request,
+) -> Result<Value, Failure> {
+    let planned = request.clone();
+    let plan = tokio::task::spawn_blocking(move || {
+        db.read(|connection| crate::turn_diff::plan(connection, &planned))
+    })
+    .await
+    .map_err(|join| Failure::Die(json!(join.to_string())))?
+    .ok_or_else(hand_back)?;
+    let needs_git = matches!(plan, crate::turn_diff::Plan::Patch { .. });
+    let git = match git.as_ref() {
+        Some(git) => git.clone(),
+        None if needs_git => return Err(hand_back()),
+        None => String::new(),
+    };
+    match crate::turn_diff::answer(&git, &request, plan).await {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(error)) => Err(Failure::Fail(error)),
+        None => Err(hand_back()),
+    }
+}
+
 /// Runs a blocking read off the async runtime; `None` hands the request to Node.
 async fn read_db(read: impl FnOnce() -> Option<Value> + Send + 'static) -> Result<Value, Failure> {
     match tokio::task::spawn_blocking(read).await {
@@ -495,6 +531,12 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let link_db = db.clone();
     let turn_item_scopes = scopes.clone();
     let turn_item_db = db.clone();
+    let turn_diff_scopes = scopes.clone();
+    let turn_diff_db = db.clone();
+    let turn_diff_git = git.clone();
+    let full_diff_scopes = scopes.clone();
+    let full_diff_db = db.clone();
+    let full_diff_git = git.clone();
     let issue_scopes = scopes.clone();
     let issue_db = db.clone();
     let pr_link_scopes = scopes.clone();
@@ -781,6 +823,29 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     db.read(|connection| crate::turn_item::answer(connection, &thread_id, &item_id))
                 })
                 .await
+            }
+            .boxed()
+        })
+        .unary(GET_TURN_DIFF, move |payload, _| {
+            let scopes = turn_diff_scopes.clone();
+            let db = turn_diff_db.clone();
+            let git = turn_diff_git.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let request = crate::turn_diff::Request::turn(&payload).ok_or_else(hand_back)?;
+                answer_turn_diff(db, git, request).await
+            }
+            .boxed()
+        })
+        .unary(GET_FULL_THREAD_DIFF, move |payload, _| {
+            let scopes = full_diff_scopes.clone();
+            let db = full_diff_db.clone();
+            let git = full_diff_git.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let request =
+                    crate::turn_diff::Request::full_thread(&payload).ok_or_else(hand_back)?;
+                answer_turn_diff(db, git, request).await
             }
             .boxed()
         })
