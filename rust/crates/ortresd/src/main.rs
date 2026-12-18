@@ -94,6 +94,8 @@ mod usage_records;
 mod vcs_branch;
 mod vcs_status;
 mod webhook_deliveries;
+#[path = "process/windows_verbatim_spawn.rs"]
+mod windows_verbatim_spawn;
 mod workflow_run;
 mod workspace;
 mod worktree_thread_ids;
