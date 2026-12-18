@@ -31,35 +31,56 @@ fn string_value_of(v: &ProviderOptionValue) -> String {
     }
 }
 
-fn canonical_options(selection: &ModelSelection) -> Vec<(String, ProviderOptionValue)> {
+fn is_ignorable_for_locale_compare(c: char) -> bool {
+    // Zero-width space \u{200B}, ZWNJ \u{200C}, ZWJ \u{200D}, BOM \u{FEFF}, etc are Format (Cf) and ignorable in localeCompare
+    // Use unicode-general-category to check Format, Control, etc
+    matches!(
+        unicode_general_category::get_general_category(c),
+        unicode_general_category::GeneralCategory::Format
+            | unicode_general_category::GeneralCategory::Control
+            | unicode_general_category::GeneralCategory::Surrogate
+            | unicode_general_category::GeneralCategory::PrivateUse
+            | unicode_general_category::GeneralCategory::Unassigned
+    ) || c == '\u{200B}' // Explicit ZWSP
+}
+
+fn normalize_for_locale_compare(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
+    // Strip ignorable characters (ZWSP etc) and NFC normalize for canonical equivalence (é == e\u{0301})
+    let stripped: String = s
+        .chars()
+        .filter(|c| !is_ignorable_for_locale_compare(*c))
+        .collect();
+    stripped.nfc().collect()
+}
+
+fn canonical_options(selection: &ModelSelection) -> Vec<(String, ProviderOptionValue)> {
     let mut opts: Vec<(String, ProviderOptionValue)> = selection
         .options
         .as_ref()
         .map(|o| o.iter().map(|s| (s.id.clone(), s.value.clone())).collect())
         .unwrap_or_default();
     // TS: copySorted(..., (left, right) => idOrder !==0 ? idOrder : String(leftValue).localeCompare(String(rightValue)))
-    // localeCompare with default locale considers canonical equivalence (é == e\u{0301}) as equal (0), so stable sort keeps original order
-    // Implement via NFC normalization for locale-aware equality: if NFC normalized strings equal, return Equal to keep stable order
+    // localeCompare considers canonical equivalence (é == e\u{0301}) and ignorable Format chars (ZWSP) as equal (0), stable keeps original order
     opts.sort_by(|a, b| {
-        let a_id_nfc: String = a.0.nfc().collect();
-        let b_id_nfc: String = b.0.nfc().collect();
-        let ord = if a_id_nfc == b_id_nfc {
+        let a_id_norm = normalize_for_locale_compare(&a.0);
+        let b_id_norm = normalize_for_locale_compare(&b.0);
+        let ord = if a_id_norm == b_id_norm {
             std::cmp::Ordering::Equal
         } else {
-            a_id_nfc.cmp(&b_id_nfc)
+            a_id_norm.cmp(&b_id_norm)
         };
         if ord != std::cmp::Ordering::Equal {
             ord
         } else {
             let sa = string_value_of(&a.1);
             let sb = string_value_of(&b.1);
-            let sa_nfc: String = sa.nfc().collect();
-            let sb_nfc: String = sb.nfc().collect();
-            if sa_nfc == sb_nfc {
+            let sa_norm = normalize_for_locale_compare(&sa);
+            let sb_norm = normalize_for_locale_compare(&sb);
+            if sa_norm == sb_norm {
                 std::cmp::Ordering::Equal
             } else {
-                sa_nfc.cmp(&sb_nfc)
+                sa_norm.cmp(&sb_norm)
             }
         }
     });
