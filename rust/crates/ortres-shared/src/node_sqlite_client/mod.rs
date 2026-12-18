@@ -2,6 +2,7 @@
 
 //! Port of `packages/shared/src/nodeSqliteClient.ts` lines 1–314.
 
+pub mod start_failure;
 pub mod worker_request;
 
 use std::collections::HashMap;
