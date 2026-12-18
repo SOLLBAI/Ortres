@@ -16,12 +16,16 @@ const GET_METADATA: &str = "filesystem.getMetadata";
 const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
 const GET_INFERENCE_USAGE: &str = "server.getInferenceUsage";
+const GET_USAGE_SUMMARY: &str = "server.getUsageSummary";
 const PEER_LINK_NAMES: &str = "peerLinks.names";
 const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
 const BROWSE: &str = "filesystem.browse";
 const GET_THREAD_TITLES: &str = "orchestration.getThreadTitles";
 const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
+const SEARCH_THREADS: &str = "orchestration.searchThreads";
 const GET_TURN_ITEM: &str = "orchestration.getTurnItem";
+const GET_TURN_DIFF: &str = "orchestration.getTurnDiff";
+const GET_FULL_THREAD_DIFF: &str = "orchestration.getFullThreadDiff";
 const GET_WORKFLOW_SCRIPT: &str = "orchestration.getWorkflowScript";
 const GET_THREAD_FAMILY: &str = "orchestration.getThreadFamily";
 const GET_ARCHIVED_SHELL_SNAPSHOT: &str = "orchestration.getArchivedShellSnapshot";
@@ -40,9 +44,12 @@ const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
+const GET_SETTINGS: &str = "server.getSettings";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
 const VCS_REFRESH_STATUS: &str = "vcs.refreshStatus";
+const VCS_CREATE_REF: &str = "vcs.createRef";
+const VCS_INIT: &str = "vcs.init";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -78,7 +85,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_DIFF_FILE_CONTENTS) => {
                         payload.is_some_and(is_valid_diff_file_contents)
                     }
-                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN) => {
+                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS) => {
                         payload.is_some_and(Value::is_object)
                     }
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
@@ -96,6 +103,15 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_OLDER_SETTLED_THREADS) => payload.is_some_and(|payload| {
                         crate::older_settled::parse_input(payload).is_some()
                     }),
+                    Some(SEARCH_THREADS) => payload.is_some_and(|payload| {
+                        crate::thread_search_rpcs::parse_search_threads(payload).is_some()
+                    }),
+                    Some(GET_TURN_DIFF) => {
+                        payload.is_some_and(crate::turn_diff::is_valid_turn_diff_input)
+                    }
+                    Some(GET_FULL_THREAD_DIFF) => {
+                        payload.is_some_and(crate::turn_diff::is_valid_full_thread_diff_input)
+                    }
                     Some(SUBSCRIBE_VCS_BRANCH) => payload.is_some_and(is_valid_vcs_status_input),
                     Some(SUBSCRIBE_VCS_STATUS) => payload.is_some_and(|payload| {
                         is_valid_vcs_status_input(payload)
@@ -104,6 +120,10 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(VCS_REFRESH_STATUS) => payload.is_some_and(|payload| {
                         is_valid_vcs_status_input(payload) && is_optional_bool(payload, "localOnly")
                     }),
+                    Some(VCS_CREATE_REF) => {
+                        payload.is_some_and(crate::vcs_write::is_local_create_ref)
+                    }
+                    Some(VCS_INIT) => payload.is_some_and(crate::vcs_write::is_local_init),
                     Some(ISSUES_LINKED_THREADS) => {
                         payload.is_some_and(crate::linked_threads::is_valid_input)
                     }
@@ -136,6 +156,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             Some("24h" | "7d")
                         )
                     }),
+                    // Only the window errors; every summary is scanned in Node.
+                    Some(GET_USAGE_SUMMARY) => payload.is_some_and(crate::usage_summary::is_local),
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -391,15 +413,19 @@ pub fn may_hand_back(tag: &str) -> bool {
             | SEARCH_ENTRIES
             | GET_THREAD_INFERENCE_REQUEST
             | GET_INFERENCE_USAGE
+            | GET_USAGE_SUMMARY
             | PEER_LINK_NAMES
             | LIST_IGNORED_FILES
             | BROWSE
             | GET_THREAD_TITLES
             | GET_THREAD_LINK_METADATA
+            | SEARCH_THREADS
             | GET_TURN_ITEM
             | GET_THREAD_FAMILY
             | GET_ARCHIVED_SHELL_SNAPSHOT
             | GET_OLDER_SETTLED_THREADS
+            | GET_TURN_DIFF
+            | GET_FULL_THREAD_DIFF
             | GET_WORKFLOW_SCRIPT
             | LIST_REFS
             | REVIEW_BRANCH_COMMITS
@@ -415,9 +441,12 @@ pub fn may_hand_back(tag: &str) -> bool {
             | WORKSPACE_LIST_FOLDERS
             | MARKETPLACE_LIST
             | AGENT_SESSIONS_SCAN
+            | GET_SETTINGS
             | SUBSCRIBE_VCS_BRANCH
             | SUBSCRIBE_VCS_STATUS
             | VCS_REFRESH_STATUS
+            | VCS_CREATE_REF
+            | VCS_INIT
     )
 }
 
@@ -471,6 +500,32 @@ fn thread_ids(payload: &Value) -> Vec<String> {
         .collect()
 }
 
+/// `getTurnDiff` / `getFullThreadDiff`: the database plan off the runtime, then git.
+async fn answer_turn_diff(
+    db: Arc<crate::db::Store>,
+    git: Arc<Option<String>>,
+    request: crate::turn_diff::Request,
+) -> Result<Value, Failure> {
+    let planned = request.clone();
+    let plan = tokio::task::spawn_blocking(move || {
+        db.read(|connection| crate::turn_diff::plan(connection, &planned))
+    })
+    .await
+    .map_err(|join| Failure::Die(json!(join.to_string())))?
+    .ok_or_else(hand_back)?;
+    let needs_git = matches!(plan, crate::turn_diff::Plan::Patch { .. });
+    let git = match git.as_ref() {
+        Some(git) => git.clone(),
+        None if needs_git => return Err(hand_back()),
+        None => String::new(),
+    };
+    match crate::turn_diff::answer(&git, &request, plan).await {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(error)) => Err(Failure::Fail(error)),
+        None => Err(hand_back()),
+    }
+}
+
 /// Runs a blocking read off the async runtime; `None` hands the request to Node.
 async fn read_db(read: impl FnOnce() -> Option<Value> + Send + 'static) -> Result<Value, Failure> {
     match tokio::task::spawn_blocking(read).await {
@@ -502,11 +557,14 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
     let usage_scopes = scopes.clone();
+    let usage_summary_scopes = scopes.clone();
     let usage_db = db.clone();
     let peer_scopes = scopes.clone();
     let peer_db = db.clone();
     let titles_scopes = scopes.clone();
     let titles_db = db.clone();
+    let thread_search_scopes = scopes.clone();
+    let thread_search_db = db.clone();
     let link_scopes = scopes.clone();
     let link_db = db.clone();
     let turn_item_scopes = scopes.clone();
@@ -517,6 +575,12 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let archived_db = db.clone();
     let older_scopes = scopes.clone();
     let older_db = db.clone();
+    let turn_diff_scopes = scopes.clone();
+    let turn_diff_db = db.clone();
+    let turn_diff_git = git.clone();
+    let full_diff_scopes = scopes.clone();
+    let full_diff_db = db.clone();
+    let full_diff_git = git.clone();
     let issue_scopes = scopes.clone();
     let issue_db = db.clone();
     let pr_link_scopes = scopes.clone();
@@ -551,12 +615,20 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let list_indexes = state.search_indexes.clone();
     let scan_scopes = scopes.clone();
     let scan_settings = state.settings.clone();
+    let get_settings_scopes = scopes.clone();
+    let get_settings_source = state.settings.clone();
     let branch_scopes = scopes.clone();
     let branch_vcs = state.vcs.clone();
     let status_scopes = scopes.clone();
     let status_vcs = state.vcs.clone();
     let refresh_status_scopes = scopes.clone();
     let refresh_status_vcs = state.vcs.clone();
+    let create_ref_scopes = scopes.clone();
+    let create_ref_vcs = state.vcs.clone();
+    let create_ref_git = git.clone();
+    let init_scopes = scopes.clone();
+    let init_vcs = state.vcs.clone();
+    let init_git = git.clone();
     Router::new()
         .stream(SUBSCRIBE_VCS_STATUS, move |payload, _| {
             if let Err(failure) = require_scope(&status_scopes, "orchestration:read") {
@@ -576,6 +648,28 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 crate::vcs_status::owner::refresh_status(&vcs, cwd, local_only)
                     .await
                     .map_err(|_| hand_back())
+            }
+            .boxed()
+        })
+        .unary(VCS_CREATE_REF, move |payload, _| {
+            let scopes = create_ref_scopes.clone();
+            let vcs = create_ref_vcs.clone();
+            let git = create_ref_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::create_ref(&vcs, git, &payload).await
+            }
+            .boxed()
+        })
+        .unary(VCS_INIT, move |payload, _| {
+            let scopes = init_scopes.clone();
+            let vcs = init_vcs.clone();
+            let git = init_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::init(&vcs, git, &payload).await
             }
             .boxed()
         })
@@ -833,6 +927,25 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
             }
             .boxed()
         })
+        .unary(SEARCH_THREADS, move |payload, _| {
+            let scopes = thread_search_scopes.clone();
+            let db = thread_search_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let request = crate::thread_search_rpcs::parse_search_threads(&payload)
+                    .ok_or_else(hand_back)?;
+                let now = crate::thread_search_rpcs::now_ms();
+                read_db(move || {
+                    db.read(|connection| {
+                        crate::thread_search_rpcs::search_threads_rpc_answer(
+                            connection, &request, now,
+                        )
+                    })
+                })
+                .await
+            }
+            .boxed()
+        })
         .unary(GET_TURN_ITEM, move |payload, _| {
             let scopes = turn_item_scopes.clone();
             let db = turn_item_db.clone();
@@ -844,6 +957,29 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     db.read(|connection| crate::turn_item::answer(connection, &thread_id, &item_id))
                 })
                 .await
+            }
+            .boxed()
+        })
+        .unary(GET_TURN_DIFF, move |payload, _| {
+            let scopes = turn_diff_scopes.clone();
+            let db = turn_diff_db.clone();
+            let git = turn_diff_git.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let request = crate::turn_diff::Request::turn(&payload).ok_or_else(hand_back)?;
+                answer_turn_diff(db, git, request).await
+            }
+            .boxed()
+        })
+        .unary(GET_FULL_THREAD_DIFF, move |payload, _| {
+            let scopes = full_diff_scopes.clone();
+            let db = full_diff_db.clone();
+            let git = full_diff_git.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let request =
+                    crate::turn_diff::Request::full_thread(&payload).ok_or_else(hand_back)?;
+                answer_turn_diff(db, git, request).await
             }
             .boxed()
         })
@@ -1011,6 +1147,20 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
             }
             .boxed()
         })
+        .unary(GET_SETTINGS, move |_, _| {
+            let scopes = get_settings_scopes.clone();
+            let settings = get_settings_source.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                // The same for every `SettingsClient`: nothing it answers holds a secret, and
+                // provider environment variables are redacted the same way for every client.
+                read_db(move || {
+                    crate::server_settings::get_settings(&settings.path, settings.managed_policy)
+                })
+                .await
+            }
+            .boxed()
+        })
         .unary(PEER_LINK_NAMES, move |_, _| {
             let scopes = peer_scopes.clone();
             let db = peer_db.clone();
@@ -1050,6 +1200,17 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     db.read(|connection| crate::inference::usage(connection, &window, now?))
                 })
                 .await
+            }
+            .boxed()
+        })
+        .unary(GET_USAGE_SUMMARY, move |payload, _| {
+            let scopes = usage_summary_scopes.clone();
+            async move {
+                require_scope(&scopes, "diagnostics:read")?;
+                match crate::usage_summary::window_error(&payload) {
+                    Some(error) => Err(Failure::Fail(error)),
+                    None => Err(hand_back()),
+                }
             }
             .boxed()
         })
@@ -1269,6 +1430,18 @@ mod tests {
         assert!(!is_local(&request(json!(null)), &session));
         assert!(!is_local(&request(json!([])), &session));
         assert!(may_hand_back(AGENT_SESSIONS_SCAN));
+    }
+
+    #[test]
+    fn usage_summary_takes_only_window_errors() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": GET_USAGE_SUMMARY, "payload": payload, "headers": [] });
+        let input = |since_day: &str| json!({ "sinceDay": since_day, "untilDay": "2026-03-08", "timeZone": "UTC" });
+        assert!(is_local(&request(input("2026-03-09")), &session));
+        assert!(is_local(&request(input("2026-03-00")), &session));
+        assert!(!is_local(&request(input("2026-03-01")), &session));
+        assert!(!is_local(&request(json!(null)), &session));
+        assert!(may_hand_back(GET_USAGE_SUMMARY));
     }
 
     #[test]

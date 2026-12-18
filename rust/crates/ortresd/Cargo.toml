@@ -10,17 +10,20 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 futures = "0.3"
 hex = "0.4"
 hmac = "0.12"
+jiff.workspace = true
 fff-search = { version = "=0.11.0", default-features = false, features = ["ripgrep"] }
 notify = "=9.0.0-rc.4"
 ortres-db = { path = "../ortres-db" }
 ortres-fs = { path = "../ortres-fs" }
 ortres-paths = { path = "../ortres-paths" }
 ortres-protocol = { path = "../ortres-protocol" }
+ortres-shared = { path = "../ortres-shared" }
 ortres-store = { path = "../ortres-store" }
+p256.workspace = true
 rusqlite = "0.44"
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "http2", "rustls-tls-manual-roots"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1.0", features = ["preserve_order"] }
+serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.10"
 subtle = "2.6"
 tempfile = "3.11"
