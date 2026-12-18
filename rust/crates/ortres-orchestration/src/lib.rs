@@ -11,5 +11,6 @@ pub mod provider_session_transition_policy;
 pub mod queued_run_order;
 pub mod session_admission;
 pub mod thread_deletion;
+pub mod thread_fork_service;
 pub mod thread_history_paging;
 pub mod user_facing_errors;
