@@ -1,12 +1,15 @@
 # Thread projection goldens
 
-Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d, #3098) and
-`rust/crates/ortres-store/src/thread_projection_fork.rs` (O49e, #3099).
+Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d, #3098),
+`rust/crates/ortres-store/src/thread_projection_fork.rs` (O49e, #3099) and
+`rust/crates/ortres-store/src/thread_projection_window.rs` (O49f, #3100).
 
-- `schema.sql`: the tables and indexes of every `orchestration_v2_projection_*` table, from a
+- `schema.sql`: the tables and indexes of every `orchestration_v2_projection_*` table and of
+  `orchestration_events` (where a snapshot reads its sequence), from a
   database built by the real migrations (`SqlitePersistence.layerMemory`). Triggers and virtual
   tables are left out: the rows already hold their effects.
-- `world.sql` (threads that are not run forks) and `forks.sql` (run forks and their sources):
+- `world.sql` (threads that are not run forks), `forks.sql` (run forks and their sources) and
+  `work.sql` (long runs of work):
   every row after the world was written through `ProjectionStoreV2.apply`, with the records built from the `<kind>_min` cases of the O49a-c goldens (`turn_item_payload`,
   `projection_run_payloads`, `projection_provider_payloads`).
 - `<case>.json`: `ProjectionStoreV2.getThreadProjection(threadId)` encoded with
@@ -29,5 +32,17 @@ Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d
   - `fork_of_deleted_source`, `fork_run_missing` (the source has no such run),
     `fork_source_missing` and `fork_source_rejected` (the source's read fails with its own id);
   - `fork_cycle_c1`, `fork_cycle_c2`, `fork_of_itself`: the `seenThreadIds` guard.
+
+- `window_<case>.json`: `ProjectionStoreV2.getThreadSnapshotWindow(threadId, options)` as
+  `{ schemaVersion, snapshotSequence, projection }`, the projection encoded as above, or the
+  error. `window_<case>_rows_1`, `_rows_5` and `_rows_snapshot` use `rowLimit` 1, 5 and
+  `THREAD_HISTORY_SNAPSHOT_ROW_LIMIT`; `window_<case>_turns` adds `userTurnLimit:
+  THREAD_HISTORY_PAGE_POLICY.maxUserTurns` and `deferWork: true`, like the WebSocket snapshot.
+  They cover `plain`, `run_fork` and `run_fork_two_levels`; `work` (three folded work groups,
+  a group a failed error keeps unfolded, and a running run); `inline` (a folded group of dynamic
+  tools with the ones whose output stays inline kept); `turns` (more user turns than a window
+  keeps); anchors in the thread, its source and its source's source; a fork whose own user
+  turns fill the page, so the source is only counted; a fork with no user turn; pending request
+  cards; and missing, deleted and rejected threads and sources.
 
 `generate.mts` writes all of them under a fixed clock; its header says how to run it.

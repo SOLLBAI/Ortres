@@ -1,3 +1,18 @@
+CREATE TABLE orchestration_events (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id TEXT NOT NULL UNIQUE,
+      aggregate_kind TEXT NOT NULL,
+      stream_id TEXT NOT NULL,
+      stream_version INTEGER NOT NULL,
+      event_type TEXT NOT NULL,
+      occurred_at TEXT NOT NULL,
+      command_id TEXT,
+      causation_event_id TEXT,
+      correlation_id TEXT,
+      actor_kind TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      metadata_json TEXT NOT NULL
+    , application_event_version INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE orchestration_v2_projection_threads (
       thread_id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -215,6 +230,15 @@ CREATE TABLE orchestration_v2_projection_thread_item_counts (
       item_count INTEGER NOT NULL
     ) WITHOUT ROWID
   ;
+CREATE UNIQUE INDEX idx_orch_events_stream_version
+    ON orchestration_events(aggregate_kind, stream_id, stream_version)
+  ;
+CREATE INDEX idx_orch_events_stream_sequence
+    ON orchestration_events(aggregate_kind, stream_id, sequence)
+  ;
+CREATE INDEX idx_orch_events_command_id
+    ON orchestration_events(command_id)
+  ;
 CREATE INDEX orchestration_v2_projection_threads_project_updated_idx ON orchestration_v2_projection_threads(project_id, updated_at);
 CREATE UNIQUE INDEX orchestration_v2_projection_runs_thread_ordinal_idx ON orchestration_v2_projection_runs(thread_id, ordinal);
 CREATE INDEX orchestration_v2_projection_runs_provider_thread_idx ON orchestration_v2_projection_runs(provider_thread_id);
@@ -259,6 +283,24 @@ CREATE INDEX orchestration_v2_projection_provider_sessions_instance_status_idx O
 CREATE INDEX orchestration_v2_projection_provider_threads_instance_status_idx ON orchestration_v2_projection_provider_threads(provider_instance_id, status);
 CREATE INDEX orchestration_v2_projection_provider_session_bindings_thread_idx
     ON orchestration_v2_projection_provider_session_bindings(thread_id)
+  ;
+CREATE INDEX idx_orchestration_events_application_sequence
+    ON orchestration_events(application_event_version, sequence)
+  ;
+CREATE INDEX idx_orchestration_events_application_high_water
+    ON orchestration_events(sequence)
+    WHERE aggregate_kind = 'project'
+      OR (application_event_version = 2 AND aggregate_kind = 'thread')
+  ;
+CREATE INDEX idx_orchestration_events_agent_stream_sequence
+    ON orchestration_events(stream_id, sequence)
+    WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+  ;
+CREATE INDEX orchestration_events_v2_created_threads_idx
+    ON orchestration_events(stream_id)
+    WHERE application_event_version = 2
+      AND aggregate_kind = 'thread'
+      AND event_type = 'thread.created'
   ;
 CREATE INDEX orchestration_v2_projection_runs_recovery_idx
     ON orchestration_v2_projection_runs(status, thread_id)

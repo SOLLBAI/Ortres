@@ -1,9 +1,11 @@
-//! Run-fork inheritance for the unwindowed thread projection: `buildVisibleTurnItems` (without
-//! `inheritedRowCount`) and what it calls in `ProjectionStore.ts`: `visibleTurnItemsThroughRun`,
-//! `forkInheritedRunOrdinals`, `isTurnItemAtOrBeforeRun`, `createInheritedTurnItemVisibility`,
+//! Run-fork inheritance for the thread projection: `buildVisibleTurnItems` and what it calls in
+//! `ProjectionStore.ts`: `visibleTurnItemsThroughRun`, `forkInheritedRunOrdinals`,
+//! `isTurnItemAtOrBeforeRun`, `createInheritedTurnItemVisibility`,
 //! `inheritedVisibleTurnItemsFromLocalItems`, `makeForkMarkerTurnItem` and
-//! `renumberVisibleTurnItems`. `thread_projection::read_projection` reads the source thread
-//! (with the `seenThreadIds` guard) and calls in here.
+//! `renumberVisibleTurnItems`, plus the `inheritedRowCount` form a window uses when it only
+//! counts the source's rows. `thread_projection::read_projection` and
+//! `thread_projection_window` read the source thread (with the `seenThreadIds` guard) and call in
+//! here.
 
 use std::collections::{HashMap, HashSet};
 
@@ -53,16 +55,42 @@ pub(crate) fn build_visible_turn_items(
             item: field(&row, "item"),
         });
     }
-    Some(renumber_visible_turn_items(rows))
+    Some(renumber_visible_turn_items(rows, 0))
 }
 
-/// `renumberVisibleTurnItems(rows)`: positions from 0.
-fn renumber_visible_turn_items(rows: Vec<Row>) -> Vec<Value> {
+/// `buildVisibleTurnItems({ projection, sourceProjection: null, inheritedRowCount })`: a window
+/// that only counted the source's rows numbers the marker and the local rows after them.
+pub(crate) fn build_visible_turn_items_after_inherited(
+    projection: &CanonicalProjection,
+    source_thread_id: &str,
+    source_run_id: &str,
+    inherited_row_count: usize,
+) -> Option<Vec<Value>> {
+    let marker = make_fork_marker_turn_item(&projection.thread, source_thread_id, source_run_id)?;
+    let mut rows = vec![Row {
+        visibility: "synthetic",
+        source_thread_id: Value::String(source_thread_id.to_owned()),
+        source_item_id: field(&marker, "id"),
+        item: marker,
+    }];
+    for row in active_local_turn_items(projection) {
+        rows.push(Row {
+            visibility: "local",
+            source_thread_id: field(&row, "sourceThreadId"),
+            source_item_id: field(&row, "sourceItemId"),
+            item: field(&row, "item"),
+        });
+    }
+    Some(renumber_visible_turn_items(rows, inherited_row_count))
+}
+
+/// `renumberVisibleTurnItems(rows, offset)`: positions from `offset`.
+fn renumber_visible_turn_items(rows: Vec<Row>, offset: usize) -> Vec<Value> {
     rows.into_iter()
         .enumerate()
         .map(|(position, row)| {
             projected_turn_item(
-                position,
+                position + offset,
                 row.visibility,
                 row.source_thread_id,
                 row.source_item_id,

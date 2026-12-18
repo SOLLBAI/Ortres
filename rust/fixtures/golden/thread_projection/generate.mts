@@ -1,7 +1,8 @@
 // Regenerates rust/fixtures/golden/thread_projection: builds a world through
 // `ProjectionStoreV2.apply` in a database made by the real migrations, then records the DDL, the
 // rows, and `ProjectionStoreV2.getThreadProjection(threadId)` (`readProjection(threadId, new
-// Set())`) for each case, encoded with `Schema.toCodecJson(OrchestrationV2ThreadProjection)`.
+// Set())`) or `getThreadSnapshotWindow(threadId, options)` for each case, encoded with
+// `Schema.toCodecJson(OrchestrationV2ThreadProjection)`.
 // From a checkout with dependencies installed (`pnpm install` done), run:
 //   node rust/fixtures/golden/thread_projection/generate.mts
 // and format the output with `vp fmt rust/fixtures/golden/thread_projection`.
@@ -30,6 +31,7 @@ const SqlitePersistence = await import(fromRoot("apps/server/src/persistence/Sql
 const ProjectionStore = await import(
   fromRoot("apps/server/src/orchestration-v2/ProjectionStore.ts")
 );
+const Paging = await import(fromRoot("apps/server/src/orchestration-v2/threadHistoryPaging.ts"));
 
 const outDir = process.argv[2] ?? here;
 fs.mkdirSync(outDir, { recursive: true });
@@ -189,7 +191,29 @@ const world = (store: any) => {
       payload: { ...min(kind), ...payload },
     });
 
-  return { apply, thread, threadEvent, run, attempt, item, record };
+  // Rows of the event log, which `apply` does not write: `getThreadSnapshotWindow` reads the
+  // thread's latest v2 sequence from it.
+  let sequence = 0;
+  const events = (
+    streamId: string,
+    count: number,
+    { aggregateKind = "thread", version = 2 }: { aggregateKind?: string; version?: number } = {},
+  ) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      for (let index = 0; index < count; index++) {
+        sequence += 1;
+        yield* sql`INSERT INTO orchestration_events (
+          sequence, event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          actor_kind, payload_json, metadata_json, application_event_version
+        ) VALUES (
+          ${sequence}, ${`log:${sequence}`}, ${aggregateKind}, ${streamId}, ${sequence},
+          'thread.meta-updated', ${iso(sequence)}, 'client', '{}', '{}', ${version}
+        )`;
+      }
+    });
+
+  return { apply, thread, threadEvent, run, attempt, item, record, events };
 };
 
 type World = ReturnType<typeof world>;
@@ -497,6 +521,12 @@ const buildLocalWorld = (w: World) =>
     });
     yield* w.item("ptfork", null, "assistant_message", "item-ptfork-1", 1);
 
+    // The event log: the latest v2 thread event of a stream is its snapshot sequence.
+    yield* w.events("plain", 3);
+    yield* w.events("pending", 2);
+    yield* w.events("plain", 1, { version: 1 });
+    yield* w.events("plain", 1, { aggregateKind: "project" });
+
     // broken: a stored item Node's decode rejects fails the whole read.
     yield* w.thread("broken", {});
     yield* w.run("broken", "run-b1", 1, "completed");
@@ -607,6 +637,108 @@ const buildForkWorld = (w: World) =>
     yield* w.thread("self", { createdAt: iso(10), forkedFrom: runFork("self", "run-self") });
     yield* w.run("self", "run-self", 1, "completed");
     yield* w.item("self", "run-self", "user_message", "item-self-1", 1);
+
+    // fturns: a fork whose own rows fill a page of user turns; a window only counts the
+    // inherited rows.
+    yield* w.thread("fturns", { createdAt: iso(10), forkedFrom: runFork("src", "run-s4") });
+    for (let turn = 1; turn <= 11; turn++) {
+      yield* w.run("fturns", `run-ft${turn}`, turn, "completed");
+      yield* w.item("fturns", `run-ft${turn}`, "user_message", `item-ft-${turn}a`, turn * 2 - 1, {
+        messageId: `message:ft-${turn}a`,
+      });
+      yield* w.item("fturns", `run-ft${turn}`, "assistant_message", `item-ft-${turn}b`, turn * 2, {
+        messageId: `message:ft-${turn}b`,
+      });
+    }
+    // fquiet: a fork with a page of its own rows and no user turn keeps only its rows.
+    yield* w.thread("fquiet", { createdAt: iso(10), forkedFrom: runFork("src", "run-s4") });
+    yield* w.run("fquiet", "run-fq1", 1, "completed");
+    for (let index = 1; index <= 6; index++) {
+      yield* w.item("fquiet", "run-fq1", "assistant_message", `item-fq-${index}`, index);
+    }
+    yield* w.events("f2", 2);
+    yield* w.events("f1", 1);
+  });
+
+// Long runs whose completed work folds into deferred groups, and dynamic tools whose output stays
+// inline.
+const buildWorkWorld = (w: World) =>
+  Effect.gen(function* () {
+    let ordinal = 0;
+    const user = (threadId: string, runId: string, id: string, extra: Any = {}) =>
+      w.item(threadId, runId, "user_message", id, ++ordinal, {
+        messageId: `message:${id}`,
+        ...extra,
+      });
+    const assistant = (threadId: string, runId: string, id: string) =>
+      w.item(threadId, runId, "assistant_message", id, ++ordinal, { messageId: `message:${id}` });
+    const work = (threadId: string, runId: string, kind: string, prefix: string, count: number) =>
+      Effect.gen(function* () {
+        for (let index = 1; index <= count; index++) {
+          yield* w.item(threadId, runId, kind, `${prefix}-${index}`, ++ordinal);
+        }
+      });
+
+    // work: four runs. run-w1 folds one group; run-w2 folds two (a steer starts a segment);
+    // run-w3 has a failed error, which blocks folding; run-w4 is still running.
+    yield* w.thread("work", {});
+    yield* w.run("work", "run-w1", 1, "completed");
+    yield* user("work", "run-w1", "item-w1-user");
+    yield* work("work", "run-w1", "command_execution", "item-w1-cmd", 160);
+    yield* assistant("work", "run-w1", "item-w1-answer");
+    yield* w.run("work", "run-w2", 2, "completed");
+    yield* user("work", "run-w2", "item-w2-user");
+    yield* work("work", "run-w2", "reasoning", "item-w2-think", 152);
+    yield* user("work", "run-w2", "item-w2-steer", { inputIntent: "steer" });
+    yield* work("work", "run-w2", "file_change", "item-w2-edit", 151);
+    yield* assistant("work", "run-w2", "item-w2-answer");
+    yield* w.run("work", "run-w3", 3, "completed");
+    yield* user("work", "run-w3", "item-w3-user");
+    yield* work("work", "run-w3", "command_execution", "item-w3-cmd", 151);
+    yield* w.item("work", "run-w3", "error", "item-w3-error", ++ordinal, { status: "failed" });
+    yield* w.run("work", "run-w4", 4, "running");
+    yield* w.attempt("work", "run-w4", "attempt-w4", 1, { status: "running" });
+    yield* user("work", "run-w4", "item-w4-user");
+    yield* work("work", "run-w4", "command_execution", "item-w4-cmd", 3);
+    yield* w.events("work", 4);
+
+    // inline: a folded group of dynamic tools, except the ones whose output stays inline.
+    ordinal = 0;
+    yield* w.thread("inline", {});
+    yield* w.run("inline", "run-i1", 1, "completed");
+    yield* user("inline", "run-i1", "item-i1-user");
+    for (let index = 1; index <= 153; index++) {
+      const extra: Any =
+        index === 50
+          ? { toolName: "render", output: { htmlRender: { html: "<p>hi</p>" } } }
+          : index === 100
+            ? { toolName: "delegate_task", input: { prompt: "go" } }
+            : { toolName: "read_file", input: { path: `/repo/${index}.ts` }, output: "ok" };
+      yield* w.item("inline", "run-i1", "dynamic_tool", `item-i1-tool-${index}`, ++ordinal, extra);
+    }
+    yield* assistant("inline", "run-i1", "item-i1-answer");
+    yield* w.run("inline", "run-i2", 2, "completed");
+    yield* user("inline", "run-i2", "item-i2-user");
+    yield* w.item("inline", "run-i2", "dynamic_tool", "item-i2-image", ++ordinal, {
+      toolName: "view_image",
+      viewedImagePath: "/repo/shot.png",
+      input: { path: "/repo/shot.png" },
+    });
+    yield* w.item("inline", "run-i2", "dynamic_tool", "item-i2-send", ++ordinal, {
+      toolName: "Send_To_User",
+      input: { text: "done" },
+    });
+    yield* assistant("inline", "run-i2", "item-i2-answer");
+
+    // turns: more user turns than a window keeps.
+    ordinal = 0;
+    yield* w.thread("turns", {});
+    for (let turn = 1; turn <= 14; turn++) {
+      yield* w.run("turns", `run-t${turn}`, turn, "completed");
+      yield* user("turns", `run-t${turn}`, `item-t${turn}-user`);
+      yield* work("turns", `run-t${turn}`, "command_execution", `item-t${turn}-cmd`, 2);
+      yield* assistant("turns", `run-t${turn}`, `item-t${turn}-answer`);
+    }
   });
 
 const quote = (value: unknown): string => {
@@ -621,7 +753,7 @@ const dumpDatabase = Effect.gen(function* () {
   const objects: Array<{ type: string; name: string; tbl_name: string; sql: string }> = yield* sql`
     SELECT type, name, tbl_name, sql FROM sqlite_master
     WHERE sql IS NOT NULL AND type IN ('table', 'index')
-      AND tbl_name LIKE 'orchestration_v2_projection_%'
+      AND (tbl_name LIKE 'orchestration_v2_projection_%' OR tbl_name = 'orchestration_events')
     ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, rowid`;
   const virtualNames = objects
     .filter((object) => /CREATE VIRTUAL TABLE/i.test(object.sql))
@@ -650,10 +782,33 @@ const dumpDatabase = Effect.gen(function* () {
   return { ddl, data: inserts.join("\n") };
 });
 
-const readCase = (store: any, threadId: string) =>
+type WindowOptions = {
+  rowLimit: number;
+  userTurnLimit?: number;
+  deferWork?: boolean;
+  anchorItemId?: string;
+  anchorThreadId?: string;
+  requiredRunId?: string;
+};
+
+// `getThreadProjection(threadId)`, or `getThreadSnapshotWindow(threadId, window)` encoded as
+// `{ schemaVersion, snapshotSequence, projection }`.
+const readCase = (store: any, threadId: string, window?: WindowOptions) =>
   Effect.gen(function* () {
-    const exit = yield* Effect.exit(store.getThreadProjection(threadId));
-    if (Exit.isSuccess(exit)) return encodeProjection(exit.value);
+    const exit = yield* Effect.exit(
+      window === undefined
+        ? store.getThreadProjection(threadId)
+        : store.getThreadSnapshotWindow(threadId, window),
+    );
+    if (Exit.isSuccess(exit)) {
+      if (window === undefined) return encodeProjection(exit.value);
+      const snapshot = exit.value as Any;
+      return {
+        schemaVersion: snapshot.schemaVersion,
+        snapshotSequence: snapshot.snapshotSequence,
+        projection: encodeProjection(snapshot.projection),
+      };
+    }
     const error = Cause.squash(exit.cause) as Any;
     if (
       error?._tag !== "ProjectionStoreThreadNotFoundError" &&
@@ -664,19 +819,17 @@ const readCase = (store: any, threadId: string) =>
     return { error: error._tag, threadId: error.threadId };
   });
 
-const recordWorld = (
-  name: string,
-  build: (w: World) => any,
-  cases: ReadonlyArray<readonly [string, string]>,
-) =>
+type Case = readonly [string, string] | readonly [string, string, WindowOptions];
+
+const recordWorld = (name: string, build: (w: World) => any, cases: ReadonlyArray<Case>) =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     yield* build(world(store));
     const { ddl, data } = yield* dumpDatabase;
     fs.writeFileSync(path.join(outDir, "schema.sql"), `${ddl}\n`);
     fs.writeFileSync(path.join(outDir, `${name}.sql`), `${data}\n`);
-    for (const [caseName, threadId] of cases) {
-      const output = yield* readCase(store, threadId);
+    for (const [caseName, threadId, window] of cases) {
+      const output = yield* readCase(store, threadId, window);
       fs.writeFileSync(path.join(outDir, `${caseName}.json`), `${JSON.stringify(output)}\n`);
     }
   }).pipe(
@@ -690,6 +843,21 @@ if (unionKinds.size !== TURN_ITEM_KINDS.length || TURN_ITEM_KINDS.some((k) => !u
   throw new Error(`turn item kinds changed: ${[...unionKinds].join(", ")}`);
 }
 
+// `getThreadSnapshotWindow` options: the snapshot row limit, small ones, and the WebSocket
+// snapshot's user-turn window with deferred work.
+const SNAPSHOT_ROWS = Paging.THREAD_HISTORY_SNAPSHOT_ROW_LIMIT;
+const USER_TURNS = Paging.THREAD_HISTORY_PAGE_POLICY.maxUserTurns;
+const windows = (caseName: string, threadId: string): ReadonlyArray<Case> => [
+  [`window_${caseName}_rows_1`, threadId, { rowLimit: 1 }],
+  [`window_${caseName}_rows_5`, threadId, { rowLimit: 5 }],
+  [`window_${caseName}_rows_snapshot`, threadId, { rowLimit: SNAPSHOT_ROWS }],
+  [
+    `window_${caseName}_turns`,
+    threadId,
+    { rowLimit: SNAPSHOT_ROWS, userTurnLimit: USER_TURNS, deferWork: true },
+  ],
+];
+
 const program = Effect.gen(function* () {
   yield* recordWorld("world", buildLocalWorld, [
     ["plain", "plain"],
@@ -700,6 +868,12 @@ const program = Effect.gen(function* () {
     ["provider_thread_fork", "ptfork"],
     ["rejected_item", "broken"],
     ["missing_thread", "missing"],
+    ...windows("plain", "plain"),
+    ["window_pending_rows_1", "pending", { rowLimit: 1 }],
+    ["window_rolled_back_rows_5", "rolled", { rowLimit: 5 }],
+    ["window_plain_anchor", "plain", { rowLimit: 5, anchorItemId: "item-plain-checkpoint" }],
+    ["window_missing_thread", "missing", { rowLimit: 5 }],
+    ["window_rejected_item", "broken", { rowLimit: 5 }],
   ]);
   yield* recordWorld("forks", buildForkWorld, [
     ["run_fork", "f1"],
@@ -713,6 +887,55 @@ const program = Effect.gen(function* () {
     ["fork_cycle_c1", "c1"],
     ["fork_cycle_c2", "c2"],
     ["fork_of_itself", "self"],
+    ...windows("run_fork_two_levels", "f2"),
+    ...windows("run_fork", "f1"),
+    ["window_fork_anchor_in_source", "f2", { rowLimit: 5, anchorItemId: "item-f1-1" }],
+    ["window_fork_anchor_two_levels_up", "f2", { rowLimit: 5, anchorItemId: "item-src-4" }],
+    [
+      "window_fork_anchor_given_thread",
+      "f2",
+      { rowLimit: 5, anchorItemId: "item-src-1", anchorThreadId: "src" },
+    ],
+    ["window_fork_anchor_local", "f2", { rowLimit: 1, anchorItemId: "item-f2-1" }],
+    ["window_fork_counts_inherited_rows", "fturns", { rowLimit: SNAPSHOT_ROWS, userTurnLimit: 10 }],
+    ["window_fork_counts_inherited_rows_small", "fturns", { rowLimit: 5, userTurnLimit: 10 }],
+    ["window_fork_local_page_without_turns", "fquiet", { rowLimit: 5, userTurnLimit: 10 }],
+    ["window_fork_cycle", "c1", { rowLimit: 5 }],
+    ["window_fork_of_deleted_source", "fdeleted", { rowLimit: 5 }],
+    ["window_deleted_thread", "gone", { rowLimit: 5 }],
+    ["window_fork_source_missing", "fmissing", { rowLimit: 5 }],
+    ["window_fork_source_rejected", "fbadsrc", { rowLimit: 5 }],
+    ["window_fork_run_rolled_back_after_fork", "fafter", { rowLimit: 5 }],
+  ]);
+  yield* recordWorld("work", buildWorkWorld, [
+    ...windows("work", "work"),
+    [
+      "window_work_turns_rows_5",
+      "work",
+      { rowLimit: 5, userTurnLimit: USER_TURNS, deferWork: true },
+    ],
+    [
+      "window_work_turns_rows_1",
+      "work",
+      { rowLimit: 1, userTurnLimit: USER_TURNS, deferWork: true },
+    ],
+    [
+      "window_work_turns_without_deferring",
+      "work",
+      { rowLimit: SNAPSHOT_ROWS, userTurnLimit: USER_TURNS },
+    ],
+    ...windows("inline", "inline"),
+    [
+      "window_inline_turns_rows_5",
+      "inline",
+      { rowLimit: 5, userTurnLimit: USER_TURNS, deferWork: true },
+    ],
+    ...windows("turns", "turns"),
+    [
+      "window_turns_anchor",
+      "turns",
+      { rowLimit: 5, userTurnLimit: USER_TURNS, anchorItemId: "item-t6-cmd-1", deferWork: true },
+    ],
   ]);
 });
 
