@@ -109,6 +109,20 @@ fn approval_key(check: &PullRequestCheck) -> String {
     }
 }
 
+fn first_utf16_units(text: &str, limit: usize) -> &str {
+    let mut units = 0usize;
+    let mut end = 0usize;
+    for (index, character) in text.char_indices() {
+        let next = units + character.len_utf16();
+        if next > limit {
+            break;
+        }
+        units = next;
+        end = index + character.len_utf8();
+    }
+    &text[..end]
+}
+
 fn is_review_acknowledgement(remark: &PullRequestComment) -> bool {
     let author = match &remark.author {
         Some(a) => a.login.to_lowercase().replace("[bot]", ""),
@@ -117,11 +131,7 @@ fn is_review_acknowledgement(remark: &PullRequestComment) -> bool {
     if author != "coderabbitai" {
         return false;
     }
-    let body_slice = if remark.body.len() > 1000 {
-        &remark.body[..1000]
-    } else {
-        &remark.body
-    };
+    let body_slice = first_utf16_units(&remark.body, 1000);
     if !body_slice.contains("<!-- This is an auto-generated reply by CodeRabbit -->") {
         return false;
     }
@@ -668,5 +678,22 @@ mod tests {
                 .iter()
                 .any(|c| matches!(c, PullRequestWatchChange::NeedsRebase))
         );
+    }
+
+    #[test]
+    fn review_acknowledgement_handles_long_multibyte_body() {
+        let body = format!("{}{}", "é".repeat(499), "😀".repeat(600));
+        assert!(body.chars().count() > 1000);
+        assert!(!body.is_char_boundary(1000));
+        let remark = PullRequestComment {
+            id: "remark-1".to_string(),
+            author: Some(Author {
+                login: "coderabbitai[bot]".to_string(),
+            }),
+            body,
+            created_at: "2026-10-02T12:00:00.000Z".to_string(),
+            edited_at: None,
+        };
+        assert!(!is_review_acknowledgement(&remark));
     }
 }
