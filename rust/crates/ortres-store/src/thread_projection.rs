@@ -66,7 +66,7 @@ pub(crate) struct ReadProjection {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum Projected {
+pub(crate) enum Projected {
     Found(Box<ReadProjection>),
     NotFound(String),
     ReadError(String),
@@ -208,9 +208,9 @@ pub(crate) enum Canonical {
 
 /// Whether any row so far was rejected (Node fails the read whatever the order) or handed back.
 #[derive(Default)]
-struct Outcome {
-    rejected: bool,
-    handed_back: bool,
+pub(crate) struct Outcome {
+    pub(crate) rejected: bool,
+    pub(crate) handed_back: bool,
 }
 
 impl Outcome {
@@ -223,7 +223,7 @@ impl Outcome {
     }
 }
 
-fn payloads(
+pub(crate) fn payloads(
     connection: &Connection,
     sql: &str,
     thread_id: &str,
@@ -233,7 +233,7 @@ fn payloads(
     rows.collect()
 }
 
-fn decode_all(
+pub(crate) fn decode_all(
     outcome: &mut Outcome,
     rows: Vec<String>,
     decode: fn(&str) -> ProjectionPayload,
@@ -245,7 +245,7 @@ fn decode_all(
     out
 }
 
-const THREAD_SQL: &str = "SELECT payload_json
+pub(crate) const THREAD_SQL: &str = "SELECT payload_json
 FROM orchestration_v2_projection_threads
 WHERE thread_id = ?1
 LIMIT 1";
@@ -491,7 +491,7 @@ const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 /// `sortMessagesByTurnItemOrder(messages, turnItems)`: by the smallest ordinal of a user or
 /// assistant item naming the message, then `createdAt`, then `id.localeCompare`. `None` when two
 /// messages reach the id comparison with ids outside ASCII, where the ICU order is not ported.
-fn sort_messages_by_turn_item_order(
+pub(crate) fn sort_messages_by_turn_item_order(
     messages: Vec<Value>,
     turn_items: &[Value],
 ) -> Option<Vec<Value>> {
