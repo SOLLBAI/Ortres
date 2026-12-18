@@ -1,11 +1,12 @@
 //! Port of `apps/server/src/orchestration-v2/CheckpointRestoreSafety.ts`.
 //!
 //! NOT DONE: `is_checkpoint_restore_isolated` is left out per stop-at-unported-call.
-//! It still depends on contract types that are not generated in `rust/crates/ortres-types`
+//! It depends on contract types not yet generated in `rust/crates/ortres-types`
 //! (`OrchestrationV2AppThread`, `OrchestrationV2CheckpointScope`,
 //! `OrchestrationV2ProviderThread`, `OrchestrationV2ThreadShell`, `TaskFolder`) and on
-//! unported helpers and services (`isLiveSubagentShell`, `isProviderNativeSubagentThread`,
-//! `ProjectionStoreV2`, `ProjectStoreV2`, Effect `FileSystem`, Effect `Path`).
+//! unported helpers and services (`isLiveSubagentShell`,
+//! `isProviderNativeSubagentThread`, `ProjectionStoreV2`, `ProjectStoreV2`, Effect
+//! `FileSystem`, Effect `Path`). No local contract copies per #967.
 
 pub const UNFINISHED_RUN_STATUSES: [&str; 5] =
     ["queued", "preparing", "starting", "running", "waiting"];
