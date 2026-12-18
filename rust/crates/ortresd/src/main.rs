@@ -74,6 +74,10 @@ mod proxy;
 mod request_url;
 mod review_commits;
 mod rpc_scopes;
+mod scheduling {
+    #[path = "due_hint.rs"]
+    pub mod due_hint;
+}
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
