@@ -7,23 +7,21 @@
 //! - the empty ranges and every range error, read from the database alone;
 //! - a thread without tracked repositories (no scope has a `repositoryPath`) whose to-checkpoint
 //!   is `missing` (the empty patch);
-//! - a thread without tracked repositories whose `listAuthoredPaths` returns `null` (git failed
-//!   to read the heads, or HEAD did not move during the range), so Node keeps every changed file
-//!   and builds one patch.
+//! - a thread without tracked repositories: `patchBetween` with `retainedFilePaths` (the full
+//!   `listAuthoredPaths` flow in `turn_diff_authored`, the numstat filter and path batches).
 //!
-//! Node answers the rest: tracked repositories (`nestedScopePaths`, `repositoryDiffs`), a HEAD
-//! that moved (the full `listAuthoredPaths` flow and the numstat filter), a pending legacy
-//! transcript import (a write), and any git run that fails, times out or cannot start.
+//! Node answers the rest: tracked repositories (`nestedScopePaths`, `repositoryDiffs`), a pending
+//! legacy transcript import (a write), a file list Rust cannot sort with Node's English collator,
+//! a failing thread patch, and any git run that times out or cannot start.
 
 use std::time::Duration;
 
 use rusqlite::Connection;
 use serde_json::Value;
 
-use crate::checkpoint_authored_paths::{heads_args, parse_heads};
 use crate::checkpoint_context::read_checkpoint_context;
 use crate::checkpoint_diff::{
-    PatchBudget, diff_args, parse_turn_start, turn_diff_result, turn_start_args,
+    PatchBudget, batch_file_paths, diff_args, parse_turn_start, turn_diff_result, turn_start_args,
 };
 use crate::checkpoint_turn_range::{TurnRange, TurnRangeError, error_json, select_turn_range};
 use crate::methods::is_untrimmed;
@@ -215,27 +213,7 @@ async fn resolve_turn_start(git: &str, cwd: &str, from: &str, to: &str) -> Optio
     Some(parse_turn_start(code, &stdout, from))
 }
 
-/// Whether `listAuthoredPaths` returns `null` (keep every file). `Some(false)` means Node's
-/// full flow would run; `None` that git could not be read the way Node reads it.
-async fn authored_paths_are_null(git: &str, cwd: &str, turn_start: &str, to: &str) -> Option<bool> {
-    let (code, stdout, truncated) = run(
-        git,
-        cwd,
-        &heads_args(turn_start, to),
-        DEFAULT_MAX_OUTPUT_BYTES,
-    )
-    .await?;
-    if code != 0 {
-        // A failed read fails `listAuthoredPaths`, which `retainedFilePaths` reads as `null`.
-        return Some(true);
-    }
-    if truncated {
-        return None;
-    }
-    Some(parse_heads(&stdout).is_none())
-}
-
-/// The thread folder's patch (`patchBetween` with every file retained), or `None` for Node.
+/// The thread folder's patch (`patchBetween`), or `None` for Node.
 async fn patch(
     git: &str,
     cwd: &str,
@@ -244,17 +222,32 @@ async fn patch(
     ignore_whitespace: bool,
 ) -> Option<String> {
     let turn_start = resolve_turn_start(git, cwd, from, to).await?;
-    if !authored_paths_are_null(git, cwd, &turn_start, to).await? {
-        return None;
-    }
+    let retained =
+        crate::turn_diff_authored::retained_files(git, cwd, &turn_start, to, ignore_whitespace)
+            .await?;
+    let batches: Vec<Option<Vec<String>>> = match retained {
+        None => vec![None],
+        Some(files) => batch_file_paths(&files).into_iter().map(Some).collect(),
+    };
     let mut budget = PatchBudget::new(CHECKPOINT_DIFF_MAX_OUTPUT_BYTES);
-    let args = diff_args(&turn_start, to, false, ignore_whitespace, None, &[])?;
-    let (code, stdout, _) = run(git, cwd, &args, budget.next_max_output_bytes()).await?;
-    if code != 0 {
-        // A failed thread patch fails the RPC with git's stderr in its cause: Node's.
-        return None;
+    for file_paths in batches {
+        let args = diff_args(
+            &turn_start,
+            to,
+            false,
+            ignore_whitespace,
+            file_paths.as_deref(),
+            &[],
+        )?;
+        let (code, stdout, _) = run(git, cwd, &args, budget.next_max_output_bytes()).await?;
+        if code != 0 {
+            // A failed thread patch fails the RPC with git's stderr in its cause: Node's.
+            return None;
+        }
+        if !budget.push(&stdout) {
+            break;
+        }
     }
-    budget.push(&stdout);
     Some(budget.into_diff())
 }
 
@@ -436,10 +429,36 @@ INSERT INTO orchestration_v2_projection_checkpoints VALUES ('c4','t1','s-root','
     }
 
     #[tokio::test]
-    async fn hands_back_when_head_moved_during_the_range() {
+    async fn answers_when_head_moved_during_the_range() {
+        // HEAD moved by an empty local commit: the range changes nothing.
         let repo = repo();
         let connection = database(&repo.cwd, "");
-        assert_eq!(answer_for(&connection, &turn(2, 3)).await, None);
+        assert_eq!(
+            answer_for(&connection, &turn(2, 3)).await,
+            Some(Ok(
+                json!({ "fromTurnCount": 2, "toTurnCount": 3, "threadId": "t1", "diff": "" })
+            ))
+        );
+
+        // A pull brought `up.txt` during the turn: Node's patch keeps only the turn's files.
+        use crate::turn_diff_authored::tests::{FROM, TO, scenario};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let work = scenario(dir.path(), "imported");
+        let connection = database(
+            &work.to_string_lossy(),
+            &format!(
+                r#"UPDATE orchestration_v2_projection_checkpoints SET payload_json = '{{"ref":"{FROM}"}}' WHERE checkpoint_id = 'c1';
+UPDATE orchestration_v2_projection_checkpoints SET payload_json = '{{"ref":"{TO}"}}' WHERE checkpoint_id = 'c2';"#
+            ),
+        );
+        // Node's `diffCheckpoints` with `filePaths: ["mine.txt", "wip.txt"]` on this scenario.
+        let node = "diff --git a/mine.txt b/mine.txt\nnew file mode 100644\nindex 0000000..351be5b\n--- /dev/null\n+++ b/mine.txt\n@@ -0,0 +1 @@\n+mine\ndiff --git a/wip.txt b/wip.txt\nnew file mode 100644\nindex 0000000..e712304\n--- /dev/null\n+++ b/wip.txt\n@@ -0,0 +1 @@\n+wip\n";
+        assert_eq!(
+            answer_for(&connection, &turn(1, 2)).await,
+            Some(Ok(
+                json!({ "fromTurnCount": 1, "toTurnCount": 2, "threadId": "t1", "diff": node })
+            ))
+        );
     }
 
     #[tokio::test]
