@@ -147,8 +147,19 @@ fn skip_js_whitespace(text: &str) -> &str {
     text.trim_start_matches(is_js_whitespace)
 }
 
+fn is_unicode_letter(ch: char) -> bool {
+    matches!(
+        unicode_general_category::get_general_category(ch),
+        unicode_general_category::GeneralCategory::UppercaseLetter
+            | unicode_general_category::GeneralCategory::LowercaseLetter
+            | unicode_general_category::GeneralCategory::TitlecaseLetter
+            | unicode_general_category::GeneralCategory::ModifierLetter
+            | unicode_general_category::GeneralCategory::OtherLetter
+    )
+}
+
 fn matches_after_summary(after_summary: &str) -> bool {
-    let action = after_summary.trim_start_matches(|ch: char| !ch.is_alphabetic() && ch != '<');
+    let action = after_summary.trim_start_matches(|ch: char| !is_unicode_letter(ch) && ch != '<');
     let action = action
         .strip_prefix("Actions performed")
         .or_else(|| action.strip_prefix("Action performed"));
@@ -800,5 +811,11 @@ mod tests {
         assert!(!is_review_acknowledgement(&coderabbit_remark(
             "<summary>Actions performed</summary> Full review triggered."
         )));
+        assert!(is_review_acknowledgement(&coderabbit_remark(&format!(
+            "{prefix}<summary>\u{0345}Actions performed</summary> Review triggered."
+        ))));
+        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
+            "{prefix}<summary>αActions performed</summary> Review triggered."
+        ))));
     }
 }
