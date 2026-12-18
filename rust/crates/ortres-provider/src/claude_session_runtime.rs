@@ -23,6 +23,9 @@
 //!   `normalizeClaudeTurnTokenUsage`, the provider thread and `turn.terminal`;
 //! - `interruptTurn` and the query's exit (`finalizeActiveTurnAfterQueryExit`): interrupted, or
 //!   failed with the CLI's exit status.
+//! - `canUseTool` approvals and `AskUserQuestion` (`claude_session_runtime_requests.rs`): P58's
+//!   plan, the request's node, runtime request and turn item, `respondToRuntimeRequest` and
+//!   `cancelWithdrawnRequest`.
 //!
 //! Not ported yet (each is a `TODO(#967)` where it would run): `stream_event` deltas and their
 //! coalescers' timed flushes, prompt-echo gating and held root frames, wake buffers and
@@ -105,6 +108,18 @@ pub trait ClaudeSessionHost {
     fn reported_model_slug(&self, reported: &str) -> String;
     /// `new URL(url).href`, or `None` when the URL does not parse (MCP tool icons).
     fn href(&self, url: &str) -> Option<String>;
+    /// `randomUuidV4`, for the ids `IdAllocator` allocates (runtime requests).
+    fn random_uuid(&mut self) -> String;
+}
+
+/// The parts of the turn's `ClaudeRuntimeQueryPolicy` the session reads
+/// (`claudeRuntimeQueryPolicyForRuntimePolicy`, computed by whoever builds the query options).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClaudeTurnQueryPolicy {
+    /// `permissionMode`.
+    pub permission_mode: String,
+    /// `installPermissionCallback`.
+    pub install_permission_callback: bool,
 }
 
 /// The bytes and pages the turn's prompt reserved from the native session's attachment budget
@@ -133,6 +148,8 @@ pub struct ClaudeTurnStart {
     /// `ProviderAdapterV2TurnInput`, as orchestration sent it.
     pub input: Value,
     pub prompt: ClaudePromptReservation,
+    /// The turn's query policy (`context.queryPolicy`).
+    pub query_policy: ClaudeTurnQueryPolicy,
     /// The outcome of `renameSession(appThread.title)` when
     /// [`ClaudeSessionRuntime::session_title_needs_rename`] asked for one; `None` otherwise.
     pub session_title_renamed: Option<bool>,
@@ -184,6 +201,8 @@ struct LiveQuery {
     stopping: bool,
     last_turn: Option<String>,
     model_ledger: Option<ClaudeModelLedger>,
+    /// `permissionMode`: the opened mode, then what `init` and `status` frames report.
+    permission_mode: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -268,6 +287,9 @@ struct TurnContext {
     /// First-seen order, no duplicates.
     root_models: Vec<String>,
     continuation: bool,
+    /// `context.input.runtimePolicy`.
+    input_runtime_policy: Option<Value>,
+    query_policy: ClaudeTurnQueryPolicy,
 }
 
 impl TurnContext {
@@ -320,6 +342,8 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     /// Adapter-wide in TS (`reportedContextWindows`).
     reported_context_windows: BTreeMap<String, u64>,
     reasoning_deltas: ProviderTextDeltaCoalescer,
+    /// `pendingRuntimeRequests`, oldest first.
+    pending_requests: Vec<requests::PendingRuntimeRequest>,
 }
 
 impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
@@ -343,6 +367,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             settled_turns: HashMap::new(),
             reported_context_windows: BTreeMap::new(),
             reasoning_deltas: ProviderTextDeltaCoalescer::new(50),
+            pending_requests: Vec::new(),
         }
     }
 
@@ -366,14 +391,16 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             .map(|context| context.provider_turn_id.as_str())
     }
 
-    /// A query was opened for `native_thread_id` (`openQuery`). It replaces any earlier one.
-    pub fn open_query(&mut self, native_thread_id: &str) {
+    /// A query was opened for `native_thread_id` (`openQuery`) with the query options'
+    /// `permission_mode`. It replaces any earlier one.
+    pub fn open_query(&mut self, native_thread_id: &str, permission_mode: Option<&str>) {
         self.query = Some(LiveQuery {
             native_thread_id: native_thread_id.to_owned(),
             stopping: false,
             last_turn: None,
             // A fresh process starts an empty ledger, so its first result is all growth.
             model_ledger: Some(ClaudeModelLedger::new()),
+            permission_mode: permission_mode.map(str::to_owned),
         });
     }
 
@@ -654,6 +681,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             latest_assistant_rate_limit: None,
             root_models: Vec::new(),
             continuation,
+            input_runtime_policy: input.get("runtimePolicy").cloned(),
+            query_policy: start.query_policy,
         };
 
         // attachTurn
@@ -777,6 +806,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 self.cleared_native_sessions
                     .insert(query.native_thread_id.clone(), session_id.to_owned());
             }
+        }
+        if message_type == Some("system")
+            && matches!(subtype, Some("init" | "status"))
+            && let Some(mode) = str_field(message, "permissionMode")
+        {
+            query.permission_mode = Some(mode.to_owned());
         }
         let mut reports_new_context_window = false;
         let mut result_ledger_usage = None;
@@ -2493,6 +2528,10 @@ fn build_tool_call_artifacts(
     }
     (node, Value::Object(item))
 }
+
+#[path = "claude_session_runtime_requests.rs"]
+mod requests;
+pub use requests::{ClaudePermissionAnswer, ClaudeToolPermissionOutcome};
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
