@@ -8,6 +8,7 @@ pub mod provider_thread_payload;
 pub mod pull_request_links;
 pub mod pull_request_snapshot;
 pub mod pull_request_watch;
+pub mod reconcile_v2_preview_migration;
 pub mod recovery_thread_ids;
 pub mod run_checks;
 pub mod runtime_request_payload;
