@@ -7,6 +7,7 @@
 //! Node also drops the primary-remote and default-branch entries after the ref
 //! writes it runs itself (`invalidateStatusStaticCaches`); those do not reach here,
 //! so such a change can take until the TTL, as one made in a terminal does in Node.
+//! The writes ortresd runs itself drop them here (`forget_refs`).
 
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -194,6 +195,19 @@ impl Caches {
             entry,
             |(e, _)| *e <= Instant::now(),
         );
+    }
+
+    /// After a ref write in `cwd`: `invalidateRefs`, which drops `repositoryPaths`
+    /// for `cwd` and, keyed by its common directory, the default branch and primary
+    /// remote (`invalidateStatusStaticCaches`).
+    pub fn forget_refs(&self, cwd: &str) {
+        let mut state = self.state();
+        let key = state
+            .common_dirs
+            .remove(cwd)
+            .map_or_else(|| cwd.to_string(), |(_, common_dir)| common_dir);
+        state.primary_remote.remove(&key);
+        state.default_branch.remove(&key);
     }
 
     pub fn has_primary_remote(&self, common_dir: &str) -> bool {
