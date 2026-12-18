@@ -1881,6 +1881,8 @@ dependencies = [
  "futures",
  "hex",
  "hmac",
+ "icu_collator",
+ "icu_locale_core",
  "jiff",
  "notify",
  "ortres-db",
