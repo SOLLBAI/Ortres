@@ -844,11 +844,10 @@ pub fn project_ids_of(dir: &Path) -> Option<Vec<String>> {
         match std::fs::read_to_string(dir.join(file)) {
             Ok(content) => {
                 let decoded = decode_app_json(&content)?;
-                let extra = decoded
-                    .expo
-                    .as_ref()
-                    .and_then(|expo| expo.extra.as_ref())
-                    .or(decoded.extra.as_ref());
+                let extra = match decoded.expo.as_ref() {
+                    Some(expo) => expo.extra.as_ref(),
+                    None => decoded.extra.as_ref(),
+                };
                 if let Some(id) = extra
                     .and_then(|extra| extra.eas.as_ref())
                     .and_then(|eas| eas.project_id.as_deref())
@@ -1316,8 +1315,18 @@ mod tests {
                 ],
                 Some(ID_B),
             ),
+            (
+                "does not fall back to root extra when expo exists without extra",
+                vec![(
+                    "app.json",
+                    format!(
+                        r#"{{"expo":{{}},"extra":{{"eas":{{"projectId":"{ID_A}"}}}}}}"#
+                    ),
+                )],
+                None,
+            ),
         ];
-        assert_eq!(cases.len(), 23);
+        assert_eq!(cases.len(), 24);
         for (name, files, expected) in cases {
             let dir = workspace(files);
             assert_eq!(
