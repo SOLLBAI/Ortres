@@ -96,6 +96,8 @@ mod local_engine_adapters;
 #[path = "policy/managed_updates.rs"]
 mod managed_updates;
 mod marketplace;
+#[path = "mcp/toolkits/attachment/input.rs"]
+mod mcp_attachment_input;
 mod methods;
 mod net;
 mod no_copy_on_write;
