@@ -71,6 +71,8 @@ mod peer_links;
 mod pr_linked_threads;
 mod project_shells;
 mod proxy;
+#[path = "pull_request/pull_request_viewed_files.rs"]
+mod pull_request_viewed_files;
 mod request_url;
 mod review_commits;
 mod rpc_scopes;
