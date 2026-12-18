@@ -70,6 +70,10 @@ mod payload_signer;
 mod peer_links;
 mod pr_linked_threads;
 mod project_shells;
+mod provider {
+    #[path = "codex_managed_token_protocol.rs"]
+    pub mod codex_managed_token_protocol;
+}
 mod proxy;
 mod request_url;
 mod review_commits;
