@@ -2,6 +2,7 @@ pub mod attachment_segment;
 pub mod model_selection;
 pub mod payload_scalars;
 pub mod projection_payloads;
+pub mod pull_request_snapshot;
 pub mod recovery_thread_ids;
 pub mod run_checks;
 pub mod shell_count_rows;
