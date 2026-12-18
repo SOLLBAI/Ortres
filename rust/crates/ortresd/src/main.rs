@@ -151,6 +151,7 @@ mod reset_credit_coordinator;
 mod resource_attribution;
 mod resource_monitor {
     pub mod model;
+    pub mod resource_monitor_binary;
 }
 mod review_commits;
 mod rpc_initial_items;
