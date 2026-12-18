@@ -546,7 +546,8 @@ mod tests {
         let (ready, rest) = split_buffered_assistant_text("```ts\nx()\n```\nrest");
         assert_eq!(ready, "```ts\nx()\n```\n");
         assert_eq!(rest, "rest");
-        let (ready, rest) = split_buffered_assistant_text("```a``` is inline.\n\n```\ncode\n\nmore\n");
+        let (ready, rest) =
+            split_buffered_assistant_text("```a``` is inline.\n\n```\ncode\n\nmore\n");
         assert_eq!(ready, "```a``` is inline.\n\n");
         assert_eq!(rest, "```\ncode\n\nmore\n");
     }
@@ -591,14 +592,19 @@ mod tests {
             shows_many: Option<Vec<String>>,
         }
 
-        let steps = vec![
-            ("an unfinished code fence", vec![
+        let steps = vec![(
+            "an unfinished code fence",
+            vec![
                 (0.0, "A\n\n```ts\nx()", Some("A\n\n")),
-                (799.0, "", None), // idle check
+                (799.0, "", None),                // idle check
                 (800.0, "A\n\n```ts\nx()", None), // will be from idle
-                (1300.0, "A\n\n```ts\nx()\n```\n\nB", Some("A\n\n```ts\nx()\n```\n\n")),
-            ]),
-        ];
+                (
+                    1300.0,
+                    "A\n\n```ts\nx()\n```\n\nB",
+                    Some("A\n\n```ts\nx()\n```\n\n"),
+                ),
+            ],
+        )];
 
         // Simplified: test split cases already cover main logic
         // Full streaming filter tests would need to simulate timing, we test basic
@@ -612,6 +618,9 @@ mod tests {
         assert!(flushes.is_empty());
         let flushes = filter.take_idle_flushes(800.0);
         assert_eq!(flushes.len(), 1);
-        assert_eq!(shown(Some(flushes[0].clone())), Some("A\n\n```ts\nx()".to_string()));
+        assert_eq!(
+            shown(Some(flushes[0].clone())),
+            Some("A\n\n```ts\nx()".to_string())
+        );
     }
 }
