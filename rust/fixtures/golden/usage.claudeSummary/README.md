@@ -19,8 +19,7 @@ Each step is one request on its own fresh service:
 
 Written relative to the temp root (`<root>`, `/` separators); a directory's `dev:ino` volume id
 is `<volume>`, `readAt` and `scanDurationMs` are placeholders. `usage_service::tests::
-claude_summary_matches_node` builds the Claude sources, buckets and pricing in Rust and compares
-the whole summary, keeping Node's non-Claude sources.
+claude_summary_matches_node` builds the whole summary in Rust (`scan_summary`) and compares it.
 
 ## Recording
 
