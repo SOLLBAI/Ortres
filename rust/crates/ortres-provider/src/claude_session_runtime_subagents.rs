@@ -1796,8 +1796,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         if crate::claude_background_tasks::is_claude_local_command_echo(message) {
             return;
         }
-        // TODO(#967): workflow progress without a turn (`applyWorkflowProgressWithoutTurn`), the
-        // wake buffer (`bufferWakeMessage`) and the background roster.
+        // TODO(#967): workflow progress without a turn (`applyWorkflowProgressWithoutTurn`) and
+        // the background roster.
+        // Buffer wake evidence before clearing the task from the roster.
+        self.buffer_wake_message(native_thread_id, message);
         if str_field(message, "type") != Some("system")
             || str_field(message, "subtype") != Some("task_notification")
         {

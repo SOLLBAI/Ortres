@@ -38,11 +38,20 @@ ORTRES_SRC=file:///<checkout>/apps/server/src/ node record.mts \
   tool_call_read_only_on_request tool_call_restricted_granular tool_call_denied_write \
   command_output_streaming claude_mcp_tool_presentation > out3.tsv
 ORTRES_SRC=file:///<checkout>/apps/server/src/ node record.mts thread_rollback usage_limit message_steering > out4.tsv
+ORTRES_SRC=file:///<checkout>/apps/server/src/ node record.mts \
+  subagent claude_nested_subagent_model claude_compact_after_peer_turn \
+  claude_compact_after_peer_turn_no_echo > out5.tsv
 node golden.mjs out.tsv <repo>/rust/fixtures/claude_session_runtime
 node golden.mjs out2.tsv <repo>/rust/fixtures/claude_session_runtime
 node golden.mjs out3.tsv <repo>/rust/fixtures/claude_session_runtime
 node golden.mjs out4.tsv <repo>/rust/fixtures/claude_session_runtime
+node golden.mjs out5.tsv <repo>/rust/fixtures/claude_session_runtime
 ```
+
+`compactThread` (startTurn with the `/compact` prompt) is logged under its own name; the replay
+starts it like startTurn. A continuation turn has no `prompt.offer` in the transcript: the replay
+starts the next recorded turn whose message is provider-created once the runtime has asked for a
+continuation and no turn is active.
 
 `respondToRuntimeRequest` calls are logged too: the replay answers the transcript's
 `permission.request` frames with them, and checks the permission result against the transcript's

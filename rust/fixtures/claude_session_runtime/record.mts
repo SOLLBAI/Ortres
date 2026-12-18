@@ -46,7 +46,7 @@ for (const name of names) {
                         ...session,
                         events: tap(session.events),
                         ...Object.fromEntries(
-                          ["startTurn", "interruptTurn", "steerTurn", "resumeTurn", "respondToRuntimeRequest", "ensureThread", "resumeThread"]
+                          ["startTurn", "compactThread", "interruptTurn", "steerTurn", "resumeTurn", "respondToRuntimeRequest", "ensureThread", "resumeThread"]
                             .filter((k) => typeof session[k] === "function")
                             .map((k) => [
                               k,

@@ -112,7 +112,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         {
             self.mark_steers_accepted(message);
         }
-        // TODO(#967): `nativeWakeStarted` (continuation turns) is set here.
+        if let Some(context) = self.active.as_mut()
+            && context.echo.prompt_uuid.is_none()
+            && crate::claude_background_tasks::is_claude_root_turn_frame(message)
+        {
+            context.native_wake_started = true;
+        }
         let gate = self.active.as_ref().and_then(|context| {
             if context.echo.confirmed {
                 None
@@ -210,8 +215,11 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 return;
             }
             if mode == ClaudePromptEchoMode::Early {
-                // TODO(#967): a wake turn that ran before the prompt: the held frames and this
-                // result go to the wake buffer (`bufferWakeMessage`), which is not ported yet.
+                // `claude-wake-turn-before-prompt`: a wake ran before the prompt.
+                let native_thread_id = context.native_thread_id.clone();
+                for frame in held.iter().chain(std::iter::once(message)) {
+                    self.buffer_wake_message(&native_thread_id, frame);
+                }
                 return;
             }
             // Foreign output already streamed; only the prompt's own echoing result settles the

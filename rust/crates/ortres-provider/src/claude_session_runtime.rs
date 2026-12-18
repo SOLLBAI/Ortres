@@ -47,11 +47,19 @@
 //!   frames with a `parent_tool_use_id` projected into the subagent's child thread (held until
 //!   the subagent is known), subagent models and results, and subagents that end with their
 //!   process.
+//! - compaction (`claude_session_runtime_compaction.rs`): the `compaction` item from
+//!   `status: compacting` to its result status and `compact_boundary`, context usage after it,
+//!   `conversation_reset`, `/compact`'s synthetic reply, and a usage-limited `/compact`.
+//! - wake buffers and continuation turns (`claude_session_runtime_wake.rs`): frames of a turn
+//!   Claude runs on its own are buffered, a continuation is requested
+//!   ([`ClaudeSessionRuntime::take_continuation_requests`]), and the continuation turn replays
+//!   them.
+//! - the usage-limit notice of a blocked `rate_limit_event`.
 //!
-//! Not ported yet (each is a `TODO(#967)` where it would run): wake buffers and
-//! continuation turns, background-task rosters and monitors, workflow members, compaction, the
-//! usage-limit notice of a blocked `rate_limit_event`, the task tools' todo list (`TaskCreate`,
-//! `TaskUpdate`, `TaskList`), MCP apps and sign-ins, and the rewritten-version failure hint.
+//! Not ported yet (each is a `TODO(#967)` where it would run): wake reports, retiring an offered
+//! wake and the wake-start deadline, background-task rosters and monitors, workflow members, the
+//! task tools' todo list (`TaskCreate`, `TaskUpdate`, `TaskList`), MCP apps and sign-ins, and the
+//! rewritten-version failure hint.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -123,6 +131,11 @@ const CLAUDE_USAGE_LIMIT_HINT: &str =
 pub trait ClaudeSessionHost {
     /// `DateTime.now`, in milliseconds since 1970.
     fn now_ms(&mut self) -> i64;
+    /// `scopedLimitNames.overageIncluded`: the account's name for the models its 7-day
+    /// overage-included limit covers, when known.
+    fn overage_included_limit_name(&self) -> Option<String> {
+        None
+    }
     /// `resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection)`.
     fn catalog_context_window(&self, model_selection: &Value) -> Option<u64>;
     /// `compileClaudeModelSelection(modelSelection, modelCatalog).apiModelId`.
@@ -397,6 +410,16 @@ struct TurnContext {
     subagent_tool_use_ids: HashMap<String, String>,
     /// `ignoredTaskIds`: tasks that are not subagents.
     ignored_task_ids: HashSet<String>,
+    /// The `compaction` item of a compaction still running, or completed by its status and
+    /// waiting for its boundary.
+    compaction: Option<Value>,
+    /// `compactionFailure`: set while the latest compaction status reports a failure, with
+    /// Claude's error text when it sent one.
+    compaction_failure: Option<Option<String>>,
+    /// Whether the turn's prompt is `/compact` (`isCompactionCommandMessage`).
+    compact_prompt: bool,
+    /// `nativeWakeStarted`: a continuation turn saw a root frame of its wake.
+    native_wake_started: bool,
 }
 
 impl TurnContext {
@@ -485,6 +508,9 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     subagents: subagents::SessionSubagents,
     /// The context of the turn finalized last (a closed query's `lastTurn`).
     last_finalized: Option<Box<TurnContext>>,
+    /// The attachment budget committed when a compaction started (`budget.compacting`).
+    compacting_budgets: HashMap<String, AttachmentBudget>,
+    wakes: wake::SessionWakes,
 }
 
 impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
@@ -522,6 +548,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             steered_turns: HashSet::new(),
             subagents: subagents::SessionSubagents::default(),
             last_finalized: None,
+            compacting_budgets: HashMap::new(),
+            wakes: wake::SessionWakes::default(),
         }
     }
 
@@ -710,8 +738,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     // startTurn
     // -----------------------------------------------------------------------------------------
 
-    /// `startTurn` for a turn that offers a prompt. The caller opened the query
-    /// ([`Self::open_query`]) and offers the prompt once this returns.
+    /// `startTurn`. The caller opened the query ([`Self::open_query`]) and offers the prompt once
+    /// this returns. A continuation turn (a provider-created message) offers no prompt: it replays
+    /// the wake buffer as its output, and can settle before this returns.
     pub fn start_turn(&mut self, start: ClaudeTurnStart) -> Result<(), ClaudeSessionRuntimeError> {
         let input = start.input;
         let started_at = self.now();
@@ -726,10 +755,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             ))
         })?;
         let continuation = is_claude_provider_continuation_turn(&input);
-        if continuation {
-            // TODO(#967): continuation turns drain the wake buffer instead of offering a prompt.
-            return Err(ClaudeSessionRuntimeError::Unsupported("continuation turns"));
-        }
+        let resume = input.get("resume") == Some(&Value::Bool(true));
         let attempt_id = required_str(&input, "attemptId")?;
         let native_turn_id = format!("turn:{attempt_id}");
         let provider_turn_id = derive_id(&[
@@ -849,10 +875,15 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             continuation,
             input_runtime_policy: input.get("runtimePolicy").cloned(),
             query_policy: start.query_policy,
-            // A resumed turn's prompt was already recorded: there is no echo to wait for.
+            // A continuation offers no prompt, and a resumed turn's prompt was already recorded:
+            // there is no echo to wait for.
             echo: echo::PromptEcho::new(
-                start.prompt_uuid,
-                input.get("resume") == Some(&Value::Bool(true)),
+                if continuation {
+                    None
+                } else {
+                    start.prompt_uuid
+                },
+                continuation || resume,
             ),
             plan_ids: HashMap::new(),
             provider_retry: None,
@@ -865,6 +896,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             subagent_task_ids: Vec::new(),
             subagent_tool_use_ids: HashMap::new(),
             ignored_task_ids: HashSet::new(),
+            compaction: None,
+            compaction_failure: None,
+            compact_prompt: compaction::is_compaction_command_message(input.get("message")),
+            native_wake_started: false,
         };
 
         // attachTurn
@@ -881,7 +916,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let requested_mode = input
             .get("runtimePolicy")
             .and_then(permission_mode_for_claude_runtime_policy);
-        if requested_mode == Some("bypassPermissions")
+        if !continuation
+            && requested_mode == Some("bypassPermissions")
             && context.query_policy.permission_mode != "bypassPermissions"
             && !self
                 .announced_bypass_downgrades
@@ -895,8 +931,22 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.emit_bypass_downgrade_notice(&mut context);
         }
         let running = provider_turn_payload(&context, "running", None);
+        self.remember_turn_route(
+            &native_thread_id,
+            &context.thread_id,
+            &context.provider_thread_id,
+        );
         self.active = Some(context);
         self.emit_provider_turn(None, running);
+        if continuation || resume {
+            // Transcript reads suspend replay; the buffer is applied before later frames.
+            self.drain_wake_buffer(&native_thread_id, resume);
+        }
+        if continuation {
+            // No prompt is offered; the reservation's scope still persists the budget.
+            self.persist_attachment_budget(&native_thread_id);
+            return Ok(());
+        }
         // offer: the reservation is committed, then the reservation's scope persists the budget.
         if let Some(budget) = self.budgets.get_mut(&native_thread_id) {
             budget.bytes = budget.bytes.saturating_add(start.prompt.bytes);
@@ -1172,7 +1222,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 self.apply_root_assistant_evidence(context, message);
             }
         }
-        // TODO(#967): compaction status, conversation_reset and compact_boundary.
+        if self.apply_compaction_frame(context, message) {
+            return false;
+        }
         if message_type == "system"
             && (subtype == Some("model_refusal_fallback")
                 || (subtype == Some("informational")
@@ -1216,7 +1268,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             }
             return false;
         }
-        // TODO(#967): /compact's synthetic echo is not a reply.
+        // Claude Code echoes /compact's stdout ("Not enough messages to compact.") as a synthetic
+        // assistant message. The compaction item reports that outcome; it is not a reply.
+        if message_type == "assistant"
+            && message.get("local_command_source").is_some()
+            && context.compact_prompt
+        {
+            return false;
+        }
         if let Some(text) = assistant_text
             && !text.text.is_empty()
         {
@@ -1301,7 +1360,13 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         };
         // TODO(#967): onUsageLimits.
         let Some(context) = self.active.as_mut() else {
-            // TODO(#967): the wake buffer keeps it.
+            if let Some(native_thread_id) = self
+                .query
+                .as_ref()
+                .map(|query| query.native_thread_id.clone())
+            {
+                self.buffer_wake_message(&native_thread_id, message);
+            }
             return;
         };
         let overage_allowed = overage_allowed(info);
@@ -1331,8 +1396,32 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .filter(|value| !value.is_null())
                     .map_or_else(|| "unknown".to_owned(), js_string)
             );
-            if context.announced_usage_limits.insert(limit_key) {
-                // TODO(#967): the usage-limit notice (`describeClaudeUsageLimit`).
+            if context.announced_usage_limits.insert(limit_key.clone()) {
+                let now = self.host.now_ms();
+                let names = self.host.overage_included_limit_name();
+                let notice = describe_claude_usage_limit(info, now, names.as_deref());
+                let native_item_id =
+                    format!("usage-limit:{}:{limit_key}", context.provider_turn_id);
+                let ordinal = context.resolve_item_ordinal(&native_item_id);
+                let item = json!({
+                    "id": derive_id(&["turn-item", "provider", CLAUDE_PROVIDER, "native-item", &native_item_id]),
+                    "threadId": context.thread_id,
+                    "runId": context.run_id,
+                    "nodeId": context.root_node_id,
+                    "providerThreadId": context.provider_thread_id,
+                    "providerTurnId": context.provider_turn_id,
+                    "nativeItemRef": native_ref(&native_item_id, "weak"),
+                    "parentItemId": null,
+                    "ordinal": ordinal,
+                    "type": "system_notice",
+                    "status": "completed",
+                    "title": notice,
+                    "message": notice,
+                    "startedAt": iso(now),
+                    "completedAt": iso(now),
+                    "updatedAt": iso(now),
+                });
+                self.emit_turn_item(item);
             }
         } else if matches!(status, Some("allowed" | "allowed_warning")) || overage_allowed {
             context.rejected_rate_limit_types.remove(&limit_type);
@@ -2181,7 +2270,11 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.active = Some(context);
             return;
         }
-        // TODO(#967): subagent models and absorbed wakes.
+        // TODO(#967): subagent models from the CLI's transcripts (`transcriptModel`).
+        if !context.continuation {
+            let native_thread_id = context.native_thread_id.clone();
+            self.mark_absorbed_wake(&native_thread_id);
+        }
         let subtype = str_field(message, "subtype");
         let api_error_status = message.get("api_error_status").and_then(Value::as_f64);
         let terminal_reason = str_field(message, "terminal_reason");
@@ -2205,9 +2298,27 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 .clone()
                 .or_else(|| usage_limited.then(|| CLAUDE_USAGE_LIMIT_HINT.to_owned()))
         };
-        // TODO(#967): a usage-limited /compact fails with its compaction error.
+        // Usage-limited /compact reports success; fail it so queued messages wait for the limit
+        // to clear.
+        let limited_compaction = if usage_limited
+            && subtype == Some("success")
+            && str_field(message, "local_command") == Some("compact")
+        {
+            context.compaction_failure.clone()
+        } else {
+            None
+        };
         let result_failure = if interrupted {
             None
+        } else if let Some(compaction_error) = limited_compaction {
+            Some(make_provider_failure(&ProviderFailureInput {
+                cause: None,
+                message: compaction_error.as_deref().or(failure_hint.as_deref()),
+                code: Some("compaction_failed"),
+                class: Some(OrchestrationV2ProviderFailureClass::UsageLimit),
+                retryable: None,
+                reset_at: None,
+            }))
         } else {
             provider_failure_from_result(
                 message,
@@ -2305,9 +2416,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             (RuntimeTurnState::Interrupted, Some(stall)) => (RuntimeTurnState::Failed, Some(stall)),
             (status, _) => (status, failure),
         };
-        // TODO(#967): compaction items.
         self.finish_streams(&mut context, status == RuntimeTurnState::Completed);
         let dropped_steers = self.settle_dropped_steers(&mut context, status);
+        self.end_running_compaction(
+            &mut context,
+            status,
+            result.map(|(message, _)| message),
+            completed_at,
+        );
         if status != RuntimeTurnState::Completed {
             self.stop_workflow_subagents(&mut context, status == RuntimeTurnState::Failed);
         }
@@ -2579,6 +2695,59 @@ fn native_thread_id_of(provider_thread: &Value) -> Option<String> {
         .and_then(|reference| reference.get("nativeId"))
         .and_then(Value::as_str)
         .map(str::to_owned)
+}
+
+/// `CLAUDE_USAGE_LIMIT_MAX_WAIT_MS`: resets further away than this are not counted down.
+const CLAUDE_USAGE_LIMIT_MAX_WAIT_MS: f64 = 30.0 * 24.0 * 60.0 * 60.0 * 1000.0;
+
+/// `describeClaudeUsageLimit`.
+fn describe_claude_usage_limit(
+    info: &Value,
+    now_ms: i64,
+    overage_included_name: Option<&str>,
+) -> String {
+    let limit_type = str_field(info, "rateLimitType");
+    let label = match (limit_type, overage_included_name) {
+        (Some("seven_day_overage_included"), Some(name)) if !name.is_empty() => {
+            Some(format!("7-day {name}"))
+        }
+        (Some(kind), _) => match kind {
+            "five_hour" => Some("5-hour"),
+            "seven_day" => Some("7-day"),
+            "seven_day_opus" => Some("7-day Opus"),
+            "seven_day_sonnet" => Some("7-day Sonnet"),
+            "seven_day_overage_included" => Some("7-day model"),
+            "overage" => Some("overage"),
+            _ => None,
+        }
+        .map(str::to_owned),
+        (None, _) => None,
+    };
+    let wait = info
+        .get("resetsAt")
+        .and_then(Value::as_f64)
+        .map(|resets_at| resets_at * 1000.0 - now_ms as f64)
+        .filter(|wait| *wait > 0.0 && *wait <= CLAUDE_USAGE_LIMIT_MAX_WAIT_MS)
+        .map(format_claude_usage_limit_wait);
+    format!(
+        "Claude usage limit reached. This turn is paused until the {}limit resets{}.",
+        label.map(|label| format!("{label} ")).unwrap_or_default(),
+        wait.map(|wait| format!(" in {wait}")).unwrap_or_default(),
+    )
+}
+
+/// `formatClaudeUsageLimitWait`.
+fn format_claude_usage_limit_wait(wait_ms: f64) -> String {
+    let total_minutes = (wait_ms / 60_000.0).ceil() as u64;
+    let hours = total_minutes / 60;
+    let minutes = total_minutes % 60;
+    if hours == 0 {
+        format!("{total_minutes}m")
+    } else if minutes == 0 {
+        format!("{hours}h")
+    } else {
+        format!("{hours}h {minutes}m")
+    }
 }
 
 /// `isClaudeProviderContinuationTurn`.
@@ -3060,6 +3229,8 @@ fn build_tool_call_artifacts(
     (node, Value::Object(item))
 }
 
+#[path = "claude_session_runtime_compaction.rs"]
+mod compaction;
 #[path = "claude_session_runtime_echo.rs"]
 mod echo;
 #[path = "claude_session_runtime_plans.rs"]
@@ -3074,10 +3245,13 @@ mod steers;
 mod stream;
 #[path = "claude_session_runtime_subagents.rs"]
 mod subagents;
+#[path = "claude_session_runtime_wake.rs"]
+mod wake;
 #[path = "claude_session_runtime_watch.rs"]
 mod watch;
 pub use requests::{ClaudePermissionAnswer, ClaudeToolPermissionOutcome};
 pub use steers::ClaudeSteerStart;
+pub use wake::ClaudeContinuationRequest;
 pub use watch::{CLAUDE_STOP_CONFIRM_TIMEOUT_MS, ClaudeStallKind, ClaudeStalledTurn};
 
 #[cfg(test)]
