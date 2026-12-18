@@ -12,6 +12,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 thiserror = "2.0"
 time = { version = "0.3", features = ["parsing"] }
+url = "2.5"
 
 [dev-dependencies]
 pretty_assertions = "1"
