@@ -45,6 +45,7 @@ mod git_worktree_remove;
 mod guest_view;
 mod http_cors;
 mod ignore_patterns;
+mod image_mime;
 mod inference;
 #[path = "inference/inference_stops.rs"]
 mod inference_stops;
