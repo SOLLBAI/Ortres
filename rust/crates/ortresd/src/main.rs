@@ -71,6 +71,10 @@ mod peer_links;
 mod pr_linked_threads;
 mod project_shells;
 mod proxy;
+mod pull_request {
+    #[path = "pull_request_review_guide_normalize.rs"]
+    pub mod pull_request_review_guide_normalize;
+}
 mod request_url;
 mod review_commits;
 mod rpc_scopes;
