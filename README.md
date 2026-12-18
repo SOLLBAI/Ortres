@@ -24,10 +24,10 @@
 [![License](https://img.shields.io/github/license/SOLLBAI/Ortres?color=DDD7E9&labelColor=0B0A10&style=flat-square)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-user%20guide-A78BFA?labelColor=0B0A10&style=flat-square)](docs/user/install.md)
 
-**Ortres** unifies Codex, Claude Code, Cursor, OpenCode, Pi and other AI coding harnesses in a single workspace.<br>
-Run each one on the subscription you already pay for, or on models on your own hardware.<br>
-Open source, and it sends no telemetry at all.<br>
-Built the way it is meant to be used: by a team of AI agents from different platforms working side by side.
+**Ortres** lets you build a team of AI agents from different harnesses (Codex, Claude Code, Cursor, OpenCode, Pi and more) and run them as one.<br>
+A manager agent splits the work and hands it out; members on different harnesses work in parallel and report back.<br>
+Each agent runs on the subscription you already pay for, or on models on your own hardware.<br>
+Open source, no telemetry. Ortres itself is built this way, by a team of agents from several platforms.
 
 </div>
 
