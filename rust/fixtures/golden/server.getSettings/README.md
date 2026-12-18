@@ -93,3 +93,26 @@ kind with no config.
 
 `host-secret-fields.json` is each source control kind's plain and secret settings fields and the
 secret provider kinds whose config Node sends, as Node's definitions list them.
+
+The `inference-servers*`, `text-generators*` and `provider-config-secrets*` fixtures cover the
+`apiKey` of `inferenceServers` and `textGenerators` and the driver `config` secret fields
+(`providerSecretFields`: antigravity `apiKey`, opencode `serverPassword`):
+
+- `inference-servers`: `local` stored (`secrets/inference-server-bG9jYWw-YXBpS2V5.bin`), with
+  untrimmed texts, `maxConcurrency`, an untrimmed `fallbackServerId`, a `watchdog` with an unknown
+  key, `thinkingLevels` and an unknown key; `backup` a `SecretReference` with spaces and an extra
+  key; `nofile` marked stored with no file; `empty` marked stored over an empty file; `bare` no
+  `apiKey`; `blank` an empty key. A provider instance links to `local` with an untrimmed
+  `inferenceServerId`.
+- `text-generators`: `writer` stored and selected for text generation, with untrimmed texts and
+  an unknown key; `claudeish` a reference; `nofile`, `empty` and `bare` as above.
+- `text-generators-disabled`: the selection names a disabled generator under the `local`
+  fallback policy, and the only enabled instance links to a disabled server, so it is not local
+  and Node keeps the selection.
+- `provider-config-secrets`: antigravity `apiKey` stored, a reference, marked stored with no file,
+  and empty; an opencode `serverPassword` per server host (an untrimmed upper-case host stored, a
+  reference that Node writes first).
+- `*-inline`: inline keys, which Node moves to the store and writes back on load. Their `secrets/`
+  folders are the files Node wrote, so the after files are answered.
+
+`secrets-stored` is now answered for every client.
