@@ -23,6 +23,8 @@ mod checkpoint_context;
 mod checkpoint_diff;
 mod checkpoint_turn_range;
 mod claude_model_options;
+#[path = "provider/codex_chat_gpt_models.rs"]
+mod codex_chat_gpt_models;
 #[path = "provider/codex_chat_gpt_session_lock.rs"]
 mod codex_chat_gpt_session_lock;
 mod codex_model_options;
