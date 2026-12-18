@@ -32,16 +32,19 @@ fn string_value_of(v: &ProviderOptionValue) -> String {
 }
 
 fn is_ignorable_for_locale_compare(c: char) -> bool {
-    // Zero-width space \u{200B}, ZWNJ \u{200C}, ZWJ \u{200D}, BOM \u{FEFF}, etc are Format (Cf) and ignorable in localeCompare
-    // Use unicode-general-category to check Format, Control, etc
-    matches!(
-        unicode_general_category::get_general_category(c),
-        unicode_general_category::GeneralCategory::Format
-            | unicode_general_category::GeneralCategory::Control
-            | unicode_general_category::GeneralCategory::Surrogate
-            | unicode_general_category::GeneralCategory::PrivateUse
-            | unicode_general_category::GeneralCategory::Unassigned
-    ) || c == '\u{200B}' // Explicit ZWSP
+    // For JS localeCompare, variation selector FE0F and ZWSP etc are ignorable, but PrivateUse E000 vs E001 are NOT equal
+    // So only Format (Cf) and variation selectors, NOT PrivateUse (Co)
+    // Explicit list: ZWSP U+200B, ZWNJ U+200C, ZWJ U+200D, BOM U+FEFF, WORD JOINER U+2060, etc are Cf and ignorable
+    // Variation selectors: U+FE00-FE0F (VS1-VS16) and U+E0100-E01EF (VS17-VS256) are ignorable (a + VS16 vs a => 0)
+    // PrivateUse U+E000-F8FF etc should NOT be ignorable (E000 vs E001 !==0)
+    matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\u{2060}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+        || matches!(
+            unicode_general_category::get_general_category(c),
+            unicode_general_category::GeneralCategory::Format
+        ) && !matches!(
+            c,
+            '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}'
+        )
 }
 
 fn normalize_for_locale_compare(s: &str) -> String {
@@ -696,6 +699,109 @@ mod tests {
         assert!(
             !model_selections_equal(&selection_a, &selection_b),
             "[é, e+acute] IDs vs [e+acute, é] same values should be different per TS stable sort when ID localeCompare 0"
+        );
+    }
+
+    #[test]
+    fn variation_selector_and_private_use_locale_compare() {
+        // Node: "a\u{FE0F}".localeCompare("a") === 0 (VS16 FE0F ignorable)
+        // But "\u{E000}".localeCompare("\u{E001}") !== 0 (PrivateUse not ignorable)
+        // With same ID, [a+VS16, a] vs [a, a+VS16] should be different? Actually VS16 ignored, so IDs "a\u{FE0F}" and "a" localeCompare 0, stable keeps original order, then strict ID compare "a\u{FE0F}" !== "a" byte-wise, so selections different
+        // For PrivateUse, E000 vs E001 not equal via localeCompare, so sort orders them, but strict ID compare different, so selections different as well? Actually if IDs E000 and E001 different, localeCompare !==0, so sort orders by NFC cmp, which would order E000 < E001, so both lists [E000, E001] and [E001, E000] would be sorted to same order [E000, E001] and be equal? But TS says E000 vs E001 !==0, so localeCompare not 0, so sort would order them, but if both lists have same IDs but swapped order, after sorting they become same order, so equal? Need to think.
+
+        // For this regression, we test:
+        // - "a\u{FE0F}" vs "a" should be considered equal via localeCompare (VS16 ignorable), so stable sort keeps original order
+        let id_with_vs16 = format!("a\u{FE0F}");
+        let id_a = "a".to_string();
+
+        let norm_vs16 = normalize_for_locale_compare(&id_with_vs16);
+        let norm_a = normalize_for_locale_compare(&id_a);
+        assert_eq!(
+            norm_vs16, norm_a,
+            "a+VS16 vs a should be equal after stripping ignorable VS16"
+        );
+
+        // PrivateUse E000 vs E001 should NOT be equal
+        let id_e000 = "\u{E000}".to_string();
+        let id_e001 = "\u{E001}".to_string();
+        let norm_e000 = normalize_for_locale_compare(&id_e000);
+        let norm_e001 = normalize_for_locale_compare(&id_e001);
+        assert_ne!(
+            norm_e000, norm_e001,
+            "PrivateUse E000 vs E001 should NOT be equal via localeCompare"
+        );
+
+        // Test same ID with VS16 vs without: selections should be different per strict ID compare, but sort keeps order
+        let selection_a = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: id_with_vs16.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+                ProviderOptionSelection {
+                    id: id_a.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+            ]),
+        };
+        let selection_b = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: id_a.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+                ProviderOptionSelection {
+                    id: id_with_vs16.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+            ]),
+        };
+
+        // With localeCompare, IDs "a\u{FE0F}" and "a" are equal (0), so stable sort keeps original order
+        // Then strict ID compare: "a\u{FE0F}" !== "a" byte-wise, so selections different
+        assert!(
+            !model_selections_equal(&selection_a, &selection_b),
+            "[a+VS16, a] vs [a, a+VS16] same values should be different per TS stable sort when ID localeCompare 0"
+        );
+
+        // PrivateUse E000 vs E001: localeCompare !==0, so sort orders them (E000 < E001), both lists become [E000, E001] same order, then strict compare same IDs same order -> equal? Actually if both selections have same IDs but swapped order, after sorting by ID (E000 < E001), both become [E000, E001] same order, and values same "1", so equal per strict compare? Let's test
+        let selection_e000_e001 = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: id_e000.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+                ProviderOptionSelection {
+                    id: id_e001.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+            ]),
+        };
+        let selection_e001_e000 = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: id_e001.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+                ProviderOptionSelection {
+                    id: id_e000.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+            ]),
+        };
+
+        // With localeCompare, E000 vs E001 !==0, so sort orders them: E000 < E001, so both become [E000, E001] same order, equal
+        assert!(
+            model_selections_equal(&selection_e000_e001, &selection_e001_e000),
+            "[E000, E001] vs [E001, E000] should be equal after sorting by ID localeCompare !==0"
         );
     }
 
