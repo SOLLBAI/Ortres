@@ -31,12 +31,18 @@
 //!   P50 coalescers with their timed flushes, snapshots that complete streamed blocks, the
 //!   completed or cut-off streams at the turn's end, and the `connecting` startup phase.
 //!
-//! Not ported yet (each is a `TODO(#967)` where it would run): prompt-echo gating and held root
-//! frames, wake buffers and
+//! - prompt-echo gating (`claude_session_runtime_echo.rs`): root frames held until the CLI echoes
+//!   the prompt's uuid, results of other turns dropped, `command_lifecycle` acknowledgements, and
+//!   a prompt that completes without a turn.
+//!
+//! - plan projections (`claude_session_runtime_plans.rs`): a root `TodoWrite` list and
+//!   `ExitPlanMode`'s proposed plan, superseding the thread's previous plan of that kind.
+//!
+//! Not ported yet (each is a `TODO(#967)` where it would run): wake buffers and
 //! continuation turns, background-task rosters and monitors, subagents and workflows (frames with
 //! a `parent_tool_use_id`, `Agent` calls, `task_*` frames), steers, compaction, provider retries
 //! (`api_retry`), the unanswered-request watch, the usage-limit notice of a blocked
-//! `rate_limit_event`, plan projections (`TodoWrite`, task tools, proposed plans), MCP apps and
+//! `rate_limit_event`, the task tools' todo list (`TaskCreate`, `TaskUpdate`, `TaskList`), MCP apps and
 //! sign-ins, the bypass-downgrade notice, and the rewritten-version failure hint.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -55,8 +61,10 @@ use crate::claude_message_text::{
     is_claude_goal_acknowledgement, next_claude_goal, normalize_claude_result_text,
     normalize_claude_session_title, result_text_from_sdk_message,
 };
+use crate::claude_plan_steps::claude_todo_steps;
 use crate::claude_result::{
-    ClaudeTerminalStatus, is_claude_task_notification_origin_result, terminal_status_from_result,
+    ClaudePromptEchoMode, ClaudeTerminalStatus, is_claude_task_notification_origin_result,
+    terminal_status_from_result,
 };
 use crate::claude_result_failure::{
     claude_usage_limit_reset_at, iso_from_epoch_ms, provider_failure_from_result,
@@ -157,6 +165,9 @@ pub struct ClaudeTurnStart {
     /// The outcome of `renameSession(appThread.title)` when
     /// [`ClaudeSessionRuntime::session_title_needs_rename`] asked for one; `None` otherwise.
     pub session_title_renamed: Option<bool>,
+    /// The uuid the caller drew (`random.uuidV4()`) for the prompt's SDK user message. The turn
+    /// holds root output until the CLI echoes it (prompt-echo gating); `None` gates nothing.
+    pub prompt_uuid: Option<String>,
 }
 
 /// How the CLI's message stream ended (`finalizeActiveTurnAfterQueryExit`).
@@ -207,6 +218,8 @@ struct LiveQuery {
     model_ledger: Option<ClaudeModelLedger>,
     /// `permissionMode`: the opened mode, then what `init` and `status` frames report.
     permission_mode: Option<String>,
+    /// `promptEchoMode`: how this CLI echoes prompt uuids, learned from its first echo.
+    prompt_echo_mode: ClaudePromptEchoMode,
 }
 
 #[derive(Debug, Clone)]
@@ -317,6 +330,10 @@ struct TurnContext {
     /// `context.input.runtimePolicy`.
     input_runtime_policy: Option<Value>,
     query_policy: ClaudeTurnQueryPolicy,
+    /// Prompt-echo gating (`claude_session_runtime_echo.rs`).
+    echo: echo::PromptEcho,
+    /// `planIds`: plan ids by projection item id.
+    plan_ids: HashMap<String, String>,
 }
 
 impl TurnContext {
@@ -380,6 +397,10 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     requested_turns: HashSet<String>,
     /// `pendingRuntimeRequests`, oldest first.
     pending_requests: Vec<requests::PendingRuntimeRequest>,
+    /// `latestPlanByKind`, keyed `<threadId>:<kind>`.
+    latest_plan_by_kind: HashMap<String, Value>,
+    /// `heldProposedPlansByToolUseId`.
+    held_proposed_plans: HashMap<String, String>,
 }
 
 impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
@@ -409,6 +430,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             connecting_turn: None,
             requested_turns: HashSet::new(),
             pending_requests: Vec::new(),
+            latest_plan_by_kind: HashMap::new(),
+            held_proposed_plans: HashMap::new(),
         }
     }
 
@@ -442,6 +465,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             // A fresh process starts an empty ledger, so its first result is all growth.
             model_ledger: Some(ClaudeModelLedger::new()),
             permission_mode: permission_mode.map(str::to_owned),
+            prompt_echo_mode: ClaudePromptEchoMode::Unknown,
         });
     }
 
@@ -730,6 +754,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             continuation,
             input_runtime_policy: input.get("runtimePolicy").cloned(),
             query_policy: start.query_policy,
+            // A resumed turn's prompt was already recorded: there is no echo to wait for.
+            echo: echo::PromptEcho::new(
+                start.prompt_uuid,
+                input.get("resume") == Some(&Value::Bool(true)),
+            ),
+            plan_ids: HashMap::new(),
         };
 
         // attachTurn
@@ -792,6 +822,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
 
     /// The query's message stream ended (`finalizeActiveTurnAfterQueryExit`).
     pub fn query_exited(&mut self, exit: ClaudeQueryExit) {
+        if self.query.is_none() {
+            return;
+        }
+        if self.holds_frames_for_echo() {
+            self.release_held_root_frames();
+        }
         let Some(query) = self.query.take() else {
             return;
         };
@@ -880,9 +916,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 reports_new_context_window = true;
             }
         }
-        // TODO(#967): provider-retry recovery, steer acceptance and prompt-echo gating
-        // (`handleSdkMessage`) run here.
-        self.handle_frame(message, reports_new_context_window, result_ledger_usage);
+        self.handle_gated_message(message, reports_new_context_window, result_ledger_usage);
     }
 
     /// `handleSdkMessageFrame`, for root frames.
@@ -1357,7 +1391,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 // TODO(#967): Agent calls project as subagents.
                 continue;
             }
-            // TODO(#967): TodoWrite plan projection and held proposed plans.
+            if name == "TodoWrite" {
+                let steps = claude_todo_steps(&plans::native_tool_input_json(&input));
+                self.emit_plan_projection(context, &id, plans::PlanProjection::TodoList(steps));
+            }
             let presentation = presentations.get(&id).cloned().unwrap_or_else(|| {
                 let tool_name = json!(strip_claude_ai_mcp_prefix(&name));
                 mcp_tool_presentation(
@@ -1369,6 +1406,13 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 )
             });
             self.ensure_tool_call_started(context, &id, &name, input, Some(presentation));
+            if let Some(markdown) = self.held_proposed_plans.remove(&id) {
+                self.emit_plan_projection(
+                    context,
+                    &id,
+                    plans::PlanProjection::ProposedPlan(markdown),
+                );
+            }
         }
     }
 
@@ -2659,6 +2703,10 @@ fn build_tool_call_artifacts(
     (node, Value::Object(item))
 }
 
+#[path = "claude_session_runtime_echo.rs"]
+mod echo;
+#[path = "claude_session_runtime_plans.rs"]
+mod plans;
 #[path = "claude_session_runtime_requests.rs"]
 mod requests;
 #[path = "claude_session_runtime_stream.rs"]

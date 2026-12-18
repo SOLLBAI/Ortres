@@ -95,6 +95,32 @@ fn with_status(value: &Value, fields: &[(&str, Value)]) -> Value {
     out
 }
 
+/// `canUseTool` without an active turn: P58's no-active-turn deny.
+fn no_turn_answer(
+    request: &ClaudeToolPermissionRequest,
+) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
+    let plan = plan_can_use_tool(
+        &CanUseToolContext {
+            active_turn: false,
+            install_permission_callback: false,
+            query_policy_permission_mode: "",
+            query_context_permission_mode: None,
+            interaction_mode: "",
+            approval_policy: "",
+            held_for_echo: false,
+            start_tool_call_option: None,
+        },
+        request,
+    );
+    // Without a turn the plan is always the no-active-turn deny.
+    let CanUseToolDecision::Answer(answer) = plan.decision else {
+        return Err(ClaudeSessionRuntimeError::Unsupported(
+            "a tool request without an active turn",
+        ));
+    };
+    Ok(ClaudeToolPermissionOutcome::Answer(answer))
+}
+
 impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     /// `canUseTool` for one `can_use_tool` request from the CLI.
     ///
@@ -105,38 +131,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         &mut self,
         request: &ClaudeToolPermissionRequest,
     ) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
-        let Some(mut context) = self.active.take() else {
-            let plan = plan_can_use_tool(
-                &CanUseToolContext {
-                    active_turn: false,
-                    install_permission_callback: false,
-                    query_policy_permission_mode: "",
-                    query_context_permission_mode: None,
-                    interaction_mode: "",
-                    approval_policy: "",
-                    held_for_echo: false,
-                    start_tool_call_option: None,
-                },
-                request,
-            );
-            // Without a turn the plan is always the no-active-turn deny.
-            let CanUseToolDecision::Answer(answer) = plan.decision else {
-                return Err(ClaudeSessionRuntimeError::Unsupported(
-                    "a tool request without an active turn",
-                ));
-            };
-            return Ok(ClaudeToolPermissionOutcome::Answer(answer));
+        let Some(context) = self.active.as_ref() else {
+            return no_turn_answer(request);
         };
-        let result = self.plan_and_run_tool_permission(&mut context, request);
-        self.active = Some(context);
-        result
-    }
-
-    fn plan_and_run_tool_permission(
-        &mut self,
-        context: &mut TurnContext,
-        request: &ClaudeToolPermissionRequest,
-    ) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
         let runtime_policy = context
             .input_runtime_policy
             .as_ref()
@@ -164,8 +161,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 query_context_permission_mode: query_permission_mode.as_deref(),
                 interaction_mode: &interaction_mode,
                 approval_policy: &approval_policy,
-                // TODO(#967): prompt-echo gating holds root frames; none are held yet.
-                held_for_echo: false,
+                held_for_echo: !context.echo.held_root_frames.is_empty(),
                 start_tool_call_option: None,
             },
             request,
@@ -176,31 +172,67 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             // TODO(#967): `rememberClaudeSubagentLaunch` (subagents are not ported yet).
         }
         if plan.start_tool_call_first {
-            self.ensure_tool_call_started(
-                context,
-                &native_request_id,
-                &request.tool_name,
-                tool_input.clone(),
-                None,
-            );
+            self.with_active_turn(|runtime, context| {
+                runtime.ensure_tool_call_started(
+                    context,
+                    &native_request_id,
+                    &request.tool_name,
+                    tool_input.clone(),
+                    None,
+                );
+            });
         }
         if plan.release_held_frames {
-            // TODO(#967): `releaseHeldRootFrames`.
+            // The CLI waits on this answer and echoes no prompt meanwhile: show the held output.
+            self.release_held_root_frames();
         }
         if plan.start_tool_call_after_release {
-            self.ensure_tool_call_started(
-                context,
-                &native_request_id,
-                &request.tool_name,
-                tool_input,
-                None,
-            );
+            self.with_active_turn(|runtime, context| {
+                runtime.ensure_tool_call_started(
+                    context,
+                    &native_request_id,
+                    &request.tool_name,
+                    tool_input,
+                    None,
+                );
+            });
         }
-        match plan.decision {
+        // Held frames are never results, so releasing them cannot end the turn.
+        let Some(mut context) = self.active.take() else {
+            return no_turn_answer(request);
+        };
+        let result = self.run_tool_permission_decision(
+            &mut context,
+            request,
+            plan.decision,
+            &runtime_policy,
+            &native_request_id,
+        );
+        self.active = Some(context);
+        result
+    }
+
+    /// Runs `f` against the active turn, taken out of `self.active` while it runs.
+    fn with_active_turn(&mut self, f: impl FnOnce(&mut Self, &mut TurnContext)) {
+        if let Some(mut context) = self.active.take() {
+            f(self, &mut context);
+            self.active = Some(context);
+        }
+    }
+
+    fn run_tool_permission_decision(
+        &mut self,
+        context: &mut TurnContext,
+        request: &ClaudeToolPermissionRequest,
+        decision: CanUseToolDecision,
+        runtime_policy: &Value,
+        native_request_id: &str,
+    ) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
+        let native_request_id = native_request_id.to_owned();
+        match decision {
             CanUseToolDecision::Answer(answer) => Ok(ClaudeToolPermissionOutcome::Answer(answer)),
-            CanUseToolDecision::ProposedPlan { answer, .. } => {
-                // TODO(#967): the plan projection (`emitClaudePlanProjection`), or holding it for
-                // a held tool use id.
+            CanUseToolDecision::ProposedPlan { markdown, answer } => {
+                self.project_proposed_plan(context, &native_request_id, markdown);
                 Ok(ClaudeToolPermissionOutcome::Answer(answer))
             }
             CanUseToolDecision::UserInput {

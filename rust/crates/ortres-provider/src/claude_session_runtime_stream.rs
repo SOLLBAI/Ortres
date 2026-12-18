@@ -14,6 +14,7 @@ use super::{
     StreamUsage, TurnContext, iso, optional_usage_count, str_field,
 };
 use crate::adapter_event::{ProviderAdapterV2Event, ProviderSessionUpdated};
+use crate::claude_result::claude_prompt_lifecycle;
 use crate::text_delta_coalescer::ProviderTextDeltaUpdate;
 
 /// What a root assistant snapshot's text blocks left for the reply (`unstreamedSnapshotText`
@@ -132,15 +133,18 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     pub(super) fn track_request_lifecycle(&mut self, context: &TurnContext, message: &Value) {
         let message_type = str_field(message, "type");
         let subtype = str_field(message, "subtype").unwrap_or_default();
-        // TODO(#967): a `prompt_lifecycle` start for the turn's own prompt uuid also counts, once
-        // prompt uuids are ported with prompt-echo gating.
-        if message_type == Some("system")
+        let requesting = message_type == Some("system")
             && subtype == "status"
-            && str_field(message, "status") == Some("requesting")
-        {
-            if self
-                .requested_turns
-                .insert(context.provider_turn_id.clone())
+            && str_field(message, "status") == Some("requesting");
+        let prompt_started = claude_prompt_lifecycle(message).is_some_and(|lifecycle| {
+            lifecycle.state == "started"
+                && context.echo.prompt_uuid.as_deref() == Some(lifecycle.uuid.as_str())
+        });
+        if requesting || prompt_started {
+            if requesting
+                && self
+                    .requested_turns
+                    .insert(context.provider_turn_id.clone())
             {
                 self.connecting_turn = Some(context.provider_turn_id.clone());
                 self.report_startup_phase(Some("connecting"));

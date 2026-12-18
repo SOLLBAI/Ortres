@@ -14,6 +14,8 @@ use crate::claude_session::{ClaudeControlChannel, ClaudeInbound, ClaudeToolPermi
 
 struct TestHost {
     now_ms: i64,
+    /// Drawn first by `random_uuid`, for tests that need distinct ids.
+    uuids: VecDeque<String>,
 }
 
 impl ClaudeSessionHost for TestHost {
@@ -44,13 +46,19 @@ impl ClaudeSessionHost for TestHost {
     /// The TS replay harness seeds its random source per fixture, so its first runtime request
     /// id always ends in this UUID.
     fn random_uuid(&mut self) -> String {
+        if let Some(uuid) = self.uuids.pop_front() {
+            return uuid;
+        }
         "4d5d9862-e86b-4ae5-89bd-fef707188ea9".to_owned()
     }
 }
 
 fn runtime() -> ClaudeSessionRuntime<TestHost> {
     ClaudeSessionRuntime::new(
-        TestHost { now_ms: 2 },
+        TestHost {
+            now_ms: 2,
+            uuids: VecDeque::new(),
+        },
         "provider-session:test".to_owned(),
         None,
     )
@@ -129,7 +137,14 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
         .as_str()
         .unwrap()
         .to_owned();
-    let mut runtime = ClaudeSessionRuntime::new(TestHost { now_ms: 2 }, session_id, None);
+    let mut runtime = ClaudeSessionRuntime::new(
+        TestHost {
+            now_ms: 2,
+            uuids: VecDeque::new(),
+        },
+        session_id,
+        None,
+    );
     runtime.set_provider_session(provider_session.expect("a recorded openSession"));
     let mut closed = false;
     let mut permission_mode: Option<String> = None;
@@ -171,12 +186,18 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
                     .then_some(true);
                 let prompt =
                     ClaudePromptReservation::plain_text(input["message"]["text"].as_str().unwrap());
+                // The replay runner rewrites recorded echoes to the offered uuid; offering the
+                // recorded one is the same.
+                let prompt_uuid = entry["frame"]["message"]["uuid"]
+                    .as_str()
+                    .map(str::to_owned);
                 runtime
                     .start_turn(ClaudeTurnStart {
                         input,
                         prompt,
                         session_title_renamed: renamed,
                         query_policy,
+                        prompt_uuid,
                     })
                     .unwrap();
             }
@@ -413,6 +434,7 @@ fn started(ordinal: u64) -> ClaudeSessionRuntime<TestHost> {
             prompt: ClaudePromptReservation::plain_text("hi"),
             session_title_renamed: None,
             query_policy: ClaudeTurnQueryPolicy::default(),
+            prompt_uuid: None,
         })
         .unwrap();
     runtime
@@ -534,6 +556,7 @@ fn a_second_turn_while_one_runs_is_refused() {
             prompt: ClaudePromptReservation::default(),
             session_title_renamed: None,
             query_policy: ClaudeTurnQueryPolicy::default(),
+            prompt_uuid: None,
         })
         .unwrap_err();
     assert!(matches!(
@@ -554,6 +577,7 @@ fn a_turn_without_a_live_query_is_refused() {
             prompt: ClaudePromptReservation::default(),
             session_title_renamed: None,
             query_policy: ClaudeTurnQueryPolicy::default(),
+            prompt_uuid: None,
         })
         .unwrap_err();
     assert_eq!(error.to_string(), CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL);
@@ -573,6 +597,7 @@ fn a_failed_rename_drops_the_applied_title() {
             prompt: ClaudePromptReservation::plain_text("hi"),
             session_title_renamed: Some(false),
             query_policy: ClaudeTurnQueryPolicy::default(),
+            prompt_uuid: None,
         })
         .unwrap();
     let events = event_values(&mut runtime);
@@ -641,6 +666,7 @@ fn started_with_approvals() -> ClaudeSessionRuntime<TestHost> {
                 permission_mode: "default".to_owned(),
                 install_permission_callback: true,
             },
+            prompt_uuid: None,
         })
         .unwrap();
     runtime.take_events();
@@ -1074,4 +1100,477 @@ fn the_first_request_reports_the_connecting_phase() {
             } }),
         ]
     );
+}
+
+#[test]
+fn replays_a_rollback_and_a_third_turn() {
+    assert_replay("thread_rollback");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Prompt-echo gating
+// ---------------------------------------------------------------------------------------------
+
+fn start_echoed_turn(
+    runtime: &mut ClaudeSessionRuntime<TestHost>,
+    ordinal: u64,
+    prompt_uuid: &str,
+    query_policy: ClaudeTurnQueryPolicy,
+) {
+    let mut input = turn_input(ordinal);
+    input["providerThread"]["providerSessionId"] = json!("provider-session:1");
+    runtime
+        .start_turn(ClaudeTurnStart {
+            input,
+            prompt: ClaudePromptReservation::plain_text("hi"),
+            session_title_renamed: None,
+            query_policy,
+            prompt_uuid: Some(prompt_uuid.to_owned()),
+        })
+        .unwrap();
+    runtime.take_events();
+}
+
+fn root_text(uuid: &str, text: &str) -> Value {
+    json!({ "type": "assistant", "uuid": uuid, "parent_tool_use_id": null, "message": {
+        "id": format!("msg_{uuid}"), "role": "assistant", "model": "claude-sonnet-4-6",
+        "content": [{ "type": "text", "text": text }]
+    } })
+}
+
+fn echo(prompt_uuid: &str) -> Value {
+    json!({ "type": "system", "subtype": "thinking_tokens", "user_message_uuid": prompt_uuid })
+}
+
+fn result_frame(uuid: &str, echoed: &[&str], num_turns: u64) -> Value {
+    json!({
+        "type": "result", "subtype": "success", "is_error": false, "result": "",
+        "num_turns": num_turns, "uuid": uuid, "session_id": "native-1",
+        "usage": {}, "modelUsage": {}, "user_message_uuids": echoed
+    })
+}
+
+fn types_of(events: &[Value]) -> Vec<String> {
+    events
+        .iter()
+        .map(|event| event["type"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+fn assistant_texts(events: &[Value]) -> Vec<String> {
+    events
+        .iter()
+        .filter(|event| {
+            event["type"] == "turn_item.updated" && event["turnItem"]["type"] == "assistant_message"
+        })
+        .map(|event| {
+            event["turnItem"]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// A query whose CLI echoed its first prompt before any output (`promptEchoMode: "early"`),
+/// with that first turn completed.
+fn early_echoing_query() -> ClaudeSessionRuntime<TestHost> {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("default"));
+    start_echoed_turn(&mut runtime, 1, "p-1", ClaudeTurnQueryPolicy::default());
+    runtime.handle_message(&echo("p-1"));
+    runtime.handle_message(&root_text("a-1", "first"));
+    runtime.handle_message(&result_frame("r-1", &["p-1"], 1));
+    assert_eq!(
+        runtime.query.as_ref().map(|query| query.prompt_echo_mode),
+        Some(ClaudePromptEchoMode::Early)
+    );
+    assert_eq!(runtime.active_provider_turn_id(), None);
+    runtime.take_events();
+    runtime
+}
+
+#[test]
+fn an_early_echoing_cli_holds_root_output_until_the_prompt_echo() {
+    let mut runtime = early_echoing_query();
+    start_echoed_turn(&mut runtime, 2, "p-2", ClaudeTurnQueryPolicy::default());
+    runtime.handle_message(&root_text("a-2", "second"));
+    assert_eq!(event_values(&mut runtime), Vec::<Value>::new());
+    assert!(runtime.holds_frames_for_echo());
+    runtime.handle_message(&echo("p-2"));
+    let events = event_values(&mut runtime);
+    assert_eq!(assistant_texts(&events), vec!["second".to_owned()]);
+    assert!(!runtime.holds_frames_for_echo());
+    // Once confirmed, output is no longer held.
+    runtime.handle_message(&root_text("a-3", "third"));
+    assert_eq!(
+        assistant_texts(&event_values(&mut runtime)),
+        vec!["third".to_owned()]
+    );
+}
+
+#[test]
+fn the_turns_own_result_releases_held_output_before_it_settles() {
+    let mut runtime = early_echoing_query();
+    start_echoed_turn(&mut runtime, 2, "p-2", ClaudeTurnQueryPolicy::default());
+    runtime.handle_message(&root_text("a-2", "second"));
+    // A lifecycle result of another prompt that ran no turn keeps the frames held.
+    runtime.handle_message(&result_frame("r-other", &["p-other"], 0));
+    assert_eq!(event_values(&mut runtime), Vec::<Value>::new());
+    assert!(runtime.holds_frames_for_echo());
+    runtime.handle_message(&result_frame("r-2", &[], 1));
+    let events = event_values(&mut runtime);
+    assert_eq!(assistant_texts(&events), vec!["second".to_owned()]);
+    assert_eq!(events.last().unwrap()["type"], "turn.terminal");
+    assert_eq!(events.last().unwrap()["status"], "completed");
+}
+
+#[test]
+fn a_result_echoing_another_prompt_does_not_settle_the_turn() {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("default"));
+    start_echoed_turn(&mut runtime, 1, "p-1", ClaudeTurnQueryPolicy::default());
+    // This CLI echoes only on results: output streams before the echo.
+    runtime.handle_message(&root_text("a-1", "first"));
+    assert_eq!(
+        assistant_texts(&event_values(&mut runtime)),
+        vec!["first".to_owned()]
+    );
+    runtime.handle_message(&result_frame("r-1", &["p-1"], 1));
+    assert_eq!(
+        runtime.query.as_ref().map(|query| query.prompt_echo_mode),
+        Some(ClaudePromptEchoMode::ResultOnly)
+    );
+    runtime.take_events();
+    start_echoed_turn(&mut runtime, 2, "p-2", ClaudeTurnQueryPolicy::default());
+    runtime.handle_message(&root_text("a-2", "peer"));
+    runtime.handle_message(&result_frame("r-peer", &["p-peer"], 1));
+    let events = event_values(&mut runtime);
+    assert_eq!(assistant_texts(&events), vec!["peer".to_owned()]);
+    assert!(!types_of(&events).contains(&"turn.terminal".to_owned()));
+    assert!(runtime.active_provider_turn_id().is_some());
+    runtime.handle_message(&result_frame("r-2", &["p-2"], 1));
+    let events = event_values(&mut runtime);
+    assert_eq!(events.last().unwrap()["status"], "completed");
+}
+
+#[test]
+fn a_prompt_completed_without_a_turn_fails_the_turn() {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("default"));
+    start_echoed_turn(&mut runtime, 1, "p-1", ClaudeTurnQueryPolicy::default());
+    runtime.handle_message(
+        &json!({ "type": "command_lifecycle", "command_uuid": "p-1", "state": "queued" }),
+    );
+    assert_eq!(
+        runtime.query.as_ref().map(|query| query.prompt_echo_mode),
+        Some(ClaudePromptEchoMode::Acknowledged)
+    );
+    runtime.handle_message(
+        &json!({ "type": "command_lifecycle", "command_uuid": "p-1", "state": "completed" }),
+    );
+    let events = event_values(&mut runtime);
+    let terminal = events.last().unwrap();
+    assert_eq!(terminal["type"], "turn.terminal");
+    assert_eq!(terminal["status"], "failed");
+    assert_eq!(
+        terminal["failure"]["message"],
+        "Claude acknowledged the message but never started a turn for it."
+    );
+    assert_eq!(terminal["failure"]["class"], "provider_error");
+    assert_eq!(runtime.active_provider_turn_id(), None);
+}
+
+#[test]
+fn a_started_prompt_that_completes_is_not_a_failure() {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("default"));
+    start_echoed_turn(&mut runtime, 1, "p-1", ClaudeTurnQueryPolicy::default());
+    for state in ["queued", "started", "completed"] {
+        runtime.handle_message(
+            &json!({ "type": "command_lifecycle", "command_uuid": "p-1", "state": state }),
+        );
+    }
+    assert!(runtime.active_provider_turn_id().is_some());
+    assert!(!types_of(&event_values(&mut runtime)).contains(&"turn.terminal".to_owned()));
+}
+
+#[test]
+fn a_tool_request_shows_held_output_before_its_card() {
+    let mut runtime = early_echoing_query();
+    start_echoed_turn(
+        &mut runtime,
+        2,
+        "p-2",
+        ClaudeTurnQueryPolicy {
+            permission_mode: "default".to_owned(),
+            install_permission_callback: true,
+        },
+    );
+    runtime.handle_message(&json!({ "type": "assistant", "uuid": "a-2", "parent_tool_use_id": null, "message": {
+        "id": "msg_2", "role": "assistant", "model": "claude-sonnet-4-6",
+        "content": [{ "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": { "command": "ls" } }]
+    } }));
+    // A frame of the held tool use is held with it.
+    runtime.handle_message(&json!({
+        "type": "system", "subtype": "task_progress", "tool_use_id": "toolu_1", "task_id": "t-1"
+    }));
+    assert_eq!(event_values(&mut runtime), Vec::<Value>::new());
+    let mut channel = ClaudeControlChannel::new();
+    let request = cli_permission_request(
+        &mut channel,
+        json!({
+            "subtype": "can_use_tool", "tool_name": "Bash",
+            "input": { "command": "ls" }, "tool_use_id": "toolu_1"
+        }),
+    );
+    let outcome = runtime.handle_tool_permission(&request).unwrap();
+    assert!(matches!(
+        outcome,
+        ClaudeToolPermissionOutcome::Pending { .. }
+    ));
+    let events = event_values(&mut runtime);
+    assert_eq!(
+        types_of(&events),
+        [
+            "node.updated",
+            "turn_item.updated",
+            "node.updated",
+            "runtime_request.updated",
+            "turn_item.updated"
+        ]
+    );
+    assert_eq!(events[1]["turnItem"]["type"], "command_execution");
+    assert!(!runtime.holds_frames_for_echo());
+}
+
+#[test]
+fn a_resumed_turn_waits_for_no_echo() {
+    let mut runtime = early_echoing_query();
+    let mut input = turn_input(2);
+    input["resume"] = json!(true);
+    runtime
+        .start_turn(ClaudeTurnStart {
+            input,
+            prompt: ClaudePromptReservation::plain_text("hi"),
+            session_title_renamed: None,
+            query_policy: ClaudeTurnQueryPolicy::default(),
+            prompt_uuid: Some("p-2".to_owned()),
+        })
+        .unwrap();
+    runtime.take_events();
+    runtime.handle_message(&root_text("a-2", "resumed"));
+    assert_eq!(
+        assistant_texts(&event_values(&mut runtime)),
+        vec!["resumed".to_owned()]
+    );
+}
+
+#[test]
+fn held_output_is_shown_when_the_query_ends() {
+    let mut runtime = early_echoing_query();
+    start_echoed_turn(&mut runtime, 2, "p-2", ClaudeTurnQueryPolicy::default());
+    runtime.handle_message(&root_text("a-2", "last words"));
+    runtime.query_exited(ClaudeQueryExit::default());
+    let events = event_values(&mut runtime);
+    assert_eq!(assistant_texts(&events), vec!["last words".to_owned()]);
+    assert_eq!(events.last().unwrap()["status"], "failed");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plan projections (mirrors the TS "plan lifecycle" adapter test)
+// ---------------------------------------------------------------------------------------------
+
+fn tool_uses(uuid: &str, tools: Value) -> Value {
+    json!({ "type": "assistant", "uuid": uuid, "parent_tool_use_id": null, "message": {
+        "id": format!("msg_{uuid}"), "role": "assistant", "model": "claude-sonnet-4-6",
+        "content": tools.as_array().unwrap().iter().map(|tool| json!({
+            "type": "tool_use", "id": tool["id"], "name": tool["name"], "input": tool["input"]
+        })).collect::<Vec<_>>()
+    } })
+}
+
+fn tool_results(uuid: &str, ids: &[&str]) -> Value {
+    json!({ "type": "user", "uuid": uuid, "parent_tool_use_id": null, "message": {
+        "role": "user",
+        "content": ids.iter().map(|id| json!({ "type": "tool_result", "tool_use_id": id, "content": "ok" })).collect::<Vec<_>>()
+    } })
+}
+
+#[test]
+fn todo_lists_and_proposed_plans_project_and_supersede() {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("default"));
+    start_echoed_turn(&mut runtime, 1, "p-1", ClaudeTurnQueryPolicy::default());
+    let todo_1 = json!([{ "id": "tool-todo-1", "name": "TodoWrite",
+        "input": { "todos": [{ "content": "Inspect", "status": "in_progress" }] } }]);
+    runtime.handle_message(&tool_uses("a-1", todo_1.clone()));
+    runtime.handle_message(&tool_uses("a-1", todo_1));
+    runtime.handle_message(&tool_results("u-1", &["tool-todo-1"]));
+    runtime.handle_message(&result_frame("r-1", &["p-1"], 1));
+    assert_eq!(runtime.active_provider_turn_id(), None);
+
+    start_echoed_turn(
+        &mut runtime,
+        2,
+        "p-2",
+        ClaudeTurnQueryPolicy {
+            permission_mode: "plan".to_owned(),
+            install_permission_callback: true,
+        },
+    );
+    runtime.host_mut().uuids = VecDeque::from([
+        "uuid-a".to_owned(),
+        "uuid-b".to_owned(),
+        "uuid-c".to_owned(),
+    ]);
+    let markdown = "# Ready to implement\n\n1. Ship it.";
+    let mut channel = ClaudeControlChannel::new();
+    let request = cli_permission_request(
+        &mut channel,
+        json!({
+            "subtype": "can_use_tool", "tool_name": "ExitPlanMode",
+            "input": { "plan": markdown }, "tool_use_id": "tool-exit-plan-1"
+        }),
+    );
+    let ClaudeToolPermissionOutcome::Answer(answer) =
+        runtime.handle_tool_permission(&request).unwrap()
+    else {
+        panic!("ExitPlanMode is answered at once");
+    };
+    assert_eq!(answer["behavior"], "deny");
+    runtime.handle_message(&tool_uses(
+        "a-2",
+        json!([
+            { "id": "tool-todo-2", "name": "TodoWrite",
+              "input": { "todos": [{ "content": "Inspect", "status": "completed" }] } },
+            { "id": "tool-exit-plan-1", "name": "ExitPlanMode", "input": { "plan": markdown } }
+        ]),
+    ));
+    runtime.handle_message(&tool_results("u-2", &["tool-todo-2", "tool-exit-plan-1"]));
+    runtime.handle_message(&tool_uses(
+        "a-3",
+        json!([{ "id": "tool-todo-3", "name": "TodoWrite",
+            "input": { "todos": [{ "content": "Implement", "status": "pending" }] } }]),
+    ));
+    runtime.handle_message(&tool_results("u-3", &["tool-todo-3"]));
+    runtime.handle_message(&result_frame("r-2", &["p-2"], 1));
+    let events = event_values(&mut runtime);
+
+    // Last update per id, in first-seen order (the TS test's Maps).
+    let latest = |kind: &str, key: &str| -> Vec<Value> {
+        let mut order: Vec<String> = Vec::new();
+        let mut by_id: HashMap<String, Value> = HashMap::new();
+        for event in events.iter().filter(|event| event["type"] == kind) {
+            let value = event[key].clone();
+            let id = value["id"].as_str().unwrap().to_owned();
+            if !by_id.contains_key(&id) {
+                order.push(id.clone());
+            }
+            by_id.insert(id, value);
+        }
+        order
+            .into_iter()
+            .map(|id| by_id.remove(&id).unwrap())
+            .collect()
+    };
+    let items = latest("turn_item.updated", "turnItem");
+    let todo_items: Vec<&Value> = items
+        .iter()
+        .filter(|item| item["type"] == "todo_list")
+        .collect();
+    assert_eq!(
+        todo_items.len(),
+        2,
+        "turn 2's todo lists (turn 1's was taken earlier)"
+    );
+    assert_eq!(todo_items[0]["status"], "completed");
+    assert_eq!(
+        todo_items[0]["steps"],
+        json!([{ "id": "todo-0", "text": "Inspect", "status": "completed" }])
+    );
+    assert_eq!(
+        todo_items[1]["steps"],
+        json!([{ "id": "todo-0", "text": "Implement", "status": "pending" }])
+    );
+    let proposed: Vec<&Value> = items
+        .iter()
+        .filter(|item| item["type"] == "proposed_plan")
+        .collect();
+    assert_eq!(proposed.len(), 1);
+    assert_eq!(proposed[0]["markdown"], markdown);
+    assert_eq!(proposed[0]["streaming"], false);
+    assert!(items.iter().any(|item| item["type"] == "dynamic_tool"
+        && item["nativeItemRef"]["nativeId"] == "tool-exit-plan-1"));
+    let plans = latest("plan.updated", "plan");
+    let todo_statuses: Vec<&Value> = plans
+        .iter()
+        .filter(|plan| plan["kind"] == "todo_list")
+        .map(|plan| &plan["status"])
+        .collect();
+    assert_eq!(
+        todo_statuses,
+        [&json!("superseded"), &json!("superseded"), &json!("active")]
+    );
+    let proposed_plan = plans
+        .iter()
+        .find(|plan| plan["kind"] == "proposed_plan")
+        .unwrap();
+    assert_eq!(proposed_plan["status"], "active");
+    assert_eq!(proposed_plan["markdown"], markdown);
+    assert_eq!(
+        proposed_plan["id"],
+        "plan:thread:thread%3A1:provider:claudeAgent:run:run%3A2:uuid-a"
+    );
+    // The projection's node, plan and turn item come in that order.
+    let first_plan = events
+        .iter()
+        .position(|event| {
+            event["type"] == "plan.updated" && event["plan"]["kind"] == "proposed_plan"
+        })
+        .unwrap();
+    assert_eq!(events[first_plan - 1]["node"]["kind"], "plan");
+    assert_eq!(events[first_plan + 1]["turnItem"]["type"], "proposed_plan");
+}
+
+#[test]
+fn a_proposed_plan_of_a_held_call_waits_for_the_call() {
+    let mut runtime = early_echoing_query();
+    start_echoed_turn(
+        &mut runtime,
+        2,
+        "p-2",
+        ClaudeTurnQueryPolicy {
+            permission_mode: "plan".to_owned(),
+            install_permission_callback: true,
+        },
+    );
+    runtime.handle_message(&tool_uses(
+        "a-2",
+        json!([{ "id": "tool-exit-plan-1", "name": "ExitPlanMode", "input": { "plan": "Plan" } }]),
+    ));
+    let mut channel = ClaudeControlChannel::new();
+    let request = cli_permission_request(
+        &mut channel,
+        json!({
+            "subtype": "can_use_tool", "tool_name": "ExitPlanMode",
+            "input": { "plan": "Plan" }, "tool_use_id": "tool-exit-plan-1"
+        }),
+    );
+    runtime.handle_tool_permission(&request).unwrap();
+    // ExitPlanMode releases nothing: the plan waits with its call.
+    assert_eq!(event_values(&mut runtime), Vec::<Value>::new());
+    runtime.handle_message(&echo("p-2"));
+    let events = event_values(&mut runtime);
+    assert_eq!(
+        types_of(&events),
+        [
+            "node.updated",
+            "turn_item.updated",
+            "node.updated",
+            "plan.updated",
+            "turn_item.updated"
+        ]
+    );
+    assert_eq!(events[4]["turnItem"]["markdown"], "Plan");
 }
