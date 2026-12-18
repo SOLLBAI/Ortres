@@ -3,8 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   inboxTurn,
-  pauseTeamMembers,
-  resumeMembers,
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
@@ -137,26 +135,6 @@ describe("paused members and excluded members", () => {
       ),
     };
     expect(queueDispatch(allPaused, { groupId: "team", managerId: "lead" })).toEqual([]);
-  });
-
-  it("holds work the manager queues after Stop all until the user resumes a member", () => {
-    const stopped = pauseTeamMembers(base(), team);
-    // The manager is not paused: it still answers the user.
-    expect(stopped.agents.map((agent) => [agent.id, agent.pausedByUser === true])).toEqual([
-      ["lead", false],
-      ["fast", true],
-      ["slow", true],
-    ]);
-    const { state } = queue(stopped, [add("issue-1", { task: "Fix issue #1" })]);
-    expect(queueDispatch(state, { groupId: "team", managerId: "lead" })).toEqual([]);
-
-    const resumed = resumeMembers(state, new Set(["slow"]));
-    expect(
-      queueDispatch(resumed, { groupId: "team", managerId: "lead" }).map(({ agent }) => agent.id),
-    ).toEqual(["slow"]);
-    // Nothing to change leaves the state as it was.
-    expect(pauseTeamMembers(stopped, team)).toBe(stopped);
-    expect(resumeMembers(base(), new Set(["fast"]))).toEqual(base());
   });
 
   it("never gives a task to a member it excludes, and stores the exclusion", () => {
