@@ -179,6 +179,8 @@ mod speech {
 }
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
+#[path = "utils/subscribe_before_snapshot.rs"]
+mod subscribe_before_snapshot;
 mod task_detail;
 mod task_folder;
 #[path = "tasks/task_rollup.rs"]
