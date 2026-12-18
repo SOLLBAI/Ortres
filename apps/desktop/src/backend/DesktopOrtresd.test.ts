@@ -29,15 +29,25 @@ import * as DesktopOrtresd from "./DesktopOrtresd.ts";
 
 const SECRET = "ab".repeat(32);
 const ATTACH = `ORTRESD_ATTACH {"internalPort":41001,"ortresdUrl":"ws://127.0.0.1:41002/internal","secret":"${SECRET}"}`;
+const ATTACH_WITH_VERSION = ATTACH.replace(/}$/, ',"version":"0.1.0+abc1234"}');
 const LISTEN = 'ORTRES_SIDECAR_LISTEN {"host":null,"port":3773,"mtls":false}';
 const ORTRESD_BIN = "/resources/ortresd/ortresd";
 
+const EXPECTED_VERSION = "0.1.0+abc1234";
+const VERSION_JSON = JSON.stringify({ version: EXPECTED_VERSION });
+
 const withEnvironment = <A, E>(
   env: NodeJS.ProcessEnv,
-  options: { readonly binary: boolean },
+  options: {
+    readonly binary: boolean;
+    /** Contents of ortresd-version.json next to the binary; null for none. */
+    readonly versionFile?: string | null;
+    readonly isPackaged?: boolean;
+  },
   body: (context: {
     readonly sessionFallback: Ref.Ref<boolean>;
     readonly resourcesPath: string;
+    readonly binaryPath: string;
   }) => Effect.Effect<
     A,
     E,
@@ -49,22 +59,34 @@ const withEnvironment = <A, E>(
     const path = yield* Path.Path;
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-desktop-ortresd-" });
     const resourcesPath = path.join(baseDir, "resources");
+    const isPackaged = options.isPackaged ?? true;
+    const binaryDir = isPackaged
+      ? path.join(resourcesPath, "ortresd")
+      : path.join(baseDir, "rust", "target", "debug");
+    const binaryPath = path.join(binaryDir, "ortresd");
     if (options.binary) {
-      yield* fileSystem.makeDirectory(path.join(resourcesPath, "ortresd"), { recursive: true });
-      yield* fileSystem.writeFileString(path.join(resourcesPath, "ortresd", "ortresd"), "");
+      yield* fileSystem.makeDirectory(binaryDir, { recursive: true });
+      yield* fileSystem.writeFileString(binaryPath, "");
+      const versionFile = options.versionFile === undefined ? VERSION_JSON : options.versionFile;
+      if (versionFile !== null) {
+        yield* fileSystem.writeFileString(
+          path.join(binaryDir, DesktopOrtresd.VERSION_FILE),
+          versionFile,
+        );
+      }
     }
     const sessionFallback = yield* Ref.make(false);
-    return yield* body({ sessionFallback, resourcesPath }).pipe(
+    return yield* body({ sessionFallback, resourcesPath, binaryPath }).pipe(
       Effect.provideService(HostProcess.Environment, env),
       Effect.provide(
         DesktopEnvironment.layer({
-          dirname: "/repo/apps/desktop/src",
+          dirname: path.join(baseDir, "apps", "desktop", "src"),
           homeDirectory: baseDir,
           platform: "darwin",
           processArch: "x64",
           appVersion: "1.2.3",
           appPath: "/repo",
-          isPackaged: true,
+          isPackaged,
           resourcesPath,
           runningUnderArm64Translation: false,
         }).pipe(
@@ -101,6 +123,67 @@ describe("DesktopOrtresd.resolveLaunch", () => {
           Option.getOrThrow(launch).binaryPath,
           path.join(resourcesPath, "ortresd", "ortresd"),
         );
+        assert.equal(Option.getOrThrow(launch).expectedVersion, EXPECTED_VERSION);
+      }),
+    ),
+  );
+
+  it.effect("falls back when a packaged binary has no version file", () =>
+    withEnvironment(OPTED_IN, { binary: true, versionFile: null }, ({ sessionFallback }) =>
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const launch = yield* DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback });
+        assert.isTrue(Option.isNone(launch));
+        assert.isTrue(yield* Ref.get(sessionFallback));
+        assert.equal(
+          yield* fileSystem.readFileString(DesktopOrtresd.fallbackMarkerPath(environment)),
+          "version-unknown\n",
+        );
+      }),
+    ),
+  );
+
+  it.effect("falls back when the version file is not valid, also in a dev build", () =>
+    Effect.gen(function* () {
+      for (const isPackaged of [true, false]) {
+        for (const versionFile of ["not json", "{}", '{"version":""}']) {
+          yield* withEnvironment(
+            OPTED_IN,
+            { binary: true, versionFile, isPackaged },
+            ({ sessionFallback }) =>
+              DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback }).pipe(
+                Effect.map((launch) => {
+                  assert.isTrue(Option.isNone(launch), `${isPackaged} ${versionFile}`);
+                }),
+              ),
+          );
+        }
+      }
+    }),
+  );
+
+  it.effect("a dev build without a version file skips the version check", () =>
+    withEnvironment(
+      OPTED_IN,
+      { binary: true, versionFile: null, isPackaged: false },
+      ({ sessionFallback, binaryPath }) =>
+        Effect.gen(function* () {
+          const launch = Option.getOrThrow(
+            yield* DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback }),
+          );
+          assert.equal(launch.binaryPath, binaryPath);
+          assert.isUndefined(launch.expectedVersion);
+          assert.isFalse(yield* Ref.get(sessionFallback));
+        }),
+    ),
+  );
+
+  it.effect("a dev build with a version file checks it", () =>
+    withEnvironment(OPTED_IN, { binary: true, isPackaged: false }, ({ sessionFallback }) =>
+      Effect.gen(function* () {
+        const launch = yield* DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback });
+        assert.equal(Option.getOrThrow(launch).expectedVersion, EXPECTED_VERSION);
       }),
     ),
   );
@@ -191,7 +274,33 @@ describe("DesktopOrtresd helpers", () => {
     assert.isTrue(Option.isNone(DesktopOrtresd.parseAttachLine("ORTRESD_ATTACH {}")));
     assert.isTrue(Option.isNone(DesktopOrtresd.parseAttachLine("ORTRESD_ATTACH not json")));
     assert.isTrue(Option.isNone(DesktopOrtresd.parseAttachLine("hello")));
+    assert.equal(
+      Option.getOrThrow(DesktopOrtresd.parseAttachLine(ATTACH_WITH_VERSION)).version,
+      EXPECTED_VERSION,
+    );
   });
+
+  it("reads the expected version file", () => {
+    assert.equal(
+      Option.getOrThrow(DesktopOrtresd.parseExpectedVersion(`${VERSION_JSON}\n`)),
+      EXPECTED_VERSION,
+    );
+    assert.isTrue(Option.isNone(DesktopOrtresd.parseExpectedVersion("{}")));
+    assert.isTrue(Option.isNone(DesktopOrtresd.parseExpectedVersion('{"version":""}')));
+    assert.isTrue(Option.isNone(DesktopOrtresd.parseExpectedVersion("0.1.0")));
+  });
+
+  it.effect("counts crashes within ten minutes", () =>
+    Effect.gen(function* () {
+      const history = yield* Ref.make<ReadonlyArray<number>>([]);
+      assert.isFalse(yield* DesktopOrtresd.recordCrash(history));
+      yield* TestClock.adjust(Duration.minutes(10));
+      // The first crash is now outside the window.
+      assert.isFalse(yield* DesktopOrtresd.recordCrash(history));
+      yield* TestClock.adjust(Duration.minutes(9));
+      assert.isTrue(yield* DesktopOrtresd.recordCrash(history));
+    }),
+  );
 
   it("maps exit codes to fallback reasons", () => {
     assert.equal(DesktopOrtresd.reasonForExit(64, false), "exit-usage");
@@ -373,11 +482,21 @@ const runWithFakes = (
     readonly httpStatus?: number;
     readonly onReady?: Deferred.Deferred<void>;
     readonly withOrtresd?: boolean;
+    readonly expectedVersion?: string;
+    readonly ortresdCrashes?: Ref.Ref<ReadonlyArray<number>>;
   },
 ) =>
   DesktopBackendManager.runBackendProcess({
     ...nodeConfig,
-    ...(options?.withOrtresd === false ? {} : { ortresd: fakes.launch }),
+    ...(options?.withOrtresd === false
+      ? {}
+      : {
+          ortresd:
+            options?.expectedVersion === undefined
+              ? fakes.launch
+              : { ...fakes.launch, expectedVersion: options.expectedVersion },
+        }),
+    ...(options?.ortresdCrashes === undefined ? {} : { ortresdCrashes: options.ortresdCrashes }),
     desktopHostStream: Stream.never,
     desktopBrowserStream: Stream.never,
     onDesktopBrowserCommand: () => Effect.void,
@@ -662,6 +781,79 @@ describe("runBackendProcess with ortresd", () => {
       const exit = yield* Fiber.join(run);
       assert.deepEqual(exit, { code: Option.some(1), reason: "code=1" });
       assert.deepEqual(yield* Ref.get(fakes.fallbacks), []);
+    }),
+  );
+
+  it.effect.each([
+    { name: "has no version", line: ATTACH },
+    { name: "has another version", line: ATTACH_WITH_VERSION.replace("abc1234", "def5678") },
+  ])("starts Node alone when the attach line $name", ({ line }) =>
+    Effect.gen(function* () {
+      const fakes = yield* makeFakes;
+      yield* Queue.offer(fakes.ortresdOut, line);
+      const run = yield* runWithFakes(fakes, { expectedVersion: EXPECTED_VERSION });
+      yield* yieldMany;
+
+      assert.deepEqual(yield* Ref.get(fakes.fallbacks), ["version-mismatch"]);
+      assert.isTrue(yield* Deferred.isDone(fakes.ortresdStdinClosed));
+      const [node] = yield* nodeCommands(fakes);
+      assert.strictEqual(node!.options.env, nodeConfig.env);
+      yield* Deferred.succeed(fakes.nodeExit, ChildProcessSpawner.ExitCode(0));
+      assert.deepEqual(yield* Fiber.join(run), { code: Option.some(0), reason: "code=0" });
+    }),
+  );
+
+  it.effect("runs behind ortresd when the attach line has the expected version", () =>
+    Effect.gen(function* () {
+      const fakes = yield* makeFakes;
+      yield* Queue.offer(fakes.ortresdOut, ATTACH_WITH_VERSION);
+      const run = yield* runWithFakes(fakes, { expectedVersion: EXPECTED_VERSION });
+      yield* yieldMany;
+
+      assert.deepEqual(yield* Ref.get(fakes.fallbacks), []);
+      const [node] = yield* nodeCommands(fakes);
+      assert.equal(node!.options.env?.ORTRES_SIDECAR_PORT, "41001");
+      yield* Deferred.succeed(fakes.nodeExit, ChildProcessSpawner.ExitCode(0));
+      yield* Fiber.join(run);
+    }),
+  );
+
+  const crashAfterReady = (fakes: Fakes) =>
+    Effect.gen(function* () {
+      yield* Queue.offer(fakes.nodeOut, LISTEN);
+      yield* Queue.offer(fakes.ortresdOut, 'ORTRESD_READY {"port":3773}');
+      yield* Deferred.succeed(fakes.nodeReady, undefined);
+      yield* yieldMany;
+      yield* Deferred.succeed(fakes.ortresdExit, ChildProcessSpawner.ExitCode(1));
+    });
+
+  it.effect("the first crash after ready stops the pair without falling back", () =>
+    Effect.gen(function* () {
+      const crashes = yield* Ref.make<ReadonlyArray<number>>([]);
+      const first = yield* makeFakes;
+      yield* Queue.offer(first.ortresdOut, ATTACH);
+      const firstRun = yield* runWithFakes(first, { ortresdCrashes: crashes });
+      yield* yieldMany;
+      yield* crashAfterReady(first);
+      assert.deepEqual(yield* Fiber.join(firstRun), {
+        code: Option.none(),
+        reason: "ortresd crashed; restarting the pair",
+      });
+      assert.deepEqual(yield* Ref.get(first.fallbacks), []);
+      assert.isTrue(yield* Ref.get(first.nodeKilled), "Node must be stopped");
+
+      // The second crash within ten minutes falls back.
+      yield* TestClock.adjust(Duration.minutes(9));
+      const second = yield* makeFakes;
+      yield* Queue.offer(second.ortresdOut, ATTACH);
+      const secondRun = yield* runWithFakes(second, { ortresdCrashes: crashes });
+      yield* yieldMany;
+      yield* crashAfterReady(second);
+      assert.deepEqual(yield* Fiber.join(secondRun), {
+        code: Option.none(),
+        reason: "ortresd fallback: crashed",
+      });
+      assert.deepEqual(yield* Ref.get(second.fallbacks), ["crashed"]);
     }),
   );
 });

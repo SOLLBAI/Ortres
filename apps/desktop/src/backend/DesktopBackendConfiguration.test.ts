@@ -946,6 +946,11 @@ describe("DesktopBackendConfiguration", () => {
       const binaryPath = path.join(resourcesPath, "ortresd", "ortresd");
       yield* fileSystem.makeDirectory(path.dirname(binaryPath), { recursive: true });
       yield* fileSystem.writeFileString(binaryPath, "");
+      // A packaged ortresd is used only with its expected-version file.
+      yield* fileSystem.writeFileString(
+        path.join(path.dirname(binaryPath), "ortresd-version.json"),
+        '{"version":"0.1.0"}',
+      );
       const { ORTRES_EXPERIMENTAL_ORTRESD: _ignored, ...hostEnv } = process.env;
 
       yield* Effect.gen(function* () {
