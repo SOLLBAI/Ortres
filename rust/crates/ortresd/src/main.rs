@@ -72,6 +72,8 @@ mod pr_linked_threads;
 mod project_shells;
 mod proxy;
 mod request_url;
+#[path = "provider/reset_credit_coordinator.rs"]
+mod reset_credit_coordinator;
 mod review_commits;
 mod rpc_scopes;
 mod settings_models;
