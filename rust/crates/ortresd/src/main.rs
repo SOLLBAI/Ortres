@@ -74,6 +74,8 @@ mod proxy;
 mod request_url;
 mod review_commits;
 mod rpc_scopes;
+#[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
+mod server_git_hub_pull_request_api;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
