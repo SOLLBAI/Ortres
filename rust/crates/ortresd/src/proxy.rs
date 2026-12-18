@@ -21,7 +21,8 @@ pub struct AppState {
     pub files: Arc<ortres_fs::metadata::MetadataHost>,
     pub db: Arc<crate::db::Store>,
     pub git: Arc<Option<String>>,
-    /// Node's `localeCompare` sorts like English, which is all `filesystem.browse` ports.
+    /// Node's `localeCompare` sorts by a ported collation (English or Vietnamese, see
+    /// `ortres_fs::collation`), so the locale-sorted methods may answer.
     pub english_collation: bool,
     /// The server's `settings.json`, and whether a managed policy lays over it.
     pub settings: Arc<crate::agent_sessions::SettingsSource>,

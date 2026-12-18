@@ -142,8 +142,8 @@ impl VcsState {
         self.git.get().cloned().flatten()
     }
 
-    /// The git to read detailed status with: none until Node reports an
-    /// English collation, since file paths sort by its `localeCompare`.
+    /// The git to read detailed status with: none until Node reports a ported
+    /// collation (`ortres_fs::collation`), since file paths sort by its `localeCompare`.
     pub fn status_git(&self) -> Option<String> {
         if self.english_collation.get() != Some(&true) {
             return None;

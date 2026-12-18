@@ -3,6 +3,7 @@ pub mod background_task_goal;
 pub mod errors;
 pub mod initialize_v2_database;
 pub mod model_selection;
+pub mod orchestration_command_receipts;
 pub mod payload_scalars;
 pub mod pending_background_work;
 pub mod projection_payloads;
