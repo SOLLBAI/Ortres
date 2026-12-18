@@ -24,6 +24,7 @@ pub mod codex_stderr;
 pub mod codex_turn_usage;
 pub mod cursor_models;
 pub mod grok_usage;
+pub mod kiro_cli;
 pub mod muse;
 pub mod opencode_usage;
 pub mod pi_rpc;
