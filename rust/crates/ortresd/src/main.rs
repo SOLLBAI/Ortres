@@ -122,6 +122,7 @@ mod terminal_history;
 mod terminal_process;
 mod terminal_sanitize;
 mod terminal_sequence;
+mod thread_search_rpcs;
 mod thread_titles;
 mod turn_diff;
 mod turn_item;
