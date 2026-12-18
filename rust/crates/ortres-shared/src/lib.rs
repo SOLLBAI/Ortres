@@ -1,5 +1,5 @@
-//! Pure helpers ported from `packages/shared/src`, one module per TypeScript file.
 pub mod app_image_runtime_env;
+pub mod atomic_write;
 pub mod available_memory;
 pub mod background_activity_settings;
 pub mod changed_file_kind;
@@ -16,6 +16,7 @@ pub mod git_patch_path;
 pub mod git_remote;
 pub mod grep_output;
 pub mod host_classification;
+pub mod host_process;
 pub mod image;
 pub mod image_dimensions;
 pub mod js_text;
@@ -33,6 +34,7 @@ pub mod relay_signing;
 pub mod search_ranking;
 pub mod semver;
 pub mod string;
+pub mod symlink;
 pub mod team_work;
 pub mod thread_search;
 pub mod triage_prompt;
