@@ -94,6 +94,8 @@ mod usage_records;
 mod vcs_branch;
 mod vcs_status;
 mod webhook_deliveries;
+#[path = "scheduled_tasks/webhook_template.rs"]
+mod webhook_template;
 mod workflow_run;
 mod workspace;
 mod worktree_thread_ids;
