@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import {
   GitManagerError,
@@ -30,6 +31,7 @@ import {
 } from "@ortres/contracts";
 
 import { trimAsciiWhitespace } from "@ortres/contracts";
+import { clearCacheDirectories } from "./clearCacheDirectories.ts";
 import * as GitManager from "./GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -196,6 +198,7 @@ export const make = Effect.gen(function* () {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const gitManager = yield* GitManager.GitManager;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
 
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
   const withCheckoutLease = <A, E, R>(rootPath: string, effect: Effect.Effect<A, E, R>) =>
@@ -537,7 +540,26 @@ export const make = Effect.gen(function* () {
       return ensureGitCommand("GitWorkflowService.createRef", input.cwd).pipe(
         Effect.flatMap((handle) =>
           input.switchRef
-            ? withCheckoutLease(handle.repository.rootPath, git.createRef(input))
+            ? withCheckoutLease(
+                handle.repository.rootPath,
+                git.createRef(input).pipe(
+                  // The branch is made either way; a cache that stays only costs disk space.
+                  Effect.tap(() =>
+                    input.clearCaches === true
+                      ? clearCacheDirectories(handle.repository.rootPath).pipe(
+                          Effect.provideService(FileSystem.FileSystem, fileSystem),
+                          Effect.provideService(Path.Path, path),
+                          Effect.tap((removed) =>
+                            removed.length === 0
+                              ? Effect.void
+                              : Effect.logInfo("cleared build caches", { removed }),
+                          ),
+                          Effect.ignore,
+                        )
+                      : Effect.void,
+                  ),
+                ),
+              )
             : git.createRef(input),
         ),
       );

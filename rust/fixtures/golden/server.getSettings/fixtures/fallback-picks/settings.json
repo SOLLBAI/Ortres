@@ -1,0 +1,8 @@
+{
+  "projectSettingsFolded": true,
+  "textGenerationFallback": "any",
+  "providerInstances": {
+    "codex": { "driver": "codex", "enabled": false },
+    "claudeAgent": { "driver": "claudeAgent", "enabled": true }
+  }
+}

@@ -29,7 +29,7 @@ fn is_js_trim_char(value: char) -> bool {
     )
 }
 
-fn js_trim(value: &str) -> &str {
+pub fn js_trim(value: &str) -> &str {
     value.trim_matches(is_js_trim_char)
 }
 
@@ -132,7 +132,7 @@ fn base64_url_value(byte: u8) -> Option<u8> {
     }
 }
 
-fn base64_url_decode(input: &str) -> Option<Vec<u8>> {
+pub fn base64_url_decode(input: &str) -> Option<Vec<u8>> {
     let stripped: Vec<u8> = input
         .bytes()
         .filter(|byte| *byte != b'\r' && *byte != b'\n')
