@@ -6,9 +6,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use regex::Regex;
-use std::sync::OnceLock;
-
 pub const WINDOWS_PATH_DELIMITER: &str = ";";
 pub const POSIX_PATH_DELIMITER: &str = ":";
 pub const WINDOWS_SHELL_CANDIDATES: &[&str] = &["pwsh.exe", "powershell.exe"];
@@ -17,18 +14,11 @@ pub const WINDOWS_SHELL_PROBE_DEADLINE_MS: u64 = WINDOWS_SHELL_PROBE_TIMEOUT_MS 
 
 pub const SHELL_ENV_NAME_PATTERN: &str = r"^[A-Z0-9_]+$";
 
-fn shell_env_name_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        #[allow(clippy::expect_used)]
-        {
-            Regex::new(SHELL_ENV_NAME_PATTERN).expect("valid regex")
-        }
-    })
-}
-
 pub fn is_valid_shell_env_name(name: &str) -> bool {
-    shell_env_name_regex().is_match(name)
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
 /// Mirrors `ExecFileSyncLike` signature: (file, args, options) -> string
