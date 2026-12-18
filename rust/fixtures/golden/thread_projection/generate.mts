@@ -507,6 +507,108 @@ const buildLocalWorld = (w: World) =>
       WHERE turn_item_id = 'item-broken-1'`;
   });
 
+const runFork = (threadId: string, runId: string) => ({ type: "run", threadId, runId });
+
+// Run forks: their projection inherits the source thread's rows through the fork run.
+const buildForkWorld = (w: World) =>
+  Effect.gen(function* () {
+    // src: a v1 import with runless items and runs rolled back before and after the forks.
+    yield* w.thread("src", { historyOrigin: "v1_import" });
+    yield* w.item("src", null, "user_message", "item-src-0a", 1);
+    yield* w.item("src", null, "assistant_message", "item-src-0b", 2);
+    yield* w.run("src", "run-s1", 1, "completed");
+    yield* w.item("src", "run-s1", "user_message", "item-src-1", 3);
+    // A fork item of the source's own is inherited twice: as a visible row and as a local one.
+    yield* w.item("src", "run-s1", "fork", "item-src-fork", 4, {
+      providerThreadId: "pt-src",
+      source: { type: "run", threadId: "elsewhere", runId: "run-x" },
+      targetThreadId: "src",
+    });
+    yield* w.run("src", "run-s2", 2, "rolled_back", { completedAt: iso(5) });
+    yield* w.item("src", "run-s2", "user_message", "item-src-2", 5);
+    yield* w.run("src", "run-s3", 3, "rolled_back", { completedAt: iso(20) });
+    yield* w.item("src", "run-s3", "user_message", "item-src-3", 6);
+    yield* w.item("src", "run-s3", "assistant_message", "item-src-3b", 7);
+    yield* w.run("src", "run-s4", 4, "completed");
+    yield* w.item("src", "run-s4", "user_message", "item-src-4", 8);
+    // Rolled back after the forks but before it started, with a cancelled attempt: held, so
+    // its queued input hides and its other rows show.
+    yield* w.run("src", "run-s5", 5, "rolled_back", { startedAt: null, completedAt: iso(25) });
+    yield* w.attempt("src", "run-s5", "attempt-s5", 1, { status: "cancelled" });
+    yield* w.item("src", "run-s5", "user_message", "item-src-5", 9, {
+      inputIntent: "queued_turn",
+    });
+    yield* w.item("src", "run-s5", "system_notice", "item-src-5b", 10);
+    // Rolled back after it started, with a cancelled attempt: its queued input shows.
+    yield* w.run("src", "run-s6", 6, "rolled_back", { completedAt: iso(30) });
+    yield* w.attempt("src", "run-s6", "attempt-s6", 1, { status: "cancelled" });
+    yield* w.item("src", "run-s6", "user_message", "item-src-6", 11, {
+      inputIntent: "queued_turn",
+    });
+    yield* w.run("src", "run-s7", 7, "completed");
+    yield* w.item("src", "run-s7", "user_message", "item-src-7", 12);
+
+    // f1: a run fork of src through run-s6, with rows of its own.
+    yield* w.thread("f1", {
+      createdAt: iso(10),
+      forkedFrom: runFork("src", "run-s6"),
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "src" },
+    });
+    yield* w.run("f1", "run-f1a", 1, "completed");
+    yield* w.item("f1", "run-f1a", "user_message", "item-f1-1", 1);
+    yield* w.item("f1", "run-f1a", "assistant_message", "item-f1-2", 2);
+    yield* w.run("f1", "run-f1b", 2, "rolled_back");
+    yield* w.item("f1", "run-f1b", "user_message", "item-f1-3", 3);
+
+    // f2: a fork of the fork, two levels deep.
+    yield* w.thread("f2", {
+      createdAt: iso(12),
+      forkedFrom: runFork("f1", "run-f1a"),
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "src" },
+    });
+    yield* w.run("f2", "run-f2a", 1, "running");
+    yield* w.item("f2", "run-f2a", "user_message", "item-f2-1", 1);
+
+    // fbefore: forked from run-s2, which was rolled back before the fork.
+    yield* w.thread("fbefore", { createdAt: iso(10), forkedFrom: runFork("src", "run-s2") });
+    // fafter: forked from run-s3, which was rolled back after the fork.
+    yield* w.thread("fafter", { createdAt: iso(10), forkedFrom: runFork("src", "run-s3") });
+    yield* w.item("fafter", null, "assistant_message", "item-fafter-1", 1);
+
+    // fdeleted: the source thread was deleted; its rows stay.
+    yield* w.thread("gone", {});
+    yield* w.run("gone", "run-g1", 1, "completed");
+    yield* w.item("gone", "run-g1", "user_message", "item-gone-1", 1);
+    yield* w.threadEvent("gone", "thread.deleted", { updatedAt: iso(3), deletedAt: iso(3) });
+    yield* w.thread("fdeleted", { createdAt: iso(10), forkedFrom: runFork("gone", "run-g1") });
+    // fnorun: the source has no such run; only the marker and the fork's own rows show.
+    yield* w.thread("fnorun", { createdAt: iso(10), forkedFrom: runFork("src", "run-missing") });
+    yield* w.run("fnorun", "run-fn1", 1, "completed");
+    yield* w.item("fnorun", "run-fn1", "user_message", "item-fnorun-1", 1);
+    // fmissing: the source thread is not stored.
+    yield* w.thread("fmissing", { forkedFrom: runFork("nosuch", "run-n") });
+    // fbadsrc: the source has a row Node's decode rejects.
+    yield* w.thread("badsrc", {});
+    yield* w.run("badsrc", "run-bs1", 1, "completed");
+    yield* w.item("badsrc", "run-bs1", "user_message", "item-badsrc-1", 1);
+    yield* w.thread("fbadsrc", { forkedFrom: runFork("badsrc", "run-bs1") });
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_set(payload_json, '$.status', 'no_such_status')
+      WHERE run_id = 'run-bs1'`;
+
+    // c1 and c2 fork from each other; self forks from itself.
+    yield* w.thread("c1", { createdAt: iso(10), forkedFrom: runFork("c2", "run-c2") });
+    yield* w.run("c1", "run-c1", 1, "completed");
+    yield* w.item("c1", "run-c1", "user_message", "item-c1-1", 1);
+    yield* w.thread("c2", { createdAt: iso(10), forkedFrom: runFork("c1", "run-c1") });
+    yield* w.run("c2", "run-c2", 1, "completed");
+    yield* w.item("c2", "run-c2", "user_message", "item-c2-1", 1);
+    yield* w.thread("self", { createdAt: iso(10), forkedFrom: runFork("self", "run-self") });
+    yield* w.run("self", "run-self", 1, "completed");
+    yield* w.item("self", "run-self", "user_message", "item-self-1", 1);
+  });
+
 const quote = (value: unknown): string => {
   if (value === null || value === undefined) return "NULL";
   if (typeof value === "number" || typeof value === "bigint") return String(value);
@@ -530,7 +632,11 @@ const dumpDatabase = Effect.gen(function* () {
   );
   const ddl = kept.map((object) => `${object.sql};`).join("\n");
   const inserts: Array<string> = [];
-  for (const table of kept.filter((object) => object.type === "table")) {
+  // The metadata row is stamped by SQLite's own clock, and no projection read uses it.
+  const tables = kept.filter(
+    (object) => object.type === "table" && object.name !== "orchestration_v2_projection_metadata",
+  );
+  for (const table of tables) {
     const rows: Array<Record<string, unknown>> = yield* sql.unsafe(`SELECT * FROM "${table.name}"`);
     for (const row of rows) {
       const columns = Object.keys(row);
@@ -594,6 +700,19 @@ const program = Effect.gen(function* () {
     ["provider_thread_fork", "ptfork"],
     ["rejected_item", "broken"],
     ["missing_thread", "missing"],
+  ]);
+  yield* recordWorld("forks", buildForkWorld, [
+    ["run_fork", "f1"],
+    ["run_fork_two_levels", "f2"],
+    ["fork_run_rolled_back_before_fork", "fbefore"],
+    ["fork_run_rolled_back_after_fork", "fafter"],
+    ["fork_of_deleted_source", "fdeleted"],
+    ["fork_run_missing", "fnorun"],
+    ["fork_source_missing", "fmissing"],
+    ["fork_source_rejected", "fbadsrc"],
+    ["fork_cycle_c1", "c1"],
+    ["fork_cycle_c2", "c2"],
+    ["fork_of_itself", "self"],
   ]);
 });
 

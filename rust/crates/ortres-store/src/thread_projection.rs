@@ -1,13 +1,13 @@
-//! `ProjectionStoreV2.getThreadProjection(threadId)` for a thread that is not a run fork:
-//! `readProjection(threadId, new Set())` reads the thread with `readCanonicalProjection` (no
-//! window, fields or filter) and, when `inheritedRunFork(thread)` is `null`, returns it with
-//! `withLocalVisibleTurnItems`. The result is the projection Node encodes with
+//! `ProjectionStoreV2.getThreadProjection(threadId)`, the unwindowed
+//! `readProjection(threadId, new Set())`: the thread is read with `readCanonicalProjection` (no
+//! window, fields or filter). When `inheritedRunFork(thread)` is `null`, or names a thread
+//! already read on the way here, it comes back with `withLocalVisibleTurnItems`; otherwise the
+//! source thread is read the same way and `buildVisibleTurnItems` (in `thread_projection_fork`)
+//! prefixes the inherited rows. The result is the projection Node encodes with
 //! `Schema.toCodecJson(OrchestrationV2ThreadProjection)`, before any wire projection.
 //!
 //! Every row goes through the O49a-c codecs. A row Node's decode rejects fails the read with
 //! `ProjectionStoreReadError`, like Node; a row those codecs hand back hands the whole read back.
-//! Run forks (`forkedFrom.type === "run"` outside a side chat) are handed back too: their
-//! inherited rows are O49e.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -27,6 +27,7 @@ use crate::projection_run_payloads::{
 };
 use crate::shell_provider_fields::locale_compare;
 use crate::thread_payload::decode_thread_payload;
+use crate::thread_projection_fork::build_visible_turn_items;
 use crate::turn_item_payload::{TurnItemPayload, decode_turn_item_payload};
 
 /// What `getThreadProjection(threadId)` gives.
@@ -42,24 +43,90 @@ pub enum ThreadProjectionRead {
     HandBack,
 }
 
-/// `readProjection(threadId, new Set())` for a thread that is not a run fork.
+/// `getThreadProjection(threadId)`: `readProjection(threadId, new Set())`.
 pub fn read_thread_projection(
     connection: &Connection,
     thread_id: &str,
 ) -> Result<ThreadProjectionRead, rusqlite::Error> {
+    Ok(match read_projection(connection, thread_id, &[])? {
+        Projected::Found(read) => {
+            ThreadProjectionRead::Projection(read.projection.into_json(read.visible))
+        }
+        Projected::NotFound(thread_id) => ThreadProjectionRead::ThreadNotFound(thread_id),
+        Projected::ReadError(thread_id) => ThreadProjectionRead::ReadError(thread_id),
+        Projected::HandBack => ThreadProjectionRead::HandBack,
+    })
+}
+
+/// A read projection and its `visibleTurnItems`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ReadProjection {
+    pub(crate) projection: CanonicalProjection,
+    pub(crate) visible: Vec<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Projected {
+    Found(Box<ReadProjection>),
+    NotFound(String),
+    ReadError(String),
+    HandBack,
+}
+
+/// `readProjection(threadId, seenThreadIds)` without a window. Errors keep the id of the thread
+/// whose read failed, like Node's `mapError`, which passes both error types through.
+fn read_projection(
+    connection: &Connection,
+    thread_id: &str,
+    seen_thread_ids: &[String],
+) -> Result<Projected, rusqlite::Error> {
     let projection = match read_canonical_projection(connection, thread_id)? {
-        Canonical::Found(projection) => projection,
-        Canonical::NotFound => return Ok(ThreadProjectionRead::ThreadNotFound(thread_id.into())),
-        Canonical::ReadError => return Ok(ThreadProjectionRead::ReadError(thread_id.into())),
-        Canonical::HandBack => return Ok(ThreadProjectionRead::HandBack),
+        Canonical::Found(projection) => *projection,
+        Canonical::NotFound => return Ok(Projected::NotFound(thread_id.into())),
+        Canonical::ReadError => return Ok(Projected::ReadError(thread_id.into())),
+        Canonical::HandBack => return Ok(Projected::HandBack),
     };
-    if inherited_run_fork(&projection.thread).is_some() {
-        return Ok(ThreadProjectionRead::HandBack);
+    let fork = inherited_run_fork(&projection.thread).map(|forked_from| {
+        (
+            str_field(forked_from, "threadId").map(str::to_owned),
+            str_field(forked_from, "runId").map(str::to_owned),
+        )
+    });
+    let (source_thread_id, source_run_id) = match fork {
+        None => {
+            let visible = local_visible_turn_items(&projection);
+            return Ok(Projected::Found(Box::new(ReadProjection {
+                projection,
+                visible,
+            })));
+        }
+        Some((Some(source_thread_id), Some(source_run_id))) => (source_thread_id, source_run_id),
+        // The thread codec only lets a run fork through with both ids.
+        Some(_) => return Ok(Projected::HandBack),
+    };
+    if seen_thread_ids.contains(&source_thread_id) {
+        let visible = local_visible_turn_items(&projection);
+        return Ok(Projected::Found(Box::new(ReadProjection {
+            projection,
+            visible,
+        })));
     }
-    let visible = local_visible_turn_items(&projection);
-    Ok(ThreadProjectionRead::Projection(
-        projection.into_json(visible),
-    ))
+
+    let mut seen = seen_thread_ids.to_vec();
+    seen.push(thread_id.to_owned());
+    let source = match read_projection(connection, &source_thread_id, &seen)? {
+        Projected::Found(source) => source,
+        other => return Ok(other),
+    };
+    let Some(visible) =
+        build_visible_turn_items(&projection, &source, &source_thread_id, &source_run_id)
+    else {
+        return Ok(Projected::HandBack);
+    };
+    Ok(Projected::Found(Box::new(ReadProjection {
+        projection,
+        visible,
+    })))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -410,11 +477,11 @@ pub(crate) fn read_canonical_projection(
 // ---------------------------------------------------------------------------------------------
 // sortMessagesByTurnItemOrder
 
-fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
-fn number_field(value: &Value, key: &str) -> Option<f64> {
+pub(crate) fn number_field(value: &Value, key: &str) -> Option<f64> {
     value.get(key).and_then(Value::as_f64)
 }
 
@@ -482,7 +549,7 @@ fn sort_messages_by_turn_item_order(
 // ---------------------------------------------------------------------------------------------
 // Visibility (`packages/shared/src/orchestrationV2Timeline.ts`)
 
-fn is_null_or_missing(value: &Value, key: &str) -> bool {
+pub(crate) fn is_null_or_missing(value: &Value, key: &str) -> bool {
     value.get(key).is_none_or(Value::is_null)
 }
 
@@ -725,23 +792,6 @@ mod tests {
     #[test]
     fn thread_projection_missing_thread() {
         check("missing_thread", "missing");
-    }
-
-    #[test]
-    fn thread_projection_hands_back_run_forks() {
-        let connection = open();
-        connection
-            .execute_batch(
-                "UPDATE orchestration_v2_projection_threads
-                 SET payload_json = json_set(payload_json, '$.forkedFrom',
-                   json('{\"type\":\"run\",\"threadId\":\"plain\",\"runId\":\"run-p1\"}'))
-                 WHERE thread_id = 'nodefork'",
-            )
-            .unwrap();
-        assert_eq!(
-            read_thread_projection(&connection, "nodefork").unwrap(),
-            ThreadProjectionRead::HandBack
-        );
     }
 
     #[test]

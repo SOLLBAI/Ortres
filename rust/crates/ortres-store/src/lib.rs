@@ -32,6 +32,7 @@ pub mod thread_lookups;
 pub mod thread_origin_fields;
 pub mod thread_payload;
 pub mod thread_projection;
+pub mod thread_projection_fork;
 pub mod thread_search;
 pub mod thread_small_fields;
 pub mod thread_wait;
