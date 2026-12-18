@@ -496,36 +496,44 @@ mod tests {
         std::fs::create_dir_all(&tasks)?;
         std::fs::write(&file, "one\n")?;
         let chunks = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let first_chunk = Arc::new(tokio::sync::Notify::new());
         let (stop_tx, stop_rx) = watch::channel(false);
         let root_string = root.to_string_lossy().into_owned();
         let chunks_for_task = Arc::clone(&chunks);
+        let first_chunk_for_task = Arc::clone(&first_chunk);
         let task = tokio::spawn(async move {
             tail_claude_task_output(&root_string, SESSION_ID, TASK_ID, stop_rx, |chunk| {
                 let chunks = Arc::clone(&chunks_for_task);
+                let first_chunk = Arc::clone(&first_chunk_for_task);
                 async move {
                     let mut guard = match chunks.lock() {
                         Ok(guard) => guard,
                         Err(poisoned) => poisoned.into_inner(),
                     };
                     guard.push(chunk);
+                    drop(guard);
+                    first_chunk.notify_one();
                 }
             })
             .await;
         });
         // Wait for the first chunk to be recorded.
-        for _ in 0..10_000 {
-            let recorded = {
-                let guard = match chunks.lock() {
-                    Ok(guard) => guard,
-                    Err(poisoned) => poisoned.into_inner(),
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let recorded = {
+                    let guard = match chunks.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    guard.clone()
                 };
-                guard.clone()
-            };
-            if recorded == vec!["one\n".to_owned()] {
-                break;
+                if recorded == vec!["one\n".to_owned()] {
+                    break;
+                }
+                first_chunk.notified().await;
             }
-            tokio::task::yield_now().await;
-        }
+        })
+        .await?;
         std::fs::write(&file, "one\ntwo\n")?;
         stop_tx.send_replace(true);
         assert!(task.await.is_ok());
