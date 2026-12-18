@@ -87,6 +87,7 @@ mod keybindings_config;
 mod legacy_server_owner;
 mod lenient_json;
 mod linked_threads;
+mod list_delta;
 mod list_entries;
 mod list_folders;
 mod list_refs;
