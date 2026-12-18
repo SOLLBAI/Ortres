@@ -77,6 +77,8 @@ mod http_cors;
 mod ignore_patterns;
 mod image_mime;
 mod inference;
+#[path = "inference/inference_image_verdicts.rs"]
+mod inference_image_verdicts;
 #[path = "inference/inference_stops.rs"]
 mod inference_stops;
 mod internal;
