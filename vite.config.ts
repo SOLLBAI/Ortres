@@ -200,6 +200,9 @@ export default defineConfig({
       // the generator and its idempotency check compare byte for byte.
       "rust/schema/rpc/**",
       "rust/schema/mcp-tools.json",
+      "rust/schema/acp-decode.json",
+      // Parity cases written one per line by packages/effect-acp/scripts/rust-acp-decode-parity.ts.
+      "rust/fixtures/acp_decode/**",
       // Vendored and generated C.
       "apps/mobile/modules/t3-highlights/Vendor/**",
       "apps/mobile/modules/t3-highlights/cpp/generated/**",

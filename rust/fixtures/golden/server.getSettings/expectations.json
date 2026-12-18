@@ -1,0 +1,14 @@
+{
+  "bootstrap": { "input": "answers", "after": "answers", "migratesOnLoad": false },
+  "compact-switch": { "input": "answers", "after": "answers", "migratesOnLoad": false },
+  "fallback-picks": { "input": "handsBack", "after": "handsBack", "migratesOnLoad": false },
+  "instance-env": { "input": "handsBack", "after": "handsBack", "migratesOnLoad": false },
+  "invalid": { "input": "handsBack", "after": "handsBack", "migratesOnLoad": false },
+  "legacy-github": { "input": "handsBack", "after": "handsBack", "migratesOnLoad": true },
+  "legacy-providers": { "input": "handsBack", "after": "answers", "migratesOnLoad": true },
+  "plain-defaults": { "input": "answers", "after": "answers", "migratesOnLoad": false },
+  "plain-edited": { "input": "answers", "after": "answers", "migratesOnLoad": false },
+  "secrets-inline": { "input": "handsBack", "after": "handsBack", "migratesOnLoad": true },
+  "secrets-stored": { "input": "handsBack", "after": "handsBack", "migratesOnLoad": false },
+  "unfolded": { "input": "handsBack", "after": "answers", "migratesOnLoad": true }
+}
