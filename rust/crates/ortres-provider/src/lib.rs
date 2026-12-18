@@ -29,6 +29,7 @@ pub mod claude_message_text;
 pub mod claude_model_catalog;
 pub mod claude_plan_steps;
 pub mod claude_process;
+pub mod claude_query_options;
 pub mod claude_requests;
 pub mod claude_result;
 pub mod claude_result_failure;
@@ -68,6 +69,7 @@ pub mod provider_core;
 pub mod provider_failure;
 pub mod provider_failure_text;
 pub mod provider_options;
+pub mod runtime_instructions;
 pub mod semver;
 #[path = "provider_core/server_mcp_provider_sessions.rs"]
 pub mod server_mcp_provider_sessions;
