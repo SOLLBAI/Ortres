@@ -33,9 +33,13 @@ fn lexical_normalize(path: PathBuf) -> PathBuf {
     let mut has_root = false;
     for comp in path.components() {
         match comp {
-            Component::Prefix(_) | Component::RootDir => {
+            Component::Prefix(_) => {
                 has_root = true;
                 components.clear();
+                components.push(comp);
+            }
+            Component::RootDir => {
+                has_root = true;
                 components.push(comp);
             }
             Component::CurDir => {}
@@ -121,6 +125,7 @@ pub fn resolve_symlink_target(file_path: impl AsRef<Path>) -> std::io::Result<Pa
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
@@ -164,6 +169,23 @@ mod tests {
         let resolved = resolve_symlink_target(&file).unwrap();
         assert!(resolved.ends_with("plain.txt"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preserves_windows_drive_and_unc_prefixes() {
+        assert_eq!(
+            lexical_normalize(PathBuf::from(r"C:\Users\dev\..\project\a.txt")),
+            PathBuf::from(r"C:\Users\project\a.txt")
+        );
+        assert_eq!(
+            lexical_normalize(PathBuf::from(r"C:\a\..\..\b.txt")),
+            PathBuf::from(r"C:\b.txt")
+        );
+        assert_eq!(
+            lexical_normalize(PathBuf::from(r"\\server\share\dir\..\a.txt")),
+            PathBuf::from(r"\\server\share\a.txt")
+        );
     }
 
     #[cfg(unix)]
