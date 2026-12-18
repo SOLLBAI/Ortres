@@ -138,6 +138,8 @@ mod pull_request_viewed_files;
 mod request_url;
 #[path = "provider/reset_credit_coordinator.rs"]
 mod reset_credit_coordinator;
+#[path = "resource_monitor/resource_attribution.rs"]
+mod resource_attribution;
 mod review_commits;
 mod rpc_initial_items;
 mod rpc_scopes;
