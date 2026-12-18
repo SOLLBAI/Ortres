@@ -40,6 +40,46 @@ where
     Value::deserialize(deserializer).map(Some)
 }
 
+fn is_js_whitespace(character: char) -> bool {
+    matches!(
+        character,
+        '\u{0009}'..='\u{000D}'
+            | '\u{0020}'
+            | '\u{00A0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+            | '\u{FEFF}'
+    )
+}
+
+fn js_trim(text: &str) -> &str {
+    text.trim_matches(is_js_whitespace)
+}
+
+fn deserialize_optional_thread_id<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    let text = match value {
+        Value::String(text) => text,
+        other => serde_json::from_value::<String>(other).map_err(serde::de::Error::custom)?,
+    };
+    let trimmed = js_trim(&text);
+    if trimmed.is_empty() {
+        return Err(serde::de::Error::invalid_value(
+            serde::de::Unexpected::Str(&text),
+            &"a non-empty trimmed string",
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
 fn js_number_to_string(number: &Number) -> String {
     let Some(value) = number.as_f64() else {
         return number.to_string();
@@ -165,7 +205,7 @@ pub struct EventStoreReadEventsError {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_non_null"
+        deserialize_with = "deserialize_optional_thread_id"
     )]
     pub thread_id: Option<String>,
     #[serde(
@@ -235,7 +275,7 @@ enum EventStoreV2ErrorRepr {
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_optional_non_null",
+            deserialize_with = "deserialize_optional_thread_id",
             rename = "threadId"
         )]
         thread_id: Option<String>,
@@ -688,5 +728,54 @@ mod tests {
             serde_json::to_string(&union_read).unwrap(),
             r#"{"_tag":"EventStoreReadEventsError","cause":null}"#
         );
+    }
+
+    #[test]
+    fn trims_thread_ids_and_rejects_blank_thread_ids() {
+        let read: EventStoreReadEventsError = serde_json::from_value(json!({
+            "_tag": "EventStoreReadEventsError",
+            "threadId": "\u{00A0}\u{FEFF} thread-1 \t\u{3000}"
+        }))
+        .unwrap();
+        assert_eq!(read.thread_id.as_deref(), Some("thread-1"));
+        assert_eq!(
+            read.message(),
+            "Failed to read agent orchestration events for thread thread-1."
+        );
+        assert_eq!(
+            serde_json::to_string(&read).unwrap(),
+            r#"{"_tag":"EventStoreReadEventsError","threadId":"thread-1"}"#
+        );
+
+        let union: EventStoreV2Error = serde_json::from_value(json!({
+            "_tag": "EventStoreReadEventsError",
+            "threadId": "\u{2003}thread-1\u{202F}"
+        }))
+        .unwrap();
+        match &union {
+            EventStoreV2Error::ReadEvents(error) => {
+                assert_eq!(error.thread_id.as_deref(), Some("thread-1"));
+            }
+            EventStoreV2Error::AppendEvents(_) => panic!("expected read error"),
+        }
+        assert_eq!(
+            serde_json::to_string(&union).unwrap(),
+            r#"{"_tag":"EventStoreReadEventsError","threadId":"thread-1"}"#
+        );
+
+        for input in [
+            json!({"_tag": "EventStoreReadEventsError", "threadId": ""}),
+            json!({"_tag": "EventStoreReadEventsError", "threadId": "   "}),
+            json!({"_tag": "EventStoreReadEventsError", "threadId": "\u{00A0}\u{FEFF}\t\n"}),
+        ] {
+            assert!(
+                serde_json::from_value::<EventStoreReadEventsError>(input.clone()).is_err(),
+                "expected blank threadId to fail directly: {input}"
+            );
+            assert!(
+                serde_json::from_value::<EventStoreV2Error>(input.clone()).is_err(),
+                "expected blank threadId to fail in union: {input}"
+            );
+        }
     }
 }
