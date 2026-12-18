@@ -2,6 +2,8 @@
 
 //! Port of `packages/shared/src/nodeSqliteClient.ts` lines 1–314.
 
+pub mod worker_request;
+
 use std::collections::HashMap;
 
 use serde_json::Value;
