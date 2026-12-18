@@ -6,7 +6,9 @@
 //! The protocol, all on ortresd's stdio:
 //! 1. ortresd prints one [`Header`] line on stdout. The parent starts Node with
 //!    `ORTRES_SIDECAR_PORT`, `ORTRES_SIDECAR_SECRET` and `ORTRES_ORTRESD_URL`
-//!    set from it. The secret is made here and travels only on this pipe.
+//!    set from it. The secret is made here and travels only on this pipe. The
+//!    line also carries [`version`], which the parent compares with the version
+//!    it expects and, on a mismatch, stops ortresd and runs Node alone.
 //! 2. The parent writes Node's stdout lines to ortresd's stdin. ortresd skips
 //!    them until the `ORTRES_SIDECAR_LISTEN` line ([`read_listen`]).
 //! 3. ortresd binds the public port and prints a [`READY_LINE`] line.
@@ -30,6 +32,22 @@ pub const EXIT_USAGE: i32 = 64;
 pub const EXIT_MTLS: i32 = 65;
 pub const EXIT_BIND: i32 = 66;
 
+/// Git short SHA a release build may set at compile time; plain builds leave it unset.
+const GIT_SHA_ENV: Option<&str> = option_env!("ORTRESD_GIT_SHA");
+
+/// This binary's version on the attach line: the crate version, plus
+/// `+<sha>` (semver build metadata) when the build set `ORTRESD_GIT_SHA`.
+pub fn version() -> String {
+    version_from(env!("CARGO_PKG_VERSION"), GIT_SHA_ENV)
+}
+
+fn version_from(package: &str, git_sha: Option<&str>) -> String {
+    match git_sha.map(str::trim).filter(|sha| !sha.is_empty()) {
+        Some(sha) => format!("{package}+{sha}"),
+        None => package.to_string(),
+    }
+}
+
 /// What the parent passes to Node so it serves behind this ortresd.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
@@ -44,6 +62,7 @@ impl Header {
             "internalPort": self.internal_port,
             "ortresdUrl": self.ortresd_url,
             "secret": self.secret,
+            "version": version(),
         });
         format!("{HEADER_LINE}{body}")
     }
@@ -187,6 +206,28 @@ mod tests {
         );
         assert_eq!(Header::parse(LISTEN), None);
         assert_eq!(ready_line(3773), r#"ORTRESD_READY {"port":3773}"#);
+    }
+
+    #[test]
+    fn attach_line_carries_the_version() {
+        let header = Header {
+            internal_port: 1,
+            ortresd_url: "ws://127.0.0.1:2/internal".into(),
+            secret: "ab".repeat(32),
+        };
+        let value: serde_json::Value = header
+            .line()
+            .strip_prefix(HEADER_LINE)
+            .and_then(|body| serde_json::from_str(body).ok())
+            .unwrap_or_default();
+        assert_eq!(
+            value.get("version").and_then(|v| v.as_str()),
+            Some(version().as_str())
+        );
+        assert!(version().starts_with(env!("CARGO_PKG_VERSION")));
+        assert_eq!(version_from("0.1.0", None), "0.1.0");
+        assert_eq!(version_from("0.1.0", Some(" ")), "0.1.0");
+        assert_eq!(version_from("0.1.0", Some("abc1234")), "0.1.0+abc1234");
     }
 
     #[test]

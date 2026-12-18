@@ -1,10 +1,12 @@
 /**
  * Opt-in `ortresd --attach` in front of the local Node backend; Node keeps its
  * fd 3–7 because the desktop still starts it. Protocol: rust/crates/ortresd/src/attach.rs.
- * Any failure falls back to Node alone and leaves a per-version marker.
+ * A failure falls back to Node alone with a per-version marker; the first crash
+ * after ready within CRASH_WINDOW restarts the pair instead.
  */
 import * as HostProcess from "@ortres/shared/HostProcess";
 import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -44,6 +46,17 @@ export const PROBE_TIMEOUT = Duration.seconds(5);
 const SHUTDOWN_GRACE = Duration.seconds(2);
 const KILL_GRACE = Duration.seconds(5);
 
+/** A crash after ready restarts ortresd and Node; a second one within this window falls back. */
+export const CRASH_WINDOW = Duration.minutes(10);
+export const CRASHES_BEFORE_FALLBACK = 2;
+
+/**
+ * Next to the binary: `{"version":"<ortresd version>"}`, written by the build that
+ * stages it in the app's resources. Auto-update replaces both together, so there is
+ * no separate updater; a mismatch with the attach line's `version` falls back.
+ */
+export const VERSION_FILE = "ortresd-version.json";
+
 const { logWarning, logInfo } = DesktopObservability.makeComponentLogger("desktop-ortresd");
 
 const StartFailureReason = Schema.Literals([
@@ -54,15 +67,26 @@ const StartFailureReason = Schema.Literals([
   "exit-mtls",
   "exit-bind",
   "exit-early",
+  "version-mismatch",
 ]);
 type StartFailureReason = typeof StartFailureReason.Type;
 
 /** Short codes for the log and the marker file; never a path or a secret. */
-export type FallbackReason = StartFailureReason | "crashed" | "ready-timeout" | "probe-failed";
+export type FallbackReason =
+  | StartFailureReason
+  | "crashed"
+  | "ready-timeout"
+  | "probe-failed"
+  | "version-unknown";
 
 /** What the local start config carries when ortresd is enabled for this launch. */
 export interface OrtresdLaunch {
   readonly binaryPath: string;
+  /**
+   * The attach line must carry exactly this version. Undefined only for a dev
+   * build (`rust/target/debug`) without VERSION_FILE: the check is skipped there.
+   */
+  readonly expectedVersion?: string;
   /** Records a fallback so this session and later launches of this app version run Node alone. */
   readonly onFallback: (reason: FallbackReason) => Effect.Effect<void>;
 }
@@ -71,6 +95,8 @@ export interface OrtresdAttach {
   readonly internalPort: number;
   readonly ortresdUrl: string;
   readonly secret: string;
+  /** Absent from binaries older than the version handshake. */
+  readonly version?: string;
 }
 
 export class OrtresdStartError extends Schema.TaggedError<OrtresdStartError>()(
@@ -103,6 +129,7 @@ const AttachHeader = Schema.Struct({
   internalPort: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })),
   ortresdUrl: Schema.String.check(Schema.isPattern(/^ws:\/\/127\.0\.0\.1:\d+\//)),
   secret: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  version: Schema.optionalKey(Schema.String),
 });
 const decodeAttachHeader = Schema.decodeUnknownOption(Schema.fromJsonString(AttachHeader));
 
@@ -110,6 +137,26 @@ export const parseAttachLine = (line: string): Option.Option<OrtresdAttach> =>
   line.startsWith(ATTACH_LINE)
     ? decodeAttachHeader(line.slice(ATTACH_LINE.length).trim())
     : Option.none();
+
+const ExpectedVersion = Schema.Struct({ version: Schema.String.check(Schema.isMinLength(1)) });
+const decodeExpectedVersion = Schema.decodeUnknownOption(Schema.fromJsonString(ExpectedVersion));
+
+/** The version VERSION_FILE names, or none when it is not valid. */
+export const parseExpectedVersion = (text: string): Option.Option<string> =>
+  decodeExpectedVersion(text.trim()).pipe(Option.map((file) => file.version));
+
+/** Records one crash after ready; true once it is the CRASHES_BEFORE_FALLBACK-th within CRASH_WINDOW. */
+export const recordCrash = Effect.fn("desktop.ortresd.recordCrash")(function* (
+  history: Ref.Ref<ReadonlyArray<number>>,
+) {
+  const now = yield* Clock.currentTimeMillis;
+  const windowMs = Duration.toMillis(CRASH_WINDOW);
+  const recent = yield* Ref.updateAndGet(history, (crashes) => [
+    ...crashes.filter((at) => now - at < windowMs),
+    now,
+  ]);
+  return recent.length >= CRASHES_BEFORE_FALLBACK;
+});
 
 export const nodeEnvFor = (attach: OrtresdAttach): Record<string, string> => ({
   [SIDECAR_PORT_ENV]: String(attach.internalPort),
@@ -203,7 +250,32 @@ export const resolveLaunch = Effect.fn("desktop.ortresd.resolveLaunch")(function
       Effect.catch(() => logWarning("could not write the ortresd fallback marker")),
     );
   });
-  return Option.some<OrtresdLaunch>({ binaryPath: binaryPath.value, onFallback });
+
+  // Dev builds (rust/target/debug) have no VERSION_FILE until a build script
+  // writes one, so its absence skips the check there. A packaged binary without
+  // a readable one is never run: the app cannot tell it matches.
+  const versionPath = environment.path.join(
+    environment.path.dirname(binaryPath.value),
+    VERSION_FILE,
+  );
+  const hasVersionFile = yield* fileSystem
+    .exists(versionPath)
+    .pipe(Effect.orElseSucceed(() => true));
+  const expected = hasVersionFile
+    ? yield* fileSystem.readFileString(versionPath).pipe(
+        Effect.map(parseExpectedVersion),
+        Effect.orElseSucceed(() => Option.none<string>()),
+      )
+    : Option.none<string>();
+  if (Option.isNone(expected) && (hasVersionFile || environment.isPackaged)) {
+    yield* onFallback("version-unknown");
+    return Option.none<OrtresdLaunch>();
+  }
+  return Option.some<OrtresdLaunch>({
+    binaryPath: binaryPath.value,
+    onFallback,
+    ...(Option.isSome(expected) ? { expectedVersion: expected.value } : {}),
+  });
 });
 
 const linesOf = (stream: Stream.Stream<Uint8Array, unknown>) =>
@@ -222,6 +294,8 @@ export const start = Effect.fn("desktop.ortresd.start")(function* (
   binaryPath: string,
   options?: {
     readonly attachTimeout?: Duration.Duration;
+    /** When set, an attach line with another (or no) version stops ortresd. */
+    readonly expectedVersion?: string | undefined;
     /** Each stderr line of ortresd, for the backend output log. */
     readonly onStderrLine?: (line: string) => Effect.Effect<void>;
   },
@@ -302,6 +376,14 @@ export const start = Effect.fn("desktop.ortresd.start")(function* (
   if (outcome._tag === "Exited") {
     yield* shutdown;
     return yield* new OrtresdStartError({ reason: earlyExitReason(outcome.code) });
+  }
+  const expectedVersion = options?.expectedVersion;
+  if (expectedVersion !== undefined && outcome.header.version !== expectedVersion) {
+    yield* logWarning(
+      `ortresd version ${outcome.header.version ?? "(none)"} is not the expected ${expectedVersion}`,
+    );
+    yield* shutdown;
+    return yield* new OrtresdStartError({ reason: "version-mismatch" });
   }
 
   const isReady = Deferred.isDone(ready);

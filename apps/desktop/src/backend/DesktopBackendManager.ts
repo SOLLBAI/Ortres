@@ -226,6 +226,11 @@ interface RunBackendProcessOptions extends DesktopBackendStartConfig {
     chunk: Uint8Array,
   ) => Effect.Effect<void, Error>;
   readonly onOutputFailure?: (error: BackendProcessOutputError) => Effect.Effect<void>;
+  /**
+   * When ortresd crashed after ready, kept by the instance across runs
+   * (DesktopOrtresd.recordCrash). Without it every crash falls back at once.
+   */
+  readonly ortresdCrashes?: Ref.Ref<ReadonlyArray<number>>;
 }
 
 export interface DesktopBackendSnapshot {
@@ -447,8 +452,9 @@ function drainBackendOutput(
 }
 
 /**
- * Node exiting closes ortresd's stdin. An ortresd failure records the fallback
- * and stops Node, then ortresd; the restart's fresh config no longer has ortresd.
+ * A crash after ready restarts the whole pair: a lone ortresd would need Node's
+ * internal port and secret back, and its NodeCalls and write leases are lost anyway.
+ * Other failures, and the second crash in CRASH_WINDOW, fall back to Node alone.
  */
 const superviseWithOrtresd = Effect.fnUntraced(function* <E>(
   node: ChildProcessSpawner.ChildProcessHandle,
@@ -465,14 +471,22 @@ const superviseWithOrtresd = Effect.fnUntraced(function* <E>(
     yield* session.shutdown;
     return first.exit;
   }
-  yield* (options.ortresd?.onFallback(first.reason) ?? Effect.void).pipe(Effect.ignore);
+  const fallBack =
+    first.reason !== "crashed" || options.ortresdCrashes === undefined
+      ? true
+      : yield* DesktopOrtresd.recordCrash(options.ortresdCrashes);
+  if (fallBack) {
+    yield* (options.ortresd?.onFallback(first.reason) ?? Effect.void).pipe(Effect.ignore);
+  } else {
+    yield* logBackendProcessWarning("ortresd crashed; restarting ortresd and Node together");
+  }
   yield* node
     .kill({ killSignal: "SIGTERM", forceKillAfter: DEFAULT_BACKEND_TERMINATE_GRACE })
     .pipe(Effect.ignore);
   yield* session.shutdown;
   return Exit.succeed<BackendProcessExit>({
     code: Option.none(),
-    reason: `ortresd fallback: ${first.reason}`,
+    reason: fallBack ? `ortresd fallback: ${first.reason}` : "ortresd crashed; restarting the pair",
   });
 });
 
@@ -504,6 +518,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     ortresdLaunch === undefined
       ? Option.none<DesktopOrtresd.OrtresdSession>()
       : yield* DesktopOrtresd.start(ortresdLaunch.binaryPath, {
+          expectedVersion: ortresdLaunch.expectedVersion,
           onStderrLine: (line) =>
             baseOnOutput("stderr", new TextEncoder().encode(`[ortresd] ${line}\n`)).pipe(
               Effect.ignore,
@@ -837,6 +852,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const state = yield* SubscriptionRef.make(initialState);
   const mutex = yield* Semaphore.make(1);
   const outputTail = yield* Ref.make("");
+  // Times of ortresd crashes after ready, across this instance's runs.
+  const ortresdCrashes = yield* Ref.make<ReadonlyArray<number>>([]);
   // One streaming decoder per stream keeps UTF-8 characters split across chunks intact.
   const makeOutputDecoders = () => ({ stdout: new TextDecoder(), stderr: new TextDecoder() });
   let outputDecoders = makeOutputDecoders();
@@ -1096,6 +1113,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
         const program = runBackendProcess({
           ...config.value,
           desktopHostStream: desktopHostMonitor.encoded,
+          ortresdCrashes,
           ...(spec.trackProcess === undefined ? {} : { trackProcess: spec.trackProcess }),
           desktopBrowserStream: desktopBrowserHost.events,
           onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
