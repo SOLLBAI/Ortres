@@ -1,4 +1,5 @@
 pub mod adapters_claude_task_output_tail;
+pub mod assistant_streaming;
 pub mod checkpoint_restore_safety;
 pub mod command_policy;
 pub mod dispatch_mode_limit;
