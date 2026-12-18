@@ -935,6 +935,63 @@ describe("DesktopBackendConfiguration", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect("resolvePrimary adds ortresd only when opted in and changes nothing else", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-backend-config-test-",
+      });
+      const resourcesPath = path.join(baseDir, "resources");
+      const binaryPath = path.join(resourcesPath, "ortresd", "ortresd");
+      yield* fileSystem.makeDirectory(path.dirname(binaryPath), { recursive: true });
+      yield* fileSystem.writeFileString(binaryPath, "");
+      const { ORTRES_EXPERIMENTAL_ORTRESD: _ignored, ...hostEnv } = process.env;
+
+      yield* Effect.gen(function* () {
+        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+        const off = yield* configuration.resolvePrimary.pipe(
+          Effect.provideService(HostProcess.Environment, hostEnv),
+        );
+        const on = yield* configuration.resolvePrimary.pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...hostEnv,
+            ORTRES_EXPERIMENTAL_ORTRESD: "1",
+          }),
+        );
+
+        // Not opted in: no ortresd key at all, so the spawn is today's.
+        assert.isFalse("ortresd" in off);
+        assert.equal(on.ortresd?.binaryPath, binaryPath);
+        const { ortresd: _launch, ...onWithoutOrtresd } = on;
+        assert.deepEqual(onWithoutOrtresd, off);
+        assert.equal(on.bootstrapDelivery, "fd3");
+        assert.equal(on.bootstrap.desktopHostFd, 4);
+        assert.equal(on.bootstrap.desktopHostControlFd, 5);
+
+        // After a fallback the next start is Node alone again.
+        yield* on.ortresd!.onFallback("exit-bind");
+        const afterFallback = yield* configuration.resolvePrimary.pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...hostEnv,
+            ORTRES_EXPERIMENTAL_ORTRESD: "1",
+          }),
+        );
+        assert.isFalse("ortresd" in afterFallback);
+      }).pipe(
+        Effect.provide(
+          layerBackendConfiguration().pipe(
+            Layer.provideMerge(layerServerExposure),
+            Layer.provideMerge(DesktopAppSettings.layerTest()),
+            Layer.provideMerge(DesktopWslServerTree.layerTest()),
+            Layer.provideMerge(DesktopWslEnvironment.layerTest()),
+            Layer.provideMerge(layerEnvironment(baseDir, { resourcesPath })),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("prefers the external packaged resource monitor over the copy inside the asar", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
