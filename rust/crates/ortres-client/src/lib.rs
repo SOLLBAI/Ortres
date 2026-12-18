@@ -24,6 +24,7 @@ pub mod provider_instance_ids;
 pub mod pull_request_checks;
 pub mod pull_request_diff_fold;
 pub mod pull_request_editing;
+pub mod pull_request_markdown;
 pub mod pull_request_query;
 pub mod pull_request_reviewers;
 pub mod pull_request_selection;
