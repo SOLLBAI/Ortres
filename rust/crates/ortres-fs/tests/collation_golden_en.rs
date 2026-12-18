@@ -53,6 +53,7 @@ fn mismatches<'a>(
 #[test]
 fn sorts_english_like_node_and_refuses_what_icu4x_gets_wrong() {
     assert!(collation::set_node_locale("en-US"));
+    assert!(collation::ported());
     assert_eq!(collation::current(), Collation::English);
     let collator = COLLATOR.as_ref().expect("collator");
     let words = golden();

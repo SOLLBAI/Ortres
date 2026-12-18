@@ -8,7 +8,10 @@
 //! Matching and ranking come from `ortres_shared::palette_search`; the reads and the SQL come from
 //! `ortres_store::thread_search`. Every function returns `None` where Node could answer
 //! differently (a read failing, a row Node's schemas would reject or read differently, a number
-//! JSON would write differently), so the request goes to Node instead.
+//! JSON would write differently), so the request goes to Node instead. Hits are ordered by
+//! `messageCreatedAt.localeCompare`, which `ortres_shared::js_text::locale_compare` does under a
+//! fixed `en-US` collator; `Some(Err(Unsortable))` hands back when that may differ from Node's
+//! collation (`ortres_fs::collation::ascii_sortable`).
 //!
 //! Not ported here, and so always answered by Node: `orchestration.searchThread` and
 //! `orchestration.searchThreadStream` (in-thread find, `ThreadFind.ts`, which renders markdown
@@ -19,6 +22,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+use ortres_fs::collation::{Unsortable, ascii_sortable};
 use ortres_shared::js_text::{is_js_space, locale_compare};
 use ortres_shared::palette_search::{
     MessageSearchHit, RankMessageOptions, ThreadOpenPick, ThreadOpenStats, ThreadSearchOptions,
@@ -330,7 +334,7 @@ pub fn search_messages(
     query: &str,
     scope: &MessageScope<'_>,
     now: f64,
-) -> Option<Vec<MessageMatchOut>> {
+) -> Option<Result<Vec<MessageMatchOut>, Unsortable>> {
     let has_index = has_message_search_index(connection)?;
     let rows = match build_message_search(query, has_index) {
         None => Vec::new(),
@@ -351,6 +355,10 @@ pub fn search_messages(
         let Some(found) = matcher(&text) else {
             continue;
         };
+        // `compareHits` and `rankMessageMatches` order hits by `messageCreatedAt`.
+        if !ascii_sortable(row.message_created_at.as_deref().unwrap_or("")) {
+            return Some(Err(Unsortable));
+        }
         let thread_id = row.thread_id.clone();
         let hit = Hit {
             row,
@@ -421,22 +429,20 @@ pub fn search_messages(
             without_title_matches: false,
         },
     );
-    Some(
-        ranked
-            .into_iter()
-            .take(scope.limit)
-            .map(|hit| MessageMatchOut {
-                hits: hit.hits,
-                thread_id: hit.row.thread_id.clone(),
-                message_id: hit.row.message_id.clone(),
-                project_id: hit.row.project_id.clone(),
-                source: hit.row.source.clone(),
-                snippet: build_search_snippet(&hit.text, hit.offset),
-                message_created_at: hit.row.message_created_at.clone(),
-                quality: hit.quality,
-            })
-            .collect(),
-    )
+    Some(Ok(ranked
+        .into_iter()
+        .take(scope.limit)
+        .map(|hit| MessageMatchOut {
+            hits: hit.hits,
+            thread_id: hit.row.thread_id.clone(),
+            message_id: hit.row.message_id.clone(),
+            project_id: hit.row.project_id.clone(),
+            source: hit.row.source.clone(),
+            snippet: build_search_snippet(&hit.text, hit.offset),
+            message_created_at: hit.row.message_created_at.clone(),
+            quality: hit.quality,
+        })
+        .collect()))
 }
 
 /// `ThreadSearch.search` as `OrchestrationSearchThreadsResult` encodes it on the wire.
@@ -445,8 +451,8 @@ pub fn search_answer(
     query: &str,
     limit: usize,
     now: f64,
-) -> Option<Value> {
-    let matches = search_messages(
+) -> Option<Result<Value, Unsortable>> {
+    let matches = match search_messages(
         connection,
         query,
         &MessageScope {
@@ -456,7 +462,10 @@ pub fn search_answer(
             picks: true,
         },
         now,
-    )?;
+    )? {
+        Ok(matches) => matches,
+        Err(unsortable) => return Some(Err(unsortable)),
+    };
     let matches = matches
         .into_iter()
         .map(|found| {
@@ -472,7 +481,7 @@ pub fn search_answer(
             Some(Value::Object(entry))
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(json!({ "matches": matches }))
+    Some(Ok(json!({ "matches": matches })))
 }
 
 /// A listed thread and what title search reads of it.
@@ -565,7 +574,8 @@ pub fn search_threads(
             picks: false,
         },
         now,
-    )?;
+    )?
+    .ok()?;
     let titles: HashMap<&str, &str> = candidates
         .iter()
         .map(|candidate| (candidate.thread_id.as_str(), candidate.title.as_str()))
@@ -814,14 +824,17 @@ pub fn search_threads_rpc_answer(
     connection: &Connection,
     request: &SearchThreadsRequest,
     now: f64,
-) -> Option<Value> {
+) -> Option<Result<Value, Unsortable>> {
     let messages = if request.titles_only {
         json!({ "matches": [] })
     } else {
-        search_answer(connection, &request.query, request.limit, now)?
+        match search_answer(connection, &request.query, request.limit, now)? {
+            Ok(messages) => messages,
+            Err(unsortable) => return Some(Err(unsortable)),
+        }
     };
     let Some(scope) = &request.older_settled else {
-        return Some(messages);
+        return Some(Ok(messages));
     };
     let message_thread_ids = messages["matches"]
         .as_array()?
@@ -839,7 +852,7 @@ pub fn search_threads_rpc_answer(
         Value::from(page.snapshot_sequence),
     );
     answer.insert("threads".into(), Value::Array(page.threads));
-    Some(Value::Object(answer))
+    Some(Ok(Value::Object(answer)))
 }
 
 /// `DateTime.now` in epoch milliseconds.
@@ -937,7 +950,7 @@ mod tests {
             let answer = if case["method"] == "search" {
                 let request = parse_search_threads(input).expect("a local request");
                 assert_eq!(request.limit, limit.unwrap_or(DEFAULT_LIMIT));
-                search_threads_rpc_answer(connection, &request, now)
+                search_threads_rpc_answer(connection, &request, now).and_then(Result::ok)
             } else {
                 search_threads(connection, query, limit, input["projectId"].as_str(), now)
             }
@@ -955,6 +968,28 @@ mod tests {
         assert_eq!(checked, 110);
     }
 
+    #[test]
+    fn thread_search_rpcs_hand_back_hits_the_fixed_collator_may_misorder() {
+        let goldens: Value = serde_json::from_str(GOLDENS).expect("goldens");
+        let connection = database(&goldens, false);
+        let request = parse_search_threads(&json!({ "query": "rust" })).expect("a local request");
+        assert!(matches!(
+            search_threads_rpc_answer(&connection, &request, 0.0),
+            Some(Ok(_))
+        ));
+        // Hits sort by `messageCreatedAt.localeCompare`; non-ASCII text goes to Node.
+        connection
+            .execute(
+                "UPDATE orchestration_v2_projection_messages SET created_at = '２０２６-09-27'",
+                [],
+            )
+            .expect("rewrite the dates");
+        assert_eq!(
+            search_threads_rpc_answer(&connection, &request, 0.0),
+            Some(Err(Unsortable))
+        );
+    }
+
     // Recorded by `rust/fixtures/golden/thread_search/older_settled_generate.mts` from the real
     // `searchThreadsWithOlderSettledRows` and `loadOlderSettledThreadsPage`.
     const OLDER_SETTLED_GOLDENS: &str =
@@ -970,7 +1005,7 @@ mod tests {
             let input = &case["input"];
             let answer = if case["method"] == "searchThreads" {
                 let request = parse_search_threads(input).expect("a local request");
-                search_threads_rpc_answer(&connection, &request, now)
+                search_threads_rpc_answer(&connection, &request, now).and_then(Result::ok)
             } else {
                 let query = crate::older_settled::parse_input(input).expect("a page input");
                 crate::older_settled::answer(&connection, &query)
@@ -997,7 +1032,10 @@ mod tests {
             "olderSettledBefore": "2026-09-27T08:20:00.000Z",
         }))
         .expect("a local request");
-        assert!(search_threads_rpc_answer(&connection, &request, 0.0).is_some());
+        assert!(matches!(
+            search_threads_rpc_answer(&connection, &request, 0.0),
+            Some(Ok(_))
+        ));
         // `ThreadPullRequestLink` needs a known source; Node's read fails on this row.
         connection
             .execute(
@@ -1040,7 +1078,7 @@ mod tests {
         let connection = Connection::open_in_memory().expect("open database");
         assert_eq!(
             search_threads_rpc_answer(&connection, &request, 0.0),
-            Some(json!({ "matches": [] }))
+            Some(Ok(json!({ "matches": [] })))
         );
     }
 

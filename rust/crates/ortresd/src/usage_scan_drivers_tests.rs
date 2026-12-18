@@ -244,3 +244,17 @@ fn hands_back_what_rust_cannot_read_as_node_does() {
     assert!(!is_database_name("opencode", "opencode-.db"));
     assert!(!is_database_name("opencode", "opencode_x.db"));
 }
+
+#[test]
+fn locale_compare_hands_back_names_the_collator_may_misorder() {
+    use std::cmp::Ordering;
+    // Node's order for ASCII and Latin database and directory names is answered.
+    assert_eq!(
+        locale_compare("opencode-a.db", "opencode-B.db"),
+        Some(Ordering::Less)
+    );
+    assert_eq!(locale_compare("café", "cafe"), Some(Ordering::Greater));
+    // Han, or a code point assigned in only one Unicode version, goes to Node.
+    assert_eq!(locale_compare("opencode-中.db", "opencode-a.db"), None);
+    assert_eq!(locale_compare("a", "\u{1fae9}"), None);
+}

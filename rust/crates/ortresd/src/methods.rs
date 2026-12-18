@@ -1168,7 +1168,7 @@ pub fn router(
                 let request =
                     crate::thread_search_rpcs::parse_search_threads(&payload).ok_or_else(gate)?;
                 let now = crate::thread_search_rpcs::now_ms();
-                read_store(db, move |connection| {
+                read_sorted_store(db, move |connection| {
                     crate::thread_search_rpcs::search_threads_rpc_answer(connection, &request, now)
                 })
                 .await
@@ -1458,6 +1458,12 @@ pub fn router(
                 require_scope(&scopes, "diagnostics:read")?;
                 if let Some(error) = crate::usage_summary::window_error(&payload) {
                     return Err(Failure::Fail(error));
+                }
+                // Buckets and source files are ordered by `localeCompare`
+                // (usageAggregation.ts, antigravityUsageReader.ts); `None` below also covers a
+                // key `ortres_fs::collation::sortable` refuses.
+                if !collation_ported {
+                    return Err(hand_back_because(HandBack::Locale));
                 }
                 crate::usage_instances::answer(payload, sources)
                     .await
