@@ -2,6 +2,8 @@
 
 //! Port of `apps/server/src/resourceMonitor/NativeMonitorClient.ts` lines 1–316 (part 1 base).
 
+pub mod decode_monitor_event;
+
 use std::sync::MutexGuard;
 use std::time::Duration;
 
