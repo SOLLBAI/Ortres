@@ -151,7 +151,9 @@ fn browses_vietnamese_folders_in_node_order() {
     }
     let mut partial = root.path().to_str().expect("utf-8").to_string();
     partial.push(std::path::MAIN_SEPARATOR);
-    let answer = ortres_fs::browse::browse(&partial, None, "/").expect("answered");
+    let answer = ortres_fs::browse::browse(&partial, None, "/")
+        .expect("answered")
+        .expect("sortable");
     let got: Vec<&str> = answer["entries"]
         .as_array()
         .expect("entries")
@@ -164,5 +166,8 @@ fn browses_vietnamese_folders_in_node_order() {
 
     // A name the collators may order differently is left to Node.
     std::fs::create_dir(root.path().join("ơ\u{302}")).expect("mkdir");
-    assert_eq!(ortres_fs::browse::browse(&partial, None, "/"), None);
+    assert_eq!(
+        ortres_fs::browse::browse(&partial, None, "/"),
+        Some(Err(collation::Unsortable))
+    );
 }

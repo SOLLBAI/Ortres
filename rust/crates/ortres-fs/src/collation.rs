@@ -2,8 +2,9 @@
 //!
 //! `a.localeCompare(b)` sorts by the process locale, which Node reports as `collationLocale`
 //! (`new Intl.Collator().resolvedOptions().locale`). Only locales proven against Node goldens
-//! are ported: English (`en`, `en-*`) and Vietnamese (`vi`, `vi-VN`, compared with
-//! `rust/fixtures/golden/collation.vi/node.ndjson`). For any other locale ortresd hands the
+//! are ported: English (`en`, `en-*`, compared with `rust/fixtures/golden/collation.en/`) and
+//! Vietnamese (`vi`, `vi-VN`, compared with `rust/fixtures/golden/collation.vi/`). For any
+//! other locale, and for text outside the proven ranges ([`sortable`]), ortresd hands the
 //! locale-sorted methods back to Node.
 
 use std::sync::{LazyLock, OnceLock};
@@ -61,6 +62,19 @@ pub fn set_node_locale(locale: &str) -> bool {
     COLLATION.get() == Some(&collation) && COLLATOR.is_some()
 }
 
+/// A sort key [`sortable`] refuses: the request goes back to Node, logged as `locale`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unsortable;
+
+/// `Ok` when every text is [`sortable`].
+pub fn check_sortable<'a>(texts: impl IntoIterator<Item = &'a str>) -> Result<(), Unsortable> {
+    if texts.into_iter().all(sortable) {
+        Ok(())
+    } else {
+        Err(Unsortable)
+    }
+}
+
 /// The collation `COLLATOR` uses.
 pub fn current() -> Collation {
     *COLLATION.get_or_init(|| Collation::English)
@@ -68,21 +82,25 @@ pub fn current() -> Collation {
 
 /// Whether `COLLATOR` orders `text` exactly like Node against any other string.
 ///
-/// Under Vietnamese only characters from [`VIETNAMESE_PROVEN`] are answered for: Node 24's
-/// ICU 78 (Unicode 17, CLDR 48) and icu4x 2.4 (Unicode 18, CLDR 49) order Han ideographs
-/// and code points assigned in only one of the two versions differently. ICU4C and icu4x
-/// also match Vietnamese contractions (`ô`, `ơ`, `ă`, ...) differently when one combining
-/// sequence carries two of their marks, for example `o` + horn + circumflex; no Vietnamese
-/// word does. Such text is left to Node.
+/// Only characters from [`PROVEN`] are answered for, under English and Vietnamese alike: Node 24's ICU 78
+/// (Unicode 17, CLDR 48) and icu4x 2.4 (Unicode 18, CLDR 49) order Han ideographs and code
+/// points assigned in only one of the two versions differently. Under Vietnamese, ICU4C and
+/// icu4x also match Vietnamese contractions (`ô`, `ơ`, `ă`, ...) differently when one
+/// combining sequence carries two of their marks, for example `o` + horn + circumflex; no
+/// Vietnamese word does. Such text is left to Node.
 pub fn sortable(text: &str) -> bool {
-    current() == Collation::English
-        || text.is_ascii()
-        || (text.chars().all(proven_vietnamese) && !doubles_vietnamese_marks(text))
+    sortable_under(current(), text)
 }
 
-/// The code point ranges the Vietnamese goldens prove one by one against Node
-/// (`rust/fixtures/golden/collation.vi/`).
-const VIETNAMESE_PROVEN: &[(char, char)] = &[
+fn sortable_under(collation: Collation, text: &str) -> bool {
+    text.is_ascii()
+        || (text.chars().all(proven)
+            && (collation == Collation::English || !doubles_vietnamese_marks(text)))
+}
+
+/// The code point ranges the English and Vietnamese goldens prove one by one against Node
+/// (`rust/fixtures/golden/collation.en/`, `rust/fixtures/golden/collation.vi/`).
+pub const PROVEN: &[(char, char)] = &[
     // Latin, IPA, spacing modifiers, combining diacritics, Greek, Cyrillic.
     ('\u{0}', '\u{52f}'),
     // Latin Extended Additional: every precomposed Vietnamese vowel with a tone.
@@ -109,8 +127,8 @@ const VIETNAMESE_PROVEN: &[(char, char)] = &[
     ('\u{1f900}', '\u{1f9ff}'),
 ];
 
-fn proven_vietnamese(c: char) -> bool {
-    VIETNAMESE_PROVEN
+fn proven(c: char) -> bool {
+    PROVEN
         .iter()
         .any(|(first, last)| (*first..=*last).contains(&c))
 }
@@ -155,6 +173,46 @@ mod tests {
         for other in ["", "fr", "fr-FR", "vi-US", "vi-VN-u-co-trad", "vie", "de"] {
             assert_eq!(Collation::for_node_locale(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn refuses_what_icu4x_orders_unlike_node_under_both_collations() {
+        for collation in [Collation::English, Collation::Vietnamese] {
+            for text in [
+                "",
+                "README.md",
+                "feature/login-2",
+                "café",
+                "Ångström",
+                "Straße",
+                "naïve résumé",
+                "Москва",
+                "Αθήνα",
+                "ひらがな",
+                "한국어",
+                "😀",
+                "Ｆｉｌｅ",
+            ] {
+                assert!(sortable_under(collation, text), "{collation:?} {text:?}");
+            }
+            for text in [
+                "中文",
+                "src/漢字.ts",
+                "\u{3400}",
+                "\u{20000}",
+                // Assigned in only one of Unicode 17 and 18, or newer emoji.
+                "a\u{557}",
+                "\u{b52}",
+                "\u{20c1}",
+                "\u{12000}",
+                "\u{1fae9}",
+            ] {
+                assert!(!sortable_under(collation, text), "{collation:?} {text:?}");
+            }
+        }
+        // Two Vietnamese contraction marks in one sequence: a Vietnamese tailoring rule only.
+        assert!(sortable_under(Collation::English, "ơ\u{302}"));
+        assert!(!sortable_under(Collation::Vietnamese, "ơ\u{302}"));
     }
 
     #[test]

@@ -536,6 +536,18 @@ fn unsupported() -> Failure {
     hand_back_because(HandBack::Unsupported)
 }
 
+/// A port's answer to a locale-sorted method: `None` has no answer like Node's, and
+/// `Some(Err(Unsortable))` holds text the collation may order unlike Node.
+pub(crate) fn sorted(
+    answer: Option<Result<Value, ortres_fs::collation::Unsortable>>,
+) -> Result<Value, Failure> {
+    match answer {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(ortres_fs::collation::Unsortable)) => Err(hand_back_because(HandBack::Locale)),
+        None => Err(unsupported()),
+    }
+}
+
 /// A hand-back of a payload `is_local` took but the handler does not read.
 fn gate() -> Failure {
     hand_back_because(HandBack::Gate)
@@ -663,6 +675,20 @@ async fn read_store(
     match tokio::task::spawn_blocking(move || db.read(|connection| Some(read(connection)))).await {
         Ok(Some(Some(value))) => Ok(value),
         Ok(Some(None)) => Err(unsupported()),
+        Ok(None) => Err(hand_back_because(HandBack::Db)),
+        Err(join) => Err(Failure::Die(json!(join.to_string()))),
+    }
+}
+
+/// `read_store` for a locale-sorted answer (see [`sorted`]).
+async fn read_sorted_store(
+    db: Arc<crate::db::Store>,
+    read: impl FnOnce(&rusqlite::Connection) -> Option<Result<Value, ortres_fs::collation::Unsortable>>
+    + Send
+    + 'static,
+) -> Result<Value, Failure> {
+    match tokio::task::spawn_blocking(move || db.read(|connection| Some(read(connection)))).await {
+        Ok(Some(answer)) => sorted(answer),
         Ok(None) => Err(hand_back_because(HandBack::Db)),
         Err(join) => Err(Failure::Die(json!(join.to_string()))),
     }
@@ -941,9 +967,7 @@ pub fn router(
                     )
                 })
                 .await
-                .ok()
-                .flatten()
-                .ok_or_else(unsupported)
+                .map_or_else(|_| Err(unsupported()), sorted)
             }
             .boxed()
         })
@@ -958,9 +982,7 @@ pub fn router(
                 if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
-                crate::list_refs::answer(git, &payload)
-                    .await
-                    .ok_or_else(unsupported)
+                sorted(crate::list_refs::answer(git, &payload).await)
             }
             .boxed()
         })
@@ -1417,7 +1439,7 @@ pub fn router(
                     .duration_since(std::time::UNIX_EPOCH)
                     .ok()
                     .and_then(|since| i64::try_from(since.as_millis()).ok());
-                read_store(db, move |connection| {
+                read_sorted_store(db, move |connection| {
                     crate::inference::usage(connection, &window, now?)
                 })
                 .await
@@ -1517,11 +1539,12 @@ pub fn router(
                         return Err(hand_back_because(HandBack::Locale));
                     }
                     let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
-                    return crate::file_search::list(&indexes, git, &files.home, cwd)
-                        .await
-                        .as_ref()
-                        .and_then(crate::file_search::to_json)
-                        .ok_or_else(unsupported);
+                    let listed = crate::file_search::list(&indexes, git, &files.home, cwd).await;
+                    return sorted(
+                        listed
+                            .map(|found| found.map(|found| crate::file_search::to_json(&found)))
+                            .and_then(Result::transpose),
+                    );
                 }
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let directory_path = payload["directoryPath"]
