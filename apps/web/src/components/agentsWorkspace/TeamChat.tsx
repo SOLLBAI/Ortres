@@ -209,6 +209,8 @@ export function TeamChat({
         readonly members: ReadonlyArray<InterruptedMember>;
         readonly onContinue: (requestIds: ReadonlyArray<string>) => void;
         readonly onDismiss: (requestId: string) => void;
+        /** The team is held since the app started with work waiting; Continue all lets it go. */
+        readonly onContinueAll?: (() => void) | undefined;
       }
     | undefined;
   /** Keeps each conversation's unsent draft across tab switches and sessions. */
@@ -778,6 +780,7 @@ export function TeamChat({
             members={interrupted.members}
             onContinue={interrupted.onContinue}
             onDismiss={interrupted.onDismiss}
+            onContinueAll={interrupted.onContinueAll}
           />
         )}
         {working === undefined ? null : (
