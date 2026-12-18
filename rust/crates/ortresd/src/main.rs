@@ -197,6 +197,8 @@ mod vcs_branch;
 mod vcs_status;
 mod vcs_write;
 mod webhook_deliveries;
+#[path = "scheduled_tasks/webhook_template.rs"]
+mod webhook_template;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
 mod workflow_run;
