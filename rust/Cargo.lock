@@ -1694,6 +1694,7 @@ dependencies = [
 name = "ortres-store"
 version = "0.1.0"
 dependencies = [
+ "ortres-paths",
  "pretty_assertions",
  "rusqlite",
  "serde_json",
