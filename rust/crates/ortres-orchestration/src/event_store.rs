@@ -33,6 +33,13 @@ where
     Ok(Some(value))
 }
 
+fn deserialize_optional_any_json<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
+}
+
 fn js_number_to_string(number: &Number) -> String {
     let Some(value) = number.as_f64() else {
         return number.to_string();
@@ -113,7 +120,7 @@ pub struct EventStoreAppendEventsError {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_non_null"
+        deserialize_with = "deserialize_optional_any_json"
     )]
     pub cause: Option<Value>,
 }
@@ -164,7 +171,7 @@ pub struct EventStoreReadEventsError {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_non_null"
+        deserialize_with = "deserialize_optional_any_json"
     )]
     pub cause: Option<Value>,
 }
@@ -212,7 +219,7 @@ enum EventStoreV2ErrorRepr {
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_optional_non_null"
+            deserialize_with = "deserialize_optional_any_json"
         )]
         cause: Option<Value>,
     },
@@ -235,7 +242,7 @@ enum EventStoreV2ErrorRepr {
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_optional_non_null"
+            deserialize_with = "deserialize_optional_any_json"
         )]
         cause: Option<Value>,
     },
@@ -592,22 +599,14 @@ mod tests {
     #[test]
     fn rejects_null_optional_fields_while_accepting_missing_fields() {
         for input in [
-            r#"{"_tag":"EventStoreAppendEventsError","eventCount":1,"cause":null}"#,
             r#"{"_tag":"EventStoreReadEventsError","afterSequence":null}"#,
             r#"{"_tag":"EventStoreReadEventsError","threadId":null}"#,
-            r#"{"_tag":"EventStoreReadEventsError","cause":null}"#,
         ] {
             assert!(
                 serde_json::from_str::<EventStoreV2Error>(input).is_err(),
                 "expected null optional field to fail in union: {input}"
             );
         }
-        assert!(
-            serde_json::from_str::<EventStoreAppendEventsError>(
-                r#"{"_tag":"EventStoreAppendEventsError","eventCount":1,"cause":null}"#
-            )
-            .is_err()
-        );
         assert!(
             serde_json::from_str::<EventStoreReadEventsError>(
                 r#"{"_tag":"EventStoreReadEventsError","afterSequence":null}"#
@@ -617,12 +616,6 @@ mod tests {
         assert!(
             serde_json::from_str::<EventStoreReadEventsError>(
                 r#"{"_tag":"EventStoreReadEventsError","threadId":null}"#
-            )
-            .is_err()
-        );
-        assert!(
-            serde_json::from_str::<EventStoreReadEventsError>(
-                r#"{"_tag":"EventStoreReadEventsError","cause":null}"#
             )
             .is_err()
         );
@@ -645,6 +638,55 @@ mod tests {
         assert_eq!(
             union_append.message(),
             "Failed to append 2 agent orchestration event(s)."
+        );
+    }
+
+    #[test]
+    fn allows_null_cause_while_preserving_missing_cause() {
+        let append: EventStoreAppendEventsError = serde_json::from_str(
+            r#"{"_tag":"EventStoreAppendEventsError","eventCount":1,"cause":null}"#,
+        )
+        .unwrap();
+        assert_eq!(append.cause, Some(Value::Null));
+        assert_eq!(
+            serde_json::to_string(&append).unwrap(),
+            r#"{"_tag":"EventStoreAppendEventsError","eventCount":1,"cause":null}"#
+        );
+
+        let read: EventStoreReadEventsError =
+            serde_json::from_str(r#"{"_tag":"EventStoreReadEventsError","cause":null}"#).unwrap();
+        assert_eq!(read.cause, Some(Value::Null));
+        assert_eq!(
+            serde_json::to_string(&read).unwrap(),
+            r#"{"_tag":"EventStoreReadEventsError","cause":null}"#
+        );
+
+        let union_append: EventStoreV2Error = serde_json::from_str(
+            r#"{"_tag":"EventStoreAppendEventsError","eventCount":1,"cause":null}"#,
+        )
+        .unwrap();
+        match &union_append {
+            EventStoreV2Error::AppendEvents(error) => {
+                assert_eq!(error.cause, Some(Value::Null));
+            }
+            EventStoreV2Error::ReadEvents(_) => panic!("expected append error"),
+        }
+        assert_eq!(
+            serde_json::to_string(&union_append).unwrap(),
+            r#"{"_tag":"EventStoreAppendEventsError","eventCount":1,"cause":null}"#
+        );
+
+        let union_read: EventStoreV2Error =
+            serde_json::from_str(r#"{"_tag":"EventStoreReadEventsError","cause":null}"#).unwrap();
+        match &union_read {
+            EventStoreV2Error::ReadEvents(error) => {
+                assert_eq!(error.cause, Some(Value::Null));
+            }
+            EventStoreV2Error::AppendEvents(_) => panic!("expected read error"),
+        }
+        assert_eq!(
+            serde_json::to_string(&union_read).unwrap(),
+            r#"{"_tag":"EventStoreReadEventsError","cause":null}"#
         );
     }
 }
