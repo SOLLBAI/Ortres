@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct AssistantTextScan {
     pub text: String,
@@ -25,9 +23,7 @@ pub const EMPTY_SCAN: AssistantTextScan = AssistantTextScan {
 
 fn trim_line_end(text: &str, start: usize, end: usize) -> String {
     let slice = &text[start..end];
-    slice
-        .trim_end_matches(|c| c == ' ' || c == '\t' || c == '\r')
-        .to_string()
+    slice.trim_end_matches([' ', '\t', '\r']).to_string()
 }
 
 fn is_blank_line(line: &str) -> bool {
@@ -73,9 +69,9 @@ fn parse_fence(line: &str) -> Option<(usize, String)> {
         }
     }
     let rest = &line[indent..];
-    if rest.starts_with("```") {
+    if let Some(after_prefix) = rest.strip_prefix("```") {
         let mut len = 3;
-        for c in rest[3..].chars() {
+        for c in after_prefix.chars() {
             if c == '`' {
                 len += 1;
             } else {
@@ -87,9 +83,9 @@ fn parse_fence(line: &str) -> Option<(usize, String)> {
             return None;
         }
         Some((indent, "`".repeat(len)))
-    } else if rest.starts_with("~~~") {
+    } else if let Some(after_prefix) = rest.strip_prefix("~~~") {
         let mut len = 3;
-        for c in rest[3..].chars() {
+        for c in after_prefix.chars() {
             if c == '~' {
                 len += 1;
             } else {
@@ -128,14 +124,14 @@ fn is_section_title(line: &str) -> bool {
             }
         }
     }
-    if rest.starts_with("**") {
-        if let Some(end) = rest[2..].find("**") {
-            let inner = &rest[2..2 + end];
-            if !inner.is_empty() && !inner.contains("**") {
-                let after = &rest[2 + end + 2..];
-                if after.is_empty() || after.starts_with(':') || after.trim().is_empty() {
-                    return true;
-                }
+    if let Some(after_prefix) = rest.strip_prefix("**")
+        && let Some(end) = after_prefix.find("**")
+    {
+        let inner = &after_prefix[..end];
+        if !inner.is_empty() && !inner.contains("**") {
+            let after = &after_prefix[end + 2..];
+            if after.is_empty() || after.starts_with(':') || after.trim().is_empty() {
+                return true;
             }
         }
     }
@@ -190,15 +186,17 @@ fn partial_list_item_start(text: &str, line_start: usize) -> bool {
         if cnt == 0 {
             return false;
         }
-        if j < chars.len() && (chars[j] == '.' || chars[j] == ')') {
-            if j + 1 < chars.len() && (chars[j + 1] == ' ' || chars[j + 1] == '\t') {
-                let mut k = j + 2;
-                while k < chars.len() && (chars[k] == ' ' || chars[k] == '\t' || chars[k] == '\r') {
-                    k += 1;
-                }
-                if k < chars.len() {
-                    return true;
-                }
+        if j < chars.len()
+            && (chars[j] == '.' || chars[j] == ')')
+            && j + 1 < chars.len()
+            && (chars[j + 1] == ' ' || chars[j + 1] == '\t')
+        {
+            let mut k = j + 2;
+            while k < chars.len() && (chars[k] == ' ' || chars[k] == '\t' || chars[k] == '\r') {
+                k += 1;
+            }
+            if k < chars.len() {
+                return true;
             }
         }
     }
@@ -220,10 +218,7 @@ pub fn advance_scan(previous: AssistantTextScan, text: String) -> AssistantTextS
         false
     };
     let mut search_from = if resumed { previous.text.len() } else { 0 };
-    loop {
-        let Some(rel) = text[search_from..].find('\n') else {
-            break;
-        };
+    while let Some(rel) = text[search_from..].find('\n') {
         let newline = search_from + rel;
         let line = trim_line_end(&text, line_start, newline);
         if open_fence.is_none()
@@ -237,15 +232,14 @@ pub fn advance_scan(previous: AssistantTextScan, text: String) -> AssistantTextS
             if open_fence.is_none() {
                 open_fence = Some(OpenFence { marker, indent });
                 title_awaiting_content = false;
-            } else if let Some(ref ofence) = open_fence.clone() {
-                if marker.chars().next() == ofence.marker.chars().next()
-                    && marker.len() >= ofence.marker.len()
-                    && indent <= ofence.indent + 3
-                    && line.len() == indent + marker.len()
-                {
-                    open_fence = None;
-                    boundary = (newline + 1) as i64;
-                }
+            } else if let Some(ref ofence) = open_fence.clone()
+                && marker.chars().next() == ofence.marker.chars().next()
+                && marker.len() >= ofence.marker.len()
+                && indent <= ofence.indent + 3
+                && line.len() == indent + marker.len()
+            {
+                open_fence = None;
+                boundary = (newline + 1) as i64;
             }
         } else if open_fence.is_none() && is_blank_line(&line) && line_start > 0 {
             if !title_awaiting_content {
@@ -270,10 +264,12 @@ pub fn advance_scan(previous: AssistantTextScan, text: String) -> AssistantTextS
 }
 
 fn ready_boundary(scan: &AssistantTextScan) -> i64 {
-    if scan.open_fence.is_none() && scan.line_start > 0 && !scan.title_awaiting_content {
-        if partial_list_item_start(&scan.text, scan.line_start) {
-            return scan.line_start as i64;
-        }
+    if scan.open_fence.is_none()
+        && scan.line_start > 0
+        && !scan.title_awaiting_content
+        && partial_list_item_start(&scan.text, scan.line_start)
+    {
+        return scan.line_start as i64;
     }
     scan.boundary
 }
