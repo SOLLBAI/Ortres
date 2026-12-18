@@ -112,19 +112,12 @@ struct PendingCleanupGuard {
 
 impl Drop for PendingCleanupGuard {
     fn drop(&mut self) {
-        let removed = {
-            let mut pending = lock(&self.inner.pending_url_auth_actions);
-            if pending
-                .get(&self.instance_id)
-                .is_some_and(|item| item.id == self.pending_id)
-            {
-                pending.remove(&self.instance_id);
-                true
-            } else {
-                false
-            }
-        };
-        if removed {
+        let mut pending = lock(&self.inner.pending_url_auth_actions);
+        if pending
+            .get(&self.instance_id)
+            .is_some_and(|item| item.id == self.pending_id)
+        {
+            pending.remove(&self.instance_id);
             self.inner
                 .url_auth_action_updates
                 .publish(UrlAuthActionUpdate {
@@ -282,8 +275,8 @@ impl AcpRegistryRuntimeCoordinator {
     }
 
     pub async fn publish_available_commands(&self, instance_id: &str, commands: Value) {
-        lock(&self.inner.available_commands_by_instance)
-            .insert(instance_id.to_owned(), commands.clone());
+        let mut commands_by_instance = lock(&self.inner.available_commands_by_instance);
+        commands_by_instance.insert(instance_id.to_owned(), commands.clone());
         self.inner
             .available_commands_updates
             .publish(AvailableCommandsUpdate {
@@ -304,8 +297,12 @@ impl AcpRegistryRuntimeCoordinator {
         Fut: Future<Output = ()> + Send + 'static,
     {
         // Subscribe before reading to avoid missing publications.
-        let mut subscription = self.inner.available_commands_updates.subscribe();
-        let current = self.get_available_commands(instance_id).await;
+        let (mut subscription, current) = {
+            let commands_by_instance = lock(&self.inner.available_commands_by_instance);
+            let subscription = self.inner.available_commands_updates.subscribe();
+            let current = commands_by_instance.get(instance_id).cloned();
+            (subscription, current)
+        };
         if let Some(commands) = current {
             on_update(commands).await;
         }
@@ -321,8 +318,8 @@ impl AcpRegistryRuntimeCoordinator {
     }
 
     pub async fn publish_live_configuration(&self, instance_id: &str, configuration: Value) {
-        lock(&self.inner.live_configuration_by_instance)
-            .insert(instance_id.to_owned(), configuration.clone());
+        let mut configuration_by_instance = lock(&self.inner.live_configuration_by_instance);
+        configuration_by_instance.insert(instance_id.to_owned(), configuration.clone());
         self.inner
             .live_configuration_updates
             .publish(LiveConfigurationUpdate {
@@ -342,8 +339,12 @@ impl AcpRegistryRuntimeCoordinator {
         F: Fn(Value) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        let mut subscription = self.inner.live_configuration_updates.subscribe();
-        let current = self.get_live_configuration(instance_id).await;
+        let (mut subscription, current) = {
+            let configuration_by_instance = lock(&self.inner.live_configuration_by_instance);
+            let subscription = self.inner.live_configuration_updates.subscribe();
+            let current = configuration_by_instance.get(instance_id).cloned();
+            (subscription, current)
+        };
         if let Some(configuration) = current {
             on_update(configuration).await;
         }
@@ -377,18 +378,16 @@ impl AcpRegistryRuntimeCoordinator {
         };
         let permit = self.inner.url_auth_action_permit.acquire().await.ok();
         {
-            let previous = {
-                let mut pending = lock(&self.inner.pending_url_auth_actions);
-                pending.insert(
-                    instance_id.to_owned(),
-                    PendingUrlAuthAction {
-                        action: published_action.clone(),
-                        consent: consent.clone(),
-                        expires_at,
-                        id: pending_id,
-                    },
-                )
-            };
+            let mut pending = lock(&self.inner.pending_url_auth_actions);
+            let previous = pending.insert(
+                instance_id.to_owned(),
+                PendingUrlAuthAction {
+                    action: published_action.clone(),
+                    consent: consent.clone(),
+                    expires_at,
+                    id: pending_id,
+                },
+            );
             if let Some(previous) = previous {
                 let _ = previous.consent.send_replace(Some(false));
             }
@@ -446,8 +445,14 @@ impl AcpRegistryRuntimeCoordinator {
         F: Fn(Option<Value>) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        let mut subscription = self.inner.url_auth_action_updates.subscribe();
-        let current = self.get_url_auth_action(instance_id).await;
+        let (mut subscription, current) = {
+            let pending = lock(&self.inner.pending_url_auth_actions);
+            let subscription = self.inner.url_auth_action_updates.subscribe();
+            let current = pending
+                .get(instance_id)
+                .map(|pending| pending.action.clone());
+            (subscription, current)
+        };
         if let Some(action) = current {
             on_update(Some(action)).await;
         }
@@ -998,5 +1003,261 @@ mod tests {
         assert_eq!(coordinator.get_url_auth_action(&instance_id).await, None);
         consumer.abort();
         let _ = consumer.await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_publishes_keep_watcher_and_snapshot_consistent() {
+        let coordinator = test_coordinator();
+        let instance = "acpRegistry_concurrent_publish".to_string();
+        let received = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let update_added = Arc::new(Notify::new());
+        let coordinator_watch = coordinator.clone();
+        let instance_watch = instance.clone();
+        let received_watch = Arc::clone(&received);
+        let update_added_watch = Arc::clone(&update_added);
+        let watcher = tokio::spawn(async move {
+            coordinator_watch
+                .watch_available_commands(&instance_watch, move |commands| {
+                    let received = Arc::clone(&received_watch);
+                    let update_added = Arc::clone(&update_added_watch);
+                    async move {
+                        lock_vec(&received).push(commands);
+                        update_added.notify_one();
+                    }
+                })
+                .await;
+        });
+        let seed = json!({"slashCommands": [{"name": "v0"}], "skills": []});
+        coordinator
+            .publish_available_commands(&instance, seed)
+            .await;
+        while lock_vec(&received).is_empty() {
+            update_added.notified().await;
+        }
+        for round in 1..=100 {
+            let first = json!({"slashCommands": [{"name": format!("a{round}")}], "skills": []});
+            let second = json!({"slashCommands": [{"name": format!("b{round}")}], "skills": []});
+            let coordinator_first = coordinator.clone();
+            let instance_first = instance.clone();
+            let first_value = first.clone();
+            let publisher_first = tokio::spawn(async move {
+                coordinator_first
+                    .publish_available_commands(&instance_first, first_value)
+                    .await;
+            });
+            let coordinator_second = coordinator.clone();
+            let instance_second = instance.clone();
+            let second_value = second.clone();
+            let publisher_second = tokio::spawn(async move {
+                coordinator_second
+                    .publish_available_commands(&instance_second, second_value)
+                    .await;
+            });
+            publisher_first.await.expect("first publisher");
+            publisher_second.await.expect("second publisher");
+            let snapshot = coordinator
+                .get_available_commands(&instance)
+                .await
+                .expect("snapshot");
+            let expected_len = 1 + 2 * round;
+            while lock_vec(&received).len() < expected_len {
+                update_added.notified().await;
+            }
+            let received_snapshot = lock_vec(&received);
+            assert_eq!(
+                received_snapshot.last().cloned(),
+                Some(snapshot),
+                "watcher's last update must match the stored snapshot"
+            );
+            let tail = &received_snapshot[received_snapshot.len() - 2..];
+            assert_ne!(tail[0], tail[1]);
+            assert!(tail.contains(&first) && tail.contains(&second));
+        }
+        watcher.abort();
+        let _ = watcher.await;
+
+        let live_instance = "acpRegistry_concurrent_live".to_string();
+        let received_live = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let live_update_added = Arc::new(Notify::new());
+        let coordinator_live_watch = coordinator.clone();
+        let live_instance_watch = live_instance.clone();
+        let received_live_watch = Arc::clone(&received_live);
+        let live_update_added_watch = Arc::clone(&live_update_added);
+        let live_watcher = tokio::spawn(async move {
+            coordinator_live_watch
+                .watch_live_configuration(&live_instance_watch, move |configuration| {
+                    let received_live = Arc::clone(&received_live_watch);
+                    let live_update_added = Arc::clone(&live_update_added_watch);
+                    async move {
+                        lock_vec(&received_live).push(configuration);
+                        live_update_added.notify_one();
+                    }
+                })
+                .await;
+        });
+        let seed_live = json!({"version": 0});
+        coordinator
+            .publish_live_configuration(&live_instance, seed_live)
+            .await;
+        while lock_vec(&received_live).is_empty() {
+            live_update_added.notified().await;
+        }
+        for round in 1..=100 {
+            let first = json!({"version": format!("a{round}")});
+            let second = json!({"version": format!("b{round}")});
+            let coordinator_first = coordinator.clone();
+            let instance_first = live_instance.clone();
+            let first_value = first.clone();
+            let publisher_first = tokio::spawn(async move {
+                coordinator_first
+                    .publish_live_configuration(&instance_first, first_value)
+                    .await;
+            });
+            let coordinator_second = coordinator.clone();
+            let instance_second = live_instance.clone();
+            let second_value = second.clone();
+            let publisher_second = tokio::spawn(async move {
+                coordinator_second
+                    .publish_live_configuration(&instance_second, second_value)
+                    .await;
+            });
+            publisher_first.await.expect("first live publisher");
+            publisher_second.await.expect("second live publisher");
+            let snapshot = coordinator
+                .get_live_configuration(&live_instance)
+                .await
+                .expect("live snapshot");
+            let expected_len = 1 + 2 * round;
+            while lock_vec(&received_live).len() < expected_len {
+                live_update_added.notified().await;
+            }
+            let received_snapshot = lock_vec(&received_live);
+            assert_eq!(
+                received_snapshot.last().cloned(),
+                Some(snapshot),
+                "live watcher's last update must match the stored snapshot"
+            );
+            let tail = &received_snapshot[received_snapshot.len() - 2..];
+            assert_ne!(tail[0], tail[1]);
+            assert!(tail.contains(&first) && tail.contains(&second));
+        }
+        live_watcher.abort();
+        let _ = live_watcher.await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn watch_subscriptions_never_replay_older_queued_updates_after_snapshot() {
+        let coordinator = test_coordinator();
+        for round in 0..30 {
+            let instance = format!("acpRegistry_watch_race_{round}");
+            let received = Arc::new(Mutex::new(Vec::<u64>::new()));
+            let update_added = Arc::new(Notify::new());
+            let final_seen = Arc::new(Notify::new());
+            let coordinator_watch = coordinator.clone();
+            let instance_watch = instance.clone();
+            let received_watch = Arc::clone(&received);
+            let update_added_watch = Arc::clone(&update_added);
+            let final_seen_watch = Arc::clone(&final_seen);
+            let watcher = tokio::spawn(async move {
+                coordinator_watch
+                    .watch_available_commands(&instance_watch, move |commands| {
+                        let received = Arc::clone(&received_watch);
+                        let update_added = Arc::clone(&update_added_watch);
+                        let final_seen = Arc::clone(&final_seen_watch);
+                        async move {
+                            let version =
+                                commands.get("version").and_then(Value::as_u64).unwrap_or(0);
+                            lock_vec(&received).push(version);
+                            update_added.notify_one();
+                            if version == 20 {
+                                final_seen.notify_one();
+                            }
+                        }
+                    })
+                    .await;
+            });
+            let coordinator_publish = coordinator.clone();
+            let instance_publish = instance.clone();
+            let publisher = tokio::spawn(async move {
+                for version in 1..=20u64 {
+                    coordinator_publish
+                        .publish_available_commands(&instance_publish, json!({"version": version}))
+                        .await;
+                    tokio::task::yield_now().await;
+                }
+            });
+            publisher.await.expect("publisher");
+            tokio::time::timeout(Duration::from_secs(5), final_seen.notified())
+                .await
+                .expect("final update delivered");
+            watcher.abort();
+            let _ = watcher.await;
+            let versions = lock_vec(&received).clone();
+            assert!(!versions.is_empty());
+            for pair in versions.windows(2) {
+                assert!(
+                    pair[0] < pair[1],
+                    "watch replay must not move backwards: {versions:?}"
+                );
+            }
+            assert_eq!(versions.last().copied(), Some(20));
+        }
+
+        for round in 0..30 {
+            let instance = format!("acpRegistry_live_watch_race_{round}");
+            let received = Arc::new(Mutex::new(Vec::<u64>::new()));
+            let update_added = Arc::new(Notify::new());
+            let final_seen = Arc::new(Notify::new());
+            let coordinator_watch = coordinator.clone();
+            let instance_watch = instance.clone();
+            let received_watch = Arc::clone(&received);
+            let update_added_watch = Arc::clone(&update_added);
+            let final_seen_watch = Arc::clone(&final_seen);
+            let watcher = tokio::spawn(async move {
+                coordinator_watch
+                    .watch_live_configuration(&instance_watch, move |configuration| {
+                        let received = Arc::clone(&received_watch);
+                        let update_added = Arc::clone(&update_added_watch);
+                        let final_seen = Arc::clone(&final_seen_watch);
+                        async move {
+                            let version = configuration
+                                .get("version")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0);
+                            lock_vec(&received).push(version);
+                            update_added.notify_one();
+                            if version == 20 {
+                                final_seen.notify_one();
+                            }
+                        }
+                    })
+                    .await;
+            });
+            let coordinator_publish = coordinator.clone();
+            let instance_publish = instance.clone();
+            let publisher = tokio::spawn(async move {
+                for version in 1..=20u64 {
+                    coordinator_publish
+                        .publish_live_configuration(&instance_publish, json!({"version": version}))
+                        .await;
+                    tokio::task::yield_now().await;
+                }
+            });
+            publisher.await.expect("live publisher");
+            tokio::time::timeout(Duration::from_secs(5), final_seen.notified())
+                .await
+                .expect("final live update delivered");
+            watcher.abort();
+            let _ = watcher.await;
+            let versions = lock_vec(&received).clone();
+            assert!(!versions.is_empty());
+            for pair in versions.windows(2) {
+                assert!(
+                    pair[0] < pair[1],
+                    "live watch replay must not move backwards: {versions:?}"
+                );
+            }
+            assert_eq!(versions.last().copied(), Some(20));
+        }
     }
 }
