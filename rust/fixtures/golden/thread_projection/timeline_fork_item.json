@@ -1,0 +1,227 @@
+[
+  {
+    "options": { "itemId": "item-tf2-3", "limit": 1 },
+    "result": {
+      "items": [
+        {
+          "position": 12,
+          "visibility": "local",
+          "sourceThreadId": "tf2",
+          "sourceItemId": "item-tf2-3",
+          "item": {
+            "id": "item-tf2-3",
+            "threadId": "tf2",
+            "runId": "run-f2a",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 3,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:03:00.000Z",
+            "completedAt": "2026-01-01T00:03:00.000Z",
+            "updatedAt": "2026-01-01T00:03:00.000Z",
+            "type": "assistant_message",
+            "messageId": "msg:2",
+            "text": "answer",
+            "streaming": false
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "itemId": "item-tf1-3", "limit": 1 },
+    "result": {
+      "items": [
+        {
+          "position": 8,
+          "visibility": "inherited",
+          "sourceThreadId": "tf1",
+          "sourceItemId": "item-tf1-3",
+          "item": {
+            "id": "item-tf1-3",
+            "threadId": "tf1",
+            "runId": "run-f1a",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 3,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:03:00.000Z",
+            "completedAt": "2026-01-01T00:03:00.000Z",
+            "updatedAt": "2026-01-01T00:03:00.000Z",
+            "type": "assistant_message",
+            "messageId": "msg:2",
+            "text": "answer",
+            "streaming": false
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "itemId": "item-ts-2", "limit": 1 },
+    "result": {
+      "items": [
+        {
+          "position": 1,
+          "visibility": "inherited",
+          "sourceThreadId": "ts",
+          "sourceItemId": "item-ts-2",
+          "item": {
+            "id": "item-ts-2",
+            "threadId": "ts",
+            "runId": "run-s1",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 2,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:02:00.000Z",
+            "completedAt": "2026-01-01T00:02:00.000Z",
+            "updatedAt": "2026-01-01T00:02:00.000Z",
+            "type": "command_execution",
+            "input": "ls"
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "itemId": "turn-item:fork:tf2", "limit": 1 },
+    "result": {
+      "items": [
+        {
+          "position": 9,
+          "visibility": "synthetic",
+          "sourceThreadId": "tf1",
+          "sourceItemId": "turn-item:fork:tf2",
+          "item": {
+            "id": "turn-item:fork:tf2",
+            "threadId": "tf2",
+            "runId": null,
+            "nodeId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 0,
+            "status": "completed",
+            "title": "Forked from conversation",
+            "startedAt": null,
+            "completedAt": "2026-01-01T00:12:00.000Z",
+            "updatedAt": "2026-01-01T00:12:00.000Z",
+            "type": "fork",
+            "source": { "type": "run", "threadId": "tf1", "runId": "run-f1a" },
+            "targetThreadId": "tf2"
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "itemId": "turn-item:fork:tf1", "limit": 1 },
+    "result": {
+      "items": [
+        {
+          "position": 5,
+          "visibility": "inherited",
+          "sourceThreadId": "ts",
+          "sourceItemId": "turn-item:fork:tf1",
+          "item": {
+            "id": "turn-item:fork:tf1",
+            "threadId": "tf1",
+            "runId": null,
+            "nodeId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 0,
+            "status": "completed",
+            "title": "Forked from conversation",
+            "startedAt": null,
+            "completedAt": "2026-01-01T00:10:00.000Z",
+            "updatedAt": "2026-01-01T00:10:00.000Z",
+            "type": "fork",
+            "source": { "type": "run", "threadId": "ts", "runId": "run-s2" },
+            "targetThreadId": "tf1"
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "itemId": "item-ts-6", "limit": 1 },
+    "result": { "items": [], "totalItems": 13, "hasMore": false, "hasEarlier": false }
+  },
+  {
+    "options": { "itemId": "item-missing", "limit": 1 },
+    "result": { "items": [], "totalItems": 13, "hasMore": false, "hasEarlier": false }
+  },
+  {
+    "options": { "itemId": "item-ts-4", "limit": 0 },
+    "result": { "items": [], "totalItems": 13, "hasMore": true, "hasEarlier": false }
+  },
+  {
+    "options": { "itemId": "item-ts-4", "afterPosition": 3, "beforePosition": 7, "limit": 2 },
+    "result": {
+      "items": [
+        {
+          "position": 3,
+          "visibility": "inherited",
+          "sourceThreadId": "ts",
+          "sourceItemId": "item-ts-4",
+          "item": {
+            "id": "item-ts-4",
+            "threadId": "ts",
+            "runId": "run-s2",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 4,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:04:00.000Z",
+            "completedAt": "2026-01-01T00:04:00.000Z",
+            "updatedAt": "2026-01-01T00:04:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": []
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": false
+    }
+  }
+]
