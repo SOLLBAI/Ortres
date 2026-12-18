@@ -13,6 +13,7 @@ import { Command, Flag } from "effect/cli";
 import {
   resolveDesktopProductName,
   verifyWindowsPackagedRuntime,
+  verifyWindowsResourceSignatures,
 } from "./build-desktop-artifact.ts";
 
 const verifyWindowsDesktopArtifactCli = Command.make("verify-windows-desktop-artifact", {
@@ -23,17 +24,27 @@ const verifyWindowsDesktopArtifactCli = Command.make("verify-windows-desktop-art
   buildVersion: Flag.String("build-version").pipe(
     Flag.withDescription("The artifact's build version."),
   ),
+  expectSigned: Flag.Boolean("expect-signed").pipe(
+    Flag.withDescription(
+      "Also require a valid Authenticode signature on the app executable and the helper executables in resources/, ortresd included (Windows hosts).",
+    ),
+    Flag.withDefault(false),
+  ),
   verbose: Flag.Boolean("verbose").pipe(Flag.withDefault(false)),
 }).pipe(
   Command.withDescription("Verify a Windows desktop artifact's packaged natives load."),
-  Command.withHandler(({ appDir, arch, buildVersion, verbose }) =>
+  Command.withHandler(({ appDir, arch, buildVersion, expectSigned, verbose }) =>
     Effect.gen(function* () {
+      const appExecutableName = `${resolveDesktopProductName(buildVersion)}.exe`;
       yield* verifyWindowsPackagedRuntime({
         packagedAppDir: appDir,
-        appExecutableName: `${resolveDesktopProductName(buildVersion)}.exe`,
+        appExecutableName,
         targetArch: arch,
         verbose,
       });
+      if (expectSigned) {
+        yield* verifyWindowsResourceSignatures({ packagedAppDir: appDir, appExecutableName });
+      }
       yield* Effect.log(`[verify-windows-desktop-artifact] ${appDir} passed.`);
     }),
   ),
