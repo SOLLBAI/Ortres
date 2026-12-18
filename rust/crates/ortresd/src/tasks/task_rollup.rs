@@ -95,26 +95,16 @@ pub fn with_task_rollups(tasks: &[RollupSource]) -> Vec<RollupSource> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
+    #[derive(Default)]
     struct Extra<'a> {
         parent_task_id: Option<&'a str>,
         needs_user: Option<bool>,
         requires_confirmation: Option<bool>,
         confirmed_at: Option<&'a str>,
-    }
-
-    impl Default for Extra<'_> {
-        fn default() -> Self {
-            Self {
-                parent_task_id: None,
-                needs_user: None,
-                requires_confirmation: None,
-                confirmed_at: None,
-            }
-        }
     }
 
     fn task(id: &str, status: &str, extra: Extra<'_>) -> RollupSource {

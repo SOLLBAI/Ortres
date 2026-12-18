@@ -320,6 +320,7 @@ pub fn runs_git_without_console(platform: &str, executable: &str, args: &[String
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -328,7 +329,7 @@ mod tests {
     }
 
     fn files<'a>(paths: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
-        move |file_path: &str| paths.iter().any(|path| *path == file_path)
+        move |file_path: &str| paths.contains(&file_path)
     }
 
     fn env() -> HashMap<String, String> {

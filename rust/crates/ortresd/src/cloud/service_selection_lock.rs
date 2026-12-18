@@ -459,7 +459,7 @@ async fn acquire_service_selection_lock_with(
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use std::sync::Arc;
@@ -543,30 +543,26 @@ mod tests {
     fn proc_process_alive_treats_unavailable_proc_as_alive_and_missing_pid_as_dead() {
         let root = tempfile::tempdir().expect("temp dir");
         let missing_proc = root.path().join("proc-not-mounted");
-        assert_eq!(
+        assert!(
             process_alive_in_proc_with(&missing_proc, 42, |_| ProcessProbe::Dead)
-                .expect("missing proc"),
-            true
+                .expect("missing proc")
         );
         let proc_root = root.path().join("proc");
         fs::create_dir(&proc_root).expect("proc dir");
         // Empty dir (not mounted) should be treated as unavailable -> alive, not dead
-        assert_eq!(
+        assert!(
             process_alive_in_proc_with(&proc_root, 42, |_| ProcessProbe::Dead)
-                .expect("empty proc should be alive"),
-            true
+                .expect("empty proc should be alive")
         );
         // With a numeric entry present, proc is considered mounted, missing pid -> kill probe decides
         fs::create_dir(proc_root.join("1")).expect("pid 1 dir");
-        assert_eq!(
-            process_alive_in_proc_with(&proc_root, 42, |_| ProcessProbe::Dead)
-                .expect("missing pid with proc info"),
-            false
+        assert!(
+            !process_alive_in_proc_with(&proc_root, 42, |_| ProcessProbe::Dead)
+                .expect("missing pid with proc info")
         );
         fs::create_dir(proc_root.join("42")).expect("pid dir");
-        assert_eq!(
-            process_alive_in_proc_with(&proc_root, 42, |_| ProcessProbe::Dead).expect("live pid"),
-            true
+        assert!(
+            process_alive_in_proc_with(&proc_root, 42, |_| ProcessProbe::Dead).expect("live pid")
         );
     }
 
@@ -578,24 +574,21 @@ mod tests {
         let proc_root = root.path().join("proc");
         fs::create_dir(&proc_root).expect("proc dir");
         fs::create_dir(proc_root.join("1")).expect("pid 1 dir");
-        assert_eq!(
+        assert!(
             process_alive_in_proc_with(&proc_root, 4242, |_| ProcessProbe::NoPermission)
-                .expect("hidden pid"),
-            true
+                .expect("hidden pid")
         );
-        assert_eq!(
+        assert!(
             process_alive_in_proc_with(&proc_root, 4242, |_| ProcessProbe::Alive)
-                .expect("alive pid"),
-            true
+                .expect("alive pid")
         );
-        assert_eq!(
+        assert!(
             process_alive_in_proc_with(&proc_root, 4242, |_| ProcessProbe::Unknown)
-                .expect("unknown probe"),
-            true
+                .expect("unknown probe")
         );
-        assert_eq!(
-            process_alive_in_proc_with(&proc_root, 4242, |_| ProcessProbe::Dead).expect("dead pid"),
-            false
+        assert!(
+            !process_alive_in_proc_with(&proc_root, 4242, |_| ProcessProbe::Dead)
+                .expect("dead pid")
         );
         assert!(process_alive_from_probe(ProcessProbe::NoPermission));
         assert!(process_alive_from_probe(ProcessProbe::Alive));
@@ -621,16 +614,14 @@ mod tests {
         let proc_root = root.path().join("proc");
         fs::create_dir(&proc_root).expect("empty proc dir");
         // Empty proc root should be treated as unavailable -> alive
-        assert_eq!(
+        assert!(
             process_alive_in_proc_with(&proc_root, 12345, |_| ProcessProbe::Dead)
-                .expect("empty proc"),
-            true
+                .expect("empty proc")
         );
         // Even if pid 99999 does not exist, empty proc should keep lock safe
-        assert_eq!(
+        assert!(
             process_alive_in_proc_with(&proc_root, 99999, |_| ProcessProbe::Dead)
-                .expect("empty proc 99999"),
-            true
+                .expect("empty proc 99999")
         );
     }
 

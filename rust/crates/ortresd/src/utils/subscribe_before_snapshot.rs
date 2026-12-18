@@ -46,6 +46,7 @@ pub async fn subscribe_before_snapshot_without_mutex<A, E>(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicI64, Ordering};

@@ -449,6 +449,7 @@ pub fn without_guest_attribution(command: &Value) -> Value {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -640,8 +641,7 @@ mod tests {
         ));
         let opened = decide_guest_share_command(&resolved, &command, NOW);
         let Ok(opened) = opened else {
-            assert!(false, "expected open to succeed");
-            return;
+            panic!("expected open to succeed");
         };
         assert_eq!(opened["guestShare"]["id"], json!("s1"));
         assert_eq!(opened["updatedAt"], json!(NOW));
@@ -658,8 +658,7 @@ mod tests {
         let opened = thread(share("s1", json!("Ada"), vec![]));
         let closed = decide_guest_share_command(&opened, &command, NOW);
         let Ok(closed) = closed else {
-            assert!(false, "expected close to succeed");
-            return;
+            panic!("expected close to succeed");
         };
         assert_eq!(closed["guestShare"], Value::Null);
         assert_eq!(closed["updatedAt"], json!(NOW));
@@ -689,8 +688,7 @@ mod tests {
         );
         let result = decide_guest_share_command(&base_thread, &redeem("s1", "Ada"), NOW);
         let Ok(result) = result else {
-            assert!(false, "expected redeem to succeed");
-            return;
+            panic!("expected redeem to succeed");
         };
         assert_eq!(result["guestShare"]["guestName"], json!("Ada"));
         assert_eq!(result["updatedAt"], json!(NOW));
@@ -762,8 +760,7 @@ mod tests {
             NOW,
         );
         let Ok(result) = result else {
-            assert!(false, "expected submit to succeed");
-            return;
+            panic!("expected submit to succeed");
         };
         assert_eq!(
             result["guestShare"]["messages"],
@@ -821,8 +818,7 @@ mod tests {
             NOW,
         );
         let Ok(attached) = attached else {
-            assert!(false, "expected attached submit to succeed");
-            return;
+            panic!("expected attached submit to succeed");
         };
         assert_eq!(
             attached["guestShare"]["messages"][0]["attachments"],
@@ -841,8 +837,7 @@ mod tests {
             NOW,
         );
         let Ok(result) = result else {
-            assert!(false, "expected submit to succeed");
-            return;
+            panic!("expected submit to succeed");
         };
         assert_eq!(result["settledOverride"], Value::Null);
         assert_eq!(result["settledAt"], Value::Null);
@@ -877,8 +872,7 @@ mod tests {
         );
         let result = decide_guest_share_command(&with_messages, &dismiss("g1"), NOW);
         let Ok(result) = result else {
-            assert!(false, "expected dismiss to succeed");
-            return;
+            panic!("expected dismiss to succeed");
         };
         assert_eq!(
             result["guestShare"]["messages"][0],
@@ -901,8 +895,7 @@ mod tests {
         ));
         let result = decide_guest_message_send(&pending, "g1", NOW);
         let Ok((next_thread, text, guest)) = result else {
-            assert!(false, "expected send to succeed");
-            return;
+            panic!("expected send to succeed");
         };
         assert_eq!(
             text,
@@ -930,8 +923,7 @@ mod tests {
         ));
         let unnamed_result = decide_guest_message_send(&unnamed, "g1", NOW);
         let Ok((_, unnamed_text, unnamed_guest)) = unnamed_result else {
-            assert!(false, "expected unnamed send to succeed");
-            return;
+            panic!("expected unnamed send to succeed");
         };
         assert_eq!(
             unnamed_text,

@@ -652,7 +652,7 @@ impl SessionControl {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -738,7 +738,7 @@ mod tests {
             let _ = finish_rx.await;
             Ok(())
         });
-        let _ = started_rx.await.expect("started");
+        started_rx.await.expect("started");
         let moves: Vec<_> = (0..120)
             .map(|position| {
                 let events = events.clone();
@@ -924,7 +924,7 @@ mod tests {
                 let _ = finish_rx.await;
                 Ok(())
             });
-            let _ = started_rx.await.expect("started");
+            started_rx.await.expect("started");
             let stale_events = events.clone();
             let stale = control.human_latest(
                 "viewer",
@@ -997,7 +997,7 @@ mod tests {
             let _ = finish_rx.await;
             Ok(())
         });
-        let _ = started_rx.await.expect("started");
+        started_rx.await.expect("started");
         let waiting: Vec<_> = [1, 2]
             .into_iter()
             .map(|position| {
@@ -1277,7 +1277,7 @@ mod tests {
             },
             None,
         );
-        let _ = started_rx.await.expect("started");
+        started_rx.await.expect("started");
         let queued_events = events.clone();
         let queued = control.agent(
             "agent",
@@ -1356,7 +1356,7 @@ mod tests {
             push(&running_events, "human finished");
             Ok(())
         });
-        let _ = started_rx.await.expect("started");
+        started_rx.await.expect("started");
         let queued_events = events.clone();
         let queued = control.human("viewer", move || async move {
             push(&queued_events, "stale human action");
@@ -1400,7 +1400,7 @@ mod tests {
             },
             None,
         );
-        let _ = started_rx.await.expect("started");
+        started_rx.await.expect("started");
         let stale_agent = control.agent(
             "agent",
             move || async move { Ok::<&'static str, SharedError>("stale") },
@@ -1439,7 +1439,7 @@ mod tests {
             },
             None,
         );
-        let _ = started_rx.await.expect("started");
+        started_rx.await.expect("started");
         let queued = control.agent(
             "agent",
             move || async move { Ok::<&'static str, SharedError>("stale") },

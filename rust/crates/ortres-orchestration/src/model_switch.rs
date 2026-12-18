@@ -290,6 +290,7 @@ pub fn model_switch_since(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -579,7 +580,7 @@ mod tests {
         // Fix: use NFC normalization for locale-aware equality, returning Equal to keep stable order
 
         let precomposed = "é".to_string(); // U+00E9
-        let decomposed = format!("e\u{0301}"); // e + combining acute
+        let decomposed = "e\u{0301}".to_string(); // e + combining acute
 
         // Same ID, values é and e+acute – should be considered different order matters, but localeCompare says equal, so stable keeps original order
         // Then strict equality will compare different byte sequences? Actually precomposed vs decomposed are different byte sequences but NFC normalized equal
@@ -668,7 +669,7 @@ mod tests {
         // With NFC locale-aware, IDs equal via NFC, so comparator returns Equal, stable keeps original order, so selections remain [é, e+acute] vs [e+acute, é] different order, and strict ID compare at index0: é vs e+acute different -> not equal (correct per TS keeping order)
 
         let precomposed = "é".to_string();
-        let decomposed = format!("e\u{0301}");
+        let decomposed = "e\u{0301}".to_string();
 
         let selection_a = ModelSelection {
             instance_id: instance_id(),
@@ -714,7 +715,7 @@ mod tests {
 
         // For this regression, we test:
         // - "a\u{FE0F}" vs "a" should be considered equal via localeCompare (VS16 ignorable), so stable sort keeps original order
-        let id_with_vs16 = format!("a\u{FE0F}");
+        let id_with_vs16 = "a\u{FE0F}".to_string();
         let id_a = "a".to_string();
 
         let norm_vs16 = normalize_for_locale_compare(&id_with_vs16);
@@ -813,7 +814,7 @@ mod tests {
         // Node: "a\u{0000}".localeCompare("a") === 0 (Control NUL ignorable)
         // With same value ID a / a\u{0000} order matters, stable keeps original order, strict ID compare different -> not equal
         let id_a = "a".to_string();
-        let id_a_nul = format!("a\u{0000}");
+        let id_a_nul = "a\u{0000}".to_string();
 
         let norm_a = normalize_for_locale_compare(&id_a);
         let norm_a_nul = normalize_for_locale_compare(&id_a_nul);
@@ -863,13 +864,13 @@ mod tests {
         // "\u{FEFF}/compact\u{FEFF}" should be recognized as compaction (BOM trimmed)
         // "\u{0085}/compact\u{0085}" should NOT be recognized (U+0085 not trimmed by JS)
 
-        let bom_compaction = Some(format!("\u{FEFF}/compact\u{FEFF}"));
+        let bom_compaction = Some("\u{FEFF}/compact\u{FEFF}".to_string());
         assert!(
             is_compaction_message(&bom_compaction, &Some(vec![])),
             "BOM should be trimmed per ECMA, /compact with BOM should be compaction"
         );
 
-        let next_line_compaction = Some(format!("\u{0085}/compact\u{0085}"));
+        let next_line_compaction = Some("\u{0085}/compact\u{0085}".to_string());
         assert!(
             !is_compaction_message(&next_line_compaction, &Some(vec![])),
             "U+0085 NEXT LINE should NOT be trimmed per ECMA, so \\u{{0085}}/compact\\u{{0085}} should NOT be compaction"

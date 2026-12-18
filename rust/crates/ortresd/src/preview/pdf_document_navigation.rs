@@ -282,7 +282,7 @@ pub async fn install_pdf_document_navigation<C: CdpSession + 'static>(
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
@@ -321,13 +321,12 @@ mod tests {
                 if method == "Page.getFrameTree" {
                     return Ok(json!({"frameTree": {"frame": {"id": "main"}}}));
                 }
-                if method == "Fetch.fulfillRequest"
+                if (method == "Fetch.fulfillRequest"
                     || method == "Fetch.continueRequest"
-                    || method == "Fetch.failRequest"
+                    || method == "Fetch.failRequest")
+                    && let Some(sender) = state.completed.take()
                 {
-                    if let Some(sender) = state.completed.take() {
-                        let _ = sender.send(json!({"method": method, "params": params}));
-                    }
+                    let _ = sender.send(json!({"method": method, "params": params}));
                 }
                 state.sent.push((method, params));
                 Ok(json!({}))

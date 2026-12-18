@@ -592,7 +592,7 @@ pub fn layer(application_events: Arc<dyn OrchestrationEventStore>) -> EventStore
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod service_tests {
     use std::sync::{Arc, Mutex};
 
@@ -917,7 +917,7 @@ mod service_tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use serde_json::json;
 

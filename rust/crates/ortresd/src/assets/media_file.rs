@@ -492,6 +492,7 @@ pub async fn stream_media_file(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -501,7 +502,7 @@ mod tests {
             "{}",
             MediaFileOpenError {
                 path: "/tmp/x".into(),
-                cause: std::io::Error::new(std::io::ErrorKind::Other, "cause"),
+                cause: std::io::Error::other("cause"),
             }
         );
         assert_eq!(msg, "Failed to open media file '/tmp/x'.");
@@ -510,7 +511,7 @@ mod tests {
             "{}",
             MediaFileReadError {
                 path: "/tmp/x".into(),
-                cause: std::io::Error::new(std::io::ErrorKind::Other, "cause"),
+                cause: std::io::Error::other("cause"),
             }
         );
         assert_eq!(msg, "Failed to read media file '/tmp/x'.");
@@ -519,7 +520,7 @@ mod tests {
             "{}",
             MediaFileStatError {
                 path: "/tmp/x".into(),
-                cause: std::io::Error::new(std::io::ErrorKind::Other, "cause"),
+                cause: std::io::Error::other("cause"),
             }
         );
         assert_eq!(msg, "Failed to read metadata for media file '/tmp/x'.");

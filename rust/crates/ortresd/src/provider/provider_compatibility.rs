@@ -342,6 +342,7 @@ pub fn apply_provider_compatibility(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
@@ -388,9 +389,13 @@ mod tests {
             (None, "unknown"),
         ];
         for (version, expected) in cases {
-            let adv =
-                resolve_provider_compatibility(Some(&[policy.clone()]), "codex", version, "0.0.0")
-                    .unwrap();
+            let adv = resolve_provider_compatibility(
+                Some(std::slice::from_ref(&policy)),
+                "codex",
+                version,
+                "0.0.0",
+            )
+            .unwrap();
             assert_eq!(adv.status, expected, "version {:?}", version);
         }
     }

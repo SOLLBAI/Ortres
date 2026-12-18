@@ -400,7 +400,7 @@ pub fn normalize_server_background_activity_settings(
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -520,8 +520,8 @@ mod tests {
         assert_eq!(resolved.profile, BackgroundActivityProfile::Performance);
         assert_eq!(resolved.automatic_git_fetch_interval, 1_000.0);
         assert_eq!(resolved.provider_health_refresh_interval, 60_000.0);
-        assert_eq!(resolved.pause_when_on_battery, true);
-        assert_eq!(resolved.pause_when_client_low_power, false);
+        assert!(resolved.pause_when_on_battery);
+        assert!(!resolved.pause_when_client_low_power);
         assert!(durations_equal(
             resolved.automatic_git_fetch_interval,
             1_000.0

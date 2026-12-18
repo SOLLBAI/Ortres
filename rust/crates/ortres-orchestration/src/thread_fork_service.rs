@@ -329,7 +329,7 @@ impl ThreadForkServiceV2Shape for ThreadForkServiceV2 {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use serde_json::json;
 
@@ -446,6 +446,7 @@ mod tests {
         Value::Object(input)
     }
 
+    #[allow(clippy::result_large_err)]
     fn plan_fork(
         source_run: &Value,
         projection: &Value,
