@@ -70,6 +70,10 @@ mod payload_signer;
 mod peer_links;
 mod pr_linked_threads;
 mod project_shells;
+mod provider {
+    #[path = "provider_workspace_id.rs"]
+    pub mod provider_workspace_id;
+}
 mod proxy;
 mod request_url;
 mod review_commits;
