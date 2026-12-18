@@ -88,6 +88,8 @@ mod provider {
     pub mod codex_managed_token_protocol;
 }
 mod proxy;
+#[path = "pull_request/pull_request_viewed_files.rs"]
+mod pull_request_viewed_files;
 mod request_url;
 #[path = "provider/reset_credit_coordinator.rs"]
 mod reset_credit_coordinator;
