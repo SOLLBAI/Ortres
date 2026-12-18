@@ -97,6 +97,8 @@ import {
   settleGroupRequest,
   standaloneTurnText,
   startGroupRequest,
+  pauseTeamMembers,
+  resumeMembers,
   stoppedTaskIds,
   teamChatStopReason,
   TEAM_CANCEL_STOP_REASON,
@@ -430,6 +432,8 @@ export function useAgentsWorkspace(input: {
     reportFailure: false,
   });
   const interruptThreadTurnRef = useRef(interruptThreadTurn);
+  // The latest queue dispatch, for callbacks declared before it (a member's Resume).
+  const dispatchQueueRef = useRef<(groupId: string) => void>(() => undefined);
   // The latest settle, for runs a manager's cancel ends from inside a settle.
   const settleGroupSessionRequestRef = useRef<
     (requestId: string, outcome: { succeeded: boolean; text: string; status?: string }) => void
@@ -615,6 +619,8 @@ export function useAgentsWorkspace(input: {
           refName: branch as never,
           startPoint: startPoint as never,
           switchRef: true,
+          // The last task's build output (cargo's target can reach gigabytes) is not this task's.
+          clearCaches: true,
         },
       });
       if (created._tag !== "Success") return forget();
@@ -1058,6 +1064,11 @@ export function useAgentsWorkspace(input: {
     if (next === current) return next;
     stateRef.current = next;
     writeState.current(next);
+    // A resumed member takes the next queued task now, not at the team's next event.
+    const before = current.agents.find((candidate) => candidate.id === id);
+    if (patch.pausedByUser === false && before?.pausedByUser === true && before.groupId !== null) {
+      dispatchQueueRef.current(before.groupId);
+    }
     return next;
   }, []);
 
@@ -2737,6 +2748,9 @@ export function useAgentsWorkspace(input: {
   useEffect(() => {
     settleGroupSessionRequestRef.current = settleGroupSessionRequest;
   }, [settleGroupSessionRequest]);
+  useEffect(() => {
+    dispatchQueueRef.current = dispatchQueue;
+  }, [dispatchQueue]);
 
   const retireOrphanedGroupRequest = useCallback(
     (requestId: string) => {
@@ -2891,12 +2905,18 @@ export function useAgentsWorkspace(input: {
   /**
    * Stop all in the team chat: every running request, and every member session that still runs
    * without one (its start was lost from this view), so nothing keeps working that Stop missed.
+   * Members are paused too, so the manager's next queued tasks wait for the user to resume them.
    */
   const stopTeam = useCallback(
     (groupId: string) => {
-      const current = stateRef.current;
-      const group = current.groups.find((candidate) => candidate.id === groupId);
+      const before = stateRef.current;
+      const group = before.groups.find((candidate) => candidate.id === groupId);
       if (group === undefined) return;
+      const current = pauseTeamMembers(before, group);
+      if (current !== before) {
+        stateRef.current = current;
+        writeState.current(current);
+      }
       const running = workingMembers(current, group);
       const covered = new Set(running.map((member) => member.agent.id));
       // Stop all holds each run for Continue; one member's Stop ends its run as stopped.
@@ -2956,6 +2976,12 @@ export function useAgentsWorkspace(input: {
         latest.set(request.agentId, requestId);
       }
       for (const requestId of closed) dismissInterrupted(requestId);
+      // Continue after Stop all resumes the members it continues.
+      const resumed = resumeMembers(stateRef.current, new Set(latest.keys()));
+      if (resumed !== stateRef.current) {
+        stateRef.current = resumed;
+        writeState.current(resumed);
+      }
       for (const requestId of latest.values()) {
         const held = (stateRef.current.groupRequests ?? []).find(
           (candidate) => candidate.id === requestId,
