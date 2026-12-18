@@ -12,6 +12,7 @@ pub mod dev_proxy;
 pub mod diff_cut_lines;
 pub mod git_config;
 pub mod git_patch_path;
+pub mod git_remote;
 pub mod grep_output;
 pub mod host_classification;
 pub mod image;
