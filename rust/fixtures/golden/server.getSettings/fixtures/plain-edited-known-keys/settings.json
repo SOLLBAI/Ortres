@@ -1,0 +1,40 @@
+// Hand-edited: comments and trailing commas are allowed.
+{
+  "projectSettingsFolded": true,
+  "worktreesDirectory": "  ~/worktrees  ",
+  "responseStreamingMode": "token",
+  "enableProviderUpdateChecks": false,
+  "keepAwakeWhileAgentsWork": false,
+  "e2eeMode": "prefer",
+  "speechAcceleration": "cpu",
+  "defaultRuntimeMode": "approval-required",
+  "compactIdleThreads": "beforeCacheExpires",
+  "hiddenThreadTags": ["wip", 3, "later"],
+  "sidebarAutoSettleAfterDays": 14,
+  "automaticGitFetchInterval": 60000,
+  "defaultTheme": "solarized",
+  "branchNamePrefix": " team ",
+  "textGenerationFallback": "any",
+  "textGenerationModelSelection": {
+    "instanceId": "codex",
+    "model": "gpt-6-luna",
+  },
+  "defaultModelSelection": { "instanceId": "claudeAgent", "model": "claude-sonnet-5-5" },
+  "usageHistoryRetentionDays": "unlimited",
+  "usageModelAliases": { "my-model": "gpt-6-luna" },
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "config": { "enabled": false, "binaryPath": "/opt/codex", "customModels": [] },
+    },
+    "claudeAgent": {
+      "accentColor": " #ff8800 ",
+      "driver": "claudeAgent",
+      "displayName": "  Claude  ",
+      "enabled": false,
+      "config": { "homePath": "/home/fake", "enabled": true },
+    },
+    "pi": { "driver": "pi", "inference": "cloud", "enabled": false },
+    "workPi": { "driver": "pi", "enabled": true, "config": { "enabled": false } },
+  },
+}
