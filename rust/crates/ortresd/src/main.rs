@@ -91,6 +91,8 @@ mod list_delta;
 mod list_entries;
 mod list_folders;
 mod list_refs;
+#[path = "inference/local_engine_adapters/mod.rs"]
+mod local_engine_adapters;
 #[path = "policy/managed_updates.rs"]
 mod managed_updates;
 mod marketplace;
