@@ -70,10 +70,13 @@ function GroupSessionWatcher({
   onEarlyHandoffs,
   onStartQueued,
   onCancelQueued,
+  held = false,
 }: {
   environmentId: string;
   request: WorkspaceGroupRequest & { readonly threadId: string; readonly turnMessageId: string };
   agentName: string;
+  /** The team is held since the app started: nothing new starts until the user lets it go. */
+  held?: boolean;
   onSettle: Settle;
   /** Takes the server lease; false when another client already owns this request. */
   onClaim: (requestId: string) => Promise<boolean>;
@@ -121,6 +124,8 @@ function GroupSessionWatcher({
     if (outcome === null || outcome.kind === "answered" || outcome.kind === "queued") return;
     // The user stopped this run: nothing new goes out, as the stop path has always behaved.
     if (request.stopRequested === true) return;
+    // Held since the app started: hand-offs wait for Continue all (the turn's end sends the rest).
+    if (held) return;
     const dispatched = new Set(request.dispatchedHandoffs ?? []);
     const accepted = calls.filter(
       (call) => call.status === "completed" && !dispatched.has(call.key),
@@ -144,6 +149,7 @@ function GroupSessionWatcher({
     });
   }, [
     calls,
+    held,
     onClaim,
     onEarlyHandoffs,
     outcome,
@@ -169,8 +175,8 @@ function GroupSessionWatcher({
         return;
       }
       // After a restart the server holds the queue until a client starts it; this message is the
-      // team's, so the team starts it once the session is free.
-      if (outcome.held && !outcome.busy && startedQueued.current !== outcome.runId) {
+      // team's, so the team starts it once the session is free and the user let the team go.
+      if (!held && outcome.held && !outcome.busy && startedQueued.current !== outcome.runId) {
         startedQueued.current = outcome.runId;
         onStartQueued(request.threadId, outcome.runId);
       }
@@ -233,6 +239,7 @@ function GroupSessionWatcher({
     calls,
     gateSettle,
     gt,
+    held,
     isDelivering,
     onCancelQueued,
     onClaim,
@@ -260,9 +267,12 @@ export function GroupSessionWatchers({
   onEarlyHandoffs,
   onStartQueued,
   onCancelQueued,
+  heldGroupIds,
 }: {
   environmentId: string;
   requests: ReadonlyArray<WorkspaceGroupRequest>;
+  /** Teams held since the app started (see teamStartupHold). */
+  heldGroupIds?: ReadonlySet<string> | undefined;
   agentNames: ReadonlyMap<string, string>;
   onSettle: Settle;
   /** Takes the server lease; false when another client already owns this request. */
@@ -293,6 +303,7 @@ export function GroupSessionWatchers({
         onEarlyHandoffs={onEarlyHandoffs}
         onStartQueued={onStartQueued}
         onCancelQueued={onCancelQueued}
+        held={heldGroupIds?.has(request.groupId) ?? false}
       />
     ) : null,
   );
