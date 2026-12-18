@@ -105,7 +105,6 @@ import {
   settleGroupRequest,
   standaloneTurnText,
   startGroupRequest,
-  pauseTeamMembers,
   resumeMembers,
   stoppedTaskIds,
   teamChatStopReason,
@@ -3027,20 +3026,16 @@ export function useAgentsWorkspace(input: {
   );
 
   /**
-   * Stop all in the team chat: every running request, and every member session that still runs
-   * without one (its start was lost from this view), so nothing keeps working that Stop missed.
-   * Members are paused too, so the manager's next queued tasks wait for the user to resume them.
+   * Stop all: stops every running request and member session, and holds the team as when the
+   * app opens, until the user continues, resumes, retries or writes in the chat. No member is
+   * paused, so idle members are free again once the team is let go.
    */
   const stopTeam = useCallback(
     (groupId: string) => {
-      const before = stateRef.current;
-      const group = before.groups.find((candidate) => candidate.id === groupId);
+      const current = stateRef.current;
+      const group = current.groups.find((candidate) => candidate.id === groupId);
       if (group === undefined) return;
-      const current = pauseTeamMembers(before, group);
-      if (current !== before) {
-        stateRef.current = current;
-        writeState.current(current);
-      }
+      teamStartupHold.hold(holdScope, groupId);
       const running = workingMembers(current, group);
       const covered = new Set(running.map((member) => member.agent.id));
       // Stop all holds each run for Continue; one member's Stop ends its run as stopped.
@@ -3059,7 +3054,7 @@ export function useAgentsWorkspace(input: {
         });
       }
     },
-    [hookInput.environmentId, stopGroupRequest],
+    [holdScope, hookInput.environmentId, stopGroupRequest],
   );
 
   /** Ends an interrupted member's request as stopped, without continuing it. */
