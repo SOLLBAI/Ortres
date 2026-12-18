@@ -89,8 +89,9 @@ struct Inner {
 pub struct VcsState {
     /// The git Node runs; set once Node reports it, `None` when it runs none.
     git: OnceLock<Option<String>>,
-    /// Node's collation is English, so its `localeCompare` orders paths as ours does.
-    english_collation: OnceLock<bool>,
+    /// Node's collation is ported (`ortres_fs::collation`), so its `localeCompare` orders
+    /// paths as ours does.
+    collation_ported: OnceLock<bool>,
     /// Node's local status caches, for the reads Node asks of ortresd.
     status_caches: crate::vcs_status::caches::Caches,
     /// What ortresd asks of Node.
@@ -106,7 +107,7 @@ impl Default for VcsState {
     fn default() -> Self {
         Self {
             git: OnceLock::new(),
-            english_collation: OnceLock::new(),
+            collation_ported: OnceLock::new(),
             status_caches: Default::default(),
             node: Arc::default(),
             owner: Default::default(),
@@ -121,8 +122,8 @@ impl VcsState {
         let _ = self.git.set(git);
     }
 
-    pub fn set_english_collation(&self, english: bool) {
-        let _ = self.english_collation.set(english);
+    pub fn set_collation_ported(&self, ported: bool) {
+        let _ = self.collation_ported.set(ported);
     }
 
     pub fn status_caches(&self) -> &crate::vcs_status::caches::Caches {
@@ -145,7 +146,7 @@ impl VcsState {
     /// The git to read detailed status with: none until Node reports a ported
     /// collation (`ortres_fs::collation`), since file paths sort by its `localeCompare`.
     pub fn status_git(&self) -> Option<String> {
-        if self.english_collation.get() != Some(&true) {
+        if self.collation_ported.get() != Some(&true) {
             return None;
         }
         self.git()

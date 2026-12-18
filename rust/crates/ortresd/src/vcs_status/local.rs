@@ -50,7 +50,7 @@ pub fn non_repository() -> Value {
 }
 
 /// The `VcsStatusLocalResult` Node sends for `cwd`. Callers must also hold Node's
-/// English collation (file paths sort by `localeCompare`).
+/// collation to be ported (file paths sort by `localeCompare`).
 pub async fn read_local_status(
     caches: &Caches,
     git: &str,

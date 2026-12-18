@@ -478,7 +478,8 @@ pub fn may_hand_back(tag: &str) -> bool {
 /// (`rpc_log`). Only the code is recorded, never the request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandBack {
-    /// The server's collation locale is not English, and the answer is ordered by it.
+    /// The server's collation locale is not ported (`ortres_fs::collation`), and the answer
+    /// is ordered by it.
     Locale,
     /// Node sent no git command ortresd can spawn without a shell.
     NoGit,
@@ -677,7 +678,7 @@ pub fn router(
     let files = state.files.clone();
     let db = state.db.clone();
     let git = state.git.clone();
-    let english_collation = state.english_collation;
+    let collation_ported = state.collation_ported;
     let browse_scopes = scopes.clone();
     let browse_files = files.clone();
     let scopes = Arc::new(scopes);
@@ -929,7 +930,7 @@ pub fn router(
             let files = browse_files.clone();
             async move {
                 require_scope(&scopes, "filesystem:read")?;
-                if !english_collation {
+                if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
                 tokio::task::spawn_blocking(move || {
@@ -954,7 +955,7 @@ pub fn router(
                 let Some(git) = git.as_deref() else {
                     return Err(hand_back_because(HandBack::NoGit));
                 };
-                if !english_collation {
+                if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
                 crate::list_refs::answer(git, &payload)
@@ -1198,7 +1199,7 @@ pub fn router(
                 require_scope(&scopes, "orchestration:read")?;
                 let request = crate::turn_diff::Request::turn(&payload).ok_or_else(gate)?;
                 // Files are ordered by `localeCompare` (apps/server/src/checkpointing/Diffs.ts:34).
-                if !english_collation {
+                if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
                 answer_turn_diff(db, git, request).await
@@ -1213,7 +1214,7 @@ pub fn router(
                 require_scope(&scopes, "orchestration:read")?;
                 let request = crate::turn_diff::Request::full_thread(&payload).ok_or_else(gate)?;
                 // Files are ordered by `localeCompare` (apps/server/src/checkpointing/Diffs.ts:34).
-                if !english_collation {
+                if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
                 answer_turn_diff(db, git, request).await
@@ -1407,8 +1408,8 @@ pub fn router(
             let db = usage_db.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                // `localeCompare` orders the rows; only its English order is ported.
-                if !english_collation {
+                // `localeCompare` orders the rows; only ported collations answer.
+                if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
                 let window = payload["window"].as_str().unwrap_or_default().to_string();
@@ -1512,7 +1513,7 @@ pub fn router(
                     let Some(git) = git.as_deref() else {
                         return Err(hand_back_because(HandBack::NoGit));
                     };
-                    if !english_collation {
+                    if !collation_ported {
                         return Err(hand_back_because(HandBack::Locale));
                     }
                     let cwd = payload["cwd"].as_str().ok_or_else(gate)?;

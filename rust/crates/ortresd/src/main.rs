@@ -418,8 +418,8 @@ async fn serve(
     rpc_log::start(std::path::Path::new(&listen.state_dir));
     let vcs = prepared.vcs.clone();
     vcs.set_git(listen.git_command.clone());
-    let english_collation = ortres_fs::collation::set_node_locale(&listen.collation_locale);
-    vcs.set_english_collation(english_collation);
+    let collation_ported = ortres_fs::collation::set_node_locale(&listen.collation_locale);
+    vcs.set_collation_ported(collation_ported);
     let state = Arc::new(AppState {
         upstream_port: prepared.internal_port,
         secret: prepared.secret.clone(),
@@ -440,7 +440,7 @@ async fn serve(
             listen.migration_head,
         )),
         git: Arc::new(listen.git_command.clone()),
-        english_collation,
+        collation_ported,
         settings: Arc::new(agent_sessions::SettingsSource {
             path: std::path::Path::new(&listen.state_dir).join("settings.json"),
             managed_policy: listen.managed_policy,
