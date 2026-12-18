@@ -8,31 +8,23 @@ license.workspace = true
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 futures = "0.3"
+hex = "0.4"
 hmac = "0.12"
-# The core of @ff-labs/fff-node@0.11.0, which Node loads as fff_c.dll. Its release builds
-# use `zlob`, which needs a Zig toolchain; `ripgrep` is the walker fff-c ships by default.
+jiff.workspace = true
 fff-search = { version = "=0.11.0", default-features = false, features = ["ripgrep"] }
-# Already in the lockfile through fff-search; the HEAD watch of `vcs_branch`.
 notify = "=9.0.0-rc.4"
 ortres-db = { path = "../ortres-db" }
 ortres-fs = { path = "../ortres-fs" }
 ortres-paths = { path = "../ortres-paths" }
 ortres-protocol = { path = "../ortres-protocol" }
 rusqlite = "0.44"
-reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "http2", "rustls-tls-manual-roots"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 sha2 = "0.10"
 subtle = "2.6"
-tokio = { version = "1", default-features = false, features = [
-  "rt",
-  "net",
-  "macros",
-  "sync",
-  "time",
-  "process",
-  "io-util",
-  "signal",
-] }
+tempfile = "3.11"
+tokio = { version = "1", default-features = false, features = ["rt","rt-multi-thread","net","macros","sync","time","process","io-util","signal"] }
 tokio-tungstenite = "0.27"
 uuid = { version = "1", features = ["v4"] }
 
@@ -41,7 +33,6 @@ rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
 pretty_assertions = "1"
-tempfile = "3"
 
 [lints]
 workspace = true
