@@ -88,7 +88,7 @@ use crate::claude_turn_usage::{
     claude_reported_context_windows, normalize_claude_turn_token_usage,
 };
 use crate::mcp_tool_presentation::{McpToolPresentationInput, mcp_tool_presentation};
-use crate::provider_failure::encode_uri_component;
+use crate::provider_failure::{RetryTurnItemStatus, encode_uri_component};
 use crate::provider_failure_text::{ProviderFailureInput, make_provider_failure};
 use crate::text_delta_coalescer::{ProviderTextDeltaCoalescer, ProviderTextDeltaUpdate};
 use crate::tool_activity::dynamic_tool_title;
@@ -334,6 +334,8 @@ struct TurnContext {
     echo: echo::PromptEcho,
     /// `planIds`: plan ids by projection item id.
     plan_ids: HashMap<String, String>,
+    /// The turn's entry of `providerRetries`.
+    provider_retry: Option<retry::ProviderRetryState>,
 }
 
 impl TurnContext {
@@ -760,6 +762,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 input.get("resume") == Some(&Value::Bool(true)),
             ),
             plan_ids: HashMap::new(),
+            provider_retry: None,
         };
 
         // attachTurn
@@ -975,7 +978,20 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.active = Some(context);
             return;
         }
-        // TODO(#967): api_retry.
+        if message_type == "system" && subtype == Some("api_retry") {
+            self.handle_api_retry(&mut context, message);
+            self.active = Some(context);
+            return;
+        }
+        if message_type == "assistant"
+            && message
+                .get("message")
+                .and_then(|inner| inner.get("model"))
+                .and_then(Value::as_str)
+                != Some(CLAUDE_SYNTHETIC_MODEL)
+        {
+            self.complete_provider_retry(&mut context);
+        }
         if is_root_assistant {
             self.apply_assistant_usage(&mut context, message);
         }
@@ -1299,7 +1315,6 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
 
     /// The assistant usage half of `handleSdkMessageFrame` (context usage from snapshots).
     fn apply_assistant_usage(&mut self, context: &mut TurnContext, message: &Value) {
-        // TODO(#967): completeProviderRetry for non-synthetic frames.
         let inner = message.get("message").unwrap_or(&Value::Null);
         let model = inner.get("model").and_then(Value::as_str);
         let Some(snapshot_usage) = inner.get("usage").filter(|usage| !usage.is_null()) else {
@@ -1903,7 +1918,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let result_reset_at = result_failure
             .as_ref()
             .filter(|failure| failure.class == OrchestrationV2ProviderFailureClass::UsageLimit)
-            .and_then(|failure| failure.reset_at.clone());
+            .and_then(|failure| failure.reset_at.clone().flatten());
         let mut reset_times: Vec<Option<String>> = context
             .rate_limit_reset_times
             .iter()
@@ -1939,7 +1954,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let terminal_failure = result_failure.map(|failure| {
             if failure.class == OrchestrationV2ProviderFailureClass::UsageLimit {
                 OrchestrationV2ProviderFailure {
-                    reset_at: reset_at.clone(),
+                    // `{ ...resultFailure, resetAt }`: written even when unknown (`null`).
+                    reset_at: Some(reset_at.clone()),
                     ..failure
                 }
             } else {
@@ -2010,7 +2026,19 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 completed_at,
             );
         }
-        // TODO(#967): provider-retry items and the unread-steer notice.
+        let provider_retry = context.provider_retry.take();
+        if let Some(state) = &provider_retry
+            && status != RuntimeTurnState::Failed
+        {
+            let item_status = match status {
+                RuntimeTurnState::Completed => RetryTurnItemStatus::Completed,
+                RuntimeTurnState::Interrupted => RetryTurnItemStatus::Interrupted,
+                _ => RetryTurnItemStatus::Cancelled,
+            };
+            let item = retry::retry_turn_item(&context, state, item_status, completed_at);
+            self.emit_turn_item(item);
+        }
+        // TODO(#967): the unread-steer notice of an interrupted turn.
         let status_name = runtime_state_name(status);
         let failure_item_ordinal = (status == RuntimeTurnState::Failed).then(|| {
             context.resolve_item_ordinal(&format!("terminal-failure:{}", context.provider_turn_id))
@@ -2126,8 +2154,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                         reset_at: None,
                     })
                 }),
-                retry: None,
-                retry_started_at: None,
+                retry: provider_retry.as_ref().map(|state| state.retry),
+                retry_started_at: provider_retry.as_ref().map(|state| iso(state.started_at)),
                 thread_disposition: ThreadDisposition::Reusable,
                 prompt_dropped: None,
                 child_turns_continue: None,
@@ -2709,6 +2737,8 @@ mod echo;
 mod plans;
 #[path = "claude_session_runtime_requests.rs"]
 mod requests;
+#[path = "claude_session_runtime_retry.rs"]
+mod retry;
 #[path = "claude_session_runtime_stream.rs"]
 mod stream;
 pub use requests::{ClaudePermissionAnswer, ClaudeToolPermissionOutcome};

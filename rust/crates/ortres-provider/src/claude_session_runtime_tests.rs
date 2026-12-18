@@ -1107,6 +1107,11 @@ fn replays_a_rollback_and_a_third_turn() {
     assert_replay("thread_rollback");
 }
 
+#[test]
+fn replays_provider_retries_ending_in_a_usage_limit() {
+    assert_replay("usage_limit");
+}
+
 // ---------------------------------------------------------------------------------------------
 // Prompt-echo gating
 // ---------------------------------------------------------------------------------------------

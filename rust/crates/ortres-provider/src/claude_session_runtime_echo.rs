@@ -93,8 +93,19 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let Some(mode) = self.query.as_ref().map(|query| query.prompt_echo_mode) else {
             return;
         };
-        // TODO(#967): provider-retry recovery (`completeProviderRetry` on `message_start`), steer
-        // acceptance and `nativeWakeStarted` run here.
+        // The API answering again is recovery; judged here, in arrival order, since held
+        // frames are handled later.
+        if str_field(message, "type") == Some("stream_event")
+            && message
+                .get("event")
+                .and_then(|event| str_field(event, "type"))
+                == Some("message_start")
+            && let Some(mut context) = self.active.take()
+        {
+            self.complete_provider_retry(&mut context);
+            self.active = Some(context);
+        }
+        // TODO(#967): steer acceptance and `nativeWakeStarted` run here.
         let gate = self.active.as_ref().and_then(|context| {
             if context.echo.confirmed {
                 None
