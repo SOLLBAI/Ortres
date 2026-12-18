@@ -15,12 +15,11 @@
 //! [`load_saved_rates`] is `loadSavedRates` and the `pricing()` it feeds (Node no longer fetches
 //! rates). [`summary_json`] assembles the `UsageSummary`.
 //!
-//! This is not wired into `server.getUsageSummary` yet: the caller would have to decode each
-//! instance's config and merge its environment as Node does, resolve the Muse binary, know
-//! whether a Cursor API key is stored, and give the summary a warm scan cache's answers.
+//! `crate::usage_instances::answer` wires it into `server.getUsageSummary`: it builds the
+//! instances, proves Muse and Cursor absent, and asks Node whether its service is cold.
 //!
 //! `None` hands back to Node: a directory whose volume id or real path Rust cannot produce as
-//! Node does (every directory on Windows, where `dev:ino` is not read yet), a desktop host scope
+//! Node does, a desktop host scope
 //! (`physicalSourceId`), a Muse installation or a Cursor API key, Pi/Omp `launchArgs`, anything
 //! a reader hands back, a zone [`DayFormatter`] does not cover, and a rates file Rust does not
 //! decode exactly.
@@ -53,7 +52,7 @@ const LOCAL_RATES_SOURCE: &str = "local-cache";
 const MTIME_SLACK_MS: i64 = 36 * 60 * 60 * 1000;
 const DAY_MS: i64 = 86_400_000;
 const MISSING_MESSAGE: &str = "No transcript directory on this environment.";
-/// `Number.MAX_SAFE_INTEGER`: above it `${dev}:${ino}` loses digits in Node.
+/// `Number.MAX_SAFE_INTEGER`: above it `${dev}:${ino}` prints a rounded double in Node.
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 /// What Node reads off the host for a directory. Tests replace these; the defaults are
@@ -94,20 +93,50 @@ pub fn node_volume_id(dir: &str) -> Option<String> {
     let Ok(metadata) = std::fs::metadata(dir) else {
         return Some(String::new());
     };
-    volume_id_of(&metadata)
+    let (dev, ino) = dev_ino(dir, &metadata)?;
+    Some(format!("{}:{}", js_number(dev), js_number(ino)))
+}
+
+/// A `uint64` stat field as Node prints it: stored as a JS number (the nearest double), then
+/// written with the shortest digits that read back as that double, without an exponent below
+/// `1e21`. Rust's `f64` `Display` picks the same digits.
+fn js_number(value: u64) -> String {
+    if value <= MAX_SAFE_INTEGER {
+        value.to_string()
+    } else {
+        #[allow(clippy::cast_precision_loss)]
+        let rounded = value as f64;
+        format!("{rounded}")
+    }
 }
 
 #[cfg(unix)]
-fn volume_id_of(metadata: &std::fs::Metadata) -> Option<String> {
+fn dev_ino(_dir: &str, metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    let (dev, ino) = (metadata.dev(), metadata.ino());
-    (dev <= MAX_SAFE_INTEGER && ino <= MAX_SAFE_INTEGER).then(|| format!("{dev}:{ino}"))
+    Some((metadata.dev(), metadata.ino()))
 }
 
-/// libuv's Windows `st_dev`/`st_ino` need the volume serial and file index, which std does not
-/// expose on stable.
-#[cfg(not(unix))]
-fn volume_id_of(_metadata: &std::fs::Metadata) -> Option<String> {
+/// libuv's Windows stat (`fs__stat_handle`): `st_dev` is the volume serial number and `st_ino`
+/// the file index, read from a handle opened for attributes with backup semantics, as libuv opens
+/// it. `GetFileInformationByHandle` reports both from the same file system queries.
+#[cfg(windows)]
+fn dev_ino(dir: &str, _metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    const FILE_SHARE_ALL: u32 = 0x7;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let file = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_ALL)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)
+        .ok()?;
+    let information = winapi_util::file::information(&file).ok()?;
+    Some((information.volume_serial_number(), information.file_index()))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn dev_ino(_dir: &str, _metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
     None
 }
 
@@ -1254,11 +1283,15 @@ mod tests {
             Some(String::new())
         );
         let existing = node_volume_id(temp.path().to_str().unwrap());
-        if cfg!(unix) {
-            assert!(existing.is_some_and(|id| id.contains(':')));
-        } else {
-            assert_eq!(existing, None);
-        }
+        assert!(existing.is_some_and(|id| id.contains(':')));
+    }
+
+    #[test]
+    fn stat_numbers_print_as_node_prints_them() {
+        assert_eq!(js_number(MAX_SAFE_INTEGER), "9007199254740991");
+        assert_eq!(js_number(9_007_199_254_740_993), "9007199254740992");
+        assert_eq!(js_number(12_947_848_930_105_524), "12947848930105524");
+        assert_eq!(js_number(u64::MAX), "18446744073709552000");
     }
 
     fn codex(session: &str, timestamp_ms: i64, output: u64) -> UsageRecord {

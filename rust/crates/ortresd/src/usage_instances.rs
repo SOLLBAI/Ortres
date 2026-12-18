@@ -1,0 +1,896 @@
+//! What `server.getUsageSummary` reads off the host before it scans, as
+//! `UsageService` (apps/server/src/usage/UsageService.ts) builds it in Node: every built-in usage
+//! driver's instances (`usageInstances`), whether a Muse binary resolves
+//! (`MuseUsageHome.resolve`), whether a Cursor instance has an API key
+//! (`CursorUsageAccounts.scan`) and the host id. `None` hands the request to Node.
+//!
+//! Each instance's config is decoded only as far as this port can promise Node's
+//! `Schema.decodeUnknownOption(driver.configSchema)`: a field it does not check exactly (a
+//! `customModels` entry that is not a string, say) hands back. The environment is Node's own
+//! (`HostProcess.Environment`): ortresd's, which Node inherits, with the `ORTRES_`/`T3CODE_`
+//! aliases `bin.ts` applies. A sensitive variable, whose value is a stored secret, hands back.
+
+use crate::list_folders::is_js_space;
+use crate::usage_codex::CodexDirectoryConfig;
+use crate::usage_service::{DriverInstances, UsageInstance};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::path::Path;
+
+/// `HOME_PATH_VARIABLES` (pathExpansion.ts): values `expandHomeVariable` expands.
+const HOME_PATH_VARIABLES: [&str; 3] = ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME"];
+
+/// Node's process environment, as an ordered list of names and values.
+pub type HostEnvironment = Vec<(String, String)>;
+
+/// What the host gives every instance.
+pub struct Host<'a> {
+    /// `HostProcess.Environment`.
+    pub environment: &'a HostEnvironment,
+    /// `HostProcess.HomeDirectory` (the sidecar's `homeDir`).
+    pub home: &'a str,
+    /// `ServerConfig.secretsDir`.
+    pub secrets_dir: &'a Path,
+    /// `process.platform === "win32"`.
+    pub windows: bool,
+}
+
+/// Node's process environment: this process's, with `applyOrtresEnvAliases`. `None` when a name
+/// or value is not UTF-8 (Node would read it lossily) or an AppImage runtime is set
+/// (`stripAppImageRuntimeEnv` rewrites it).
+pub fn node_environment() -> Option<HostEnvironment> {
+    let mut list: ortres_shared::ortres_env::EnvList = Vec::new();
+    for (name, value) in std::env::vars_os() {
+        list.push((name.into_string().ok()?, Some(value.into_string().ok()?)));
+    }
+    if list
+        .iter()
+        .any(|(name, _)| name == "APPIMAGE" || name == "APPDIR")
+    {
+        return None;
+    }
+    ortres_shared::ortres_env::apply_ortres_env_aliases(&mut list, &mut |_| {});
+    Some(
+        list.into_iter()
+            .filter_map(|(name, value)| Some((name, value?)))
+            .collect(),
+    )
+}
+
+/// JavaScript's `String.prototype.trim`.
+fn js_trim(text: &str) -> &str {
+    text.trim_matches(is_js_space)
+}
+
+fn lookup<'a>(environment: &'a HostEnvironment, name: &str) -> Option<&'a str> {
+    environment
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+/// The usage host id: a trimmed `ORTRES_HOST_ID`, else the trimmed `<baseDir>/usage-host-id`
+/// Node wrote at startup. `None` when Node would fall back to the hostname.
+pub fn host_id(environment: &HostEnvironment, base_dir: &Path) -> Option<String> {
+    if let Some(explicit) = lookup(environment, "ORTRES_HOST_ID").map(js_trim)
+        && !explicit.is_empty()
+    {
+        return Some(explicit.to_string());
+    }
+    let raw = std::fs::read(base_dir.join("usage-host-id")).ok()?;
+    let text = String::from_utf8(raw).ok()?;
+    let trimmed = js_trim(&text);
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// A canonical array index, which `Object.entries` lists before every other key.
+fn is_array_index(key: &str) -> bool {
+    key.parse::<u32>()
+        .is_ok_and(|index| index != u32::MAX && index.to_string() == key)
+}
+
+/// One instance's config and environment entries, as `usageInstances` reads them.
+struct Entry<'a> {
+    instance_id: String,
+    config: Option<&'a Value>,
+    environment: Option<&'a Vec<Value>>,
+}
+
+/// `Object.entries(settings.providerInstances)` for `driver`, then the driver's default instance.
+fn entries<'a>(instances: &'a Map<String, Value>, driver: &str) -> Option<Vec<Entry<'a>>> {
+    let mut out = Vec::new();
+    for (id, instance) in instances {
+        let instance = instance.as_object()?;
+        if instance.get("driver").and_then(Value::as_str)? != driver {
+            continue;
+        }
+        let environment = match instance.get("environment") {
+            None => None,
+            Some(value) => Some(value.as_array()?),
+        };
+        out.push(Entry {
+            instance_id: id.clone(),
+            config: instance.get("config").filter(|config| !config.is_null()),
+            environment,
+        });
+    }
+    out.push(Entry {
+        instance_id: driver.to_string(),
+        config: None,
+        environment: None,
+    });
+    Some(out)
+}
+
+/// `mergeProviderInstanceEnvironment(instance.environment, hostEnvironment)`. Without variables
+/// Node hands out `process.env` itself, which reads names without regard to case on Windows;
+/// those instances also get each name's upper-case spelling.
+fn merged_environment(
+    variables: Option<&Vec<Value>>,
+    host: &Host<'_>,
+) -> Option<HashMap<String, String>> {
+    let mut next: Vec<(String, String)> = host.environment.clone();
+    let variables = variables.filter(|variables| !variables.is_empty());
+    match variables {
+        None => {
+            let mut map: HashMap<String, String> = next.into_iter().collect();
+            if host.windows {
+                let names: Vec<(String, String)> = map
+                    .iter()
+                    .map(|(name, value)| (name.to_uppercase(), value.clone()))
+                    .collect();
+                for (upper, value) in names {
+                    map.entry(upper).or_insert(value);
+                }
+            }
+            Some(map)
+        }
+        Some(variables) => {
+            for variable in variables {
+                let variable = variable.as_object()?;
+                // A stored secret: its value is not in the file.
+                if variable.get("sensitive").and_then(Value::as_bool) != Some(false)
+                    || variable.contains_key("secret")
+                {
+                    return None;
+                }
+                let name = variable.get("name")?.as_str()?;
+                let value = variable.get("value")?.as_str()?;
+                let name = if host.windows {
+                    name.to_uppercase()
+                } else {
+                    name.to_string()
+                };
+                if host.windows {
+                    next.retain(|(key, _)| key.to_uppercase() != name);
+                } else {
+                    next.retain(|(key, _)| *key != name);
+                }
+                let value = if HOME_PATH_VARIABLES.contains(&name.as_str()) {
+                    ortres_paths::expand_home_path(value, host.home)
+                } else {
+                    value.to_string()
+                };
+                next.push((name, value));
+            }
+            Some(next.into_iter().collect())
+        }
+    }
+}
+
+/// A decoded config: each field present, by name.
+type Decoded = HashMap<String, Value>;
+
+/// A config field's decoded value, or `Err(())` when Rust cannot promise Node's decode.
+type Field<T> = Result<Option<T>, ()>;
+
+/// Each field one of the decoded configs below checks.
+#[derive(Clone, Copy)]
+enum Kind {
+    Boolean,
+    /// `Schema.String`.
+    String,
+    /// `TrimmedString` and `makeBinaryPathSetting`.
+    Trimmed,
+    Literals(&'static [&'static str]),
+    /// Claude's `autoCompactWindow`: `TrimmedString` matching `^(?:|[1-9]\d{5}|1000000)$`.
+    AutoCompactWindow,
+    /// `Schema.Array(CustomModelSetting)`: only string entries are read here.
+    CustomModels,
+}
+
+/// `Schema.decodeUnknownOption(schema)(config ?? {})` for a struct of `fields`, giving each
+/// field's decoded value (`Value::Null` when absent). `Ok(None)`: the decode fails. `Err`: hand
+/// back.
+fn decode(config: Option<&Value>, fields: &[(&str, Kind)]) -> Result<Option<Decoded>, ()> {
+    let empty = Map::new();
+    let config = match config {
+        None => &empty,
+        Some(Value::Object(config)) => config,
+        Some(_) => return Ok(None),
+    };
+    let mut decoded = HashMap::new();
+    for (name, kind) in fields {
+        let Some(value) = config.get(*name) else {
+            continue;
+        };
+        let field: Field<Value> = match (kind, value) {
+            (Kind::Boolean, Value::Bool(_)) => Ok(Some(value.clone())),
+            (Kind::String, Value::String(_)) => Ok(Some(value.clone())),
+            (Kind::Trimmed, Value::String(text)) => Ok(Some(Value::String(js_trim(text).into()))),
+            (Kind::Literals(allowed), Value::String(text)) => {
+                Ok(allowed.contains(&text.as_str()).then(|| value.clone()))
+            }
+            (Kind::AutoCompactWindow, Value::String(text)) => {
+                let trimmed = js_trim(text);
+                let digits = trimmed.chars().all(|c| c.is_ascii_digit());
+                let valid = trimmed.is_empty()
+                    || trimmed == "1000000"
+                    || (digits && trimmed.len() == 6 && !trimmed.starts_with('0'));
+                Ok(valid.then(|| Value::String(trimmed.into())))
+            }
+            (Kind::CustomModels, Value::Array(items)) => {
+                if items.iter().all(Value::is_string) {
+                    Ok(Some(value.clone()))
+                } else if items
+                    .iter()
+                    .all(|item| item.is_string() || item.is_object())
+                {
+                    // `CustomModelEntry` is not checked here.
+                    Err(())
+                } else {
+                    Ok(None)
+                }
+            }
+            _ => Ok(None),
+        };
+        match field? {
+            Some(value) => {
+                decoded.insert((*name).to_string(), value);
+            }
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(decoded))
+}
+
+const ENABLED: (&str, Kind) = ("enabled", Kind::Boolean);
+const BINARY_PATH: (&str, Kind) = ("binaryPath", Kind::Trimmed);
+const CUSTOM_MODELS: (&str, Kind) = ("customModels", Kind::CustomModels);
+const TOOL_PROFILES: &[&str] = &["auto", "full", "lean"];
+
+/// `ClaudeSettings`.
+const CLAUDE_FIELDS: &[(&str, Kind)] = &[
+    ENABLED,
+    BINARY_PATH,
+    ("homePath", Kind::Trimmed),
+    CUSTOM_MODELS,
+    ("launchArgs", Kind::String),
+    ("autoCompactWindow", Kind::AutoCompactWindow),
+    (
+        "idleCompaction",
+        Kind::Literals(&["default", "onReturn", "beforeCacheExpires", "off"]),
+    ),
+];
+
+/// `CodexSettings`.
+const CODEX_FIELDS: &[(&str, Kind)] = &[
+    ("setupMode", Kind::Literals(&["managed", "existing"])),
+    ENABLED,
+    BINARY_PATH,
+    ("homePath", Kind::Trimmed),
+    ("shadowHomePath", Kind::Trimmed),
+    ("launchArgs", Kind::Trimmed),
+    CUSTOM_MODELS,
+];
+
+/// `PiSettings` and `OmpSettings`.
+const PI_FIELDS: &[(&str, Kind)] = &[
+    ENABLED,
+    BINARY_PATH,
+    ("launchArgs", Kind::Trimmed),
+    ("toolProfile", Kind::Literals(TOOL_PROFILES)),
+    CUSTOM_MODELS,
+];
+
+/// `MuseSettings`.
+const MUSE_FIELDS: &[(&str, Kind)] = &[ENABLED, BINARY_PATH, CUSTOM_MODELS];
+
+fn text(decoded: &HashMap<String, Value>, name: &str) -> String {
+    decoded
+        .get(name)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Every built-in usage driver's instances as `usageInstances` builds them from `settings`
+/// (`server.getSettings`'s answer, whose instance configs are as stored), with
+/// `muse_installed` and `cursor_has_api_key` filled in.
+pub fn driver_instances(settings: &Value, host: &Host<'_>) -> Option<DriverInstances> {
+    let empty = Map::new();
+    let configured = match settings.get("providerInstances") {
+        None => &empty,
+        Some(value) => value.as_object()?,
+    };
+    if configured.keys().any(|key| is_array_index(key)) {
+        return None;
+    }
+    let instances = |driver: &str| -> Option<Vec<(UsageInstance, Option<&Value>)>> {
+        entries(configured, driver)?
+            .into_iter()
+            .map(|entry| {
+                Some((
+                    UsageInstance {
+                        environment: merged_environment(entry.environment, host)?,
+                        instance_id: entry.instance_id,
+                    },
+                    entry.config,
+                ))
+            })
+            .collect()
+    };
+    let plain = |driver: &str| -> Option<Vec<UsageInstance>> {
+        Some(
+            instances(driver)?
+                .into_iter()
+                .map(|(instance, _)| instance)
+                .collect(),
+        )
+    };
+    let decoded =
+        |driver: &str, fields: &[(&str, Kind)]| -> Option<Vec<(UsageInstance, Option<Decoded>)>> {
+            instances(driver)?
+                .into_iter()
+                .map(|(instance, config)| Some((instance, decode(config, fields).ok()?)))
+                .collect()
+        };
+
+    let claude = decoded("claudeAgent", CLAUDE_FIELDS)?
+        .into_iter()
+        .map(|(instance, config)| (instance, config.map(|config| text(&config, "homePath"))))
+        .collect();
+    let codex = decoded("codex", CODEX_FIELDS)?
+        .into_iter()
+        .map(|(instance, config)| {
+            let config = config.map(|config| CodexDirectoryConfig {
+                setup_mode: text(&config, "setupMode"),
+                home_path: text(&config, "homePath"),
+            });
+            (instance, config)
+        })
+        .collect();
+    let launch_args = |driver: &str| -> Option<Vec<(UsageInstance, Option<String>)>> {
+        Some(
+            decoded(driver, PI_FIELDS)?
+                .into_iter()
+                .map(|(instance, config)| {
+                    (instance, config.map(|config| text(&config, "launchArgs")))
+                })
+                .collect(),
+        )
+    };
+    let muse = decoded("muse", MUSE_FIELDS)?;
+    let mut muse_installed = false;
+    for (instance, config) in &muse {
+        // `config?.binaryPath ?? "muse"`; `makeBinaryPathSetting` turns "" into "muse".
+        let binary = config
+            .as_ref()
+            .map(|config| text(config, "binaryPath"))
+            .filter(|binary| !binary.is_empty())
+            .unwrap_or_else(|| "muse".to_string());
+        let binary = ortres_paths::expand_home_path(&binary, host.home);
+        if may_resolve_executable(&binary, &instance.environment, host.windows)? {
+            muse_installed = true;
+        }
+    }
+    let cursor = plain("cursor")?;
+    let mut cursor_has_api_key = false;
+    for instance in &cursor {
+        if instance
+            .env("CURSOR_API_KEY")
+            .is_some_and(|key| !js_trim(key).is_empty())
+            || may_have_stored_cursor_key(host.secrets_dir, &instance.instance_id)
+        {
+            cursor_has_api_key = true;
+        }
+    }
+    Some(DriverInstances {
+        claude,
+        codex,
+        grok: plain("grok")?,
+        pi: launch_args("pi")?,
+        omp: launch_args("omp")?,
+        opencode: plain("opencode")?,
+        muse_installed: Some(muse_installed),
+        antigravity: plain("antigravity")?,
+        cursor_has_api_key: Some(cursor_has_api_key),
+        kilo: plain("acpRegistry")?,
+    })
+}
+
+/// Whether `ProviderCredentialStore.make("cursor", instanceId).get` may find a stored sign-in:
+/// anything but a missing `<secretsDir>/provider-auth-<sha256>.bin`. The file is never read.
+fn may_have_stored_cursor_key(secrets_dir: &Path, instance_id: &str) -> bool {
+    let driver = "cursor";
+    let binding = format!("{}:{driver}{instance_id}", driver.len());
+    let hash = hex::encode(Sha256::digest(binding.as_bytes()));
+    let path = secrets_dir.join(format!("provider-auth-{hash}.bin"));
+    !matches!(
+        std::fs::symlink_metadata(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
+/// The probe environment's `PATH` and `PATHEXT` as `resolveSpawnExecutableWithNode` reads them.
+/// Muse's reader merges the instance's variables onto the host's again, so on Windows every name
+/// is upper-cased; two spellings with different values hand back.
+fn probe_variable(
+    environment: &HashMap<String, String>,
+    name: &str,
+    windows: bool,
+) -> Result<Option<String>, ()> {
+    if !windows {
+        if name == "PATH" {
+            for spelling in ["PATH", "Path", "path"] {
+                if let Some(value) = environment.get(spelling) {
+                    return Ok(Some(value.clone()));
+                }
+            }
+            return Ok(None);
+        }
+        return Ok(environment.get(name).cloned());
+    }
+    let mut found: Option<&String> = None;
+    for (key, value) in environment {
+        if key.to_uppercase() != name {
+            continue;
+        }
+        match found {
+            Some(previous) if previous != value => return Err(()),
+            _ => found = Some(value),
+        }
+    }
+    Ok(found.cloned())
+}
+
+/// `resolveWindowsPathExtensions`.
+fn windows_path_extensions(raw: Option<&str>) -> Vec<String> {
+    let fallback = || {
+        [".COM", ".EXE", ".BAT", ".CMD"]
+            .map(str::to_string)
+            .to_vec()
+    };
+    let Some(raw) = raw.filter(|raw| !raw.is_empty()) else {
+        return fallback();
+    };
+    let mut parsed: Vec<String> = Vec::new();
+    for entry in raw.split(';') {
+        let trimmed = js_trim(entry);
+        if trimmed.is_empty() {
+            continue;
+        }
+        let upper = trimmed.to_uppercase();
+        let extension = if upper.starts_with('.') {
+            upper
+        } else {
+            format!(".{upper}")
+        };
+        if !parsed.contains(&extension) {
+            parsed.push(extension);
+        }
+    }
+    if parsed.is_empty() {
+        fallback()
+    } else {
+        parsed
+    }
+}
+
+/// `resolveCommandCandidates`, without the lower-case spellings: Windows names match without
+/// regard to ASCII case.
+fn command_candidates(command: &str, extensions: &[String], windows: bool) -> Vec<String> {
+    if !windows {
+        return vec![command.to_string()];
+    }
+    let extension = Path::new(command)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| format!(".{}", extension.to_uppercase()));
+    if let Some(extension) = extension
+        && extensions.contains(&extension)
+    {
+        return vec![command.to_string()];
+    }
+    extensions
+        .iter()
+        .map(|extension| format!("{command}{extension}"))
+        .collect()
+}
+
+/// Whether anything stands at `path` (a dangling link included). `None` when that is unknown.
+fn exists(path: &Path) -> Option<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Some(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
+/// Whether `SpawnExecutableResolution` (`resolveSpawnExecutableWithNode`) may resolve `command`
+/// in Muse's probe environment. `Some(false)` only when no candidate path it would test exists at
+/// all, which no executable check can turn into a match; `None` hands back.
+fn may_resolve_executable(
+    command: &str,
+    environment: &HashMap<String, String>,
+    windows: bool,
+) -> Option<bool> {
+    let extensions = if windows {
+        windows_path_extensions(
+            probe_variable(environment, "PATHEXT", true)
+                .ok()?
+                .as_deref(),
+        )
+    } else {
+        Vec::new()
+    };
+    let candidates = command_candidates(command, &extensions, windows);
+    if command.contains('/') || command.contains('\\') {
+        // Relative to the server's working directory, or normalized by `path.join`.
+        let path = Path::new(command);
+        if !path.is_absolute()
+            || path.components().any(|component| {
+                matches!(
+                    component,
+                    std::path::Component::ParentDir | std::path::Component::CurDir
+                )
+            })
+        {
+            return None;
+        }
+        for candidate in &candidates {
+            if exists(Path::new(candidate))? {
+                return Some(true);
+            }
+        }
+        return Some(false);
+    }
+    let path_value = probe_variable(environment, "PATH", windows)
+        .ok()?
+        .unwrap_or_default();
+    let delimiter = if windows { ';' } else { ':' };
+    for entry in path_value.split(delimiter) {
+        let entry = if windows {
+            js_trim(entry).trim_matches('"')
+        } else {
+            entry
+        };
+        if entry.is_empty() {
+            // A raw empty POSIX component of a nonempty PATH is the working directory.
+            if !windows && !path_value.is_empty() {
+                return None;
+            }
+            continue;
+        }
+        let directory = Path::new(entry);
+        if !directory.is_absolute() {
+            return None;
+        }
+        for candidate in &candidates {
+            if exists(&directory.join(candidate))? {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
+}
+
+/// The `NodeCall` tag of `OrtresdUsagePlan.makeHandlers` (apps/server/src/ortresd).
+const USAGE_SUMMARY_PLAN: &str = "usageSummaryPlan";
+/// The plan only checks Node's caches and reads its registries.
+const PLAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What a `server.getUsageSummary` answer reads besides its payload.
+pub struct SummarySources {
+    pub settings: std::sync::Arc<crate::agent_sessions::SettingsSource>,
+    pub files: std::sync::Arc<ortres_fs::metadata::MetadataHost>,
+    pub db: std::sync::Arc<crate::db::Store>,
+    pub node: std::sync::Arc<crate::node_calls::NodeCalls>,
+}
+
+/// Everything read off the host before Node is asked.
+struct Prepared {
+    settings: Value,
+    instances: DriverInstances,
+    host_id: String,
+    desktop_host_scope: Option<String>,
+}
+
+fn prepare(sources: &SummarySources) -> Option<Prepared> {
+    let settings = crate::server_settings::get_settings(
+        &sources.settings.path,
+        sources.settings.managed_policy,
+        crate::server_settings::SettingsClient::default(),
+    )?;
+    let environment = node_environment()?;
+    let state_dir = &sources.files.server.state_dir;
+    let host = Host {
+        environment: &environment,
+        home: &sources.files.home,
+        secrets_dir: &sources.files.server.secrets_dir,
+        windows: cfg!(windows),
+    };
+    let instances = driver_instances(&settings, &host)?;
+    if instances.muse_installed != Some(false) || instances.cursor_has_api_key != Some(false) {
+        return None;
+    }
+    Some(Prepared {
+        host_id: host_id(&environment, state_dir.parent()?)?,
+        desktop_host_scope: lookup(&environment, "ORTRES_DESKTOP_HOST_SCOPE").map(str::to_string),
+        settings,
+        instances,
+    })
+}
+
+fn now_millis() -> Option<f64> {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(since.as_millis() as f64)
+}
+
+/// `server.getUsageSummary` for a payload `usage_summary::window_error` does not reject, as a
+/// cold `UsageService` answers it. Node is asked last, through `usageSummaryPlan`, for the local
+/// models and whether its usage service is cold; a warm one (a scan cache loaded, saved or being
+/// filled) answers from what it saved, which this port does not read. `None` hands back.
+pub async fn answer(payload: Value, sources: SummarySources) -> Option<Value> {
+    let started = std::time::Instant::now();
+    let sources = std::sync::Arc::new(sources);
+    let prepared = {
+        let sources = sources.clone();
+        tokio::task::spawn_blocking(move || prepare(&sources))
+            .await
+            .ok()??
+    };
+    let plan = sources
+        .node
+        .call(USAGE_SUMMARY_PLAN, payload.clone(), PLAN_TIMEOUT)
+        .await
+        .ok()?;
+    if plan.get("cold") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    let local_models = plan
+        .get("localModels")?
+        .as_array()?
+        .iter()
+        .map(|model| model.as_str().map(str::to_string))
+        .collect::<Option<std::collections::HashSet<String>>>()?;
+    tokio::task::spawn_blocking(move || {
+        let history = sources.db.open_separate();
+        let state_dir = sources.files.server.state_dir.to_str()?;
+        let parts = crate::usage_service::scan_summary(
+            &crate::usage_service::UsageScan {
+                payload: &payload,
+                settings: &prepared.settings,
+                instances: &prepared.instances,
+                desktop_host_scope: prepared.desktop_host_scope.as_deref(),
+                home_directory: &sources.files.home,
+                host_id: &prepared.host_id,
+                local_models: &local_models,
+                state_dir,
+                codex_history: history.as_ref().map(ortres_db::Database::connection),
+            },
+            &crate::usage_service::HostReads::default(),
+        )?;
+        let read_at = crate::iso::format(now_millis()?)?;
+        let duration = u64::try_from(started.elapsed().as_millis()).ok()?;
+        crate::usage_service::summary_json(
+            &payload,
+            parts.buckets,
+            parts.sources,
+            parts.pricing,
+            &read_at,
+            duration,
+        )
+    })
+    .await
+    .ok()?
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn host_with<'a>(
+        environment: &'a HostEnvironment,
+        home: &'a str,
+        secrets: &'a Path,
+        windows: bool,
+    ) -> Host<'a> {
+        Host {
+            environment,
+            home,
+            secrets_dir: secrets,
+            windows,
+        }
+    }
+
+    #[test]
+    fn decodes_configs_as_node_does() {
+        let fields = CLAUDE_FIELDS;
+        let decoded = decode(Some(&json!({"homePath": "  ~/c  ", "other": 1})), fields)
+            .unwrap()
+            .unwrap();
+        assert_eq!(decoded["homePath"], "~/c");
+        // A wrong type fails Node's decode, so the reader sees no config.
+        assert_eq!(decode(Some(&json!({"enabled": "yes"})), fields), Ok(None));
+        assert_eq!(
+            decode(Some(&json!({"autoCompactWindow": "99999"})), fields),
+            Ok(None)
+        );
+        assert!(
+            decode(Some(&json!({"autoCompactWindow": " 300000 "})), fields)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            decode(Some(&json!({"idleCompaction": "never"})), fields),
+            Ok(None)
+        );
+        assert!(
+            decode(Some(&json!({"customModels": ["a"]})), fields)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            decode(Some(&json!({"customModels": [{"slug": "a"}]})), fields),
+            Err(())
+        );
+        assert_eq!(decode(Some(&json!("text")), fields), Ok(None));
+        assert!(decode(None, fields).unwrap().unwrap().is_empty());
+    }
+
+    #[test]
+    fn builds_instances_with_defaults_last_and_merged_environments() {
+        let dir = tempfile::tempdir().unwrap();
+        let environment: HostEnvironment = vec![
+            ("PATH".into(), String::new()),
+            ("Codex_Home".into(), "/h".into()),
+        ];
+        let settings = json!({"providerInstances": {
+            "work": {"driver": "claudeAgent", "config": {"homePath": " /w "},
+                     "environment": [{"name": "CLAUDE_CONFIG_DIR", "value": "~/x", "sensitive": false}]},
+            "cx": {"driver": "codex", "config": {"setupMode": "managed", "homePath": "/c"}},
+            "p": {"driver": "pi", "config": {"launchArgs": " --x "}}
+        }});
+        let host = host_with(&environment, "/home/u", dir.path(), false);
+        let instances = driver_instances(&settings, &host).unwrap();
+        assert_eq!(instances.claude.len(), 2);
+        assert_eq!(instances.claude[0].0.instance_id, "work");
+        assert_eq!(instances.claude[0].1.as_deref(), Some("/w"));
+        assert_eq!(
+            instances.claude[0].0.env("CLAUDE_CONFIG_DIR"),
+            Some(ortres_paths::expand_home_path("~/x", "/home/u").as_str())
+        );
+        assert_eq!(instances.claude[1].0.instance_id, "claudeAgent");
+        assert_eq!(instances.claude[1].1.as_deref(), Some(""));
+        assert_eq!(instances.codex[0].1.as_ref().unwrap().setup_mode, "managed");
+        assert_eq!(instances.pi[0].1.as_deref(), Some("--x"));
+        assert_eq!(instances.kilo[0].instance_id, "acpRegistry");
+        assert_eq!(instances.muse_installed, Some(false));
+        assert_eq!(instances.cursor_has_api_key, Some(false));
+        // `process.env` reads names without regard to case on Windows.
+        let host = host_with(&environment, "/home/u", dir.path(), true);
+        let instances = driver_instances(&json!({}), &host).unwrap();
+        assert_eq!(instances.codex[0].0.env("CODEX_HOME"), Some("/h"));
+    }
+
+    #[test]
+    fn hands_back_secrets_numeric_ids_and_unchecked_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let environment: HostEnvironment = vec![("PATH".into(), String::new())];
+        let host = host_with(&environment, "/home/u", dir.path(), false);
+        for settings in [
+            json!({"providerInstances": {"a": {"driver": "grok",
+                "environment": [{"name": "X", "value": "", "sensitive": true, "valueRedacted": true}]}}}),
+            json!({"providerInstances": {"1": {"driver": "grok"}}}),
+            json!({"providerInstances": {"a": {"driver": "muse",
+                "config": {"customModels": [{"slug": "m"}]}}}}),
+        ] {
+            assert!(driver_instances(&settings, &host).is_none(), "{settings}");
+        }
+    }
+
+    #[test]
+    fn finds_cursor_keys_by_environment_or_stored_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let environment: HostEnvironment = vec![("CURSOR_API_KEY".into(), " k ".into())];
+        let host = host_with(&environment, "/home/u", dir.path(), false);
+        let instances = driver_instances(&json!({}), &host).unwrap();
+        assert_eq!(instances.cursor_has_api_key, Some(true));
+
+        let environment: HostEnvironment = vec![("CURSOR_API_KEY".into(), " ".into())];
+        let host = host_with(&environment, "/home/u", dir.path(), false);
+        assert_eq!(
+            driver_instances(&json!({}), &host)
+                .unwrap()
+                .cursor_has_api_key,
+            Some(false)
+        );
+        // sha256("6:cursorcursor"), as `ProviderCredentialStore.make` names it.
+        let hash = hex::encode(Sha256::digest(b"6:cursorcursor"));
+        std::fs::write(dir.path().join(format!("provider-auth-{hash}.bin")), b"x").unwrap();
+        assert_eq!(
+            driver_instances(&json!({}), &host)
+                .unwrap()
+                .cursor_has_api_key,
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn muse_counts_as_installed_when_any_candidate_exists() {
+        let bin = tempfile::tempdir().unwrap();
+        let path = bin.path().to_str().unwrap().to_string();
+        let windows = cfg!(windows);
+        let environment: HashMap<String, String> = [("PATH".to_string(), path.clone())].into();
+        assert_eq!(
+            may_resolve_executable("muse", &environment, windows),
+            Some(false)
+        );
+        let name = if windows { "muse.EXE" } else { "muse" };
+        std::fs::write(bin.path().join(name), b"").unwrap();
+        assert_eq!(
+            may_resolve_executable("muse", &environment, windows),
+            Some(true)
+        );
+        // An explicit path is tested as is; a relative one depends on the working directory.
+        let explicit = bin.path().join("muse").to_str().unwrap().to_string();
+        assert_eq!(
+            may_resolve_executable(&explicit, &environment, windows),
+            Some(true)
+        );
+        assert_eq!(
+            may_resolve_executable("./muse", &environment, windows),
+            None
+        );
+        if !windows {
+            let environment: HashMap<String, String> =
+                [("PATH".to_string(), format!("{path}::/x"))].into();
+            assert_eq!(may_resolve_executable("muse", &environment, false), None);
+        }
+    }
+
+    #[test]
+    fn reads_path_extensions_and_candidates_like_node() {
+        assert_eq!(
+            windows_path_extensions(Some(" exe ;.Cmd;;.EXE")),
+            vec![".EXE".to_string(), ".CMD".to_string()]
+        );
+        assert_eq!(windows_path_extensions(Some("")).len(), 4);
+        let extensions = windows_path_extensions(None);
+        assert_eq!(
+            command_candidates("muse", &extensions, true),
+            vec!["muse.COM", "muse.EXE", "muse.BAT", "muse.CMD"]
+        );
+        assert_eq!(
+            command_candidates("muse.exe", &extensions, true),
+            vec!["muse.exe"]
+        );
+    }
+
+    #[test]
+    fn reads_the_host_id_as_node_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let none: HostEnvironment = Vec::new();
+        assert_eq!(host_id(&none, dir.path()), None);
+        std::fs::write(dir.path().join("usage-host-id"), "  box\n").unwrap();
+        assert_eq!(host_id(&none, dir.path()).as_deref(), Some("box"));
+        let explicit: HostEnvironment = vec![("ORTRES_HOST_ID".into(), " id ".into())];
+        assert_eq!(host_id(&explicit, dir.path()).as_deref(), Some("id"));
+    }
+}
