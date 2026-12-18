@@ -32,18 +32,22 @@ fn string_value_of(v: &ProviderOptionValue) -> String {
 }
 
 fn is_ignorable_for_locale_compare(c: char) -> bool {
-    // For JS localeCompare, variation selector FE0F and ZWSP etc are ignorable, but PrivateUse E000 vs E001 are NOT equal
-    // So only Format (Cf) and variation selectors, NOT PrivateUse (Co)
-    // Explicit list: ZWSP U+200B, ZWNJ U+200C, ZWJ U+200D, BOM U+FEFF, WORD JOINER U+2060, etc are Cf and ignorable
-    // Variation selectors: U+FE00-FE0F (VS1-VS16) and U+E0100-E01EF (VS17-VS256) are ignorable (a + VS16 vs a => 0)
-    // PrivateUse U+E000-F8FF etc should NOT be ignorable (E000 vs E001 !==0)
-    matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\u{2060}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+    // For JS localeCompare, many Format (Cf) and Control (Cc) and variation selectors are ignorable
+    // Examples: ZWSP U+200B, ZWNJ U+200C, ZWJ U+200D, BOM U+FEFF, WORD JOINER U+2060, VS1-VS16 FE00-FE0F, VS17-VS256 E0100-E01EF, NUL U+0000, etc
+    // Node: "a\u{FE0F}".localeCompare("a")===0, "a\u{0000}".localeCompare("a")===0, "\u{200B}".localeCompare("")===0
+    // But PrivateUse E000 vs E001 !==0, so PrivateUse should NOT be ignorable
+    // So include Format (Cf) and Control (Cc) as ignorable, plus explicit variation selectors, but exclude PrivateUse Co
+    if matches!(
+        c,
+        '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}'
+    ) {
+        return false;
+    }
+    matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\u{2060}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' | '\u{0000}'..='\u{001F}' | '\u{007F}'..='\u{009F}')
         || matches!(
             unicode_general_category::get_general_category(c),
             unicode_general_category::GeneralCategory::Format
-        ) && !matches!(
-            c,
-            '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}'
+                | unicode_general_category::GeneralCategory::Control
         )
 }
 
@@ -802,6 +806,55 @@ mod tests {
         assert!(
             model_selections_equal(&selection_e000_e001, &selection_e001_e000),
             "[E000, E001] vs [E001, E000] should be equal after sorting by ID localeCompare !==0"
+        );
+    }
+
+    #[test]
+    fn control_nul_is_ignorable_for_locale_compare() {
+        // Node: "a\u{0000}".localeCompare("a") === 0 (Control NUL ignorable)
+        // With same value ID a / a\u{0000} order matters, stable keeps original order, strict ID compare different -> not equal
+        let id_a = "a".to_string();
+        let id_a_nul = format!("a\u{0000}");
+
+        let norm_a = normalize_for_locale_compare(&id_a);
+        let norm_a_nul = normalize_for_locale_compare(&id_a_nul);
+        assert_eq!(
+            norm_a, norm_a_nul,
+            "a + NUL vs a should be equal after stripping ignorable Control"
+        );
+
+        let selection_a = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: id_a.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+                ProviderOptionSelection {
+                    id: id_a_nul.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+            ]),
+        };
+        let selection_b = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: id_a_nul.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+                ProviderOptionSelection {
+                    id: id_a.clone(),
+                    value: ProviderOptionValue::String("1".to_string()),
+                },
+            ]),
+        };
+
+        assert!(
+            !model_selections_equal(&selection_a, &selection_b),
+            "[a, a+NUL] vs [a+NUL, a] same values should be different per TS stable sort when ID localeCompare 0"
         );
     }
 
