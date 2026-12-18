@@ -286,3 +286,8 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
     }
 }
 mod keybindings_file;
+mod provider {
+    pub mod drivers {
+        pub mod claude_skill_dispatch;
+    }
+}
