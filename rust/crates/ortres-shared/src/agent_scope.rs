@@ -241,18 +241,12 @@ mod tests {
         );
     }
 
-    struct NoopWake;
-
-    impl std::task::Wake for NoopWake {
-        fn wake(self: std::sync::Arc<Self>) {}
-    }
-
-    fn block_on_ready<F: Future + Unpin>(mut future: F) -> F::Output {
-        let waker = std::task::Waker::from(std::sync::Arc::new(NoopWake));
-        let mut context = std::task::Context::from_waker(&waker);
+    fn block_on_ready<F: Future + Unpin>(mut future: F) -> Option<F::Output> {
+        let waker = std::task::Waker::noop();
+        let mut context = std::task::Context::from_waker(waker);
         match Pin::new(&mut future).poll(&mut context) {
-            std::task::Poll::Ready(value) => value,
-            std::task::Poll::Pending => panic!("expected a ready future"),
+            std::task::Poll::Ready(value) => Some(value),
+            std::task::Poll::Pending => None,
         }
     }
 
@@ -267,7 +261,8 @@ mod tests {
             None,
             None,
             None,
-        ));
+        ))
+        .expect("ready future");
         assert_eq!(
             wrapped,
             AgentScopeCommand {
@@ -276,10 +271,10 @@ mod tests {
                 unit: None,
             }
         );
-        assert!(!block_on_ready(scope.oom_killed("thread".to_string())));
-        block_on_ready(scope.stop("unit".to_string()));
-        assert!(!block_on_ready(scope.kill("thread".to_string())));
-        block_on_ready(scope.clear("thread".to_string()));
+        assert!(!block_on_ready(scope.oom_killed("thread".to_string())).expect("ready future"));
+        block_on_ready(scope.stop("unit".to_string())).expect("ready future");
+        assert!(!block_on_ready(scope.kill("thread".to_string())).expect("ready future"));
+        block_on_ready(scope.clear("thread".to_string())).expect("ready future");
     }
 
     #[cfg(target_os = "linux")]
