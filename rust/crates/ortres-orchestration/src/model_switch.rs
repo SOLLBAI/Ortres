@@ -32,23 +32,22 @@ fn string_value_of(v: &ProviderOptionValue) -> String {
 }
 
 fn is_ignorable_for_locale_compare(c: char) -> bool {
-    // For JS localeCompare, many Format (Cf) and Control (Cc) and variation selectors are ignorable
-    // Examples: ZWSP U+200B, ZWNJ U+200C, ZWJ U+200D, BOM U+FEFF, WORD JOINER U+2060, VS1-VS16 FE00-FE0F, VS17-VS256 E0100-E01EF, NUL U+0000, etc
-    // Node: "a\u{FE0F}".localeCompare("a")===0, "a\u{0000}".localeCompare("a")===0, "\u{200B}".localeCompare("")===0
-    // But PrivateUse E000 vs E001 !==0, so PrivateUse should NOT be ignorable
-    // So include Format (Cf) and Control (Cc) as ignorable, plus explicit variation selectors, but exclude PrivateUse Co
+    // Node equivalent collation:
+    // - NUL U+0000 ignorable: "a\u{0000}".localeCompare("a")===0
+    // - ZWSP U+200B, ZWNJ U+200C, ZWJ U+200D, BOM U+FEFF, WORD JOINER U+2060, VS FE00-FE0F and E0100-E01EF ignorable: "a\u{FE0F}".localeCompare("a")===0, "\u{200B}".localeCompare("")===0
+    // - PrivateUse E000 vs E001 !==0: NOT ignorable
+    // - Newline \n NOT ignorable: "a\nb".localeCompare("ab")===-1, so \n NOT ignorable
+    // So explicit set: NUL, ZWSP, ZWNJ, ZWJ, BOM, WORD JOINER, VS1-VS16, VS17-VS256, plus maybe soft hyphen? But NOT include \n \r \t etc and NOT PrivateUse
     if matches!(
         c,
         '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}'
     ) {
         return false;
     }
-    matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\u{2060}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' | '\u{0000}'..='\u{001F}' | '\u{007F}'..='\u{009F}')
-        || matches!(
-            unicode_general_category::get_general_category(c),
-            unicode_general_category::GeneralCategory::Format
-                | unicode_general_category::GeneralCategory::Control
-        )
+    matches!(
+        c,
+        '\u{0000}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\u{2060}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}'
+    )
 }
 
 fn normalize_for_locale_compare(s: &str) -> String {
@@ -883,5 +882,58 @@ mod tests {
         // With spaces (ECMA whitespace) should still be compaction
         let spaced = Some("  /compact  ".to_string());
         assert!(is_compaction_message(&spaced, &Some(vec![])));
+    }
+
+    #[test]
+    fn newline_not_ignorable_for_locale_compare() {
+        // Node: "a\nb".localeCompare("ab") === -1, so newline NOT ignorable
+        // With same ID and values ["a\nb","ab"] vs ["ab","a\nb"], TS sort orders them same and considers equal
+        let id = "opt".to_string();
+        let selection_a = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: id.clone(),
+                    value: ProviderOptionValue::String("a\nb".to_string()),
+                },
+                ProviderOptionSelection {
+                    id: id.clone(),
+                    value: ProviderOptionValue::String("ab".to_string()),
+                },
+            ]),
+        };
+        let selection_b = ModelSelection {
+            instance_id: instance_id(),
+            model: "a".to_string(),
+            options: Some(vec![
+                ProviderOptionSelection {
+                    id: id.clone(),
+                    value: ProviderOptionValue::String("ab".to_string()),
+                },
+                ProviderOptionSelection {
+                    id: id.clone(),
+                    value: ProviderOptionValue::String("a\nb".to_string()),
+                },
+            ]),
+        };
+
+        // With newline NOT ignorable, "a\nb" vs "ab" => -1 (different), sort orders "a\nb" < "ab", so both lists become ["a\nb","ab"] same order, equal
+        // If newline were ignorable (stripped to "ab"), then "a\nb" would become "ab", equal to "ab", stable keeps original order, so selections would be different
+        // So this test proves newline NOT ignorable, selections should be equal
+
+        // Check our normalize_for_locale_compare does NOT strip newline
+        let norm_newline = normalize_for_locale_compare("a\nb");
+        let norm_ab = normalize_for_locale_compare("ab");
+        assert_ne!(
+            norm_newline, norm_ab,
+            "a\\nb vs ab should NOT be equal after stripping ignorable (newline NOT ignorable)"
+        );
+
+        // Now selections should be equal after sorting, because both have same values after sort
+        assert!(
+            model_selections_equal(&selection_a, &selection_b),
+            "[\"a\\nb\",\"ab\"] vs [\"ab\",\"a\\nb\"] same ID should be equal per TS localeCompare -1"
+        );
     }
 }
