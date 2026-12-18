@@ -5,6 +5,7 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::claude_session::{ClaudeControlChannel, ClaudeInbound, ClaudeToolPermissionRequest};
 
 // ---------------------------------------------------------------------------------------------
 // Replays: the TS adapter's event lists (rust/fixtures/claude_session_runtime) for the CLI
@@ -38,6 +39,12 @@ impl ClaudeSessionHost for TestHost {
 
     fn href(&self, url: &str) -> Option<String> {
         url.starts_with("https://").then(|| url.to_owned())
+    }
+
+    /// The TS replay harness seeds its random source per fixture, so its first runtime request
+    /// id always ends in this UUID.
+    fn random_uuid(&mut self) -> String {
+        "4d5d9862-e86b-4ae5-89bd-fef707188ea9".to_owned()
     }
 }
 
@@ -104,11 +111,15 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
     )));
     let mut starts: VecDeque<Value> = VecDeque::new();
     let mut interrupts: VecDeque<Value> = VecDeque::new();
+    let mut responses: VecDeque<Value> = VecDeque::new();
     let mut expected = Vec::new();
+    let mut provider_session = None;
     for line in &golden {
         match line.get("call").and_then(Value::as_str) {
+            Some("openSession") => provider_session = Some(line["input"].clone()),
             Some("startTurn") => starts.push_back(line["input"].clone()),
             Some("interruptTurn") => interrupts.push_back(line["input"].clone()),
+            Some("respondToRuntimeRequest") => responses.push_back(line["input"].clone()),
             Some(other) => panic!("{name}: unexpected call {other}"),
             None => expected.push(without_times(&line["event"])),
         }
@@ -119,7 +130,11 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
         .unwrap()
         .to_owned();
     let mut runtime = ClaudeSessionRuntime::new(TestHost { now_ms: 2 }, session_id, None);
+    runtime.set_provider_session(provider_session.expect("a recorded openSession"));
     let mut closed = false;
+    let mut permission_mode: Option<String> = None;
+    let mut channel = ClaudeControlChannel::new();
+    let mut expected_answers: VecDeque<Value> = VecDeque::new();
     for entry in &transcript {
         let label = entry
             .get("label")
@@ -127,7 +142,16 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
             .unwrap_or_default();
         match entry.get("type").and_then(Value::as_str) {
             // A new process: the next prompt opens its query.
-            Some("expect_outbound") if label.starts_with("query.open") => closed = false,
+            Some("expect_outbound") if label.starts_with("query.open") => {
+                closed = false;
+                permission_mode = entry["frame"]["options"]["permissionMode"]
+                    .as_str()
+                    .map(str::to_owned);
+            }
+            Some("expect_outbound") if label.starts_with("permission.response") => {
+                let answered = expected_answers.pop_front().expect("an answered request");
+                assert_eq!(answered, entry["frame"]["result"], "{name}: {label}");
+            }
             Some("expect_outbound") if label.starts_with("prompt.offer") => {
                 let input = starts.pop_front().expect("a recorded startTurn");
                 let native = input["providerThread"]["nativeThreadRef"]["nativeId"]
@@ -138,8 +162,9 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
                     panic!("{name}: no live query for the next turn");
                 }
                 if runtime.query.is_none() {
-                    runtime.open_query(&native);
+                    runtime.open_query(&native, permission_mode.as_deref());
                 }
+                let query_policy = replay_query_policy(&input, permission_mode.as_deref());
                 let title = input["appThread"]["title"].as_str().unwrap_or_default();
                 let renamed = runtime
                     .session_title_needs_rename(&native, title)
@@ -151,6 +176,7 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
                         input,
                         prompt,
                         session_title_renamed: renamed,
+                        query_policy,
                     })
                     .unwrap();
             }
@@ -161,6 +187,23 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
                 runtime.query_exited(ClaudeQueryExit::default());
                 closed = true;
             }
+            Some("emit_inbound") if !closed && entry["frame"]["type"] == "permission.request" => {
+                let request = replayed_permission_request(&mut channel, &entry["frame"]);
+                let result = match runtime.handle_tool_permission(&request).unwrap() {
+                    ClaudeToolPermissionOutcome::Answer(result) => result,
+                    ClaudeToolPermissionOutcome::Pending { runtime_request_id } => {
+                        let response = responses.pop_front().expect("a recorded response");
+                        assert_eq!(response["requestId"], json!(runtime_request_id));
+                        let answer = runtime.respond_to_runtime_request(&response).unwrap();
+                        assert_eq!(answer.request, request);
+                        answer.result
+                    }
+                };
+                // What the CLI reads back: the control response's `response`.
+                let line = channel.permission_response(&request, result).unwrap();
+                let written: Value = serde_json::from_str(&line).unwrap();
+                expected_answers.push_back(written["response"]["response"].clone());
+            }
             Some("emit_inbound") if !closed => runtime.handle_message(&entry["frame"]),
             Some("runtime_exit") if !closed => runtime.query_exited(ClaudeQueryExit::default()),
             _ => {}
@@ -168,12 +211,71 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
     }
     assert!(starts.is_empty(), "{name}: unused startTurn inputs");
     assert!(interrupts.is_empty(), "{name}: unused interruptTurn inputs");
+    assert!(
+        responses.is_empty(),
+        "{name}: unused respondToRuntimeRequest inputs"
+    );
+    assert!(
+        expected_answers.is_empty(),
+        "{name}: unchecked permission answers"
+    );
     let actual = runtime
         .take_events()
         .iter()
         .map(|event| without_times(&serde_json::to_value(event).unwrap()))
         .collect();
     (actual, expected)
+}
+
+/// `claudeRuntimeQueryPolicyForRuntimePolicy` for the replayed policies (no bypass downgrade).
+fn replay_query_policy(input: &Value, permission_mode: Option<&str>) -> ClaudeTurnQueryPolicy {
+    let policy = &input["runtimePolicy"];
+    let permission_mode = permission_mode.unwrap_or("default").to_owned();
+    let install_permission_callback = permission_mode == "plan"
+        || match policy.get("approvalPolicy") {
+            None | Some(Value::Null) => matches!(
+                policy["runtimeMode"].as_str(),
+                Some("approval-required" | "auto-accept-edits")
+            ),
+            Some(approval) => approval != "never",
+        };
+    ClaudeTurnQueryPolicy {
+        permission_mode,
+        install_permission_callback,
+    }
+}
+
+/// The transcript's `permission.request` (the SDK's `canUseTool` arguments) as the CLI's
+/// `can_use_tool` control request, read through the control channel.
+fn replayed_permission_request(
+    channel: &mut ClaudeControlChannel,
+    frame: &Value,
+) -> ClaudeToolPermissionRequest {
+    let options = &frame["options"];
+    let mut request = json!({
+        "subtype": "can_use_tool",
+        "tool_name": frame["toolName"],
+        "input": frame["input"],
+        "tool_use_id": options["toolUseID"],
+    });
+    for (from, to) in [
+        ("suggestions", "permission_suggestions"),
+        ("blockedPath", "blocked_path"),
+        ("decisionReason", "decision_reason"),
+        ("title", "title"),
+        ("displayName", "display_name"),
+        ("description", "description"),
+        ("agentID", "agent_id"),
+    ] {
+        if let Some(value) = options.get(from) {
+            request[to] = value.clone();
+        }
+    }
+    let line = json!({ "type": "control_request", "request_id": "perm-1", "request": request });
+    match channel.handle_line(&line.to_string()).unwrap().inbound {
+        Some(ClaudeInbound::ToolPermission(request)) => *request,
+        other => panic!("not a permission request: {other:?}"),
+    }
 }
 
 fn assert_replay(name: &str) {
@@ -250,6 +352,31 @@ fn replays_a_turn_after_a_restart() {
     assert_replay("multi_turn_restart");
 }
 
+#[test]
+fn replays_an_approved_command_on_request() {
+    assert_replay("tool_call_read_only_on_request");
+}
+
+#[test]
+fn replays_an_approved_command_with_granular_approvals() {
+    assert_replay("tool_call_restricted_granular");
+}
+
+#[test]
+fn replays_a_declined_write_with_streamed_output() {
+    assert_replay("tool_call_denied_write");
+}
+
+#[test]
+fn replays_streamed_text_around_a_command() {
+    assert_replay("command_output_streaming");
+}
+
+#[test]
+fn replays_streamed_mcp_tool_calls() {
+    assert_replay("claude_mcp_tool_presentation");
+}
+
 // ---------------------------------------------------------------------------------------------
 // Unit tests
 // ---------------------------------------------------------------------------------------------
@@ -279,12 +406,13 @@ fn turn_input(ordinal: u64) -> Value {
 
 fn started(ordinal: u64) -> ClaudeSessionRuntime<TestHost> {
     let mut runtime = runtime();
-    runtime.open_query("native-1");
+    runtime.open_query("native-1", Some("default"));
     runtime
         .start_turn(ClaudeTurnStart {
             input: turn_input(ordinal),
             prompt: ClaudePromptReservation::plain_text("hi"),
             session_title_renamed: None,
+            query_policy: ClaudeTurnQueryPolicy::default(),
         })
         .unwrap();
     runtime
@@ -405,6 +533,7 @@ fn a_second_turn_while_one_runs_is_refused() {
             input: turn_input(2),
             prompt: ClaudePromptReservation::default(),
             session_title_renamed: None,
+            query_policy: ClaudeTurnQueryPolicy::default(),
         })
         .unwrap_err();
     assert!(matches!(
@@ -424,6 +553,7 @@ fn a_turn_without_a_live_query_is_refused() {
             input: turn_input(1),
             prompt: ClaudePromptReservation::default(),
             session_title_renamed: None,
+            query_policy: ClaudeTurnQueryPolicy::default(),
         })
         .unwrap_err();
     assert_eq!(error.to_string(), CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL);
@@ -433,7 +563,7 @@ fn a_turn_without_a_live_query_is_refused() {
 #[test]
 fn a_failed_rename_drops_the_applied_title() {
     let mut runtime = runtime();
-    runtime.open_query("native-1");
+    runtime.open_query("native-1", Some("default"));
     let mut input = turn_input(1);
     input["appThread"]["title"] = json!("Renamed");
     assert!(runtime.session_title_needs_rename("native-1", "Renamed"));
@@ -442,6 +572,7 @@ fn a_failed_rename_drops_the_applied_title() {
             input,
             prompt: ClaudePromptReservation::plain_text("hi"),
             session_title_renamed: Some(false),
+            query_policy: ClaudeTurnQueryPolicy::default(),
         })
         .unwrap();
     let events = event_values(&mut runtime);
@@ -490,4 +621,457 @@ fn plain_text_prompts_reserve_their_json_bytes() {
 fn image_preview_paths_match_by_extension() {
     assert!(is_workspace_image_preview_path("/x/Shot.PNG"));
     assert!(!is_workspace_image_preview_path("/x/notes.md"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// canUseTool approvals and AskUserQuestion
+// ---------------------------------------------------------------------------------------------
+
+fn started_with_approvals() -> ClaudeSessionRuntime<TestHost> {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("default"));
+    let mut input = turn_input(1);
+    input["providerThread"]["providerSessionId"] = json!("provider-session:1");
+    runtime
+        .start_turn(ClaudeTurnStart {
+            input,
+            prompt: ClaudePromptReservation::plain_text("hi"),
+            session_title_renamed: None,
+            query_policy: ClaudeTurnQueryPolicy {
+                permission_mode: "default".to_owned(),
+                install_permission_callback: true,
+            },
+        })
+        .unwrap();
+    runtime.take_events();
+    runtime
+}
+
+fn cli_permission_request(
+    channel: &mut ClaudeControlChannel,
+    request: Value,
+) -> ClaudeToolPermissionRequest {
+    let line = json!({ "type": "control_request", "request_id": "perm-1", "request": request });
+    match channel.handle_line(&line.to_string()).unwrap().inbound {
+        Some(ClaudeInbound::ToolPermission(request)) => *request,
+        other => panic!("not a permission request: {other:?}"),
+    }
+}
+
+/// Test 2: a `can_use_tool` control request becomes a request event with the P58
+/// presentation; answering `acceptForSession` writes the P58 permission result back and the
+/// turn completes.
+#[test]
+fn an_approval_round_trip_answers_the_cli_and_the_turn_completes() {
+    let mut runtime = started_with_approvals();
+    let mut channel = ClaudeControlChannel::new();
+    runtime.handle_message(&json!({ "type": "assistant", "parent_tool_use_id": null, "message": {
+        "id": "msg_1", "role": "assistant", "model": "claude-sonnet-4-6",
+        "content": [{ "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": { "command": "rm -rf build" } }]
+    } }));
+    runtime.take_events();
+    let request = cli_permission_request(
+        &mut channel,
+        json!({
+            "subtype": "can_use_tool",
+            "tool_name": "Bash",
+            "input": { "command": "rm -rf build" },
+            "tool_use_id": "toolu_1",
+            "decision_reason": "  Needs approval  ",
+            "permission_suggestions": [
+                { "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "rm -rf build" }], "behavior": "allow", "destination": "localSettings" }
+            ]
+        }),
+    );
+    let ClaudeToolPermissionOutcome::Pending { runtime_request_id } =
+        runtime.handle_tool_permission(&request).unwrap()
+    else {
+        panic!("the request should wait for a decision");
+    };
+    let request_id = "runtime-request:provider:claudeAgent:provider-turn:provider-turn%3Aprovider%3AclaudeAgent%3Anative-turn%3Aturn%253Aattempt%253A1:native-request:toolu_1:4d5d9862-e86b-4ae5-89bd-fef707188ea9";
+    assert_eq!(runtime_request_id, request_id);
+    let events = event_values(&mut runtime);
+    let types: Vec<_> = events.iter().map(|event| event["type"].clone()).collect();
+    assert_eq!(
+        types,
+        [
+            json!("node.updated"),
+            json!("runtime_request.updated"),
+            json!("turn_item.updated")
+        ]
+    );
+    assert_eq!(events[0]["node"]["kind"], "approval_request");
+    assert_eq!(
+        events[0]["node"]["parentNodeId"],
+        "node:provider:claudeAgent:native-item:toolu_1"
+    );
+    assert_eq!(
+        events[1]["runtimeRequest"]["responseCapability"],
+        json!({ "type": "live", "providerSessionId": "provider-session:1", "supportsFeedback": true })
+    );
+    let item = &events[2]["turnItem"];
+    assert_eq!(item["type"], "approval_request");
+    assert_eq!(item["requestKind"], "command");
+    assert_eq!(item["prompt"], "rm -rf build");
+    assert_eq!(item["reason"], "Needs approval");
+    assert_eq!(item["ordinal"], 102);
+    assert_eq!(runtime.pending_runtime_request_ids(), [request_id]);
+
+    let answer = runtime
+        .respond_to_runtime_request(
+            &json!({ "requestId": request_id, "decision": "acceptForSession" }),
+        )
+        .unwrap();
+    assert!(runtime.pending_runtime_request_ids().is_empty());
+    let line = channel
+        .permission_response(&answer.request, answer.result)
+        .unwrap();
+    let written: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        written,
+        json!({ "type": "control_response", "response": {
+            "subtype": "success",
+            "request_id": "perm-1",
+            "response": {
+                "behavior": "allow",
+                "updatedInput": { "command": "rm -rf build" },
+                "toolUseID": "toolu_1",
+                "decisionClassification": "user_permanent",
+                "updatedPermissions": [
+                    { "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "rm -rf build" }], "behavior": "allow", "destination": "session" }
+                ]
+            }
+        } })
+    );
+
+    runtime.handle_message(&json!({ "type": "user", "parent_tool_use_id": null, "message": { "role": "user", "content": [
+        { "type": "tool_result", "tool_use_id": "toolu_1", "content": "" }
+    ] } }));
+    runtime.handle_message(&json!({
+        "type": "result", "subtype": "success", "is_error": false, "result": "Done",
+        "num_turns": 2, "uuid": "r-1", "session_id": "native-1", "usage": {}, "modelUsage": {}
+    }));
+    let events = event_values(&mut runtime);
+    let terminal = events.last().unwrap();
+    assert_eq!(terminal["type"], "turn.terminal");
+    assert_eq!(terminal["status"], "completed");
+    assert_eq!(runtime.active_provider_turn_id(), None);
+}
+
+#[test]
+fn ask_user_question_waits_for_answers() {
+    let mut runtime = started_with_approvals();
+    let mut channel = ClaudeControlChannel::new();
+    let questions = json!([{
+        "question": "Which color?", "header": "Color", "multiSelect": false,
+        "options": [{ "label": "Red", "description": "warm" }, { "label": "Blue", "description": "cool" }]
+    }]);
+    let request = cli_permission_request(
+        &mut channel,
+        json!({
+            "subtype": "can_use_tool",
+            "tool_name": "AskUserQuestion",
+            "input": { "questions": questions },
+            "tool_use_id": "toolu_q"
+        }),
+    );
+    let ClaudeToolPermissionOutcome::Pending { runtime_request_id } =
+        runtime.handle_tool_permission(&request).unwrap()
+    else {
+        panic!("AskUserQuestion waits for answers");
+    };
+    let events = event_values(&mut runtime);
+    // The tool call starts, then the user-input request.
+    let kinds: Vec<_> = events
+        .iter()
+        .map(|event| {
+            format!(
+                "{} {}",
+                event["type"].as_str().unwrap(),
+                event["node"]["kind"]
+                    .as_str()
+                    .or(event["turnItem"]["type"].as_str())
+                    .or(event["runtimeRequest"]["kind"].as_str())
+                    .unwrap_or_default()
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "node.updated tool_call",
+            "turn_item.updated dynamic_tool",
+            "node.updated user_input_request",
+            "runtime_request.updated user_input",
+            "turn_item.updated user_input_request",
+        ]
+    );
+    assert_eq!(
+        events[3]["runtimeRequest"]["responseCapability"],
+        json!({ "type": "live", "providerSessionId": "provider-session:1" })
+    );
+    assert_eq!(
+        events[4]["turnItem"]["questions"],
+        json!([{
+            "id": "Which color?", "header": "Color", "question": "Which color?",
+            "options": [{ "label": "Red", "description": "warm" }, { "label": "Blue", "description": "cool" }],
+            "multiSelect": false
+        }])
+    );
+    // Decisions are for approvals; a user-input request takes answers.
+    let answer = runtime
+        .respond_to_runtime_request(
+            &json!({ "requestId": runtime_request_id, "answers": { "Which color?": "Blue" } }),
+        )
+        .unwrap();
+    assert_eq!(
+        answer.result,
+        json!({
+            "behavior": "allow",
+            "updatedInput": { "questions": questions, "answers": { "Which color?": "Blue" } },
+            "toolUseID": "toolu_q"
+        })
+    );
+    assert!(runtime.take_events().is_empty());
+}
+
+#[test]
+fn a_withdrawn_request_closes_its_card() {
+    let mut runtime = started_with_approvals();
+    let mut channel = ClaudeControlChannel::new();
+    let request = cli_permission_request(
+        &mut channel,
+        json!({
+            "subtype": "can_use_tool", "tool_name": "Write",
+            "input": { "file_path": "/w/a.txt", "content": "x" }, "tool_use_id": "toolu_w"
+        }),
+    );
+    let ClaudeToolPermissionOutcome::Pending { runtime_request_id } =
+        runtime.handle_tool_permission(&request).unwrap()
+    else {
+        panic!("Write needs approval");
+    };
+    runtime.take_events();
+    assert_eq!(runtime.withdraw_tool_permission("other"), None);
+    let answer = runtime.withdraw_tool_permission("perm-1").unwrap();
+    assert_eq!(answer["behavior"], "deny");
+    assert_eq!(answer["interrupt"], true);
+    let events = event_values(&mut runtime);
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0]["runtimeRequest"]["status"], "cancelled");
+    assert_eq!(events[0]["runtimeRequest"]["kind"], "file-change");
+    assert_eq!(events[1]["node"]["status"], "cancelled");
+    assert_eq!(events[2]["turnItem"]["status"], "cancelled");
+    let error = runtime
+        .respond_to_runtime_request(
+            &json!({ "requestId": runtime_request_id, "decision": "accept" }),
+        )
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("No pending Claude runtime request {runtime_request_id}.")
+    );
+}
+
+#[test]
+fn approval_answers_need_a_decision() {
+    let mut runtime = started_with_approvals();
+    let mut channel = ClaudeControlChannel::new();
+    let request = cli_permission_request(
+        &mut channel,
+        json!({ "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "ls" }, "tool_use_id": "toolu_b" }),
+    );
+    let ClaudeToolPermissionOutcome::Pending { runtime_request_id } =
+        runtime.handle_tool_permission(&request).unwrap()
+    else {
+        panic!("Bash needs approval");
+    };
+    let error = runtime
+        .respond_to_runtime_request(&json!({ "requestId": runtime_request_id }))
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("Claude command request {runtime_request_id} requires an approval decision.")
+    );
+    let answer = runtime
+        .respond_to_runtime_request(&json!({ "requestId": runtime_request_id, "decision": "decline", "feedback": " use dir " }))
+        .unwrap();
+    assert_eq!(
+        answer.result,
+        json!({
+            "behavior": "deny",
+            "message": "The user declined this tool call and said:\nuse dir",
+            "toolUseID": "toolu_b",
+            "decisionClassification": "user_reject"
+        })
+    );
+}
+
+#[test]
+fn tool_requests_are_allowed_without_the_callback_and_denied_without_a_turn() {
+    let mut channel = ClaudeControlChannel::new();
+    let request = cli_permission_request(
+        &mut channel,
+        json!({ "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "ls" }, "tool_use_id": "toolu_b" }),
+    );
+    let mut idle = runtime();
+    assert_eq!(
+        idle.handle_tool_permission(&request).unwrap(),
+        ClaudeToolPermissionOutcome::Answer(json!({
+            "behavior": "deny",
+            "message": "Claude V2 adapter has no active turn for this tool request.",
+            "toolUseID": "toolu_b"
+        }))
+    );
+    let mut runtime = started(1);
+    runtime.take_events();
+    assert_eq!(
+        runtime.handle_tool_permission(&request).unwrap(),
+        ClaudeToolPermissionOutcome::Answer(json!({
+            "behavior": "allow", "updatedInput": { "command": "ls" }, "toolUseID": "toolu_b"
+        }))
+    );
+    // The tool call still starts.
+    assert_eq!(event_values(&mut runtime)[0]["node"]["kind"], "tool_call");
+}
+
+// ---------------------------------------------------------------------------------------------
+// stream_event deltas and timed flushes
+// ---------------------------------------------------------------------------------------------
+
+fn stream_event(event: Value) -> Value {
+    json!({ "type": "stream_event", "event": event, "parent_tool_use_id": null, "session_id": "native-1" })
+}
+
+#[test]
+fn streamed_text_flushes_as_running_and_is_cut_off_by_an_interrupt() {
+    let mut runtime = started(1);
+    runtime.take_events();
+    runtime.handle_message(&stream_event(json!({ "type": "message_start", "message": {
+        "id": "msg_1", "usage": { "input_tokens": 10, "output_tokens": 1,
+            "cache_creation": { "ephemeral_5m_input_tokens": 5, "ephemeral_1h_input_tokens": 0 } }
+    } })));
+    let usage = event_values(&mut runtime);
+    assert_eq!(usage.len(), 1);
+    assert_eq!(
+        usage[0]["providerTurn"]["tokenUsage"]["promptCacheExpiresAt"],
+        "1970-01-01T00:05:00.002Z"
+    );
+    runtime.handle_message(&stream_event(
+        json!({ "type": "message_delta", "usage": { "output_tokens": 7 } }),
+    ));
+    let usage = event_values(&mut runtime);
+    assert_eq!(usage[0]["providerTurn"]["tokenUsage"]["outputTokens"], 7);
+    assert_eq!(usage[0]["providerTurn"]["tokenUsage"]["usedTokens"], 17);
+
+    runtime.handle_message(&stream_event(json!({
+        "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "Hel" }
+    })));
+    runtime.handle_message(&stream_event(json!({
+        "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "lo" }
+    })));
+    assert!(runtime.take_events().is_empty());
+    assert_eq!(runtime.next_delta_flush_at_ms(), Some(52));
+    runtime.flush_due_deltas();
+    assert!(runtime.take_events().is_empty(), "the flush is not due yet");
+
+    runtime.host_mut().now_ms = 60;
+    runtime.flush_due_deltas();
+    let events = event_values(&mut runtime);
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0]["node"]["status"], "running");
+    assert_eq!(events[0]["node"]["completedAt"], Value::Null);
+    assert_eq!(events[1]["message"]["streaming"], true);
+    assert_eq!(
+        events[1]["message"]["createdAt"],
+        "1970-01-01T00:00:00.002Z"
+    );
+    assert_eq!(
+        events[1]["message"]["updatedAt"],
+        "1970-01-01T00:00:00.060Z"
+    );
+    assert_eq!(events[2]["turnItem"]["text"], "Hello");
+    assert_eq!(events[2]["turnItem"]["status"], "running");
+    assert_eq!(runtime.next_delta_flush_at_ms(), None);
+
+    runtime
+        .interrupt_turn(&json!({
+            "providerThread": { "id": "provider-thread:1" },
+            "providerTurnId": runtime.active_provider_turn_id().unwrap(),
+        }))
+        .unwrap();
+    runtime.query_exited(ClaudeQueryExit::default());
+    let events = event_values(&mut runtime);
+    let cut_off = events
+        .iter()
+        .find(|event| {
+            event["type"] == "turn_item.updated" && event["turnItem"]["type"] == "assistant_message"
+        })
+        .unwrap();
+    assert_eq!(cut_off["turnItem"]["status"], "interrupted");
+    assert_eq!(cut_off["turnItem"]["text"], "Hello");
+    assert_eq!(cut_off["turnItem"]["streaming"], false);
+    assert_eq!(events.last().unwrap()["status"], "interrupted");
+}
+
+#[test]
+fn streamed_thinking_completes_at_its_block_stop() {
+    let mut runtime = started(1);
+    runtime.take_events();
+    runtime.handle_message(&stream_event(
+        json!({ "type": "message_start", "message": { "id": "msg_1" } }),
+    ));
+    runtime.handle_message(&stream_event(json!({
+        "type": "content_block_start", "index": 0, "content_block": { "type": "thinking", "thinking": "" }
+    })));
+    runtime.handle_message(&stream_event(json!({
+        "type": "content_block_delta", "index": 0, "delta": { "type": "thinking_delta", "thinking": "Plan" }
+    })));
+    runtime.handle_message(&stream_event(
+        json!({ "type": "content_block_stop", "index": 0 }),
+    ));
+    let events = event_values(&mut runtime);
+    // message_start without input tokens reports no usage.
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0]["turnItem"]["id"],
+        "turn-item:provider:claudeAgent:native-item:msg_1%3Athinking%3A0"
+    );
+    assert_eq!(events[0]["turnItem"]["text"], "Plan");
+    assert_eq!(events[0]["turnItem"]["status"], "completed");
+    // The scheduled flush still fires (as Node's timer does) and finds nothing to emit.
+    runtime.host_mut().now_ms = 60;
+    runtime.flush_due_deltas();
+    assert!(runtime.take_events().is_empty());
+}
+
+#[test]
+fn the_first_request_reports_the_connecting_phase() {
+    let mut runtime = started(1);
+    runtime.set_provider_session(
+        json!({ "id": "provider-session:1", "status": "ready", "updatedAt": "x" }),
+    );
+    runtime.take_events();
+    let requesting = json!({ "type": "system", "subtype": "status", "status": "requesting", "session_id": "native-1" });
+    runtime.handle_message(&requesting);
+    runtime
+        .handle_message(&json!({ "type": "system", "subtype": "task_progress", "task_id": "t" }));
+    runtime.handle_message(&stream_event(
+        json!({ "type": "message_start", "message": { "id": "msg_1" } }),
+    ));
+    // A later request of the same turn is not startup.
+    runtime.handle_message(&requesting);
+    let events = event_values(&mut runtime);
+    assert_eq!(
+        events,
+        [
+            json!({ "type": "provider_session.updated", "driver": "claudeAgent", "providerSession": {
+                "id": "provider-session:1", "status": "ready", "updatedAt": "1970-01-01T00:00:00.002Z",
+                "startupPhase": "connecting"
+            } }),
+            json!({ "type": "provider_session.updated", "driver": "claudeAgent", "providerSession": {
+                "id": "provider-session:1", "status": "ready", "updatedAt": "1970-01-01T00:00:00.002Z"
+            } }),
+        ]
+    );
 }

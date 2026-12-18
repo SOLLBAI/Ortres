@@ -1,7 +1,8 @@
 // Replays the named Claude fixtures through the real TS adapter, with the replay query runner of
 // ClaudeAdapterV2.testkit.ts as the fake CLI, exactly as ClaudeReplayFixtures.integration.test.ts
 // does. The logging hook wraps the adapter registry: each Claude session's event stream is tapped,
-// and its startTurn/interruptTurn/... calls are logged with their inputs. Output: one line per call
+// and its startTurn/interruptTurn/... calls are logged with their inputs (openSession with the
+// session record it built). Output: one line per call
 // or event, `<fixture>\t<json>`, in the order the orchestrator consumed them.
 // Usage, from a directory whose node_modules is a checkout's apps/server/node_modules:
 //   ORTRES_SRC=file:///<checkout>/apps/server/src/ node record.mts simple turn_interrupt > out.tsv
@@ -34,6 +35,13 @@ for (const name of names) {
                   ...adapter,
                   openSession: (input: unknown) =>
                     adapter.openSession(input).pipe(
+                      Effect.tap((session: any) =>
+                        Effect.sync(() =>
+                          lines.push(
+                            JSON.stringify({ call: "openSession", input: session.providerSession }),
+                          ),
+                        ),
+                      ),
                       Effect.map((session: any) => ({
                         ...session,
                         events: tap(session.events),

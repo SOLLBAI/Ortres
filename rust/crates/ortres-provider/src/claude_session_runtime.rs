@@ -23,9 +23,16 @@
 //!   `normalizeClaudeTurnTokenUsage`, the provider thread and `turn.terminal`;
 //! - `interruptTurn` and the query's exit (`finalizeActiveTurnAfterQueryExit`): interrupted, or
 //!   failed with the CLI's exit status.
+//! - `canUseTool` approvals and `AskUserQuestion` (`claude_session_runtime_requests.rs`): P58's
+//!   plan, the request's node, runtime request and turn item, `respondToRuntimeRequest` and
+//!   `cancelWithdrawnRequest`.
+//! - root `stream_event` frames (`claude_session_runtime_stream.rs`): `message_start` and
+//!   `message_delta` usage (with the prompt cache's expiry), streamed thinking and text through the
+//!   P50 coalescers with their timed flushes, snapshots that complete streamed blocks, the
+//!   completed or cut-off streams at the turn's end, and the `connecting` startup phase.
 //!
-//! Not ported yet (each is a `TODO(#967)` where it would run): `stream_event` deltas and their
-//! coalescers' timed flushes, prompt-echo gating and held root frames, wake buffers and
+//! Not ported yet (each is a `TODO(#967)` where it would run): prompt-echo gating and held root
+//! frames, wake buffers and
 //! continuation turns, background-task rosters and monitors, subagents and workflows (frames with
 //! a `parent_tool_use_id`, `Agent` calls, `task_*` frames), steers, compaction, provider retries
 //! (`api_retry`), the unanswered-request watch, the usage-limit notice of a blocked
@@ -105,6 +112,18 @@ pub trait ClaudeSessionHost {
     fn reported_model_slug(&self, reported: &str) -> String;
     /// `new URL(url).href`, or `None` when the URL does not parse (MCP tool icons).
     fn href(&self, url: &str) -> Option<String>;
+    /// `randomUuidV4`, for the ids `IdAllocator` allocates (runtime requests).
+    fn random_uuid(&mut self) -> String;
+}
+
+/// The parts of the turn's `ClaudeRuntimeQueryPolicy` the session reads
+/// (`claudeRuntimeQueryPolicyForRuntimePolicy`, computed by whoever builds the query options).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClaudeTurnQueryPolicy {
+    /// `permissionMode`.
+    pub permission_mode: String,
+    /// `installPermissionCallback`.
+    pub install_permission_callback: bool,
 }
 
 /// The bytes and pages the turn's prompt reserved from the native session's attachment budget
@@ -133,6 +152,8 @@ pub struct ClaudeTurnStart {
     /// `ProviderAdapterV2TurnInput`, as orchestration sent it.
     pub input: Value,
     pub prompt: ClaudePromptReservation,
+    /// The turn's query policy (`context.queryPolicy`).
+    pub query_policy: ClaudeTurnQueryPolicy,
     /// The outcome of `renameSession(appThread.title)` when
     /// [`ClaudeSessionRuntime::session_title_needs_rename`] asked for one; `None` otherwise.
     pub session_title_renamed: Option<bool>,
@@ -184,6 +205,8 @@ struct LiveQuery {
     stopping: bool,
     last_turn: Option<String>,
     model_ledger: Option<ClaudeModelLedger>,
+    /// `permissionMode`: the opened mode, then what `init` and `status` frames report.
+    permission_mode: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -216,6 +239,19 @@ struct LastThinking {
 struct StreamUsage {
     message_id: String,
     usage: Option<Value>,
+    /// `requestedAt`: set by `message_start`, which marks the request start.
+    requested_at: Option<i64>,
+}
+
+/// A streamed assistant text block (`assistant.streamItems`).
+#[derive(Debug, Clone)]
+struct StreamItem {
+    item_id: String,
+    started_at: i64,
+    /// `"completed"`, or `"interrupted"` once the turn cut it off.
+    status: &'static str,
+    /// The completed text, once its block stopped.
+    text: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -256,6 +292,16 @@ struct TurnContext {
     reasoning_blocks: HashMap<String, ReasoningBlock>,
     last_thinking: Option<LastThinking>,
     stream_usage: Option<StreamUsage>,
+    /// `reasoning.messageId`: the streamed message's id, from `message_start`.
+    stream_message_id: Option<String>,
+    /// `reasoning.streamBlocks` / `assistant.streamBlocks`: stream block index to item id.
+    reasoning_stream_blocks: HashMap<u64, String>,
+    assistant_stream_blocks: HashMap<u64, String>,
+    /// `reasoning.nextBlockIndex` / `assistant.nextBlockIndex`, by message id.
+    reasoning_next_block_index: HashMap<String, u64>,
+    assistant_next_block_index: HashMap<String, u64>,
+    /// Insertion-ordered `assistant.streamItems`.
+    stream_items: Vec<StreamItem>,
     compaction_tokens: Option<u64>,
     /// Insertion-ordered, like the JS `Map`.
     tool_calls: Vec<ToolCall>,
@@ -268,6 +314,9 @@ struct TurnContext {
     /// First-seen order, no duplicates.
     root_models: Vec<String>,
     continuation: bool,
+    /// `context.input.runtimePolicy`.
+    input_runtime_policy: Option<Value>,
+    query_policy: ClaudeTurnQueryPolicy,
 }
 
 impl TurnContext {
@@ -320,6 +369,17 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     /// Adapter-wide in TS (`reportedContextWindows`).
     reported_context_windows: BTreeMap<String, u64>,
     reasoning_deltas: ProviderTextDeltaCoalescer,
+    assistant_deltas: ProviderTextDeltaCoalescer,
+    /// The session record (`providerSession(...)` in `openSession`), for startup-phase updates.
+    provider_session: Option<Value>,
+    /// `reportedStartupPhase`.
+    reported_startup_phase: Option<&'static str>,
+    /// `connectingTurn`: the provider turn whose first API request is still unanswered.
+    connecting_turn: Option<String>,
+    /// `requestedTurns`: provider turns that already reported their first request.
+    requested_turns: HashSet<String>,
+    /// `pendingRuntimeRequests`, oldest first.
+    pending_requests: Vec<requests::PendingRuntimeRequest>,
 }
 
 impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
@@ -343,6 +403,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             settled_turns: HashMap::new(),
             reported_context_windows: BTreeMap::new(),
             reasoning_deltas: ProviderTextDeltaCoalescer::new(50),
+            assistant_deltas: ProviderTextDeltaCoalescer::new(50),
+            provider_session: None,
+            reported_startup_phase: None,
+            connecting_turn: None,
+            requested_turns: HashSet::new(),
+            pending_requests: Vec::new(),
         }
     }
 
@@ -366,14 +432,16 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             .map(|context| context.provider_turn_id.as_str())
     }
 
-    /// A query was opened for `native_thread_id` (`openQuery`). It replaces any earlier one.
-    pub fn open_query(&mut self, native_thread_id: &str) {
+    /// A query was opened for `native_thread_id` (`openQuery`) with the query options'
+    /// `permission_mode`. It replaces any earlier one.
+    pub fn open_query(&mut self, native_thread_id: &str, permission_mode: Option<&str>) {
         self.query = Some(LiveQuery {
             native_thread_id: native_thread_id.to_owned(),
             stopping: false,
             last_turn: None,
             // A fresh process starts an empty ledger, so its first result is all growth.
             model_ledger: Some(ClaudeModelLedger::new()),
+            permission_mode: permission_mode.map(str::to_owned),
         });
     }
 
@@ -645,6 +713,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             reasoning_blocks: HashMap::new(),
             last_thinking: None,
             stream_usage: None,
+            stream_message_id: None,
+            reasoning_stream_blocks: HashMap::new(),
+            assistant_stream_blocks: HashMap::new(),
+            reasoning_next_block_index: HashMap::new(),
+            assistant_next_block_index: HashMap::new(),
+            stream_items: Vec::new(),
             compaction_tokens: None,
             tool_calls: Vec::new(),
             announced_usage_limits: HashSet::new(),
@@ -654,6 +728,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             latest_assistant_rate_limit: None,
             root_models: Vec::new(),
             continuation,
+            input_runtime_policy: input.get("runtimePolicy").cloned(),
+            query_policy: start.query_policy,
         };
 
         // attachTurn
@@ -778,6 +854,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .insert(query.native_thread_id.clone(), session_id.to_owned());
             }
         }
+        if message_type == Some("system")
+            && matches!(subtype, Some("init" | "status"))
+            && let Some(mode) = str_field(message, "permissionMode")
+        {
+            query.permission_mode = Some(mode.to_owned());
+        }
         let mut reports_new_context_window = false;
         let mut result_ledger_usage = None;
         if message_type == Some("result") {
@@ -832,19 +914,21 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             // TODO(#967): frames without a turn feed the wake buffer and the background roster.
             return;
         };
-        // TODO(#967): the unanswered-request watch and mod pane focus.
+        self.track_request_lifecycle(&context, message);
+        // TODO(#967): the unanswered-request watch's timer and mod pane focus.
         self.track_goal(&native_thread_id, &context, message);
 
         if message_type == "stream_event" && parent_tool_use_id_from_sdk_message(message).is_none()
         {
-            // TODO(#967): stream_event usage, thinking and text deltas.
+            self.handle_stream_event(&mut context, message);
             self.active = Some(context);
             return;
         }
         let is_root_assistant = message_type == "assistant"
             && message.get("parent_tool_use_id").is_none_or(Value::is_null);
+        let mut snapshot_text = stream::SnapshotText::default();
         if is_root_assistant {
-            self.apply_assistant_snapshot(&mut context, message);
+            snapshot_text = self.apply_assistant_snapshot(&mut context, message);
             self.apply_root_assistant_evidence(&mut context, message);
         }
         // TODO(#967): compaction status, conversation_reset and compact_boundary.
@@ -884,7 +968,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         if let Some(text) = assistant_text
             && !text.text.is_empty()
         {
-            self.emit_assistant_text_artifacts(&mut context, &text.native_item_id, &text.text);
+            let reply = if snapshot_text.streamed_reply {
+                snapshot_text.unstreamed.concat()
+            } else {
+                text.text
+            };
+            if !reply.is_empty() {
+                self.emit_assistant_text_artifacts(&mut context, &text.native_item_id, &reply);
+            }
             self.active = Some(context);
             return;
         }
@@ -1038,10 +1129,15 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
 
     /// The snapshot pass over a root assistant message's blocks: thinking blocks, and the
     /// pre-tool update some models write as thinking.
-    fn apply_assistant_snapshot(&mut self, context: &mut TurnContext, message: &Value) {
+    fn apply_assistant_snapshot(
+        &mut self,
+        context: &mut TurnContext,
+        message: &Value,
+    ) -> stream::SnapshotText {
+        let mut snapshot_text = stream::SnapshotText::default();
         let uuid = str_field(message, "uuid").unwrap_or_default().to_owned();
-        if !context.reasoning_snapshots.insert(uuid) {
-            return;
+        if !context.reasoning_snapshots.insert(uuid.clone()) {
+            return snapshot_text;
         }
         let message_id = message
             .get("message")
@@ -1063,12 +1159,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         for block in &blocks {
             let block_type = str_field(block, "type");
             if block_type == Some("text") {
-                // Only streamed text blocks are matched by index; none stream here.
-                let index = context
-                    .snapshot_text_block_index
-                    .entry(message_id.clone())
-                    .or_insert(0);
-                *index += 1;
+                self.snapshot_text_block(context, &message_id, block, &mut snapshot_text);
             }
             if block_type != Some("thinking") {
                 let update = context.last_thinking.take();
@@ -1124,6 +1215,11 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 follows_thinking,
             });
         }
+        // A repeated snapshot frame must not re-emit streamed text under its uuid.
+        if snapshot_text.streamed_reply && snapshot_text.unstreamed.concat().is_empty() {
+            context.emitted_native_item_ids.insert(uuid);
+        }
+        snapshot_text
     }
 
     /// Root assistant evidence (`input.replayed !== true`): models, cursor, rate limit, sign-in.
@@ -1208,6 +1304,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 context.stream_usage = Some(StreamUsage {
                     message_id,
                     usage: Some(snapshot_usage.clone()),
+                    requested_at: None,
                 });
                 self.emit_context_usage(context, ContextUsage::Message(snapshot_usage));
             }
@@ -1511,6 +1608,36 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         started_at: i64,
         completed_at: i64,
     ) {
+        self.publish_assistant_artifacts_with(
+            context,
+            native_item_id,
+            text,
+            "completed",
+            started_at,
+            completed_at,
+            None,
+        );
+    }
+
+    /// `publishAssistantArtifacts` with a `status` (`running` while it streams) and the
+    /// `createdAt` a streamed message keeps across updates.
+    #[allow(clippy::too_many_arguments)]
+    fn publish_assistant_artifacts_with(
+        &mut self,
+        context: &mut TurnContext,
+        native_item_id: &str,
+        text: &str,
+        status: &str,
+        started_at: i64,
+        completed_at: i64,
+        created_at: Option<i64>,
+    ) {
+        let streaming = status == "running";
+        let ended_at = if streaming {
+            Value::Null
+        } else {
+            json!(iso(completed_at))
+        };
         let ordinal = context.resolve_item_ordinal(native_item_id);
         let node_id = derive_id(&[
             "node",
@@ -1540,7 +1667,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             "parentNodeId": context.root_node_id,
             "rootNodeId": context.root_node_id,
             "kind": "assistant_message",
-            "status": "completed",
+            "status": status,
             "countsForRun": false,
             "providerThreadId": context.provider_thread_id,
             "providerTurnId": context.provider_turn_id,
@@ -1548,7 +1675,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             "runtimeRequestId": null,
             "checkpointScopeId": null,
             "startedAt": iso(started_at),
-            "completedAt": iso(completed_at),
+            "completedAt": ended_at,
         });
         let message = json!({
             "createdBy": "agent",
@@ -1560,8 +1687,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             "role": "assistant",
             "text": text,
             "attachments": [],
-            "streaming": false,
-            "createdAt": iso(completed_at),
+            "streaming": streaming,
+            "createdAt": iso(created_at.unwrap_or(completed_at)),
             "updatedAt": iso(completed_at),
         });
         let item = json!({
@@ -1574,15 +1701,15 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             "nativeItemRef": native_ref(native_item_id, "strong"),
             "parentItemId": null,
             "ordinal": ordinal,
-            "status": "completed",
+            "status": status,
             "title": null,
             "startedAt": iso(started_at),
-            "completedAt": iso(completed_at),
+            "completedAt": ended_at,
             "updatedAt": iso(completed_at),
             "type": "assistant_message",
             "messageId": message_id,
             "text": text,
-            "streaming": false,
+            "streaming": streaming,
         });
         self.emit_node(node);
         self.events
@@ -1613,11 +1740,16 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 Value::Object(object)
             }
             ContextUsage::Message(usage) => {
+                let requested_at = context
+                    .stream_usage
+                    .as_ref()
+                    .and_then(|stream| stream.requested_at);
                 let token_usage = claude_provider_turn_token_usage(
                     usage,
                     max_tokens,
                     &iso(now),
                     auto_compact_window,
+                    requested_at,
                 );
                 if token_usage
                     .get("inputTokens")
@@ -1800,11 +1932,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let Some(mut context) = self.active.take() else {
             return;
         };
-        // TODO(#967): the retry-budget failure, startup phase, steers and compaction items.
-        for update in self.reasoning_deltas.flush_turn(&context.native_turn_id) {
-            self.emit_reasoning_update(&mut context, &update);
-        }
-        // TODO(#967): assistant stream deltas are flushed (completed) or cut off here.
+        // TODO(#967): the retry-budget failure, steers and compaction items.
+        self.finish_streams(&mut context, status == RuntimeTurnState::Completed);
         // TODO(#967): workflow subagents of a failed turn are stopped here.
         let ending_status = match status {
             RuntimeTurnState::Completed => "failed",
@@ -2252,6 +2381,7 @@ fn claude_provider_turn_token_usage(
     max_tokens: Option<u64>,
     updated_at: &str,
     auto_compact_window: &str,
+    requested_at: Option<i64>,
 ) -> Value {
     let sample = usage
         .get("iterations")
@@ -2277,14 +2407,44 @@ fn claude_provider_turn_token_usage(
     object.insert("cachedInputTokens".to_owned(), json!(cached_input_tokens));
     object.insert("outputTokens".to_owned(), json!(output_tokens));
     object.insert("reasoningOutputTokens".to_owned(), json!(0));
-    if let Some(ttl) = claude_prompt_cache_ttl_ms(usage.get("cache_creation")) {
+    let ttl = claude_prompt_cache_ttl_ms(usage.get("cache_creation"));
+    if let Some(ttl) = ttl {
         object.insert("promptCacheTtlMs".to_owned(), json!(ttl));
     }
     if let Some(threshold) = claude_auto_compact_threshold(auto_compact_window, max_tokens) {
         object.insert("autoCompactThreshold".to_owned(), json!(threshold));
     }
+    // The cache lifetime starts with the request, not when its response ends.
+    if let (Some(ttl), Some(requested_at)) = (ttl, requested_at) {
+        let expires_at = requested_at.saturating_add(i64::try_from(ttl).unwrap_or(i64::MAX));
+        object.insert("promptCacheExpiresAt".to_owned(), json!(iso(expires_at)));
+    }
     object.insert("updatedAt".to_owned(), json!(updated_at));
     Value::Object(object)
+}
+
+/// Whether `decodeClaudeFileEditResult` accepts `value`: `{ type?: string, filePath: string,
+/// content?: string, structuredPatch: [{ oldStart, oldLines, newStart, newLines: number,
+/// lines: string[] }] }`.
+fn is_claude_file_edit_result(value: &Value) -> bool {
+    let optional_string = |key: &str| value.get(key).is_none_or(Value::is_string);
+    let hunk = |hunk: &Value| {
+        ["oldStart", "oldLines", "newStart", "newLines"]
+            .iter()
+            .all(|key| hunk.get(*key).is_some_and(Value::is_number))
+            && hunk
+                .get("lines")
+                .and_then(Value::as_array)
+                .is_some_and(|lines| lines.iter().all(Value::is_string))
+    };
+    value.is_object()
+        && optional_string("type")
+        && optional_string("content")
+        && value.get("filePath").is_some_and(Value::is_string)
+        && value
+            .get("structuredPatch")
+            .and_then(Value::as_array)
+            .is_some_and(|hunks| hunks.iter().all(hunk))
 }
 
 /// `isWorkspaceImagePreviewPath` (`packages/shared/src/mediaPreview.ts`).
@@ -2425,12 +2585,17 @@ fn build_tool_call_artifacts(
             }
         }
         ClaudeToolItemType::FileChange => {
-            // TODO(#967): `claudeFileChangeText` renders the edit as a diff (jsdiff is not ported);
-            // until then the item carries the tool's raw input once the call has a result.
-            let output_text = if matches!(output, ClaudeNativeToolOutput::None) {
-                String::new()
-            } else {
-                json_stringify_for_tool(&native_input)
+            // `claudeFileChangeText`: an output that is not a file edit result is shown as is.
+            // TODO(#967): a file edit result renders as a diff (jsdiff is not ported); until
+            // then the item carries the tool's raw input.
+            let output_text = match output {
+                ClaudeNativeToolOutput::None => String::new(),
+                ClaudeNativeToolOutput::StructuredToolUseResult { value, .. }
+                    if is_claude_file_edit_result(value) =>
+                {
+                    json_stringify_for_tool(&native_input)
+                }
+                other => claude_native_tool_output_text(other),
             };
             item.insert("type".to_owned(), json!("file_change"));
             item.insert(
@@ -2493,6 +2658,12 @@ fn build_tool_call_artifacts(
     }
     (node, Value::Object(item))
 }
+
+#[path = "claude_session_runtime_requests.rs"]
+mod requests;
+#[path = "claude_session_runtime_stream.rs"]
+mod stream;
+pub use requests::{ClaudePermissionAnswer, ClaudeToolPermissionOutcome};
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
