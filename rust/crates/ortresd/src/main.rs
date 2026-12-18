@@ -77,6 +77,8 @@ mod rpc_scopes;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
+#[path = "secrets/settings_secret_value.rs"]
+mod settings_secret_value;
 mod sidecar;
 mod socket;
 mod task_detail;
