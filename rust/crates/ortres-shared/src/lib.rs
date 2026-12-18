@@ -1,4 +1,5 @@
 //! Pure helpers ported from `packages/shared/src`, one module per TypeScript file.
+pub mod agent_scope;
 pub mod app_image_runtime_env;
 pub mod available_memory;
 pub mod background_activity_settings;
