@@ -1772,6 +1772,8 @@ name = "ortres-orchestration"
 version = "0.1.0"
 dependencies = [
  "futures",
+ "ortres-shared",
+ "ortres-store",
  "pretty_assertions",
  "rusqlite",
  "serde",
@@ -1831,6 +1833,7 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "time",
+ "tokio",
  "url",
 ]
 
