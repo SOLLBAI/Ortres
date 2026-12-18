@@ -79,6 +79,10 @@ mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
 mod project_shells;
+mod provider {
+    #[path = "codex_managed_token_protocol.rs"]
+    pub mod codex_managed_token_protocol;
+}
 mod proxy;
 mod request_url;
 mod review_commits;
