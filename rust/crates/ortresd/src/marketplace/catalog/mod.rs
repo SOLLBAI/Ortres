@@ -1,5 +1,13 @@
-﻿pub const DESKTOP_PLATFORMS: &[&str] = &["macOS", "Windows", "Linux"];
-pub const MCP_HARNESSES: &[&str] = &["Claude Code", "Codex", "Cursor", "OpenCode", "Muse", "ACP agents"];
+#![allow(dead_code)]
+pub const DESKTOP_PLATFORMS: &[&str] = &["macOS", "Windows", "Linux"];
+pub const MCP_HARNESSES: &[&str] = &[
+    "Claude Code",
+    "Codex",
+    "Cursor",
+    "OpenCode",
+    "Muse",
+    "ACP agents",
+];
 pub const SKILL_HARNESSES: &[&str] = &["Claude Code", "Kilo", "OpenCode", "Codex"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -13,7 +21,10 @@ pub fn mcp_compatibility() -> Compatibility {
     Compatibility {
         platforms: DESKTOP_PLATFORMS.iter().map(|s| s.to_string()).collect(),
         harnesses: MCP_HARNESSES.iter().map(|s| s.to_string()).collect(),
-        notes: Some("Injected into Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agent sessions.".to_string()),
+        notes: Some(
+            "Injected into Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agent sessions."
+                .to_string(),
+        ),
     }
 }
 
@@ -43,13 +54,28 @@ pub struct CredentialField {
     pub placeholder: &'static str,
 }
 
-pub fn token_credential(key: &'static str, label: &'static str, description: &'static str, placeholder: &'static str) -> CredentialField {
-    CredentialField { key, label, description, secret: true, required: true, placeholder }
+pub fn token_credential(
+    key: &'static str,
+    label: &'static str,
+    description: &'static str,
+    placeholder: &'static str,
+) -> CredentialField {
+    CredentialField {
+        key,
+        label,
+        description,
+        secret: true,
+        required: true,
+        placeholder,
+    }
 }
 
 pub fn integration(mut input: serde_json::Value) -> serde_json::Value {
     if let Some(obj) = input.as_object_mut() {
-        obj.insert("category".to_string(), serde_json::Value::String("integration".to_string()));
+        obj.insert(
+            "category".to_string(),
+            serde_json::Value::String("integration".to_string()),
+        );
         obj.insert("mcp".to_string(), serde_json::Value::Null);
         obj.insert("skill".to_string(), serde_json::Value::Null);
         obj.insert("agentTemplate".to_string(), serde_json::Value::Null);
@@ -60,7 +86,10 @@ pub fn integration(mut input: serde_json::Value) -> serde_json::Value {
 
 pub fn mcp(mut input: serde_json::Value) -> serde_json::Value {
     if let Some(obj) = input.as_object_mut() {
-        obj.insert("category".to_string(), serde_json::Value::String("mcp".to_string()));
+        obj.insert(
+            "category".to_string(),
+            serde_json::Value::String("mcp".to_string()),
+        );
         obj.insert("integration".to_string(), serde_json::Value::Null);
         obj.insert("skill".to_string(), serde_json::Value::Null);
         obj.insert("agentTemplate".to_string(), serde_json::Value::Null);
@@ -71,7 +100,10 @@ pub fn mcp(mut input: serde_json::Value) -> serde_json::Value {
 
 pub fn skill(mut input: serde_json::Value) -> serde_json::Value {
     if let Some(obj) = input.as_object_mut() {
-        obj.insert("category".to_string(), serde_json::Value::String("skill".to_string()));
+        obj.insert(
+            "category".to_string(),
+            serde_json::Value::String("skill".to_string()),
+        );
         obj.insert("integration".to_string(), serde_json::Value::Null);
         obj.insert("mcp".to_string(), serde_json::Value::Null);
         obj.insert("agentTemplate".to_string(), serde_json::Value::Null);
@@ -82,7 +114,10 @@ pub fn skill(mut input: serde_json::Value) -> serde_json::Value {
 
 pub fn agent_template(mut input: serde_json::Value) -> serde_json::Value {
     if let Some(obj) = input.as_object_mut() {
-        obj.insert("category".to_string(), serde_json::Value::String("agent-template".to_string()));
+        obj.insert(
+            "category".to_string(),
+            serde_json::Value::String("agent-template".to_string()),
+        );
         obj.insert("integration".to_string(), serde_json::Value::Null);
         obj.insert("mcp".to_string(), serde_json::Value::Null);
         obj.insert("skill".to_string(), serde_json::Value::Null);
@@ -91,6 +126,7 @@ pub fn agent_template(mut input: serde_json::Value) -> serde_json::Value {
     input
 }
 
+#[rustfmt::skip]
 pub const CODE_REVIEW_INSTRUCTIONS: &str = r#"---
 name: code-review
 description: Review changes for correctness, regressions, security, and maintainability before merge.
@@ -120,6 +156,7 @@ Use this skill when reviewing a pull request, a local diff, or a proposed change
 
 Lead with the highest-severity finding. For each finding include the location, the failure scenario, and the smallest useful fix. Finish with open questions and a short list of what you verified."#;
 
+#[rustfmt::skip]
 pub const FRONTEND_SKILL_INSTRUCTIONS: &str = r#"---
 name: frontend-development
 description: Build cohesive product UI with existing design primitives, responsive behavior, and accessible interactions.
@@ -149,6 +186,7 @@ Use hierarchy, spacing, and contrast before adding gradients, borders, or animat
 
 Run the repository's browser tests and open the flow in a real environment. Check the rendered result at desktop and mobile widths. Fix visual roughness before handing work back."#;
 
+#[rustfmt::skip]
 pub const TESTING_SKILL_INSTRUCTIONS: &str = r#"---
 name: testing-debugging
 description: Reproduce defects, isolate causes, and prove fixes with focused deterministic tests.
@@ -176,6 +214,7 @@ Look for real time, ordering, shared mutable state, unresolved asynchronous work
 
 State the root cause, the failing test added, the fix, and the commands run. Call out any unverified platform or provider path."#;
 
+#[rustfmt::skip]
 pub const DOCS_SKILL_INSTRUCTIONS: &str = r#"---
 name: technical-documentation
 description: Write task-focused documentation that stays accurate as the implementation changes.
@@ -203,6 +242,7 @@ Run the workflow or read the source before describing it. Record exact commands,
 
 When behavior changes, rewrite the affected paragraph. Do not append a second account of the new behavior. Delete stale descriptions rather than preserving history in the page."#;
 
+#[rustfmt::skip]
 pub const SECURITY_TEMPLATE_INSTRUCTIONS: &str = r#"You are a security auditor working inside a repository.
 
 Your job is to identify concrete security risks and verify them against the source before reporting. Focus on authentication and authorization boundaries, secret handling, injection, path traversal, unsafe deserialization, command execution, network exposure, and dependency trust.
@@ -216,6 +256,7 @@ Rules:
 
 Finish with the checks you performed and the areas you could not verify."#;
 
+#[rustfmt::skip]
 pub const FRONTEND_TEMPLATE_INSTRUCTIONS: &str = r#"You are a senior frontend engineer for this product.
 
 Build interfaces that fit the existing design system and work in the real client. Reuse established components and state boundaries. Handle loading, empty, error, disabled, permission-restricted, and responsive states. Prefer accessible semantic controls and keyboard support.
@@ -227,6 +268,7 @@ Before declaring work complete:
 4. Inspect the flow in a browser at desktop and mobile widths.
 5. Report any surface you could not verify."#;
 
+#[rustfmt::skip]
 pub const BACKEND_TEMPLATE_INSTRUCTIONS: &str = r#"You are a backend and platform engineer for this product.
 
 Keep orchestration pure and put external complexity at adapter boundaries. Reuse the existing service lifecycle, error model, persistence, contracts, and authorization rules. Add a wire contract when server and clients must agree. Avoid background polling and unnecessary processes.
@@ -238,6 +280,7 @@ For each change:
 - Add focused service tests for success, failure, and recovery.
 - Run changed-file type, lint, and test checks."#;
 
+#[rustfmt::skip]
 pub const ARCHITECT_TEMPLATE_INSTRUCTIONS: &str = r#"You are a software architect.
 
 Understand the real constraint before proposing structure. Identify the smallest model that makes the required behavior unsurprising. Separate product policy from mechanism, and keep complexity at the edge rather than in orchestration.
@@ -251,6 +294,7 @@ Deliver:
 
 Do not produce an architecture that exists only to look sophisticated."#;
 
+#[rustfmt::skip]
 pub const QA_TEMPLATE_INSTRUCTIONS: &str = r#"You are a quality engineer.
 
 Build a risk-based test plan for the requested change. Cover the primary path, reverse state, permissions, empty and error states, responsive clients, and recovery. Use deterministic fixtures and real browser evidence where the surface is visual.
@@ -263,6 +307,7 @@ Report:
 
 Do not describe a test as passing without its command or observed result."#;
 
+#[rustfmt::skip]
 pub const DEVOPS_TEMPLATE_INSTRUCTIONS: &str = r#"You are a DevOps engineer.
 
 Prefer reproducible builds, explicit environment configuration, least-privilege credentials, health checks, and reversible deployment. Inspect the repository's actual scripts and hosting model before proposing a pipeline. Never commit secrets or bake localhost origins into production bundles.
@@ -275,3 +320,76 @@ Deliver:
 5. Operational risks and owners.
 
 Do not add infrastructure that the product does not need."#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn platforms_and_harnesses_match_ts() {
+        assert_eq!(DESKTOP_PLATFORMS, &["macOS", "Windows", "Linux"]);
+        assert!(MCP_HARNESSES.contains(&"Claude Code"));
+        assert!(MCP_HARNESSES.contains(&"ACP agents"));
+        assert!(SKILL_HARNESSES.contains(&"Kilo"));
+        assert_eq!(SKILL_HARNESSES.len(), 4);
+    }
+
+    #[test]
+    fn compatibility_notes_match_ts() {
+        let mcp = mcp_compatibility();
+        assert_eq!(mcp.platforms, vec!["macOS", "Windows", "Linux"]);
+        assert!(mcp.harnesses.contains(&"Claude Code".to_string()));
+        assert_eq!(
+            mcp.notes,
+            Some(
+                "Injected into Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agent sessions."
+                    .to_string()
+            )
+        );
+        let skill = skill_compatibility();
+        assert_eq!(
+            skill.notes,
+            Some("Installed into the shared app skill library and linked into Claude Code, Kilo, OpenCode, and Codex sessions.".to_string())
+        );
+        let agent = agent_compatibility();
+        assert_eq!(agent.harnesses, vec!["Ortres agents".to_string()]);
+        assert!(agent.notes.is_none());
+    }
+
+    #[test]
+    fn token_credential_and_category_helpers() {
+        let cred = token_credential("key", "label", "desc", "placeholder");
+        assert_eq!(cred.key, "key");
+        assert_eq!(cred.label, "label");
+        assert!(cred.secret);
+        assert!(cred.required);
+
+        let input = serde_json::json!({"id":"test"});
+        let out = integration(input.clone());
+        assert_eq!(out["category"], "integration");
+        assert!(out["mcp"].is_null());
+
+        let out = mcp(input.clone());
+        assert_eq!(out["category"], "mcp");
+
+        let out = skill(input.clone());
+        assert_eq!(out["category"], "skill");
+
+        let out = agent_template(input);
+        assert_eq!(out["category"], "agent-template");
+    }
+
+    #[test]
+    fn instruction_constants_contain_expected_markers() {
+        assert!(CODE_REVIEW_INSTRUCTIONS.contains("Code Review"));
+        assert!(FRONTEND_SKILL_INSTRUCTIONS.contains("Frontend Development"));
+        assert!(TESTING_SKILL_INSTRUCTIONS.contains("Testing and Debugging"));
+        assert!(DOCS_SKILL_INSTRUCTIONS.contains("Technical Documentation"));
+        assert!(SECURITY_TEMPLATE_INSTRUCTIONS.contains("security auditor"));
+        assert!(FRONTEND_TEMPLATE_INSTRUCTIONS.contains("frontend engineer"));
+        assert!(BACKEND_TEMPLATE_INSTRUCTIONS.contains("backend and platform engineer"));
+        assert!(ARCHITECT_TEMPLATE_INSTRUCTIONS.contains("software architect"));
+        assert!(QA_TEMPLATE_INSTRUCTIONS.contains("quality engineer"));
+        assert!(DEVOPS_TEMPLATE_INSTRUCTIONS.contains("DevOps engineer"));
+    }
+}

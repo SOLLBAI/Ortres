@@ -6247,6 +6247,67 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("resends a prompt the agent refused with an internal error before starting", () =>
+    Effect.gen(function* () {
+      let promptCalls = 0;
+      const refused = yield* Deferred.make<void>();
+      const harness = yield* makePromptInactivityHarness({
+        environment: () => ({}),
+        // Kilo can refuse `session/prompt` with -32603 before doing any work.
+        wrapPrompt: (prompt) => (payload, options) => {
+          promptCalls += 1;
+          return promptCalls === 1
+            ? Deferred.succeed(refused, undefined).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    EffectAcpErrors.AcpRequestError.internalError(
+                      "Internal error: OpenCode service failure",
+                    ),
+                  ),
+                ),
+              )
+            : prompt(payload, options);
+        },
+      });
+      const terminals = yield* harness.terminals(1).pipe(Effect.forkScoped);
+      yield* harness.startTurn(1);
+      yield* Deferred.await(refused);
+      yield* TestClock.adjust("2 seconds");
+      const [terminal] = yield* Fiber.join(terminals);
+      assert.equal(terminal?.status, "completed");
+      assert.equal(promptCalls, 2);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("fails the turn when the agent keeps refusing the prompt", () =>
+    Effect.gen(function* () {
+      let promptCalls = 0;
+      const refused = yield* Deferred.make<void>();
+      const harness = yield* makePromptInactivityHarness({
+        environment: () => ({}),
+        wrapPrompt: () => () => {
+          promptCalls += 1;
+          return Deferred.succeed(refused, undefined).pipe(
+            Effect.andThen(
+              Effect.fail(
+                EffectAcpErrors.AcpRequestError.internalError(
+                  "Internal error: OpenCode service failure",
+                ),
+              ),
+            ),
+          );
+        },
+      });
+      const terminals = yield* harness.terminals(1).pipe(Effect.forkScoped);
+      yield* harness.startTurn(1);
+      yield* Deferred.await(refused);
+      yield* TestClock.adjust("1 minute");
+      const [terminal] = yield* Fiber.join(terminals);
+      assert.equal(terminal?.status, "failed");
+      assert.equal(promptCalls, 3);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("holds the inactivity timeout while the agent waits on an approval", () =>
     Effect.gen(function* () {
       const harness = yield* makePromptInactivityHarness({
