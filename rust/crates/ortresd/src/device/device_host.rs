@@ -1,4 +1,6 @@
 #![allow(dead_code)]
+// Service fields mirror the TS callbacks one to one; naming each type adds nothing.
+#![allow(clippy::type_complexity)]
 
 use serde_json::Value;
 

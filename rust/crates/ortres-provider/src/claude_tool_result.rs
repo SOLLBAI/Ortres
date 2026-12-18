@@ -91,15 +91,9 @@ pub fn output_from_claude_tool_result(block: &Value) -> Option<Value> {
 }
 
 pub fn claude_native_tool_output_from_tool_result(block: &Value) -> ClaudeNativeToolOutput {
-    if let Some(content) = output_from_claude_tool_result(block) {
-        ClaudeNativeToolOutput::ContentBlock(content)
-    } else if block.as_object().is_some_and(|o| o.contains_key("content")) {
-        if let Some(c) = block.get("content") {
-            return ClaudeNativeToolOutput::ContentBlock(c.clone());
-        }
-        ClaudeNativeToolOutput::None
-    } else {
-        ClaudeNativeToolOutput::None
+    match output_from_claude_tool_result(block) {
+        Some(content) => ClaudeNativeToolOutput::ContentBlock(content),
+        None => ClaudeNativeToolOutput::None,
     }
 }
 
@@ -121,40 +115,19 @@ pub fn claude_native_tool_output_value(output: &ClaudeNativeToolOutput) -> Optio
 }
 
 pub fn claude_native_tool_output_text(output: &ClaudeNativeToolOutput) -> String {
-    match output {
-        ClaudeNativeToolOutput::None => String::new(),
-        ClaudeNativeToolOutput::ContentBlock(v) => {
-            if let Some(s) = v.as_str() {
-                s.to_owned()
-            } else {
-                json_stringify_for_tool(v)
-            }
-        }
-        ClaudeNativeToolOutput::StructuredToolUseResult {
-            value,
-            fallback_value: _,
-        } => {
-            if let Some(s) = value.as_str() {
-                s.to_owned()
-            } else {
-                json_stringify_for_tool(value)
-            }
-        }
+    match claude_native_tool_output_value(output) {
+        None => String::new(),
+        Some(Value::String(text)) => text,
+        Some(value) => json_stringify_for_tool(&value),
     }
 }
 
 pub fn is_claude_web_search_output(output: &Value) -> bool {
-    if let Some(obj) = output.as_object()
-        && obj.get("query").and_then(|v| v.as_str()).is_some()
-        && obj.get("results").and_then(|v| v.as_array()).is_some()
-        && obj
-            .get("durationSeconds")
-            .and_then(|v| v.as_f64())
-            .is_some()
-    {
-        return true;
-    }
-    false
+    output.as_object().is_some_and(|object| {
+        object.get("query").and_then(Value::as_str).is_some()
+            && object.get("results").and_then(Value::as_array).is_some()
+            && object.get("durationSeconds").is_some_and(Value::is_number)
+    })
 }
 
 pub fn is_claude_typed_tool_result_error_content(content: &Value) -> bool {
@@ -224,15 +197,12 @@ pub fn claude_tool_use_blocks_from_assistant_message(message: &Value) -> Vec<Val
     for block in content {
         if is_tool_use_block(block) {
             out.push(block.clone());
-        } else if block.get("type").and_then(|v| v.as_str()) == Some("server_tool_use") {
-            // server_tool_use also considered tool_use for this helper? The test says it should include server_tool_use block and tool_use block
-            out.push(block.clone());
         }
     }
     out
 }
 
-fn claude_tool_result_blocks_from_assistant_message(message: &Value) -> Vec<Value> {
+pub fn claude_tool_result_blocks_from_assistant_message(message: &Value) -> Vec<Value> {
     if message.get("type").and_then(|v| v.as_str()) != Some("assistant") {
         return vec![];
     }
@@ -253,7 +223,7 @@ fn claude_tool_result_blocks_from_assistant_message(message: &Value) -> Vec<Valu
     out
 }
 
-fn claude_tool_result_blocks_from_user_message(message: &Value) -> Vec<Value> {
+pub fn claude_tool_result_blocks_from_user_message(message: &Value) -> Vec<Value> {
     if message.get("type").and_then(|v| v.as_str()) != Some("user") {
         return vec![];
     }
@@ -359,11 +329,10 @@ pub fn web_search_patterns_from_claude_tool(
             None
         }
     };
-    if let Some(p) = pattern {
-        let trimmed = js_trim(&p);
-        if !trimmed.is_empty() {
-            return vec![trimmed.to_owned()];
-        }
+    if let Some(p) = pattern
+        && !js_trim(&p).is_empty()
+    {
+        return vec![p];
     }
     vec![]
 }
@@ -395,23 +364,17 @@ pub fn web_search_results_from_claude_output(output: &ClaudeNativeToolOutput) ->
                 Some(a) => a,
                 None => continue,
             };
-            for c in arr {
-                if let Some(c_obj) = c.as_object() {
-                    let mut map = Map::new();
-                    if let Some(Value::String(t)) = c_obj.get("title") {
-                        map.insert("title".to_owned(), Value::String(t.clone()));
+            for content in arr {
+                let mut map = Map::new();
+                if let Some(object) = content.as_object() {
+                    if let Some(title) = object.get("title") {
+                        map.insert("title".to_owned(), title.clone());
                     }
-                    if let Some(Value::String(u)) = c_obj.get("url") {
-                        map.insert("url".to_owned(), Value::String(u.clone()));
-                    }
-                    if !map.is_empty() {
-                        out.push(Value::Object(map));
-                    } else if c_obj.contains_key("title") || c_obj.contains_key("url") {
-                        // If title/url missing, skip key? Actually leave out when lacks, but if both missing, push empty object? Spec says leave key out when source lacks it, so empty object would be from entry where title and url both missing? Should skip? We'll push empty map only if it had at least one of them? Actually spec says each result is {"title":..,"url":..} (a key is left out when source lacks it). So if both missing, push empty object? But we can push empty if we had title/url keys missing but other? Simpler: push map even if empty? But for now push only if map not empty or had at least one?
-                        // We'll skip if both missing to match expected?
-                        // The expected results have both title and url, so not needed.
+                    if let Some(url) = object.get("url") {
+                        map.insert("url".to_owned(), url.clone());
                     }
                 }
+                out.push(Value::Object(map));
             }
         }
     }
@@ -662,6 +625,59 @@ mod tests {
         assert_eq!(
             parent_tool_use_id_from_sdk_message(&json!({"type":"result"})),
             None
+        );
+    }
+
+    #[test]
+    fn tool_result_edges_match_the_spec() {
+        let fallback_text = ClaudeNativeToolOutput::StructuredToolUseResult {
+            value: json!({}),
+            fallback_value: Some(json!([{"type":"text","text":"t"}])),
+        };
+        assert_eq!(
+            claude_native_tool_output_text(&fallback_text),
+            r#"[{"type":"text","text":"t"}]"#
+        );
+        let malformed_tool_use = json!({
+            "type": "assistant",
+            "message": {"content": [{"type": "server_tool_use", "id": "s"}]},
+        });
+        assert!(claude_tool_use_blocks_from_assistant_message(&malformed_tool_use).is_empty());
+        let unknown = json!({
+            "type": "future_tool_result",
+            "tool_use_id": "x",
+            "content": "hi",
+        });
+        assert_eq!(
+            claude_native_tool_output_from_tool_result(&unknown),
+            ClaudeNativeToolOutput::None
+        );
+        let output_query = ClaudeNativeToolOutput::StructuredToolUseResult {
+            value: json!({"query": "  rust  ", "results": [], "durationSeconds": 1}),
+            fallback_value: None,
+        };
+        assert_eq!(
+            web_search_patterns_from_claude_tool(
+                &ClaudeNativeToolInput::from_value(&json!({})),
+                &output_query
+            ),
+            vec!["  rust  "]
+        );
+        let results = ClaudeNativeToolOutput::StructuredToolUseResult {
+            value: json!({
+                "query": "q",
+                "results": [{"content": [{"title": "T"}, {"url": "u"}, {"title": 5}]}],
+                "durationSeconds": 1,
+            }),
+            fallback_value: None,
+        };
+        assert_eq!(
+            web_search_results_from_claude_output(&results),
+            vec![
+                json!({"title": "T"}),
+                json!({"url": "u"}),
+                json!({"title": 5})
+            ]
         );
     }
 }
