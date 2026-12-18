@@ -579,6 +579,8 @@ jobs:
 
   # Split out of Check and Test: both paid ~7-9s to install a Rust toolchain
   # for checks that take under 3s, on the critical path of every PR.
+  # This job covers only the standalone native/* crates. The rust/ Cargo
+  # workspace (ortresd) is built and tested by .github/workflows/rust-workspace.yml.
   rust:
     name: Rust
     needs: changes
