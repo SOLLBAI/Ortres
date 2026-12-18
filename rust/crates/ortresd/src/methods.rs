@@ -50,6 +50,8 @@ const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
 const VCS_REFRESH_STATUS: &str = "vcs.refreshStatus";
 const VCS_CREATE_REF: &str = "vcs.createRef";
 const VCS_INIT: &str = "vcs.init";
+const VCS_CREATE_WORKTREE: &str = "vcs.createWorktree";
+const VCS_REMOVE_WORKTREE: &str = "vcs.removeWorktree";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -124,6 +126,12 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(crate::vcs_write::is_local_create_ref)
                     }
                     Some(VCS_INIT) => payload.is_some_and(crate::vcs_write::is_local_init),
+                    Some(VCS_CREATE_WORKTREE) => {
+                        payload.is_some_and(crate::vcs_write::is_local_create_worktree)
+                    }
+                    Some(VCS_REMOVE_WORKTREE) => {
+                        payload.is_some_and(crate::vcs_write::is_local_remove_worktree)
+                    }
                     Some(ISSUES_LINKED_THREADS) => {
                         payload.is_some_and(crate::linked_threads::is_valid_input)
                     }
@@ -447,6 +455,8 @@ pub fn may_hand_back(tag: &str) -> bool {
             | VCS_REFRESH_STATUS
             | VCS_CREATE_REF
             | VCS_INIT
+            | VCS_CREATE_WORKTREE
+            | VCS_REMOVE_WORKTREE
     )
 }
 
@@ -634,6 +644,12 @@ pub fn router(
     let init_scopes = scopes.clone();
     let init_vcs = state.vcs.clone();
     let init_git = git.clone();
+    let create_worktree_scopes = scopes.clone();
+    let create_worktree_vcs = state.vcs.clone();
+    let create_worktree_git = git.clone();
+    let remove_worktree_scopes = scopes.clone();
+    let remove_worktree_vcs = state.vcs.clone();
+    let remove_worktree_git = git.clone();
     Router::new()
         .stream(SUBSCRIBE_VCS_STATUS, move |payload, _| {
             if let Err(failure) = require_scope(&status_scopes, "orchestration:read") {
@@ -675,6 +691,28 @@ pub fn router(
                 require_scope(&scopes, "source-control:write")?;
                 let git = git.as_deref().ok_or_else(hand_back)?;
                 crate::vcs_write::init(&vcs, git, &payload).await
+            }
+            .boxed()
+        })
+        .unary(VCS_CREATE_WORKTREE, move |payload, _| {
+            let scopes = create_worktree_scopes.clone();
+            let vcs = create_worktree_vcs.clone();
+            let git = create_worktree_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::create_worktree(&vcs, git, &payload).await
+            }
+            .boxed()
+        })
+        .unary(VCS_REMOVE_WORKTREE, move |payload, _| {
+            let scopes = remove_worktree_scopes.clone();
+            let vcs = remove_worktree_vcs.clone();
+            let git = remove_worktree_git.clone();
+            async move {
+                require_scope(&scopes, "source-control:write")?;
+                let git = git.as_deref().ok_or_else(hand_back)?;
+                crate::vcs_write::remove_worktree(&vcs, git, &payload).await
             }
             .boxed()
         })

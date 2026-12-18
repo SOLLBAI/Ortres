@@ -14,7 +14,8 @@
 //! - paths that are not a plain `C:\…` (Windows) or `/…` root, which `path.resolve`
 //!   would read in ways not ported here.
 //!
-//! Progress callbacks, cancellation and the shared-config lock are the caller's (S17).
+//! Progress callbacks and cancellation are the caller's; the shared-config lock is taken
+//! through the caller's `ConfigLock` (S17, `vcs_write`).
 
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -75,6 +76,39 @@ pub struct CreateWorktreeOptions<'a> {
     pub submodules: Option<&'a str>,
     /// `settings.fastWorktreeCheckout`.
     pub fast_checkout: bool,
+}
+
+/// The repository's shared-config lock (`withSharedConfigLock` in `GitVcsDriverCore.ts`),
+/// which Node takes around each `.git/config` write of `createWorktree`: `git branch`,
+/// `sparse-checkout set`, `submodule init` and the cleanup `git branch -D`.
+pub trait ConfigLock: Sync {
+    type Guard: Send;
+    /// Holds the lock until `release`; `None` when it could not be taken.
+    fn hold(&self) -> impl Future<Output = Option<Self::Guard>> + Send;
+    fn release(&self, guard: Self::Guard) -> impl Future<Output = ()> + Send;
+}
+
+/// No lock, for a caller that is alone with the repository.
+pub struct NoConfigLock;
+
+impl ConfigLock for NoConfigLock {
+    type Guard = ();
+    async fn hold(&self) -> Option<()> {
+        Some(())
+    }
+    async fn release(&self, (): ()) {}
+}
+
+/// Runs `work` under the lock when it can be taken, and without it otherwise: for the writes
+/// after the first, which can no longer hand back. Git's own `config.lock` then refuses one of
+/// two racing writers rather than letting them corrupt the file.
+async fn under_lock<L: ConfigLock, T>(lock: &L, work: impl Future<Output = T>) -> T {
+    let guard = lock.hold().await;
+    let result = work.await;
+    if let Some(guard) = guard {
+        lock.release(guard).await;
+    }
+    result
 }
 
 // ---------------------------------------------------------------- paths
@@ -394,6 +428,18 @@ pub async fn create_worktree(
     input: CreateWorktreeInput<'_>,
     options: CreateWorktreeOptions<'_>,
 ) -> Result<Value, GitFailure> {
+    create_worktree_locked(git, input, options, &NoConfigLock).await
+}
+
+/// `create_worktree` with Node's shared-config lock around its config writes. The first
+/// write, `git branch` (or `worktree add` with sparse patterns), waits for the lock and hands
+/// back when it is not given.
+pub async fn create_worktree_locked<L: ConfigLock>(
+    git: &str,
+    input: CreateWorktreeInput<'_>,
+    options: CreateWorktreeOptions<'_>,
+    config_lock: &L,
+) -> Result<Value, GitFailure> {
     let cwd = input.cwd;
     if let Err(detail) = check_ref_names(input.ref_name, input.new_ref_name) {
         debug_assert_eq!(detail, OPTION_LIKE_REF_DETAIL);
@@ -474,9 +520,18 @@ pub async fn create_worktree(
         None => None,
     };
 
+    // Taken before the first write, so a lock not given hands back with nothing written. With
+    // sparse patterns it is held through `sparse-checkout set`: the `worktree add --no-checkout`
+    // in between is quick, and a second wait there could no longer hand back.
+    let mut config = if input.new_ref_name.is_some() || sparse_patterns.is_some() {
+        Some(config_lock.hold().await.ok_or(GitFailure::HandBack)?)
+    } else {
+        None
+    };
+
     let mut wrote = false;
     if let Some(new_ref_name) = input.new_ref_name {
-        create_branch_at(
+        let created = create_branch_at(
             git,
             "GitVcsDriver.createWorktree.createBranch",
             cwd,
@@ -484,7 +539,13 @@ pub async fn create_worktree(
             input.ref_name,
             "git branch failed",
         )
-        .await?;
+        .await;
+        if (created.is_err() || sparse_patterns.is_none())
+            && let Some(guard) = config.take()
+        {
+            config_lock.release(guard).await;
+        }
+        created?;
         wrote = true;
     }
     let checkout_ref = input.new_ref_name.unwrap_or(input.ref_name);
@@ -503,39 +564,52 @@ pub async fn create_worktree(
     let configured = trim_ascii(&configured.stdout);
     let workers = checkout_workers((!configured.is_empty()).then_some(configured));
 
-    let checkout = async {
-        stock_checkout(
-            git,
-            cwd,
-            &add_args(
-                &workers,
-                sparse_patterns.is_some(),
-                lock.as_deref(),
-                &worktree_path,
-                checkout_ref,
-            ),
+    let mut checked_out = stock_checkout(
+        git,
+        cwd,
+        &add_args(
+            &workers,
+            sparse_patterns.is_some(),
+            lock.as_deref(),
             &worktree_path,
-            wrote,
-        )
-        .await?;
-        if let Some(patterns) = &sparse_patterns
-            && let Err(error) = sparse_checkout(git, &worktree_path, patterns, &workers).await
-        {
+            checkout_ref,
+        ),
+        &worktree_path,
+        wrote,
+    )
+    .await;
+    if checked_out.is_ok()
+        && let Some(patterns) = &sparse_patterns
+    {
+        let set = sparse_set(git, &worktree_path, patterns).await;
+        if let Some(guard) = config.take() {
+            config_lock.release(guard).await;
+        }
+        let sparse = match set {
+            Ok(()) => sparse_checkout(git, &worktree_path, &workers).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = sparse {
             // A worktree without its files is no use; a locked one is unlocked first.
             let _ = match &lock {
                 Some(reason) => release_worktree_registration(git, cwd, reason, true).await,
                 None => remove_worktree(git, cwd, &worktree_path, true).await,
             };
-            return Err(error);
+            checked_out = Err(error);
         }
-        Ok::<(), GitFailure>(())
-    };
-    let checked_out = checkout.await;
+    }
+    if let Some(guard) = config.take() {
+        config_lock.release(guard).await;
+    }
     if checked_out.is_err()
         && let Some(new_ref_name) = input.new_ref_name
     {
         // Logged and ignored in Node ("could not clean up a failed worktree or its branch").
-        let _ = delete_local_branch(git, cwd, new_ref_name, true).await;
+        let _ = under_lock(
+            config_lock,
+            delete_local_branch(git, cwd, new_ref_name, true),
+        )
+        .await;
     }
     if let Some(reason) = &lock {
         // Logged and ignored in Node ("could not unlock a created worktree").
@@ -550,7 +624,7 @@ pub async fn create_worktree(
             .unwrap_or("recursive")
             .to_string()
     });
-    init_submodules(git, &worktree_path, &submodules).await;
+    init_submodules(git, &worktree_path, &submodules, config_lock).await;
 
     // Logged and ignored in Node ("worktree index refresh failed; …").
     let _ = refresh_new_worktree_index(git, &worktree_path).await;
@@ -595,20 +669,20 @@ async fn stock_checkout(
     }
 }
 
-/// The sparse steps: `sparse-checkout set --no-cone --stdin`, then `checkout`.
-async fn sparse_checkout(
-    git: &str,
-    worktree_path: &str,
-    patterns: &str,
-    workers: &str,
-) -> Result<(), GitFailure> {
+/// The first sparse step, `sparse-checkout set --no-cone --stdin`, which may write the shared
+/// config (`extensions.worktreeConfig`).
+async fn sparse_set(git: &str, worktree_path: &str, patterns: &str) -> Result<(), GitFailure> {
     let mut set = GitRun::new(
         "GitVcsDriver.createWorktree.sparseCheckout",
         worktree_path,
         sparse_set_args(),
     );
     set.stdin = Some(patterns.to_string());
-    run_git(git, &set, true).await?;
+    run_git(git, &set, true).await.map(|_| ())
+}
+
+/// The second sparse step, `checkout`.
+async fn sparse_checkout(git: &str, worktree_path: &str, workers: &str) -> Result<(), GitFailure> {
     let mut checkout = stable(GitRun::new(
         "GitVcsDriver.createWorktree.checkout",
         worktree_path,
@@ -668,7 +742,7 @@ fn submodule_paths(stdout: &str) -> Vec<String> {
 
 /// worktree add leaves submodules empty; fill them per the setting or `t3.json`. Failures are
 /// logged in Node and never fail the worktree.
-async fn init_submodules(git: &str, worktree_path: &str, mode: &str) {
+async fn init_submodules<L: ConfigLock>(git: &str, worktree_path: &str, mode: &str, lock: &L) {
     let find = GitRun::new(
         "GitVcsDriver.createWorktree.findSubmodules",
         worktree_path,
@@ -686,7 +760,8 @@ async fn init_submodules(git: &str, worktree_path: &str, mode: &str) {
         worktree_path,
         vec!["submodule".to_string(), "init".to_string()],
     );
-    let updated = match run_git(git, &init, true).await {
+    // Registering submodule URLs writes the shared config; the clones that follow do not.
+    let updated = match under_lock(lock, run_git(git, &init, true)).await {
         Ok(_) => update_submodules(git, worktree_path, mode, &[]).await,
         Err(error) => Err(error),
     };
