@@ -24,6 +24,7 @@ pub mod keyed_lock;
 pub mod markdown_frontmatter;
 pub mod native_sqlite_worker;
 pub mod node_sqlite_client;
+pub mod oauth_scope;
 pub mod orchestration_timing;
 pub mod ortres_env;
 pub mod palette_search;
