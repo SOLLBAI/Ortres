@@ -81,6 +81,10 @@ const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // Without native resume, a released session comes back as a summary of the thread, so it stays a
 // little longer; memory pressure releases it right away.
 const NO_NATIVE_RESUME_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+// A team member waits between tasks while its manager plans, often past the default. Releasing it
+// made each next task reload the session first (3-18 s each, queued behind other members' loads in
+// a shared agent process). Memory pressure still releases it right away.
+const TEAM_MEMBER_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
 /** A started process shows up in the host's free memory only after a few seconds. */
 const ADMISSION_RESERVATION_HOLD_MS = 10 * 1000;
 /** Waiters recheck host memory this often, since memory frees without a session event. */
@@ -104,6 +108,23 @@ const ENV_MAX_LIVE_SESSIONS = positiveEnvInt("T3_PROVIDER_MAX_LIVE_SESSIONS");
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 export const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
+
+/** How long an idle provider session stays loaded before it is released. */
+export function providerIdleTimeoutMs(input: {
+  /** The operator's setting (option or T3_PROVIDER_IDLE_TIMEOUT_MS); it wins when set. */
+  readonly configuredMs: number | undefined;
+  readonly supportsNativeResume: boolean;
+  /** The session runs a member of an agent team. */
+  readonly teamMember: boolean;
+}): number {
+  const base = input.supportsNativeResume
+    ? DEFAULT_IDLE_TIMEOUT_MS
+    : NO_NATIVE_RESUME_IDLE_TIMEOUT_MS;
+  return Math.max(
+    1,
+    input.configuredMs ?? (input.teamMember ? Math.max(base, TEAM_MEMBER_IDLE_TIMEOUT_MS) : base),
+  );
+}
 
 const busyTurnPrefix = (providerThreadId: ProviderThreadId) => `${providerThreadId}#`;
 const busyTurnKey = (providerThreadId: ProviderThreadId, runOrdinal: number) =>
@@ -627,15 +648,18 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
-      const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
-        Math.max(
-          1,
-          options.idleTimeoutMs ??
-            ENV_IDLE_TIMEOUT_MS ??
-            (runtime.providerSession.capabilities.turns.supportsNativeResume === true
-              ? DEFAULT_IDLE_TIMEOUT_MS
-              : NO_NATIVE_RESUME_IDLE_TIMEOUT_MS),
-        );
+      /** Threads last seen as members of an agent team (see teamMembership). */
+      const teamMemberThreads = new Set<ThreadId>();
+      const idleTimeoutFor = (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        threadIds: Iterable<ThreadId> = [],
+      ) =>
+        providerIdleTimeoutMs({
+          configuredMs: options.idleTimeoutMs ?? ENV_IDLE_TIMEOUT_MS,
+          supportsNativeResume:
+            runtime.providerSession.capabilities.turns.supportsNativeResume === true,
+          teamMember: [...threadIds].some((threadId) => teamMemberThreads.has(threadId)),
+        });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       const maxLiveSessions = Math.max(0, options.maxLiveSessions ?? ENV_MAX_LIVE_SESSIONS ?? 0);
       // Opens wait on this latch; releases and sessions going idle complete it and swap in a new one.
@@ -749,6 +773,10 @@ export const layerWithOptions = (
                 }
                 const teamMember = yield* teamMembership(threadId);
                 if (Option.getOrElse(teamMember, () => false)) capabilities.add("team-member");
+                if (Option.isSome(teamMember)) {
+                  if (teamMember.value) teamMemberThreads.add(threadId);
+                  else teamMemberThreads.delete(threadId);
+                }
                 const appThread = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => ({
                     projectId: thread.projectId,
@@ -1929,7 +1957,7 @@ export const layerWithOptions = (
         const idle = entry.idle;
         idle.generation += 1;
         idle.activeAtMs = yield* Clock.currentTimeMillis;
-        idle.deadlineMs = idle.activeAtMs + idleTimeoutFor(entry.runtime);
+        idle.deadlineMs = idle.activeAtMs + idleTimeoutFor(entry.runtime, entry.attachedThreadIds);
         if (options?.providerActivity === true && entry.pinnedSinceMs !== null) {
           yield* Ref.update(sessions, (latest) => {
             const latestEntry = latest.get(key);
@@ -2594,7 +2622,9 @@ export const layerWithOptions = (
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
           const generation = pending.generation + 1;
-          const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+          const fiber = yield* Effect.sleep(
+            Duration.millis(idleTimeoutFor(entry.runtime, [pending.threadId])),
+          ).pipe(
             Effect.andThen(
               unloadIdleThread({
                 providerSessionId,
