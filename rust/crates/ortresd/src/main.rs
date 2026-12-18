@@ -41,6 +41,8 @@ mod git_switch_ref;
 mod git_switch_ref_run;
 mod git_worktree_add;
 mod git_worktree_remove;
+#[path = "guest/guest_view.rs"]
+mod guest_view;
 mod http_cors;
 mod ignore_patterns;
 mod inference;
