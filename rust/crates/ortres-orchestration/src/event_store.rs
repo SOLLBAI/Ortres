@@ -17,6 +17,76 @@ enum ReadEventsErrorTag {
     EventStoreReadEventsError,
 }
 
+fn js_number_to_string(number: &Number) -> String {
+    let Some(value) = number.as_f64() else {
+        return number.to_string();
+    };
+    if !value.is_finite() {
+        return number.to_string();
+    }
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    let negative = value.is_sign_negative();
+    let scientific = format!("{:e}", value.abs());
+    let (mantissa, exponent_text) = match scientific.split_once('e') {
+        Some((mantissa, exponent)) => (mantissa, exponent),
+        None => (scientific.as_str(), "0"),
+    };
+    let digits: String = mantissa
+        .chars()
+        .filter(|character| *character != '.')
+        .collect();
+    let Ok(exponent) = exponent_text.parse::<i32>() else {
+        return number.to_string();
+    };
+    let digit_count = digits.len() as i32;
+    let n = exponent + 1;
+    let mut output = String::new();
+    if negative {
+        output.push('-');
+    }
+    if digit_count <= n && n <= 21 {
+        output.push_str(&digits);
+        for _ in 0..(n - digit_count) {
+            output.push('0');
+        }
+    } else if 0 < n && n <= 21 {
+        let split = n as usize;
+        if let Some(integer_part) = digits.get(..split) {
+            output.push_str(integer_part);
+            output.push('.');
+            if let Some(fractional_part) = digits.get(split..) {
+                output.push_str(fractional_part);
+            }
+        }
+    } else if -6 < n && n <= 0 {
+        output.push_str("0.");
+        for _ in 0..(-n) {
+            output.push('0');
+        }
+        output.push_str(&digits);
+    } else {
+        let Some(first) = digits.chars().next() else {
+            return number.to_string();
+        };
+        output.push(first);
+        if digits.len() > 1 {
+            output.push('.');
+            if let Some(rest) = digits.get(1..) {
+                output.push_str(rest);
+            }
+        }
+        output.push('e');
+        let exponent = n - 1;
+        if exponent >= 0 {
+            output.push('+');
+        }
+        output.push_str(&exponent.to_string());
+    }
+    output
+}
+
 /// The `EventStoreAppendEventsError` tagged error.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,7 +110,7 @@ impl EventStoreAppendEventsError {
     pub fn message(&self) -> String {
         format!(
             "Failed to append {} agent orchestration event(s).",
-            self.event_count
+            js_number_to_string(&self.event_count)
         )
     }
 }
@@ -432,6 +502,44 @@ mod tests {
         assert_eq!(
             direct_read.after_sequence.and_then(|value| value.as_f64()),
             Some(-1.5)
+        );
+    }
+
+    #[test]
+    fn formats_append_counts_with_javascript_number_to_string_semantics() {
+        for (raw, expected) in [
+            ("1.0", "Failed to append 1 agent orchestration event(s)."),
+            ("1e3", "Failed to append 1000 agent orchestration event(s)."),
+            (
+                "1e20",
+                "Failed to append 100000000000000000000 agent orchestration event(s).",
+            ),
+            (
+                "1e21",
+                "Failed to append 1e+21 agent orchestration event(s).",
+            ),
+            (
+                "1e-7",
+                "Failed to append 1e-7 agent orchestration event(s).",
+            ),
+            (
+                "0.000001",
+                "Failed to append 0.000001 agent orchestration event(s).",
+            ),
+            ("1.5", "Failed to append 1.5 agent orchestration event(s)."),
+            ("-1.0", "Failed to append -1 agent orchestration event(s)."),
+        ] {
+            let input = format!(r#"{{"_tag":"EventStoreAppendEventsError","eventCount":{raw}}}"#);
+            let error: EventStoreAppendEventsError = serde_json::from_str(&input).unwrap();
+            assert_eq!(error.message(), expected, "{raw}");
+        }
+
+        let error: EventStoreV2Error =
+            serde_json::from_str(r#"{"_tag":"EventStoreAppendEventsError","eventCount":1.0}"#)
+                .unwrap();
+        assert_eq!(
+            error.message(),
+            "Failed to append 1 agent orchestration event(s)."
         );
     }
 }
