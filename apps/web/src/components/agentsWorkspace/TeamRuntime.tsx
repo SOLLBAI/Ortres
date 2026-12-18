@@ -64,7 +64,11 @@ function ProjectTeamRuntime({
     providers,
     openConversationId,
   });
-  const active = hasActiveTeamWork(workspace.state, workspace.pendingManagerWakes > 0);
+  // Follow-ups a held team keeps for Continue all live in this runtime, so they keep it mounted.
+  const active = hasActiveTeamWork(
+    workspace.state,
+    workspace.pendingManagerWakes > 0 || workspace.heldFollowUpCounts.size > 0,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the runtime to the page's view
   useEffect(() => {
     teamRuntimeRegistry.publish(projectKey, workspace);
@@ -103,6 +107,7 @@ function ProjectTeamRuntime({
       onEarlyHandoffs={workspace.dispatchEarlyHandoffs}
       onStartQueued={workspace.startQueuedTurn}
       onCancelQueued={workspace.cancelQueuedTurn}
+      heldGroupIds={workspace.heldTeamIds}
     />
   );
 }

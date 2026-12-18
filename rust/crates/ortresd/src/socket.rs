@@ -5,6 +5,7 @@
 use crate::methods;
 use crate::net::upstream_headers;
 use crate::proxy::{AppState, status};
+use crate::rpc_log::{self, Outcome};
 use axum::body::Body;
 use axum::extract::ws::{
     CloseFrame as AxumClose, Message as AxumMessage, WebSocket, WebSocketUpgrade,
@@ -13,12 +14,12 @@ use axum::http::request::Parts;
 use axum::http::{Response, StatusCode};
 use futures::{SinkExt, StreamExt};
 use ortres_protocol::frame::{FRAME_PARTS_QUERY_PARAM, decode_frame};
-use ortres_protocol::{FromServer, Session, encode_frames};
+use ortres_protocol::{Exit, FromServer, Router, Session, encode_frames};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message as UpMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -109,6 +110,7 @@ enum Mode {
 
 async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: Arc<AppState>) {
     let mut local = None;
+    let mut calls = Calls::default();
     let mut split_frames = false;
     if let Mode::Rpc {
         local: answer_locally,
@@ -124,10 +126,9 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
         };
         split_frames = split;
         if answer_locally {
-            local = Some(Session::new(
-                Arc::new(methods::router(scopes, &state, settings_client)),
-                Vec::new(),
-            ));
+            let router = Arc::new(methods::router(scopes, &state, settings_client));
+            calls.routed = Some(router.clone());
+            local = Some(Session::new(router, Vec::new()));
         }
     }
     // Local replies wait while Node is mid-way through a split frame.
@@ -142,9 +143,17 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
                 let Some(Ok(message)) = message else { break };
                 let forward = match (message, local.as_mut()) {
                     (AxumMessage::Text(text), Some(session)) => {
-                        let (remote, replies) = route(text.as_str(), session, &mut handed_back);
+                        let (remote, replies) =
+                            route(text.as_str(), session, &mut handed_back, &mut calls);
                         for reply in replies {
-                            settle(reply, &mut handed_back, &mut held, &mut to_node, split_frames);
+                            settle(
+                                reply,
+                                &mut handed_back,
+                                &mut held,
+                                &mut to_node,
+                                split_frames,
+                                &mut calls,
+                            );
                         }
                         remote.map(|text| UpMessage::Text(text.into()))
                     }
@@ -171,7 +180,14 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
                     Some(session) => session.next().await,
                     None => std::future::pending().await,
                 }
-            } => settle(reply, &mut handed_back, &mut held, &mut to_node, split_frames),
+            } => settle(
+                reply,
+                &mut handed_back,
+                &mut held,
+                &mut to_node,
+                split_frames,
+                &mut calls,
+            ),
         }
         for request in to_node.drain(..) {
             if upstream
@@ -211,26 +227,113 @@ async fn read_session_frame(upstream: &mut Upstream) -> Option<Vec<String>> {
         .collect()
 }
 
+/// The requests of one connection, for the local RPC log (`rpc_log`).
+#[derive(Default)]
+struct Calls {
+    /// The methods answered here; a forwarded request of one was turned away by `is_local`.
+    routed: Option<Arc<Router>>,
+    /// Local requests not logged yet: their method tag and when they came, by request id.
+    started: HashMap<String, (String, Instant)>,
+}
+
+impl Calls {
+    /// Logs the requests in `messages`, all going to Node untouched.
+    fn forwarded(&self, messages: &[Value]) {
+        for message in messages {
+            if message.get("_tag").and_then(Value::as_str) != Some("Request") {
+                continue;
+            }
+            let tag = message
+                .get("tag")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            rpc_log::record(tag, Outcome::Forwarded, Some(self.forward_reason(tag)), 0);
+        }
+    }
+
+    /// `gate` when `is_local` turned away a method answered here, else `not_ported`.
+    fn forward_reason(&self, tag: &str) -> &'static str {
+        if self
+            .routed
+            .as_ref()
+            .is_some_and(|router| router.handles(tag))
+        {
+            "gate"
+        } else {
+            "not_ported"
+        }
+    }
+
+    fn start(&mut self, message: &Value) {
+        if message.get("_tag").and_then(Value::as_str) != Some("Request") {
+            return;
+        }
+        let (Some(id), Some(tag)) = (
+            message
+                .get("id")
+                .and_then(ortres_protocol::RequestId::from_value),
+            message.get("tag").and_then(Value::as_str),
+        ) else {
+            return;
+        };
+        self.started
+            .insert(id.to_string(), (tag.to_string(), Instant::now()));
+    }
+
+    /// Logs a request once, at its first reply: a stream's first `Chunk`, or its `Exit`.
+    fn finish(&mut self, id: &str, outcome: Outcome, reason: Option<&str>) {
+        if let Some((tag, started)) = self.started.remove(id) {
+            let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            rpc_log::record(&tag, outcome, reason, ms);
+        }
+    }
+}
+
 /// Queues a local reply for the client, or hands its request to Node when the
 /// method could not answer exactly like Node. A stream can hand back only
 /// before its first `Chunk`: Node would replay values the client already has,
 /// so a later hand-back reaches the client as the stream's failure.
 fn settle(
-    reply: FromServer,
+    mut reply: FromServer,
     handed_back: &mut HashMap<String, Value>,
     held: &mut VecDeque<String>,
     to_node: &mut Vec<Value>,
     split_frames: bool,
+    calls: &mut Calls,
 ) {
     if let Some(id) = methods::deferred_request(&reply)
         && let Some(request) = handed_back.remove(&id.to_string())
     {
+        calls.finish(
+            &id.to_string(),
+            Outcome::HandedBack,
+            methods::deferred_reason(&reply),
+        );
         to_node.push(request);
         return;
+    }
+    match &reply {
+        FromServer::Chunk { request_id, .. } => {
+            calls.finish(&request_id.to_string(), Outcome::Answered, None);
+        }
+        FromServer::Exit { request_id, exit } => {
+            let outcome = match exit {
+                Exit::Success(_) => Outcome::Answered,
+                Exit::Failure(_) => Outcome::Failed,
+            };
+            calls.finish(
+                &request_id.to_string(),
+                outcome,
+                methods::deferred_reason(&reply),
+            );
+        }
+        _ => {}
     }
     if let FromServer::Chunk { request_id, .. } | FromServer::Exit { request_id, .. } = &reply {
         handed_back.remove(&request_id.to_string());
     }
+    // The client gets the defect it always got, without the reason.
+    methods::strip_reason(&mut reply);
     held.extend(encode_frames(&reply, split_frames));
 }
 
@@ -240,6 +343,7 @@ fn route(
     text: &str,
     session: &mut Session,
     handed_back: &mut HashMap<String, Value>,
+    calls: &mut Calls,
 ) -> (Option<String>, Vec<FromServer>) {
     let Ok(messages) = decode_frame(text) else {
         return (Some(text.to_string()), Vec::new());
@@ -247,10 +351,12 @@ fn route(
     let (mine, theirs): (Vec<Value>, Vec<Value>) = messages
         .into_iter()
         .partition(|message| methods::is_local(message, session));
+    calls.forwarded(&theirs);
     if mine.is_empty() {
         return (Some(text.to_string()), Vec::new());
     }
     for message in &mine {
+        calls.start(message);
         if message
             .get("tag")
             .and_then(Value::as_str)
@@ -342,6 +448,15 @@ mod tests {
             })
             .stream("test.deferLate", |_, _| {
                 one_by_one(vec![Ok(vec![json!(0)]), Err(methods::hand_back())])
+            })
+            .unary("test.deferLocale", |_, _| {
+                async { Err(methods::hand_back_because(methods::HandBack::Locale)) }.boxed()
+            })
+            .stream("test.deferLocaleLate", |_, _| {
+                one_by_one(vec![
+                    Ok(vec![json!(0)]),
+                    Err(methods::hand_back_because(methods::HandBack::Locale)),
+                ])
             });
         Session::new(Arc::new(router), Vec::new())
     }
@@ -388,18 +503,18 @@ mod tests {
         assert_idle(&mut session).await;
         let ack = r#"{"_tag":"Ack","requestId":"1"}"#;
         assert_eq!(
-            route(ack, &mut session, &mut handed_back),
+            route(ack, &mut session, &mut handed_back, &mut Calls::default()),
             (None, Vec::new())
         );
         assert_eq!(session.next().await, chunk("1", vec![json!(1)]));
         assert_eq!(
-            route(ack, &mut session, &mut handed_back),
+            route(ack, &mut session, &mut handed_back, &mut Calls::default()),
             (None, Vec::new())
         );
         assert_eq!(session.next().await, exit("1", Exit::Success(Value::Null)));
         // The request is finished, so a late Ack is Node's.
         assert_eq!(
-            route(ack, &mut session, &mut handed_back),
+            route(ack, &mut session, &mut handed_back, &mut Calls::default()),
             (Some(ack.to_string()), Vec::new())
         );
     }
@@ -412,7 +527,12 @@ mod tests {
         assert_eq!(session.next().await, chunk("1", vec![json!(0)]));
 
         let interrupt = r#"{"_tag":"Interrupt","requestId":"1"}"#;
-        let (remote, replies) = route(interrupt, &mut session, &mut handed_back);
+        let (remote, replies) = route(
+            interrupt,
+            &mut session,
+            &mut handed_back,
+            &mut Calls::default(),
+        );
         assert_eq!(remote, None);
         assert_eq!(replies, vec![exit("1", Exit::interrupt())]);
         assert!(!session.owns(&RequestId::String("1".into())));
@@ -427,13 +547,25 @@ mod tests {
         start(&mut session, &mut handed_back, "2", "test.deferNow");
 
         let reply = session.next().await;
-        settle(reply, &mut handed_back, &mut held, &mut to_node, false);
+        settle(
+            reply,
+            &mut handed_back,
+            &mut held,
+            &mut to_node,
+            false,
+            &mut Calls::default(),
+        );
         assert_eq!(to_node, vec![request("2", "test.deferNow")]);
         assert!(held.is_empty());
         // Node runs it now, so its Ack and Interrupt go there.
         let interrupt = r#"{"_tag":"Interrupt","requestId":"2"}"#;
         assert_eq!(
-            route(interrupt, &mut session, &mut handed_back),
+            route(
+                interrupt,
+                &mut session,
+                &mut handed_back,
+                &mut Calls::default()
+            ),
             (Some(interrupt.to_string()), Vec::new())
         );
     }
@@ -446,11 +578,18 @@ mod tests {
         start(&mut session, &mut handed_back, "3", "test.deferLate");
 
         let first = session.next().await;
-        settle(first, &mut handed_back, &mut held, &mut to_node, false);
+        settle(
+            first,
+            &mut handed_back,
+            &mut held,
+            &mut to_node,
+            false,
+            &mut Calls::default(),
+        );
         assert!(handed_back.is_empty());
         let ack = r#"{"_tag":"Ack","requestId":"3"}"#;
         assert_eq!(
-            route(ack, &mut session, &mut handed_back),
+            route(ack, &mut session, &mut handed_back, &mut Calls::default()),
             (None, Vec::new())
         );
         let last = session.next().await;
@@ -461,6 +600,7 @@ mod tests {
             &mut held,
             &mut to_node,
             false,
+            &mut Calls::default(),
         );
         assert_eq!(to_node, Vec::<Value>::new());
         assert_eq!(
@@ -469,6 +609,95 @@ mod tests {
                 chunk("3", vec![json!(0)]).encode().to_string(),
                 last.encode().to_string(),
             ])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hand_back_with_a_reason_is_still_replayed_to_node() {
+        let mut session = session();
+        let mut handed_back = HashMap::new();
+        let (mut held, mut to_node) = (VecDeque::new(), Vec::new());
+        start(&mut session, &mut handed_back, "4", "test.deferLocale");
+
+        let reply = session.next().await;
+        assert_eq!(methods::deferred_reason(&reply), Some("locale"));
+        let mut calls = Calls::default();
+        calls.start(&request("4", "test.deferLocale"));
+        settle(
+            reply,
+            &mut handed_back,
+            &mut held,
+            &mut to_node,
+            false,
+            &mut calls,
+        );
+        assert_eq!(to_node, vec![request("4", "test.deferLocale")]);
+        assert!(held.is_empty());
+        assert!(calls.started.is_empty(), "logged once");
+    }
+
+    #[tokio::test]
+    async fn a_late_hand_back_reaches_the_client_without_its_reason() {
+        let mut session = session();
+        let mut handed_back = HashMap::new();
+        let (mut held, mut to_node) = (VecDeque::new(), Vec::new());
+        start(&mut session, &mut handed_back, "5", "test.deferLocaleLate");
+
+        let first = session.next().await;
+        settle(
+            first,
+            &mut handed_back,
+            &mut held,
+            &mut to_node,
+            false,
+            &mut Calls::default(),
+        );
+        let ack = r#"{"_tag":"Ack","requestId":"5"}"#;
+        route(ack, &mut session, &mut handed_back, &mut Calls::default());
+        let last = session.next().await;
+        assert_eq!(methods::deferred_reason(&last), Some("locale"));
+        settle(
+            last,
+            &mut handed_back,
+            &mut held,
+            &mut to_node,
+            false,
+            &mut Calls::default(),
+        );
+        assert_eq!(to_node, Vec::<Value>::new());
+        let defect = exit("5", Exit::die(json!({ "_tag": "OrtresdDefer" })));
+        assert_eq!(held.back(), Some(&defect.encode().to_string()));
+    }
+
+    #[test]
+    fn a_forwarded_request_of_a_ported_method_is_gated() {
+        let mut session = Session::new(Arc::new(Router::new()), Vec::new());
+        let mut handed_back = HashMap::new();
+        let mut calls = Calls {
+            routed: Some(Arc::new(
+                Router::new().unary("projects.readFile", |_, _| {
+                    async { Ok(Value::Null) }.boxed()
+                }),
+            )),
+            ..Calls::default()
+        };
+        // An invalid payload: `is_local` sends it to Node untouched, and nothing is tracked.
+        let text =
+            r#"{"_tag":"Request","id":"6","tag":"projects.readFile","payload":{},"headers":[]}"#;
+        assert_eq!(
+            route(text, &mut session, &mut handed_back, &mut calls),
+            (Some(text.to_string()), Vec::new())
+        );
+        assert!(calls.started.is_empty());
+        assert!(handed_back.is_empty());
+        assert_eq!(calls.forward_reason("projects.readFile"), "gate");
+        assert_eq!(
+            calls.forward_reason("orchestration.dispatchCommand"),
+            "not_ported"
+        );
+        assert_eq!(
+            Calls::default().forward_reason("projects.readFile"),
+            "not_ported"
         );
     }
 }

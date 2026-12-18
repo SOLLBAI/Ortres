@@ -287,7 +287,8 @@ impl UsageAggregator {
         at
     }
 
-    /// `finish`. `None` when `ortres_fs::browse::COLLATOR` is unavailable.
+    /// `finish`. `None` when `ortres_fs::browse::COLLATOR` is unavailable or cannot order a
+    /// key like Node.
     pub fn finish(self) -> Option<AggregateResult> {
         let UsageAggregator {
             options,
@@ -325,6 +326,12 @@ impl UsageAggregator {
                 bucket.model.clone(),
                 bucket_json(bucket, &hour_start)?,
             ));
+        }
+        let sortable = |text: &String| ortres_fs::collation::sortable(text);
+        if !built.iter().all(|(day, hour, provider, model, _)| {
+            [day, hour, provider, model].into_iter().all(sortable)
+        }) {
+            return None;
         }
         built.sort_by(|left, right| {
             collator

@@ -1,0 +1,187 @@
+//! Node's `localeCompare` for the collation locales whose order icu4x reproduces.
+//!
+//! `a.localeCompare(b)` sorts by the process locale, which Node reports as `collationLocale`
+//! (`new Intl.Collator().resolvedOptions().locale`). Only locales proven against Node goldens
+//! are ported: English (`en`, `en-*`) and Vietnamese (`vi`, `vi-VN`, compared with
+//! `rust/fixtures/golden/collation.vi/node.ndjson`). For any other locale ortresd hands the
+//! locale-sorted methods back to Node.
+
+use std::sync::{LazyLock, OnceLock};
+
+use icu_collator::{CollatorBorrowed, options::CollatorOptions};
+use icu_locale_core::{Locale, locale};
+use icu_normalizer::DecomposingNormalizerBorrowed;
+use icu_normalizer::properties::CanonicalCombiningClassMapBorrowed;
+
+/// The collation in use, fixed the first time `COLLATOR` is built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Collation {
+    /// `en` and `en-*`, sorted with `en-US`.
+    English,
+    /// `vi` and `vi-VN`.
+    Vietnamese,
+}
+
+impl Collation {
+    /// The ported collation for Node's `collationLocale`, if any.
+    pub fn for_node_locale(locale: &str) -> Option<Self> {
+        if locale == "en" || locale.starts_with("en-") {
+            Some(Self::English)
+        } else if locale == "vi" || locale == "vi-VN" {
+            Some(Self::Vietnamese)
+        } else {
+            None
+        }
+    }
+
+    fn locale(self) -> Locale {
+        match self {
+            Self::English => locale!("en-US"),
+            Self::Vietnamese => locale!("vi"),
+        }
+    }
+}
+
+static COLLATION: OnceLock<Collation> = OnceLock::new();
+
+/// Node's `localeCompare` under the collation chosen with [`set_node_locale`], English
+/// until then.
+pub static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> = LazyLock::new(|| {
+    let collation = *COLLATION.get_or_init(|| Collation::English);
+    icu_collator::Collator::try_new(collation.locale().into(), CollatorOptions::default()).ok()
+});
+
+/// Picks the collation for Node's `collationLocale`. True when `COLLATOR` sorts like Node:
+/// the locale is ported and no comparison ran under another collation before this call.
+pub fn set_node_locale(locale: &str) -> bool {
+    let Some(collation) = Collation::for_node_locale(locale) else {
+        return false;
+    };
+    let _ = COLLATION.set(collation);
+    COLLATION.get() == Some(&collation) && COLLATOR.is_some()
+}
+
+/// The collation `COLLATOR` uses.
+pub fn current() -> Collation {
+    *COLLATION.get_or_init(|| Collation::English)
+}
+
+/// Whether `COLLATOR` orders `text` exactly like Node against any other string.
+///
+/// Under Vietnamese only characters from [`VIETNAMESE_PROVEN`] are answered for: Node 24's
+/// ICU 78 (Unicode 17, CLDR 48) and icu4x 2.4 (Unicode 18, CLDR 49) order Han ideographs
+/// and code points assigned in only one of the two versions differently. ICU4C and icu4x
+/// also match Vietnamese contractions (`ô`, `ơ`, `ă`, ...) differently when one combining
+/// sequence carries two of their marks, for example `o` + horn + circumflex; no Vietnamese
+/// word does. Such text is left to Node.
+pub fn sortable(text: &str) -> bool {
+    current() == Collation::English
+        || text.is_ascii()
+        || (text.chars().all(proven_vietnamese) && !doubles_vietnamese_marks(text))
+}
+
+/// The code point ranges the Vietnamese goldens prove one by one against Node
+/// (`rust/fixtures/golden/collation.vi/`).
+const VIETNAMESE_PROVEN: &[(char, char)] = &[
+    // Latin, IPA, spacing modifiers, combining diacritics, Greek, Cyrillic.
+    ('\u{0}', '\u{52f}'),
+    // Latin Extended Additional: every precomposed Vietnamese vowel with a tone.
+    ('\u{1e00}', '\u{1eff}'),
+    // General punctuation.
+    ('\u{2000}', '\u{206f}'),
+    // Currency symbols up to U+20BF.
+    ('\u{20a0}', '\u{20bf}'),
+    // Letterlike symbols, number forms, arrows, mathematical operators, misc technical.
+    ('\u{2100}', '\u{23ff}'),
+    // Enclosed alphanumerics through dingbats.
+    ('\u{2460}', '\u{27bf}'),
+    // CJK symbols and punctuation, hiragana, katakana (no ideographs).
+    ('\u{3000}', '\u{3004}'),
+    ('\u{3008}', '\u{3020}'),
+    ('\u{3030}', '\u{3037}'),
+    ('\u{303c}', '\u{30ff}'),
+    // Hangul syllables.
+    ('\u{ac00}', '\u{d7a3}'),
+    // Halfwidth and fullwidth forms.
+    ('\u{ff00}', '\u{ffef}'),
+    // Emoji: pictographs, emoticons, supplemental symbols.
+    ('\u{1f300}', '\u{1f64f}'),
+    ('\u{1f900}', '\u{1f9ff}'),
+];
+
+fn proven_vietnamese(c: char) -> bool {
+    VIETNAMESE_PROVEN
+        .iter()
+        .any(|(first, last)| (*first..=*last).contains(&c))
+}
+
+/// Whether some combining sequence of `text` (a starter and the non-starters after it, in
+/// NFD) holds two or more circumflex, breve or horn marks.
+fn doubles_vietnamese_marks(text: &str) -> bool {
+    let classes = CanonicalCombiningClassMapBorrowed::new();
+    let mut marks = 0;
+    for c in DecomposingNormalizerBorrowed::new_nfd().normalize_iter(text.chars()) {
+        if classes.get_u8(c) == 0 {
+            marks = 0;
+        } else if matches!(c, '\u{302}' | '\u{306}' | '\u{31b}') {
+            marks += 1;
+            if marks >= 2 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ports_english_and_vietnamese_only() {
+        assert_eq!(Collation::for_node_locale("en"), Some(Collation::English));
+        assert_eq!(
+            Collation::for_node_locale("en-GB"),
+            Some(Collation::English)
+        );
+        assert_eq!(
+            Collation::for_node_locale("vi"),
+            Some(Collation::Vietnamese)
+        );
+        assert_eq!(
+            Collation::for_node_locale("vi-VN"),
+            Some(Collation::Vietnamese)
+        );
+        for other in ["", "fr", "fr-FR", "vi-US", "vi-VN-u-co-trad", "vie", "de"] {
+            assert_eq!(Collation::for_node_locale(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn finds_doubled_vietnamese_marks() {
+        for text in [
+            "",
+            "abc",
+            "đường",
+            "Việt Nam",
+            "ộp",
+            "ợ",
+            "ặ",
+            "ừ",
+            "o\u{323}\u{302}",
+        ] {
+            assert!(!doubles_vietnamese_marks(text), "{text:?}");
+        }
+        for text in [
+            "ơ\u{302}",
+            "o\u{31b}\u{323}\u{302}",
+            "ă\u{302}",
+            "Ô\u{306}x",
+            "ư\u{31b}",
+        ] {
+            assert!(doubles_vietnamese_marks(text), "{text:?}");
+        }
+        // A starter in between ends the sequence.
+        assert!(!doubles_vietnamese_marks("ơa\u{302}"));
+    }
+}

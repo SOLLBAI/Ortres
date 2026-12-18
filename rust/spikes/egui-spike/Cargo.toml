@@ -1,0 +1,22 @@
+[package]
+name = "egui-spike"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "system_fonts", "clipboard"] }
+egui_commonmark = "0.27.0"
+
+[features]
+# #978 says to measure wgpu when glow misses the budget.
+wgpu = ["eframe/wgpu"]
+
+# Not a member of the rust/ workspace; this spike is not merged (#978).
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
