@@ -876,7 +876,7 @@ pub fn make_provider_failure(input: &ProviderFailureInput<'_>) -> OrchestrationV
         message,
         code,
         retryable,
-        reset_at: reset_at.map(Some),
+        reset_at,
     }
 }
 
@@ -1161,7 +1161,6 @@ mod tests {
                 ..ProviderFailureInput::default()
             })
             .reset_at
-            .flatten()
         };
         for (input, expected) in [
             (
