@@ -25,12 +25,7 @@ mod desktop_update {
     #[path = "desktop_update_marker.rs"]
     pub mod desktop_update_marker;
 }
-mod device {
-    #[path = "device_host.rs"]
-    pub mod device_host;
-    #[path = "device_hub_node_args.rs"]
-    pub mod device_hub_node_args;
-}
+mod device;
 mod diff_contents;
 mod file_search;
 mod git;
