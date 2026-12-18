@@ -1807,6 +1807,7 @@ dependencies = [
 name = "ortres-provider"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "ortres-paths",
  "ortres-shared",
  "pretty_assertions",
