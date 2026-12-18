@@ -31,6 +31,16 @@
               "type": "null"
             }
           ]
+        },
+        "clearCaches": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
