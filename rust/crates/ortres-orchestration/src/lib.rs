@@ -7,6 +7,7 @@ pub mod deferred_command_message;
 pub mod delegated_task_message;
 pub mod dispatch_mode_limit;
 pub mod effect_outbox;
+pub mod event_sink;
 pub mod event_store;
 pub mod guest_share_decider;
 pub mod live_stream_budget;
