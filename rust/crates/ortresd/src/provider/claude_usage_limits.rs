@@ -485,6 +485,7 @@ pub fn record_claude_usage_response(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
@@ -623,7 +624,7 @@ mod tests {
 
     #[test]
     fn falls_back_to_extra_usage_when_spend_unusable() {
-        let enterprise = json!({
+        let _enterprise = json!({
             "five_hour": null,
             "seven_day": null,
             "spend": {

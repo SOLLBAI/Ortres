@@ -347,6 +347,7 @@ impl DeviceHost {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -505,9 +506,12 @@ mod device_host_service_tests {
             }),
             attach: Arc::new(|_device| ready(Ok(()))),
             shutdown: Arc::new(|device| {
-                ready(Ok::<_, BoxError>({
-                    let _ = device;
-                }))
+                ready({
+                    {
+                        let _ = device;
+                    };
+                    Ok::<_, BoxError>(())
+                })
             }),
             screenshot: Arc::new(|_device| ready(Ok::<_, BoxError>(vec![1, 2, 3]))),
             agent_endpoint: Some(Arc::new(|device_id| {
@@ -528,9 +532,12 @@ mod device_host_service_tests {
         DeviceHostReady {
             node_path: "/usr/local/bin/node".to_owned(),
             release_agent_session: Some(Arc::new(|session, device_id| {
-                ready(Ok::<_, BoxError>({
-                    let _ = (session, device_id);
-                }))
+                ready({
+                    {
+                        let _ = (session, device_id);
+                    };
+                    Ok::<_, BoxError>(())
+                })
             })),
             hub: DeviceHubEndpoint {
                 origin: "http://127.0.0.1:4310".to_owned(),

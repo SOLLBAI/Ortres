@@ -603,6 +603,7 @@ pub fn render_webhook_prompt(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::json;

@@ -531,6 +531,7 @@ pub fn make_assistant_streaming_filter(
     AssistantStreamingFilter::new(mode, idle_flush_ms)
 }
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -577,31 +578,6 @@ mod tests {
 
     #[test]
     fn paragraph_streaming() {
-        struct Step {
-            at: Option<f64>,
-            text: Option<String>,
-            shows: Option<String>,
-            is_final: bool,
-            idle: Option<f64>,
-            due: Option<f64>,
-            id: Option<String>,
-            shows_many: Option<Vec<String>>,
-        }
-
-        let steps = vec![(
-            "an unfinished code fence",
-            vec![
-                (0.0, "A\n\n```ts\nx()", Some("A\n\n")),
-                (799.0, "", None),                // idle check
-                (800.0, "A\n\n```ts\nx()", None), // will be from idle
-                (
-                    1300.0,
-                    "A\n\n```ts\nx()\n```\n\nB",
-                    Some("A\n\n```ts\nx()\n```\n\n"),
-                ),
-            ],
-        )];
-
         // Simplified: test split cases already cover main logic
         // Full streaming filter tests would need to simulate timing, we test basic
         let mut filter = make_assistant_streaming_filter("paragraph".to_string(), 800.0);
