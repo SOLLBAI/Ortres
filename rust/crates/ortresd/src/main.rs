@@ -79,6 +79,8 @@ mod settings_nested;
 mod settings_plain;
 mod sidecar;
 mod socket;
+#[path = "environment/stale_while_revalidate.rs"]
+mod stale_while_revalidate;
 mod task_detail;
 mod task_folder;
 mod team_workspace;
