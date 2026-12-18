@@ -1,5 +1,12 @@
-﻿pub const DESKTOP_PLATFORMS: &[&str] = &["macOS", "Windows", "Linux"];
-pub const MCP_HARNESSES: &[&str] = &["Claude Code", "Codex", "Cursor", "OpenCode", "Muse", "ACP agents"];
+pub const DESKTOP_PLATFORMS: &[&str] = &["macOS", "Windows", "Linux"];
+pub const MCP_HARNESSES: &[&str] = &[
+    "Claude Code",
+    "Codex",
+    "Cursor",
+    "OpenCode",
+    "Muse",
+    "ACP agents",
+];
 pub const SKILL_HARNESSES: &[&str] = &["Claude Code", "Kilo", "OpenCode", "Codex"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -13,7 +20,10 @@ pub fn mcp_compatibility() -> Compatibility {
     Compatibility {
         platforms: DESKTOP_PLATFORMS.iter().map(|s| s.to_string()).collect(),
         harnesses: MCP_HARNESSES.iter().map(|s| s.to_string()).collect(),
-        notes: Some("Injected into Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agent sessions.".to_string()),
+        notes: Some(
+            "Injected into Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agent sessions."
+                .to_string(),
+        ),
     }
 }
 
@@ -43,13 +53,28 @@ pub struct CredentialField {
     pub placeholder: &'static str,
 }
 
-pub fn token_credential(key: &'static str, label: &'static str, description: &'static str, placeholder: &'static str) -> CredentialField {
-    CredentialField { key, label, description, secret: true, required: true, placeholder }
+pub fn token_credential(
+    key: &'static str,
+    label: &'static str,
+    description: &'static str,
+    placeholder: &'static str,
+) -> CredentialField {
+    CredentialField {
+        key,
+        label,
+        description,
+        secret: true,
+        required: true,
+        placeholder,
+    }
 }
 
 pub fn integration(mut input: serde_json::Value) -> serde_json::Value {
     if let Some(obj) = input.as_object_mut() {
-        obj.insert("category".to_string(), serde_json::Value::String("integration".to_string()));
+        obj.insert(
+            "category".to_string(),
+            serde_json::Value::String("integration".to_string()),
+        );
         obj.insert("mcp".to_string(), serde_json::Value::Null);
         obj.insert("skill".to_string(), serde_json::Value::Null);
         obj.insert("agentTemplate".to_string(), serde_json::Value::Null);
@@ -60,7 +85,10 @@ pub fn integration(mut input: serde_json::Value) -> serde_json::Value {
 
 pub fn mcp(mut input: serde_json::Value) -> serde_json::Value {
     if let Some(obj) = input.as_object_mut() {
-        obj.insert("category".to_string(), serde_json::Value::String("mcp".to_string()));
+        obj.insert(
+            "category".to_string(),
+            serde_json::Value::String("mcp".to_string()),
+        );
         obj.insert("integration".to_string(), serde_json::Value::Null);
         obj.insert("skill".to_string(), serde_json::Value::Null);
         obj.insert("agentTemplate".to_string(), serde_json::Value::Null);
@@ -71,7 +99,10 @@ pub fn mcp(mut input: serde_json::Value) -> serde_json::Value {
 
 pub fn skill(mut input: serde_json::Value) -> serde_json::Value {
     if let Some(obj) = input.as_object_mut() {
-        obj.insert("category".to_string(), serde_json::Value::String("skill".to_string()));
+        obj.insert(
+            "category".to_string(),
+            serde_json::Value::String("skill".to_string()),
+        );
         obj.insert("integration".to_string(), serde_json::Value::Null);
         obj.insert("mcp".to_string(), serde_json::Value::Null);
         obj.insert("agentTemplate".to_string(), serde_json::Value::Null);
@@ -82,7 +113,10 @@ pub fn skill(mut input: serde_json::Value) -> serde_json::Value {
 
 pub fn agent_template(mut input: serde_json::Value) -> serde_json::Value {
     if let Some(obj) = input.as_object_mut() {
-        obj.insert("category".to_string(), serde_json::Value::String("agent-template".to_string()));
+        obj.insert(
+            "category".to_string(),
+            serde_json::Value::String("agent-template".to_string()),
+        );
         obj.insert("integration".to_string(), serde_json::Value::Null);
         obj.insert("mcp".to_string(), serde_json::Value::Null);
         obj.insert("skill".to_string(), serde_json::Value::Null);
