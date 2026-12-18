@@ -810,3 +810,37 @@ it("keeps line breaks in a user bubble", async () => {
   expect(bubble.className).toContain("whitespace-pre-wrap");
   expect(bubble.textContent).toBe("first line\nsecond line");
 });
+
+it("keeps the draft box as tall as its unsent draft after the chat comes back", async () => {
+  const lead = createAgent({ name: "Lead" });
+  const chat = (
+    <TeamChat
+      draftKey="tall-draft"
+      members={[lead]}
+      leader={lead}
+      messages={[]}
+      onSendMessage={() => {}}
+      onOpenTasks={() => {}}
+      onOpenAgent={() => {}}
+      environmentId={environmentId}
+      gitCwd="/workspace"
+    />
+  );
+
+  const first = await render(chat);
+  const box = first.getByRole("textbox");
+  const oneLine = (box.element() as HTMLTextAreaElement).offsetHeight;
+  await userEvent.type(
+    box,
+    "line one{Shift>}{Enter}{/Shift}line two{Shift>}{Enter}{/Shift}line three",
+  );
+  const typed = (box.element() as HTMLTextAreaElement).offsetHeight;
+  expect(typed).toBeGreaterThan(oneLine);
+  // Another tab unmounts the chat; the draft stays in the store.
+  await first[Symbol.asyncDispose]();
+
+  await using second = await render(chat);
+  const restored = second.getByRole("textbox");
+  await expect.element(restored).toHaveValue("line one\nline two\nline three");
+  expect((restored.element() as HTMLTextAreaElement).offsetHeight).toBe(typed);
+});
