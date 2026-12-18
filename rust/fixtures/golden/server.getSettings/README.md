@@ -64,3 +64,32 @@ The `usage-limit-sources*` fixtures cover `usageLimitSources`, which ortresd ans
 `SECRET_REDACTED` is six U+2022 BULLET characters, stored as UTF-8 (`e2 80 a2`). A viewer that
 reads the files as Windows-1252 (Windows PowerShell 5.1's `Get-Content` without
 `-Encoding UTF8`) shows each one as `â€¢`; the bytes are correct.
+
+The `device-hosts*` fixtures cover `deviceHosts`, `easDeviceHosts` and `simlockDeviceHosts`:
+
+- `device-hosts`: SSH hosts with and without `kind`, untrimmed fields and an unknown key; Expo
+  hosts with a stored token (`secrets/device-host-ZXhwbw-YWNjZXNzVG9rZW4.bin`), a
+  `SecretReference` with spaces and an extra key, a marker with no file, a marker over an empty
+  file, no token and an empty token; Simlock hosts with a stored token (the same id `expo` as an
+  Expo host, under its own `simlock-device-host-` name), a reference and the defaults.
+- `device-hosts-inline`: inline tokens, which Node moves to the store and writes back on load.
+  Its `secrets/` folder is the files Node wrote, so the after file is answered.
+
+The `source-control-hosts*` fixtures cover `sourceControlHosts` for the kinds in
+`host-secret-fields.json`:
+
+- `source-control-hosts`: GitHub `tokens` per server host (a stored token, a reference under an
+  untrimmed upper-case host that Node writes first and lowercased, an empty token, a marker
+  with no file), a stored `signIns` entry and the plain `hosts`; a stored GitCafe `token`; empty
+  TanStack fields; a Bitbucket reference, a marker over an empty file and the plain `email`.
+- `source-control-hosts-inline`: inline tokens, moved and written back like the others.
+
+`legacy-github`'s `secrets/` folder is the token Node moved to its new name while migrating, so
+its after file is answered.
+
+`secret-providers` covers `withoutUnknownSecretProviderConfigs`: a known kind with untrimmed
+fields and an unknown key, an unknown kind whose fake `config` Node never sends, and a known
+kind with no config.
+
+`host-secret-fields.json` is each source control kind's plain and secret settings fields and the
+secret provider kinds whose config Node sends, as Node's definitions list them.
