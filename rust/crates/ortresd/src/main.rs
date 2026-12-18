@@ -123,6 +123,8 @@ mod provider {
     pub mod drivers {
         pub mod claude_skill_dispatch;
     }
+    #[path = "provider_workspace_id.rs"]
+    pub mod provider_workspace_id;
 }
 mod proxy;
 #[path = "pull_request/pull_request_viewed_files.rs"]
