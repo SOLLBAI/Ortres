@@ -100,6 +100,8 @@ mod server_activation;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
+#[path = "secrets/settings_secret_value.rs"]
+mod settings_secret_value;
 mod sidecar;
 mod socket;
 #[path = "environment/stale_while_revalidate.rs"]
