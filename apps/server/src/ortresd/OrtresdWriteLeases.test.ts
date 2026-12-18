@@ -72,6 +72,21 @@ it.effect("a folder that is not a repository holds nothing, so ortresd hands bac
   }),
 );
 
+it.effect("a repository lease takes no lock but is given only for a repository", () =>
+  Effect.gen(function* () {
+    const { leases, invalidated, nodeWrite } = yield* makeLeases;
+    const refused = yield* Effect.exit(
+      leases.acquire({ leaseId: "a", cwd: "/not-a-repo", lock: "repository" }),
+    );
+    assert.isTrue(Exit.isFailure(refused));
+    yield* leases.acquire({ leaseId: "b", cwd: "/repo", lock: "repository" });
+    assert.strictEqual(yield* nodeWrite, "node wrote");
+    yield* leases.release("b");
+    assert.deepStrictEqual(invalidated, ["/repo"]);
+    assert.strictEqual(yield* leases.size, 0);
+  }),
+);
+
 it.effect("a give-back that overtakes its acquisition cancels it", () =>
   Effect.gen(function* () {
     const { leases, invalidated, nodeWrite } = yield* makeLeases;

@@ -1,6 +1,14 @@
-//! `vcs.createRef` without `switchRef` and `vcs.init`, answered here while Node
-//! keeps running beside ortresd (`[WS_METHODS.vcsCreateRef]` and
-//! `[WS_METHODS.vcsInit]` in apps/server/src/ws.ts).
+//! `vcs.createRef` without `switchRef`, `vcs.init`, `vcs.createWorktree` and
+//! `vcs.removeWorktree`, answered here while Node keeps running beside ortresd
+//! (`[WS_METHODS.vcsCreateRef]`, `[WS_METHODS.vcsInit]`,
+//! `[WS_METHODS.vcsCreateWorktree]` and `[WS_METHODS.vcsRemoveWorktree]` in
+//! apps/server/src/ws.ts).
+//!
+//! The worktree methods first ask Node whether a task folder takes the request
+//! (`vcsCreateWorktreePlan` / `vcsRemoveWorktreePlan`, which write nothing): task
+//! folders are made and removed only by Node, so those requests are handed back.
+//! For a plain worktree Node also answers the settings `GitManager.createWorktree`
+//! reads (worktree folder, submodules, fast checkout).
 //!
 //! A request handed back after git wrote would run the write twice, so everything
 //! that sends one to Node is decided before the first write: the payload (only
@@ -18,8 +26,12 @@
 //! shared-config lock, which Node's own `git branch` takes (`writesSharedConfig`), so
 //! a Rust `createRef` and any Node `.git/config` write on the same repository wait for
 //! each other as two Node writes do. `vcs.init` takes no lock in Node, so its lease
-//! holds none. A lease Node cannot give (Node not connected, `cwd` not a repository,
-//! 30 s of waiting) hands the request back before anything ran.
+//! holds none. The worktree methods hold a `repository` lease (no lock; given only
+//! for a repository, like `ensureGitCommand`) for the whole write, and `createWorktree`
+//! leases the shared-config lock again around each of its config writes, where Node
+//! takes it (`git_worktree_run::ConfigLock`). A lease Node cannot give (Node not
+//! connected, `cwd` not a repository, 30 s of waiting) before the first write hands
+//! the request back before anything ran.
 //!
 //! The lease is renewed every `RENEW_EVERY` while held; Node lets a lease lapse after
 //! 20 s without one, so an ortresd that dies mid-write cannot block Node for good.
@@ -40,6 +52,7 @@ use ortres_protocol::Failure;
 use serde_json::{Value, json};
 
 use crate::git_execute::GitFailure;
+use crate::git_worktree_run::{ConfigLock, CreateWorktreeInput, CreateWorktreeOptions};
 use crate::list_refs::trim_ascii;
 use crate::methods::{hand_back, is_untrimmed};
 use crate::node_calls::NodeCalls;
@@ -48,6 +61,10 @@ use crate::vcs_branch::VcsState;
 pub const WRITE_LEASE: &str = "vcsWriteLease";
 pub const WRITE_LEASE_RENEW: &str = "vcsWriteLeaseRenew";
 pub const WRITE_RELEASE: &str = "vcsWriteRelease";
+/// Whether a task folder takes the request, and the settings for a worktree it does not
+/// (apps/server/src/ortresd/OrtresdWorktreePlans.ts).
+pub const CREATE_WORKTREE_PLAN: &str = "vcsCreateWorktreePlan";
+pub const REMOVE_WORKTREE_PLAN: &str = "vcsRemoveWorktreePlan";
 /// Past Node's own 30 s wait for the lock (`ACQUIRE_TIMEOUT`), so Node answers first.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(35);
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -89,10 +106,35 @@ pub fn is_local_init(payload: &Value) -> bool {
             .is_none_or(|kind| kind.as_str() == Some("git"))
 }
 
+/// `vcs.createWorktree`'s payload, `VcsCreateWorktreeInput` with `path: null`. A new branch
+/// with a base goes to Node: `resolveBranchBase` and `shareBranchBase` are not ported.
+pub fn is_local_create_worktree(payload: &Value) -> bool {
+    let new_ref = payload.get("newRefName");
+    let base_ref = payload.get("baseRefName");
+    is_cwd(payload)
+        && payload.get("refName").is_some_and(is_ref_name)
+        && new_ref.is_none_or(is_ref_name)
+        && base_ref.is_none_or(is_ref_name)
+        && !(new_ref.is_some() && base_ref.is_some())
+        && payload.get("path") == Some(&Value::Null)
+}
+
+/// `VcsRemoveWorktreeInput`.
+pub fn is_local_remove_worktree(payload: &Value) -> bool {
+    is_cwd(payload)
+        && payload
+            .get("path")
+            .and_then(Value::as_str)
+            .is_some_and(|path| !path.is_empty() && is_untrimmed(path))
+        && payload.get("force").is_none_or(Value::is_boolean)
+}
+
 /// Which of Node's locks a lease holds (`WriteLock` in OrtresdWriteLeases.ts).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WriteLock {
     None,
+    /// No lock, but given only for a repository Node would run the write in.
+    Repository,
     SharedConfig,
 }
 
@@ -100,6 +142,7 @@ impl WriteLock {
     fn tag(self) -> &'static str {
         match self {
             WriteLock::None => "none",
+            WriteLock::Repository => "repository",
             WriteLock::SharedConfig => "config",
         }
     }
@@ -239,6 +282,140 @@ pub async fn init(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Val
     Ok(value)
 }
 
+/// Node's shared-config lock for `createWorktree`'s config writes, one lease per write.
+struct LeasedConfigLock<'a> {
+    node: &'a Arc<NodeCalls>,
+    cwd: &'a str,
+}
+
+impl ConfigLock for LeasedConfigLock<'_> {
+    type Guard = WriteLease;
+    async fn hold(&self) -> Option<WriteLease> {
+        WriteLease::acquire(self.node, self.cwd, WriteLock::SharedConfig).await
+    }
+    async fn release(&self, guard: WriteLease) {
+        guard.release().await;
+    }
+}
+
+/// `CreateWorktreeOptions` as `GitManager.createWorktree` fills them, from Node's plan.
+struct WorktreePlan {
+    worktrees_directory: String,
+    default_worktrees_dir: String,
+    home: String,
+    submodules: Option<String>,
+    fast_checkout: bool,
+}
+
+impl WorktreePlan {
+    fn parse(plan: &Value) -> Option<Self> {
+        let text = |key: &str| plan.get(key).and_then(Value::as_str).map(str::to_string);
+        Some(Self {
+            worktrees_directory: text("worktreesDirectory")?,
+            default_worktrees_dir: text("defaultWorktreesDir")?,
+            home: text("home")?,
+            submodules: match plan.get("submodules")? {
+                Value::Null => None,
+                Value::String(mode) => Some(mode.clone()),
+                _ => return None,
+            },
+            fast_checkout: plan.get("fastCheckout")?.as_bool()?,
+        })
+    }
+}
+
+/// `vcs.createWorktree`: `taskFolders.createForProjectFolder`, which Node answers (a task
+/// folder hands the request back), then `GitWorkflowService.createWorktree`: `ensureGitCommand`
+/// (the lease resolves the repository the same way) and the driver's `createWorktree` with
+/// the settings Node reads for it. The shared-config lock is leased around each config write,
+/// as Node takes it.
+pub async fn create_worktree(
+    vcs: &Arc<VcsState>,
+    git: &str,
+    payload: &Value,
+) -> Result<Value, Failure> {
+    let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
+    let ref_name = payload["refName"].as_str().ok_or_else(hand_back)?;
+    let node = vcs.node();
+    let plan = node
+        .call(CREATE_WORKTREE_PLAN, payload.clone(), ACQUIRE_TIMEOUT)
+        .await
+        .map_err(|_| hand_back())?;
+    // Null: a task folder is made for the request, which only Node does.
+    let plan = WorktreePlan::parse(&plan).ok_or_else(hand_back)?;
+    let input = CreateWorktreeInput {
+        cwd,
+        ref_name,
+        new_ref_name: payload.get("newRefName").and_then(Value::as_str),
+        base_ref_name: payload.get("baseRefName").and_then(Value::as_str),
+        path: None,
+    };
+    let options = CreateWorktreeOptions {
+        worktrees_directory: &plan.worktrees_directory,
+        default_worktrees_dir: &plan.default_worktrees_dir,
+        home: &plan.home,
+        submodules: plan.submodules.as_deref(),
+        fast_checkout: plan.fast_checkout,
+    };
+    let lease = WriteLease::acquire(node, cwd, WriteLock::Repository)
+        .await
+        .ok_or_else(hand_back)?;
+    let config = LeasedConfigLock { node, cwd };
+    let result =
+        crate::git_worktree_run::create_worktree_locked(git, input, options, &config).await;
+    // Node drops the ref and worktree caches (`invalidateWorktreeCreationCaches`) on release.
+    lease.release().await;
+    let value = result.map_err(failure)?;
+    refresh_status_after(vcs, cwd);
+    Ok(value)
+}
+
+/// `vcs.removeWorktree`: `taskFolders.removeIfTaskFolder`, which Node answers (a task folder
+/// hands the request back), then `GitWorkflowService.removeWorktree`. Node takes no lock for
+/// it; the lease resolves the repository like `ensureGitCommand` and drops the ref caches
+/// (`withListRefsInvalidation`) once git is done.
+pub async fn remove_worktree(
+    vcs: &Arc<VcsState>,
+    git: &str,
+    payload: &Value,
+) -> Result<Value, Failure> {
+    let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
+    let path = payload["path"].as_str().ok_or_else(hand_back)?;
+    let force = payload.get("force") == Some(&Value::Bool(true));
+    let node = vcs.node();
+    let plan = node
+        .call(
+            REMOVE_WORKTREE_PLAN,
+            json!({ "path": path }),
+            ACQUIRE_TIMEOUT,
+        )
+        .await
+        .map_err(|_| hand_back())?;
+    if plan.get("taskFolder") != Some(&Value::Bool(false)) {
+        return Err(hand_back());
+    }
+    let lease = WriteLease::acquire(node, cwd, WriteLock::Repository)
+        .await
+        .ok_or_else(hand_back)?;
+    let result = crate::git_worktree_run::remove_worktree(git, cwd, path, force).await;
+    lease.release().await;
+    result.map_err(failure)?;
+    vcs.status_caches().forget_refs(cwd);
+    // `refreshLocalStatus(path)`, forked: subscribers of the removed checkout learn it is no
+    // longer a repository. No project-root refresh, as in `ws.ts`.
+    let vcs = vcs.clone();
+    let path = path.to_string();
+    tokio::spawn(async move {
+        if crate::vcs_status::owner::refresh_local_status(&vcs, path)
+            .await
+            .is_err()
+        {
+            eprintln!("ortresd: refreshing git status after a worktree removal failed");
+        }
+    });
+    Ok(Value::Null)
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
@@ -322,6 +499,15 @@ mod tests {
     }
 
     fn fake_node(state: &Arc<VcsState>, held: Arc<tokio::sync::Mutex<()>>) -> FakeNode {
+        fake_node_with(state, held, json!({}))
+    }
+
+    /// `plans` holds Node's answers to the worktree plans: `create` and `remove`.
+    fn fake_node_with(
+        state: &Arc<VcsState>,
+        held: Arc<tokio::sync::Mutex<()>>,
+        plans: Value,
+    ) -> FakeNode {
         let mut requests = state.node().subscribe();
         let calls = state.node().clone();
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -336,10 +522,18 @@ mod tests {
                     seen.lock().unwrap().push((tag.clone(), payload.clone()));
                     let lease = payload["leaseId"].as_str().unwrap_or_default().to_string();
                     let exit = match tag.as_str() {
+                        CREATE_WORKTREE_PLAN => ortres_protocol::Exit::Success(
+                            plans.get("create").cloned().unwrap_or(Value::Null),
+                        ),
+                        REMOVE_WORKTREE_PLAN => ortres_protocol::Exit::Success(
+                            plans
+                                .get("remove")
+                                .cloned()
+                                .unwrap_or(json!({ "taskFolder": false })),
+                        ),
                         WRITE_LEASE => {
                             let cwd = payload["cwd"].as_str().unwrap_or_default();
-                            if payload["lock"] == "config" && !Path::new(cwd).join(".git").exists()
-                            {
+                            if payload["lock"] != "none" && !Path::new(cwd).join(".git").exists() {
                                 ortres_protocol::Exit::Failure(vec![
                                     ortres_protocol::CauseReason::Die(json!("not a repository")),
                                 ])
@@ -489,6 +683,212 @@ mod tests {
             "waited"
         );
         // The lease was given back, so Node's next write takes the lock at once.
+        let again = tokio::time::timeout(Duration::from_secs(5), lock.lock()).await;
+        assert!(again.is_ok());
+        node.task.abort();
+    }
+
+    fn worktree_plan(worktrees: &Path) -> Value {
+        json!({
+            "worktreesDirectory": "",
+            "defaultWorktreesDir": worktrees.to_string_lossy(),
+            "home": "",
+            "submodules": null,
+            "fastCheckout": false,
+        })
+    }
+
+    fn worktree_list(repo: &Path) -> String {
+        git_output(repo, &["worktree", "list", "--porcelain"])
+    }
+
+    #[test]
+    fn takes_only_worktree_payloads_node_would_keep_as_is() {
+        let cwd = "/repo";
+        assert!(is_local_create_worktree(
+            &json!({ "cwd": cwd, "refName": "main", "path": null })
+        ));
+        assert!(is_local_create_worktree(
+            &json!({ "cwd": cwd, "refName": "main", "newRefName": "f", "path": null })
+        ));
+        for payload in [
+            // `resolveBranchBase` and `shareBranchBase` stay with Node.
+            json!({ "cwd": cwd, "refName": "main", "newRefName": "f", "baseRefName": "main", "path": null }),
+            json!({ "cwd": cwd, "refName": "main" }),
+            json!({ "cwd": cwd, "refName": "main", "path": "/elsewhere" }),
+            json!({ "cwd": cwd, "refName": " main", "path": null }),
+            json!({ "cwd": cwd, "refName": "main", "newRefName": "", "path": null }),
+            json!({ "cwd": "", "refName": "main", "path": null }),
+        ] {
+            assert!(!is_local_create_worktree(&payload), "{payload}");
+        }
+        assert!(is_local_remove_worktree(
+            &json!({ "cwd": cwd, "path": "/wt" })
+        ));
+        assert!(is_local_remove_worktree(
+            &json!({ "cwd": cwd, "path": "/wt", "force": true })
+        ));
+        for payload in [
+            json!({ "cwd": cwd, "path": "" }),
+            json!({ "cwd": cwd, "path": "/wt " }),
+            json!({ "cwd": cwd, "path": "/wt", "force": "yes" }),
+            json!({ "cwd": cwd }),
+        ] {
+            assert!(!is_local_remove_worktree(&payload), "{payload}");
+        }
+    }
+
+    /// A worktree on a new branch under Node's leases, then its removal; Node's caches are
+    /// dropped by each give-back.
+    #[tokio::test]
+    async fn creates_and_removes_worktrees_under_node_s_leases() {
+        let dir = repositories();
+        let r1 = dir.path().join("r1");
+        let worktrees = dir.path().join("worktrees");
+        let state = state();
+        let node = fake_node_with(
+            &state,
+            Arc::new(tokio::sync::Mutex::new(())),
+            json!({ "create": worktree_plan(&worktrees) }),
+        );
+        let cwd = r1.to_string_lossy().into_owned();
+        let payload =
+            json!({ "cwd": cwd, "refName": "main", "newRefName": "wt-branch", "path": null });
+        let created = create_worktree(&state, "git", &payload)
+            .await
+            .expect("created");
+        assert_eq!(created["worktree"]["refName"], "wt-branch");
+        let path = created["worktree"]["path"]
+            .as_str()
+            .expect("path")
+            .to_string();
+        assert!(Path::new(&path).join("a.txt").exists());
+        assert!(path.starts_with(&*worktrees.to_string_lossy()), "{path}");
+        assert!(worktree_list(&r1).contains("branch refs/heads/wt-branch"));
+
+        // An existing branch is refused by git, and its error is answered here.
+        let again = create_worktree(&state, "git", &payload).await;
+        assert!(matches!(again, Err(Failure::Fail(_))), "{again:?}");
+
+        let removed = remove_worktree(&state, "git", &json!({ "cwd": cwd, "path": path })).await;
+        assert_eq!(removed, Ok(Value::Null));
+        assert!(!Path::new(&path).exists());
+        assert!(!worktree_list(&r1).contains("wt-branch"));
+
+        let log = node.log.lock().unwrap().clone();
+        let tags: Vec<String> = log
+            .iter()
+            .filter(|(tag, _)| tag != WRITE_LEASE_RENEW)
+            .map(|(tag, payload)| match tag.as_str() {
+                WRITE_LEASE => format!("lease:{}", payload["lock"].as_str().unwrap_or_default()),
+                other => other.to_string(),
+            })
+            .collect();
+        assert_eq!(
+            tags,
+            [
+                CREATE_WORKTREE_PLAN,
+                "lease:repository",
+                "lease:config",
+                WRITE_RELEASE,
+                WRITE_RELEASE,
+                CREATE_WORKTREE_PLAN,
+                "lease:repository",
+                // `git branch` fails under the lock; nothing else ran.
+                "lease:config",
+                WRITE_RELEASE,
+                WRITE_RELEASE,
+                REMOVE_WORKTREE_PLAN,
+                "lease:repository",
+                WRITE_RELEASE,
+            ]
+        );
+        node.task.abort();
+    }
+
+    #[tokio::test]
+    async fn leaves_task_folders_and_a_missing_node_to_node() {
+        let dir = repositories();
+        let r1 = dir.path().join("r1");
+        let worktrees = dir.path().join("worktrees");
+        let cwd = r1.to_string_lossy().into_owned();
+        let create = json!({ "cwd": cwd, "refName": "main", "newRefName": "tf", "path": null });
+
+        // No Node: nothing is written.
+        let state = state();
+        assert_eq!(
+            create_worktree(&state, "git", &create).await,
+            Err(hand_back())
+        );
+        let remove = json!({ "cwd": cwd, "path": dir.path().join("wt").to_string_lossy() });
+        assert_eq!(
+            remove_worktree(&state, "git", &remove).await,
+            Err(hand_back())
+        );
+
+        // Node makes a task folder for the request.
+        let node = fake_node_with(
+            &state,
+            Arc::new(tokio::sync::Mutex::new(())),
+            json!({ "create": null, "remove": { "taskFolder": true } }),
+        );
+        assert_eq!(
+            create_worktree(&state, "git", &create).await,
+            Err(hand_back())
+        );
+        assert_eq!(git_output(&r1, &["branch", "--list", "tf"]), "");
+        assert!(!worktrees.exists());
+
+        // The path is a task folder, which Node removes.
+        let path = dir.path().join("wt");
+        run_git(
+            &r1,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                &path.to_string_lossy(),
+                "-b",
+                "kept",
+            ],
+        );
+        let remove = json!({ "cwd": cwd, "path": path.to_string_lossy() });
+        assert_eq!(
+            remove_worktree(&state, "git", &remove).await,
+            Err(hand_back())
+        );
+        assert!(path.join("a.txt").exists());
+        let log = node.log.lock().unwrap().clone();
+        assert!(log.iter().all(|(tag, _)| tag != WRITE_LEASE), "{log:?}");
+        node.task.abort();
+    }
+
+    #[tokio::test]
+    async fn creates_the_branch_only_once_node_s_config_lock_is_held() {
+        let dir = repositories();
+        let r1 = dir.path().join("r1");
+        let worktrees = dir.path().join("worktrees");
+        let state = state();
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        let node = fake_node_with(
+            &state,
+            lock.clone(),
+            json!({ "create": worktree_plan(&worktrees) }),
+        );
+        let node_write = lock.clone().lock_owned().await;
+        let payload = json!({
+            "cwd": r1.to_string_lossy(), "refName": "main", "newRefName": "waited", "path": null
+        });
+        let write = tokio::spawn({
+            let state = state.clone();
+            async move { create_worktree(&state, "git", &payload).await }
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!write.is_finished());
+        assert_eq!(git_output(&r1, &["branch", "--list", "waited"]), "");
+        drop(node_write);
+        let created = write.await.expect("join").expect("created");
+        assert_eq!(created["worktree"]["refName"], "waited");
         let again = tokio::time::timeout(Duration::from_secs(5), lock.lock()).await;
         assert!(again.is_ok());
         node.task.abort();

@@ -17,6 +17,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
 import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import * as OrtresdWorktreePlans from "./OrtresdWorktreePlans.ts";
 import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
 
 /** What this server runs when ortresd asks, by request tag. On a failure ortresd hands the work back. */
@@ -230,7 +231,11 @@ export const makeHandlers = Effect.gen(function* () {
 });
 
 export const layer = Layer.effectDiscard(
-  Effect.flatMap(makeHandlers, (handlers) => Effect.forkScoped(serve(handlers))),
+  Effect.all([makeHandlers, OrtresdWorktreePlans.makeHandlers]).pipe(
+    Effect.flatMap(([handlers, worktreePlans]) =>
+      Effect.forkScoped(serve({ ...handlers, ...worktreePlans })),
+    ),
+  ),
 );
 
 /** `layer` when ortresd started this server; nothing otherwise. */

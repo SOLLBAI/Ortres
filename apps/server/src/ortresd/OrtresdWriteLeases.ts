@@ -20,8 +20,12 @@ export const LEASE_TTL_MILLIS = Duration.toMillis(LEASE_TTL);
 /** At most this many give-backs of leases not yet held are remembered. */
 const CANCELLED_CAPACITY = 1024;
 
-/** `none`: no lock, as for `vcs.init`; `config`: the repository's shared-config lock. */
-export const WriteLock = Schema.Literals(["none", "config"]);
+/**
+ * `none`: no lock, as for `vcs.init`; `repository`: no lock, but only in a repository this
+ * server would run the write in, as for `vcs.createWorktree` and `vcs.removeWorktree`;
+ * `config`: the repository's shared-config lock.
+ */
+export const WriteLock = Schema.Literals(["none", "repository", "config"]);
 export type WriteLock = typeof WriteLock.Type;
 
 export const WriteLeaseInput = Schema.Struct({
@@ -99,7 +103,7 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
     if (leases.has(input.leaseId)) {
       return yield* Effect.die(`Write lease ${input.leaseId} is already taken`);
     }
-    if (input.lock === "config") {
+    if (input.lock !== "none") {
       yield* dependencies.resolveRepository(input.cwd);
     }
     if (cancelled.delete(input.leaseId)) {
