@@ -1449,6 +1449,56 @@ mod tests {
     }
 
     #[test]
+    fn byte_budget_treats_float_encoded_whole_numbers_like_javascript() {
+        assert_eq!(
+            bytes_of_json(&json!({"n": 1.0})),
+            bytes_of_json(&json!({"n": 1}))
+        );
+        let mut base = make_row(0);
+        base.item
+            .as_object_mut()
+            .expect("item")
+            .insert("weight".to_owned(), json!(1.0));
+        let items: Vec<HistoryRow> = (0..3)
+            .map(|index| {
+                let mut row = base.clone();
+                row.position = index;
+                row.source_item_id = format!("item-{index}");
+                let item = row.item.as_object_mut().expect("item");
+                item.insert("id".to_owned(), json!(format!("item-{index}")));
+                item.insert("ordinal".to_owned(), json!(index + 1));
+                row
+            })
+            .collect();
+        let row_bytes = bytes_of_json(&serde_json::to_value(&items[0]).expect("row"));
+        assert!(
+            serde_json::to_string(&serde_json::to_value(&items[0]).expect("row"))
+                .expect("json")
+                .contains("1.0")
+        );
+        assert_eq!(projected_row_encoded_bytes(&items[0]), row_bytes);
+        let max_encoded_bytes = row_bytes * 2;
+        let page = select_recent_timeline_window(
+            &items,
+            1,
+            Some(&policy(None, 100, None, max_encoded_bytes)),
+            None,
+        );
+        assert_eq!(ids(&page.items), vec!["item-1", "item-2"]);
+        assert!(page.has_more_history);
+        assert_eq!(
+            page.items
+                .iter()
+                .map(projected_row_encoded_bytes)
+                .sum::<usize>(),
+            max_encoded_bytes
+        );
+        let cursor = decode_thread_history_cursor(page.next_cursor.as_deref().expect("cursor"))
+            .expect("decode");
+        assert_eq!(cursor.si, items[1].source_item_id);
+    }
+
+    #[test]
     fn keeps_paged_historical_plan_detail_in_the_turn_item_and_only_status_in_its_artifact() {
         let detail = "Implement the historical plan exactly.\n".repeat(1_000);
         let base_row = make_row(0);

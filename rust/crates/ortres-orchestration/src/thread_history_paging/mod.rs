@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Number, Value, json};
 
 pub mod compute_latest_local_turn_ordinal;
 pub mod thread_history_turn_starts;
@@ -112,12 +112,122 @@ impl fmt::Display for InvalidThreadHistoryCursorError {
 
 impl std::error::Error for InvalidThreadHistoryCursorError {}
 
+fn js_number_to_string(number: &Number) -> String {
+    let Some(value) = number.as_f64() else {
+        return number.to_string();
+    };
+    if !value.is_finite() {
+        return number.to_string();
+    }
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    let negative = value.is_sign_negative();
+    let scientific = format!("{:e}", value.abs());
+    let (mantissa, exponent_text) = match scientific.split_once('e') {
+        Some((mantissa, exponent)) => (mantissa, exponent),
+        None => (scientific.as_str(), "0"),
+    };
+    let digits: String = mantissa
+        .chars()
+        .filter(|character| *character != '.')
+        .collect();
+    let Ok(exponent) = exponent_text.parse::<i32>() else {
+        return number.to_string();
+    };
+    let digit_count = digits.len() as i32;
+    let n = exponent + 1;
+    let mut output = String::new();
+    if negative {
+        output.push('-');
+    }
+    if digit_count <= n && n <= 21 {
+        output.push_str(&digits);
+        for _ in 0..(n - digit_count) {
+            output.push('0');
+        }
+    } else if 0 < n && n <= 21 {
+        let split = n as usize;
+        if let Some(integer_part) = digits.get(..split) {
+            output.push_str(integer_part);
+            output.push('.');
+            if let Some(fractional_part) = digits.get(split..) {
+                output.push_str(fractional_part);
+            }
+        }
+    } else if -6 < n && n <= 0 {
+        output.push_str("0.");
+        for _ in 0..(-n) {
+            output.push('0');
+        }
+        output.push_str(&digits);
+    } else {
+        let Some(first) = digits.chars().next() else {
+            return number.to_string();
+        };
+        output.push(first);
+        if digits.len() > 1 {
+            output.push('.');
+            if let Some(rest) = digits.get(1..) {
+                output.push_str(rest);
+            }
+        }
+        output.push('e');
+        let exponent = n - 1;
+        if exponent >= 0 {
+            output.push('+');
+        }
+        output.push_str(&exponent.to_string());
+    }
+    output
+}
+
+fn write_js_json(value: &Value, output: &mut String) {
+    match value {
+        Value::Null => output.push_str("null"),
+        Value::Bool(true) => output.push_str("true"),
+        Value::Bool(false) => output.push_str("false"),
+        Value::Number(number) => output.push_str(&js_number_to_string(number)),
+        Value::String(text) => {
+            if let Ok(quoted) = serde_json::to_string(text) {
+                output.push_str(&quoted);
+            }
+        }
+        Value::Array(items) => {
+            output.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    output.push(',');
+                }
+                write_js_json(item, output);
+            }
+            output.push(']');
+        }
+        Value::Object(object) => {
+            output.push('{');
+            for (index, (key, item)) in object.iter().enumerate() {
+                if index > 0 {
+                    output.push(',');
+                }
+                if let Ok(quoted) = serde_json::to_string(key) {
+                    output.push_str(&quoted);
+                }
+                output.push(':');
+                write_js_json(item, output);
+            }
+            output.push('}');
+        }
+    }
+}
+
 fn bytes_of_json(value: &Value) -> usize {
-    serde_json::to_string(value).map_or(0, |json| json.len())
+    let mut output = String::new();
+    write_js_json(value, &mut output);
+    output.len()
 }
 
 pub fn projected_row_encoded_bytes(row: &HistoryRow) -> usize {
-    serde_json::to_string(row).map_or(0, |json| json.len())
+    serde_json::to_value(row).map_or(0, |value| bytes_of_json(&value))
 }
 
 pub fn projected_row_bounded_snapshot_encoded_bytes(row: &Value, thread_id: &str) -> usize {
