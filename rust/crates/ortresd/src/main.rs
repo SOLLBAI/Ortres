@@ -74,6 +74,10 @@ mod proxy;
 mod request_url;
 mod review_commits;
 mod rpc_scopes;
+mod scheduled_tasks {
+    #[path = "webhook_verification.rs"]
+    pub mod webhook_verification;
+}
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
