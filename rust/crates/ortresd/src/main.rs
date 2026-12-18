@@ -104,6 +104,10 @@ mod local_engine_adapters;
 #[path = "policy/managed_updates.rs"]
 mod managed_updates;
 mod marketplace;
+mod mcp_apps {
+    #[path = "mcp_app_snapshot.rs"]
+    pub mod mcp_app_snapshot;
+}
 #[path = "mcp/toolkits/attachment/input.rs"]
 mod mcp_attachment_input;
 mod methods;
