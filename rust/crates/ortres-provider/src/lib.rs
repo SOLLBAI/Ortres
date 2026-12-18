@@ -1,4 +1,5 @@
 pub mod acp_content;
+pub mod acp_decode;
 pub mod acp_mcp_identity;
 pub mod acp_normalize;
 pub mod acp_normalize_setup;
@@ -13,19 +14,24 @@ pub mod acp_tool_fields;
 pub mod acp_tool_output;
 pub mod adapter_event;
 pub mod antigravity_edit_input;
+pub mod antigravity_edit_patch;
 pub mod antigravity_questions;
+pub mod antigravity_session_repairs;
 pub mod antigravity_tool_text;
 pub mod antigravity_turn_outcome;
 pub mod claude_background_tasks;
+pub mod claude_can_use_tool;
 pub mod claude_catalog_effort;
 pub mod claude_catalog_scope;
 pub mod claude_descendants;
 pub mod claude_message_text;
 pub mod claude_model_catalog;
 pub mod claude_plan_steps;
+pub mod claude_process;
 pub mod claude_requests;
 pub mod claude_result;
 pub mod claude_result_failure;
+pub mod claude_session;
 pub mod claude_subagent_text;
 pub mod claude_tool_input;
 pub mod claude_tool_result;
@@ -56,6 +62,7 @@ pub mod provider_acp_registry {
     #[path = "server_acp_registry_runtime_coordinator.rs"]
     pub mod server_acp_registry_runtime_coordinator;
 }
+pub mod codex_thread_revert;
 pub mod provider_core;
 pub mod provider_failure;
 pub mod provider_failure_text;
