@@ -396,8 +396,7 @@ async fn serve(
     rpc_log::start(std::path::Path::new(&listen.state_dir));
     let vcs = prepared.vcs.clone();
     vcs.set_git(listen.git_command.clone());
-    let english_collation =
-        listen.collation_locale == "en" || listen.collation_locale.starts_with("en-");
+    let english_collation = ortres_fs::collation::set_node_locale(&listen.collation_locale);
     vcs.set_english_collation(english_collation);
     let state = Arc::new(AppState {
         upstream_port: prepared.internal_port,
