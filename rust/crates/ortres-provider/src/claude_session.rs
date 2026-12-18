@@ -702,6 +702,34 @@ impl<T: ClaudeTransport> ClaudeSession<T> {
         self.await_control_response(&request_id, "initialize").await
     }
 
+    /// Writes `initialize` without waiting for its answer, which reaches [`Self::next`] as a
+    /// control response (the SDK boots on its own when the runner registers no MCP servers).
+    /// Returns the request id.
+    pub async fn begin_initialize(
+        &mut self,
+        fields: Map<String, Value>,
+    ) -> Result<String, ClaudeSessionError> {
+        let (request_id, line) = self.channel.initialize_request(fields)?;
+        self.transport.write_line(&line).await?;
+        Ok(request_id)
+    }
+
+    /// Sends a control request and waits for its answer (the SDK's `Query.request`), keeping
+    /// the frames read meanwhile for [`Self::next`]. `subtype` names it in errors.
+    pub async fn request(
+        &mut self,
+        request: Map<String, Value>,
+        subtype: &str,
+    ) -> Result<Value, ClaudeSessionError> {
+        let request_id = self.send_control_request(request).await?;
+        self.await_control_response(&request_id, subtype).await
+    }
+
+    /// The transport, for a caller that stops the CLI itself.
+    pub fn into_transport(self) -> T {
+        self.transport
+    }
+
     /// Writes an SDK user message (the replay fixtures' `prompt.offer` frame).
     pub async fn send_message(&mut self, message: &Value) -> Result<(), ClaudeSessionError> {
         let line = encode(message)?;

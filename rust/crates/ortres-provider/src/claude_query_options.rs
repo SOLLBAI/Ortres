@@ -96,7 +96,7 @@ pub struct ClaudeQueryOptionsInput {
 
 /// `claudeLaunchArgParseOptions`: the CLI takes the next token as this flag's value even when it
 /// starts with `--`.
-fn launch_arg_parse_options() -> ParseCliArgsOptions {
+pub(crate) fn launch_arg_parse_options() -> ParseCliArgsOptions {
     ParseCliArgsOptions {
         boolean_flags: Vec::new(),
         value_flags: vec!["append-system-prompt".to_owned()],
@@ -166,7 +166,7 @@ fn is_array_index(key: &str) -> bool {
 
 /// A JavaScript object built by assigning `entries` in order: array-index keys first in
 /// ascending order, then the others in insertion order. `None` for `__proto__`.
-fn js_object(entries: Vec<(String, Value)>) -> Option<Map<String, Value>> {
+pub(crate) fn js_object(entries: Vec<(String, Value)>) -> Option<Map<String, Value>> {
     let mut indexed: Vec<(u64, String, Value)> = Vec::new();
     let mut named = Map::new();
     for (key, value) in entries {
