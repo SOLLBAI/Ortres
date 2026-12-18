@@ -74,9 +74,16 @@ jobs:
       # RAM, more than a standard runner has: the Linux runner was shut down
       # and Windows swapped until the timeout. Its one round-trip test runs
       # locally with `cargo test --workspace`.
+      #
+      # On windows-latest %TEMP% is the 8.3 short path C:\Users\RUNNER~1\...,
+      # and tests that compare a temp path with its canonical form fail. The
+      # runner's own temp directory has no short-name segment.
       - name: Test
         if: ${{ matrix.test }}
         working-directory: rust
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
         run: cargo test --locked --workspace --exclude ortres-types
 
       - name: Build ortresd (release)
