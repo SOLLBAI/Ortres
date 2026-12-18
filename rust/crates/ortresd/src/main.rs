@@ -163,6 +163,7 @@ mod thread_search_rpcs;
 mod thread_titles;
 mod turn_diff;
 mod turn_diff_authored;
+mod turn_diff_repositories;
 mod turn_item;
 mod usage_aggregator;
 mod usage_claude;

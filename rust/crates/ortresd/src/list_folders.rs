@@ -114,7 +114,7 @@ fn is_js_space(c: char) -> bool {
 }
 
 /// `parseGitmodulesPaths`. A line break the `/\r?\n/` split leaves inside a line goes to Node.
-fn gitmodules_paths(text: &str) -> Option<Vec<String>> {
+pub(crate) fn gitmodules_paths(text: &str) -> Option<Vec<String>> {
     if text.contains(['\u{2028}', '\u{2029}']) || text.replace("\r\n", "\n").contains('\r') {
         return None;
     }

@@ -489,7 +489,7 @@ async fn answer_turn_diff(
     .await
     .map_err(|join| Failure::Die(json!(join.to_string())))?
     .ok_or_else(hand_back)?;
-    let needs_git = matches!(plan, crate::turn_diff::Plan::Patch { .. });
+    let needs_git = matches!(plan, crate::turn_diff::Plan::Diff(_));
     let git = match git.as_ref() {
         Some(git) => git.clone(),
         None if needs_git => return Err(hand_back()),
