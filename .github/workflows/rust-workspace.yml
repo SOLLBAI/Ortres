@@ -72,7 +72,7 @@ jobs:
       - name: Clippy
         if: ${{ matrix.lint }}
         working-directory: rust
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
 
       # ortres-types is generated code (~4 MB of Rust) that no other crate
       # depends on. Compiling it in the dev profile takes more than 8 GB of
