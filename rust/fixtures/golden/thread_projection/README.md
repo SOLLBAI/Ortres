@@ -2,8 +2,9 @@
 
 Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d, #3098),
 `rust/crates/ortres-store/src/thread_projection_fork.rs` (O49e, #3099) and
-`rust/crates/ortres-store/src/thread_projection_window.rs` (O49f, #3100) and
-`rust/crates/ortres-store/src/thread_history_page.rs` (O49h, #3102).
+`rust/crates/ortres-store/src/thread_projection_window.rs` (O49f, #3100),
+`rust/crates/ortres-store/src/thread_history_page.rs` (O49h, #3102) and
+`rust/crates/ortres-store/src/timeline_page.rs` (O49i, #3103).
 
 - `schema.sql`: the tables and indexes of every `orchestration_v2_projection_*` table and of
   `orchestration_events` (where a snapshot reads its sequence), from a
@@ -64,3 +65,29 @@ Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d
   `invalid_cursor` and `work_without_anchor_row` are Node's errors.
 
 `generate.mts` writes all of them under a fixed clock; its header says how to run it.
+
+`timeline_page.mts` writes the `getTimelinePage` goldens, from its own world (`schema.sql` is the
+one above; the script fails if the migrations changed it):
+
+- `timeline.sql`: `tl`, a thread that is not a run fork, with rows a rolled-back run, a held
+  queued turn and a replaced attempt's stop result hide, an ordinal tie and attachments; `ts`,
+  `tf1` and `tf2`, a two-level run fork with attachments at each level and after the fork run;
+  `tbroken`, with a row Node's decode rejects; `tfmissing`, a run fork of a missing thread.
+- `timeline_<case>.json`: a list of `{ options, result }` steps, `result` being
+  `{ items, totalItems, hasMore, hasEarlier }` with each item encoded with
+  `Schema.toCodecJson(OrchestrationV2ProjectedTurnItem)`, or the error. `beforePosition:
+  Infinity` is written as `"Infinity"`.
+  - `plain_<direction>_<view>_<limit>`, `fork_<direction>_<view>_<limit>`: walks of `tl` and
+    `tf2`, forward with `afterPosition` and backward with `beforePosition` (from `Infinity`, as
+    the orchestrator MCP starts), each step from the edge of the page before, in both views,
+    with limits 1, 3 and 7;
+  - `plain_bounds`: both bounds, `limit: 0`, and positions before the start and past the end;
+  - `plain_item`, `fork_item`: `itemId` lookups: found, inherited from the source and the
+    source's source, fork markers, hidden, after the fork run, and missing;
+  - `plain_attachment`, `fork_attachment`: `attachmentId` lookups, found at each level,
+    hidden, after the fork run and missing;
+  - `broken`, `missing`, `fork_source_missing`: failed reads.
+
+`tl`'s pages come from `openLocalTimeline`, so the script reads them before an attachment lookup
+caches the thread's full index. Then it reads them again from the full index: the walks must
+match, and it prints the other cases where Node's two reads differ.

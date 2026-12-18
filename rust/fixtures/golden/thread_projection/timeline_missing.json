@@ -1,0 +1,10 @@
+[
+  {
+    "options": { "limit": 2 },
+    "result": { "error": "ProjectionStoreThreadNotFoundError", "threadId": "nosuch-thread" }
+  },
+  {
+    "options": { "attachmentId": "att-tl-1", "limit": 1 },
+    "result": { "error": "ProjectionStoreThreadNotFoundError", "threadId": "nosuch-thread" }
+  }
+]

@@ -30,6 +30,10 @@
 //! as `SECRET_REDACTED`. An inline value goes to Node, which moves it to the store and rewrites
 //! the file on load.
 //!
+//! `usageLimitSources` are answered (see [`usage_limit_sources`]): each `managementKey` is a field
+//! secret like the speech credentials, and a client without `httpUsageLimitSources` only gets the
+//! `cliproxy` sources.
+//!
 //! The file is read on every request, so a hand edit or a `server.updateSettings` that Node
 //! wrote is seen at once; Node's cache follows the same file through its watcher.
 
@@ -144,13 +148,14 @@ const OPTIONAL_FIELDS: [&str; 3] = ["idleCompaction", "defaultThreadEnvMode", "u
 
 /// Fields `mapSettingsSecrets` (apps/server/src/settingsSecrets.ts) walks, plus
 /// `projectSettingsOverrides`, whose unknown keys round-trip. A file holding any of them goes to
-/// Node. `providerInstances` is decoded here, under the narrower rules of `provider_instances`.
-const SECRET_BEARING_FIELDS: [&str; 9] = [
+/// Node. `providerInstances`, `cloudSpeechCredentials` and `usageLimitSources` are decoded here,
+/// under the narrower rules of `provider_instances`, `cloud_speech_credentials` and
+/// `usage_limit_sources`.
+const SECRET_BEARING_FIELDS: [&str; 8] = [
     "deviceHosts",
     "easDeviceHosts",
     "simlockDeviceHosts",
     "sourceControlHosts",
-    "usageLimitSources",
     "inferenceServers",
     "textGenerators",
     "secretProviders",
@@ -379,6 +384,12 @@ pub fn answer_from_file(text: &str, secrets_dir: &Path, client: SettingsClient) 
         fields.insert(
             "cloudSpeechCredentials".to_owned(),
             cloud_speech_credentials(credentials, secrets_dir, client)?,
+        );
+    }
+    if let Some(sources) = file.get("usageLimitSources") {
+        fields.insert(
+            "usageLimitSources".to_owned(),
+            usage_limit_sources(sources, secrets_dir, client)?,
         );
     }
 
@@ -663,6 +674,63 @@ fn cloud_speech_credentials(
             )?,
         };
         out.insert(provider.to_owned(), answer);
+    }
+    Some(Value::Object(out))
+}
+
+/// `Schema.Record(UsageLimitSourceId, UsageLimitSourceConfig)` as Node sends it to `client`:
+///
+/// - each source encoded as `{ kind, label?, url, managementKey, enabled }` (unknown keys
+///   dropped; `label` and `url` trimmed; `managementKey` defaults to `""`, `enabled` to `true`);
+/// - `managementKey` is a field secret (see [`field_secret`]) stored as
+///   `usage-limit-source-<base64url(id)>`. Node materializes every source before it filters, so a
+///   failed read of a source the client will not see still fails the RPC (hand back);
+/// - `redactServerSettingsForClient` keeps only `kind: "cliproxy"` sources for a client without
+///   `httpUsageLimitSources`.
+///
+/// An id that JavaScript orders before the others (an array index) or `__proto__`, a value that
+/// is not an object, and any field Node's decode rejects go to Node.
+fn usage_limit_sources(value: &Value, secrets_dir: &Path, client: SettingsClient) -> Option<Value> {
+    let mut out = Map::new();
+    for (id, source) in value.as_object()? {
+        if id == "__proto__" || (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())) {
+            return None;
+        }
+        let source = source.as_object()?;
+        let kind = source.get("kind")?.as_str()?;
+        if kind != "cliproxy" && kind != "http" {
+            return None;
+        }
+        let mut encoded = Map::new();
+        encoded.insert("kind".to_owned(), Value::String(kind.to_owned()));
+        if let Some(label) = source.get("label") {
+            encoded.insert("label".to_owned(), Value::String(trimmed_non_empty(label)?));
+        }
+        encoded.insert(
+            "url".to_owned(),
+            Value::String(trimmed_non_empty(source.get("url")?)?),
+        );
+        let management_key = match source.get("managementKey") {
+            None => Value::String(String::new()),
+            Some(stored) => field_secret(
+                stored,
+                &format!(
+                    "usage-limit-source-{}",
+                    crate::auth_utils::base64_url_encode(id)
+                ),
+                secrets_dir,
+                client,
+            )?,
+        };
+        encoded.insert("managementKey".to_owned(), management_key);
+        let enabled = match source.get("enabled") {
+            None => true,
+            Some(enabled) => enabled.as_bool()?,
+        };
+        encoded.insert("enabled".to_owned(), Value::Bool(enabled));
+        if client.http_usage_limit_sources || kind == "cliproxy" {
+            out.insert(id.clone(), Value::Object(encoded));
+        }
     }
     Some(Value::Object(out))
 }
@@ -1044,6 +1112,65 @@ mod tests {
                 http_usage_limit_sources: true
             }
         );
+    }
+
+    #[test]
+    fn answers_usage_limit_sources_per_client() {
+        let secrets = tempfile::tempdir().unwrap();
+        let sources = |sources: &str, client: SettingsClient| {
+            answer_from_file(
+                &format!(r#"{{"projectSettingsFolded":true,"usageLimitSources":{sources}}}"#),
+                secrets.path(),
+                client,
+            )
+            .map(|answer| answer["usageLimitSources"].clone())
+        };
+        let old = SettingsClient::default();
+        let http = SettingsClient {
+            secret_references: false,
+            http_usage_limit_sources: true,
+        };
+        let both = SettingsClient {
+            secret_references: true,
+            http_usage_limit_sources: true,
+        };
+        let pair = r#"{"c":{"kind":"cliproxy","url":"u"},"h":{"kind":"http","url":" v ","managementKey":{"provider":"p","reference":"r"}}}"#;
+        assert_eq!(
+            sources(pair, old),
+            Some(serde_json::json!({
+                "c": { "kind": "cliproxy", "url": "u", "managementKey": "", "enabled": true }
+            }))
+        );
+        assert_eq!(
+            sources(pair, http).unwrap()["h"],
+            serde_json::json!({
+                "kind": "http", "url": "v", "managementKey": SECRET_REDACTED, "enabled": true
+            })
+        );
+        assert_eq!(
+            sources(pair, both).unwrap()["h"]["managementKey"],
+            serde_json::json!({ "provider": "p", "reference": "r" })
+        );
+        // Node materializes before it filters: a failed read of a hidden http source still fails.
+        std::fs::create_dir(secrets.path().join("usage-limit-source-aA.bin")).unwrap();
+        let unreadable =
+            format!(r#"{{"h":{{"kind":"http","url":"u","managementKey":"{SECRET_REDACTED}"}}}}"#);
+        assert_eq!(sources(&unreadable, old), None);
+        assert_eq!(sources(&unreadable, http), None);
+        // What Node's decode or JavaScript's key order decide goes to Node.
+        for rejected in [
+            r#"{"1":{"kind":"cliproxy","url":"u"}}"#,
+            r#"{"c":{"kind":"other","url":"u"}}"#,
+            r#"{"c":{"kind":"cliproxy","url":"  "}}"#,
+            r#"{"c":{"kind":"cliproxy","url":"u","label":""}}"#,
+            r#"{"c":{"kind":"cliproxy","url":"u","label":null}}"#,
+            r#"{"c":{"kind":"cliproxy","url":"u","enabled":"yes"}}"#,
+            r#"{"c":{"kind":"cliproxy","url":"u","managementKey":"fake-inline-0001"}}"#,
+            r#"{"c":"cliproxy"}"#,
+            r#"[]"#,
+        ] {
+            assert_eq!(sources(rejected, both), None, "{rejected}");
+        }
     }
 
     #[test]

@@ -1,0 +1,506 @@
+[
+ {
+  "name": "minimal",
+  "input": {
+   "modelSelection": {
+    "instanceId": "claudeAgent",
+    "model": "claude-opus-5-5"
+   },
+   "nativeThreadId": "11111111-2222-3333-4444-555555555555",
+   "resume": false,
+   "cwd": "C:/fake/project"
+  }
+ },
+ {
+  "name": "everything",
+  "input": {
+   "modelSelection": {
+    "instanceId": "claudeAgent",
+    "model": "claude-opus-5-5",
+    "options": [
+     {
+      "id": "effort",
+      "value": "high"
+     },
+     {
+      "id": "fastMode",
+      "value": true
+     }
+    ]
+   },
+   "nativeThreadId": "11111111-2222-3333-4444-555555555555",
+   "title": "Fake title",
+   "resume": true,
+   "resumeSessionAt": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+   "cwd": "C:/fake/project",
+   "workspace": {
+    "folders": [
+     {
+      "name": "core <main>\nrepo",
+      "path": "C:/fake/ws/core",
+      "isGitRepository": true
+     },
+     {
+      "name": "  docs  `x` ",
+      "path": "C:/fake/ws/do<cs>\tdir",
+      "isGitRepository": false
+     },
+     {
+      "name": "",
+      "path": "C:/fake/ws/empty",
+      "isGitRepository": true
+     },
+     {
+      "name": "A very long folder name A very long folder name A very long folder name A very long folder name ",
+      "path": "C:/fake/ws/long",
+      "isGitRepository": false
+     }
+    ],
+    "extraRoots": [
+     "C:/fake/ws/core",
+     "C:/fake/ws/docs"
+    ]
+   },
+   "attachmentsDir": "C:/fake/attachments",
+   "settings": {
+    "enabled": true,
+    "binaryPath": "C:/fake/claude.exe",
+    "homePath": "",
+    "customModels": [],
+    "autoCompactWindow": "200000",
+    "launchArgs": "--add-dir C:/fake/a C:/fake/b --plugin-dir C:/fake/p1 --plugin-dir=C:/fake/p2 --append-system-prompt \"--inline text\" --append-system-prompt-file prompt.md --settings s.json --chrome --2 two --neg -5 --model ignored --add-dir=C:/fake/c"
+   },
+   "promptSuggestions": true,
+   "sdkSettings": {
+    "env": {
+     "FAKE_SETTING": "1"
+    },
+    "theme": "dark"
+   },
+   "environment": {
+    "PATH": "C:/fake/bin",
+    "FAKE_ENV": "x"
+   },
+   "mcpServers": {
+    "t3-code": {
+     "type": "http",
+     "url": "http://127.0.0.1:1/mcp",
+     "headers": {
+      "Authorization": "Bearer fake-token-0001"
+     },
+     "timeout": 3900000
+    }
+   },
+   "libraryPluginDirectory": "C:/fake/library",
+   "deviceToolsAvailable": true,
+   "tools": [
+    "Read",
+    "Write"
+   ],
+   "allowedTools": [
+    "mcp__t3-code__*"
+   ],
+   "disallowedTools": [
+    "WebFetch"
+   ],
+   "permissionMode": "acceptEdits",
+   "canUseTool": true,
+   "onUserDialog": true,
+   "onElicitation": true,
+   "onStop": true,
+   "supportedDialogKinds": [
+    "oauth"
+   ],
+   "allowDangerouslySkipPermissions": true,
+   "appendSystemPromptFileText": "File text\r\n",
+   "toolSearchOverride": "true"
+  }
+ },
+ {
+  "name": "settings-path-and-skip",
+  "input": {
+   "modelSelection": {
+    "instanceId": "claudeAgent",
+    "model": "claude-opus-4-6",
+    "options": [
+     {
+      "id": "fastMode",
+      "value": true
+     },
+     {
+      "id": "contextWindow",
+      "value": "200k"
+     }
+    ]
+   },
+   "nativeThreadId": "11111111-2222-3333-4444-555555555555",
+   "resume": false,
+   "cwd": null,
+   "attachmentsDir": "C:/fake/attachments",
+   "settings": {
+    "enabled": true,
+    "binaryPath": "",
+    "homePath": "",
+    "customModels": [],
+    "autoCompactWindow": "",
+    "launchArgs": "--dangerously-skip-permissions --thinking-display omitted --plugin-dir"
+   },
+   "sdkSettings": "C:/fake/settings.json",
+   "mcpServers": {
+    "t3-code": {
+     "type": "http",
+     "url": "http://127.0.0.1:1/mcp",
+     "headers": {
+      "Authorization": "Bearer fake-token-0002"
+     },
+     "timeout": 3900000
+    }
+   }
+  }
+ },
+ {
+  "name": "no-thinking-path-kept",
+  "input": {
+   "modelSelection": {
+    "instanceId": "claudeAgent",
+    "model": "claude-haiku-4-5",
+    "options": [
+     {
+      "id": "thinking",
+      "value": false
+     }
+    ]
+   },
+   "nativeThreadId": "11111111-2222-3333-4444-555555555555",
+   "resume": false,
+   "cwd": "C:/fake/project",
+   "settings": {
+    "enabled": true,
+    "binaryPath": "",
+    "homePath": "",
+    "customModels": [],
+    "autoCompactWindow": "",
+    "launchArgs": "--permission-mode plan --dangerously-skip-permissions=false"
+   },
+   "sdkSettings": "C:/fake/settings.json",
+   "onStop": true,
+   "deviceToolsAvailable": true
+  }
+ },
+ {
+  "name": "compact-window-on-path",
+  "input": {
+   "modelSelection": {
+    "instanceId": "claudeAgent",
+    "model": "claude-haiku-4-5",
+    "options": [
+     {
+      "id": "thinking",
+      "value": false
+     }
+    ]
+   },
+   "nativeThreadId": "11111111-2222-3333-4444-555555555555",
+   "resume": false,
+   "cwd": "C:/fake/project",
+   "settings": {
+    "enabled": true,
+    "binaryPath": "",
+    "homePath": "",
+    "customModels": [],
+    "autoCompactWindow": "150000",
+    "launchArgs": ""
+   },
+   "sdkSettings": "C:/fake/settings.json"
+  }
+ },
+ {
+  "name": "many-folders",
+  "input": {
+   "modelSelection": {
+    "instanceId": "claudeAgent",
+    "model": "claude-sonnet-5-5"
+   },
+   "nativeThreadId": "11111111-2222-3333-4444-555555555555",
+   "resume": false,
+   "cwd": "C:/fake/ws/core",
+   "workspace": {
+    "folders": [
+     {
+      "name": "folder 0",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/0",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 1",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/1",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 2",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/2",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 3",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/3",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 4",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/4",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 5",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/5",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 6",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/6",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 7",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/7",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 8",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/8",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 9",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/9",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 10",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/10",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 11",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/11",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 12",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/12",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 13",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/13",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 14",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/14",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 15",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/15",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 16",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/16",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 17",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/17",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 18",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/18",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 19",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/19",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 20",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/20",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 21",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/21",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 22",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/22",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 23",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/23",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 24",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/24",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 25",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/25",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 26",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/26",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 27",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/27",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 28",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/28",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 29",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/29",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 30",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/30",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 31",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/31",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 32",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/32",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 33",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/33",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 34",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/34",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 35",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/35",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 36",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/36",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 37",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/37",
+      "isGitRepository": false
+     },
+     {
+      "name": "folder 38",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/38",
+      "isGitRepository": true
+     },
+     {
+      "name": "folder 39",
+      "path": "C:/fake/ws/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/39",
+      "isGitRepository": false
+     }
+    ],
+    "extraRoots": []
+   },
+   "permissionMode": "bypassPermissions",
+   "promptSuggestions": false,
+   "tools": {
+    "type": "preset",
+    "preset": "claude_code"
+   }
+  }
+ },
+ {
+  "name": "workspace-without-cwd",
+  "input": {
+   "modelSelection": {
+    "instanceId": "claudeAgent",
+    "model": "some-custom-model"
+   },
+   "nativeThreadId": "11111111-2222-3333-4444-555555555555",
+   "resume": false,
+   "cwd": null,
+   "workspace": {
+    "folders": [
+     {
+      "name": "core <main>\nrepo",
+      "path": "C:/fake/ws/core",
+      "isGitRepository": true
+     }
+    ],
+    "extraRoots": [
+     "C:/fake/ws/core"
+    ]
+   },
+   "settings": {
+    "enabled": true,
+    "binaryPath": "",
+    "homePath": "",
+    "customModels": [],
+    "autoCompactWindow": "",
+    "launchArgs": "--append-system-prompt= --thinking-display shown"
+   }
+  }
+ },
+ {
+  "name": "settings-path-kept",
+  "input": {
+   "modelSelection": {
+    "instanceId": "claudeAgent",
+    "model": "some-custom-model"
+   },
+   "nativeThreadId": "11111111-2222-3333-4444-555555555555",
+   "resume": true,
+   "cwd": "C:/fake/project",
+   "settings": {
+    "enabled": true,
+    "binaryPath": "",
+    "homePath": "",
+    "customModels": [],
+    "autoCompactWindow": "",
+    "launchArgs": "--permission-mode= --thinking-display"
+   },
+   "sdkSettings": "C:/fake/settings.json",
+   "toolSearchOverride": "true",
+   "mcpServers": {
+    "t3-code": {
+     "type": "http",
+     "url": "http://127.0.0.1:1/mcp",
+     "headers": {
+      "Authorization": "Bearer fake-token-0003"
+     },
+     "timeout": 3900000
+    }
+   },
+   "deviceToolsAvailable": false,
+   "onStop": true
+  }
+ }
+]
