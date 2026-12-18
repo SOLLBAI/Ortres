@@ -6,14 +6,12 @@
 
 mod active_threads;
 mod agent_sessions;
-mod checkpoint_authored_paths;
 mod checkpoint_context;
 mod checkpoint_diff;
 mod db;
 mod diff_contents;
 mod file_search;
 mod git;
-mod git_command_error;
 mod git_failure_detail;
 mod git_failure_reason;
 mod git_pull;
@@ -26,14 +24,12 @@ mod internal;
 mod iso;
 mod keybinding_shortcut;
 mod keybinding_when;
-mod keybindings_config;
 mod lenient_json;
 mod linked_threads;
 mod list_entries;
 mod list_folders;
 mod list_refs;
 mod marketplace;
-mod mcp_tools;
 mod methods;
 mod net;
 mod node_calls;
@@ -44,7 +40,6 @@ mod project_shells;
 mod proxy;
 mod review_commits;
 mod rpc_scopes;
-mod settings_nested;
 mod settings_plain;
 mod sidecar;
 mod socket;
@@ -53,10 +48,8 @@ mod task_folder;
 mod team_workspace;
 mod terminal_process;
 mod terminal_sanitize;
-mod terminal_wire;
 mod thread_titles;
 mod turn_item;
-mod usage_pricing;
 mod vcs_branch;
 mod vcs_status;
 mod webhook_deliveries;
@@ -254,7 +247,4 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
         Self(*stream.remote_addr())
     }
 }
-mod active_shell_index;
-mod checkpoint_turn_range;
-mod keybindings_file;
 mod terminal_sequence;
