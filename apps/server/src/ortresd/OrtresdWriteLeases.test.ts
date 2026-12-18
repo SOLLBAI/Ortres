@@ -11,6 +11,8 @@ import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
 /** One shared-config lock for every repository, as one repository's writes see it. */
 const makeLeases = Effect.gen(function* () {
   const lock = Semaphore.makeUnsafe(1);
+  /** The workspace lease of the checkout, which a switch holds for its whole write. */
+  const checkout = Semaphore.makeUnsafe(1);
   const invalidated: Array<string> = [];
   /** Each claim of a status fetch, and how it was settled once the claim ended. */
   const claims: Array<{ cwd: string; remote: string; settled: boolean | undefined }> = [];
@@ -22,6 +24,10 @@ const makeLeases = Effect.gen(function* () {
     resolveRepository: (cwd) =>
       cwd === "/not-a-repo" ? Effect.die("No supported VCS repository") : Effect.void,
     withSharedConfigLock: (_cwd, effect) => lock.withPermit(effect),
+    withCheckoutLease: (cwd, effect) =>
+      cwd === "/not-a-repo"
+        ? Effect.die("No supported VCS repository")
+        : checkout.withPermit(effect),
     invalidateRefs: (cwd) => Effect.sync(() => void invalidated.push(cwd)),
     claimStatusFetch: (cwd, remote, fetchedAll) =>
       Deferred.await(statusFetch.running).pipe(
@@ -43,7 +49,9 @@ const makeLeases = Effect.gen(function* () {
   });
   /** What this server's own config write does: wait for the lock. */
   const nodeWrite = lock.withPermit(Effect.succeed("node wrote"));
-  return { leases, invalidated, nodeWrite, claims, statusFetch };
+  /** What this server's own ref switch does: hold the workspace lease, then the config lock. */
+  const nodeSwitch = checkout.withPermit(lock.withPermit(Effect.succeed("node switched")));
+  return { leases, invalidated, nodeWrite, nodeSwitch, claims, statusFetch };
 });
 
 it.effect("a held lease makes this server's config writes wait until it is given back", () =>
@@ -235,6 +243,28 @@ it.effect("a pull lease that lapses lets the claimed status fetch run", () =>
     yield* leases.acquire({ leaseId: "a", cwd: "/repo", lock: "pull", remote: "origin" });
     yield* TestClock.adjust(OrtresdWriteLeases.LEASE_TTL_MILLIS * 2);
     assert.isFalse(claims[0]?.settled);
+    assert.strictEqual(yield* leases.size, 0);
+  }),
+);
+
+it.effect("a checkout lease holds the workspace lease, and config leases nest inside it", () =>
+  Effect.gen(function* () {
+    const { leases, invalidated, nodeWrite, nodeSwitch } = yield* makeLeases;
+    yield* leases.acquire({ leaseId: "a", cwd: "/repo", lock: "checkout" });
+    // A config write elsewhere in the repository is not blocked by the checkout lease alone.
+    assert.strictEqual(yield* nodeWrite, "node wrote");
+    const switching = yield* Effect.forkChild(nodeSwitch);
+    yield* leases.acquire({ leaseId: "b", cwd: "/repo", lock: "config" });
+    yield* leases.release("b");
+    yield* Effect.yieldNow;
+    assert.isUndefined(switching.pollUnsafe());
+    yield* leases.release("a");
+    assert.strictEqual(yield* Fiber.join(switching), "node switched");
+    assert.deepStrictEqual(invalidated, ["/repo", "/repo"]);
+    const refused = yield* Effect.exit(
+      leases.acquire({ leaseId: "c", cwd: "/not-a-repo", lock: "checkout" }),
+    );
+    assert.isTrue(Exit.isFailure(refused));
     assert.strictEqual(yield* leases.size, 0);
   }),
 );

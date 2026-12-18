@@ -171,6 +171,7 @@ import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
+import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdNodeRequests from "./ortresd/OrtresdNodeRequests.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -626,6 +627,8 @@ const layerVcs = Layer.empty.pipe(
       ),
     ),
   ),
+  // Empty until `OrtresdCheckoutGuard.layerRegister`, next to the runtime, fills it.
+  Layer.provideMerge(OrtresdCheckoutGuard.layer),
   Layer.provideMerge(
     VcsStatusBroadcaster.layerFromEnvironment.pipe(
       Layer.provide(layerGitWorkflow),
@@ -866,6 +869,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
+  // Gives ortresd `assertCheckoutIdle`, which needs the runtime's ThreadManagementService.
+  OrtresdCheckoutGuard.layerRegister,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
 )

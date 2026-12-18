@@ -70,9 +70,16 @@ pub const WRITE_RELEASE: &str = "vcsWriteRelease";
 /// (apps/server/src/ortresd/OrtresdWorktreePlans.ts).
 pub const CREATE_WORKTREE_PLAN: &str = "vcsCreateWorktreePlan";
 pub const REMOVE_WORKTREE_PLAN: &str = "vcsRemoveWorktreePlan";
+/// `assertCheckoutIdle`, answered by Node (apps/server/src/ortresd/OrtresdCheckoutGuard.ts):
+/// `true` when no thread works in the checkout. Anything else hands the switch back.
+pub const CHECKOUT_IDLE: &str = "vcsCheckoutIdle";
+/// `clearCacheDirectories` on the repository root, for `createRef`'s `clearCaches`.
+pub const CLEAR_CACHES: &str = "vcsClearCaches";
 /// Past Node's own 30 s wait for the lock (`ACQUIRE_TIMEOUT`), so Node answers first.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(35);
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+/// Inside Node's 40 s `HANDLER_TIMEOUT`; removing a large `target` can take a while.
+const CLEAR_CACHES_TIMEOUT: Duration = Duration::from_secs(38);
 /// Well inside Node's 20 s `LEASE_TTL`.
 const RENEW_EVERY: Duration = Duration::from_secs(5);
 
@@ -91,16 +98,18 @@ fn is_ref_name(value: &Value) -> bool {
         .is_some_and(|name| !name.is_empty() && trim_ascii(name) == name)
 }
 
-/// `VcsCreateRefInput` without a switch: `switchRef` absent or false. A switch
-/// (`assertCheckoutIdle`, the checkout lease, `clearCaches`) stays with Node.
+/// `VcsCreateRefInput`, with or without a switch.
 pub fn is_local_create_ref(payload: &Value) -> bool {
     is_cwd(payload)
         && payload.get("refName").is_some_and(is_ref_name)
         && payload.get("startPoint").is_none_or(is_ref_name)
-        && payload
-            .get("switchRef")
-            .is_none_or(|switch| switch == &Value::Bool(false))
+        && payload.get("switchRef").is_none_or(Value::is_boolean)
         && payload.get("clearCaches").is_none_or(Value::is_boolean)
+}
+
+/// `VcsSwitchRefInput`.
+pub fn is_local_switch_ref(payload: &Value) -> bool {
+    is_cwd(payload) && payload.get("refName").is_some_and(is_ref_name)
 }
 
 /// `VcsInitInput` with a git `kind`; `jj` and `unknown` stay with Node.
@@ -151,6 +160,9 @@ pub enum WriteLock<'a> {
     StatusFetch {
         remote: &'a str,
     },
+    /// The workspace lease on the real path of the repository root, which Node's `switchRef`
+    /// and `createRef` with `switchRef` hold for the whole write (`withCheckoutLease`).
+    Checkout,
 }
 
 impl WriteLock<'_> {
@@ -160,6 +172,7 @@ impl WriteLock<'_> {
             WriteLock::Repository => "repository",
             WriteLock::SharedConfig => "config",
             WriteLock::StatusFetch { .. } => "pull",
+            WriteLock::Checkout => "checkout",
         };
         let mut payload = json!({ "leaseId": id, "cwd": cwd, "lock": tag });
         if let WriteLock::StatusFetch { remote } = self {
@@ -289,11 +302,16 @@ fn failure(error: GitFailure) -> Failure {
 
 /// `vcs.createRef` without `switchRef`: `GitWorkflowService.createRef`, which is
 /// `ensureGitCommand` (Node's lease resolves the repository the same way) and the
-/// driver's `createRef` (`git branch` under the shared-config lock).
+/// driver's `createRef` (`git branch` under the shared-config lock). With `switchRef`, see
+/// `create_and_switch_ref`.
 pub async fn create_ref(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
     let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
     let ref_name = payload["refName"].as_str().ok_or_else(hand_back)?;
     let start_point = payload.get("startPoint").and_then(Value::as_str);
+    if payload.get("switchRef") == Some(&Value::Bool(true)) {
+        let clear_caches = payload.get("clearCaches") == Some(&Value::Bool(true));
+        return create_and_switch_ref(vcs, git, cwd, ref_name, start_point, clear_caches).await;
+    }
     let lease = WriteLease::acquire(vcs.node(), cwd, WriteLock::SharedConfig)
         .await
         .ok_or_else(hand_back)?;
@@ -453,6 +471,97 @@ pub async fn remove_worktree(
     Ok(Value::Null)
 }
 
+/// `assertCheckoutIdle`, asked of Node before anything runs: only a clear `true` goes on.
+/// A busy checkout, a guard not registered yet, or no Node hands the request back, and Node
+/// answers it (with its own "still working in this checkout" error when busy).
+async fn checkout_is_idle(node: &Arc<NodeCalls>, operation: &str, cwd: &str) -> bool {
+    let payload = json!({ "operation": operation, "cwd": cwd });
+    node.call(CHECKOUT_IDLE, payload, ACQUIRE_TIMEOUT).await == Ok(Value::Bool(true))
+}
+
+/// The idle check, then the checkout lease for the whole switch, then the switch.
+/// `None`: handed back, nothing written.
+async fn under_checkout_lease<T>(
+    node: &Arc<NodeCalls>,
+    operation: &str,
+    cwd: &str,
+    write: impl Future<Output = T>,
+) -> Option<T> {
+    if !checkout_is_idle(node, operation, cwd).await {
+        return None;
+    }
+    let lease = WriteLease::acquire(node, cwd, WriteLock::Checkout).await?;
+    let result = write.await;
+    lease.release().await;
+    Some(result)
+}
+
+/// What `ws.ts` runs after a successful switch: `refreshAfterCheckout(cwd)`, which returns once
+/// the local status is published. ortresd owns git status, so it runs here.
+async fn refresh_after_checkout(vcs: &Arc<VcsState>, cwd: &str) {
+    vcs.status_caches().forget_refs(cwd);
+    if crate::vcs_status::owner::refresh_after_checkout(vcs, cwd.to_string())
+        .await
+        .is_err()
+    {
+        eprintln!("ortresd: refreshing git status after a checkout failed");
+    }
+}
+
+/// `vcs.switchRef`: `assertCheckoutIdle` (asked of Node), then `GitWorkflowService.switchRef`:
+/// `ensureGitCommand` and `withCheckoutLease` (one `checkout` lease, which resolves the
+/// repository the same way), and the driver's `switchRef`, which leases the shared-config lock
+/// around the writes Node takes it for. Then `refreshAfterCheckout`.
+pub async fn switch_ref(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
+    let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
+    let ref_name = payload["refName"].as_str().ok_or_else(hand_back)?;
+    let node = vcs.node();
+    let config = LeasedConfigLock { node, cwd };
+    let write = crate::git_switch_ref_run::switch_ref_locked(git, cwd, ref_name, &config, false);
+    let result = under_checkout_lease(node, "GitWorkflowService.switchRef", cwd, write)
+        .await
+        .ok_or_else(hand_back)?;
+    let value = result.map_err(failure)?;
+    refresh_after_checkout(vcs, cwd).await;
+    Ok(value)
+}
+
+/// `vcs.createRef` with `switchRef`: as `switch_ref`, with `git branch` first under the
+/// shared-config lock, and `clearCaches` (asked of Node, errors ignored) inside the lease.
+async fn create_and_switch_ref(
+    vcs: &Arc<VcsState>,
+    git: &str,
+    cwd: &str,
+    ref_name: &str,
+    start_point: Option<&str>,
+    clear_caches: bool,
+) -> Result<Value, Failure> {
+    let node = vcs.node();
+    let config = LeasedConfigLock { node, cwd };
+    let write = async {
+        let result = crate::git_switch_ref_run::create_and_switch_ref_locked(
+            git,
+            cwd,
+            ref_name,
+            start_point,
+            &config,
+        )
+        .await;
+        if clear_caches && result.is_ok() {
+            let _ = node
+                .call(CLEAR_CACHES, json!({ "cwd": cwd }), CLEAR_CACHES_TIMEOUT)
+                .await;
+        }
+        result
+    };
+    let result = under_checkout_lease(node, "GitWorkflowService.createRef", cwd, write)
+        .await
+        .ok_or_else(hand_back)?;
+    let value = result.map_err(failure)?;
+    refresh_after_checkout(vcs, cwd).await;
+    Ok(value)
+}
+
 /// The remote's background status fetch, claimed through a `StatusFetch` lease for the
 /// length of the pull and settled by its give-back.
 struct LeasedStatusFetch<'a> {
@@ -506,8 +615,15 @@ mod tests {
         assert!(is_local_create_ref(
             &json!({ "cwd": cwd, "refName": "a", "startPoint": "origin/main", "switchRef": false })
         ));
+        assert!(is_local_create_ref(
+            &json!({ "cwd": cwd, "refName": "a", "switchRef": true, "clearCaches": true })
+        ));
+        assert!(is_local_switch_ref(&json!({ "cwd": cwd, "refName": "a" })));
+        assert!(!is_local_switch_ref(
+            &json!({ "cwd": cwd, "refName": "a " })
+        ));
+        assert!(!is_local_switch_ref(&json!({ "cwd": cwd })));
         for payload in [
-            json!({ "cwd": cwd, "refName": "a", "switchRef": true }),
             json!({ "cwd": cwd, "refName": " a" }),
             json!({ "cwd": cwd, "refName": "" }),
             json!({ "cwd": cwd, "refName": "a", "startPoint": "b\t" }),
@@ -576,7 +692,7 @@ mod tests {
     }
 
     /// `plans` holds Node's answers to the worktree plans: `create` and `remove`; with
-    /// `refusePull`, Node does not give `pull` leases.
+    /// `refusePull`, Node does not give `pull` leases; with `busy`, a thread works in the checkout.
     fn fake_node_with(
         state: &Arc<VcsState>,
         held: Arc<tokio::sync::Mutex<()>>,
@@ -621,6 +737,9 @@ mod tests {
                                 }
                                 ortres_protocol::Exit::Success(Value::Null)
                             }
+                        }
+                        CHECKOUT_IDLE => {
+                            ortres_protocol::Exit::Success(Value::Bool(plans["busy"] != true))
                         }
                         WRITE_RELEASE => {
                             guards.remove(&lease);
@@ -1153,6 +1272,163 @@ mod tests {
 
         let not_repo = json!({ "cwd": dir.path().join("plain").to_string_lossy() });
         assert_eq!(pull(&state, "git", &not_repo).await, Err(hand_back()));
+        node.task.abort();
+    }
+
+    fn head_branch(repo: &Path) -> String {
+        git_output(repo, &["branch", "--show-current"])
+            .trim()
+            .to_string()
+    }
+
+    /// The NodeCalls of a switch, without ids or cwd.
+    fn switch_calls(node: &FakeNode) -> Vec<Value> {
+        node.log
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(tag, payload)| {
+                let mut payload = payload.clone();
+                if let Some(fields) = payload.as_object_mut() {
+                    fields.remove("leaseId");
+                    fields.remove("cwd");
+                }
+                json!([tag, payload])
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn switches_refs_under_the_checkout_lease_and_config_leases_where_node_takes_them() {
+        let dir = repositories();
+        let (r1, r2) = (dir.path().join("r1"), dir.path().join("r2"));
+        run_git(&r1, &["branch", "feature"]);
+        run_git(&r2, &["fetch", "-q"]);
+        run_git(&r2, &["branch", "local"]);
+        let state = state();
+        let node = fake_node(&state, Arc::new(tokio::sync::Mutex::new(())));
+        let cwd = r2.to_string_lossy().into_owned();
+
+        // An existing local branch: no config write.
+        let payload = json!({ "cwd": cwd, "refName": "local" });
+        assert_eq!(
+            switch_ref(&state, "git", &payload).await,
+            Ok(json!({ "refName": "local" }))
+        );
+        assert_eq!(head_branch(&r2), "local");
+        assert_eq!(
+            switch_calls(&node),
+            vec![
+                json!([CHECKOUT_IDLE, { "operation": "GitWorkflowService.switchRef" }]),
+                json!([WRITE_LEASE, { "lock": "checkout" }]),
+                json!([WRITE_RELEASE, {}]),
+            ]
+        );
+        node.log.lock().unwrap().clear();
+
+        // A name only the remote has: git's guess writes the upstream, under the config lease.
+        let payload = json!({ "cwd": cwd, "refName": "feature" });
+        assert_eq!(
+            switch_ref(&state, "git", &payload).await,
+            Ok(json!({ "refName": "feature" }))
+        );
+        assert_eq!(head_branch(&r2), "feature");
+        assert_eq!(
+            git_output(&r2, &["config", "--get", "branch.feature.remote"]).trim(),
+            "origin"
+        );
+        assert_eq!(
+            switch_calls(&node),
+            vec![
+                json!([CHECKOUT_IDLE, { "operation": "GitWorkflowService.switchRef" }]),
+                json!([WRITE_LEASE, { "lock": "checkout" }]),
+                json!([WRITE_LEASE, { "lock": "config" }]),
+                json!([WRITE_RELEASE, {}]),
+                json!([WRITE_RELEASE, {}]),
+            ]
+        );
+        node.log.lock().unwrap().clear();
+
+        // A missing ref fails like Node's checkout, after the lease was given back.
+        let payload = json!({ "cwd": cwd, "refName": "nope" });
+        let Err(Failure::Fail(error)) = switch_ref(&state, "git", &payload).await else {
+            panic!("a missing ref should fail");
+        };
+        assert_eq!(error["operation"], "GitVcsDriver.switchRef.checkout");
+        let calls = switch_calls(&node);
+        let leases = calls.iter().filter(|call| call[0] == WRITE_LEASE).count();
+        let releases = calls.iter().filter(|call| call[0] == WRITE_RELEASE).count();
+        assert_eq!((leases, releases), (2, 2));
+        node.task.abort();
+    }
+
+    #[tokio::test]
+    async fn creates_and_switches_a_ref_then_clears_caches_inside_the_lease() {
+        let dir = repositories();
+        let r1 = dir.path().join("r1");
+        let state = state();
+        let node = fake_node(&state, Arc::new(tokio::sync::Mutex::new(())));
+        let payload = json!({
+            "cwd": r1.to_string_lossy(),
+            "refName": "topic",
+            "switchRef": true,
+            "clearCaches": true,
+        });
+        assert_eq!(
+            create_ref(&state, "git", &payload).await,
+            Ok(json!({ "refName": "topic" }))
+        );
+        assert_eq!(head_branch(&r1), "topic");
+        assert_eq!(
+            switch_calls(&node),
+            vec![
+                json!([CHECKOUT_IDLE, { "operation": "GitWorkflowService.createRef" }]),
+                json!([WRITE_LEASE, { "lock": "checkout" }]),
+                json!([WRITE_LEASE, { "lock": "config" }]),
+                json!([WRITE_RELEASE, {}]),
+                json!([CLEAR_CACHES, {}]),
+                json!([WRITE_RELEASE, {}]),
+            ]
+        );
+        node.task.abort();
+    }
+
+    /// A busy checkout, a guard Node has not registered, or no Node: handed back, nothing written.
+    #[tokio::test]
+    async fn hands_a_switch_back_before_any_write() {
+        let dir = repositories();
+        let r1 = dir.path().join("r1");
+        run_git(&r1, &["branch", "other"]);
+        let switch = json!({ "cwd": r1.to_string_lossy(), "refName": "other" });
+        let create = json!({ "cwd": r1.to_string_lossy(), "refName": "never", "switchRef": true });
+
+        let alone = state();
+        assert_eq!(switch_ref(&alone, "git", &switch).await, Err(hand_back()));
+        assert_eq!(create_ref(&alone, "git", &create).await, Err(hand_back()));
+
+        let state = state();
+        let node = fake_node_with(
+            &state,
+            Arc::new(tokio::sync::Mutex::new(())),
+            json!({ "busy": true }),
+        );
+        assert_eq!(switch_ref(&state, "git", &switch).await, Err(hand_back()));
+        assert_eq!(create_ref(&state, "git", &create).await, Err(hand_back()));
+        assert_eq!(head_branch(&r1), "main");
+        assert_eq!(git_output(&r1, &["branch", "--list", "never"]), "");
+        assert!(
+            switch_calls(&node)
+                .iter()
+                .all(|call| call[0] == CHECKOUT_IDLE),
+            "no lease was asked for"
+        );
+        node.task.abort();
+
+        // Not a repository: the checkout lease refuses.
+        let fresh = super::tests::state();
+        let node = fake_node(&fresh, Arc::new(tokio::sync::Mutex::new(())));
+        let plain = json!({ "cwd": dir.path().join("plain").to_string_lossy(), "refName": "main" });
+        assert_eq!(switch_ref(&fresh, "git", &plain).await, Err(hand_back()));
         node.task.abort();
     }
 }
