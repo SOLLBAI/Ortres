@@ -489,6 +489,13 @@ pub fn parse_snapshot(
         ));
     }
     let collator = ortres_fs::browse::COLLATOR.as_ref()?;
+    if !local
+        .iter()
+        .chain(&remote)
+        .all(|(r, _)| ortres_fs::collation::sortable(&r.name))
+    {
+        return None;
+    }
     let by_recency = |(left, l): &(Ref, i64), (right, r): &(Ref, i64)| {
         r.cmp(l)
             .then_with(|| collator.compare(&left.name, &right.name))

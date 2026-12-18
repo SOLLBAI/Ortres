@@ -977,4 +977,141 @@ describe("DesktopBackendManager", () => {
       assert.isTrue(yield* Deferred.isDone(teardownFinished));
     }).pipe(Effect.provide(TestClock.layer())),
   );
+
+  it.effect("an ortresd failure restarts the backend as Node alone", () =>
+    Effect.gen(function* () {
+      const fellBack = yield* Ref.make<ReadonlyArray<string>>([]);
+      const ortresdExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const nodeExits = yield* Ref.make<
+        ReadonlyArray<Deferred.Deferred<ChildProcessSpawner.ExitCode>>
+      >([]);
+      const spawned = yield* Ref.make<ReadonlyArray<ChildProcess.StandardCommand>>([]);
+      const attachLine = `ORTRESD_ATTACH {"internalPort":41001,"ortresdUrl":"ws://127.0.0.1:41002/internal","secret":"${"cd".repeat(32)}"}\n`;
+      const instance = yield* makeTestInstance({
+        configResolve: Ref.get(fellBack).pipe(
+          Effect.map((reasons) =>
+            reasons.length > 0
+              ? baseConfig
+              : {
+                  ...baseConfig,
+                  ortresd: {
+                    binaryPath: "/ortresd",
+                    onFallback: (reason) => Ref.update(fellBack, (all) => [...all, reason]),
+                  },
+                },
+          ),
+        ),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(
+            Effect.fnUntraced(function* (command) {
+              if (!ChildProcess.isStandardCommand(command)) {
+                return yield* Effect.die("expected a standard command");
+              }
+              yield* Ref.update(spawned, (all) => [...all, command]);
+              if (command.command === "/ortresd") {
+                return makeProcess({
+                  stdout: Stream.encodeText(Stream.make(attachLine)),
+                  exitCode: Deferred.await(ortresdExit),
+                  kill: () =>
+                    Deferred.succeed(ortresdExit, ChildProcessSpawner.ExitCode(143)).pipe(
+                      Effect.asVoid,
+                    ),
+                  getOutputFd: () => Stream.empty,
+                });
+              }
+              const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+              const nodeRuns = yield* Ref.updateAndGet(nodeExits, (all) => [...all, exit]);
+              // Closing the run's scope stops the process, as the real spawner does.
+              yield* Effect.addFinalizer(() =>
+                Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)),
+              );
+              return makeProcess({
+                exitCode: Deferred.await(exit),
+                kill: () =>
+                  Deferred.succeed(exit, ChildProcessSpawner.ExitCode(143)).pipe(Effect.asVoid),
+                // The first Node never reports ready: ortresd fails before that.
+                getOutputFd: nodeRuns.length > 1 ? readyControlChannel : () => Stream.empty,
+              });
+            }),
+          ),
+        ),
+      });
+
+      const settle = Effect.forEach(Array.from({ length: 50 }), () => Effect.yieldNow, {
+        discard: true,
+      });
+      yield* instance.start;
+      yield* settle;
+      // ortresd cannot bind the public port.
+      yield* Deferred.succeed(ortresdExit, ChildProcessSpawner.ExitCode(66));
+      for (let step = 0; step < 10; step += 1) {
+        yield* settle;
+        yield* TestClock.adjust(Duration.millis(200));
+      }
+      assert.isTrue((yield* instance.snapshot).ready);
+
+      assert.deepEqual(yield* Ref.get(fellBack), ["exit-bind"]);
+      const commands = yield* Ref.get(spawned);
+      assert.deepEqual(
+        commands.map((command) => command.command),
+        ["/ortresd", "/electron", "/electron"],
+      );
+      assert.equal(commands[1]!.options.env?.ORTRES_SIDECAR_PORT, "41001");
+      assert.strictEqual(commands[2]!.options.env, baseConfig.env);
+      const [firstNode] = yield* Ref.get(nodeExits);
+      assert.equal(yield* Deferred.await(firstNode!), 143);
+      yield* instance.stop();
+    }),
+  );
+
+  it.effect("without ortresd the backend spawn is exactly today's", () =>
+    Effect.gen(function* () {
+      const spawned = yield* Ref.make<ReadonlyArray<ChildProcess.StandardCommand>>([]);
+      const layerSpawner = Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make(
+          Effect.fnUntraced(function* (command) {
+            if (!ChildProcess.isStandardCommand(command)) {
+              return yield* Effect.die("expected a standard command");
+            }
+            yield* Ref.update(spawned, (all) => [...all, command]);
+            return makeProcess();
+          }),
+        ),
+      );
+      yield* DesktopBackendManager.runBackendProcess({
+        ...baseConfig,
+        desktopHostStream: Stream.empty,
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSpawner, layerHealthyHttpClient)));
+
+      const [command, ...rest] = yield* Ref.get(spawned);
+      assert.deepEqual(rest, []);
+      assert.equal(command!.command, baseConfig.executablePath);
+      assert.deepEqual(command!.args, baseConfig.args);
+      assert.strictEqual(command!.options.env, baseConfig.env);
+      assert.deepEqual(
+        {
+          cwd: command!.options.cwd,
+          extendEnv: command!.options.extendEnv,
+          stdin: command!.options.stdin,
+          stdout: command!.options.stdout,
+          stderr: command!.options.stderr,
+          killSignal: command!.options.killSignal,
+          forceKillAfter: command!.options.forceKillAfter,
+          fds: Object.keys(command!.options.additionalFds ?? {}),
+        },
+        {
+          cwd: baseConfig.cwd,
+          extendEnv: true,
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "pipe",
+          killSignal: "SIGTERM",
+          forceKillAfter: Duration.seconds(5),
+          fds: ["fd3", "fd4", "fd5"],
+        },
+      );
+    }),
+  );
 });

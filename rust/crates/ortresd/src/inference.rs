@@ -101,6 +101,13 @@ pub fn usage(connection: &Connection, window: &str, now: i64) -> Option<Value> {
     }
     // `localeCompare` on server, model and purpose; a tie would leave the order to SQLite's.
     let collator = ortres_fs::browse::COLLATOR.as_ref()?;
+    if !groups.iter().flatten().all(|record| {
+        [&record.server_id, &record.model, &record.purpose]
+            .into_iter()
+            .all(|text| ortres_fs::collation::sortable(text))
+    }) {
+        return None;
+    }
     let order = |a: &Record, b: &Record| {
         collator
             .compare(&a.server_id, &b.server_id)
