@@ -123,6 +123,7 @@ pub fn make_runner<Key: Eq + Clone + Send + Sync + 'static>() -> KeyedRunner<Key
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
