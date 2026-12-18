@@ -1,0 +1,27 @@
+{"kind":"settings","name":"no-settings","value":null,"error":null}
+{"kind":"settings","name":"no-flag","value":null,"error":null}
+{"kind":"settings","name":"bare-flag","value":null,"error":"Claude could not read the --settings launch argument as a JSON object. Fix it in the Claude launch arguments, then send the message again."}
+{"kind":"settings","name":"empty-value","value":null,"error":"Claude could not read the --settings launch argument as a JSON object. Fix it in the Claude launch arguments, then send the message again."}
+{"kind":"settings","name":"blank-value","value":null,"error":"Claude could not read the --settings launch argument as a JSON object. Fix it in the Claude launch arguments, then send the message again."}
+{"kind":"settings","name":"inline","value":{"a":1,"b":[1,2],"u":"x//y"},"error":null}
+{"kind":"settings","name":"inline-malformed","value":null,"error":"Claude could not read the --settings launch argument as a JSON object. Fix it in the Claude launch arguments, then send the message again."}
+{"kind":"settings","name":"inline-padded","value":{"a":1},"error":null}
+{"kind":"settings","name":"file","value":{"url":"http://example.test//kept","list":[1,2],"nested":{"a":"b"}},"error":null}
+{"kind":"settings","name":"home-file","value":{"model":"fake-home-model"},"error":null}
+{"kind":"settings","name":"bad-file","value":null,"error":"Claude could not read the --settings launch argument at <root>/project/bad.json as a JSON object. Fix it in the Claude launch arguments, then send the message again."}
+{"kind":"settings","name":"array-file","value":null,"error":"Claude could not read the --settings launch argument at <root>/project/array.json as a JSON object. Fix it in the Claude launch arguments, then send the message again."}
+{"kind":"settings","name":"missing-file","value":null,"error":"Claude could not read the --settings launch argument at <root>/project/missing.json as a JSON object. Fix it in the Claude launch arguments, then send the message again."}
+{"kind":"settings","name":"directory","value":null,"error":"Claude could not read the --settings launch argument at <root>/project/dir as a JSON object. Fix it in the Claude launch arguments, then send the message again."}
+{"kind":"settings","name":"bom-file","value":{"bom":true},"error":null}
+{"kind":"settings","name":"dotted-path","value":{"url":"http://example.test//kept","list":[1,2],"nested":{"a":"b"}},"error":null}
+{"kind":"settings","name":"last-wins","value":{"url":"http://example.test//kept","list":[1,2],"nested":{"a":"b"}},"error":null}
+{"kind":"settings","name":"bracket-is-a-path","value":null,"error":"Claude could not read the --settings launch argument at <root>/project/[1] as a JSON object. Fix it in the Claude launch arguments, then send the message again."}
+{"kind":"settings","name":"absolute","value":{"url":"http://example.test//kept","list":[1,2],"nested":{"a":"b"}},"error":null}
+{"kind":"history","name":"empty","endsOnFailedRequest":false,"resumeSessionAt":null}
+{"kind":"history","name":"failed-request","endsOnFailedRequest":true,"resumeSessionAt":null}
+{"kind":"history","name":"failed-request-before-boundary","endsOnFailedRequest":true,"resumeSessionAt":"a1"}
+{"kind":"history","name":"unknown-boundary","endsOnFailedRequest":false,"resumeSessionAt":"missing"}
+{"kind":"history","name":"trailing-aborts","endsOnFailedRequest":false,"resumeSessionAt":"a1"}
+{"kind":"history","name":"rejection-without-tool-abort","endsOnFailedRequest":false,"resumeSessionAt":"u2"}
+{"kind":"history","name":"all-aborts","endsOnFailedRequest":false,"resumeSessionAt":null}
+{"kind":"history","name":"mixed-blocks-and-empty","endsOnFailedRequest":false,"resumeSessionAt":null}
