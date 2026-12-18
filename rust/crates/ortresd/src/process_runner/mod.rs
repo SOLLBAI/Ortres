@@ -19,8 +19,7 @@ use serde_json::Value;
 
 #[path = "../../../ortres-provider/src/provider_core/server_collect_stream_text.rs"]
 mod server_collect_stream_text;
-#[path = "../../../ortres-shared/src/shell/mod.rs"]
-mod shell;
+use ortres_shared::shell;
 
 use server_collect_stream_text::{CollectedUint8StreamText, decode_utf8};
 
