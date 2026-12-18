@@ -1681,6 +1681,8 @@ version = "0.1.0"
 dependencies = [
  "icu_collator",
  "icu_locale_core",
+ "icu_normalizer",
+ "icu_properties",
  "ortres-paths",
  "pretty_assertions",
  "serde_json",
