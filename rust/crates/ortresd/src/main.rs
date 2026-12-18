@@ -69,6 +69,10 @@ mod older_settled;
 mod payload_signer;
 mod peer_links;
 mod pr_linked_threads;
+mod project {
+    #[path = "git_clone_progress.rs"]
+    pub mod git_clone_progress;
+}
 mod project_shells;
 mod proxy;
 mod request_url;
