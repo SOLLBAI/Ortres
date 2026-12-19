@@ -23,6 +23,60 @@ pub struct EscapeCompileContext {
 
 pub const WHITESPACE: &str = r"\s";
 
+/// `unified` `Processor` stand-in: holds the data object plugins register `fromMarkdownExtensions`
+/// entries on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Processor {
+    data: ProcessorData,
+}
+
+impl Processor {
+    pub fn new() -> Self {
+        Self {
+            data: ProcessorData {
+                from_markdown_extensions: Vec::new(),
+            },
+        }
+    }
+
+    pub fn data(&mut self) -> &mut ProcessorData {
+        &mut self.data
+    }
+}
+
+/// `this.data()`: the fields `remarkKeepWindowsPaths` and `remarkKeepWindowsProsePaths` extend.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProcessorData {
+    pub from_markdown_extensions: Vec<FromMarkdownExtension>,
+}
+
+/// A micromark `fromMarkdown` extension registered by a remark plugin.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FromMarkdownExtension {
+    pub exit: ExitHandlers,
+}
+
+/// The `exit` handlers a Windows path plugin registers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExitHandlers {
+    pub character_escape: Option<CharacterEscapeHandler>,
+    pub resource_destination_string: Option<DestinationHandler>,
+    pub definition_destination_string: Option<DestinationHandler>,
+}
+
+/// `keepWindowsPathEscape` / `keepWindowsProsePathEscape` as registered exit handlers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CharacterEscapeHandler {
+    KeepWindowsPathEscape,
+    KeepWindowsProsePathEscape,
+}
+
+/// `keepWindowsPathDestination` as a registered destination exit handler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DestinationHandler {
+    KeepWindowsPathDestination,
+}
+
 fn is_js_space(character: char) -> bool {
     matches!(
         character,
@@ -213,6 +267,34 @@ pub fn keep_windows_prose_path_escape(context: &mut EscapeCompileContext) {
     }
 }
 
+/// `remarkKeepWindowsProsePaths`: registers the fragment-aware character escape handler.
+pub fn remark_keep_windows_prose_paths(processor: &mut Processor) {
+    processor
+        .data()
+        .from_markdown_extensions
+        .push(FromMarkdownExtension {
+            exit: ExitHandlers {
+                character_escape: Some(CharacterEscapeHandler::KeepWindowsProsePathEscape),
+                resource_destination_string: None,
+                definition_destination_string: None,
+            },
+        });
+}
+
+/// `remarkKeepWindowsPaths`: registers destination and character escape handlers.
+pub fn remark_keep_windows_paths(processor: &mut Processor) {
+    processor
+        .data()
+        .from_markdown_extensions
+        .push(FromMarkdownExtension {
+            exit: ExitHandlers {
+                character_escape: Some(CharacterEscapeHandler::KeepWindowsPathEscape),
+                resource_destination_string: Some(DestinationHandler::KeepWindowsPathDestination),
+                definition_destination_string: Some(DestinationHandler::KeepWindowsPathDestination),
+            },
+        });
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -323,6 +405,40 @@ mod tests {
         let mut fragment = text_context("fragment", "C:\\a_");
         keep_windows_prose_path_escape(&mut fragment);
         assert_eq!(text_value(&fragment), "C:\\a_");
+    }
+
+    #[test]
+    fn plugins_register_their_from_markdown_exit_handlers() {
+        let mut prose = Processor::new();
+        remark_keep_windows_prose_paths(&mut prose);
+        let extensions = &prose.data().from_markdown_extensions;
+        assert_eq!(extensions.len(), 1);
+        assert_eq!(
+            extensions[0].exit.character_escape,
+            Some(CharacterEscapeHandler::KeepWindowsProsePathEscape)
+        );
+        assert_eq!(extensions[0].exit.resource_destination_string, None);
+        assert_eq!(extensions[0].exit.definition_destination_string, None);
+
+        let mut paths = Processor::new();
+        remark_keep_windows_paths(&mut paths);
+        remark_keep_windows_paths(&mut paths);
+        let extensions = &paths.data().from_markdown_extensions;
+        assert_eq!(extensions.len(), 2);
+        for extension in extensions {
+            assert_eq!(
+                extension.exit.character_escape,
+                Some(CharacterEscapeHandler::KeepWindowsPathEscape)
+            );
+            assert_eq!(
+                extension.exit.resource_destination_string,
+                Some(DestinationHandler::KeepWindowsPathDestination)
+            );
+            assert_eq!(
+                extension.exit.definition_destination_string,
+                Some(DestinationHandler::KeepWindowsPathDestination)
+            );
+        }
     }
 
     #[test]
