@@ -6,6 +6,7 @@ pub mod changed_file_kind;
 pub mod claude_compaction;
 pub mod cli_args;
 pub mod clone_url;
+pub mod codex_artifact_templates;
 pub mod database_migration_log;
 pub mod delimited_preview;
 pub mod desktop_app_control;
