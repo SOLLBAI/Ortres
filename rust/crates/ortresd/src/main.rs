@@ -299,6 +299,7 @@ mod workflow_run;
 mod workflows {
     #[path = "options.rs"]
     pub mod options;
+    pub mod workflow_agents;
     #[allow(clippy::module_inception)]
     pub mod workflows;
 }
