@@ -42,6 +42,9 @@ export function MermaidWorkflowPanel({
   const lockId = useId();
   const [code, setCode] = useState(currentCode);
   const [copied, setCopied] = useState(false);
+  // The code last applied to the draft; the dialog only keeps it once the user saves.
+  const [appliedCode, setAppliedCode] = useState<string | null>(null);
+  const applied = appliedCode !== null && appliedCode === code;
   const locked = lockedReason !== null;
   const lockText = lockedReason === null ? null : messages(lockedReason);
   const plan = planMermaidWorkflow(code, members);
@@ -159,12 +162,26 @@ export function MermaidWorkflowPanel({
             className="ms-auto"
             disabled={empty || locked}
             title={lockText ?? undefined}
-            onClick={() => onApply(code)}
+            onClick={() => {
+              onApply(code);
+              setAppliedCode(code);
+            }}
           >
             <CheckIcon className="size-3.5" />
-            <T>Apply to workflow</T>
+            {applied ? <T>Applied</T> : <T>Apply to workflow</T>}
           </Button>
         </div>
+        {applied ? (
+          <p
+            role="status"
+            className="border-b border-border bg-primary/10 px-3 py-1.5 text-3xs leading-relaxed text-foreground"
+          >
+            {gt(
+              "Applied to the workflow draft ({prompts} prompts). Press Save to keep it, or Cancel to undo it.",
+              { prompts: plan.prompts.size },
+            )}
+          </p>
+        ) : null}
         <div className="min-h-0 flex-1 overflow-auto p-3">
           {empty ? (
             <p className="py-8 text-center text-2xs text-muted-foreground">

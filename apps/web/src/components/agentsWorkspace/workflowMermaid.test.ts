@@ -171,6 +171,16 @@ describe("extractMermaidBlock", () => {
     );
     expect(extractMermaidBlock("no diagram")).toBeNull();
   });
+
+  it("takes the diagram a reply ends with, not a draft sketched before it", () => {
+    const draft = '```mermaid\nflowchart LR\n  a["A"]\n  ...\n  %% prompt a: ...\n```';
+    const real = '```mermaid\nflowchart LR\n  a["A"] --> b["B"]\n  %% prompt b: Fix it.\n```';
+    expect(extractMermaidBlock(`Thinking:\n${draft}\nNow the real one:\n${real}\nDone`)).toBe(
+      'flowchart LR\n  a["A"] --> b["B"]\n  %% prompt b: Fix it.',
+    );
+    // With no clean block, the first one still comes back so its errors can show.
+    expect(extractMermaidBlock(draft)).toContain("...");
+  });
 });
 
 describe("applyMermaidWorkflow", () => {

@@ -583,7 +583,7 @@ mod tests {
     fn constants() {
         assert_eq!(CITATION_PROTOCOL, "t3-citation:");
         assert_eq!(CITATION_HREF_PREFIX, "t3-citation://v1/");
-        assert!(MAX_CITATION_HREF_LENGTH > 100_000);
+        const { assert!(MAX_CITATION_HREF_LENGTH > 100_000) };
     }
 
     #[test]
