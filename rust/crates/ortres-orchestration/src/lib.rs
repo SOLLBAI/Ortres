@@ -3,6 +3,7 @@ pub mod assistant_streaming;
 pub mod checkpoint_restore_safety;
 pub mod command_policy;
 pub mod command_receipt_store;
+pub mod context_handoff_delivery;
 pub mod deferred_command_message;
 pub mod delegated_task_message;
 pub mod dispatch_mode_limit;
