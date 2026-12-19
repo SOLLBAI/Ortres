@@ -29,6 +29,7 @@ pub mod host_process;
 pub mod image;
 pub mod image_dimensions;
 pub mod js_text;
+pub mod keybinding_matching;
 pub mod keyed_lock;
 pub mod markdown_frontmatter;
 pub mod markdown_ordered_list_numbers;
