@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+#![allow(clippy::result_large_err)]
 //! Port of packages/issue-tracker-vikunja/src/server/VikunjaApi.ts lines 1-624
 //! Vikunja REST API v1 client, Bearer token, self-hosted base URL.
 
@@ -164,16 +165,15 @@ pub struct VikunjaApiClient {
 
 impl VikunjaApiClient {
     pub fn new(base_url: String, token: String) -> Result<Self, IssueTrackerError> {
-        let normalized = normalize_vikunja_base_url(&base_url);
-        if normalized.is_none() {
-            return Err(fail(
+        let normalized = normalize_vikunja_base_url(&base_url).ok_or_else(|| {
+            fail(
                 "config",
                 "failed",
                 "Enter a valid Vikunja server URL (for example https://vikunja.example.com).",
-            ));
-        }
+            )
+        })?;
         Ok(Self {
-            base_url: normalized.unwrap(),
+            base_url: normalized,
             token,
         })
     }

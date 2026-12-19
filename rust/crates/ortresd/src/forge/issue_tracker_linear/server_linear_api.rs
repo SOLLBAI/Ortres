@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+#![allow(clippy::result_large_err)]
 //! Port of packages/issue-tracker-linear/src/server/LinearApi.ts lines 1-442
 //! READY unblocked: deps #1988 #1989 #1881 merged.
 //! Linear's GraphQL API client, auth via API key, rate-limit handling.
@@ -368,7 +369,7 @@ mod tests {
     #[test]
     fn decode_template_data_handles_json_string_and_object() {
         let as_string = r#"{"title":"My Template","labelIds":["a","b"]}"#;
-        let json_stringified = serde_json::to_string(as_string).unwrap();
+        let json_stringified = serde_json::to_string(as_string).expect("serialize test JSON");
         let data = decode_template_data(&json_stringified);
         assert_eq!(data.title, Some(Some("My Template".to_string())));
         let data2 = decode_template_data(as_string);
