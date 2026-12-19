@@ -5,6 +5,7 @@ pub mod background_activity_settings;
 pub mod changed_file_kind;
 pub mod claude_compaction;
 pub mod cli_args;
+pub mod cli_release;
 pub mod clone_url;
 pub mod database_migration_log;
 pub mod delimited_preview;
