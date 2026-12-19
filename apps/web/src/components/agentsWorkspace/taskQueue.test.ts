@@ -681,12 +681,17 @@ describe("the team's task queue", () => {
 
 describe("when replies to queued tasks wake the manager", () => {
   /** Fast finished a queued task while Slow is still on another, with `left` tasks still waiting. */
-  function fastFinished(review: boolean, left: number, failed = false) {
+  function fastFinished(review: boolean, left: number, failed = false, restFor?: string[]) {
     const newId = ids();
     const keys = ["a", "b", ...Array.from({ length: left }, (_, index) => `rest-${index}`)];
     let { state } = queue(
       base(),
-      keys.map((key) => add(key, key === "a" && review ? { review: true } : {})),
+      keys.map((key) =>
+        add(key, {
+          ...(key === "a" && review ? { review: true } : {}),
+          ...(key.startsWith("rest-") && restFor !== undefined ? { to: restFor } : {}),
+        }),
+      ),
       newId,
     );
     const [a, b] = queuedTasks(state.tasks, "team");
@@ -716,6 +721,14 @@ describe("when replies to queued tasks wake the manager", () => {
     expect(fastFinished(true, 3)("balanced")).toBe(true);
     expect(fastFinished(true, 3)("low")).toBe(false);
     expect(fastFinished(false, 1)("balanced")).toBe(true);
+  });
+
+  it("wakes when balanced and the queue has nothing the member that finished may take", () => {
+    // Three tasks wait, all for Slow, which is busy: Fast would sit idle without the manager.
+    expect(fastFinished(false, 3, false, ["Slow"])("balanced")).toBe(true);
+    expect(fastFinished(false, 3, false, ["Slow"])("low")).toBe(false);
+    // Work Fast may take still waits: the queue gives it out, the manager stays asleep.
+    expect(fastFinished(false, 3, false, ["Fast", "Slow"])("balanced")).toBe(false);
   });
 
   it("always wakes for a failed task", () => {

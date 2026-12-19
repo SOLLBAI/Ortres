@@ -3,7 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { canChangeAgentModel } from "./agentModelLock";
 import { shownAgentStatus, waitsForContinueOnly } from "./heldRuns";
 import type { WorkspaceAgent, WorkspaceGroupRequest } from "./types";
-import { teamStatus } from "./workspaceChat";
+import { teamSessions, teamStatus } from "./workspaceChat";
+import { createAgent } from "./workspaceData";
 
 const member = (id: string, status: WorkspaceAgent["status"]) =>
   ({ id, name: id, groupId: "team", status }) as unknown as WorkspaceAgent;
@@ -31,6 +32,21 @@ describe("members stopped by the user (#779)", () => {
     const requests = [held("a"), live("a")];
     expect(waitsForContinueOnly(requests, "a")).toBe(false);
     expect(teamStatus([member("a", "running")], requests)).toBe("running");
+  });
+
+  it("shows a stopped member's session row as paused, not running, after Stop all", () => {
+    const session = (id: string) => ({
+      ...createAgent({ name: id, role: "Developer" }),
+      id,
+      status: "running" as const,
+      threadId: `thread-${id}`,
+    });
+    const [stopped, working] = [session("a"), session("b")];
+    const sessions = teamSessions([stopped, working], [], () => "", null, undefined, [
+      held("a"),
+      live("b"),
+    ]);
+    expect(sessions.map((session) => session.status)).toEqual(["paused", "running"]);
   });
 
   it("lets the model change while a member waits for Continue, not while it runs", () => {
