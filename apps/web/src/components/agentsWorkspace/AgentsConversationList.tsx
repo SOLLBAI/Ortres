@@ -10,7 +10,7 @@ import {
   Trash2Icon,
   UsersIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "~/contextMenuSource";
 import { readLocalApi } from "~/localApi";
@@ -70,6 +70,17 @@ type RowMenuAction =
   | "delete"
   | "dissolve";
 
+/** Where the list was scrolled to, kept while the app runs. */
+let listScrollTop = 0;
+
+/** Rows whose sessions box was toggled from its default, kept while the app runs. */
+let toggledSessionsMemory: ReadonlySet<string> = new Set();
+
+/** A row's id without its folder prefix: the same team keeps its toggle in either folder. */
+function sessionsToggleKey(row: ConversationRow): string {
+  return `${row.kind}:${row.id}`;
+}
+
 export function AgentsConversationList({
   rows,
   selectedKey,
@@ -119,11 +130,21 @@ export function AgentsConversationList({
     selectedKey === null ? {} : { [selectedKey]: new Date().toISOString() },
   );
   const rowRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  // The page remounts on a folder switch; the list comes back where it was scrolled to.
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts the scroll container (a DOM node) back where it was before the remount
+  useLayoutEffect(() => {
+    if (scrollRef.current !== null) scrollRef.current.scrollTop = listScrollTop;
+  }, []);
   // Teams start expanded, like project folders in the chat sidebar; the row arrow folds one.
   // Rows whose sessions were toggled from their default: teams start open, agents start folded.
-  const [toggledSessions, setToggledSessions] = useState<ReadonlySet<string>>(() => new Set());
+  // Kept across the page's remount on a folder switch, by the row's own id, so a team left open
+  // (or folded) stays that way whichever folder the page is in.
+  const [toggledSessions, setToggledSessions] = useState<ReadonlySet<string>>(
+    () => toggledSessionsMemory,
+  );
   const sessionsHidden = (row: ConversationRow) =>
-    toggledSessions.has(row.key) === (row.kind === "group");
+    toggledSessions.has(sessionsToggleKey(row)) === (row.kind === "group");
   const [now, setNow] = useState(() => Date.now());
   const [deletedOpen, setDeletedOpen] = useState(false);
 
@@ -170,11 +191,13 @@ export function AgentsConversationList({
     rowRefs.current[clamped]?.focus();
   };
 
-  const toggleSessions = (key: string) => {
+  const toggleSessions = (row: ConversationRow) => {
+    const key = sessionsToggleKey(row);
     setToggledSessions((current) => {
       const next = new Set(current);
       if (next.has(key)) next.delete(key);
       else next.add(key);
+      toggledSessionsMemory = next;
       return next;
     });
   };
@@ -264,7 +287,7 @@ export function AgentsConversationList({
         onPinRow?.(row);
         return;
       case "sessions":
-        toggleSessions(row.key);
+        toggleSessions(row);
         return;
       case "delete":
         onDeleteAgent?.(row);
@@ -371,7 +394,11 @@ export function AgentsConversationList({
       </div>
 
       <div
+        ref={scrollRef}
         className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto p-1.5"
+        onScroll={(event) => {
+          listScrollTop = event.currentTarget.scrollTop;
+        }}
         onKeyDown={(event) => {
           const index = rowRefs.current.findIndex((node) => node === document.activeElement);
           if (event.key === "ArrowDown") {
@@ -497,7 +524,7 @@ export function AgentsConversationList({
                         }
                         size="icon-xs"
                         variant="ghost-muted"
-                        onClick={() => toggleSessions(row.key)}
+                        onClick={() => toggleSessions(row)}
                       >
                         {sessionsHidden(row) ? (
                           <ChevronRightIcon className="size-3.5" />
@@ -512,12 +539,17 @@ export function AgentsConversationList({
                       sessions={row.sessions}
                       teamName={row.name}
                       environmentId={environmentId}
-                      onOpen={onOpenSession}
+                      // Another folder's session opens its team there; it is only shown here.
+                      onOpen={row.projectKey === undefined ? onOpenSession : () => openRow(row)}
                       onPause={onPauseSession}
                       onResume={onResumeSession}
-                      onEditAgent={onEditAgent}
-                      onRemoveFromTeam={row.kind === "group" ? onRemoveFromTeam : undefined}
-                      readOnly={readOnly}
+                      onEditAgent={row.projectKey === undefined ? onEditAgent : undefined}
+                      onRemoveFromTeam={
+                        row.kind === "group" && row.projectKey === undefined
+                          ? onRemoveFromTeam
+                          : undefined
+                      }
+                      readOnly={readOnly || row.projectKey !== undefined}
                     />
                   )}
                 </div>
