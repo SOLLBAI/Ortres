@@ -244,6 +244,8 @@ mod server_lifecycle_events;
 #[path = "forge/source_control_core/server_pull_request_utils.rs"]
 mod server_pull_request_utils;
 mod server_settings;
+#[path = "forge/source_control_core/server_source_control_host.rs"]
+mod server_source_control_host;
 #[path = "forge/source_control_core/server_source_control_provider.rs"]
 mod server_source_control_provider;
 mod settings_models;
