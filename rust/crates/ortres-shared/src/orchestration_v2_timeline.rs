@@ -425,9 +425,18 @@ mod tests {
         }
     }
 
+    /// Name, run id, node id, request ids, expected match.
+    type SupersededCase<'a> = (
+        &'a str,
+        Option<&'a str>,
+        Option<&'a str>,
+        Vec<Option<&'a str>>,
+        bool,
+    );
+
     #[test]
     fn matches_superseded_roots_and_requests_for_results() {
-        let cases: [(&str, Option<&str>, Option<&str>, Vec<Option<&str>>, bool); 9] = [
+        let cases: [SupersededCase; 9] = [
             ("unpaired", Some(RUN_ID), Some(NODE_ID), Vec::new(), false),
             (
                 "second root",
