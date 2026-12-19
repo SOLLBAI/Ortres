@@ -17,6 +17,8 @@ mod attach;
 mod auth_desktop_bootstrap_token;
 #[path = "auth/dpop.rs"]
 mod auth_dpop;
+#[path = "auth/mtls_pki/mod.rs"]
+mod auth_mtls_pki;
 #[path = "auth/policy.rs"]
 mod auth_policy;
 #[path = "auth/replay_markers.rs"]
