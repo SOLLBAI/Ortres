@@ -96,6 +96,9 @@ mod forge {
     pub mod source_control_cursor_origin {
         pub mod shared_icon;
     }
+    pub mod issue_tracker_vikunja {
+        pub mod shared_issue_url;
+    }
 }
 mod git;
 mod git_branch_run;
