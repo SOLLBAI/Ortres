@@ -1,18 +1,21 @@
 #![allow(dead_code)]
 //! Port of `packages/provider-cursor/src/server/CursorSdk.ts`.
 //!
-//! The TS service registers a process `unhandledRejection` listener and calls
-//! `Cursor.configure({ local: { useHttp1ForAgent } })` on the JavaScript SDK. In Rust the
-//! guard decision is a pure function over a serialized rejection value, and the SDK setting is
-//! an injectable configure callback (the process-wide default state lives in this module).
+//! NOT DONE: `layer` - the TS layer registers a process-wide `unhandledRejection` listener and
+//! calls `Cursor.configure({ local: { useHttp1ForAgent: true } })` on the JavaScript SDK,
+//! clearing the override when its scope closes. This crate has no process-level
+//! unhandledRejection hook and `server_sdk` exposes only JSON module values (no callable
+//! `Cursor.configure`), so those runtime effects are not wired. `on_unhandled_rejection` is the
+//! guard decision (caller supplies listener count, log and exit), and `CursorSdk` takes an
+//! injected configure callback; a runtime integrating this port must register the guard and
+//! supply the configure bridge instead of calling the omitted `layer`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI8, AtomicUsize, Ordering};
 
 use serde_json::{Map, Value};
 
-use crate::provider_cursor::server_sdk::{CursorSdkError, load_cursor_sdk, load_cursor_sqlite};
+use crate::provider_cursor::server_sdk::CursorSdkError;
 
 /// `CURSOR_SHELL_SPAWN_MARKERS`.
 pub const CURSOR_SHELL_SPAWN_MARKERS: [&str; 3] = [
@@ -28,10 +31,6 @@ const CLOSED_STREAM_MESSAGE: &str =
     "Cursor SDK wrote to a closed stream. The server will keep running.";
 const STALL_ABORT_MESSAGE: &str =
     "Cursor SDK aborted a stalled request. The server will keep running.";
-
-static UNHANDLED_REJECTION_LISTENERS: AtomicUsize = AtomicUsize::new(0);
-/// The SDK's process-wide local setting: -1 is undefined/unset, 0 false, 1 true.
-static SDK_DEFAULTS_USE_HTTP1_FOR_AGENT: AtomicI8 = AtomicI8::new(-1);
 
 fn is_error_like(reason: &Value) -> bool {
     reason
@@ -235,36 +234,21 @@ pub struct CursorSdk {
     configure: Box<dyn Fn(Option<bool>) + Send + Sync>,
     load_sdk: Arc<dyn Fn() -> Result<Arc<Value>, CursorSdkError> + Send + Sync>,
     load_sqlite_fn: Arc<dyn Fn() -> Result<Arc<Value>, CursorSdkError> + Send + Sync>,
-    guard_installed: bool,
 }
 
 impl CursorSdk {
-    fn from_parts(
-        use_http1_for_agent: bool,
-        configure: impl Fn(Option<bool>) + Send + Sync + 'static,
-    ) -> Self {
-        Self::from_parts_with_loaders(
-            use_http1_for_agent,
-            configure,
-            load_cursor_sdk,
-            load_cursor_sqlite,
-        )
-    }
-
     fn from_parts_with_loaders(
         use_http1_for_agent: bool,
         configure: impl Fn(Option<bool>) + Send + Sync + 'static,
         load_sdk: fn() -> Result<Arc<Value>, CursorSdkError>,
         load_sqlite_fn: fn() -> Result<Arc<Value>, CursorSdkError>,
     ) -> Self {
-        UNHANDLED_REJECTION_LISTENERS.fetch_add(1, Ordering::SeqCst);
         Self {
             use_http1_for_agent,
             configured: false,
             configure: Box::new(configure),
             load_sdk: Arc::new(load_sdk),
             load_sqlite_fn: Arc::new(load_sqlite_fn),
-            guard_installed: true,
         }
     }
 
@@ -289,32 +273,7 @@ impl Drop for CursorSdk {
         if self.configured {
             (self.configure)(None);
         }
-        if self.guard_installed {
-            UNHANDLED_REJECTION_LISTENERS.fetch_sub(1, Ordering::SeqCst);
-            self.guard_installed = false;
-        }
     }
-}
-
-fn store_sdk_default(value: Option<bool>) {
-    SDK_DEFAULTS_USE_HTTP1_FOR_AGENT.store(
-        match value {
-            Some(true) => 1,
-            Some(false) => 0,
-            None => -1,
-        },
-        Ordering::SeqCst,
-    );
-}
-
-/// `layer`: provide once per process. A second guard would defer to the first and swallow real
-/// rejections. Reading the process environment and home directory happens at construction, as
-/// the Effect layer's `readCursorCliUseHttp1ForAgent` does.
-pub fn layer() -> CursorSdk {
-    let environment = ortres_shared::host_process::environment();
-    let home = ortres_shared::host_process::home_directory();
-    let (use_http1_for_agent, _warning) = read_cursor_cli_use_http1_for_agent(&environment, &home);
-    CursorSdk::from_parts(use_http1_for_agent, store_sdk_default)
 }
 
 #[cfg(test)]
