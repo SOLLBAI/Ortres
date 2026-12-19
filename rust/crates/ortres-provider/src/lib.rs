@@ -87,6 +87,8 @@ pub mod server_mcp_provider_sessions;
 pub mod server_mcp_session;
 #[path = "provider_pi/server_model_capabilities.rs"]
 pub mod server_model_capabilities;
+#[path = "provider_acp_registry/server_opencode_acp.rs"]
+pub mod server_opencode_acp;
 #[path = "provider_acp/server_text_flush_interval.rs"]
 pub mod server_text_flush_interval;
 pub mod t3_mcp_tools;
