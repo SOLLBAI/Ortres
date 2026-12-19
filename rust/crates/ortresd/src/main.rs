@@ -215,6 +215,8 @@ mod terminal_wire;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
 mod thread_titles;
+#[path = "triage/triage_prompt.rs"]
+mod triage_prompt;
 mod turn_diff;
 mod turn_diff_authored;
 mod turn_diff_repositories;
