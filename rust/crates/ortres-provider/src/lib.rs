@@ -102,6 +102,8 @@ pub mod semver;
 pub mod server_acp_session_router;
 #[path = "provider_core/server_attachment_prompt.rs"]
 pub mod server_attachment_prompt;
+#[path = "provider_pi/server_cache_compaction_extension_source.rs"]
+pub mod server_cache_compaction_extension_source;
 #[path = "provider_acp/server_client_policy.rs"]
 pub mod server_client_policy;
 #[path = "provider_pi/server_commands.rs"]
