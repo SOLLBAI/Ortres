@@ -59,6 +59,9 @@ mod device;
 mod diff_contents;
 mod file_search;
 mod forge {
+    pub mod source_control_gitlab {
+        pub mod server_git_lab_auth_status;
+    }
     pub mod ssh {
         pub mod errors;
     }
