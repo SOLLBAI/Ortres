@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn queued_size_charges_snapshot_fields_without_outer_thread_identity() {
         let event = json!({"type": "snapshot", "snapshot": {"threadId": "a", "terminalId": "b", "history": "ccc", "cwd": "/x", "worktreePath": null, "label": "bash"}});
-        assert_eq!(queued_size(&event), 128 + 1 + 1 + 3 + 2 + 0 + 4);
+        assert_eq!(queued_size(&event), 128 + 1 + 1 + 3 + 2 + 4);
         let other = json!({"type": "exited", "threadId": "t", "terminalId": "d", "exitCode": 1});
         assert_eq!(queued_size(&other), 128 + 1 + 1);
     }
