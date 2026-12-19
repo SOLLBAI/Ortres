@@ -3,14 +3,17 @@
 //! GitCafe's source-control icon, ported from
 //! `packages/source-control-gitcafe/src/shared/icon.ts`.
 
-/// The fields of `SourceControlIcon` that `icon.ts` uses.
+/// Minimal local projection of `SourceControlIcon` from
+/// `@ortres/source-control-core/shared/definition` for the fields `icon.ts` uses.
+/// The shared definition has not been ported or generated into `ortres-types` yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceControlIcon {
     pub view_box: &'static str,
     pub paths: &'static [SourceControlIconPath],
 }
 
-/// The fields of `SourceControlIconPath` that `icon.ts` uses.
+/// Minimal local projection of `SourceControlIconPath` from
+/// `@ortres/source-control-core/shared/definition` for the fields `icon.ts` uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceControlIconPath {
     pub d: &'static str,
