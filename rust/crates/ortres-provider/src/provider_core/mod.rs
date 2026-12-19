@@ -5,6 +5,7 @@ pub mod server_errors;
 pub mod server_inference_gateway;
 pub mod server_instance_environment;
 pub mod server_mcp_scope;
+pub mod server_mcp_tool_profile;
 pub mod server_model_catalog;
 pub mod server_provider_auth_flow;
 pub mod server_provider_continuation_requests;
