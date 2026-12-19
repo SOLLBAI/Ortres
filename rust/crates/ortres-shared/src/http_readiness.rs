@@ -507,9 +507,13 @@ mod tests {
             *last_cause == json!({}) || last_cause.is_string(),
             "unexpected last failure cause: {last_cause}"
         );
-        assert_eq!(
-            error.cause["lastFailure"]["attempt"].as_u64(),
-            Some(error.attempt)
+        // When the overall timeout cuts a probe short, the error counts that attempt while the
+        // last recorded failure is still the one before it.
+        let last_attempt = error.cause["lastFailure"]["attempt"].as_u64();
+        assert!(
+            last_attempt == Some(error.attempt) || last_attempt == Some(error.attempt - 1),
+            "last failure attempt {last_attempt:?} vs error attempt {}",
+            error.attempt
         );
     }
 
