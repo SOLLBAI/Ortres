@@ -99,6 +99,8 @@ mod forge {
         pub mod shared_reference_autolinks;
     }
     pub mod source_control_forgejo {
+        #[path = "server_forgejo_change_request_template.rs"]
+        pub mod server_forgejo_change_request_template;
         pub mod server_forgejo_required_checks;
         pub mod shared_icon;
     }
