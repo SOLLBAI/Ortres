@@ -1,6 +1,6 @@
 /**
- * Opt-in `ortresd --attach` in front of the local Node backend; Node keeps its
- * fd 3–7 because the desktop still starts it. Protocol: rust/crates/ortresd/src/attach.rs.
+ * `ortresd --attach` in front of the local Node backend, when `decide` turns it on;
+ * Node keeps its fd 3–7 because the desktop still starts it. Protocol: rust/crates/ortresd/src/attach.rs.
  * A failure falls back to Node alone with a per-version marker; the first crash
  * after ready within CRASH_WINDOW restarts the pair instead.
  */
@@ -21,9 +21,12 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
+import type { OrtresdSetting } from "../settings/DesktopAppSettings.ts";
 
-/** Set to `1` to run ortresd in front of the local backend. Off by default. */
-export const OPT_IN_ENV = "ORTRES_EXPERIMENTAL_ORTRESD";
+/** `1` turns ortresd on, `0` turns it off, over the user setting and the build's default. */
+export const SWITCH_ENV = "ORTRES_ORTRESD";
+/** The opt-in of the first builds; read the same way, only when SWITCH_ENV is unset. */
+export const LEGACY_SWITCH_ENV = "ORTRES_EXPERIMENTAL_ORTRESD";
 
 const ATTACH_ARG = "--attach";
 const ATTACH_LINE = "ORTRESD_ATTACH ";
@@ -56,6 +59,13 @@ export const CRASHES_BEFORE_FALLBACK = 2;
  * no separate updater; a mismatch with the attach line's `version` falls back.
  */
 export const VERSION_FILE = "ortresd-version.json";
+
+/**
+ * Next to the binary: `{"defaultOn":<bool>,"forceOff":<bool>}`, written by
+ * scripts/build-desktop-artifact.ts. defaultOn is true for preview builds only;
+ * forceOff (`--ortresd-force-off`) keeps ortresd off whatever else is set.
+ */
+export const POLICY_FILE = "policy.json";
 
 const { logWarning, logInfo } = DesktopObservability.makeComponentLogger("desktop-ortresd");
 
@@ -180,10 +190,19 @@ export const reasonForExit = (code: number | null, wasReady: boolean): FallbackR
 export const binaryName = (platform: NodeJS.Platform): string =>
   platform === "win32" ? "ortresd.exe" : "ortresd";
 
-export const isOptedIn = (env: NodeJS.ProcessEnv): boolean => {
-  const value = env[OPT_IN_ENV]?.trim().toLowerCase();
-  return value === "1" || value === "true";
+const SWITCH_ON = new Set(["1", "true", "on"]);
+const SWITCH_OFF = new Set(["0", "false", "off"]);
+
+const readSwitch = (value: string | undefined): "on" | "off" | undefined => {
+  const normalized = value?.trim().toLowerCase() ?? "";
+  if (SWITCH_ON.has(normalized)) return "on";
+  if (SWITCH_OFF.has(normalized)) return "off";
+  return undefined;
 };
+
+/** SWITCH_ENV, else LEGACY_SWITCH_ENV; undefined when neither holds a known value. */
+export const envSwitch = (env: NodeJS.ProcessEnv): "on" | "off" | undefined =>
+  readSwitch(env[SWITCH_ENV]) ?? readSwitch(env[LEGACY_SWITCH_ENV]);
 
 const FALSE_VALUES = new Set(["", "0", "false", "no", "off", "n"]);
 
@@ -197,49 +216,139 @@ export const mtlsRequested = (env: NodeJS.ProcessEnv): boolean =>
     (name) => (env[name]?.length ?? 0) > 0,
   );
 
-/** Stub for the remote kill switch, which a later cutover step adds. */
-export const killSwitchEngaged: Effect.Effect<boolean> = Effect.succeed(false);
+export interface OrtresdPolicy {
+  readonly defaultOn: boolean;
+  readonly forceOff: boolean;
+}
+
+/** No POLICY_FILE (a dev build, or a build from before it): off unless turned on. */
+export const MISSING_POLICY: OrtresdPolicy = { defaultOn: false, forceOff: false };
+
+const PolicyDocument = Schema.Struct({ defaultOn: Schema.Boolean, forceOff: Schema.Boolean });
+const decodePolicyDocument = Schema.decodeUnknownOption(Schema.fromJsonString(PolicyDocument));
+
+export const parsePolicy = (text: string): Option.Option<OrtresdPolicy> =>
+  decodePolicyDocument(text.trim());
+
+/** Which rule of `decide` settled it; logged at each backend start. */
+export type DecisionRule =
+  | "force-off"
+  | "policy-invalid"
+  | "backend-wsl"
+  | "backend-ssh"
+  | "mtls"
+  | "session-fallback"
+  | "env"
+  | "setting"
+  | "fallback-marker"
+  | "default";
+
+export interface OrtresdDecision {
+  readonly enabled: boolean;
+  readonly rule: DecisionRule;
+}
+
+export type BackendKind = "local" | "wsl" | "ssh";
+
+/**
+ * Highest first: the build's forceOff (an unreadable POLICY_FILE counts as forceOff);
+ * the cases ortresd cannot serve (a WSL or SSH backend, local mTLS); a fallback earlier
+ * in this session, so the env var cannot restart into the same failure; the env var;
+ * the user setting; the per-version fallback marker; the build's defaultOn.
+ */
+export const decide = (input: {
+  readonly policy: Option.Option<OrtresdPolicy>;
+  readonly backend: BackendKind;
+  readonly mtls: boolean;
+  readonly sessionFallback: boolean;
+  readonly env: "on" | "off" | undefined;
+  readonly setting: OrtresdSetting;
+  readonly fallbackMarker: boolean;
+}): OrtresdDecision => {
+  if (Option.isNone(input.policy)) return { enabled: false, rule: "policy-invalid" };
+  if (input.policy.value.forceOff) return { enabled: false, rule: "force-off" };
+  if (input.backend === "wsl") return { enabled: false, rule: "backend-wsl" };
+  if (input.backend === "ssh") return { enabled: false, rule: "backend-ssh" };
+  if (input.mtls) return { enabled: false, rule: "mtls" };
+  if (input.sessionFallback) return { enabled: false, rule: "session-fallback" };
+  if (input.env !== undefined) return { enabled: input.env === "on", rule: "env" };
+  if (input.setting !== "default") return { enabled: input.setting === "on", rule: "setting" };
+  if (input.fallbackMarker) return { enabled: false, rule: "fallback-marker" };
+  return { enabled: input.policy.value.defaultOn, rule: "default" };
+};
+
+/**
+ * The diagnostics line, e.g. `ortresd on (rule: default)`, or
+ * `ortresd off (rule: env, binary missing)` when it was on but there is no binary.
+ * Codes only, never a path or a secret.
+ */
+export const decisionLogLine = (decision: OrtresdDecision, binaryMissing = false): string =>
+  decision.enabled && binaryMissing
+    ? `ortresd off (rule: ${decision.rule}, binary missing)`
+    : `ortresd ${decision.enabled ? "on" : "off"} (rule: ${decision.rule})`;
 
 export const fallbackMarkerPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
   environment.path.join(environment.stateDir, `ortresd-fallback-${environment.appVersion}`);
+
+/** Packaged: `resources/ortresd/`. Otherwise the repo's debug build, which has no POLICY_FILE. */
+const binaryDirectory = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
+  environment.isPackaged
+    ? environment.path.join(environment.resourcesPath, "ortresd")
+    : environment.path.join(environment.rootDir, "rust", "target", "debug");
+
+/** MISSING_POLICY without POLICY_FILE; none when it exists but cannot be read or parsed. */
+export const readPolicy = Effect.fn("desktop.ortresd.readPolicy")(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const policyPath = environment.path.join(binaryDirectory(environment), POLICY_FILE);
+  return yield* fileSystem.readFileString(policyPath).pipe(
+    Effect.map(parsePolicy),
+    Effect.catchIf(
+      (cause) => cause.reason._tag === "NotFound",
+      () => Effect.succeedSome(MISSING_POLICY),
+    ),
+    Effect.orElseSucceed(() => Option.none<OrtresdPolicy>()),
+  );
+});
 
 /** Packaged: `resources/ortresd/ortresd[.exe]`. Otherwise the repo's debug build. */
 export const resolveBinary = Effect.fn("desktop.ortresd.resolveBinary")(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
-  const name = binaryName(environment.platform);
-  const candidate = environment.isPackaged
-    ? environment.path.join(environment.resourcesPath, "ortresd", name)
-    : environment.path.join(environment.rootDir, "rust", "target", "debug", name);
+  const candidate = environment.path.join(
+    binaryDirectory(environment),
+    binaryName(environment.platform),
+  );
   const exists = yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false));
   return exists ? Option.some(candidate) : Option.none<string>();
 });
 
-export type BackendKind = "local" | "wsl" | "ssh";
-
 /**
  * The ortresd launch for this backend start, or none to start Node exactly as
  * before. `sessionFallback` is set by `onFallback` so a failed marker write
- * still keeps this session on Node alone.
+ * still keeps this session on Node alone. `setting` is the user's
+ * `experimental.ortresd`. Logs the decision once (decisionLogLine).
  */
 export const resolveLaunch = Effect.fn("desktop.ortresd.resolveLaunch")(function* (input: {
   readonly backend: BackendKind;
   readonly sessionFallback: Ref.Ref<boolean>;
+  readonly setting: OrtresdSetting;
 }) {
   const env = yield* HostProcess.Environment;
-  if (!isOptedIn(env)) return Option.none<OrtresdLaunch>();
-  if (input.backend !== "local") return Option.none<OrtresdLaunch>();
-  if (mtlsRequested(env)) return Option.none<OrtresdLaunch>();
-  if (yield* killSwitchEngaged) return Option.none<OrtresdLaunch>();
-  if (yield* Ref.get(input.sessionFallback)) return Option.none<OrtresdLaunch>();
-
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const markerPath = fallbackMarkerPath(environment);
-  if (yield* fileSystem.exists(markerPath).pipe(Effect.orElseSucceed(() => true))) {
-    return Option.none<OrtresdLaunch>();
-  }
-  const binaryPath = yield* resolveBinary();
+  const decision = decide({
+    policy: yield* readPolicy(),
+    backend: input.backend,
+    mtls: mtlsRequested(env),
+    sessionFallback: yield* Ref.get(input.sessionFallback),
+    env: envSwitch(env),
+    setting: input.setting,
+    fallbackMarker: yield* fileSystem.exists(markerPath).pipe(Effect.orElseSucceed(() => true)),
+  });
+  const binaryPath = decision.enabled ? yield* resolveBinary() : Option.none<string>();
+  yield* logInfo(decisionLogLine(decision, decision.enabled && Option.isNone(binaryPath)));
   if (Option.isNone(binaryPath)) return Option.none<OrtresdLaunch>();
 
   const onFallback = Effect.fn("desktop.ortresd.onFallback")(function* (reason: FallbackReason) {

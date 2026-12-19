@@ -27,6 +27,13 @@ import {
 import { desktopUpdateChannelOf } from "@ortres/shared/cliRelease";
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
 
+/**
+ * `experimental.ortresd` in desktop-settings.json: "on" or "off" overrides the build's
+ * default (DesktopOrtresd.decide). Read at each backend start; no UI sets it yet.
+ */
+export const OrtresdSettingSchema = Schema.Literals(["on", "off", "default"]);
+export type OrtresdSetting = typeof OrtresdSettingSchema.Type;
+
 export interface DesktopSettings {
   /** Closing the last window leaves the app and its agents running, with a tray icon to reopen. */
   readonly keepRunningInBackground: boolean;
@@ -43,6 +50,7 @@ export interface DesktopSettings {
   readonly wslDistro: string | null;
   // Requires restart because the pool chooses its primary spec at layer initialization.
   readonly wslOnly: boolean;
+  readonly experimentalOrtresd: OrtresdSetting;
 }
 
 export interface DesktopSettingsChange {
@@ -84,6 +92,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   wslBackendEnabled: false,
   wslDistro: null,
   wslOnly: false,
+  experimentalOrtresd: "default",
 };
 
 const DesktopWindowBoundsDocument = Schema.Struct({
@@ -113,6 +122,9 @@ const DesktopSettingsDocument = Schema.Struct({
   wslMode: optionalReadableKey(Schema.Literals(["local", "wsl"])),
   wslDistro: optionalReadableKey(Schema.NullOr(Schema.String)),
   wslOnly: optionalReadableKey(Schema.Boolean),
+  experimental: optionalReadableKey(
+    Schema.Struct({ ortresd: optionalReadableKey(OrtresdSettingSchema) }),
+  ),
 });
 
 type DesktopSettingsDocument = typeof DesktopSettingsDocument.Type;
@@ -248,6 +260,7 @@ function normalizeDesktopSettingsDocument(
     wslBackendEnabled,
     wslDistro: normalizeWslDistro(parsed.wslDistro),
     wslOnly: parsed.wslOnly === true,
+    experimentalOrtresd: parsed.experimental?.ortresd ?? defaultSettings.experimentalOrtresd,
   };
 }
 
@@ -296,6 +309,9 @@ function toDesktopSettingsDocument(
   }
   if (settings.wslOnly !== defaults.wslOnly) {
     document.wslOnly = settings.wslOnly;
+  }
+  if (settings.experimentalOrtresd !== defaults.experimentalOrtresd) {
+    document.experimental = { ortresd: settings.experimentalOrtresd };
   }
 
   return document;

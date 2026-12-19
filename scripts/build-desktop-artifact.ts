@@ -220,6 +220,20 @@ export function windowsConfigSignsExtraResource(
 
 /** Read by apps/desktop/src/backend/DesktopOrtresd.ts (`VERSION_FILE`) next to the binary. */
 export const ORTRESD_VERSION_FILE = "ortresd-version.json";
+/** Read by apps/desktop/src/backend/DesktopOrtresd.ts (`POLICY_FILE`) next to the binary. */
+export const ORTRESD_POLICY_FILE = "policy.json";
+
+/** Whether a release runs ortresd; the desktop's precedence (DesktopOrtresd.decide) applies it. */
+export interface OrtresdPolicy {
+  /** ortresd runs unless something turns it off. True for preview builds only. */
+  readonly defaultOn: boolean;
+  /** No env var or setting can turn ortresd on in this build. */
+  readonly forceOff: boolean;
+}
+
+export function resolveOrtresdPolicy(version: string, forceOff: boolean): OrtresdPolicy {
+  return { defaultOn: isDesktopPreviewVersion(version), forceOff };
+}
 /** ortresd lives in the separate `rust/` workspace, not under `native/`. */
 export const ORTRESD_WORKSPACE_DIR = "rust";
 export const ORTRESD_CRATE_DIR = "rust/crates/ortresd";
@@ -280,6 +294,7 @@ interface BuildCliInput {
   readonly mockUpdates: Option.Option<boolean>;
   readonly mockUpdateServerPort: Option.Option<number>;
   readonly wslRuntime: Option.Option<string>;
+  readonly ortresdForceOff: Option.Option<boolean>;
 }
 
 function detectHostBuildPlatform(hostPlatform: string): typeof BuildPlatform.Type | undefined {
@@ -1071,6 +1086,7 @@ interface ResolvedBuildOptions {
   readonly mockUpdates: boolean;
   readonly mockUpdateServerPort: number | undefined;
   readonly wslRuntime: string | undefined;
+  readonly ortresdForceOff: boolean;
 }
 
 interface StagePackageJson {
@@ -1755,6 +1771,9 @@ const BuildEnvConfig = Config.all({
   mockUpdates: Config.Boolean("ORTRES_DESKTOP_MOCK_UPDATES").pipe(Config.withDefault(false)),
   mockUpdateServerPort: Config.String("ORTRES_DESKTOP_MOCK_UPDATE_SERVER_PORT").pipe(Config.option),
   wslRuntime: Config.String("ORTRES_DESKTOP_WSL_RUNTIME").pipe(Config.option),
+  ortresdForceOff: Config.Boolean("ORTRES_DESKTOP_ORTRESD_FORCE_OFF").pipe(
+    Config.withDefault(false),
+  ),
 });
 
 const MockUpdateServerPortSchema = Schema.NumberFromString.check(
@@ -1847,6 +1866,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
 
   const wslRuntime =
     Option.getOrUndefined(input.wslRuntime) ?? Option.getOrUndefined(env.wslRuntime);
+  const ortresdForceOff = resolveBooleanFlag(input.ortresdForceOff, env.ortresdForceOff);
 
   return {
     platform,
@@ -1861,6 +1881,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     mockUpdates,
     mockUpdateServerPort,
     wslRuntime,
+    ortresdForceOff,
   } satisfies ResolvedBuildOptions;
 });
 
@@ -2605,9 +2626,12 @@ export const stageAcpMcpBridge = Effect.fn("stageAcpMcpBridge")(function* (
 /**
  * The Rust backend (rust/crates/ortresd), launched by apps/desktop/src/backend/DesktopOrtresd.ts
  * from `resources/ortresd/`. The desktop compares the version file staged beside it with the
- * binary's attach line and refuses a packaged binary without one, so both are staged together.
+ * binary's attach line and refuses a packaged binary without one, so both are staged together,
+ * with ORTRESD_POLICY_FILE (`{"defaultOn":<bool>,"forceOff":<bool>}`).
  */
-export const stageOrtresd = Effect.fn("stageOrtresd")(function* (input: NativeBinaryStageInput) {
+export const stageOrtresd = Effect.fn("stageOrtresd")(function* (
+  input: NativeBinaryStageInput & { readonly policy: OrtresdPolicy },
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const manifestPath = path.join(input.repoRoot, ORTRESD_CRATE_DIR, "Cargo.toml");
@@ -2629,6 +2653,14 @@ export const stageOrtresd = Effect.fn("stageOrtresd")(function* (input: NativeBi
   yield* fs.writeFileString(
     path.join(input.stageResourcesDir, "ortresd", ORTRESD_VERSION_FILE),
     `${yield* encodeJsonString({ version })}\n`,
+  );
+  const policy: OrtresdPolicy = {
+    defaultOn: input.policy.defaultOn,
+    forceOff: input.policy.forceOff,
+  };
+  yield* fs.writeFileString(
+    path.join(input.stageResourcesDir, "ortresd", ORTRESD_POLICY_FILE),
+    `${yield* encodeJsonString(policy)}\n`,
   );
 });
 
@@ -3729,10 +3761,12 @@ export const validateWindowsPackagedPayload = Effect.fn(
     });
   }
 
-  // DesktopOrtresd refuses a packaged ortresd without its version file, so require both.
+  // DesktopOrtresd refuses a packaged ortresd without its version file, and a build
+  // without its policy file never turns ortresd on by default, so require all three.
   const ortresdFiles = [
     `ortresd/${ortresdExecutableName("win")}`,
     `ortresd/${ORTRESD_VERSION_FILE}`,
+    `ortresd/${ORTRESD_POLICY_FILE}`,
   ];
   const missingOrtresdFiles: string[] = [];
   for (const file of ortresdFiles) {
@@ -3904,6 +3938,10 @@ const assertPackagedOrtresd = Effect.fn("desktopArtifact.assertPackagedOrtresd")
     .stat(path.join(input.resourcesDir, "ortresd", ORTRESD_VERSION_FILE))
     .pipe(Effect.orElseSucceed(() => null));
   if (versionStat?.type !== "File") problems.push(`ortresd/${ORTRESD_VERSION_FILE} is missing`);
+  const policyStat = yield* fs
+    .stat(path.join(input.resourcesDir, "ortresd", ORTRESD_POLICY_FILE))
+    .pipe(Effect.orElseSucceed(() => null));
+  if (policyStat?.type !== "File") problems.push(`ortresd/${ORTRESD_POLICY_FILE} is missing`);
   if (problems.length > 0) {
     return yield* new PackagedOrtresdInvalidError({ resourcesDir: input.resourcesDir, problems });
   }
@@ -4192,12 +4230,17 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
+  const ortresdPolicy = resolveOrtresdPolicy(appVersion, options.ortresdForceOff);
+  yield* Effect.log(
+    `[desktop-artifact] ortresd policy: defaultOn=${ortresdPolicy.defaultOn} forceOff=${ortresdPolicy.forceOff}`,
+  );
   yield* stageOrtresd({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,
     arch: options.arch,
     verbose: options.verbose,
+    policy: ortresdPolicy,
   });
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
@@ -4635,6 +4678,12 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   wslRuntime: Flag.String("wsl-runtime").pipe(
     Flag.withDescription(
       "Path to the Linux CLI release archive (t3-<version>-linux-x64.tar.gz) to embed as the WSL runtime of a Windows build (env: ORTRES_DESKTOP_WSL_RUNTIME).",
+    ),
+    Flag.optional,
+  ),
+  ortresdForceOff: Flag.Boolean("ortresd-force-off").pipe(
+    Flag.withDescription(
+      "Ship resources/ortresd/policy.json with forceOff=true: no env var or setting turns ortresd on in this build (env: ORTRES_DESKTOP_ORTRESD_FORCE_OFF).",
     ),
     Flag.optional,
   ),
