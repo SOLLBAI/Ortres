@@ -30,6 +30,7 @@ pub mod image_dimensions;
 pub mod js_text;
 pub mod keyed_lock;
 pub mod markdown_frontmatter;
+pub mod mcp_response_payloads;
 pub mod media_preview;
 pub mod native_sqlite_worker;
 pub mod node_sqlite_client;
