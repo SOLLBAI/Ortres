@@ -189,6 +189,8 @@ mod provider {
         #[path = "antigravity_client_files.rs"]
         pub mod antigravity_client_files;
     }
+    #[path = "antigravity_usage_limits.rs"]
+    pub mod antigravity_usage_limits;
     #[path = "claude_usage_limits.rs"]
     pub mod claude_usage_limits;
     #[path = "codex_managed_token_protocol.rs"]
