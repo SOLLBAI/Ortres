@@ -98,3 +98,6 @@ pub mod usage_record;
 pub mod xai_notifications;
 pub mod xai_requests;
 pub mod xai_tool_calls;
+mod provider_opencode {
+    pub mod settings;
+}
