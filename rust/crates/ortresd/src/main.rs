@@ -62,6 +62,10 @@ mod forge {
     pub mod ssh {
         pub mod errors;
     }
+    pub mod source_control_gitlab {
+        #[path = "shared_reference_autolinks.rs"]
+        pub mod shared_reference_autolinks;
+    }
 }
 mod git;
 mod git_branch_run;
