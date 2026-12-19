@@ -203,7 +203,7 @@ pub fn is_errno_exception_with_code_string(cause_code: &str) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
