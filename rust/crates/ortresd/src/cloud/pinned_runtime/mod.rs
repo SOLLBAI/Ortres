@@ -173,7 +173,14 @@ mod tests {
         assert!(paths_win.sentinel_path.ends_with(".install-complete"));
 
         let paths_unix = pinned_runtime_paths("/base", "1.0.0", "linux");
-        assert!(paths_unix.entry_path.ends_with("/t3"));
+        // Portable assertion: on Windows host, PathBuf uses backslash, so "/t3" fails.
+        // Check file name equals "t3" while win32 case already checked t3.exe, still tests both target names.
+        let file_name = std::path::Path::new(&paths_unix.entry_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        assert_eq!(file_name, "t3");
+        assert!(!paths_unix.entry_path.ends_with("t3.exe"));
     }
 
     #[test]
