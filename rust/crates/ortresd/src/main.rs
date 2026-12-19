@@ -587,6 +587,8 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
     }
 }
 mod keybindings_file;
+#[path = "workspace/layout_command_approvals.rs"]
+mod layout_command_approvals;
 mod milestones;
 #[path = "terminal/output_protocol.rs"]
 mod output_protocol;
