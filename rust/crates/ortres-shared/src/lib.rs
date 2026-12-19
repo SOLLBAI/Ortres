@@ -2,6 +2,7 @@ pub mod agent_awareness;
 pub mod app_image_runtime_env;
 pub mod app_links;
 pub mod array;
+pub mod assistant_citations;
 pub mod assistant_insights;
 pub mod atomic_write;
 pub mod available_memory;
