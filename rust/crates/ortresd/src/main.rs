@@ -195,6 +195,7 @@ mod provider {
     pub mod codex_managed_token_protocol;
     pub mod drivers {
         pub mod claude_skill_dispatch;
+        pub mod codex_home_layout;
     }
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
