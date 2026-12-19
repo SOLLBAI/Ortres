@@ -86,6 +86,8 @@ mod forge {
     }
     pub mod source_control_gitlab {
         pub mod shared_icon;
+        #[path = "shared_reference_autolinks.rs"]
+        pub mod shared_reference_autolinks;
     }
     pub mod source_control_forgejo {
         pub mod server_forgejo_required_checks;
