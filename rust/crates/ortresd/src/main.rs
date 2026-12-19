@@ -41,6 +41,8 @@ mod checkpoint_authored_paths;
 mod checkpoint_context;
 mod checkpoint_diff;
 mod checkpoint_turn_range;
+#[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
+mod checkpoint_untracked_blobs;
 mod claude_model_options;
 #[path = "provider/codex_chat_gpt_models.rs"]
 mod codex_chat_gpt_models;
