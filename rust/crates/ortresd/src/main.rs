@@ -236,6 +236,8 @@ mod usage_service;
 mod usage_summary;
 mod usage_transcript;
 mod vcs_branch;
+#[path = "vcs/vcs_project_config.rs"]
+mod vcs_project_config;
 mod vcs_status;
 mod vcs_write;
 mod webhook_deliveries;
