@@ -65,6 +65,9 @@ mod forge {
     pub mod ssh {
         pub mod errors;
     }
+    pub mod source_control_core {
+        pub mod server_driver;
+    }
     pub mod source_control_gitcafe {
         pub mod shared_icon;
     }
