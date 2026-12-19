@@ -128,3 +128,39 @@ describe("a workspace saved by a crashed app", () => {
     expect(() => retainWorkspaceState(loaded)).not.toThrow();
   });
 });
+
+describe("pauses left by an older Stop all", () => {
+  const member = (id: string, groupId: string, pausedByUser: boolean) => ({
+    id,
+    name: id,
+    groupId,
+    pausedByUser,
+  });
+  const saved = (stopAllPausesCleared?: boolean) => ({
+    agents: [
+      member("manager", "stopped", false),
+      member("a", "stopped", true),
+      member("b", "stopped", true),
+      member("c", "picked", true),
+      member("d", "picked", false),
+    ],
+    edges: [],
+    groups: [
+      { id: "stopped", deputyId: "manager" },
+      { id: "picked", deputyId: null },
+    ],
+    ...(stopAllPausesCleared === undefined ? {} : { stopAllPausesCleared }),
+  });
+  const paused = (loaded: ReturnType<typeof normalizeWorkspaceState>) =>
+    loaded?.agents.filter((agent) => agent.pausedByUser === true).map((agent) => agent.id);
+
+  it("unpauses a team whose members are all paused, once, and keeps a pause the user picked", () => {
+    const loaded = normalizeWorkspaceState(saved(), "project");
+    expect(paused(loaded)).toEqual(["c"]);
+    expect(loaded?.stopAllPausesCleared).toBe(true);
+  });
+
+  it("leaves pauses alone once the workspace was cleared", () => {
+    expect(paused(normalizeWorkspaceState(saved(true), "project"))).toEqual(["a", "b", "c"]);
+  });
+});
