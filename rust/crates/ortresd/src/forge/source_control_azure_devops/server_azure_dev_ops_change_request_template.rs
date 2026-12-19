@@ -183,8 +183,7 @@ mod tests {
             recorded.lock().unwrap().push(input.clone());
             script(&input)
         });
-        let result = detect(cwd, treeish, &execute);
-        result
+        detect(cwd, treeish, &execute)
     }
 
     fn blob(object_id: &str, path: &str) -> String {
