@@ -63,6 +63,7 @@ mod forge {
         pub mod server_driver;
         pub mod server_issue_tracker_host;
         pub mod server_merge_message;
+        pub mod server_source_control_rate_limit;
         pub mod shared_definition;
     }
     pub mod ssh {
