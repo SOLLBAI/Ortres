@@ -72,6 +72,29 @@ mod forge {
     pub mod source_control_tanstack_source {
         #[path = "server_tan_stack_source_listing.rs"]
         pub mod server_tan_stack_source_listing;
+        pub mod shared_icon;
+    }
+    pub mod source_control_azure_devops {
+        pub mod shared_icon;
+    }
+    pub mod source_control_github {
+        pub mod shared_icon;
+        pub mod shared_reference_autolinks;
+    }
+    pub mod issue_tracker_linear {
+        pub mod shared_issue_url;
+    }
+    pub mod source_control_gitlab {
+        pub mod shared_icon;
+        #[path = "shared_reference_autolinks.rs"]
+        pub mod shared_reference_autolinks;
+    }
+    pub mod source_control_forgejo {
+        pub mod server_forgejo_required_checks;
+        pub mod shared_icon;
+    }
+    pub mod source_control_cursor_origin {
+        pub mod shared_icon;
     }
 }
 mod git;
@@ -219,8 +242,6 @@ mod speech {
 }
 #[path = "vcs/git_index_stat.rs"]
 mod git_index_stat;
-#[path = "terminal/output_protocol.rs"]
-mod output_protocol;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 #[path = "utils/subscribe_before_snapshot.rs"]
@@ -274,6 +295,8 @@ mod workflow_run;
 mod workflows {
     #[path = "options.rs"]
     pub mod options;
+    #[allow(clippy::module_inception)]
+    pub mod workflows;
 }
 mod workspace;
 mod worktree_thread_ids;
@@ -562,6 +585,14 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 }
 mod keybindings_file;
 mod milestones;
+#[path = "terminal/output_protocol.rs"]
+mod output_protocol;
+#[path = "forge/source_control_core/server_diff_file_revisions.rs"]
+mod server_diff_file_revisions;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
+mod server_forgejo_pull_requests;
+#[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
+mod server_git_lab_issue_json;
 
 #[cfg(test)]
 mod attach_serve_tests {
