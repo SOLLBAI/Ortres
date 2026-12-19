@@ -117,9 +117,67 @@ export const workflowWriteRefusal = Effect.fn("team.workflowWriteRefusal")(funct
   const next = parseTeamDocument(nextState);
   if (stored === null || next === null) return null;
   for (const groupId of changedWorkflowGroupIds(stored, next)) {
-    const live = yield* liveWorkingMemberIds(stored, groupId);
-    const reason = teamWorkflowLockReason(stored, groupId, live);
+    const manager = selfAppliedManager(stored, next, groupId);
+    const live = yield* liveWorkingMemberIds(stored, groupId, manager?.threadId);
+    const reason = teamWorkflowLockReason(
+      manager === undefined ? stored : withoutMember(stored, manager.id),
+      groupId,
+      live,
+    );
     if (reason !== null) return reason;
   }
   return null;
 });
+
+const recordsOf = (doc: TeamDocument, groupId: string): ReadonlyArray<Record<string, unknown>> => {
+  const list = doc.messages?.[groupId];
+  return Array.isArray(list)
+    ? list.filter(
+        (item): item is Record<string, unknown> => item !== null && typeof item === "object",
+      )
+    : [];
+};
+
+/**
+ * The manager whose finished turn this save carries, with the workflow its answer drew: the
+ * answer is marked applied and its request is no longer running. That save writes the run's end
+ * and its workflow together, while the stored copy still shows the manager working, so the manager
+ * must not lock out its own workflow. Any other member still working keeps the lock.
+ */
+function selfAppliedManager(
+  stored: TeamDocument,
+  next: TeamDocument,
+  groupId: string,
+): TeamDocumentAgent | undefined {
+  const group = next.groups.find((candidate) => candidate.id === groupId);
+  const managerId = group?.deputyId ?? group?.leaderId;
+  if (typeof managerId !== "string") return undefined;
+  const known = new Set(recordsOf(stored, groupId).map((message) => message.id));
+  const answer = recordsOf(next, groupId).find(
+    (message) =>
+      message.workflowApplied === true && message.senderId === managerId && !known.has(message.id),
+  );
+  if (answer === undefined) return undefined;
+  const requests = Array.isArray(next.groupRequests)
+    ? (next.groupRequests as ReadonlyArray<Record<string, unknown>>)
+    : [];
+  const stillRunning = requests.some(
+    (request) =>
+      request.agentId === managerId &&
+      request.messageId === answer.requestId &&
+      request.status === "running",
+  );
+  if (stillRunning) return undefined;
+  return stored.agents.find((agent) => agent.id === managerId);
+}
+
+/** The document without one member's own work: its status and its tasks. */
+function withoutMember(doc: TeamDocument, memberId: string): TeamDocument {
+  return {
+    ...doc,
+    agents: doc.agents.map((agent) =>
+      agent.id === memberId ? { ...agent, status: "idle" as const } : agent,
+    ),
+    tasks: doc.tasks.filter((task) => task.agentId !== memberId),
+  };
+}
