@@ -76,6 +76,9 @@ mod forge {
     pub mod source_control_azure_devops {
         pub mod shared_icon;
     }
+    pub mod source_control_github {
+        pub mod shared_icon;
+    }
 }
 mod git;
 mod git_branch_run;
