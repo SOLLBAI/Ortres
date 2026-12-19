@@ -204,6 +204,8 @@ mod scheduled_tasks;
 mod scheduling {
     #[path = "due_hint.rs"]
     pub mod due_hint;
+    #[path = "scheduler.rs"]
+    pub mod scheduler;
 }
 mod server_activation;
 #[path = "forge/source_control_azure_devops/server_azure_cli_launcher.rs"]
