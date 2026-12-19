@@ -356,6 +356,8 @@ export function teamSessions(
   modelLabel: (agent: WorkspaceAgent) => string = (agent) => agent.model,
   group?: Pick<WorkspaceGroup, "deputyId" | "leaderId" | "ownerIsUser"> | null,
   providerOf?: (agent: WorkspaceAgent) => ProviderOption | undefined,
+  /** The team's requests, so a member whose stopped run waits for Continue shows as paused. */
+  groupRequests?: ReadonlyArray<WorkspaceGroupRequest>,
 ): ReadonlyArray<TeamSession> {
   const badgeOf = (agent: WorkspaceAgent): TeamMemberBadge | null => {
     if (group === undefined || group === null) return null;
@@ -390,7 +392,7 @@ export function teamSessions(
         provider: providerOf?.(agent) ?? null,
         role: agent.role,
         badge: badgeOf(agent),
-        status: agent.status,
+        status: shownAgentStatus(agent, groupRequests),
         taskTitle:
           task?.title ?? (agent.currentTask === "No active task" ? null : agent.currentTask),
         progress: agent.progress,
