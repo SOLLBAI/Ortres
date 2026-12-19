@@ -198,6 +198,8 @@ mod speech {
     #[path = "platform.rs"]
     pub mod platform;
 }
+#[path = "terminal/output_protocol.rs"]
+mod output_protocol;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 #[path = "utils/subscribe_before_snapshot.rs"]
