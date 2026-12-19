@@ -14,13 +14,23 @@ const WORKING_STATUSES: ReadonlySet<AgentStatus> = new Set([
   "paused",
 ]);
 
-/** True while a queued or running task belongs to this agent. */
+/**
+ * True while a queued or running task belongs to this agent. A task waiting in the team queue
+ * does not count: it is held by the manager that queued it only until a member takes it, so a
+ * full queue kept the manager's model locked while the manager itself did nothing.
+ */
 export function agentHasActiveTask(
-  tasks: ReadonlyArray<{ readonly agentId: string; readonly status: string }>,
+  tasks: ReadonlyArray<{
+    readonly agentId: string;
+    readonly status: string;
+    readonly queue?: unknown;
+  }>,
   agentId: string,
 ): boolean {
   return tasks.some(
-    (task) => task.agentId === agentId && (task.status === "queued" || task.status === "running"),
+    (task) =>
+      task.agentId === agentId &&
+      (task.status === "running" || (task.status === "queued" && task.queue === undefined)),
   );
 }
 
