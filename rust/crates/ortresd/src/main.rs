@@ -609,6 +609,8 @@ mod server_diff_file_revisions;
 mod server_driver;
 #[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
 mod server_forgejo_pull_requests;
+#[path = "forge/source_control_gitlab/server_git_lab_change_request_template.rs"]
+mod server_git_lab_change_request_template;
 #[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
 mod server_git_lab_issue_json;
 #[path = "forge/source_control_core/server_issue_tracker.rs"]
