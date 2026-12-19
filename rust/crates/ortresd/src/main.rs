@@ -62,6 +62,7 @@ mod forge {
     pub mod source_control_core {
         pub mod server_driver;
         pub mod server_merge_message;
+        pub mod shared_definition;
     }
     pub mod ssh {
         pub mod errors;
