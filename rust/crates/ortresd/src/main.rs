@@ -59,6 +59,9 @@ mod device;
 mod diff_contents;
 mod file_search;
 mod forge {
+    pub mod issue_tracker_vikunja {
+        pub mod shared_issue_url;
+    }
     pub mod ssh {
         pub mod errors;
     }
