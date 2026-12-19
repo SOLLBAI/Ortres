@@ -116,6 +116,8 @@ pub fn layer(connection: Connection) -> LayoutCommandApprovals {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
