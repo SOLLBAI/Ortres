@@ -61,6 +61,8 @@ export function emptyWorkspace(projectId: string): AgentsWorkspaceState {
   return {
     version: 1,
     projectId,
+    // A new workspace never had the old Stop all pauses (see clearStopAllPauses).
+    stopAllPausesCleared: true,
     agents: [],
     edges: [],
     groups: [],

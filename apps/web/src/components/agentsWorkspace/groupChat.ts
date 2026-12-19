@@ -137,8 +137,10 @@ export function startGroupRequest(
     ...state,
     agents: state.agents.map((candidate) => {
       if (candidate.id !== agent.id) return candidate;
-      // Replies it was waiting to hear go into this turn's text (see repliesTurnText).
-      const { pendingReplies: _heard, ...kept } = candidate;
+      // Replies it was waiting to hear go into this turn's text (see repliesTurnText). A member
+      // that starts work is not paused any more: a pause left on it would list it as "Paused by
+      // the user" to the manager while it works, and keep the manager from handing it more.
+      const { pendingReplies: _heard, pausedByUser: _paused, ...kept } = candidate;
       // A new session needs the team again, its own tag and its own worktree.
       const {
         sessionRosterKey: _roster,
