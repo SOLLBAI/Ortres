@@ -608,7 +608,38 @@ export function managerWakes(
   if (!working) return true;
   if (input.involvement === "low") return false;
   // Balanced: results it asked to check, and a queue about to run dry so it can add more.
-  return task.queue.review === true || queuedTasks(state.tasks, request.groupId).length <= 1;
+  if (task.queue.review === true || queuedTasks(state.tasks, request.groupId).length <= 1) {
+    return true;
+  }
+  // And a member the queue leaves idle: every task still waiting is for someone else (or waits
+  // on another), so only the manager can give it work. Counting the whole queue left members
+  // idle while tasks pinned to busy members kept it "full".
+  return leftIdle(state, request.groupId, request.agentId);
+}
+
+/** Whether a member that just finished has no work: none running and no waiting task it may take. */
+function leftIdle(
+  state: Pick<AgentsWorkspaceState, "tasks" | "groupRequests">,
+  groupId: string,
+  memberId: string,
+): boolean {
+  const busy =
+    (state.groupRequests ?? []).some(
+      (candidate) => candidate.agentId === memberId && candidate.status === "running",
+    ) ||
+    state.tasks.some(
+      (candidate) => candidate.agentId === memberId && candidate.status === "running",
+    );
+  if (busy) return false;
+  return !queuedTasks(state.tasks, groupId).some((waiting) => {
+    const pool = waiting.queue?.pool ?? [];
+    const exclude = waiting.queue?.exclude ?? [];
+    return (
+      unblocked(waiting, state.tasks) &&
+      !exclude.includes(memberId) &&
+      (pool.length === 0 || pool.includes(memberId))
+    );
+  });
 }
 
 /** How the queue stands, for the manager's wake turn: how many wait and which are stuck. */
