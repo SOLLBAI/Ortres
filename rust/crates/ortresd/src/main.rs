@@ -148,6 +148,8 @@ mod project {
 }
 mod project_shells;
 mod preview {
+    #[path = "server_browser_page/mod.rs"]
+    pub mod server_browser_page;
     #[path = "session_control.rs"]
     pub mod session_control;
 }
