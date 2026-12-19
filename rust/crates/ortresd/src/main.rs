@@ -62,6 +62,10 @@ mod forge {
     pub mod ssh {
         pub mod errors;
     }
+    pub mod source_control_forgejo {
+        #[path = "server_forgejo_change_request_template.rs"]
+        pub mod server_forgejo_change_request_template;
+    }
     pub mod source_control_gitcafe {
         pub mod shared_icon;
     }
