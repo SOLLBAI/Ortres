@@ -229,6 +229,14 @@ jobs:
           path: native/sqlite-worker/target/${{ inputs.rust_target }}/release/${{ inputs.platform == 'win' && 'ortres_sqlite_worker.dll' || inputs.platform == 'mac' && 'libortres_sqlite_worker.dylib' || 'libortres_sqlite_worker.so' }}
           key: sqlite-worker-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/sqlite-worker/Cargo.lock', 'native/sqlite-worker/Cargo.toml', 'native/sqlite-worker/build.rs', 'native/sqlite-worker/src/**') }}
 
+      # ortresd is in the separate rust/ workspace, so its output is rust/target.
+      - name: Cache ortresd
+        id: ortresd_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/${{ inputs.rust_target }}/release/ortresd${{ inputs.platform == 'win' && '.exe' || '' }}
+          key: ortresd-${{ inputs.rust_target }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'rust/crates/**/Cargo.toml', 'rust/crates/**/src/**', 'rust/crates/**/build.rs', '.cargo/config.toml') }}
+
       - name: Cache Linux capture helpers
         if: inputs.platform == 'linux'
         id: capture_helper_cache
@@ -262,7 +270,7 @@ jobs:
           fi
 
       - name: Setup Rust
-        if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || (inputs.platform == 'linux' && steps.capture_helper_cache.outputs.cache-hit != 'true')
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.ortresd_cache.outputs.cache-hit != 'true' || (inputs.platform == 'linux' && steps.capture_helper_cache.outputs.cache-hit != 'true')
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
@@ -281,7 +289,7 @@ jobs:
           path: apps
 
       - name: Install cargo-xwin
-        if: inputs.platform == 'win' && (steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.agent_host_cache.outputs.cache-hit != 'true' || steps.acp_mcp_bridge_cache.outputs.cache-hit != 'true' || steps.sqlite_worker_cache.outputs.cache-hit != 'true')
+        if: inputs.platform == 'win' && (steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.agent_host_cache.outputs.cache-hit != 'true' || steps.acp_mcp_bridge_cache.outputs.cache-hit != 'true' || steps.sqlite_worker_cache.outputs.cache-hit != 'true' || steps.ortresd_cache.outputs.cache-hit != 'true')
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-xwin@0.23.1
@@ -310,6 +318,14 @@ jobs:
         if: steps.sqlite_worker_cache.outputs.cache-hit != 'true'
         shell: bash
         run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/sqlite-worker/Cargo.toml --target "${{ inputs.rust_target }}"
+
+      # The Rust backend, staged at resources/ortresd/ with ortresd-version.json.
+      # ORTRESD_GIT_SHA stays unset: the desktop compares that file, written from
+      # the crate version, with the version on the binary's attach line.
+      - name: Build ortresd
+        if: steps.ortresd_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path rust/crates/ortresd/Cargo.toml --target "${{ inputs.rust_target }}"
 
       # Off Windows, scripts/lib/windows-jsign.ts signs through jsign instead of
       # the TrustedSigning PowerShell module.
@@ -610,6 +626,7 @@ jobs:
           ORTRES_DESKTOP_REUSE_AGENT_HOST: true
           ORTRES_DESKTOP_REUSE_ACP_MCP_BRIDGE: true
           ORTRES_DESKTOP_REUSE_SQLITE_WORKER: true
+          ORTRES_DESKTOP_REUSE_ORTRESD: true
           ORTRES_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS: ${{ steps.capture_helper_cache.outputs.cache-hit == 'true' }}
           ORTRES_DESKTOP_UNTRUSTED_BUNDLE: ${{ inputs.untrusted_bundle }}
           # This workflow uploads latest.yml and the blockmaps, so its builds opt in to the feed.

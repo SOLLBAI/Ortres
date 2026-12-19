@@ -951,7 +951,11 @@ describe("DesktopBackendConfiguration", () => {
         path.join(path.dirname(binaryPath), "ortresd-version.json"),
         '{"version":"0.1.0"}',
       );
-      const { ORTRES_EXPERIMENTAL_ORTRESD: _ignored, ...hostEnv } = process.env;
+      const {
+        ORTRES_EXPERIMENTAL_ORTRESD: _ignored,
+        ORTRES_ORTRESD: _ignoredSwitch,
+        ...hostEnv
+      } = process.env;
 
       yield* Effect.gen(function* () {
         const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;

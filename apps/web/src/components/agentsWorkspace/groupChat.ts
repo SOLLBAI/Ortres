@@ -137,8 +137,10 @@ export function startGroupRequest(
     ...state,
     agents: state.agents.map((candidate) => {
       if (candidate.id !== agent.id) return candidate;
-      // Replies it was waiting to hear go into this turn's text (see repliesTurnText).
-      const { pendingReplies: _heard, ...kept } = candidate;
+      // Replies it was waiting to hear go into this turn's text (see repliesTurnText). A member
+      // that starts work is not paused any more: a pause left on it would list it as "Paused by
+      // the user" to the manager while it works, and keep the manager from handing it more.
+      const { pendingReplies: _heard, pausedByUser: _paused, ...kept } = candidate;
       // A new session needs the team again, its own tag and its own worktree.
       const {
         sessionRosterKey: _roster,
@@ -726,7 +728,11 @@ export function inboxTurn(
   const reported = new Set(agent.reportedTaskIds ?? []);
   // The final summary goes out once per round: a late reply after it must not repeat it.
   if (round.length > 0 && round.every((task) => reported.has(task.id))) return null;
-  const results = roundResults(round, state.agents, state.tasks);
+  // List only what no earlier summary did. A manager asked by the user directly hands out tasks
+  // with no parent, so every such task it ever handed out shares one "round": listing them all
+  // repeated hundreds of finished tasks each time a few new ones came back.
+  const fresh = round.filter((task) => !reported.has(task.id));
+  const results = roundResults(fresh, state.agents, state.tasks);
   return {
     groupId,
     agentId,
@@ -742,7 +748,7 @@ export function inboxTurn(
       .join("\n"),
     depth,
     stillWorking: false,
-    reportsTaskIds: round.map((task) => task.id),
+    reportsTaskIds: fresh.map((task) => task.id),
     ...(parent === undefined ? {} : { continuesTaskId: parent.id }),
   };
 }
@@ -1263,12 +1269,28 @@ export function repliesTurnText(
   replies: ReadonlyArray<{ readonly fromName: string; readonly text: string }> | undefined,
   text: string,
 ): string {
-  if (replies === undefined || replies.length === 0) return text;
+  const block = repliesBlock(replies);
+  return block === "" ? text : `${block}\n\n${text}`;
+}
+
+/**
+ * The replies part of a turn alone, or "" when there are none. Turn texts put it before the
+ * labelled message, so the user's (or a teammate's) words never read as the end of a reply.
+ */
+export function repliesBlock(
+  replies: ReadonlyArray<{ readonly fromName: string; readonly text: string }> | undefined,
+): string {
+  if (replies === undefined || replies.length === 0) return "";
   return [
     "[Replies to you in the team chat since your last turn]",
     ...replies.map((reply) => `@${reply.fromName}:\n${reply.text.trim()}`),
-    text,
   ].join("\n\n");
+}
+
+/** A turn's message under its label, after the replies that came in before it. */
+function labelledMessage(heading: string, text: string, replies: string | undefined): string {
+  const message = `${heading}:\n${text}`;
+  return replies === undefined || replies === "" ? message : `${replies}\n\n${message}`;
 }
 
 /**
@@ -3100,9 +3122,12 @@ export function standaloneTurnText(input: {
   readonly heading?: string | undefined;
   /** A short recap when a provider switch moved the agent to a fresh session. */
   readonly carryover?: string | undefined;
+  /** Replies that came in since its last turn (repliesBlock), read before the message. */
+  readonly replies?: string | undefined;
 }): string {
   const heading = input.heading ?? "Message from the user";
-  if (!input.firstTurn) return `${heading}:\n${input.text}`;
+  const message = labelledMessage(heading, input.text, input.replies);
+  if (!input.firstTurn) return message;
   const { agent } = input;
   const lines = [
     `You are @${agent.name}${agent.role ? `, ${agent.role}` : ""}.`,
@@ -3110,7 +3135,7 @@ export function standaloneTurnText(input: {
     memberDescription(agent) === "" ? "" : `Your part: ${memberDescription(agent)}`,
     (agent.instructions ?? "").trim() === "" ? "" : `Your instructions:\n${agent.instructions}`,
     input.carryover === undefined ? "" : input.carryover,
-    `${heading}:\n${input.text}`,
+    message,
   ];
   return lines.filter((line) => line.length > 0).join("\n\n");
 }
@@ -3153,8 +3178,11 @@ export function sessionTurnText(input: {
    * they are sent again in full, as on a first turn but without starting a new worktree.
    */
   readonly reintroduce?: boolean | undefined;
+  /** Replies that came in since its last turn (repliesBlock), read before the message. */
+  readonly replies?: string | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
   const heading = input.heading ?? "Message from the user";
+  const message = labelledMessage(heading, input.text, input.replies);
   const { agent, group } = input;
   const snapshot = teamSnapshot(input);
   const rosterKey = JSON.stringify(snapshot);
@@ -3180,7 +3208,7 @@ export function sessionTurnText(input: {
       input.worktreeOf === undefined && input.sharedFolder !== undefined ? sharedFolderRules() : "",
       snapshot.instructions === "" ? "" : `Your instructions:\n${snapshot.instructions}`,
       input.carryover === undefined ? "" : input.carryover,
-      `${heading}:\n${input.text}`,
+      message,
     ];
     return { text: lines.filter((line) => line.length > 0).join("\n\n"), rosterKey };
   }
@@ -3228,8 +3256,17 @@ export function sessionTurnText(input: {
   // One short line on every later turn: a session the harness compacted on its own may have lost
   // its opening prompt, and the member must still know which member it is.
   const identity = `[You are @${agent.name} in the team "${group.name}"]`;
-  if (changed.length === 0) return { text: `${identity}\n${input.text}`, rosterKey };
+  if (changed.length === 0) {
+    // With replies in front, the message gets its label so it is not read as the last reply.
+    return {
+      text:
+        input.replies === undefined || input.replies === ""
+          ? `${identity}\n${input.text}`
+          : `${identity}\n\n${message}`,
+      rosterKey,
+    };
+  }
   // Only what changed since the session last heard about the team, so long chats stay cheap.
-  const lines = [identity, `[Team update]`, ...changed, `${heading}:\n${input.text}`];
+  const lines = [identity, `[Team update]`, ...changed, message];
   return { text: lines.join("\n\n"), rosterKey };
 }

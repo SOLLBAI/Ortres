@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 //! Resource monitor process model, part 1, ported from
-//! `apps/server/src/resourceMonitor/Model.ts` lines 1–352.
+//! `apps/server/src/resourceMonitor/Model.ts` lines 1â€“352.
 //!
 //! The resource-monitor contract types are not generated in `ortres-types`; the local structs
 //! below mirror the fields these shared types and helpers read.
@@ -9,6 +9,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
+
+pub mod aggregate;
 
 pub const MAX_DELTA_INTERVAL_MS: i64 = 30_000;
 pub const ELECTRON_IDENTITY_TOLERANCE_MS: i64 = 2_000;
