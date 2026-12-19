@@ -255,6 +255,8 @@ export function seedWorkspace(projectId: string, workspaceRoot: string): AgentsW
   return {
     version: 1,
     projectId,
+    // A new workspace never had the old Stop all pauses (see clearStopAllPauses).
+    stopAllPausesCleared: true,
     agents,
     edges: [
       edge(manager.id, architect.id),
@@ -407,6 +409,33 @@ function normalizeMessages(value: unknown): AgentsWorkspaceState["messages"] {
   return messages;
 }
 
+/**
+ * Stop all used to pause every member but the manager, and nothing cleared those pauses, so a
+ * team stopped that way kept its members "Paused by the user" and the manager would not hand
+ * them work. Once per workspace, a team whose members are all paused has the pauses cleared.
+ */
+export function clearStopAllPauses(
+  agents: ReadonlyArray<WorkspaceAgent>,
+  groups: ReadonlyArray<WorkspaceGroup>,
+): ReadonlyArray<WorkspaceAgent> {
+  const cleared = new Set(
+    groups
+      .filter((group) => {
+        const members = agents.filter(
+          (agent) => agent.groupId === group.id && agent.id !== group.deputyId,
+        );
+        return members.length > 0 && members.every((agent) => agent.pausedByUser === true);
+      })
+      .map((group) => group.id),
+  );
+  if (cleared.size === 0) return agents;
+  return agents.map((agent) =>
+    agent.groupId !== null && cleared.has(agent.groupId) && agent.pausedByUser === true
+      ? { ...agent, pausedByUser: false }
+      : agent,
+  );
+}
+
 export function normalizeWorkspaceState(
   value: unknown,
   projectId: string,
@@ -414,11 +443,15 @@ export function normalizeWorkspaceState(
   if (!isRecord(value) || !Array.isArray(value.agents) || !Array.isArray(value.edges)) {
     return null;
   }
+  const groups = Array.isArray(value.groups) ? (value.groups as WorkspaceGroup[]) : [];
+  const agents = value.agents as ReadonlyArray<WorkspaceAgent>;
   return {
     ...(value as unknown as AgentsWorkspaceState),
     version: 1,
     projectId,
-    groups: Array.isArray(value.groups) ? (value.groups as WorkspaceGroup[]) : [],
+    agents: value.stopAllPausesCleared === true ? agents : clearStopAllPauses(agents, groups),
+    stopAllPausesCleared: true,
+    groups,
     tasks: Array.isArray(value.tasks) ? (value.tasks as AgentsWorkspaceState["tasks"]) : [],
     messages: normalizeMessages(value.messages),
     events: Array.isArray(value.events) ? (value.events as AgentsWorkspaceState["events"]) : [],
