@@ -36,6 +36,7 @@ pub mod keyed_coalescing_worker;
 pub mod keyed_lock;
 pub mod logging;
 pub mod markdown_frontmatter;
+pub mod markdown_github_alerts;
 pub mod markdown_ordered_list_numbers;
 pub mod markdown_windows_paths;
 pub mod mcp_response_payloads;
