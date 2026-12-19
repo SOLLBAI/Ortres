@@ -66,6 +66,9 @@ mod forge {
         #[path = "server_azure_dev_ops_issue_json/mod.rs"]
         pub mod server_azure_dev_ops_issue_json;
     }
+    pub mod source_control_gitcafe {
+        pub mod shared_icon;
+    }
 }
 mod git;
 mod git_branch_run;
@@ -195,6 +198,8 @@ mod settings_nested;
 mod settings_plain;
 #[path = "secrets/settings_secret_value.rs"]
 mod settings_secret_value;
+#[path = "forge/source_control_bitbucket/shared_icon.rs"]
+mod shared_icon;
 mod shell_snapshot_rpcs;
 mod sidecar;
 mod socket;
