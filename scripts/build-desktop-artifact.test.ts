@@ -31,7 +31,13 @@ import {
   readWorkspaceConfig,
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
+  MAC_SIGNED_RESOURCE_BINARIES,
   ORTRESD_VERSION_FILE,
+  PackagedOrtresdInvalidError,
+  verifyWindowsResourceSignatures,
+  WINDOWS_SIGNED_RESOURCE_EXECUTABLES,
+  windowsConfigSignsExtraResource,
+  WindowsSignatureVerificationError,
   ortresdAttachVersion,
   ortresdExecutableName,
   OrtresdVersionUnresolvedError,
@@ -233,6 +239,7 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
 const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function* (input: {
   readonly serverEntrySource?: string;
   readonly resourcesPath?: string;
+  readonly ortresd?: false;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -251,7 +258,16 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   yield* Effect.promise(() =>
     createPackageWithOptions(sourceDir, path.join(resourcesDir, "app.asar"), {}),
   );
-  return { stageDistDir } as const;
+  if (input.ortresd !== false) {
+    yield* fs.makeDirectory(path.join(resourcesDir, "ortresd"), { recursive: true });
+    yield* fs.writeFileString(path.join(resourcesDir, "ortresd/ortresd"), "ortresd");
+    yield* fs.chmod(path.join(resourcesDir, "ortresd/ortresd"), 0o755);
+    yield* fs.writeFileString(
+      path.join(resourcesDir, "ortresd", ORTRESD_VERSION_FILE),
+      '{"version":"0.1.0"}\n',
+    );
+  }
+  return { stageDistDir, resourcesDir } as const;
 });
 
 it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
@@ -1792,6 +1808,161 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.isNotEmpty(packaging);
       for (const job of packaging) assert.strictEqual(job.with?.untrusted_bundle, true);
     }),
+  );
+
+  it.effect("signs ortresd.exe with the other Windows helper executables", () =>
+    Effect.gen(function* () {
+      assert.include(WINDOWS_SIGNED_RESOURCE_EXECUTABLES, "ortresd/ortresd.exe");
+      for (const hostPlatform of ["win32", "linux"]) {
+        const config = yield* createBuildConfig(
+          "win",
+          "nsis",
+          "1.2.3",
+          true,
+          false,
+          undefined,
+          undefined,
+        ).pipe(Effect.provideService(HostProcess.Platform, hostPlatform));
+        const winConfig = config.win as Record<string, unknown>;
+        const extraResourceDirs = (config.extraResources as ReadonlyArray<{ to: string }>).map(
+          (resource) => resource.to,
+        );
+        for (const file of WINDOWS_SIGNED_RESOURCE_EXECUTABLES) {
+          assert.include(extraResourceDirs, file.split("/")[0], file);
+          assert.isTrue(
+            windowsConfigSignsExtraResource(winConfig, `C:/app/resources/${file}`),
+            `${hostPlatform}: ${file}`,
+          );
+        }
+        assert.isFalse(windowsConfigSignsExtraResource(winConfig, "C:/app/resources/x.json"));
+      }
+      assert.isFalse(windowsConfigSignsExtraResource({ signExts: ["!.exe"] }, "ortresd.exe"));
+      assert.isFalse(windowsConfigSignsExtraResource({ signExecutable: false }, "ortresd.exe"));
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: "T3",
+              AZURE_TRUSTED_SIGNING_ENDPOINT: "https://eus.codesigning.azure.net/",
+              AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: "profile",
+              AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: "account",
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("leaves ortresd to the macOS signer's bundle walk with hardened runtime", () =>
+    Effect.gen(function* () {
+      assert.include(MAC_SIGNED_RESOURCE_BINARIES, "ortresd/ortresd");
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "1.2.3",
+        true,
+        false,
+        undefined,
+        undefined,
+      );
+      const mac = config.mac as Record<string, unknown>;
+      assert.match(mac.sign as string, /scripts[\\/]sign-macos\.ts$/);
+      // osx-sign signs every binary under Contents/ with hardened runtime unless told otherwise.
+      assert.notStrictEqual(mac.hardenedRuntime, false);
+      assert.notProperty(mac, "signIgnore");
+      const extraResourceDirs = (config.extraResources as ReadonlyArray<{ to: string }>).map(
+        (resource) => resource.to,
+      );
+      for (const file of MAC_SIGNED_RESOURCE_BINARIES) {
+        assert.include(extraResourceDirs, file.split("/")[0], file);
+      }
+    }),
+  );
+
+  it.effect("requires a valid Authenticode signature on ortresd.exe when asked", () => {
+    const commands: Array<{
+      readonly command: string;
+      readonly options: { readonly env?: Record<string, string | undefined> };
+    }> = [];
+    const spawnerLayer = Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make((command) => {
+        commands.push(command as unknown as (typeof commands)[number]);
+        const files = (commands.at(-1)!.options.env?.ORTRES_SIGNED_FILES ?? "").split("\n");
+        const statuses = files.map((file) =>
+          file.endsWith("ortresd.exe") && commands.length === 1 ? "NotSigned" : "Valid",
+        );
+        return Effect.succeed(mockProcess(0, `${statuses.join("\r\n")}\r\n`));
+      }),
+    );
+    return Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const packagedAppDir = path.join("C:", "dist", "win-unpacked");
+      const error = yield* verifyWindowsResourceSignatures({
+        packagedAppDir,
+        appExecutableName: "Ortres.exe",
+      }).pipe(Effect.flip);
+      assert.instanceOf(error, WindowsSignatureVerificationError);
+      assert.deepStrictEqual(error.invalid, [
+        { file: "resources/ortresd/ortresd.exe", status: "NotSigned" },
+      ]);
+      assert.equal(commands[0]!.command, "powershell.exe");
+      const files = commands[0]!.options.env?.ORTRES_SIGNED_FILES?.split("\n") ?? [];
+      assert.lengthOf(files, 1 + WINDOWS_SIGNED_RESOURCE_EXECUTABLES.length);
+      assert.equal(files[0], path.join(packagedAppDir, "Ortres.exe"));
+      assert.include(files, path.join(packagedAppDir, "resources", "ortresd", "ortresd.exe"));
+
+      yield* verifyWindowsResourceSignatures({ packagedAppDir, appExecutableName: "Ortres.exe" });
+    }).pipe(Effect.provide(spawnerLayer));
+  });
+
+  it.effect("rejects packaged macOS and Linux apps without ortresd or its version file", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mac = yield* makePackagedAppFixture({ ortresd: false });
+        const macError = yield* validateMacPackagedPayload({
+          stageDistDir: mac.stageDistDir,
+        }).pipe(Effect.flip);
+        assert.instanceOf(macError, PackagedOrtresdInvalidError);
+        assert.deepStrictEqual(macError.problems, [
+          "ortresd/ortresd is missing",
+          `ortresd/${ORTRESD_VERSION_FILE} is missing`,
+        ]);
+
+        const linux = yield* makePackagedAppFixture({
+          resourcesPath: "linux-x64-unpacked/resources",
+        });
+        yield* validateLinuxPackagedPayload({ stageDistDir: linux.stageDistDir });
+        yield* fs.remove(path.join(linux.resourcesDir, "ortresd", ORTRESD_VERSION_FILE));
+        const linuxError = yield* validateLinuxPackagedPayload({
+          stageDistDir: linux.stageDistDir,
+        }).pipe(Effect.flip);
+        assert.instanceOf(linuxError, PackagedOrtresdInvalidError);
+        assert.deepStrictEqual(linuxError.problems, [`ortresd/${ORTRESD_VERSION_FILE} is missing`]);
+      }),
+    ),
+  );
+
+  it.effect("rejects a packaged Linux ortresd that is not mode 0755", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        if (NodePath.sep !== "/") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const linux = yield* makePackagedAppFixture({
+          resourcesPath: "linux-arm64-unpacked/resources",
+        });
+        yield* fs.chmod(path.join(linux.resourcesDir, "ortresd/ortresd"), 0o644);
+        const error = yield* validateLinuxPackagedPayload({
+          stageDistDir: linux.stageDistDir,
+        }).pipe(Effect.flip);
+        assert.instanceOf(error, PackagedOrtresdInvalidError);
+        assert.deepStrictEqual(error.problems, ["ortresd/ortresd has mode 0644, expected 0755"]);
+      }),
+    ),
   );
 
   it.effect("rejects a macOS stage without a packaged app", () =>

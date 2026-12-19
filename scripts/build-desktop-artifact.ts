@@ -170,6 +170,54 @@ export function ortresdExecutableName(platform: typeof BuildPlatform.Type): stri
   return platform === "win" ? "ortresd.exe" : "ortresd";
 }
 
+/**
+ * Helper executables under the Windows `resources/` that a signed build must sign. They are
+ * extraResources, which electron-builder copies through its signing transformer (see
+ * `windowsConfigSignsExtraResource`), so listing them here changes no build: it is what
+ * `verify-windows-desktop-artifact.ts --expect-signed` and the tests check.
+ */
+export const WINDOWS_SIGNED_RESOURCE_EXECUTABLES = [
+  "resource-monitor/t3-resource-monitor.exe",
+  "agent-host/m3-agent-host.exe",
+  "acp-mcp-bridge/t3-acp-mcp-bridge.exe",
+  "ortresd/ortresd.exe",
+] as const;
+
+/**
+ * Mach-O helpers under `Contents/Resources/`. scripts/sign-macos.ts hands the app to
+ * @electron/osx-sign, which walks the whole bundle and signs every binary file it finds with
+ * hardened runtime on by default, so none needs `mac.binaries`. ortresd needs no special
+ * entitlements; it gets the inherited set like the other helpers.
+ */
+export const MAC_SIGNED_RESOURCE_BINARIES = [
+  "resource-monitor/t3-resource-monitor",
+  "agent-host/m3-agent-host",
+  "acp-mcp-bridge/t3-acp-mcp-bridge",
+  "ortresd/ortresd",
+] as const;
+
+/**
+ * Whether electron-builder signs an extraResources file with this `win` config. Mirrors
+ * app-builder-lib's WinPackager: `createTransformerForExtraFiles` signs every copied file
+ * that `shouldSignFile` accepts unless `signAndEditExecutable`/`signExecutable` is false.
+ */
+export function windowsConfigSignsExtraResource(
+  winConfig: Readonly<Record<string, unknown>>,
+  file: string,
+): boolean {
+  if (winConfig.signAndEditExecutable === false || winConfig.signExecutable === false) {
+    return false;
+  }
+  const isExe = file.endsWith(".exe");
+  const signExts = Array.isArray(winConfig.signExts)
+    ? winConfig.signExts.filter((ext): ext is string => typeof ext === "string")
+    : [];
+  if (signExts.length === 0) return isExe;
+  if (signExts.some((ext) => file.endsWith(ext))) return true;
+  if (signExts.some((ext) => ext.startsWith("!") && file.endsWith(ext.slice(1)))) return false;
+  return isExe;
+}
+
 /** Read by apps/desktop/src/backend/DesktopOrtresd.ts (`VERSION_FILE`) next to the binary. */
 export const ORTRESD_VERSION_FILE = "ortresd-version.json";
 /** ortresd lives in the separate `rust/` workspace, not under `native/`. */
@@ -509,6 +557,29 @@ export class OrtresdVersionUnresolvedError extends Schema.TaggedError<OrtresdVer
 ) {
   override get message(): string {
     return `Could not read a literal [package] version from ${this.manifestPath}; the desktop refuses an ortresd without ${ORTRESD_VERSION_FILE}.`;
+  }
+}
+
+export class PackagedOrtresdInvalidError extends Schema.TaggedError<PackagedOrtresdInvalidError>()(
+  "PackagedOrtresdInvalidError",
+  { resourcesDir: Schema.String, problems: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    return `The packaged app has no usable ortresd under ${this.resourcesDir}: ${this.problems.join("; ")}.`;
+  }
+}
+
+export class WindowsSignatureVerificationError extends Schema.TaggedError<WindowsSignatureVerificationError>()(
+  "WindowsSignatureVerificationError",
+  {
+    packagedAppDir: Schema.String,
+    // Paths and Get-AuthenticodeSignature status names only; never certificate details.
+    invalid: Schema.Array(Schema.Struct({ file: Schema.String, status: Schema.String })),
+  },
+) {
+  override get message(): string {
+    const files = this.invalid.map(({ file, status }) => `${file} (${status})`).join(", ");
+    return `Windows files without a valid Authenticode signature in ${this.packagedAppDir}: ${files}.`;
   }
 }
 
@@ -3505,6 +3576,57 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
   yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose });
 });
 
+// Statuses in input order, one per line; paths arrive through the environment, unquoted.
+const WINDOWS_AUTHENTICODE_STATUS_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "foreach ($file in ($env:ORTRES_SIGNED_FILES -split [char]10)) { if (Test-Path -LiteralPath $file -PathType Leaf) { (Get-AuthenticodeSignature -LiteralPath $file).Status.ToString() } else { 'Missing' } }",
+].join("; ");
+
+/**
+ * Checks that the app executable and every `WINDOWS_SIGNED_RESOURCE_EXECUTABLES` entry of a
+ * packaged `win-<arch>-unpacked` directory have a valid Authenticode signature. Windows only.
+ */
+export const verifyWindowsResourceSignatures = Effect.fn(
+  "desktopArtifact.verifyWindowsResourceSignatures",
+)(function* (input: { readonly packagedAppDir: string; readonly appExecutableName: string }) {
+  const path = yield* Path.Path;
+  const files = [
+    input.appExecutableName,
+    ...WINDOWS_SIGNED_RESOURCE_EXECUTABLES.map((file) => `resources/${file}`),
+  ];
+  const result = yield* spawnAndCollectOutput(
+    ChildProcess.make(
+      "powershell.exe",
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_AUTHENTICODE_STATUS_SCRIPT],
+      {
+        env: {
+          ...process.env,
+          ORTRES_SIGNED_FILES: files
+            .map((file) => path.join(input.packagedAppDir, ...file.split("/")))
+            .join("\n"),
+        },
+      },
+    ),
+  );
+  const statuses = result.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const invalid = files.flatMap((file, index) => {
+    const status = result.exitCode === 0 ? (statuses[index] ?? "Missing") : "Unreadable";
+    return status === "Valid" ? [] : [{ file, status }];
+  });
+  if (invalid.length > 0) {
+    return yield* new WindowsSignatureVerificationError({
+      packagedAppDir: input.packagedAppDir,
+      invalid,
+    });
+  }
+  yield* Effect.log(
+    `[desktop-artifact] ${String(files.length)} Windows executables have valid signatures.`,
+  );
+});
+
 export const validateWindowsPackagedPayload = Effect.fn(
   "desktopArtifact.validateWindowsPackagedPayload",
 )(function* (input: {
@@ -3756,6 +3878,37 @@ export class MacPackagedAppMissingError extends Schema.TaggedError<MacPackagedAp
   }
 }
 
+/**
+ * ortresd and its version file sit in the packaged resources (DesktopOrtresd refuses the
+ * binary without the file). On Linux the binary must stay 0755 after afterPack, which only
+ * strips group/other write bits; Windows hosts cannot express POSIX modes, so skip it there.
+ */
+const assertPackagedOrtresd = Effect.fn("desktopArtifact.assertPackagedOrtresd")(function* (input: {
+  readonly resourcesDir: string;
+  readonly platform: "mac" | "linux";
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const binary = `ortresd/${ortresdExecutableName(input.platform)}`;
+  const problems: string[] = [];
+  const binaryStat = yield* fs
+    .stat(path.join(input.resourcesDir, ...binary.split("/")))
+    .pipe(Effect.orElseSucceed(() => null));
+  if (binaryStat?.type !== "File") {
+    problems.push(`${binary} is missing`);
+  } else if (input.platform === "linux" && (yield* HostProcess.Platform) !== "win32") {
+    const mode = binaryStat.mode & 0o777;
+    if (mode !== 0o755) problems.push(`${binary} has mode 0${mode.toString(8)}, expected 0755`);
+  }
+  const versionStat = yield* fs
+    .stat(path.join(input.resourcesDir, "ortresd", ORTRESD_VERSION_FILE))
+    .pipe(Effect.orElseSucceed(() => null));
+  if (versionStat?.type !== "File") problems.push(`ortresd/${ORTRESD_VERSION_FILE} is missing`);
+  if (problems.length > 0) {
+    return yield* new PackagedOrtresdInvalidError({ resourcesDir: input.resourcesDir, problems });
+  }
+});
+
 export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
   function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
     const fs = yield* FileSystem.FileSystem;
@@ -3776,6 +3929,7 @@ export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMac
     }
     for (const asarPath of asarPaths) {
       yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+      yield* assertPackagedOrtresd({ resourcesDir: path.dirname(asarPath), platform: "mac" });
     }
     yield* Effect.log(
       `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
@@ -3805,6 +3959,7 @@ export const validateLinuxPackagedPayload = Effect.fn(
   }
   for (const asarPath of asarPaths) {
     yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+    yield* assertPackagedOrtresd({ resourcesDir: path.dirname(asarPath), platform: "linux" });
   }
   yield* Effect.log(
     `[desktop-artifact] Validated Linux payload (${String(asarPaths.length)} app bundle(s)).`,
