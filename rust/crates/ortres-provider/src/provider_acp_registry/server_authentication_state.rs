@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use ortres_shared::atomic_write::write_file_string_atomically;
 use serde::{Deserialize, Serialize};
@@ -96,12 +96,21 @@ fn binding_hash(input: &AcpRegistryAuthenticationStateInput) -> String {
     hash(&Value::Object(map))
 }
 
-#[derive(Debug)]
+type WarningSink = Arc<dyn Fn(&str) + Send + Sync>;
+
+fn default_warning_sink() -> WarningSink {
+    Arc::new(|message| {
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), "{message}");
+    })
+}
+
 pub struct AcpRegistryAuthenticationState {
     file_path: PathBuf,
     binding: String,
     confirmed: Mutex<bool>,
     lock: Mutex<()>,
+    warning_sink: WarningSink,
 }
 
 impl AcpRegistryAuthenticationState {
@@ -111,8 +120,10 @@ impl AcpRegistryAuthenticationState {
             authenticated,
         })
         .unwrap_or_default();
-        // Matches `Effect.tapError(logWarning)` + `Effect.ignore`.
-        let _ = write_file_string_atomically(&self.file_path, &contents);
+        // Matches `Effect.tapError(() => Effect.logWarning("Could not save ACP sign-in confirmation."))` + `Effect.ignore`.
+        if write_file_string_atomically(&self.file_path, &contents).is_err() {
+            (self.warning_sink)("Could not save ACP sign-in confirmation.");
+        }
     }
 
     pub fn get(&self) -> bool {
@@ -158,6 +169,7 @@ pub fn make_acp_registry_authentication_state(
         binding,
         confirmed: Mutex::new(confirmed),
         lock: Mutex::new(()),
+        warning_sink: default_warning_sink(),
     };
     if let Some(saved) = saved
         && saved.binding != state.binding
@@ -258,6 +270,29 @@ mod tests {
             assert!(!contents.contains("test-only-token"));
             assert!(!contents.contains("different-token"));
         }
+    }
+
+    #[test]
+    fn logs_a_warning_when_persisting_fails_and_keeps_in_memory_state() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let cache_dir = temp.path().to_string_lossy().into_owned();
+        let mut state = make_acp_registry_authentication_state(input(&cache_dir));
+        let warnings = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&warnings);
+        state.warning_sink = Arc::new(move |message| {
+            captured
+                .lock()
+                .expect("warnings lock")
+                .push(message.to_owned());
+        });
+        state.file_path = temp.path().to_path_buf();
+        state.set(true);
+        assert!(state.get());
+        assert_eq!(
+            warnings.lock().expect("warnings lock").as_slice(),
+            ["Could not save ACP sign-in confirmation."]
+        );
+        assert!(state.file_path.is_dir());
     }
 
     #[test]
