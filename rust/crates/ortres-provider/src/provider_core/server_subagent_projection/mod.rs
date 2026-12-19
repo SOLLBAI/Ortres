@@ -13,6 +13,8 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
 
+pub mod result_of_run;
+
 /// `trimmed`: trimmed non-empty text, else `None`.
 pub fn trimmed(value: Option<&str>) -> Option<&str> {
     let result = value?.trim();
