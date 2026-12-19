@@ -1,4 +1,5 @@
 pub mod app_image_runtime_env;
+pub mod assistant_citations;
 pub mod atomic_write;
 pub mod available_memory;
 pub mod background_activity_settings;
