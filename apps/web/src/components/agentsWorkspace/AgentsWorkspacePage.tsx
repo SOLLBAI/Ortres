@@ -417,6 +417,7 @@ function AgentsWorkspaceLayout({
         (member) => modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
         group,
         (member) => providerOptionFor(providerOptions, member.providerInstanceId),
+        state.groupRequests,
       );
       return {
         ...lastMessage(group.id),
@@ -454,6 +455,7 @@ function AgentsWorkspaceLayout({
           (member) => modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
           undefined,
           (member) => providerOptionFor(providerOptions, member.providerInstanceId),
+          state.groupRequests,
         ),
       }));
     const ownRows = [...groupRows, ...agentRows];
