@@ -191,6 +191,8 @@ mod settings_nested;
 mod settings_plain;
 #[path = "secrets/settings_secret_value.rs"]
 mod settings_secret_value;
+#[path = "forge/secret_provider_core/shared_definition.rs"]
+mod shared_definition;
 mod shell_snapshot_rpcs;
 mod sidecar;
 mod socket;
