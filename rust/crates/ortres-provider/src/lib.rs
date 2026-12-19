@@ -79,6 +79,7 @@ pub mod provider_cursor {
     pub mod server_cursor_account_reader;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
+    pub mod server_skills;
     #[path = "server_transport_failure.rs"]
     pub mod server_transport_failure;
 }
