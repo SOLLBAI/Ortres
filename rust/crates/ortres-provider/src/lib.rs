@@ -122,6 +122,8 @@ pub mod server_notification;
 pub mod server_opencode_acp;
 #[path = "provider_acp/server_text_flush_interval.rs"]
 pub mod server_text_flush_interval;
+#[path = "provider_acp_registry/settings.rs"]
+pub mod settings;
 pub mod t3_mcp_tools;
 pub mod text_delta_coalescer;
 pub mod tool_activity;
