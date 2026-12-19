@@ -174,6 +174,7 @@ mod process_runner;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
+    pub mod worktree_container;
 }
 mod project_shells;
 mod preview {
