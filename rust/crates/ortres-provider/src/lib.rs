@@ -67,6 +67,10 @@ pub mod provider_acp_registry {
     pub mod server_mcp_transport;
 }
 pub mod provider_core;
+pub mod provider_cursor {
+    #[path = "server_transport_failure.rs"]
+    pub mod server_transport_failure;
+}
 pub mod provider_failure;
 pub mod provider_failure_text;
 pub mod provider_grok {
