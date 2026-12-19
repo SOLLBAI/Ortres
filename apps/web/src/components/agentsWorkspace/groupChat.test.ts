@@ -107,6 +107,21 @@ function withAgentStatus(
 }
 
 describe("startGroupRequest", () => {
+  it("clears a member's pause when it starts work, so the manager does not list it as paused", () => {
+    const paused = {
+      ...state(),
+      agents: [{ ...agent(), pausedByUser: true }],
+    };
+    const started = startGroupRequest(paused, {
+      groupId: "team",
+      agentId: "backend",
+      text: "Please add the OAuth callback",
+      requestId: "req-1",
+      at: AT,
+    });
+    expect(started.agents[0]?.pausedByUser).toBeUndefined();
+  });
+
   it("stores only the user's request and starts that one agent's work", () => {
     const started = startedState();
     const log = started.messages.team ?? [];
