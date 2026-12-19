@@ -21,6 +21,7 @@ pub mod image;
 pub mod image_dimensions;
 pub mod js_text;
 pub mod keyed_lock;
+pub mod logging;
 pub mod markdown_frontmatter;
 pub mod native_sqlite_worker;
 pub mod node_sqlite_client;
