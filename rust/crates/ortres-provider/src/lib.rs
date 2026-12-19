@@ -76,6 +76,10 @@ pub mod provider_failure_text;
 pub mod provider_grok {
     pub mod server_probe_environment;
 }
+pub mod provider_opencode {
+    pub mod server_mcp_server_name;
+    pub mod server_provider_error_message;
+}
 pub mod provider_options;
 pub mod runtime_instructions;
 pub mod semver;
