@@ -72,18 +72,33 @@ mod forge {
     pub mod source_control_tanstack_source {
         #[path = "server_tan_stack_source_listing.rs"]
         pub mod server_tan_stack_source_listing;
+        pub mod shared_icon;
     }
     pub mod source_control_azure_devops {
+        pub mod server_azure_dev_ops_change_request_template;
         pub mod shared_icon;
     }
     pub mod source_control_github {
         pub mod shared_icon;
+        pub mod shared_reference_autolinks;
     }
     pub mod issue_tracker_linear {
         pub mod shared_issue_url;
     }
     pub mod source_control_gitlab {
         pub mod shared_icon;
+        #[path = "shared_reference_autolinks.rs"]
+        pub mod shared_reference_autolinks;
+    }
+    pub mod source_control_forgejo {
+        pub mod server_forgejo_required_checks;
+        pub mod shared_icon;
+    }
+    pub mod source_control_cursor_origin {
+        pub mod shared_icon;
+    }
+    pub mod issue_tracker_vikunja {
+        pub mod shared_issue_url;
     }
 }
 mod git;
@@ -284,6 +299,8 @@ mod workflow_run;
 mod workflows {
     #[path = "options.rs"]
     pub mod options;
+    #[allow(clippy::module_inception)]
+    pub mod workflows;
 }
 mod workspace;
 mod worktree_thread_ids;
@@ -570,8 +587,20 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
         Self(*stream.remote_addr())
     }
 }
+#[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
+mod checkpoint_untracked_blobs;
 mod keybindings_file;
+#[path = "workspace/layout_command_approvals.rs"]
+mod layout_command_approvals;
 mod milestones;
+#[path = "terminal/output_protocol.rs"]
+mod output_protocol;
+#[path = "forge/source_control_core/server_diff_file_revisions.rs"]
+mod server_diff_file_revisions;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
+mod server_forgejo_pull_requests;
+#[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
+mod server_git_lab_issue_json;
 
 #[cfg(test)]
 mod attach_serve_tests {
