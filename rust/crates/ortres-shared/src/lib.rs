@@ -30,6 +30,7 @@ pub mod git_remote;
 pub mod grep_output;
 pub mod host_classification;
 pub mod host_process;
+pub mod http_readiness;
 pub mod image;
 pub mod image_dimensions;
 pub mod js_text;
