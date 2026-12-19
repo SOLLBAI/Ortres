@@ -59,15 +59,49 @@ mod device;
 mod diff_contents;
 mod file_search;
 mod forge {
+    pub mod source_control_core {
+        pub mod server_driver;
+        pub mod server_merge_message;
+        pub mod shared_definition;
+    }
     pub mod ssh {
         pub mod errors;
     }
     pub mod source_control_gitcafe {
         pub mod shared_icon;
     }
+    pub mod source_control_tanstack_source {
+        #[path = "server_tan_stack_source_listing.rs"]
+        pub mod server_tan_stack_source_listing;
+        pub mod shared_icon;
+    }
+    pub mod source_control_azure_devops {
+        pub mod server_azure_dev_ops_change_request_template;
+        pub mod shared_icon;
+    }
     pub mod source_control_github {
         #[path = "server_git_hub_change_request_template.rs"]
         pub mod server_git_hub_change_request_template;
+        pub mod shared_icon;
+        pub mod shared_reference_autolinks;
+    }
+    pub mod issue_tracker_linear {
+        pub mod shared_issue_url;
+    }
+    pub mod source_control_gitlab {
+        pub mod shared_icon;
+        #[path = "shared_reference_autolinks.rs"]
+        pub mod shared_reference_autolinks;
+    }
+    pub mod source_control_forgejo {
+        pub mod server_forgejo_required_checks;
+        pub mod shared_icon;
+    }
+    pub mod source_control_cursor_origin {
+        pub mod shared_icon;
+    }
+    pub mod issue_tracker_vikunja {
+        pub mod shared_issue_url;
     }
 }
 mod git;
@@ -189,10 +223,16 @@ mod scheduling {
     pub mod due_hint;
 }
 mod server_activation;
+#[path = "forge/source_control_azure_devops/server_azure_cli_launcher.rs"]
+mod server_azure_cli_launcher;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
 mod server_git_hub_pull_request_api;
 mod server_lifecycle_events;
+#[path = "forge/source_control_core/server_pull_request_utils.rs"]
+mod server_pull_request_utils;
 mod server_settings;
+#[path = "forge/source_control_core/server_source_control_provider.rs"]
+mod server_source_control_provider;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
@@ -207,6 +247,8 @@ mod speech {
     #[path = "platform.rs"]
     pub mod platform;
 }
+#[path = "vcs/git_index_stat.rs"]
+mod git_index_stat;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 #[path = "utils/subscribe_before_snapshot.rs"]
@@ -215,6 +257,8 @@ mod task_detail;
 mod task_folder;
 #[path = "tasks/task_rollup.rs"]
 mod task_rollup;
+#[path = "team/team_move.rs"]
+mod team_move;
 mod team_workspace;
 mod terminal_history;
 mod terminal_process;
@@ -245,6 +289,8 @@ mod usage_service;
 mod usage_summary;
 mod usage_transcript;
 mod vcs_branch;
+#[path = "vcs/vcs_project_config.rs"]
+mod vcs_project_config;
 mod vcs_status;
 mod vcs_write;
 mod webhook_deliveries;
@@ -253,6 +299,14 @@ mod webhook_template;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
 mod workflow_run;
+mod workflows {
+    #[path = "options.rs"]
+    pub mod options;
+    pub mod run_references;
+    pub mod workflow_agents;
+    #[allow(clippy::module_inception)]
+    pub mod workflows;
+}
 mod workspace;
 mod worktree_thread_ids;
 
@@ -538,8 +592,36 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
         Self(*stream.remote_addr())
     }
 }
+#[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
+mod checkpoint_untracked_blobs;
 mod keybindings_file;
+#[path = "workspace/layout_command_approvals.rs"]
+mod layout_command_approvals;
 mod milestones;
+#[path = "terminal/output_protocol.rs"]
+mod output_protocol;
+#[path = "forge/source_control_azure_devops/server_azure_dev_ops_diff.rs"]
+mod server_azure_dev_ops_diff;
+#[path = "forge/source_control_core/server_diff_file_revisions.rs"]
+mod server_diff_file_revisions;
+#[path = "forge/secret_provider_core/server_driver.rs"]
+mod server_driver;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
+mod server_forgejo_pull_requests;
+#[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
+mod server_git_lab_issue_json;
+#[path = "forge/source_control_core/server_issue_tracker.rs"]
+mod server_issue_tracker;
+#[path = "forge/source_control_core/server_pull_request_checks.rs"]
+mod server_pull_request_checks;
+#[path = "forge/source_control_core/server_pull_request_provider/mod.rs"]
+mod server_pull_request_provider;
+#[path = "triage/triage_prompt.rs"]
+mod triage_prompt;
+mod text_generation {
+    #[path = "text_generator_drivers.rs"]
+    pub mod text_generator_drivers;
+}
 
 #[cfg(test)]
 mod attach_serve_tests {
