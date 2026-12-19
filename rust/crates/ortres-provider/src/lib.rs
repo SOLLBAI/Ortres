@@ -65,6 +65,10 @@ pub mod opencode_usage_walk;
 pub mod pi_rpc;
 pub mod provider_core;
 pub mod provider_failure;
+pub mod provider_noname {
+    #[path = "server_api.rs"]
+    pub mod server_api;
+}
 pub mod provider_failure_text;
 pub mod provider_options;
 pub mod runtime_instructions;
