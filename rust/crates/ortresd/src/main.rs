@@ -586,6 +586,8 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
         Self(*stream.remote_addr())
     }
 }
+#[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
+mod checkpoint_untracked_blobs;
 mod keybindings_file;
 #[path = "workspace/layout_command_approvals.rs"]
 mod layout_command_approvals;
