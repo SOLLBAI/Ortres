@@ -607,6 +607,8 @@ mod server_driver;
 mod server_forgejo_pull_requests;
 #[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
 mod server_git_lab_issue_json;
+#[path = "forge/source_control_core/server_issue_tracker.rs"]
+mod server_issue_tracker;
 #[path = "triage/triage_prompt.rs"]
 mod triage_prompt;
 mod text_generation {
