@@ -23,6 +23,7 @@ pub mod js_text;
 pub mod keyed_lock;
 pub mod markdown_frontmatter;
 pub mod native_sqlite_worker;
+pub mod net;
 pub mod node_sqlite_client;
 pub mod orchestration_timing;
 pub mod ortres_env;
