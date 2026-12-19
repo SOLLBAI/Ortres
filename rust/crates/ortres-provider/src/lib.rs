@@ -78,6 +78,9 @@ pub mod provider_failure_text;
 pub mod provider_grok {
     pub mod server_probe_environment;
 }
+pub mod provider_omp {
+    pub mod settings;
+}
 pub mod provider_options;
 pub mod runtime_instructions;
 pub mod semver;
