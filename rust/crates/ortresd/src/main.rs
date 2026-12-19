@@ -87,6 +87,9 @@ mod forge {
     pub mod source_control_gitlab {
         pub mod shared_icon;
     }
+    pub mod source_control_forgejo {
+        pub mod shared_icon;
+    }
 }
 mod git;
 mod git_branch_run;
