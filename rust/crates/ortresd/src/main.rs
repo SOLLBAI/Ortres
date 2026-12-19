@@ -189,6 +189,8 @@ mod server_activation;
 mod server_git_hub_pull_request_api;
 mod server_lifecycle_events;
 mod server_settings;
+#[path = "forge/source_control_tanstack_source/server_tan_stack_source_auth_status.rs"]
+mod server_tan_stack_source_auth_status;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
