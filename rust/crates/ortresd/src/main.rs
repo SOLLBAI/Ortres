@@ -5,6 +5,8 @@ mod agent_session_json;
 mod agent_sessions;
 #[path = "provider/antigravity_callback.rs"]
 mod antigravity_callback;
+#[path = "provider/acp/antigravity_child_work/mod.rs"]
+mod antigravity_child_work;
 #[path = "provider/antigravity_cli_release.rs"]
 mod antigravity_cli_release;
 #[path = "provider/acp/antigravity_profile_paths.rs"]
