@@ -209,6 +209,7 @@ pub trait SourceControlHost: Send + Sync {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -463,9 +464,12 @@ mod tests {
             input: SourceControlGitRemoteBranch,
             local_branch: String,
         ) -> Pin<Box<dyn Future<Output = Result<(), Value>> + Send + '_>> {
-            ready(Ok({
-                let _ = (input, local_branch);
-            }))
+            ready({
+                {
+                    let _ = (input, local_branch);
+                };
+                Ok(())
+            })
         }
 
         fn fetch_remote_tracking_branch(
