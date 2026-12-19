@@ -104,6 +104,10 @@ pub mod server_acp_session_router;
 pub mod server_attachment_prompt;
 #[path = "provider_acp/server_client_policy.rs"]
 pub mod server_client_policy;
+#[path = "provider_acp/server_elicitation_form.rs"]
+pub mod server_elicitation_form;
+#[path = "provider_acp/server_native_acp_mcp_bridge.rs"]
+pub mod server_native_acp_mcp_bridge;
 #[path = "provider_pi/server_commands.rs"]
 pub mod server_commands;
 #[path = "provider_cursor/server_cursor_sdk_catalog.rs"]
