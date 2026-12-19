@@ -42,6 +42,8 @@ const withEnvironment = <A, E>(
     readonly binary: boolean;
     /** Contents of ortresd-version.json next to the binary; null for none. */
     readonly versionFile?: string | null;
+    /** Contents of policy.json next to the binary; null (the default) for none. */
+    readonly policy?: string | null;
     readonly isPackaged?: boolean;
   },
   body: (context: {
@@ -75,6 +77,13 @@ const withEnvironment = <A, E>(
         );
       }
     }
+    if (options.policy !== undefined && options.policy !== null) {
+      yield* fileSystem.makeDirectory(binaryDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(binaryDir, DesktopOrtresd.POLICY_FILE),
+        options.policy,
+      );
+    }
     const sessionFallback = yield* Ref.make(false);
     return yield* body({ sessionFallback, resourcesPath, binaryPath }).pipe(
       Effect.provideService(HostProcess.Environment, env),
@@ -102,13 +111,275 @@ const withEnvironment = <A, E>(
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
-const OPTED_IN = { [DesktopOrtresd.OPT_IN_ENV]: "1" };
+const OPTED_IN = { [DesktopOrtresd.SWITCH_ENV]: "1" };
+const PREVIEW_POLICY = '{"defaultOn":true,"forceOff":false}\n';
+const STABLE_POLICY = '{"defaultOn":false,"forceOff":false}\n';
+const FORCE_OFF_POLICY = '{"defaultOn":true,"forceOff":true}\n';
+
+const writeMarker = Effect.gen(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const fileSystem = yield* FileSystem.FileSystem;
+  yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+  yield* fileSystem.writeFileString(DesktopOrtresd.fallbackMarkerPath(environment), "crashed\n");
+});
+
+const BASE_INPUT: Parameters<typeof DesktopOrtresd.decide>[0] = {
+  policy: Option.some({ defaultOn: true, forceOff: false }),
+  backend: "local",
+  mtls: false,
+  sessionFallback: false,
+  env: undefined,
+  setting: "default",
+  fallbackMarker: false,
+};
+
+describe("DesktopOrtresd.decide", () => {
+  const rows: ReadonlyArray<{
+    readonly name: string;
+    readonly input: Partial<Parameters<typeof DesktopOrtresd.decide>[0]>;
+    readonly expected: DesktopOrtresd.OrtresdDecision;
+  }> = [
+    {
+      name: "1. forceOff wins over the env var and the setting",
+      input: {
+        policy: Option.some({ defaultOn: true, forceOff: true }),
+        env: "on",
+        setting: "on",
+      },
+      expected: { enabled: false, rule: "force-off" },
+    },
+    {
+      name: "1. an unreadable policy counts as forceOff",
+      input: { policy: Option.none(), env: "on", setting: "on" },
+      expected: { enabled: false, rule: "policy-invalid" },
+    },
+    {
+      name: "CUT7 exclusion: a WSL backend stays off with the env var on",
+      input: { backend: "wsl", env: "on" },
+      expected: { enabled: false, rule: "backend-wsl" },
+    },
+    {
+      name: "CUT7 exclusion: an SSH backend stays off with the setting on",
+      input: { backend: "ssh", setting: "on" },
+      expected: { enabled: false, rule: "backend-ssh" },
+    },
+    {
+      name: "CUT7 exclusion: local mTLS stays off with the env var on",
+      input: { mtls: true, env: "on" },
+      expected: { enabled: false, rule: "mtls" },
+    },
+    {
+      name: "a fallback earlier in this session stays off with the env var on",
+      input: { sessionFallback: true, env: "on" },
+      expected: { enabled: false, rule: "session-fallback" },
+    },
+    {
+      name: "2. env 1 wins over the setting off and the marker",
+      input: {
+        policy: Option.some({ defaultOn: false, forceOff: false }),
+        env: "on",
+        setting: "off",
+        fallbackMarker: true,
+      },
+      expected: { enabled: true, rule: "env" },
+    },
+    {
+      name: "2. env 0 wins over the setting on and defaultOn",
+      input: { env: "off", setting: "on" },
+      expected: { enabled: false, rule: "env" },
+    },
+    {
+      name: "3. setting on wins over the marker and a stable default",
+      input: {
+        policy: Option.some({ defaultOn: false, forceOff: false }),
+        setting: "on",
+        fallbackMarker: true,
+      },
+      expected: { enabled: true, rule: "setting" },
+    },
+    {
+      name: "3. setting off wins over a preview default",
+      input: { setting: "off" },
+      expected: { enabled: false, rule: "setting" },
+    },
+    {
+      name: "4. the fallback marker wins over defaultOn",
+      input: { fallbackMarker: true },
+      expected: { enabled: false, rule: "fallback-marker" },
+    },
+    {
+      name: "5. defaultOn true (preview)",
+      input: {},
+      expected: { enabled: true, rule: "default" },
+    },
+    {
+      name: "5. defaultOn false (stable, or no policy file)",
+      input: { policy: Option.some(DesktopOrtresd.MISSING_POLICY) },
+      expected: { enabled: false, rule: "default" },
+    },
+  ];
+  it.each(rows)("$name", (row) => {
+    assert.deepStrictEqual(DesktopOrtresd.decide({ ...BASE_INPUT, ...row.input }), row.expected);
+  });
+
+  it("reads ORTRES_ORTRESD, then the legacy ORTRES_EXPERIMENTAL_ORTRESD", () => {
+    const { SWITCH_ENV, LEGACY_SWITCH_ENV, envSwitch } = DesktopOrtresd;
+    assert.isUndefined(envSwitch({}));
+    assert.isUndefined(envSwitch({ [SWITCH_ENV]: "" }));
+    assert.isUndefined(envSwitch({ [SWITCH_ENV]: "maybe" }));
+    for (const value of ["1", "true", " ON "])
+      assert.equal(envSwitch({ [SWITCH_ENV]: value }), "on");
+    for (const value of ["0", "false", "off"])
+      assert.equal(envSwitch({ [SWITCH_ENV]: value }), "off");
+    assert.equal(envSwitch({ [LEGACY_SWITCH_ENV]: "1" }), "on");
+    assert.equal(envSwitch({ [LEGACY_SWITCH_ENV]: "0" }), "off");
+    assert.equal(envSwitch({ [SWITCH_ENV]: "0", [LEGACY_SWITCH_ENV]: "1" }), "off");
+    assert.equal(envSwitch({ [SWITCH_ENV]: "junk", [LEGACY_SWITCH_ENV]: "1" }), "on");
+  });
+
+  it("parses only a complete policy file", () => {
+    assert.deepStrictEqual(Option.getOrThrow(DesktopOrtresd.parsePolicy(PREVIEW_POLICY)), {
+      defaultOn: true,
+      forceOff: false,
+    });
+    for (const text of ["", "{}", '{"defaultOn":true}', '{"defaultOn":"yes","forceOff":false}']) {
+      assert.isTrue(Option.isNone(DesktopOrtresd.parsePolicy(text)), text);
+    }
+  });
+
+  it("logs the decision and its rule, and a missing binary", () => {
+    assert.equal(
+      DesktopOrtresd.decisionLogLine({ enabled: true, rule: "default" }),
+      "ortresd on (rule: default)",
+    );
+    assert.equal(
+      DesktopOrtresd.decisionLogLine({ enabled: false, rule: "force-off" }),
+      "ortresd off (rule: force-off)",
+    );
+    assert.equal(
+      DesktopOrtresd.decisionLogLine({ enabled: true, rule: "env" }, true),
+      "ortresd off (rule: env, binary missing)",
+    );
+  });
+});
 
 describe("DesktopOrtresd.resolveLaunch", () => {
+  it.effect("a preview build runs ortresd by default and a stable build does not", () =>
+    Effect.gen(function* () {
+      for (const [policy, on] of [
+        [PREVIEW_POLICY, true],
+        [STABLE_POLICY, false],
+      ] as const) {
+        yield* withEnvironment({}, { binary: true, policy }, ({ sessionFallback }) =>
+          DesktopOrtresd.resolveLaunch({
+            backend: "local",
+            sessionFallback,
+            setting: "default",
+          }).pipe(Effect.map((launch) => assert.equal(Option.isSome(launch), on, policy))),
+        );
+      }
+    }),
+  );
+
+  it.effect("forceOff keeps a preview build off with the env var and the setting on", () =>
+    withEnvironment(OPTED_IN, { binary: true, policy: FORCE_OFF_POLICY }, ({ sessionFallback }) =>
+      Effect.gen(function* () {
+        const launch = yield* DesktopOrtresd.resolveLaunch({
+          backend: "local",
+          sessionFallback,
+          setting: "on",
+        });
+        assert.isTrue(Option.isNone(launch));
+      }),
+    ),
+  );
+
+  it.effect("an unreadable policy file keeps ortresd off", () =>
+    withEnvironment(OPTED_IN, { binary: true, policy: "not json" }, ({ sessionFallback }) =>
+      Effect.gen(function* () {
+        const launch = yield* DesktopOrtresd.resolveLaunch({
+          backend: "local",
+          sessionFallback,
+          setting: "on",
+        });
+        assert.isTrue(Option.isNone(launch));
+      }),
+    ),
+  );
+
+  it.effect("each off switch turns a preview build off without reinstalling", () =>
+    Effect.gen(function* () {
+      for (const [env, setting] of [
+        [{ [DesktopOrtresd.SWITCH_ENV]: "0" }, "on"],
+        [{ [DesktopOrtresd.LEGACY_SWITCH_ENV]: "0" }, "default"],
+        [{}, "off"],
+      ] as const) {
+        yield* withEnvironment(
+          env,
+          { binary: true, policy: PREVIEW_POLICY },
+          ({ sessionFallback }) =>
+            DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback, setting }).pipe(
+              Effect.map((launch) =>
+                assert.isTrue(Option.isNone(launch), `${JSON.stringify(env)} ${setting}`),
+              ),
+            ),
+        );
+      }
+    }),
+  );
+
+  it.effect("the setting turns a stable build on, also past the fallback marker", () =>
+    withEnvironment({}, { binary: true, policy: STABLE_POLICY }, ({ sessionFallback }) =>
+      Effect.gen(function* () {
+        yield* writeMarker;
+        const launch = yield* DesktopOrtresd.resolveLaunch({
+          backend: "local",
+          sessionFallback,
+          setting: "on",
+        });
+        assert.isTrue(Option.isSome(launch));
+      }),
+    ),
+  );
+
+  it.effect("the fallback marker turns a preview build off by default", () =>
+    withEnvironment({}, { binary: true, policy: PREVIEW_POLICY }, ({ sessionFallback }) =>
+      Effect.gen(function* () {
+        yield* writeMarker;
+        const launch = yield* DesktopOrtresd.resolveLaunch({
+          backend: "local",
+          sessionFallback,
+          setting: "default",
+        });
+        assert.isTrue(Option.isNone(launch));
+      }),
+    ),
+  );
+
+  it.effect("the legacy env var still turns ortresd on", () =>
+    withEnvironment(
+      { [DesktopOrtresd.LEGACY_SWITCH_ENV]: "1" },
+      { binary: true },
+      ({ sessionFallback }) =>
+        Effect.gen(function* () {
+          const launch = yield* DesktopOrtresd.resolveLaunch({
+            backend: "local",
+            sessionFallback,
+            setting: "default",
+          });
+          assert.isTrue(Option.isSome(launch));
+        }),
+    ),
+  );
+
   it.effect("is off without the opt-in, even with the binary present", () =>
     withEnvironment({}, { binary: true }, ({ sessionFallback }) =>
       Effect.gen(function* () {
-        const launch = yield* DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback });
+        const launch = yield* DesktopOrtresd.resolveLaunch({
+          backend: "local",
+          sessionFallback,
+          setting: "default",
+        });
         assert.isTrue(Option.isNone(launch));
       }),
     ),
@@ -118,7 +389,11 @@ describe("DesktopOrtresd.resolveLaunch", () => {
     withEnvironment(OPTED_IN, { binary: true }, ({ sessionFallback, resourcesPath }) =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        const launch = yield* DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback });
+        const launch = yield* DesktopOrtresd.resolveLaunch({
+          backend: "local",
+          sessionFallback,
+          setting: "default",
+        });
         assert.equal(
           Option.getOrThrow(launch).binaryPath,
           path.join(resourcesPath, "ortresd", "ortresd"),
@@ -133,7 +408,11 @@ describe("DesktopOrtresd.resolveLaunch", () => {
       Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
-        const launch = yield* DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback });
+        const launch = yield* DesktopOrtresd.resolveLaunch({
+          backend: "local",
+          sessionFallback,
+          setting: "default",
+        });
         assert.isTrue(Option.isNone(launch));
         assert.isTrue(yield* Ref.get(sessionFallback));
         assert.equal(
@@ -152,7 +431,11 @@ describe("DesktopOrtresd.resolveLaunch", () => {
             OPTED_IN,
             { binary: true, versionFile, isPackaged },
             ({ sessionFallback }) =>
-              DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback }).pipe(
+              DesktopOrtresd.resolveLaunch({
+                backend: "local",
+                sessionFallback,
+                setting: "default",
+              }).pipe(
                 Effect.map((launch) => {
                   assert.isTrue(Option.isNone(launch), `${isPackaged} ${versionFile}`);
                 }),
@@ -170,7 +453,11 @@ describe("DesktopOrtresd.resolveLaunch", () => {
       ({ sessionFallback, binaryPath }) =>
         Effect.gen(function* () {
           const launch = Option.getOrThrow(
-            yield* DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback }),
+            yield* DesktopOrtresd.resolveLaunch({
+              backend: "local",
+              sessionFallback,
+              setting: "default",
+            }),
           );
           assert.equal(launch.binaryPath, binaryPath);
           assert.isUndefined(launch.expectedVersion);
@@ -182,7 +469,11 @@ describe("DesktopOrtresd.resolveLaunch", () => {
   it.effect("a dev build with a version file checks it", () =>
     withEnvironment(OPTED_IN, { binary: true, isPackaged: false }, ({ sessionFallback }) =>
       Effect.gen(function* () {
-        const launch = yield* DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback });
+        const launch = yield* DesktopOrtresd.resolveLaunch({
+          backend: "local",
+          sessionFallback,
+          setting: "default",
+        });
         assert.equal(Option.getOrThrow(launch).expectedVersion, EXPECTED_VERSION);
       }),
     ),
@@ -192,7 +483,11 @@ describe("DesktopOrtresd.resolveLaunch", () => {
     withEnvironment(OPTED_IN, { binary: true }, ({ sessionFallback }) =>
       Effect.gen(function* () {
         for (const backend of ["wsl", "ssh"] as const) {
-          const launch = yield* DesktopOrtresd.resolveLaunch({ backend, sessionFallback });
+          const launch = yield* DesktopOrtresd.resolveLaunch({
+            backend,
+            sessionFallback,
+            setting: "default",
+          });
           assert.isTrue(Option.isNone(launch), backend);
         }
       }),
@@ -208,7 +503,11 @@ describe("DesktopOrtresd.resolveLaunch", () => {
         { ORTRES_TLS_CA: "/certs/ca.pem" },
       ]) {
         yield* withEnvironment({ ...OPTED_IN, ...env }, { binary: true }, ({ sessionFallback }) =>
-          DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback }).pipe(
+          DesktopOrtresd.resolveLaunch({
+            backend: "local",
+            sessionFallback,
+            setting: "default",
+          }).pipe(
             Effect.map((launch) => assert.isTrue(Option.isNone(launch), JSON.stringify(env))),
           ),
         );
@@ -217,9 +516,11 @@ describe("DesktopOrtresd.resolveLaunch", () => {
         { ...OPTED_IN, ORTRES_MTLS: "false" },
         { binary: true },
         ({ sessionFallback }) =>
-          DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback }).pipe(
-            Effect.map((launch) => assert.isTrue(Option.isSome(launch))),
-          ),
+          DesktopOrtresd.resolveLaunch({
+            backend: "local",
+            sessionFallback,
+            setting: "default",
+          }).pipe(Effect.map((launch) => assert.isTrue(Option.isSome(launch)))),
       );
     }),
   );
@@ -227,19 +528,27 @@ describe("DesktopOrtresd.resolveLaunch", () => {
   it.effect("is off when the binary is missing", () =>
     withEnvironment(OPTED_IN, { binary: false }, ({ sessionFallback }) =>
       Effect.gen(function* () {
-        const launch = yield* DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback });
+        const launch = yield* DesktopOrtresd.resolveLaunch({
+          backend: "local",
+          sessionFallback,
+          setting: "default",
+        });
         assert.isTrue(Option.isNone(launch));
       }),
     ),
   );
 
   it.effect("a fallback writes the per-version marker and turns ortresd off", () =>
-    withEnvironment(OPTED_IN, { binary: true }, ({ sessionFallback }) =>
+    withEnvironment(OPTED_IN, { binary: true, policy: PREVIEW_POLICY }, ({ sessionFallback }) =>
       Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const launch = Option.getOrThrow(
-          yield* DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback }),
+          yield* DesktopOrtresd.resolveLaunch({
+            backend: "local",
+            sessionFallback,
+            setting: "default",
+          }),
         );
         yield* launch.onFallback("exit-bind");
 
@@ -247,18 +556,29 @@ describe("DesktopOrtresd.resolveLaunch", () => {
         assert.equal(yield* fileSystem.readFileString(markerPath), "exit-bind\n");
         assert.isTrue(yield* Ref.get(sessionFallback));
         assert.isTrue(
-          Option.isNone(yield* DesktopOrtresd.resolveLaunch({ backend: "local", sessionFallback })),
-        );
-        // A new session (fresh in-memory flag) still sees the marker.
-        const freshSession = yield* Ref.make(false);
-        assert.isTrue(
           Option.isNone(
             yield* DesktopOrtresd.resolveLaunch({
               backend: "local",
-              sessionFallback: freshSession,
+              sessionFallback,
+              setting: "default",
             }),
           ),
         );
+        // A new session (fresh in-memory flag) still sees the marker over a preview
+        // build's default; the env var (rule 2) is above the marker (rule 4).
+        const freshLaunch = (env: NodeJS.ProcessEnv) =>
+          Ref.make(false).pipe(
+            Effect.flatMap((freshSession) =>
+              DesktopOrtresd.resolveLaunch({
+                backend: "local",
+                sessionFallback: freshSession,
+                setting: "default",
+              }),
+            ),
+            Effect.provideService(HostProcess.Environment, env),
+          );
+        assert.isTrue(Option.isNone(yield* freshLaunch({})));
+        assert.isTrue(Option.isSome(yield* freshLaunch(OPTED_IN)));
       }),
     ),
   );
