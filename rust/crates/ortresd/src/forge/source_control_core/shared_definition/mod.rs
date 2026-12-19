@@ -3,6 +3,8 @@
 //! Ported from `packages/source-control-core/src/shared/definition.ts` lines 1–405.
 //! Part 1 holds shared types and mod lines for other parts.
 
+pub mod http_url;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 

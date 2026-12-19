@@ -67,6 +67,7 @@ mod forge {
         pub mod shared_definition;
     }
     pub mod ssh {
+        pub mod auth;
         pub mod errors;
     }
     pub mod source_control_azure_devops {

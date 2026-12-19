@@ -5,6 +5,8 @@
 //! The contract types used by these shared declarations are not generated in `ortres-types`; the
 //! local mirrors below follow the shapes in `packages/contracts/src/pullRequest.ts`.
 
+pub mod provider_diff_file_contents;
+
 use std::fmt;
 use std::sync::LazyLock;
 
