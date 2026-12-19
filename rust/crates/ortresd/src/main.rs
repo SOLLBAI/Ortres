@@ -61,6 +61,7 @@ mod file_search;
 mod forge {
     pub mod source_control_core {
         pub mod server_driver;
+        pub mod server_issue_tracker;
         pub mod server_issue_tracker_host;
         pub mod server_merge_message;
         pub mod server_source_control_rate_limit;
@@ -90,6 +91,7 @@ mod forge {
         pub mod shared_reference_autolinks;
     }
     pub mod issue_tracker_linear {
+        pub mod server_linear_api;
         pub mod shared_issue_url;
     }
     pub mod source_control_gitlab {
@@ -108,6 +110,7 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod issue_tracker_vikunja {
+        pub mod server_vikunja_api;
         pub mod shared_issue_url;
     }
 }
@@ -195,11 +198,15 @@ mod provider {
     pub mod claude_usage_limits;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
+    #[path = "codex_model_catalog.rs"]
+    pub mod codex_model_catalog;
     pub mod drivers {
         pub mod claude_skill_dispatch;
     }
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
+    #[path = "provider_maintenance_command_coordinator.rs"]
+    pub mod provider_maintenance_command_coordinator;
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     #[path = "unavailable_provider_snapshot.rs"]
@@ -218,6 +225,8 @@ mod reset_credit_coordinator;
 #[path = "resource_monitor/resource_attribution.rs"]
 mod resource_attribution;
 mod resource_monitor {
+    #[path = "host_resources.rs"]
+    pub mod host_resources;
     pub mod model;
     pub mod native_monitor_client;
     pub mod resource_monitor_binary;
