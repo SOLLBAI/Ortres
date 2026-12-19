@@ -198,6 +198,8 @@ mod speech {
     #[path = "platform.rs"]
     pub mod platform;
 }
+#[path = "vcs/git_index_stat.rs"]
+mod git_index_stat;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 #[path = "utils/subscribe_before_snapshot.rs"]
