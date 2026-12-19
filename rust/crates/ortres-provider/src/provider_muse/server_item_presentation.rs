@@ -409,10 +409,11 @@ mod tests {
         match (actual, expected) {
             (Value::Object(actual), Value::Object(expected)) => {
                 for (key, expected_value) in expected {
-                    let actual_value = actual
-                        .get(key)
-                        .unwrap_or_else(|| panic!("missing key {key} in {actual:?}"));
-                    assert_match_object(actual_value, expected_value);
+                    let actual_value = actual.get(key);
+                    assert!(actual_value.is_some(), "missing key {key} in {actual:?}");
+                    if let Some(actual_value) = actual_value {
+                        assert_match_object(actual_value, expected_value);
+                    }
                 }
             }
             (Value::Array(actual), Value::Array(expected)) => {
