@@ -1,0 +1,54 @@
+# Scenario suite: Node vs ortresd
+
+Replays real user flows over the same WebSocket RPC API against both servers and compares the
+results. The Node server is `apps/server/src/bin.ts`; `ortresd` runs it as a sidecar the same way
+the shipped binary does. Each backend gets a fresh data directory, a fresh git workspace, and the
+free `Replay (dev)` ACP agent, so the suite needs no model or network access.
+
+## Run
+
+```sh
+# Both servers, with output comparison:
+node rust/tools/scenarios/run.mjs \
+  --backend both \
+  --ortresd rust/target/release/ortresd
+
+# One server while developing:
+node rust/tools/scenarios/run.mjs --backend node
+node rust/tools/scenarios/run.mjs --backend ortresd --ortresd rust/target/debug/ortresd
+
+# One flow and a machine-readable report:
+node rust/tools/scenarios/run.mjs --flows approval-and-diff --out results.json
+```
+
+The runner exits `0` only when every selected flow passes on every selected backend and, with
+`--backend both`, the normalized step outputs match. `--verbose` prints server logs and stack
+traces; `--keep` keeps the temporary data directories.
+
+## Flows
+
+| Flow                         | What it drives                                                                                                                                                       |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open-project-dispatch-turn` | Create a project, list and read its files, launch a thread with a replay model, wait for the turn, dispatch a second message, and compare both thread projections.   |
+| `approval-and-diff`          | Launch an approval-mode thread, wait for the pending runtime request, edit a workspace file, accept the request, then compare `getTurnDiff` and `getFullThreadDiff`. |
+| `switch-branch`              | `vcs.createRef` with `switchRef`, `vcs.switchRef` back to `main`, and `vcs.listRefs`, checking the repository's `HEAD` after each write.                             |
+| `terminal-command`           | Open a PTY in the first flow's thread, observe its snapshot, write `echo scenario-terminal-ok`, wait for the output, and close it.                                   |
+
+## Architecture
+
+- `run.mjs` parses flags, starts each backend sequentially, runs the flows, normalizes outputs,
+  and compares Node's steps with ortresd's. It also writes the optional JSON report.
+- `harness.mjs` owns process and protocol plumbing: sanitized environment, git fixture creation,
+  `settings.json` seeding for `devReplay`, server startup and shutdown, token/ticket auth, a raw
+  Effect RPC WebSocket client (streaming chunks are acknowledged), value normalization, and deep
+  equality.
+- `flows.mjs` describes the user flows as deterministic operations. IDs are fixed per flow so
+  both backends receive identical requests; thread streams are read event-driven with
+  `orchestration.subscribeThread` rather than by polling.
+- Volatile values (temporary paths, timestamps, PIDs, generated IDs) are masked by
+  `createNormalizer`; everything else must match byte-for-byte at the JSON level. Each flow also
+  asserts its own expected outcome, so a flow cannot pass by returning the same broken result on
+  both servers.
+
+The suite uses only Node built-ins and runs on Linux, macOS, and Windows. CI runs it on the Linux
+job of `.github/workflows/rust-workspace.yml` after the release `ortresd` build.
