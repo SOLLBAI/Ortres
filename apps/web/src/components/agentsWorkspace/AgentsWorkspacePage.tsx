@@ -97,7 +97,13 @@ import { groupActivityEvents } from "./teamActivity";
 import { conversationHeaderTabs } from "./conversationTabs";
 import { restoreRemovedAgentWithFreeName } from "./workspaceState";
 import { queuedTasks } from "./taskQueue";
-import { otherProjectRows, useOtherProjectWorkspaces, withProjectName } from "./otherProjectRows";
+import {
+  orderRowsByProject,
+  otherProjectRows,
+  rememberProjectState,
+  useOtherProjectWorkspaces,
+  withProjectName,
+} from "./otherProjectRows";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import { type AgentStatus, type AgentsWorkspaceState, type WorkspaceAgent } from "./types";
@@ -417,6 +423,7 @@ function AgentsWorkspaceLayout({
         (member) => modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
         group,
         (member) => providerOptionFor(providerOptions, member.providerInstanceId),
+        state.groupRequests,
       );
       return {
         ...lastMessage(group.id),
@@ -454,6 +461,7 @@ function AgentsWorkspaceLayout({
           (member) => modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
           undefined,
           (member) => providerOptionFor(providerOptions, member.providerInstanceId),
+          state.groupRequests,
         ),
       }));
     const ownRows = [...groupRows, ...agentRows];
@@ -477,16 +485,31 @@ function AgentsWorkspaceLayout({
   // Every folder's teams and agents share one list; the other folders' rows are read-only
   // summaries that switch the page to their project when opened.
   const otherWorkspaces = useOtherProjectWorkspaces(projectChoices, selectedProjectKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps this folder's rows on screen while the page remounts for another folder
+  useEffect(() => {
+    rememberProjectState(selectedProjectKey, state);
+  }, [selectedProjectKey, state]);
   const listRows = useMemo<ReadonlyArray<ConversationRow>>(
-    () => [
-      ...rows,
-      ...otherWorkspaces.flatMap((entry) =>
-        otherProjectRows(entry, (memberCount, taskCount) =>
-          teamSubtitle(gt, memberCount, taskCount),
+    () =>
+      orderRowsByProject(projectChoices, selectedProjectKey, rows, otherWorkspaces, (entry) =>
+        otherProjectRows(
+          entry,
+          (memberCount, taskCount) => teamSubtitle(gt, memberCount, taskCount),
+          (members, other, group) => {
+            const visible = visibleWorkspaceState(other);
+            return teamSessions(
+              members,
+              visible.tasks,
+              (member) =>
+                modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
+              group,
+              (member) => providerOptionFor(providerOptions, member.providerInstanceId),
+              other.groupRequests,
+            );
+          },
         ),
       ),
-    ],
-    [gt, otherWorkspaces, rows],
+    [gt, otherWorkspaces, projectChoices, providerOptions, rows, selectedProjectKey],
   );
 
   const deletedRows = useMemo<ReadonlyArray<DeletedConversationRow>>(() => {
