@@ -90,6 +90,7 @@ pub mod provider_omp {
     pub mod settings;
 }
 pub mod provider_options;
+pub mod provider_pi;
 pub mod runtime_instructions;
 pub mod semver;
 #[path = "provider_acp/server_acp_session_router/mod.rs"]

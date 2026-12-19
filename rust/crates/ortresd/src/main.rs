@@ -69,16 +69,18 @@ mod forge {
     pub mod ssh {
         pub mod errors;
     }
+    pub mod source_control_azure_devops {
+        pub mod server_azure_dev_ops_change_request_template;
+        #[path = "server_azure_dev_ops_issue_json/mod.rs"]
+        pub mod server_azure_dev_ops_issue_json;
+        pub mod shared_icon;
+    }
     pub mod source_control_gitcafe {
         pub mod shared_icon;
     }
     pub mod source_control_tanstack_source {
         #[path = "server_tan_stack_source_listing.rs"]
         pub mod server_tan_stack_source_listing;
-        pub mod shared_icon;
-    }
-    pub mod source_control_azure_devops {
-        pub mod server_azure_dev_ops_change_request_template;
         pub mod shared_icon;
     }
     pub mod source_control_github {
@@ -232,12 +234,16 @@ mod scheduling {
 mod server_activation;
 #[path = "forge/source_control_azure_devops/server_azure_cli_launcher.rs"]
 mod server_azure_cli_launcher;
+#[path = "forge/source_control_azure_devops/server_azure_dev_ops_blob_zip.rs"]
+mod server_azure_dev_ops_blob_zip;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
 mod server_git_hub_pull_request_api;
 mod server_lifecycle_events;
 #[path = "forge/source_control_core/server_pull_request_utils.rs"]
 mod server_pull_request_utils;
 mod server_settings;
+#[path = "forge/source_control_core/server_source_control_host.rs"]
+mod server_source_control_host;
 #[path = "forge/source_control_core/server_source_control_provider.rs"]
 mod server_source_control_provider;
 mod settings_models;
