@@ -6,3 +6,4 @@ pub mod server_instance_environment;
 pub mod server_model_catalog;
 pub mod server_provider_auth_flow;
 pub mod server_provider_event_loggers;
+pub mod server_text_generation_utils;
