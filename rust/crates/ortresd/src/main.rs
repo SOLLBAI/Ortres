@@ -193,6 +193,8 @@ mod provider {
     pub mod claude_usage_limits;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
+    #[path = "codex_model_catalog.rs"]
+    pub mod codex_model_catalog;
     pub mod drivers {
         pub mod claude_skill_dispatch;
     }
