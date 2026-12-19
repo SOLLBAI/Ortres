@@ -38,6 +38,7 @@ pub mod markdown_ordered_list_numbers;
 pub mod markdown_windows_paths;
 pub mod media_preview;
 pub mod native_sqlite_worker;
+pub mod net;
 pub mod node_sqlite_client;
 pub mod oauth_scope;
 pub mod orchestration_timing;
