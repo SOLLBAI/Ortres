@@ -587,6 +587,8 @@ mod milestones;
 mod server_diff_file_revisions;
 #[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
 mod server_forgejo_pull_requests;
+#[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
+mod server_git_lab_issue_json;
 
 #[cfg(test)]
 mod attach_serve_tests {
