@@ -185,6 +185,8 @@ mod scheduling {
     pub mod due_hint;
 }
 mod server_activation;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
+mod server_forgejo_pull_requests;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
 mod server_git_hub_pull_request_api;
 mod server_lifecycle_events;
