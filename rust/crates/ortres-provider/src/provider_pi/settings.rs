@@ -102,6 +102,7 @@ pub const ENABLED_HIDDEN: bool = true;
 pub const CUSTOM_MODELS_HIDDEN: bool = true;
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
