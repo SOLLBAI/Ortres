@@ -82,6 +82,9 @@ mod forge {
     pub mod issue_tracker_linear {
         pub mod shared_issue_url;
     }
+    pub mod source_control_gitlab {
+        pub mod shared_icon;
+    }
 }
 mod git;
 mod git_branch_run;
