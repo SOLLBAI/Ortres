@@ -89,6 +89,8 @@ pub mod runtime_instructions;
 pub mod semver;
 #[path = "provider_core/server_attachment_prompt.rs"]
 pub mod server_attachment_prompt;
+#[path = "provider_pi/server_commands.rs"]
+pub mod server_commands;
 #[path = "provider_cursor/server_cursor_sdk_catalog.rs"]
 pub mod server_cursor_sdk_catalog;
 #[path = "provider_acp_registry/server_extension_binary.rs"]
