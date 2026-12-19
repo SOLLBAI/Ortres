@@ -4,7 +4,15 @@
 //! parser and workflow planner).
 //!
 //! Lines 321–597 (`extractMermaidBlock`, `layoutWorkflowNodes`, `validateWorkflow`,
-//! `delegationManagers`) live in part 2 (#2121); add its `mod` line here when it lands.
+//! `delegationManagers`) live in part 2 (#2121); and are now in workflow_extract.rs.
+
+pub mod workflow_extract;
+
+pub use workflow_extract::{
+    DEFAULT_WORKFLOW_LIMITS, WORKFLOW_MAX_ROWS_PER_COLUMN, WorkflowIssue, WorkflowIssueCode,
+    WorkflowLimits, WorkflowLink as WorkflowExtractLink, delegation_managers,
+    extract_mermaid_block, layout_workflow_nodes, validate_workflow,
+};
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;
