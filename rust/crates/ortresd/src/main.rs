@@ -626,6 +626,7 @@ mod server_tan_stack_source_auth_status;
 mod triage_prompt;
 #[path = "scheduled_tasks/webhook_filter.rs"]
 mod webhook_filter;
+mod zip_archive;
 mod text_generation {
     #[path = "text_generator_drivers.rs"]
     pub mod text_generator_drivers;
