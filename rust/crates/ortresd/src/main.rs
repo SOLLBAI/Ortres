@@ -264,6 +264,9 @@ mod speech {
 mod git_index_stat;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
+mod agent_assets {
+    pub mod skill_library;
+}
 #[path = "utils/subscribe_before_snapshot.rs"]
 mod subscribe_before_snapshot;
 mod task_detail;
