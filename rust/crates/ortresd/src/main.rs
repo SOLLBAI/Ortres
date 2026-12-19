@@ -284,6 +284,7 @@ mod workflows {
 }
 mod workspace;
 mod worktree_thread_ids;
+mod zip_archive;
 
 use anyhow::{Context, bail};
 use axum::Router;
