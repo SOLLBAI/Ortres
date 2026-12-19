@@ -580,6 +580,8 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 }
 mod keybindings_file;
 mod milestones;
+#[path = "forge/source_control_core/server_diff_file_revisions.rs"]
+mod server_diff_file_revisions;
 
 #[cfg(test)]
 mod attach_serve_tests {
