@@ -439,6 +439,7 @@ pub fn blob_content(bytes: &[u8]) -> Option<Value> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
