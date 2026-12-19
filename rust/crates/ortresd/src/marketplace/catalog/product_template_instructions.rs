@@ -1076,6 +1076,7 @@ pub fn find_marketplace_item(item_id: &str) -> Option<&'static Value> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
