@@ -92,6 +92,8 @@ mod iso;
 mod keybinding_shortcut;
 mod keybinding_when;
 mod keybindings_config;
+#[path = "workspace/layout_command_approvals.rs"]
+mod layout_command_approvals;
 mod legacy_server_owner;
 mod lenient_json;
 mod linked_threads;
