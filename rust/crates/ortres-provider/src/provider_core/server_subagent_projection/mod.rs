@@ -531,17 +531,11 @@ mod tests {
         // Ported from subagentProjection.test.ts.
         let emoji = "\u{1F600}";
         assert_eq!(
-            title(&format!(
-                "{} and more work.",
-                format!("{}{}", "a".repeat(68), emoji)
-            )),
+            title(&format!("{}{emoji} and more work.", "a".repeat(68))),
             format!("{}...", "a".repeat(68))
         );
         assert_eq!(
-            title(&format!(
-                "{} and more work.",
-                format!("{}{}", "a".repeat(67), emoji)
-            )),
+            title(&format!("{}{emoji} and more work.", "a".repeat(67))),
             format!("{}{}...", "a".repeat(67), emoji)
         );
     }
