@@ -16,6 +16,7 @@ pub mod desktop_app_control;
 pub mod desktop_bootstrap_token;
 pub mod dev_proxy;
 pub mod diff_cut_lines;
+pub mod drainable_worker;
 pub mod git_config;
 pub mod git_patch_path;
 pub mod git_remote;
