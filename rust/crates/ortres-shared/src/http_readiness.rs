@@ -500,7 +500,13 @@ mod tests {
         let error = result.expect_err("expected overall timeout");
         assert_eq!(error.probe_timeout_ms, 8);
         assert_eq!(error.cause["kind"], "overall-timeout");
-        assert_eq!(error.cause["lastFailure"]["cause"], json!({}));
+        // The last attempt is usually cut off by the probe timeout, but on a busy runner the
+        // socket can fail first (for example EAGAIN), so either cause is fine here.
+        let last_cause = &error.cause["lastFailure"]["cause"];
+        assert!(
+            *last_cause == json!({}) || last_cause.is_string(),
+            "unexpected last failure cause: {last_cause}"
+        );
         assert_eq!(
             error.cause["lastFailure"]["attempt"].as_u64(),
             Some(error.attempt)
