@@ -1,4 +1,5 @@
 pub mod attachment_segment;
+pub mod auth_pairing_links;
 pub mod background_task_goal;
 pub mod errors;
 pub mod initialize_v2_database;
