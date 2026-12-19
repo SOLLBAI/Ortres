@@ -610,6 +610,8 @@ mod antigravity_child_work;
 #[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
 mod checkpoint_untracked_blobs;
 mod keybindings_file;
+#[path = "workspace/layout_command_approval_writes.rs"]
+mod layout_command_approval_writes;
 #[path = "workspace/layout_command_approvals.rs"]
 mod layout_command_approvals;
 mod milestones;
