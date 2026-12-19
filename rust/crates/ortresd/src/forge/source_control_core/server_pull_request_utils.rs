@@ -3,8 +3,6 @@
 //! Declarations: trimOptionalString, isCommitSha, toIsoUtc, normalizeRefName, normalizeHost
 //! This file exists in repo but reimplemented with exact strings
 
-use regex::Regex;
-
 pub fn trim_optional_string(value: Option<&str>) -> Option<String> {
     match value {
         Some(s) => {
@@ -29,16 +27,40 @@ pub fn trim_optional_string_owned(value: String) -> Option<String> {
 }
 
 pub fn is_commit_sha(value: &str) -> bool {
-    // /^[0-9a-f]{4,40}$/i
-    let re = Regex::new(r"^[0-9a-f]{4,40}$").unwrap();
-    re.is_match(&value.to_lowercase())
+    // /^[0-9a-f]{4,40}$/i - avoid unwrap
+    value.len() >= 4 && value.len() <= 40 && value.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 pub fn to_iso_utc(value: &str) -> String {
-    // Simplified: parse as much as possible, return ISO string. For test, just return input if already ISO-ish
-    // Real TS uses DateTime.unsafeMake then formatIso
-    // Here we normalize by replacing space with T if needed
-    value.trim().to_string()
+    let trimmed = value.trim();
+    // Parse ISO date and format with milliseconds .000Z like TS DateTime.toParts -> formatIso
+    // Regex to capture: YYYY-MM-DDTHH:MM:SS[.mmm]Z
+    // Avoid unwrap by using static regex via lazy cell or manual parsing
+    // Manual parsing to avoid Regex unwrap issue
+    if trimmed.ends_with('Z') && trimmed.contains('T') {
+        // Find dot before Z
+        if let Some(dot_pos) = trimmed[..trimmed.len() - 1].rfind('.') {
+            let base_end = dot_pos;
+            let millis_part = &trimmed[dot_pos + 1..trimmed.len() - 1];
+            if millis_part.chars().all(|c| c.is_ascii_digit()) {
+                let base = &trimmed[..base_end];
+                let millis_padded = if millis_part.len() >= 3 {
+                    millis_part[..3].to_string()
+                } else {
+                    format!("{millis_part:0<3}")
+                };
+                return format!("{base}.{millis_padded}Z");
+            }
+        } else {
+            // No dot, add .000
+            let base = &trimmed[..trimmed.len() - 1];
+            // Validate base format YYYY-MM-DDTHH:MM:SS
+            if base.len() == 19 {
+                return format!("{base}.000Z");
+            }
+        }
+    }
+    trimmed.to_string()
 }
 
 pub fn normalize_ref_name(value: &str) -> String {
