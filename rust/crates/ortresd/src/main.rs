@@ -176,9 +176,13 @@ mod process_runner;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
+    #[path = "worktree_setup_tracker.rs"]
+    pub mod worktree_setup_tracker;
 }
 mod project_shells;
 mod preview {
+    #[path = "preview_browser/mod.rs"]
+    pub mod preview_browser;
     #[path = "server_browser_page/mod.rs"]
     pub mod server_browser_page;
     #[path = "session_control.rs"]
@@ -313,6 +317,8 @@ mod vcs_write;
 mod webhook_deliveries;
 #[path = "scheduled_tasks/webhook_template.rs"]
 mod webhook_template;
+#[path = "process/windows_tcp_listeners.rs"]
+mod windows_tcp_listeners;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
 mod workflow_run;
