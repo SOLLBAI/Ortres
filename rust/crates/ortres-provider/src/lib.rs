@@ -112,6 +112,8 @@ pub mod server_cursor_sdk_catalog;
 pub mod server_extension_binary;
 #[path = "provider_pi/server_gateway_extension_source.rs"]
 pub mod server_gateway_extension_source;
+#[path = "provider_core/server_handoff_budget.rs"]
+pub mod server_handoff_budget;
 #[path = "provider_acp/server_harness_memory_limit.rs"]
 pub mod server_harness_memory_limit;
 #[path = "provider_muse/server_item_presentation.rs"]
