@@ -69,6 +69,8 @@ pub mod provider_failure_text;
 pub mod provider_options;
 pub mod runtime_instructions;
 pub mod semver;
+#[path = "provider_pi/server_commands.rs"]
+pub mod server_commands;
 #[path = "provider_core/server_mcp_provider_sessions.rs"]
 pub mod server_mcp_provider_sessions;
 #[path = "provider_core/server_mcp_session.rs"]
