@@ -61,6 +61,7 @@ pub mod shell;
 pub mod string;
 pub mod r#struct;
 pub mod symlink;
+pub mod team_planning;
 pub mod team_work;
 pub mod team_workflow;
 pub mod theme_palettes;

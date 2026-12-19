@@ -1888,6 +1888,7 @@ dependencies = [
  "ortres-paths",
  "pretty_assertions",
  "regex",
+ "serde",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
