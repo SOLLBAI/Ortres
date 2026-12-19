@@ -244,6 +244,10 @@ mod webhook_template;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
 mod workflow_run;
+#[allow(clippy::module_inception)]
+mod workflows {
+    pub mod workflows;
+}
 mod workspace;
 mod worktree_thread_ids;
 
