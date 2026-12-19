@@ -68,6 +68,7 @@ pub mod relay_signing;
 pub mod search_ranking;
 pub mod semver;
 pub mod shell;
+pub mod small_shared;
 pub mod string;
 pub mod r#struct;
 pub mod symlink;
