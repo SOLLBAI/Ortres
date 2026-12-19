@@ -585,6 +585,8 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 }
 mod keybindings_file;
 mod milestones;
+#[path = "terminal/output_protocol.rs"]
+mod output_protocol;
 #[path = "forge/source_control_core/server_diff_file_revisions.rs"]
 mod server_diff_file_revisions;
 #[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
