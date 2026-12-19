@@ -1,6 +1,10 @@
 #![allow(dead_code)]
 //! The bundled Rust ACP agent host (`m3-native`), ported from
 //! `packages/provider-acp-registry/src/server/m3NativeAcp.ts`.
+//!
+//! NOT DONE: the TS test case `decodes as a local-style source that takes HTTP MCP servers`
+//! exercises `AcpRegistrySettings`, `isLocalAcpSource` (`settings.ts`) and
+//! `prefersHttpMcpTransport` (`mcpTransport.ts`), which are outside this module's scope.
 
 /// `M3_NATIVE_AGENT_ID`.
 pub const M3_NATIVE_AGENT_ID: &str = "m3-native";
@@ -229,10 +233,13 @@ pub fn m3_agent_host_candidates(input: &M3AgentHostCandidateInput<'_>) -> Vec<St
     candidates
 }
 
-/// `currentResourcesPath`: Electron's `process.resourcesPath`. ortresd does not run inside
-/// Electron, so there is no resources path to report until the host wiring provides one.
-pub fn current_resources_path() -> Option<String> {
-    None
+/// `currentResourcesPath`: Electron's `process.resourcesPath`, supplied by the host that launches
+/// the agent (ortresd does not run inside Electron, so it must pass the packaged resources
+/// directory). Mirrors the TS check for a non-empty string.
+pub fn current_resources_path(process_resources_path: Option<&str>) -> Option<String> {
+    process_resources_path
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
 }
 
 #[cfg(test)]
@@ -351,7 +358,17 @@ mod tests {
                 .iter()
                 .all(|c| !c.contains("aarch64-apple-darwin/debug"))
         );
-        assert_eq!(current_resources_path(), None);
+        assert_eq!(current_resources_path(None), None);
+        assert_eq!(current_resources_path(Some("")), None);
+        assert_eq!(
+            current_resources_path(Some("/app/resources")).as_deref(),
+            Some("/app/resources")
+        );
+        assert_eq!(
+            current_resources_path(Some("  ")).as_deref(),
+            Some("  "),
+            "only the empty string is absent, matching the TS length check"
+        );
         let agent_id = M3_NATIVE_AGENT_ID;
         let multi = M3_NATIVE_SUPPORTS_MULTIPLE_SESSIONS;
         let env_name = M3_AGENT_HOST_PATH_ENV;
