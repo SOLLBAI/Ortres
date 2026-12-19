@@ -264,6 +264,8 @@ mod vcs_project_config;
 mod vcs_status;
 mod vcs_write;
 mod webhook_deliveries;
+#[path = "scheduled_tasks/webhook_filter.rs"]
+mod webhook_filter;
 #[path = "scheduled_tasks/webhook_template.rs"]
 mod webhook_template;
 #[path = "process/windows_verbatim_spawn.rs"]
