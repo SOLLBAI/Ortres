@@ -258,10 +258,10 @@ impl VikunjaApiClient {
         if !(200..300).contains(&status) {
             // Try parse message
             if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                if let Some(msg) = v.get("message").and_then(|m| m.as_str()) {
-                    if !msg.trim().is_empty() {
-                        return Err(fail(path, "failed", msg.trim()));
-                    }
+                if let Some(msg) = v.get("message").and_then(|m| m.as_str())
+                    && !msg.trim().is_empty()
+                {
+                    return Err(fail(path, "failed", msg.trim()));
                 }
             }
             return Err(fail(
@@ -292,23 +292,13 @@ impl VikunjaApiClient {
         let mut page = 1usize;
         let max_pages = 10usize;
         while page <= max_pages {
-            let query = vec![
-                ("page".to_string(), page.to_string()),
-                ("per_page".to_string(), "50".to_string()),
-                ("is_archived".to_string(), "false".to_string()),
+            let query = [
+                ("page", page.to_string()),
+                ("per_page", "50".to_string()),
+                ("is_archived", "false".to_string()),
             ];
             let (data, headers, _) = self
-                .request_json(
-                    "GET",
-                    "/projects",
-                    Some(
-                        &query
-                            .iter()
-                            .map(|(k, v)| (k.as_str(), v.clone()))
-                            .collect::<Vec<_>>(),
-                    ),
-                    None,
-                )
+                .request_json("GET", "/projects", Some(&query), None)
                 .await?;
             let items: Vec<VikunjaProject> = if data.is_null() {
                 vec![]
@@ -331,22 +321,9 @@ impl VikunjaApiClient {
         let max_pages = 5usize;
         let mut truncated = false;
         while page <= max_pages {
-            let query = vec![
-                ("page".to_string(), page.to_string()),
-                ("per_page".to_string(), "50".to_string()),
-            ];
+            let query = [("page", page.to_string()), ("per_page", "50".to_string())];
             let (data, headers, _) = self
-                .request_json(
-                    "GET",
-                    "/labels",
-                    Some(
-                        &query
-                            .iter()
-                            .map(|(k, v)| (k.as_str(), v.clone()))
-                            .collect::<Vec<_>>(),
-                    ),
-                    None,
-                )
+                .request_json("GET", "/labels", Some(&query), None)
                 .await?;
             let items: Vec<VikunjaLabel> = if data.is_null() {
                 vec![]
