@@ -89,6 +89,7 @@ mod forge {
         pub mod shared_issue_url;
     }
     pub mod source_control_gitlab {
+        pub mod server_git_lab_auth_status;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
