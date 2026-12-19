@@ -63,9 +63,15 @@ pub mod opencode_usage;
 pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
 pub mod pi_rpc;
+pub mod provider_acp_registry {
+    pub mod server_mcp_transport;
+}
 pub mod provider_core;
 pub mod provider_failure;
 pub mod provider_failure_text;
+pub mod provider_grok {
+    pub mod server_probe_environment;
+}
 pub mod provider_options;
 pub mod runtime_instructions;
 pub mod semver;

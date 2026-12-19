@@ -59,8 +59,14 @@ mod device;
 mod diff_contents;
 mod file_search;
 mod forge {
+    pub mod source_control_core {
+        pub mod server_merge_message;
+    }
     pub mod ssh {
         pub mod errors;
+    }
+    pub mod source_control_gitcafe {
+        pub mod shared_icon;
     }
 }
 mod git;
@@ -191,6 +197,8 @@ mod settings_nested;
 mod settings_plain;
 #[path = "secrets/settings_secret_value.rs"]
 mod settings_secret_value;
+#[path = "forge/source_control_bitbucket/shared_icon.rs"]
+mod shared_icon;
 mod shell_snapshot_rpcs;
 mod sidecar;
 mod socket;
