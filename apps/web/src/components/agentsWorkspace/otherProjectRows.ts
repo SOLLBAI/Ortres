@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { ConversationRow } from "./AgentsConversationList";
+import { teamRuntimeRegistry } from "./teamRuntimeRegistry";
 import { visibleWorkspaceState } from "./teamDeletion";
-import type { AgentsWorkspaceState } from "./types";
+import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 import { parseWorkspaceState } from "./workspaceData";
-import { teamStatus, teamTaskCount } from "./workspaceChat";
+import { teamStatus, teamTaskCount, type TeamSession } from "./workspaceChat";
 
 /** How often the list re-reads the other folders' teams, so their status does not go stale. */
 const OTHER_PROJECTS_REFRESH_MS = 60_000;
@@ -34,6 +35,12 @@ export function withProjectName(subtitle: string, projectTitle: string): string 
 export function otherProjectRows(
   { choice, state }: OtherProjectWorkspace,
   teamSubtitle: (memberCount: number, taskCount: number) => string,
+  /** The sessions box under a row, so a team left open stays open when the page switches away. */
+  sessionsFor?: (
+    members: ReadonlyArray<WorkspaceAgent>,
+    state: AgentsWorkspaceState,
+    group: WorkspaceGroup | undefined,
+  ) => ReadonlyArray<TeamSession>,
 ): ReadonlyArray<ConversationRow> {
   const visible = visibleWorkspaceState(state);
   const lastMessage = (id: string) => {
@@ -61,6 +68,7 @@ export function otherProjectRows(
       favorite: group.favorite ?? false,
       groupId: null,
       projectKey: choice.key,
+      ...(sessionsFor === undefined ? {} : { sessions: sessionsFor(members, state, group) }),
     };
   });
   const agentRows = visible.agents
@@ -81,8 +89,57 @@ export function otherProjectRows(
       favorite: agent.favorite ?? false,
       groupId: null,
       projectKey: choice.key,
+      ...(sessionsFor === undefined ? {} : { sessions: sessionsFor([agent], state, undefined) }),
     }));
   return [...groupRows, ...agentRows];
+}
+
+/**
+ * The whole list in the folders' own order, the page's project in its place. Opening a row of
+ * another folder switches the page to it; the rows must stay where they are, as in a chat app,
+ * instead of the opened folder's rows jumping to the top.
+ */
+export function orderRowsByProject(
+  choices: ReadonlyArray<{ readonly key: string }>,
+  currentKey: string,
+  ownRows: ReadonlyArray<ConversationRow>,
+  others: ReadonlyArray<OtherProjectWorkspace>,
+  rowsOf: (entry: OtherProjectWorkspace) => ReadonlyArray<ConversationRow>,
+): ReadonlyArray<ConversationRow> {
+  const byKey = new Map(others.map((entry) => [entry.choice.key, entry]));
+  const placed = new Set<string>();
+  const result: ConversationRow[] = [];
+  for (const choice of choices) {
+    if (placed.has(choice.key)) continue;
+    placed.add(choice.key);
+    if (choice.key === currentKey) {
+      result.push(...ownRows);
+      continue;
+    }
+    const entry = byKey.get(choice.key);
+    if (entry !== undefined) result.push(...rowsOf(entry));
+  }
+  // The page's project is always listed, even before the folder list knows it.
+  if (!placed.has(currentKey)) result.unshift(...ownRows);
+  return result;
+}
+
+/**
+ * The last state seen of each folder's team, kept across the page's remount on a folder switch:
+ * without it every other folder's rows vanished until the next read, and the list jumped.
+ */
+const knownStates = new Map<string, AgentsWorkspaceState>();
+
+/** The page records its own folder's state, for the moment it becomes another folder. */
+export function rememberProjectState(key: string, state: AgentsWorkspaceState): void {
+  knownStates.set(key, state);
+}
+
+/** A folder's team as its running runtime holds it (live), else as last read or seen. */
+function liveOrKnownState(key: string): AgentsWorkspaceState | undefined {
+  const workspace = teamRuntimeRegistry.workspace(key);
+  if (workspace !== null && workspace.localReady) return workspace.state;
+  return knownStates.get(key);
 }
 
 /**
@@ -111,7 +168,9 @@ export function useOtherProjectWorkspaces(
         project: { id: project.id, environmentId: project.environmentId },
       })),
   );
-  const [loaded, setLoaded] = useState<ReadonlyArray<OtherProjectWorkspace>>([]);
+  // Re-render when a folder's runtime changes, so its rows show its live status and sessions.
+  useSyncExternalStore(teamRuntimeRegistry.subscribe, () => teamRuntimeRegistry.mountedKeys());
+  const [, setReads] = useState(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- other folders' teams live on the server; read them when the folder set changes and on a timer
   useEffect(() => {
@@ -126,12 +185,14 @@ export function useOtherProjectWorkspaces(
           });
           if (result._tag !== "Success" || result.value.state === null) return null;
           const state = parseWorkspaceState(result.value.state, choice.project.id);
-          return state === null ? null : { choice, state };
+          return state === null ? null : { key: choice.key, state };
         }),
       );
-      if (!cancelled) {
-        setLoaded(results.filter((entry): entry is OtherProjectWorkspace => entry !== null));
+      if (cancelled) return;
+      for (const entry of results) {
+        if (entry !== null) knownStates.set(entry.key, entry.state);
       }
+      setReads((count) => count + 1);
     };
     void load();
     const timer = window.setInterval(() => void load(), OTHER_PROJECTS_REFRESH_MS);
@@ -141,6 +202,9 @@ export function useOtherProjectWorkspaces(
     };
   }, [othersJson]);
 
-  // Until the next read lands, drop rows of a folder that is now the page's own (or removed).
-  return loaded.filter((entry) => othersJson.includes(JSON.stringify(entry.choice.key)));
+  const others = JSON.parse(othersJson) as ReadonlyArray<ListedProject>;
+  return others.flatMap((choice) => {
+    const state = liveOrKnownState(choice.key);
+    return state === undefined ? [] : [{ choice, state }];
+  });
 }
