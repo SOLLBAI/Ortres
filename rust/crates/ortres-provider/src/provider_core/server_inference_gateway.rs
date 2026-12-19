@@ -72,6 +72,9 @@ pub struct ManagedServerCredential {
     pub credential: InferenceGatewayCredential,
 }
 
+/// `threadOf` callback passed to `attributeSessions`.
+pub type ThreadOf = dyn Fn(&str) -> Option<String> + Sync;
+
 /// `InferenceGatewayAccess`: how harnesses reach a linked inference server through T3's
 /// gateway. Each method asks for the protocol it speaks. The Effect `Scope` requirement of
 /// the credential and attribution methods is the caller's to discharge when wiring this in.
@@ -88,7 +91,7 @@ pub struct InferenceGatewayAccess {
     pub instance_credential: fn(&str, InferenceApiProtocol) -> Option<ManagedServerCredential>,
     /// Lets the instance's shared harness name the thread behind a request: the gateway asks
     /// `thread_of` with the harness session id the request carries, until the scope closes.
-    pub attribute_sessions: fn(&str, &(dyn Fn(&str) -> Option<String> + Sync)),
+    pub attribute_sessions: fn(&str, &ThreadOf),
 }
 
 #[cfg(test)]
@@ -150,7 +153,7 @@ mod tests {
         })
     }
 
-    fn attribute(instance_id: &str, thread_of: &(dyn Fn(&str) -> Option<String> + Sync)) {
+    fn attribute(instance_id: &str, thread_of: &ThreadOf) {
         assert_eq!(instance_id, "shared");
         assert_eq!(thread_of("session-9"), Some("thread-9".to_string()));
         assert_eq!(thread_of("unknown"), None);
