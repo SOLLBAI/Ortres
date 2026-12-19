@@ -40,6 +40,7 @@ pub mod png;
 pub mod product_name;
 pub mod project_scripts;
 pub mod proposed_plan_text;
+pub mod pty_adapter;
 pub mod qr_code;
 pub mod relay_signing;
 pub mod search_ranking;
