@@ -1811,6 +1811,7 @@ dependencies = [
  "ortres-paths",
  "ortres-shared",
  "pretty_assertions",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
