@@ -2,6 +2,7 @@ pub mod attachment_segment;
 pub mod background_task_goal;
 pub mod errors;
 pub mod initialize_v2_database;
+pub mod migrations;
 pub mod model_selection;
 pub mod orchestration_command_receipts;
 pub mod payload_scalars;
