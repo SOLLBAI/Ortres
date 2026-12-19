@@ -2382,6 +2382,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             mockUpdateServerPort: Option.none(),
             wslRuntime: Option.none(),
             ortresdForceOff: Option.none(),
+            ortresdDefaultOn: Option.none(),
           }),
         );
 
@@ -2407,6 +2408,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         mockUpdateServerPort: Option.none(),
         wslRuntime: Option.none(),
         ortresdForceOff: Option.some(false),
+        ortresdDefaultOn: Option.none(),
       }).pipe(
         Effect.provide(
           ConfigProvider.layer(
@@ -2433,6 +2435,45 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  it.effect("turns ortresd on by default from --ortresd-default-on or its env var", () =>
+    Effect.gen(function* () {
+      const resolve = (ortresdDefaultOn: Option.Option<boolean>, env: Record<string, string>) =>
+        resolveBuildOptions({
+          platform: Option.some("mac"),
+          target: Option.none(),
+          arch: Option.some("arm64"),
+          buildVersion: Option.none(),
+          outputDir: Option.some("release-test"),
+          skipBuild: Option.none(),
+          keepStage: Option.none(),
+          signed: Option.none(),
+          verbose: Option.none(),
+          mockUpdates: Option.none(),
+          mockUpdateServerPort: Option.none(),
+          wslRuntime: Option.none(),
+          ortresdForceOff: Option.none(),
+          ortresdDefaultOn,
+        }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
+
+      assert.equal((yield* resolve(Option.none(), {})).ortresdDefaultOn, false);
+      assert.equal((yield* resolve(Option.some(true), {})).ortresdDefaultOn, true);
+      assert.equal(
+        (yield* resolve(Option.none(), { ORTRES_DESKTOP_ORTRESD_DEFAULT_ON: "true" }))
+          .ortresdDefaultOn,
+        true,
+      );
+      // A beta or stable version ships defaultOn only when asked; forceOff still wins at runtime.
+      assert.deepStrictEqual(resolveOrtresdPolicy("0.1.8-beta.1", false), {
+        defaultOn: false,
+        forceOff: false,
+      });
+      assert.deepStrictEqual(resolveOrtresdPolicy("0.1.8-beta.1", false, true), {
+        defaultOn: true,
+        forceOff: false,
+      });
+    }),
+  );
+
   it.effect("forces ortresd off from --ortresd-force-off or its env var only", () =>
     Effect.gen(function* () {
       const resolve = (ortresdForceOff: Option.Option<boolean>, env: Record<string, string>) =>
@@ -2450,6 +2491,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           mockUpdateServerPort: Option.none(),
           wslRuntime: Option.none(),
           ortresdForceOff,
+          ortresdDefaultOn: Option.none(),
         }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
 
       assert.equal((yield* resolve(Option.none(), {})).ortresdForceOff, false);
