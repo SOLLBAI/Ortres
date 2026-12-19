@@ -626,6 +626,8 @@ mod server_pull_request_provider;
 mod server_tan_stack_source_auth_status;
 #[path = "service_launcher/mod.rs"]
 mod service_launcher;
+#[path = "forge/secret_provider_core/shared_definition.rs"]
+mod shared_definition;
 #[path = "triage/triage_prompt.rs"]
 mod triage_prompt;
 #[path = "scheduled_tasks/webhook_filter.rs"]
