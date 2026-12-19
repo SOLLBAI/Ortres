@@ -506,10 +506,226 @@ fn strip_sent_message_from_value(
     (Some(Value::Object(next)), true)
 }
 
-// NOT DONE: `stripOpenCodeReturnedSentMessage` calls `sentMessageFromToolItem` from
-// `packages/shared/toolOutput.ts`, which is not ported in this crate (the Rust `tool_output.rs`
-// only has the image helpers and `MAX_TOOL_OUTPUT_IMAGES`). The private stripping helpers it
-// builds on (`stripSentMessageFromJsonText`, `stripSentMessageFromValue`) are ported above.
+/// `OPENCODE_CODE_MODE_TOOL_NAME` from `packages/shared/src/toolOutput.ts`: `"execute"`.
+const OPENCODE_CODE_MODE_TOOL_NAME: &str = "execute";
+/// `SEND_TO_USER_MAX_LENGTH` from `packages/shared/src/toolOutput.ts`.
+const SEND_TO_USER_MAX_LENGTH: usize = 4_000;
+const MAX_PARSED_BYTES: i64 = 16_384;
+const MAX_CONTENT_BLOCKS: usize = 32;
+const MAX_ENVELOPE_DEPTH: usize = 4;
+const MAX_ENVELOPE_NODES: i64 = 128;
+/// Antigravity's terminal tool prefixes an `acp-mcp-call` result's stdout with timestamps and exit
+/// status.
+const TERMINAL_OUTPUT_MARKER: &str = "\nCommand output:\n";
+
+/// `ResultReadBudget` from `packages/shared/src/toolOutput.ts`.
+struct ResultReadBudget {
+    remaining_bytes: i64,
+    remaining_nodes: i64,
+    exceeded: bool,
+}
+
+/// `ResultEnvelope` from `packages/shared/src/toolOutput.ts`.
+struct ResultEnvelope {
+    data: Option<Value>,
+    failed: bool,
+}
+
+/// `readResult` from `packages/shared/src/toolOutput.ts`: unwraps stringified JSON, content
+/// block arrays and MCP tool result envelopes within a byte/node/depth budget.
+fn read_result(
+    value: Option<&Value>,
+    budget: &mut ResultReadBudget,
+    depth: usize,
+) -> ResultEnvelope {
+    let remaining_nodes = budget.remaining_nodes;
+    budget.remaining_nodes -= 1;
+    if depth > MAX_ENVELOPE_DEPTH || remaining_nodes <= 0 {
+        budget.exceeded = true;
+        return ResultEnvelope {
+            data: None,
+            failed: false,
+        };
+    }
+    match value {
+        Some(Value::String(text)) => {
+            let length = text.encode_utf16().count() as i64;
+            if length > budget.remaining_bytes {
+                budget.exceeded = true;
+                return ResultEnvelope {
+                    data: None,
+                    failed: false,
+                };
+            }
+            let bytes = text.len() as i64;
+            if bytes > budget.remaining_bytes {
+                budget.exceeded = true;
+                return ResultEnvelope {
+                    data: None,
+                    failed: false,
+                };
+            }
+            budget.remaining_bytes -= bytes;
+            match serde_json::from_str::<Value>(text) {
+                Ok(parsed) => read_result(Some(&parsed), budget, depth + 1),
+                Err(_) => ResultEnvelope {
+                    data: None,
+                    failed: false,
+                },
+            }
+        }
+        Some(Value::Array(items)) => {
+            if items.len() > MAX_CONTENT_BLOCKS {
+                budget.exceeded = true;
+                return ResultEnvelope {
+                    data: None,
+                    failed: false,
+                };
+            }
+            let mut data: Option<Value> = None;
+            let mut failed = false;
+            for block in items {
+                let text = block.as_object().and_then(|object| object.get("text"));
+                let inner: Option<&Value> = match text {
+                    Some(Value::Object(_)) => {
+                        let nested = text
+                            .and_then(|value| value.get("text"))
+                            .filter(|value| !value.is_null());
+                        match nested {
+                            Some(value) => Some(value),
+                            None => text,
+                        }
+                    }
+                    other => other,
+                };
+                let result = read_result(inner, budget, depth + 1);
+                if data.is_none() {
+                    data = result.data;
+                }
+                failed = failed || result.failed;
+                if budget.exceeded {
+                    break;
+                }
+            }
+            ResultEnvelope { data, failed }
+        }
+        Some(Value::Object(object)) => {
+            let failed = object.get("isError") == Some(&Value::Bool(true))
+                || object.get("is_error") == Some(&Value::Bool(true))
+                || object.get("_tag").and_then(Value::as_str) == Some("OrchestratorMcpFailure")
+                || object.get("error").is_some_and(|value| !value.is_null());
+            let terminal = object.get("output").and_then(Value::as_str).unwrap_or("");
+            let structured = object
+                .get("structuredContent")
+                .filter(|value| !value.is_null())
+                .or_else(|| object.get("content").filter(|value| !value.is_null()));
+            let marker_content;
+            let content: Option<&Value> = if let Some(value) = structured {
+                Some(value)
+            } else if let Some(marker) = terminal.find(TERMINAL_OUTPUT_MARKER) {
+                marker_content =
+                    Value::String(terminal[marker + TERMINAL_OUTPUT_MARKER.len()..].to_string());
+                Some(&marker_content)
+            } else {
+                None
+            };
+            if let Some(content) = content {
+                let nested = read_result(Some(content), budget, depth + 1);
+                ResultEnvelope {
+                    data: nested.data,
+                    failed: failed || nested.failed,
+                }
+            } else {
+                ResultEnvelope {
+                    data: Some(Value::Object(object.clone())),
+                    failed,
+                }
+            }
+        }
+        _ => ResultEnvelope {
+            data: None,
+            failed: false,
+        },
+    }
+}
+
+/// TS `CompactToolOutput` subset used by `sentMessageFromToolItem`: whether the result reports an
+/// error and the bounded `sentMessage` field from `compactDynamicToolOutput`.
+struct CompactSentMessage {
+    is_error: bool,
+    sent_message: Option<String>,
+}
+
+/// The `isError` / `sentMessage` subset of `compactDynamicToolOutput` from
+/// `packages/shared/src/toolOutput.ts` (the Rust `tool_output.rs` port does not include it yet).
+fn compact_dynamic_sent_message(value: Option<&Value>) -> Option<CompactSentMessage> {
+    let mut budget = ResultReadBudget {
+        remaining_bytes: MAX_PARSED_BYTES,
+        remaining_nodes: MAX_ENVELOPE_NODES,
+        exceeded: false,
+    };
+    let result = read_result(value, &mut budget, 0);
+    if result.failed {
+        return Some(CompactSentMessage {
+            is_error: true,
+            sent_message: None,
+        });
+    }
+    let data = if budget.exceeded { None } else { result.data };
+    let data = data?;
+    let sent_message = data
+        .as_object()
+        .and_then(|object| object.get("sentMessage"))
+        .and_then(Value::as_str)
+        .filter(|message| {
+            !js_trim(message).is_empty()
+                && message.encode_utf16().count() <= SEND_TO_USER_MAX_LENGTH
+        })
+        .map(str::to_string);
+    sent_message.map(|sent_message| CompactSentMessage {
+        is_error: false,
+        sent_message: Some(sent_message),
+    })
+}
+
+/// `sentMessageFromToolItem` from `packages/shared/src/toolOutput.ts`: the text `send_to_user`
+/// showed the user (or `execute`'s Code Mode script returned), unless the result is an error.
+fn sent_message_from_tool_item(tool_name: Option<&str>, output: Option<&Value>) -> Option<String> {
+    let tool_name = tool_name?;
+    if tool_name != OPENCODE_CODE_MODE_TOOL_NAME
+        && resolve_t3_mcp_tool_id(Some(tool_name)).as_deref() != Some(SEND_TO_USER_TOOL_NAME)
+    {
+        return None;
+    }
+    let compact = compact_dynamic_sent_message(output)?;
+    if compact.is_error {
+        return None;
+    }
+    compact.sent_message
+}
+
+/// Remove a duplicate returned sentMessage from Code Mode text output while preserving other
+/// fields/images. `stripOpenCodeReturnedSentMessage`.
+pub fn strip_open_code_returned_sent_message(
+    tool_name: &str,
+    output: Option<&str>,
+    seen_sent_messages: &HashSet<String>,
+) -> Option<String> {
+    let output = output?;
+    if seen_sent_messages.is_empty() {
+        return Some(output.to_string());
+    }
+    let output_value = Value::String(output.to_string());
+    let returned = sent_message_from_tool_item(Some(tool_name), Some(&output_value));
+    match returned {
+        Some(returned) if seen_sent_messages.contains(&returned) => {}
+        _ => return Some(output.to_string()),
+    }
+    match strip_sent_message_from_json_text(output, seen_sent_messages, 0) {
+        StripSentMessageResult::Changed(text) => text,
+        StripSentMessageResult::Unchanged => Some(output.to_string()),
+    }
+}
 
 fn utf16_prefix(text: &str, max_chars: usize) -> String {
     if text.encode_utf16().count() <= max_chars {
@@ -670,6 +886,7 @@ pub fn open_code_tool_turn_item(base: &ToolItemBase, tool: &Value) -> Value {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use pretty_assertions::assert_eq;
 
@@ -1328,5 +1545,202 @@ mod tests {
             strip_sent_message_from_value(&untouched, &seen, 0),
             (Some(untouched.clone()), false)
         );
+    }
+
+    fn seen_messages(messages: &[&str]) -> HashSet<String> {
+        messages.iter().map(|message| message.to_string()).collect()
+    }
+
+    #[test]
+    fn strip_open_code_returned_sent_message_checks_eligibility_seen_and_errors() {
+        let seen = seen_messages(&["hello"]);
+        let empty = seen_messages(&[]);
+        let output = r#"{"sentMessage":"hello","keep":1}"#;
+        // Only `execute` and T3 MCP `send_to_user` results carry a returned sent message.
+        assert_eq!(
+            strip_open_code_returned_sent_message("read", Some(output), &seen).as_deref(),
+            Some(output)
+        );
+        // The bare known tool name is recognized by `resolveT3McpToolId` as well.
+        assert_eq!(
+            strip_open_code_returned_sent_message("send_to_user", Some(output), &seen).as_deref(),
+            Some(r#"{"keep":1}"#)
+        );
+        // An empty seen set or an unseen message leaves the output untouched.
+        assert_eq!(
+            strip_open_code_returned_sent_message(
+                "mcp__t3-code__send_to_user",
+                Some(output),
+                &empty
+            )
+            .as_deref(),
+            Some(output)
+        );
+        assert_eq!(
+            strip_open_code_returned_sent_message(
+                "mcp__t3-code__send_to_user",
+                Some(output),
+                &seen_messages(&["other"])
+            )
+            .as_deref(),
+            Some(output)
+        );
+        // The message was already shown, so it is removed from the returned JSON.
+        assert_eq!(
+            strip_open_code_returned_sent_message(
+                "mcp__t3-code__send_to_user",
+                Some(output),
+                &seen
+            )
+            .as_deref(),
+            Some(r#"{"keep":1}"#)
+        );
+        // Removing the only field yields undefined.
+        assert_eq!(
+            strip_open_code_returned_sent_message(
+                "mcp__t3-code__send_to_user",
+                Some(r#"{"sentMessage":"hello"}"#),
+                &seen
+            ),
+            None
+        );
+        assert_eq!(
+            strip_open_code_returned_sent_message("mcp__t3-code__send_to_user", None, &seen),
+            None
+        );
+        // A result that reports an error is never treated as a sent message.
+        let error_output = r#"{"isError":true,"sentMessage":"hello"}"#;
+        assert_eq!(
+            strip_open_code_returned_sent_message(
+                "mcp__t3-code__send_to_user",
+                Some(error_output),
+                &seen
+            )
+            .as_deref(),
+            Some(error_output)
+        );
+        // Plain non-JSON output has no returned sent message.
+        assert_eq!(
+            strip_open_code_returned_sent_message(
+                "mcp__t3-code__send_to_user",
+                Some("plain"),
+                &seen
+            )
+            .as_deref(),
+            Some("plain")
+        );
+    }
+
+    #[test]
+    fn strip_open_code_returned_sent_message_strips_execute_envelopes() {
+        let seen = seen_messages(&["hello"]);
+        let structured = serde_json::to_string(&json!({
+            "structuredContent": { "sentMessage": "hello", "keep": 1 }
+        }))
+        .unwrap();
+        assert_eq!(
+            strip_open_code_returned_sent_message("execute", Some(&structured), &seen).as_deref(),
+            Some(
+                serde_json::to_string(&json!({ "structuredContent": { "keep": 1 } }))
+                    .unwrap()
+                    .as_str()
+            )
+        );
+
+        let content = serde_json::to_string(&json!({
+            "content": [{ "type": "text", "text": "{\"sentMessage\":\"hello\",\"keep\":1}" }]
+        }))
+        .unwrap();
+        assert_eq!(
+            strip_open_code_returned_sent_message("execute", Some(&content), &seen).as_deref(),
+            Some(
+                serde_json::to_string(&json!({
+                    "content": [{ "type": "text", "text": "{\"keep\":1}" }]
+                }))
+                .unwrap()
+                .as_str()
+            )
+        );
+    }
+
+    #[test]
+    fn sent_message_from_tool_item_reads_envelopes_limits_and_failures() {
+        assert_eq!(
+            sent_message_from_tool_item(
+                Some("mcp__t3-code__send_to_user"),
+                Some(&json!({ "sentMessage": "hello" }))
+            ),
+            Some("hello".to_string())
+        );
+        assert_eq!(
+            sent_message_from_tool_item(Some("execute"), Some(&json!({ "sentMessage": "hello" }))),
+            Some("hello".to_string())
+        );
+        // Nested stringified content and the terminal output marker are unwrapped.
+        assert_eq!(
+            sent_message_from_tool_item(
+                Some("execute"),
+                Some(
+                    &json!({ "content": [{ "type": "text", "text": "{\"sentMessage\":\"hello\"}" }] })
+                )
+            ),
+            Some("hello".to_string())
+        );
+        assert_eq!(
+            sent_message_from_tool_item(
+                Some("execute"),
+                Some(&json!({ "output": "log\nCommand output:\n{\"sentMessage\":\"hello\"}" }))
+            ),
+            Some("hello".to_string())
+        );
+        // Not a T3 send_to_user / execute result, or an error result.
+        assert_eq!(
+            sent_message_from_tool_item(Some("read"), Some(&json!({ "sentMessage": "hello" }))),
+            None
+        );
+        assert_eq!(
+            sent_message_from_tool_item(None, Some(&json!({ "sentMessage": "hello" }))),
+            None
+        );
+        assert_eq!(
+            sent_message_from_tool_item(
+                Some("execute"),
+                Some(&json!({ "isError": true, "sentMessage": "hello" }))
+            ),
+            None
+        );
+        assert_eq!(
+            sent_message_from_tool_item(
+                Some("execute"),
+                Some(&json!({ "_tag": "OrchestratorMcpFailure", "sentMessage": "hello" }))
+            ),
+            None
+        );
+        assert_eq!(
+            sent_message_from_tool_item(
+                Some("execute"),
+                Some(&json!({ "error": { "message": "boom" }, "sentMessage": "hello" }))
+            ),
+            None
+        );
+        // Blank and overly long messages are not sent messages.
+        assert_eq!(
+            sent_message_from_tool_item(Some("execute"), Some(&json!({ "sentMessage": "  " }))),
+            None
+        );
+        assert_eq!(
+            sent_message_from_tool_item(
+                Some("execute"),
+                Some(&json!({ "sentMessage": "a".repeat(SEND_TO_USER_MAX_LENGTH + 1) }))
+            ),
+            None
+        );
+        // A stringified payload over the byte budget cannot be parsed.
+        let huge = Value::String(format!("\"{}\"", "a".repeat(20_000)));
+        assert_eq!(
+            sent_message_from_tool_item(Some("execute"), Some(&huge)),
+            None
+        );
+        assert_eq!(sent_message_from_tool_item(Some("execute"), None), None);
     }
 }

@@ -76,7 +76,6 @@ pub mod provider_failure_text;
 pub mod provider_grok {
     pub mod server_probe_environment;
 }
-pub mod provider_opencode;
 pub mod provider_options;
 pub mod runtime_instructions;
 pub mod semver;
@@ -102,5 +101,6 @@ pub mod xai_notifications;
 pub mod xai_requests;
 pub mod xai_tool_calls;
 mod provider_opencode {
+    pub mod server_tool_items;
     pub mod settings;
 }
