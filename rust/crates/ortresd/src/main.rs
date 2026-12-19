@@ -184,6 +184,8 @@ mod scheduling {
 mod server_activation;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
 mod server_git_hub_pull_request_api;
+#[path = "forge/source_control_core/server_issue_tracker.rs"]
+mod server_issue_tracker;
 mod server_lifecycle_events;
 mod server_settings;
 mod settings_models;
