@@ -66,6 +66,9 @@ pub mod pi_rpc;
 pub mod provider_core;
 pub mod provider_failure;
 pub mod provider_failure_text;
+pub mod provider_opencode {
+    pub mod settings;
+}
 pub mod provider_options;
 pub mod runtime_instructions;
 pub mod semver;
