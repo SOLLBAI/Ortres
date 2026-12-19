@@ -128,6 +128,8 @@ pub mod server_model_capabilities;
 pub mod server_notification;
 #[path = "provider_acp_registry/server_opencode_acp.rs"]
 pub mod server_opencode_acp;
+#[path = "provider_acp/server_session_config.rs"]
+pub mod server_session_config;
 #[path = "provider_acp/server_text_flush_interval.rs"]
 pub mod server_text_flush_interval;
 #[path = "provider_acp_registry/settings.rs"]
