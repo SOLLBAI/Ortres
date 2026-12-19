@@ -155,5 +155,6 @@ mod provider_opencode {
     pub mod server_mcp_server_name;
     pub mod server_provider_error_message;
     pub mod server_tool_items;
+    pub mod server_usage_limits;
     pub mod settings;
 }
