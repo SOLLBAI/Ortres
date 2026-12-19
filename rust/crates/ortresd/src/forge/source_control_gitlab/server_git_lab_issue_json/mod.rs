@@ -723,8 +723,8 @@ mod tests {
         );
         assert_eq!(item["commentCount"], 0);
         assert_eq!(item["closedAt"], "t2");
-        assert_eq!(decode_issue_list_json("{}").is_err(), true);
-        assert_eq!(decode_issue_list_json("nope").is_err(), true);
+        assert!(decode_issue_list_json("{}").is_err());
+        assert!(decode_issue_list_json("nope").is_err());
     }
 
     #[test]
