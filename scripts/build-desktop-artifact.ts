@@ -166,6 +166,41 @@ export function acpMcpBridgeExecutableName(platform: typeof BuildPlatform.Type):
   return platform === "win" ? "t3-acp-mcp-bridge.exe" : "t3-acp-mcp-bridge";
 }
 
+export function ortresdExecutableName(platform: typeof BuildPlatform.Type): string {
+  return platform === "win" ? "ortresd.exe" : "ortresd";
+}
+
+/** Read by apps/desktop/src/backend/DesktopOrtresd.ts (`VERSION_FILE`) next to the binary. */
+export const ORTRESD_VERSION_FILE = "ortresd-version.json";
+/** ortresd lives in the separate `rust/` workspace, not under `native/`. */
+export const ORTRESD_WORKSPACE_DIR = "rust";
+export const ORTRESD_CRATE_DIR = "rust/crates/ortresd";
+
+/**
+ * The `version` ortresd prints on its attach line (rust/crates/ortresd/src/attach.rs):
+ * `CARGO_PKG_VERSION`, plus `+<sha>` when compiled with a non-blank `ORTRESD_GIT_SHA`.
+ * The release workflow leaves it unset.
+ */
+export function ortresdAttachVersion(crateVersion: string, gitSha: string | undefined): string {
+  const sha = gitSha?.trim();
+  return sha ? `${crateVersion}+${sha}` : crateVersion;
+}
+
+export function parseCargoPackageVersion(manifest: string): string | undefined {
+  let inPackage = false;
+  for (const rawLine of manifest.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.startsWith("[")) {
+      inPackage = line === "[package]";
+      continue;
+    }
+    if (!inPackage) continue;
+    const match = /^version\s*=\s*"([^"]+)"\s*(?:#.*)?$/.exec(line);
+    if (match) return match[1];
+  }
+  return undefined;
+}
+
 const PLATFORM_CONFIG: Record<typeof BuildPlatform.Type, PlatformConfig> = {
   mac: {
     cliFlag: "--mac",
@@ -468,6 +503,15 @@ export class ResourceMonitorBuildOutputMissingError extends Schema.TaggedError<R
   }
 }
 
+export class OrtresdVersionUnresolvedError extends Schema.TaggedError<OrtresdVersionUnresolvedError>()(
+  "OrtresdVersionUnresolvedError",
+  { manifestPath: Schema.String },
+) {
+  override get message(): string {
+    return `Could not read a literal [package] version from ${this.manifestPath}; the desktop refuses an ortresd without ${ORTRESD_VERSION_FILE}.`;
+  }
+}
+
 const desktopIconPlatformNames = {
   mac: "macOS",
   linux: "Linux",
@@ -742,6 +786,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "sidecar-invalid",
   "unpacked-native-missing",
   "resource-monitor-missing",
+  "ortresd-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
@@ -767,6 +812,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
+    }
+    if (this.reason === "ortresd-missing") {
+      return `Windows packaged payload is missing ${(this.missingFiles ?? []).join(", ")} under resources/.`;
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -1005,6 +1053,9 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   // A native library cannot load from inside app.asar.
   "!apps/desktop/prod-resources/sqlite-worker",
   "!apps/desktop/prod-resources/sqlite-worker/**/*",
+  // Shipped as an extra resource with its version file; keep both out of app.asar.
+  "!apps/desktop/prod-resources/ortresd",
+  "!apps/desktop/prod-resources/ortresd/**/*",
   "!apps/desktop/gnome-extension",
   "!apps/desktop/gnome-extension/**/*",
 ] as const;
@@ -1123,6 +1174,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/sqlite-worker",
     to: "sqlite-worker",
+  },
+  {
+    from: "apps/desktop/prod-resources/ortresd",
+    to: "ortresd",
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -2347,11 +2402,24 @@ const stageNativeBinary = Effect.fn("stageNativeBinary")(function* (
     readonly outputName?: string;
     readonly label: string;
     readonly reuseEnv: string;
+    /**
+     * For a crate outside `native/`: its directory and its workspace's directory, both
+     * relative to the repo root. Cargo runs in the workspace (so its rust-toolchain.toml
+     * applies; the root .cargo/config.toml still does) and writes `<workspace>/target`.
+     */
+    readonly workspace?: { readonly crateDir: string; readonly workspaceDir: string };
   },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const manifestPath = path.join(input.repoRoot, `native/${input.crate}/Cargo.toml`);
+  const crateDir = input.workspace?.crateDir ?? `native/${input.crate}`;
+  const targetDir = input.workspace
+    ? `${input.workspace.workspaceDir}/target`
+    : `native/${input.crate}/target`;
+  const cargoCwd = input.workspace
+    ? path.join(input.repoRoot, input.workspace.workspaceDir)
+    : input.repoRoot;
+  const manifestPath = path.join(input.repoRoot, `${crateDir}/Cargo.toml`);
   const executableName = input.executableName;
   const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
   const reuseResourceMonitor = yield* Config.Boolean(input.reuseEnv).pipe(
@@ -2372,7 +2440,7 @@ const stageNativeBinary = Effect.fn("stageNativeBinary")(function* (
       ]);
       yield* runCommand(
         ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-          cwd: input.repoRoot,
+          cwd: cargoCwd,
           shell: spawnCommand.shell,
         }),
         {
@@ -2384,7 +2452,7 @@ const stageNativeBinary = Effect.fn("stageNativeBinary")(function* (
 
     const binaryPath = path.join(
       input.repoRoot,
-      `native/${input.crate}/target`,
+      targetDir,
       rustTarget,
       "release",
       input.outputName ?? executableName,
@@ -2461,6 +2529,36 @@ export const stageAcpMcpBridge = Effect.fn("stageAcpMcpBridge")(function* (
     label: "ACP MCP bridge",
     reuseEnv: "ORTRES_DESKTOP_REUSE_ACP_MCP_BRIDGE",
   });
+});
+
+/**
+ * The Rust backend (rust/crates/ortresd), launched by apps/desktop/src/backend/DesktopOrtresd.ts
+ * from `resources/ortresd/`. The desktop compares the version file staged beside it with the
+ * binary's attach line and refuses a packaged binary without one, so both are staged together.
+ */
+export const stageOrtresd = Effect.fn("stageOrtresd")(function* (input: NativeBinaryStageInput) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const manifestPath = path.join(input.repoRoot, ORTRESD_CRATE_DIR, "Cargo.toml");
+  const crateVersion = parseCargoPackageVersion(yield* fs.readFileString(manifestPath));
+  if (crateVersion === undefined) {
+    return yield* new OrtresdVersionUnresolvedError({ manifestPath });
+  }
+  // Cargo passes this environment to rustc, so a build here bakes in the same value.
+  const gitSha = yield* Config.String("ORTRESD_GIT_SHA").pipe(Config.withDefault(""));
+  const version = ortresdAttachVersion(crateVersion, gitSha);
+  yield* stageNativeBinary({
+    ...input,
+    crate: "ortresd",
+    executableName: ortresdExecutableName(input.platform),
+    label: "ortresd",
+    reuseEnv: "ORTRES_DESKTOP_REUSE_ORTRESD",
+    workspace: { crateDir: ORTRESD_CRATE_DIR, workspaceDir: ORTRESD_WORKSPACE_DIR },
+  });
+  yield* fs.writeFileString(
+    path.join(input.stageResourcesDir, "ortresd", ORTRESD_VERSION_FILE),
+    `${yield* encodeJsonString({ version })}\n`,
+  );
 });
 
 export function sqliteWorkerOutputName(platform: typeof BuildPlatform.Type): string {
@@ -3509,6 +3607,25 @@ export const validateWindowsPackagedPayload = Effect.fn(
     });
   }
 
+  // DesktopOrtresd refuses a packaged ortresd without its version file, so require both.
+  const ortresdFiles = [
+    `ortresd/${ortresdExecutableName("win")}`,
+    `ortresd/${ORTRESD_VERSION_FILE}`,
+  ];
+  const missingOrtresdFiles: string[] = [];
+  for (const file of ortresdFiles) {
+    if (!(yield* isFile(path.join(resourcesDir, ...file.split("/"))))) {
+      missingOrtresdFiles.push(file);
+    }
+  }
+  if (missingOrtresdFiles.length > 0) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "ortresd-missing",
+      packagedAppDir,
+      missingFiles: missingOrtresdFiles,
+    });
+  }
+
   const wslArchivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
   const wslArchiveHashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
   const [hasWslArchive, hasWslArchiveHash] = yield* Effect.all([
@@ -3914,6 +4031,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     verbose: options.verbose,
   });
   yield* stageSqliteWorker({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageOrtresd({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,
