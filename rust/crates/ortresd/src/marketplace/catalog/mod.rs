@@ -393,3 +393,4 @@ mod tests {
         assert!(DEVOPS_TEMPLATE_INSTRUCTIONS.contains("DevOps engineer"));
     }
 }
+pub mod product_template_instructions;

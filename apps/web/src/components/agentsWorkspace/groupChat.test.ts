@@ -23,6 +23,7 @@ import {
   RECOVERY_STOP_REASON,
   retireOrphanedRequest,
   sessionTurnOutcome,
+  repliesBlock,
   sessionTurnText,
   settleGroupRequest,
   standaloneTurnText,
@@ -664,6 +665,65 @@ describe("team context cost", () => {
     expect(later.text).not.toContain("Members now:");
     expect(later.text).not.toContain("To design or change the team workflow");
     expect(later.text.endsWith("next")).toBe(true);
+  });
+
+  it("labels the user's words after the replies that came in before them", () => {
+    const first = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [two, three],
+      edges: [edge("lead", "two")],
+      text: "hi",
+      firstTurn: true,
+    });
+    const replies = repliesBlock([{ fromName: "2", text: "PR none, branch pushed." }]);
+    const expected = [
+      "[Replies to you in the team chat since your last turn]",
+      "@2:\nPR none, branch pushed.",
+      "Message from the user:\nany issues left?",
+    ].join("\n\n");
+    // Nothing else changed: the identity line, the replies, then the labelled message.
+    const quiet = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [two, three],
+      edges: [edge("lead", "two")],
+      text: "any issues left?",
+      firstTurn: false,
+      previousRosterKey: first.rosterKey,
+      replies,
+    });
+    expect(quiet.text).toBe(`[You are @1 in the team "${group().name}"]\n\n${expected}`);
+    // With a team update, the label no longer sits above the replies.
+    const updated = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [two, three],
+      edges: [edge("lead", "two"), edge("two", "three")],
+      text: "any issues left?",
+      firstTurn: false,
+      previousRosterKey: first.rosterKey,
+      replies,
+    });
+    expect(updated.text.endsWith(expected)).toBe(true);
+    expect(updated.text.indexOf("Message from the user")).toBeGreaterThan(
+      updated.text.indexOf("@2:"),
+    );
+    // A teammate's message is labelled as theirs, the same way.
+    const fromTeammate = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [two, three],
+      edges: [edge("lead", "two")],
+      text: "please review",
+      firstTurn: false,
+      previousRosterKey: first.rosterKey,
+      replies,
+      heading: "Message from @3 in the team chat",
+    });
+    expect(fromTeammate.text.endsWith("Message from @3 in the team chat:\nplease review")).toBe(
+      true,
+    );
   });
 
   it("tells the deputy the workflow as applied, even one it drew itself", () => {
