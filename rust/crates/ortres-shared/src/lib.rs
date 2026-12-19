@@ -35,6 +35,7 @@ pub mod native_sqlite_worker;
 pub mod node_sqlite_client;
 pub mod oauth_scope;
 pub mod orchestration_timing;
+pub mod orchestration_v2_manual_continuation;
 pub mod ortres_env;
 pub mod palette_search;
 pub mod pin_order_key;
