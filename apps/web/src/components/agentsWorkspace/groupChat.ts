@@ -728,7 +728,11 @@ export function inboxTurn(
   const reported = new Set(agent.reportedTaskIds ?? []);
   // The final summary goes out once per round: a late reply after it must not repeat it.
   if (round.length > 0 && round.every((task) => reported.has(task.id))) return null;
-  const results = roundResults(round, state.agents, state.tasks);
+  // List only what no earlier summary did. A manager asked by the user directly hands out tasks
+  // with no parent, so every such task it ever handed out shares one "round": listing them all
+  // repeated hundreds of finished tasks each time a few new ones came back.
+  const fresh = round.filter((task) => !reported.has(task.id));
+  const results = roundResults(fresh, state.agents, state.tasks);
   return {
     groupId,
     agentId,
@@ -744,7 +748,7 @@ export function inboxTurn(
       .join("\n"),
     depth,
     stillWorking: false,
-    reportsTaskIds: round.map((task) => task.id),
+    reportsTaskIds: fresh.map((task) => task.id),
     ...(parent === undefined ? {} : { continuesTaskId: parent.id }),
   };
 }
