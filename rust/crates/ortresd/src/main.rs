@@ -73,6 +73,9 @@ mod forge {
         #[path = "server_tan_stack_source_listing.rs"]
         pub mod server_tan_stack_source_listing;
     }
+    pub mod source_control_azure_devops {
+        pub mod shared_icon;
+    }
 }
 mod git;
 mod git_branch_run;
