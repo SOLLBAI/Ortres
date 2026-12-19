@@ -619,6 +619,8 @@ mod server_issue_tracker;
 mod server_pull_request_checks;
 #[path = "forge/source_control_core/server_pull_request_provider/mod.rs"]
 mod server_pull_request_provider;
+#[path = "forge/source_control_tanstack_source/server_tan_stack_source_auth_status.rs"]
+mod server_tan_stack_source_auth_status;
 #[path = "triage/triage_prompt.rs"]
 mod triage_prompt;
 mod text_generation {
