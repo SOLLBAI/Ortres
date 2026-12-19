@@ -583,6 +583,8 @@ mod keybindings_file;
 mod milestones;
 #[path = "forge/source_control_core/server_diff_file_revisions.rs"]
 mod server_diff_file_revisions;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
+mod server_forgejo_pull_requests;
 
 #[cfg(test)]
 mod attach_serve_tests {
