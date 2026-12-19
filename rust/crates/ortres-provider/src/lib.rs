@@ -67,6 +67,10 @@ pub mod provider_acp_registry {
     pub mod server_mcp_transport;
 }
 pub mod provider_core;
+pub mod provider_cursor {
+    #[path = "server_transport_failure.rs"]
+    pub mod server_transport_failure;
+}
 pub mod provider_failure;
 pub mod provider_failure_text;
 pub mod provider_grok {
@@ -75,10 +79,14 @@ pub mod provider_grok {
 pub mod provider_options;
 pub mod runtime_instructions;
 pub mod semver;
+#[path = "provider_cursor/server_cursor_sdk_catalog.rs"]
+pub mod server_cursor_sdk_catalog;
 #[path = "provider_core/server_mcp_provider_sessions.rs"]
 pub mod server_mcp_provider_sessions;
 #[path = "provider_core/server_mcp_session.rs"]
 pub mod server_mcp_session;
+#[path = "provider_acp/server_text_flush_interval.rs"]
+pub mod server_text_flush_interval;
 pub mod t3_mcp_tools;
 pub mod text_delta_coalescer;
 pub mod tool_activity;
