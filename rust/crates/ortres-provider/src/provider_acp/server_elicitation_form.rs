@@ -11,10 +11,18 @@ use super::server_client_policy::unknown_record;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Field {
     Text,
-    Number { integer: bool },
+    Number {
+        integer: bool,
+    },
     Boolean,
-    Choice { values: std::collections::HashSet<String> },
-    MultiChoice { values: std::collections::HashSet<String>, min_items: usize, max_items: usize },
+    Choice {
+        values: std::collections::HashSet<String>,
+    },
+    MultiChoice {
+        values: std::collections::HashSet<String>,
+        min_items: usize,
+        max_items: usize,
+    },
 }
 
 /// `Option` - option/choice type.
@@ -73,10 +81,7 @@ fn text(value: &Value) -> Option<String> {
 }
 
 /// `choiceOptions` - All of `entries` as options, or undefined when any entry cannot be one.
-fn choice_options(
-    entries: &Value,
-    to_option: fn(&Value) -> Option<Option>,
-) -> Option<Vec<Option>> {
+fn choice_options(entries: &Value, to_option: fn(&Value) -> Option<Option>) -> Option<Vec<Option>> {
     let arr = entries.as_array()?;
     if arr.is_empty() {
         return None;
@@ -134,7 +139,8 @@ fn enum_options(entries: &Value) -> Option<Vec<Option>> {
         .collect();
 
     // Check for label collisions and quote if needed
-    let unique_labels: std::collections::HashSet<&String> = options.iter().map(|o| &o.label).collect();
+    let unique_labels: std::collections::HashSet<&String> =
+        options.iter().map(|o| &o.label).collect();
     if unique_labels.len() != options.len() {
         // Collision detected - quote all values
         for option in &mut options {
@@ -151,16 +157,14 @@ fn enum_options(entries: &Value) -> Option<Vec<Option>> {
 /// `titledOption` - Titled entries (`oneOf` on strings, `anyOf` on array items) carry a title for their `const`.
 fn titled_option(entry: &Value) -> Option<Option> {
     let option = unknown_record(entry)?;
-    let label = text(option.get("title")?)
-        .or_else(|| text(option.get("const")?));
-    
+    let label = text(option.get("title")?).or_else(|| text(option.get("const")?));
+
     let const_value = option.get("const")?;
     if !const_value.is_string() {
         return None;
     }
 
-    let description = text(option.get("description")?)
-        .unwrap_or_else(|| label.clone()?);
+    let description = text(option.get("description")?).unwrap_or_else(|| label.clone()?);
 
     Some(Option {
         label: label?,
@@ -189,15 +193,10 @@ fn parse_field(property: &Map<String, Value>) -> Option<(Field, Vec<Option>)> {
                 enum_options(enum_val?)?
             };
 
-            let values: std::collections::HashSet<String> = options
-                .iter()
-                .filter_map(|o| o.value.clone())
-                .collect();
+            let values: std::collections::HashSet<String> =
+                options.iter().filter_map(|o| o.value.clone()).collect();
 
-            Some((
-                Field::Choice { values },
-                options,
-            ))
+            Some((Field::Choice { values }, options))
         }
         "array" => {
             // String items list plain values in `enum`; titled items list `{ const, title }` in `anyOf`.
@@ -213,16 +212,14 @@ fn parse_field(property: &Map<String, Value>) -> Option<(Field, Vec<Option>)> {
             };
 
             // The schema decode already limits counts to non-negative integers.
-            let values: std::collections::HashSet<String> = options
-                .iter()
-                .filter_map(|o| o.value.clone())
-                .collect();
+            let values: std::collections::HashSet<String> =
+                options.iter().filter_map(|o| o.value.clone()).collect();
 
             let min_items = property
                 .get("minItems")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0) as usize;
-            
+
             let max_items = property
                 .get("maxItems")
                 .and_then(|v| v.as_u64())
@@ -234,7 +231,11 @@ fn parse_field(property: &Map<String, Value>) -> Option<(Field, Vec<Option>)> {
             }
 
             Some((
-                Field::MultiChoice { values, min_items, max_items },
+                Field::MultiChoice {
+                    values,
+                    min_items,
+                    max_items,
+                },
                 options,
             ))
         }
@@ -263,7 +264,11 @@ fn parse_field(property: &Map<String, Value>) -> Option<(Field, Vec<Option>)> {
 
 /// `optionValue` - extract option value.
 fn option_value(option: &Option) -> String {
-    option.value.as_ref().cloned().unwrap_or_else(|| option.label.clone())
+    option
+        .value
+        .as_ref()
+        .cloned()
+        .unwrap_or_else(|| option.label.clone())
 }
 
 /// `typedAnswer` - extract typed answer from form.
@@ -323,9 +328,13 @@ fn typed_answer(field: &Field, answer: &Value) -> Option<ElicitationContentValue
                 None
             }
         }
-        Field::MultiChoice { values, min_items, max_items } => {
+        Field::MultiChoice {
+            values,
+            min_items,
+            max_items,
+        } => {
             let arr = answer.as_array()?;
-            
+
             let selected: Vec<String> = arr
                 .iter()
                 .filter_map(|v| v.as_str())
@@ -411,8 +420,8 @@ pub fn parse_elicitation_form(
         let field = fields.get(&id)?;
         let header = text(property.get("title")?)
             .unwrap_or_else(|| format!("Question {}", questions.len() + 1));
-        let question_text = text(property.get("description")?)
-            .unwrap_or_else(|| message.to_string());
+        let question_text =
+            text(property.get("description")?).unwrap_or_else(|| message.to_string());
 
         let allow_custom_answer = match field {
             Field::Text | Field::Number { .. } => None,
