@@ -1798,6 +1798,9 @@ dependencies = [
 [[package]]
 name = "ortres-desktop"
 version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "ortres-fs"
