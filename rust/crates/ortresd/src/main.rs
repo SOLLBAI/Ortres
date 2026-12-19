@@ -62,6 +62,9 @@ mod forge {
     pub mod ssh {
         pub mod errors;
     }
+    pub mod source_control_azure_devops {
+        pub mod shared_icon;
+    }
     pub mod source_control_gitcafe {
         pub mod shared_icon;
     }
