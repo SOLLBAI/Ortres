@@ -538,6 +538,7 @@ pub fn codex_file_citation_markdown(citation: &CodexFileCitationLink) -> String 
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use pretty_assertions::assert_eq;
 
