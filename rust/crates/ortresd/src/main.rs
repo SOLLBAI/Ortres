@@ -260,6 +260,8 @@ mod speech {
     #[path = "platform.rs"]
     pub mod platform;
 }
+#[path = "vcs/checkout_cloner.rs"]
+mod checkout_cloner;
 #[path = "vcs/git_index_stat.rs"]
 mod git_index_stat;
 #[path = "environment/stale_while_revalidate.rs"]
