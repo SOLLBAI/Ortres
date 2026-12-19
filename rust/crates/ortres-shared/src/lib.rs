@@ -40,6 +40,7 @@ pub mod shell;
 pub mod string;
 pub mod symlink;
 pub mod team_work;
+pub mod theme_palettes;
 pub mod thread_search;
 pub mod triage_prompt;
 pub mod video;
