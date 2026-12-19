@@ -182,6 +182,8 @@ mod scheduling {
     pub mod due_hint;
 }
 mod server_activation;
+#[path = "forge/source_control_azure_devops/server_azure_cli_launcher.rs"]
+mod server_azure_cli_launcher;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
 mod server_git_hub_pull_request_api;
 mod server_lifecycle_events;
