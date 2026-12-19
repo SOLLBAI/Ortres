@@ -88,6 +88,7 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod source_control_forgejo {
+        pub mod server_forgejo_required_checks;
         pub mod shared_icon;
     }
     pub mod source_control_cursor_origin {
