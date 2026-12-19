@@ -1,3 +1,4 @@
+pub mod agent_awareness;
 pub mod app_image_runtime_env;
 pub mod atomic_write;
 pub mod available_memory;
