@@ -1,8 +1,6 @@
 //! Port of `apps/server/src/orchestration-v2/CommandPolicy.ts` lines 1–308.
 //! Shared types and helpers for command_policy mod.
 
-pub mod ensure_queued_messages;
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1168,3 +1166,4 @@ mod tests {
         assert!(!run_ran_after(&run_same_z, &run_same_offset));
     }
 }
+pub mod ensure_queued_messages;
