@@ -321,6 +321,8 @@ mod workflows {
     pub mod workflows;
 }
 mod workspace;
+#[path = "workspace/workspace_paths.rs"]
+mod workspace_paths;
 mod worktree_thread_ids;
 
 use anyhow::{Context, bail};
