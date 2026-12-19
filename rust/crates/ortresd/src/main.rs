@@ -59,6 +59,9 @@ mod device;
 mod diff_contents;
 mod file_search;
 mod forge {
+    pub mod source_control_github {
+        pub mod shared_reference_autolinks;
+    }
     pub mod ssh {
         pub mod errors;
     }
