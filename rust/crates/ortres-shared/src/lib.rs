@@ -58,6 +58,7 @@ pub mod string;
 pub mod r#struct;
 pub mod symlink;
 pub mod team_work;
+pub mod team_workflow;
 pub mod theme_palettes;
 pub mod thread_search;
 pub mod triage_prompt;
