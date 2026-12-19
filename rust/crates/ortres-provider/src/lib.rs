@@ -71,7 +71,10 @@ pub mod provider_acp_registry {
 }
 pub mod provider_core;
 pub mod provider_cursor {
+    //! Ports of `packages/provider-cursor/src/server/` small files.
     pub mod server_account_cache;
+    pub mod server_api_key;
+    pub mod server_cursor_account_reader;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
     #[path = "server_transport_failure.rs"]
