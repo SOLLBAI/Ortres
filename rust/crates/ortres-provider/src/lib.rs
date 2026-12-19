@@ -64,6 +64,10 @@ pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
 pub mod pi_rpc;
 pub mod provider_core;
+pub mod provider_cursor {
+    #[path = "server_sdk.rs"]
+    pub mod server_sdk;
+}
 pub mod provider_failure;
 pub mod provider_failure_text;
 pub mod provider_options;
