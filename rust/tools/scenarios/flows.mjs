@@ -555,12 +555,17 @@ export const flows = [
       });
 
       const marker = "scenario-terminal-ok";
+      // A PTY echoes the typed command, so the literal input must not contain the marker.
+      const command = `node -e "console.log(['scenario-terminal', 'ok'].join('-'))"`;
+      if (command.includes(marker)) {
+        throw new Error("The terminal command must not print the marker literally.");
+      }
       const outputPromise = waitForTerminalMarker(context.client, threadId, terminalId, marker);
       unwrapExit(
         await context.client.request("terminal.write", {
           threadId,
           terminalId,
-          data: `echo ${marker}\r`,
+          data: `${command}\r`,
         }),
         "terminal.write",
       );
