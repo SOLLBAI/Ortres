@@ -550,6 +550,7 @@ pub fn validate_task_plan(input: ValidateTaskPlanInput) -> ValidateTaskPlanOutpu
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
@@ -1084,7 +1085,7 @@ mod tests {
                     title: "Implement it".to_string(),
                     description: None,
                     assignee_id: "a".to_string(),
-                    priority: priority,
+                    priority,
                     expected_output: None,
                     depends_on: None,
                     parent_todo_id: None,
