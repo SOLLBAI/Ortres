@@ -219,6 +219,7 @@ mod resource_monitor {
     pub mod model;
     pub mod native_monitor_client;
     pub mod resource_monitor_binary;
+    pub mod resource_monitor_history;
 }
 mod review_commits;
 mod rpc_initial_items;
