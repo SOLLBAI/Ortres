@@ -62,6 +62,9 @@ mod forge {
     pub mod ssh {
         pub mod errors;
     }
+    pub mod source_control_gitcafe {
+        pub mod shared_icon;
+    }
 }
 mod git;
 mod git_branch_run;
