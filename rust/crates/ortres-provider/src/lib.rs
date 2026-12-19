@@ -122,6 +122,10 @@ pub mod usage_record;
 pub mod xai_notifications;
 pub mod xai_requests;
 pub mod xai_tool_calls;
+mod provider_noname {
+    #[path = "server_api.rs"]
+    pub mod server_api;
+}
 mod provider_opencode {
     pub mod server_tool_items;
     pub mod settings;
