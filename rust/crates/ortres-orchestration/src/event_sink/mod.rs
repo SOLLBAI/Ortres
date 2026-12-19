@@ -1,6 +1,10 @@
 #![allow(dead_code)]
 
-//! Port of `apps/server/src/orchestration-v2/EventSink.ts` lines 1–469.
+//! Port of `apps/server/src/orchestration-v2/EventSink.ts` lines 1–469 (part 1). Part 2 (942–1315) is commit_rejected_project_command_effect.rs.
+
+pub mod commit_rejected_project_command_effect;
+
+//! Original part 1 continues below: port of lines 1–469.
 
 use std::future::Future;
 use std::pin::Pin;
