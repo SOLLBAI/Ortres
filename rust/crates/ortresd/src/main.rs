@@ -212,6 +212,10 @@ mod terminal_process;
 mod terminal_sanitize;
 mod terminal_sequence;
 mod terminal_wire;
+mod text_generation {
+    #[path = "text_generator_drivers.rs"]
+    pub mod text_generator_drivers;
+}
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
 mod thread_titles;
