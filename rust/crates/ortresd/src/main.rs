@@ -188,6 +188,10 @@ mod terminal_history;
 mod terminal_process;
 mod terminal_sanitize;
 mod terminal_sequence;
+mod text_generation {
+    #[path = "text_generation_presets.rs"]
+    pub mod text_generation_presets;
+}
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
 mod thread_titles;
