@@ -86,6 +86,8 @@ pub mod runtime_instructions;
 pub mod semver;
 #[path = "provider_cursor/server_cursor_sdk_catalog.rs"]
 pub mod server_cursor_sdk_catalog;
+#[path = "provider_muse/server_item_presentation.rs"]
+pub mod server_item_presentation;
 #[path = "provider_acp_registry/server_m3_native_acp.rs"]
 pub mod server_m3_native_acp;
 #[path = "provider_core/server_mcp_provider_sessions.rs"]
