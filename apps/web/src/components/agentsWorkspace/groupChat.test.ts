@@ -107,6 +107,21 @@ function withAgentStatus(
 }
 
 describe("startGroupRequest", () => {
+  it("clears a member's pause when it starts work, so the manager does not list it as paused", () => {
+    const paused = {
+      ...state(),
+      agents: [{ ...agent(), pausedByUser: true }],
+    };
+    const started = startGroupRequest(paused, {
+      groupId: "team",
+      agentId: "backend",
+      text: "Please add the OAuth callback",
+      requestId: "req-1",
+      at: AT,
+    });
+    expect(started.agents[0]?.pausedByUser).toBeUndefined();
+  });
+
   it("stores only the user's request and starts that one agent's work", () => {
     const started = startedState();
     const log = started.messages.team ?? [];
@@ -1647,6 +1662,72 @@ describe("handing the same task out twice", () => {
     };
     // The late reply is posted, but it does not wake the manager with the same summary again.
     expect(inboxTurn(lateReply, "backend", "team")).toBeNull();
+  });
+
+  it("lists only the tasks no earlier summary reported", () => {
+    let ids = 0;
+    const members = ["Alpha", "Beta", "Gamma"].map((name) => ({
+      ...agent(),
+      id: name.toLowerCase(),
+      name,
+      groupId: "team",
+    }));
+    let state = settleGroupRequest(
+      { ...startedState(), agents: [agent(), ...members] },
+      {
+        requestId: "req-1",
+        succeeded: true,
+        text: [
+          "Handing this out.",
+          "```tasks",
+          "@Alpha: Port the old parser",
+          "@Beta: Port the new lexer",
+          "@Gamma: Port the new printer",
+          "```",
+        ].join("\n"),
+        at: LATER,
+        newId: () => `id-${(ids += 1)}`,
+      },
+    );
+    const handed = state.tasks.filter((task) => task.assignedBy === "backend");
+    expect(handed).toHaveLength(3);
+    for (const task of handed) {
+      state = startGroupRequest(state, {
+        groupId: "team",
+        agentId: task.agentId,
+        text: task.title,
+        requestId: `req-${task.agentId}`,
+        at: LATER,
+        handoff: { fromAgentId: "backend", taskId: task.id },
+      });
+      state = settleGroupRequest(state, {
+        requestId: `req-${task.agentId}`,
+        succeeded: true,
+        text: `Finished: ${task.title}`,
+        at: LATER,
+        newId: () => `id-${(ids += 1)}`,
+      });
+    }
+    // An earlier summary already reported Alpha's task.
+    const old = handed.find((task) => task.agentId === "alpha")!;
+    state = {
+      ...state,
+      agents: state.agents.map((candidate) =>
+        candidate.id === "backend" ? { ...candidate, reportedTaskIds: [old.id] } : candidate,
+      ),
+    };
+
+    const summary = inboxTurn(state, "backend", "team");
+    expect(summary?.text).toContain("Tasks: 2 done.");
+    expect(summary?.text).toContain("Port the new lexer");
+    expect(summary?.text).toContain("Port the new printer");
+    expect(summary?.text).not.toContain("Port the old parser");
+    expect([...(summary?.reportsTaskIds ?? [])].sort()).toEqual(
+      handed
+        .filter((task) => task.id !== old.id)
+        .map((task) => task.id)
+        .sort(),
+    );
   });
 });
 

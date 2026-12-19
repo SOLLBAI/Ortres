@@ -137,8 +137,10 @@ export function startGroupRequest(
     ...state,
     agents: state.agents.map((candidate) => {
       if (candidate.id !== agent.id) return candidate;
-      // Replies it was waiting to hear go into this turn's text (see repliesTurnText).
-      const { pendingReplies: _heard, ...kept } = candidate;
+      // Replies it was waiting to hear go into this turn's text (see repliesTurnText). A member
+      // that starts work is not paused any more: a pause left on it would list it as "Paused by
+      // the user" to the manager while it works, and keep the manager from handing it more.
+      const { pendingReplies: _heard, pausedByUser: _paused, ...kept } = candidate;
       // A new session needs the team again, its own tag and its own worktree.
       const {
         sessionRosterKey: _roster,
@@ -726,7 +728,11 @@ export function inboxTurn(
   const reported = new Set(agent.reportedTaskIds ?? []);
   // The final summary goes out once per round: a late reply after it must not repeat it.
   if (round.length > 0 && round.every((task) => reported.has(task.id))) return null;
-  const results = roundResults(round, state.agents, state.tasks);
+  // List only what no earlier summary did. A manager asked by the user directly hands out tasks
+  // with no parent, so every such task it ever handed out shares one "round": listing them all
+  // repeated hundreds of finished tasks each time a few new ones came back.
+  const fresh = round.filter((task) => !reported.has(task.id));
+  const results = roundResults(fresh, state.agents, state.tasks);
   return {
     groupId,
     agentId,
@@ -742,7 +748,7 @@ export function inboxTurn(
       .join("\n"),
     depth,
     stillWorking: false,
-    reportsTaskIds: round.map((task) => task.id),
+    reportsTaskIds: fresh.map((task) => task.id),
     ...(parent === undefined ? {} : { continuesTaskId: parent.id }),
   };
 }
