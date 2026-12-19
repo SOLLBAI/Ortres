@@ -60,12 +60,20 @@ mod diff_contents;
 mod file_search;
 mod forge {
     pub mod source_control_core {
+        pub mod server_driver;
         pub mod server_merge_message;
     }
     pub mod ssh {
         pub mod errors;
     }
     pub mod source_control_gitcafe {
+        pub mod shared_icon;
+    }
+    pub mod source_control_tanstack_source {
+        #[path = "server_tan_stack_source_listing.rs"]
+        pub mod server_tan_stack_source_listing;
+    }
+    pub mod source_control_azure_devops {
         pub mod shared_icon;
     }
     pub mod source_control_github {
@@ -191,10 +199,16 @@ mod scheduling {
     pub mod due_hint;
 }
 mod server_activation;
+#[path = "forge/source_control_azure_devops/server_azure_cli_launcher.rs"]
+mod server_azure_cli_launcher;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
 mod server_git_hub_pull_request_api;
 mod server_lifecycle_events;
+#[path = "forge/source_control_core/server_pull_request_utils.rs"]
+mod server_pull_request_utils;
 mod server_settings;
+#[path = "forge/source_control_core/server_source_control_provider.rs"]
+mod server_source_control_provider;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
@@ -209,6 +223,8 @@ mod speech {
     #[path = "platform.rs"]
     pub mod platform;
 }
+#[path = "vcs/git_index_stat.rs"]
+mod git_index_stat;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 #[path = "utils/subscribe_before_snapshot.rs"]
@@ -217,6 +233,8 @@ mod task_detail;
 mod task_folder;
 #[path = "tasks/task_rollup.rs"]
 mod task_rollup;
+#[path = "team/team_move.rs"]
+mod team_move;
 mod team_workspace;
 mod terminal_history;
 mod terminal_process;
@@ -247,6 +265,8 @@ mod usage_service;
 mod usage_summary;
 mod usage_transcript;
 mod vcs_branch;
+#[path = "vcs/vcs_project_config.rs"]
+mod vcs_project_config;
 mod vcs_status;
 mod vcs_write;
 mod webhook_deliveries;
