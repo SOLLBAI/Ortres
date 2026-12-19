@@ -186,6 +186,8 @@ mod server_activation;
 mod server_git_hub_pull_request_api;
 mod server_lifecycle_events;
 mod server_settings;
+#[path = "forge/source_control_core/server_source_control_host.rs"]
+mod server_source_control_host;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
