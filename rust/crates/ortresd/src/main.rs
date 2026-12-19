@@ -599,6 +599,8 @@ mod milestones;
 mod output_protocol;
 #[path = "forge/source_control_core/server_diff_file_revisions.rs"]
 mod server_diff_file_revisions;
+#[path = "forge/secret_provider_core/server_driver.rs"]
+mod server_driver;
 #[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
 mod server_forgejo_pull_requests;
 #[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
