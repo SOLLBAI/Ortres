@@ -293,6 +293,8 @@ mod workflow_run;
 mod workflows {
     #[path = "options.rs"]
     pub mod options;
+    #[allow(clippy::module_inception)]
+    pub mod workflows;
 }
 mod workspace;
 mod worktree_thread_ids;
