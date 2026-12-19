@@ -65,6 +65,10 @@ mod forge {
     pub mod source_control_gitcafe {
         pub mod shared_icon;
     }
+    pub mod source_control_github {
+        #[path = "server_git_hub_change_request_template.rs"]
+        pub mod server_git_hub_change_request_template;
+    }
 }
 mod git;
 mod git_branch_run;
