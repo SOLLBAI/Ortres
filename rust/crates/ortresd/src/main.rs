@@ -179,6 +179,8 @@ mod project {
 }
 mod project_shells;
 mod preview {
+    #[path = "preview_browser_host.rs"]
+    pub mod preview_browser_host;
     #[path = "server_browser_page/mod.rs"]
     pub mod server_browser_page;
     #[path = "session_control.rs"]
@@ -191,12 +193,16 @@ mod provider {
         #[path = "antigravity_client_files.rs"]
         pub mod antigravity_client_files;
     }
+    #[path = "antigravity_usage_limits.rs"]
+    pub mod antigravity_usage_limits;
     #[path = "claude_usage_limits.rs"]
     pub mod claude_usage_limits;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
     pub mod drivers {
         pub mod claude_skill_dispatch;
+        #[path = "codex_home_layout/mod.rs"]
+        pub mod codex_home_layout;
     }
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
