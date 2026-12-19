@@ -86,6 +86,8 @@ mod forge {
     pub mod source_control_github {
         #[path = "server_git_hub_change_request_template.rs"]
         pub mod server_git_hub_change_request_template;
+        #[path = "server_git_hub_quota.rs"]
+        pub mod server_git_hub_quota;
         pub mod shared_icon;
         pub mod shared_reference_autolinks;
     }
