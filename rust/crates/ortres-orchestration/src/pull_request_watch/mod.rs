@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+pub mod tag_names;
+
 pub const PULL_REQUEST_WATCH_WAKE_LIMIT: usize = 10;
 pub const PULL_REQUEST_WATCH_NO_CHECKS_MS: u64 = 15 * 60_000;
 
@@ -19,6 +21,9 @@ pub struct PullRequestComment {
     pub body: String,
     pub created_at: String,
     pub edited_at: Option<String>,
+    pub url: Option<String>,
+    pub path: Option<String>,
+    pub review_state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -765,6 +770,9 @@ mod tests {
             body,
             created_at: "2026-10-02T12:00:00.000Z".to_string(),
             edited_at: None,
+            url: None,
+            path: None,
+            review_state: None,
         };
         assert!(!is_review_acknowledgement(&remark));
     }
@@ -778,6 +786,9 @@ mod tests {
             body: body.to_string(),
             created_at: "2026-10-02T12:00:00.000Z".to_string(),
             edited_at: None,
+            url: None,
+            path: None,
+            review_state: None,
         }
     }
 
