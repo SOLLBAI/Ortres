@@ -86,11 +86,12 @@ fn acp_path_is_within_root(path: &Path, root: &Path) -> bool {
 /// `acpCanonicalPathForContainment`: canonicalize existing ancestors for symlink-aware checks of
 /// new paths; fail closed on errors.
 fn acp_canonical_path_for_containment(path: &str) -> Option<PathBuf> {
-    let mut candidate = if is_absolute_path(path) {
+    let absolute = if is_absolute_path(path) {
         PathBuf::from(path)
     } else {
         std::env::current_dir().ok()?.join(path)
     };
+    let mut candidate = resolve_symlinks_before_parent_dirs(&absolute)?;
     let mut missing_suffix: Vec<std::ffi::OsString> = Vec::new();
 
     loop {
@@ -119,6 +120,42 @@ fn acp_canonical_path_for_containment(path: &str) -> Option<PathBuf> {
         missing_suffix.push(name);
         candidate = parent;
     }
+}
+
+/// Walks `path` one segment at a time, following each symlink before any later `..`, so `..`
+/// climbs out of where a link really points. Windows path APIs drop `link\..` by text before
+/// following `link`, which let a path through an escaping directory link pass as inside the root.
+fn resolve_symlinks_before_parent_dirs(path: &Path) -> Option<PathBuf> {
+    if !path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Some(path.to_path_buf());
+    }
+    let mut resolved = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => resolved.push(component),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !resolved.pop() {
+                    return None;
+                }
+            }
+            Component::Normal(name) => {
+                resolved.push(name);
+                match std::fs::symlink_metadata(&resolved) {
+                    Ok(metadata) if metadata.file_type().is_symlink() => {
+                        resolved = std::fs::canonicalize(&resolved).ok()?;
+                    }
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return None,
+                }
+            }
+        }
+    }
+    Some(resolved)
 }
 
 /// `AcpPolicyOperation`.
