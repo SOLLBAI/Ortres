@@ -59,6 +59,9 @@ mod device;
 mod diff_contents;
 mod file_search;
 mod forge {
+    pub mod source_control_tanstack_source {
+        pub mod shared_icon;
+    }
     pub mod ssh {
         pub mod errors;
     }
