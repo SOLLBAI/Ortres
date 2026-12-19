@@ -77,6 +77,8 @@ pub mod provider_cursor {
     pub mod server_account_cache;
     pub mod server_api_key;
     pub mod server_cursor_account_reader;
+    #[path = "server_credential_store.rs"]
+    pub mod server_credential_store;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
     #[path = "server_transport_failure.rs"]
