@@ -122,6 +122,8 @@ pub fn mcp_tool_list_json_bytes(tools: &[Value], profile: McpToolProfile) -> usi
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
