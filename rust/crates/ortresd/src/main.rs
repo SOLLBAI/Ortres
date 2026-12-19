@@ -609,6 +609,8 @@ mod server_forgejo_pull_requests;
 mod server_git_lab_issue_json;
 #[path = "forge/source_control_core/server_issue_tracker.rs"]
 mod server_issue_tracker;
+#[path = "forge/source_control_core/server_pull_request_checks.rs"]
+mod server_pull_request_checks;
 #[path = "forge/source_control_core/server_pull_request_provider/mod.rs"]
 mod server_pull_request_provider;
 #[path = "triage/triage_prompt.rs"]
