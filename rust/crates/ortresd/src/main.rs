@@ -30,6 +30,8 @@ mod auth_utils;
 mod cloud {
     #[path = "config.rs"]
     pub mod config;
+    #[path = "relay_client_ledger.rs"]
+    pub mod relay_client_ledger;
     #[path = "service_protocol.rs"]
     pub mod service_protocol;
     #[path = "service_selection_lock.rs"]
