@@ -244,6 +244,10 @@ mod webhook_template;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
 mod workflow_run;
+mod workflows {
+    #[path = "options.rs"]
+    pub mod options;
+}
 mod workspace;
 mod worktree_thread_ids;
 
