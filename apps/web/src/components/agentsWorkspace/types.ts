@@ -393,6 +393,11 @@ export interface AgentsWorkspaceState {
   readonly messages: Readonly<Record<string, ReadonlyArray<WorkspaceMessage>>>;
   /** Group requests waiting for exactly one final answer; absent in older saved state. */
   readonly groupRequests?: ReadonlyArray<WorkspaceGroupRequest>;
+  /**
+   * Set once the pauses an older Stop all left on every member were cleared (see
+   * clearStopAllPauses); pauses the user sets afterwards are kept.
+   */
+  readonly stopAllPausesCleared?: boolean;
   readonly events: ReadonlyArray<WorkspaceEvent>;
   readonly viewport: WorkspaceViewport;
   readonly updatedAt: string;

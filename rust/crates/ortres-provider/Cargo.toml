@@ -15,6 +15,7 @@ thiserror = "2.0"
 rusqlite = { version = "0.44", features = ["bundled"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["full"] }
+unicode-general-category = "1.1"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
