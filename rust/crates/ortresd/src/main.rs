@@ -5,8 +5,6 @@ mod agent_session_json;
 mod agent_sessions;
 #[path = "provider/antigravity_callback.rs"]
 mod antigravity_callback;
-#[path = "provider/acp/antigravity_child_work/mod.rs"]
-mod antigravity_child_work;
 #[path = "provider/antigravity_cli_release.rs"]
 mod antigravity_cli_release;
 #[path = "provider/acp/antigravity_profile_paths.rs"]
@@ -63,7 +61,10 @@ mod file_search;
 mod forge {
     pub mod source_control_core {
         pub mod server_driver;
+        pub mod server_issue_tracker_host;
         pub mod server_merge_message;
+        pub mod server_source_control_rate_limit;
+        pub mod shared_definition;
     }
     pub mod ssh {
         pub mod errors;
@@ -74,9 +75,36 @@ mod forge {
     pub mod source_control_tanstack_source {
         #[path = "server_tan_stack_source_listing.rs"]
         pub mod server_tan_stack_source_listing;
+        pub mod shared_icon;
     }
     pub mod source_control_azure_devops {
+        pub mod server_azure_dev_ops_change_request_template;
         pub mod shared_icon;
+    }
+    pub mod source_control_github {
+        #[path = "server_git_hub_change_request_template.rs"]
+        pub mod server_git_hub_change_request_template;
+        pub mod shared_icon;
+        pub mod shared_reference_autolinks;
+    }
+    pub mod issue_tracker_linear {
+        pub mod shared_issue_url;
+    }
+    pub mod source_control_gitlab {
+        pub mod server_git_lab_auth_status;
+        pub mod shared_icon;
+        #[path = "shared_reference_autolinks.rs"]
+        pub mod shared_reference_autolinks;
+    }
+    pub mod source_control_forgejo {
+        pub mod server_forgejo_required_checks;
+        pub mod shared_icon;
+    }
+    pub mod source_control_cursor_origin {
+        pub mod shared_icon;
+    }
+    pub mod issue_tracker_vikunja {
+        pub mod shared_issue_url;
     }
 }
 mod git;
@@ -147,6 +175,8 @@ mod project {
 }
 mod project_shells;
 mod preview {
+    #[path = "server_browser_page/mod.rs"]
+    pub mod server_browser_page;
     #[path = "session_control.rs"]
     pub mod session_control;
 }
@@ -196,6 +226,8 @@ mod scheduled_tasks;
 mod scheduling {
     #[path = "due_hint.rs"]
     pub mod due_hint;
+    #[path = "scheduler.rs"]
+    pub mod scheduler;
 }
 mod server_activation;
 #[path = "forge/source_control_azure_devops/server_azure_cli_launcher.rs"]
@@ -277,6 +309,10 @@ mod workflow_run;
 mod workflows {
     #[path = "options.rs"]
     pub mod options;
+    pub mod run_references;
+    pub mod workflow_agents;
+    #[allow(clippy::module_inception)]
+    pub mod workflows;
 }
 mod workspace;
 mod worktree_thread_ids;
@@ -563,8 +599,49 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
         Self(*stream.remote_addr())
     }
 }
+#[path = "provider/acp/antigravity_child_work/mod.rs"]
+mod antigravity_child_work;
+#[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
+mod checkpoint_untracked_blobs;
 mod keybindings_file;
+#[path = "workspace/layout_command_approvals.rs"]
+mod layout_command_approvals;
 mod milestones;
+#[path = "terminal/output_protocol.rs"]
+mod output_protocol;
+#[path = "forge/source_control_azure_devops/server_azure_dev_ops_diff.rs"]
+mod server_azure_dev_ops_diff;
+#[path = "forge/source_control_core/server_diff_file_revisions.rs"]
+mod server_diff_file_revisions;
+#[path = "forge/secret_provider_core/server_driver.rs"]
+mod server_driver;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
+mod server_forgejo_pull_requests;
+#[path = "forge/source_control_gitlab/server_git_lab_change_request_template.rs"]
+mod server_git_lab_change_request_template;
+#[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
+mod server_git_lab_issue_json;
+#[path = "forge/source_control_core/server_issue_tracker.rs"]
+mod server_issue_tracker;
+#[path = "forge/source_control_core/server_pull_request_checks.rs"]
+mod server_pull_request_checks;
+#[path = "forge/source_control_core/server_pull_request_provider/mod.rs"]
+mod server_pull_request_provider;
+#[path = "forge/source_control_tanstack_source/server_tan_stack_source_auth_status.rs"]
+mod server_tan_stack_source_auth_status;
+#[path = "service_launcher/mod.rs"]
+mod service_launcher;
+#[path = "forge/secret_provider_core/shared_definition.rs"]
+mod shared_definition;
+#[path = "triage/triage_prompt.rs"]
+mod triage_prompt;
+#[path = "scheduled_tasks/webhook_filter.rs"]
+mod webhook_filter;
+mod zip_archive;
+mod text_generation {
+    #[path = "text_generator_drivers.rs"]
+    pub mod text_generator_drivers;
+}
 
 #[cfg(test)]
 mod attach_serve_tests {

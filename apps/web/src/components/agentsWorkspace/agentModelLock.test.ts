@@ -55,6 +55,15 @@ describe("canChangeAgentModel", () => {
     expect(canChangeAgentModel(agent, [task(agent.id, "running")])).toBe(true);
   });
 
+  it("does not lock a manager for the tasks it queued for the team", () => {
+    // Queued tasks are held by the manager until a member takes one: a long queue must not
+    // keep the manager's model locked while its own run is over.
+    const manager = createAgent({ name: "Manager", status: "completed" });
+    const waiting = { ...task(manager.id, "queued"), queue: { groupId: "team", key: "fix-1" } };
+    expect(canChangeAgentModel(manager, [waiting])).toBe(true);
+    expect(canChangeAgentModel(manager, [waiting, task(manager.id, "running")])).toBe(false);
+  });
+
   it("ignores other agents' tasks", () => {
     const agent = createAgent({ name: "Idle" });
     const other = createAgent({ name: "Busy" });
