@@ -185,6 +185,8 @@ mod server_activation;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
 mod server_git_hub_pull_request_api;
 mod server_lifecycle_events;
+#[path = "forge/source_control_core/server_pull_request_checks.rs"]
+mod server_pull_request_checks;
 mod server_settings;
 mod settings_models;
 mod settings_nested;
