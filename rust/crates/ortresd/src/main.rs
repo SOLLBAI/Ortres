@@ -597,6 +597,8 @@ mod layout_command_approvals;
 mod milestones;
 #[path = "terminal/output_protocol.rs"]
 mod output_protocol;
+#[path = "forge/source_control_azure_devops/server_azure_dev_ops_diff.rs"]
+mod server_azure_dev_ops_diff;
 #[path = "forge/source_control_core/server_diff_file_revisions.rs"]
 mod server_diff_file_revisions;
 #[path = "forge/secret_provider_core/server_driver.rs"]
