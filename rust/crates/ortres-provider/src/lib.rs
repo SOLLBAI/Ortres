@@ -78,6 +78,10 @@ pub mod provider_cursor {
 }
 pub mod provider_failure;
 pub mod provider_failure_text;
+pub mod provider_fx {
+    #[path = "server_skills.rs"]
+    pub mod server_skills;
+}
 pub mod provider_grok {
     pub mod server_probe_environment;
 }
