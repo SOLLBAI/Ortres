@@ -1,6 +1,4 @@
 #![allow(dead_code)]
-pub mod product_template_instructions;
-
 pub const DESKTOP_PLATFORMS: &[&str] = &["macOS", "Windows", "Linux"];
 pub const MCP_HARNESSES: &[&str] = &[
     "Claude Code",
@@ -395,3 +393,4 @@ mod tests {
         assert!(DEVOPS_TEMPLATE_INSTRUCTIONS.contains("DevOps engineer"));
     }
 }
+pub mod product_template_instructions;
