@@ -79,6 +79,8 @@ pub mod provider_grok {
 pub mod provider_options;
 pub mod runtime_instructions;
 pub mod semver;
+#[path = "provider_acp/server_client_policy.rs"]
+pub mod server_client_policy;
 #[path = "provider_cursor/server_cursor_sdk_catalog.rs"]
 pub mod server_cursor_sdk_catalog;
 #[path = "provider_core/server_mcp_provider_sessions.rs"]
