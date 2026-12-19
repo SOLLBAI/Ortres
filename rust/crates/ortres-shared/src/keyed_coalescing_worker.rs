@@ -458,10 +458,10 @@ mod tests {
                         wait_gate(&mut release_failure_rx).await;
                         return Err("boom".to_string());
                     }
-                    if value == "second" {
-                        if let Some(sender) = second_processed_tx.lock().unwrap().take() {
-                            let _ = sender.send(true);
-                        }
+                    if value == "second"
+                        && let Some(sender) = second_processed_tx.lock().unwrap().take()
+                    {
+                        let _ = sender.send(true);
                     }
                     Ok::<(), String>(())
                 })
