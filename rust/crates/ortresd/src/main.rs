@@ -212,6 +212,8 @@ mod server_pull_request_utils;
 mod server_settings;
 #[path = "forge/source_control_core/server_source_control_provider.rs"]
 mod server_source_control_provider;
+#[path = "service_launcher/mod.rs"]
+mod service_launcher;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
