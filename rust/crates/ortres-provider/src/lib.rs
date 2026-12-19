@@ -68,6 +68,8 @@ pub mod provider_acp_registry {
 }
 pub mod provider_core;
 pub mod provider_cursor {
+    #[path = "server_sdk.rs"]
+    pub mod server_sdk;
     #[path = "server_transport_failure.rs"]
     pub mod server_transport_failure;
 }
