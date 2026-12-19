@@ -78,6 +78,7 @@ mod forge {
     }
     pub mod source_control_github {
         pub mod shared_icon;
+        pub mod shared_reference_autolinks;
     }
     pub mod issue_tracker_linear {
         pub mod shared_issue_url;
