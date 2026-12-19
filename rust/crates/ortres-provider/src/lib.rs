@@ -68,6 +68,8 @@ pub mod provider_acp_registry {
 }
 pub mod provider_core;
 pub mod provider_cursor {
+    #[path = "server_sdk.rs"]
+    pub mod server_sdk;
     #[path = "server_transport_failure.rs"]
     pub mod server_transport_failure;
 }
@@ -76,9 +78,8 @@ pub mod provider_failure_text;
 pub mod provider_grok {
     pub mod server_probe_environment;
 }
-pub mod provider_opencode {
-    pub mod server_mcp_server_name;
-    pub mod server_provider_error_message;
+pub mod provider_omp {
+    pub mod settings;
 }
 pub mod provider_options;
 pub mod runtime_instructions;
@@ -89,6 +90,10 @@ pub mod server_cursor_sdk_catalog;
 pub mod server_mcp_provider_sessions;
 #[path = "provider_core/server_mcp_session.rs"]
 pub mod server_mcp_session;
+#[path = "provider_pi/server_model_capabilities.rs"]
+pub mod server_model_capabilities;
+#[path = "provider_acp_registry/server_opencode_acp.rs"]
+pub mod server_opencode_acp;
 #[path = "provider_acp/server_text_flush_interval.rs"]
 pub mod server_text_flush_interval;
 pub mod t3_mcp_tools;
@@ -102,3 +107,8 @@ pub mod usage_record;
 pub mod xai_notifications;
 pub mod xai_requests;
 pub mod xai_tool_calls;
+mod provider_opencode {
+    pub mod server_mcp_server_name;
+    pub mod server_provider_error_message;
+    pub mod settings;
+}

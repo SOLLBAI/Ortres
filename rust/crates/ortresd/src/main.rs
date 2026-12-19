@@ -60,13 +60,11 @@ mod diff_contents;
 mod file_search;
 mod forge {
     pub mod source_control_core {
+        pub mod server_driver;
         pub mod server_merge_message;
     }
     pub mod ssh {
         pub mod errors;
-    }
-    pub mod source_control_core {
-        pub mod server_driver;
     }
     pub mod source_control_gitcafe {
         pub mod shared_icon;
@@ -74,6 +72,27 @@ mod forge {
     pub mod source_control_tanstack_source {
         #[path = "server_tan_stack_source_listing.rs"]
         pub mod server_tan_stack_source_listing;
+        pub mod shared_icon;
+    }
+    pub mod source_control_azure_devops {
+        pub mod shared_icon;
+    }
+    pub mod source_control_github {
+        pub mod shared_icon;
+        pub mod shared_reference_autolinks;
+    }
+    pub mod issue_tracker_linear {
+        pub mod shared_issue_url;
+    }
+    pub mod source_control_gitlab {
+        pub mod shared_icon;
+    }
+    pub mod source_control_forgejo {
+        pub mod server_forgejo_required_checks;
+        pub mod shared_icon;
+    }
+    pub mod source_control_cursor_origin {
+        pub mod shared_icon;
     }
 }
 mod git;
@@ -274,6 +293,8 @@ mod workflow_run;
 mod workflows {
     #[path = "options.rs"]
     pub mod options;
+    #[allow(clippy::module_inception)]
+    pub mod workflows;
 }
 mod workspace;
 mod worktree_thread_ids;
@@ -562,6 +583,10 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 }
 mod keybindings_file;
 mod milestones;
+#[path = "forge/source_control_core/server_diff_file_revisions.rs"]
+mod server_diff_file_revisions;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
+mod server_forgejo_pull_requests;
 
 #[cfg(test)]
 mod attach_serve_tests {
