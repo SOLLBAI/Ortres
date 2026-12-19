@@ -80,6 +80,8 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod source_control_github {
+        #[path = "server_git_hub_change_request_template.rs"]
+        pub mod server_git_hub_change_request_template;
         pub mod shared_icon;
         pub mod shared_reference_autolinks;
     }
