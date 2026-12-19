@@ -389,7 +389,7 @@ mod tests {
     fn base() -> i64 {
         jiff::Timestamp::from_millisecond(1_781_697_600_000)
             .unwrap()
-            .as_millisecond() as i64
+            .as_millisecond()
     }
 
     fn process_sample(pid: i64, ppid: i64, start_time_ms: i64) -> ResourceMonitorProcessSample {
