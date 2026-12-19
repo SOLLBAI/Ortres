@@ -14,6 +14,7 @@ pub mod cli_release;
 pub mod clone_url;
 pub mod codex_artifact_templates;
 pub mod codex_file_citations;
+pub mod codex_markdown_directives;
 pub mod command_output;
 pub mod composer_context_legacy;
 pub mod database_migration_log;
