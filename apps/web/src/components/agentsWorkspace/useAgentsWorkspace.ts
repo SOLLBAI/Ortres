@@ -89,7 +89,7 @@ import {
   preparedTurn,
   providerChangedForSession,
   providerSwitchSummary,
-  repliesTurnText,
+  repliesBlock,
   inboxTurn,
   failedRequestForAgent,
   interruptedMembers,
@@ -1388,6 +1388,8 @@ export function useAgentsWorkspace(input: {
       /** The message itself; the team context is added in front when the session needs it. */
       text: string;
       heading: string | undefined;
+      /** Replies that came in since the agent's last turn (repliesBlock), read before the message. */
+      replies?: string;
       at: string;
       /** Sent exactly as written, without the team context (a `/compact` command). */
       raw?: boolean;
@@ -1562,7 +1564,7 @@ export function useAgentsWorkspace(input: {
       let turnText: string;
       let rosterKey: string | undefined;
       if (input.raw === true) {
-        turnText = input.text;
+        turnText = input.replies ? `${input.replies}\n\n${input.text}` : input.text;
       } else if (group === null) {
         turnText = standaloneTurnText({
           agent,
@@ -1570,6 +1572,7 @@ export function useAgentsWorkspace(input: {
           firstTurn,
           heading: input.heading,
           carryover: input.carryover,
+          replies: input.replies,
         });
       } else {
         const turn = sessionTurnText({
@@ -1598,6 +1601,7 @@ export function useAgentsWorkspace(input: {
           movedToSharedFolder,
           carryover: input.carryover,
           reintroduce: input.reintroduce,
+          replies: input.replies,
         });
         turnText = turn.text;
         rosterKey = turn.rosterKey;
@@ -1861,8 +1865,7 @@ export function useAgentsWorkspace(input: {
         threadId,
         firstTurn,
         turnMessageId,
-        text: repliesTurnText(
-          agent.pendingReplies,
+        text:
           handedOutBy === undefined
             ? input.text
             : handoffTurnText(
@@ -1873,7 +1876,8 @@ export function useAgentsWorkspace(input: {
                   .filter((member) => member.id !== handedOutBy.id)
                   .map((member) => member.name),
               ),
-        ),
+        // The replies come first; the message keeps its own label after them.
+        replies: repliesBlock(agent.pendingReplies),
         // Say who is talking: a member's session must not take a hand-off for the user's words.
         heading: turnHeading({ fromName: handedOutBy?.name, hidden: input.hidden === true }),
         at,
