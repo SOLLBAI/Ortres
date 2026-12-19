@@ -12,6 +12,7 @@ pub mod cli_args;
 pub mod cli_release;
 pub mod clone_url;
 pub mod codex_artifact_templates;
+pub mod codex_file_citations;
 pub mod command_output;
 pub mod database_migration_log;
 pub mod delimited_preview;
