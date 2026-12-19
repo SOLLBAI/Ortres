@@ -64,6 +64,10 @@ pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
 pub mod pi_rpc;
 pub mod provider_core;
+pub mod provider_cursor {
+    #[path = "server_transport_failure.rs"]
+    pub mod server_transport_failure;
+}
 pub mod provider_failure;
 pub mod provider_failure_text;
 pub mod provider_options;
