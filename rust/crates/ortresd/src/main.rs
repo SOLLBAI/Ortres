@@ -622,6 +622,8 @@ mod server_pull_request_checks;
 mod server_pull_request_provider;
 #[path = "forge/source_control_tanstack_source/server_tan_stack_source_auth_status.rs"]
 mod server_tan_stack_source_auth_status;
+#[path = "service_launcher/mod.rs"]
+mod service_launcher;
 #[path = "triage/triage_prompt.rs"]
 mod triage_prompt;
 #[path = "scheduled_tasks/webhook_filter.rs"]
