@@ -60,13 +60,11 @@ mod diff_contents;
 mod file_search;
 mod forge {
     pub mod source_control_core {
+        pub mod server_driver;
         pub mod server_merge_message;
     }
     pub mod ssh {
         pub mod errors;
-    }
-    pub mod source_control_core {
-        pub mod server_driver;
     }
     pub mod source_control_gitcafe {
         pub mod shared_icon;
