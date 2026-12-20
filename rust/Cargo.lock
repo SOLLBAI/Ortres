@@ -1868,6 +1868,7 @@ dependencies = [
  "futures",
  "ortres-paths",
  "ortres-shared",
+ "ortres-types",
  "pretty_assertions",
  "reqwest",
  "rusqlite",
