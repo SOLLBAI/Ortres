@@ -63,16 +63,21 @@ pub mod opencode_usage;
 pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
 pub mod pi_rpc;
+pub mod provider_adapter_error;
 pub mod provider_acp_registry {
+    #[path = "server_acp_registry_support/mod.rs"]
+    pub mod server_acp_registry_support;
     pub mod server_authentication_state;
     pub mod server_copilot_acp;
     #[path = "server_devin_acp.rs"]
     pub mod server_devin_acp;
     pub mod server_droid_acp;
+    pub mod server_kilo_usage;
     pub mod server_learned_model_options;
     pub mod server_mcp_transport;
     pub mod server_omp_acp;
 }
+pub mod provider_adapter_input;
 pub mod provider_core;
 pub mod provider_cursor {
     //! Ports of `packages/provider-cursor/src/server/` small files.
@@ -80,6 +85,8 @@ pub mod provider_cursor {
     pub mod server_api_key;
     #[path = "server_auth/mod.rs"]
     pub mod server_auth;
+    #[path = "server_credential_store.rs"]
+    pub mod server_credential_store;
     pub mod server_cursor_account_reader;
     pub mod server_cursor_sdk;
     #[path = "server_sdk.rs"]
@@ -98,7 +105,12 @@ pub mod provider_fx {
     pub mod server_skills;
 }
 pub mod provider_grok {
+    #[path = "server_acp_support.rs"]
+    pub mod server_acp_support;
     pub mod server_probe_environment;
+}
+pub mod provider_muse {
+    pub mod server_usage_limits;
 }
 pub mod provider_omp {
     pub mod settings;
@@ -119,6 +131,8 @@ pub mod server_client_policy;
 pub mod server_commands;
 #[path = "provider_cursor/server_cursor_sdk_catalog.rs"]
 pub mod server_cursor_sdk_catalog;
+#[path = "provider_acp/server_elicitation_form.rs"]
+pub mod server_elicitation_form;
 #[path = "provider_acp_registry/server_extension_binary.rs"]
 pub mod server_extension_binary;
 #[path = "provider_pi/server_gateway_extension_source.rs"]
@@ -139,6 +153,8 @@ pub mod server_mcp_provider_sessions;
 pub mod server_mcp_session;
 #[path = "provider_pi/server_model_capabilities.rs"]
 pub mod server_model_capabilities;
+#[path = "provider_acp/server_native_acp_mcp_bridge.rs"]
+pub mod server_native_acp_mcp_bridge;
 #[path = "provider_core/server_notification.rs"]
 pub mod server_notification;
 #[path = "provider_acp_registry/server_opencode_acp.rs"]
@@ -167,10 +183,12 @@ mod provider_noname {
     pub mod server_bridge;
 }
 mod provider_opencode {
+    pub mod server_gateway;
     pub mod server_mcp_server_name;
     pub mod server_open_code_server_ledger;
     pub mod server_provider_error_message;
     pub mod server_tool_items;
     pub mod server_usage_limits;
+    pub mod server_v2_usage_limits;
     pub mod settings;
 }
