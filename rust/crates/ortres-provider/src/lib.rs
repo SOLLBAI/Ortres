@@ -79,8 +79,10 @@ pub mod provider_cursor {
     pub mod server_account_cache;
     pub mod server_api_key;
     pub mod server_cursor_account_reader;
+    pub mod server_cursor_sdk;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
+    pub mod server_skills;
     #[path = "server_transport_failure.rs"]
     pub mod server_transport_failure;
 }
@@ -122,6 +124,8 @@ pub mod server_harness_memory_limit;
 pub mod server_item_presentation;
 #[path = "provider_acp_registry/server_m3_native_acp.rs"]
 pub mod server_m3_native_acp;
+#[path = "provider_acp/server_mcp_over_acp_bridge.rs"]
+pub mod server_mcp_over_acp_bridge;
 #[path = "provider_core/server_mcp_provider_sessions.rs"]
 pub mod server_mcp_provider_sessions;
 #[path = "provider_core/server_mcp_session.rs"]
