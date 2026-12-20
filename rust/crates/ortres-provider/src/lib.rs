@@ -113,6 +113,7 @@ pub mod provider_muse {
     pub mod server_usage_limits;
 }
 pub mod provider_omp {
+    pub mod client;
     pub mod settings;
 }
 pub mod provider_options;
