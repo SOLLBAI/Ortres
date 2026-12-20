@@ -209,6 +209,8 @@ mod peer_links;
 mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
+#[path = "preview/server_browser_contexts.rs"]
+mod server_browser_contexts;
 mod process_runner;
 mod project {
     #[path = "git_clone_progress.rs"]
