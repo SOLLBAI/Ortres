@@ -450,6 +450,7 @@
                           "view.reopenClosed",
                           "pullRequest.copyNumber",
                           "diff.toggle",
+                          "issues.open",
                           "preview.toggle",
                           "preview.refresh",
                           "preview.focusUrl",
@@ -1178,6 +1179,16 @@
                           "anyOf": [
                             {
                               "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "unavailableReason": {
+                          "anyOf": [
+                            {
+                              "type": "string"
                             },
                             {
                               "type": "null"
@@ -1985,6 +1996,16 @@
                                     "anyOf": [
                                       {
                                         "type": "boolean"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "unavailableReason": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
                                       },
                                       {
                                         "type": "null"

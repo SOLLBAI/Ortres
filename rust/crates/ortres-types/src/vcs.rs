@@ -281,6 +281,13 @@ pub enum VcsCreateRefErrorVariant1Tag {
 ///`VcsCreateRefPayload`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct VcsCreateRefPayload {
+    #[serde(
+        rename = "clearCaches",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub clear_caches: ::std::option::Option<::std::option::Option<bool>>,
     pub cwd: ::std::string::String,
     #[serde(rename = "refName")]
     pub ref_name: ::std::string::String,

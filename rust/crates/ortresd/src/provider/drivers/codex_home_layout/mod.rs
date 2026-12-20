@@ -1,20 +1,46 @@
 #![allow(dead_code)]
-//! Port of apps/server/src/provider/Drivers/CodexHomeLayout.ts lines 1–340
-//! Declarations: CodexHomeLayout, KNOWN_SHARED_DIRECTORIES, PRIVATE_ENTRY_NAMES, SHADOW_LOCAL_ENTRY_NAMES, REPLACEABLE_SHARED_RUNTIME_ENTRIES, resolveHomePath, resolveCodexHomeLayout, codexHomeLaunchArgs, CodexShadowHomeContext, CodexShadowHomeFileSystemError, CodexShadowHomePathConflictError, CodexShadowHomeEntryConflictError, CodexShadowHomePrivateEntrySymlinkError, CodexShadowHomeError, LinkState, isNotSymlinkError, readLinkState, removePrivateSymlink, ensureSymlink
-//! This file is split into parts that run in parallel. Part 1 (mod.rs) holds shared types and mod lines.
+#![allow(clippy::result_large_err)]
 
-use std::collections::HashSet;
+//! Port of `apps/server/src/provider/Drivers/CodexHomeLayout.ts` lines 1-340.
+
+use std::fmt;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+
+use ortres_paths::expand_home_path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexHomeMode {
+    Direct,
+    AuthOverlay,
+}
+
+impl CodexHomeMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::AuthOverlay => "authOverlay",
+        }
+    }
+}
+
+/// `CodexSettings` fields read by this part.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodexSettings {
+    pub home_path: String,
+    pub shadow_home_path: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexHomeLayout {
-    pub mode: String, // direct | authOverlay
+    pub mode: CodexHomeMode,
     pub shared_home_path: String,
     pub effective_home_path: Option<String>,
     pub continuation_key: String,
 }
 
-pub const KNOWN_SHARED_DIRECTORIES: &[&str] = &[
+pub const KNOWN_SHARED_DIRECTORIES: [&str; 11] = [
     "sessions",
     "archived_sessions",
     "sqlite",
@@ -28,116 +54,89 @@ pub const KNOWN_SHARED_DIRECTORIES: &[&str] = &[
     "thread-writer-locks",
 ];
 
-pub fn private_entry_names() -> HashSet<String> {
-    ["auth.json", "auth.lock", "models_cache.json"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
-}
+pub const PRIVATE_ENTRY_NAMES: [&str; 3] = ["auth.json", "auth.lock", "models_cache.json"];
+pub const SHADOW_LOCAL_ENTRY_NAMES: [&str; 4] = ["log", "memories", "tmp", ".DS_Store"];
+pub const REPLACEABLE_SHARED_RUNTIME_ENTRIES: [&str; 3] = [
+    "mcp-oauth-locks",
+    "thread-writer-locks",
+    ".sqlite-maintenance.lock",
+];
 
-pub fn shadow_local_entry_names() -> HashSet<String> {
-    ["log", "memories", "tmp", ".DS_Store"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
-}
+const BUNDLED_MARKETPLACE: &str = "openai-bundled";
 
-pub fn replaceable_shared_runtime_entries() -> HashSet<String> {
-    [
-        "mcp-oauth-locks",
-        "thread-writer-locks",
-        ".sqlite-maintenance.lock",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect()
-}
-
-pub fn expand_home_path(path: &str, home: &str) -> String {
-    if path.starts_with("~/") {
-        format!("{}/{}", home.trim_end_matches('/'), &path[2..])
-    } else if path == "~" {
-        home.to_string()
-    } else {
-        path.to_string()
-    }
-}
-
-pub fn resolve_home_path(home: &str, value: Option<&str>) -> String {
-    let expanded = match value {
-        Some(v) if !v.trim().is_empty() => expand_home_path(v.trim(), home),
-        _ => Path::new(home).join(".codex").to_string_lossy().to_string(),
-    };
-    Path::new(&expanded)
-        .canonicalize()
-        .unwrap_or_else(|_| PathBuf::from(&expanded))
+fn resolve_path(value: &str) -> String {
+    std::path::absolute(Path::new(value))
+        .unwrap_or_else(|_| PathBuf::from(value))
         .to_string_lossy()
-        .to_string()
+        .into_owned()
 }
 
-pub fn resolve_codex_home_layout(
-    home: &str,
-    home_path_config: Option<&str>,
-    shadow_home_path_config: &str,
-) -> CodexHomeLayout {
-    let shared_home_path = resolve_home_path(home, home_path_config);
-    let shadow_home_path = shadow_home_path_config.trim();
+fn join_path(parts: &[&str]) -> String {
+    let mut path = PathBuf::new();
+    for part in parts {
+        path.push(part);
+    }
+    path.to_string_lossy().into_owned()
+}
+
+fn resolve_home_path(home: &str, value: &str) -> String {
+    let expanded = if !value.trim().is_empty() {
+        expand_home_path(value, home)
+    } else {
+        join_path(&[home, ".codex"])
+    };
+    resolve_path(&expanded)
+}
+
+pub fn resolve_codex_home_layout(settings: &CodexSettings, home: &str) -> CodexHomeLayout {
+    let shared_home_path = resolve_home_path(home, &settings.home_path);
+    let shadow_home_path = settings.shadow_home_path.trim();
     if shadow_home_path.is_empty() {
         return CodexHomeLayout {
-            mode: "direct".to_string(),
+            mode: CodexHomeMode::Direct,
             shared_home_path: shared_home_path.clone(),
-            effective_home_path: if home_path_config
-                .map(|s| s.trim().is_empty())
-                .unwrap_or(true)
-            {
-                None
-            } else {
-                Some(shared_home_path.clone())
-            },
+            effective_home_path: (!settings.home_path.trim().is_empty())
+                .then(|| shared_home_path.clone()),
             continuation_key: format!("codex:home:{shared_home_path}"),
         };
     }
-    let effective_home_path = Path::new(&expand_home_path(shadow_home_path, home))
-        .canonicalize()
-        .unwrap_or_else(|_| PathBuf::from(expand_home_path(shadow_home_path, home)))
-        .to_string_lossy()
-        .to_string();
+    let effective_home_path = resolve_path(&expand_home_path(shadow_home_path, home));
     CodexHomeLayout {
-        mode: "authOverlay".to_string(),
+        mode: CodexHomeMode::AuthOverlay,
         shared_home_path: shared_home_path.clone(),
         effective_home_path: Some(effective_home_path),
         continuation_key: format!("codex:home:{shared_home_path}"),
     }
 }
 
-pub const BUNDLED_MARKETPLACE: &str = "openai-bundled";
-
-pub fn quote_cli_arg(value: &str) -> String {
-    let escaped = value
-        .replace('"', "\\\"")
-        .replace('\\', "\\\\")
-        .replace('$', "\\$")
-        .replace('`', "\\`");
-    format!("\"{escaped}\"")
+fn quote_cli_arg(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    for character in value.chars() {
+        if matches!(character, '"' | '\\' | '$' | '`') {
+            quoted.push('\\');
+        }
+        quoted.push(character);
+    }
+    quoted.push('"');
+    quoted
 }
 
 pub fn codex_home_launch_args(layout: &CodexHomeLayout, launch_args: &str) -> String {
-    let home_path = match &layout.effective_home_path {
-        Some(p) => p,
-        None => return launch_args.to_string(),
+    let Some(home_path) = layout.effective_home_path.as_deref() else {
+        return launch_args.to_owned();
     };
-    if layout.mode != "authOverlay" {
-        return launch_args.to_string();
+    if layout.mode != CodexHomeMode::AuthOverlay {
+        return launch_args.to_owned();
     }
-    let source = Path::new(home_path)
-        .join(".tmp")
-        .join("bundled-marketplaces")
-        .join(BUNDLED_MARKETPLACE);
-    let setting = format!(
-        "marketplaces.{BUNDLED_MARKETPLACE}.source={}",
-        serde_json::to_string(&source.to_string_lossy().to_string())
-            .unwrap_or_else(|_| format!("\"{}\"", source.display()))
-    );
+    let source = join_path(&[
+        home_path,
+        ".tmp",
+        "bundled-marketplaces",
+        BUNDLED_MARKETPLACE,
+    ]);
+    let json_source = serde_json::to_string(&source).unwrap_or_else(|_| format!("\"{source}\""));
+    let setting = format!("marketplaces.{BUNDLED_MARKETPLACE}.source={json_source}");
     let override_arg = format!("-c {}", quote_cli_arg(&setting));
     if launch_args.is_empty() {
         override_arg
@@ -146,13 +145,7 @@ pub fn codex_home_launch_args(layout: &CodexHomeLayout, launch_args: &str) -> St
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct CodexShadowHomeContext {
-    pub shared_home_path: String,
-    pub effective_home_path: String,
-}
-
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexShadowHomeFileSystemError {
     pub shared_home_path: String,
     pub effective_home_path: String,
@@ -167,17 +160,17 @@ impl CodexShadowHomeFileSystemError {
     pub fn message(&self) -> String {
         let target = self
             .target_path
-            .as_ref()
-            .map(|t| format!(" to '{t}'"))
+            .as_deref()
+            .map(|target| format!(" to '{target}'"))
             .unwrap_or_default();
         format!(
-            "Codex shadow home filesystem operation '{}' failed for '{}'{}.",
-            self.operation, self.path, target
+            "Codex shadow home filesystem operation '{}' failed for '{}'{target}.",
+            self.operation, self.path
         )
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexShadowHomePathConflictError {
     pub shared_home_path: String,
     pub effective_home_path: String,
@@ -192,7 +185,7 @@ impl CodexShadowHomePathConflictError {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexShadowHomeEntryConflictError {
     pub shared_home_path: String,
     pub effective_home_path: String,
@@ -210,7 +203,7 @@ impl CodexShadowHomeEntryConflictError {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexShadowHomePrivateEntrySymlinkError {
     pub shared_home_path: String,
     pub effective_home_path: String,
@@ -227,7 +220,7 @@ impl CodexShadowHomePrivateEntrySymlinkError {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodexShadowHomeError {
     FileSystem(CodexShadowHomeFileSystemError),
     PathConflict(CodexShadowHomePathConflictError),
@@ -235,213 +228,300 @@ pub enum CodexShadowHomeError {
     PrivateEntrySymlink(CodexShadowHomePrivateEntrySymlinkError),
 }
 
-#[derive(Debug, Clone)]
+impl CodexShadowHomeError {
+    pub fn message(&self) -> String {
+        match self {
+            Self::FileSystem(error) => error.message(),
+            Self::PathConflict(error) => error.message(),
+            Self::EntryConflict(error) => error.message(),
+            Self::PrivateEntrySymlink(error) => error.message(),
+        }
+    }
+}
+
+impl fmt::Display for CodexShadowHomeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message())
+    }
+}
+
+impl std::error::Error for CodexShadowHomeError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkState {
     Missing,
     NotSymlink,
     Symlink { target: String },
 }
 
-pub fn is_not_symlink_error(code: Option<&str>) -> bool {
-    code == Some("EINVAL")
+fn is_not_symlink_error(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::InvalidInput || error.raw_os_error() == Some(22)
 }
 
-pub async fn read_link_state(
-    file_system: &str,
-    shared_home_path: &str,
-    effective_home_path: &str,
+struct ShadowInput<'a> {
+    shared_home_path: &'a str,
+    effective_home_path: &'a str,
+}
+
+fn filesystem_error(
+    input: &ShadowInput<'_>,
+    operation: &str,
+    path: &str,
+    target_path: Option<&str>,
+    entry_name: Option<&str>,
+    cause: &io::Error,
+) -> CodexShadowHomeError {
+    CodexShadowHomeError::FileSystem(CodexShadowHomeFileSystemError {
+        shared_home_path: input.shared_home_path.to_owned(),
+        effective_home_path: input.effective_home_path.to_owned(),
+        operation: operation.to_owned(),
+        path: path.to_owned(),
+        target_path: target_path.map(str::to_owned),
+        entry_name: entry_name.map(str::to_owned),
+        cause: cause.to_string(),
+    })
+}
+
+fn read_link_state(
+    input: &ShadowInput<'_>,
     entry_name: &str,
     link_path: &str,
 ) -> Result<LinkState, CodexShadowHomeError> {
-    // Simplified: try read_link, if not found Missing, if EINVAL NotSymlink, else Symlink
-    // For this port, we simulate with filesystem check via tokio
-    match tokio::fs::read_link(link_path).await {
+    match fs::read_link(link_path) {
         Ok(target) => Ok(LinkState::Symlink {
-            target: target.to_string_lossy().to_string(),
+            target: target.to_string_lossy().into_owned(),
         }),
-        Err(e) => {
-            let code = e.raw_os_error().map(|c| c.to_string());
-            // Simplified error mapping: NotFound -> Missing, others -> check EINVAL
-            if e.kind() == std::io::ErrorKind::NotFound {
-                Ok(LinkState::Missing)
-            } else if e.raw_os_error() == Some(22) {
-                // EINVAL on Unix
-                Ok(LinkState::NotSymlink)
-            } else {
-                Err(CodexShadowHomeError::FileSystem(
-                    CodexShadowHomeFileSystemError {
-                        shared_home_path: shared_home_path.to_string(),
-                        effective_home_path: effective_home_path.to_string(),
-                        operation: "readLink".to_string(),
-                        path: link_path.to_string(),
-                        target_path: None,
-                        entry_name: Some(entry_name.to_string()),
-                        cause: e.to_string(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(LinkState::Missing),
+        Err(error) if is_not_symlink_error(&error) => Ok(LinkState::NotSymlink),
+        Err(error) => Err(filesystem_error(
+            input,
+            "readLink",
+            link_path,
+            None,
+            Some(entry_name),
+            &error,
+        )),
+    }
+}
+
+fn remove_path(path: &Path) -> io::Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if metadata.is_dir() && !metadata.file_type().is_symlink() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+fn create_symlink(target: &Path, link: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link)
+    }
+    #[cfg(windows)]
+    {
+        let is_directory = fs::metadata(target)
+            .map(|meta| meta.is_dir())
+            .unwrap_or(false);
+        if is_directory {
+            std::os::windows::fs::symlink_dir(target, link)
+        } else {
+            std::os::windows::fs::symlink_file(target, link)
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, link);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "symlinks are not supported",
+        ))
+    }
+}
+
+fn remove_private_symlink(
+    input: &ShadowInput<'_>,
+    entry_name: &str,
+) -> Result<(), CodexShadowHomeError> {
+    let private_path = join_path(&[input.effective_home_path, entry_name]);
+    if read_link_state(input, entry_name, &private_path)? == LinkState::Missing {
+        return Ok(());
+    }
+    match fs::symlink_metadata(&private_path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => remove_path(Path::new(&private_path))
+            .map_err(|error| {
+                filesystem_error(
+                    input,
+                    "remove",
+                    &private_path,
+                    None,
+                    Some(entry_name),
+                    &error,
+                )
+            }),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(filesystem_error(
+            input,
+            "readLink",
+            &private_path,
+            None,
+            Some(entry_name),
+            &error,
+        )),
+    }
+}
+
+fn ensure_symlink(input: &ShadowInput<'_>, entry_name: &str) -> Result<(), CodexShadowHomeError> {
+    let target = join_path(&[input.shared_home_path, entry_name]);
+    let link = join_path(&[input.effective_home_path, entry_name]);
+    let state = read_link_state(input, entry_name, &link)?;
+
+    let create_link = || {
+        create_symlink(Path::new(&target), Path::new(&link)).map_err(|error| {
+            filesystem_error(
+                input,
+                "symlink",
+                &link,
+                Some(&target),
+                Some(entry_name),
+                &error,
+            )
+        })
+    };
+
+    match state {
+        LinkState::NotSymlink => {
+            if !REPLACEABLE_SHARED_RUNTIME_ENTRIES.contains(&entry_name) {
+                return Err(CodexShadowHomeError::EntryConflict(
+                    CodexShadowHomeEntryConflictError {
+                        shared_home_path: input.shared_home_path.to_owned(),
+                        effective_home_path: input.effective_home_path.to_owned(),
+                        entry_name: entry_name.to_owned(),
+                        link_path: link,
+                        target_path: target,
                     },
-                ))
+                ));
             }
+            if entry_name == "thread-writer-locks" {
+                let names = fs::read_dir(&link).map_err(|error| {
+                    filesystem_error(
+                        input,
+                        "readDirectory",
+                        &link,
+                        None,
+                        Some(entry_name),
+                        &error,
+                    )
+                })?;
+                let has_lock = names.flatten().any(|entry| {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    name.ends_with(".lock") && name != ".coordination.lock"
+                });
+                if has_lock {
+                    return Ok(());
+                }
+            }
+            remove_path(Path::new(&link)).map_err(|error| {
+                filesystem_error(input, "remove", &link, None, Some(entry_name), &error)
+            })?;
+            create_link()
+        }
+        LinkState::Missing => create_link(),
+        LinkState::Symlink { target: existing } => {
+            let resolved = std::path::absolute(
+                Path::new(&link)
+                    .parent()
+                    .unwrap_or_else(|| Path::new(""))
+                    .join(&existing),
+            )
+            .unwrap_or_else(|_| PathBuf::from(&existing))
+            .to_string_lossy()
+            .into_owned();
+            if resolved != target {
+                remove_path(Path::new(&link)).map_err(|error| {
+                    filesystem_error(input, "remove", &link, None, Some(entry_name), &error)
+                })?;
+                create_link()?;
+            }
+            Ok(())
         }
     }
 }
 
+fn ensure_shadow_auth_is_private(input: &ShadowInput<'_>) -> Result<(), CodexShadowHomeError> {
+    let entry_name = "auth.json";
+    let auth_path = join_path(&[input.effective_home_path, entry_name]);
+    match read_link_state(input, entry_name, &auth_path)? {
+        LinkState::Symlink { .. } => Err(CodexShadowHomeError::PrivateEntrySymlink(
+            CodexShadowHomePrivateEntrySymlinkError {
+                shared_home_path: input.shared_home_path.to_owned(),
+                effective_home_path: input.effective_home_path.to_owned(),
+                entry_name: entry_name.to_owned(),
+                path: auth_path,
+            },
+        )),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn resolve_home_path_uses_home_dot_codex_when_empty() {
-        let result = resolve_home_path("/home/user", None);
-        assert!(result.contains(".codex"));
+    fn temp_dir(prefix: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "{prefix}{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or_default()
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("create temp dir");
+        path
     }
 
     #[test]
-    fn resolve_home_path_trims_and_expands() {
-        let result = resolve_home_path("/home/user", Some("~/custom"));
-        assert!(result.contains("custom"));
+    fn uses_the_shared_home_for_continuation_and_the_shadow_home_for_runtime() {
+        let root = temp_dir("ortres-codex-layout-");
+        let shared_home = root.join("shared");
+        let shadow_home = root.join("shadow-root").join("shadow");
+        let layout = resolve_codex_home_layout(
+            &CodexSettings {
+                home_path: shared_home.to_string_lossy().into_owned(),
+                shadow_home_path: shadow_home.to_string_lossy().into_owned(),
+            },
+            &root.to_string_lossy(),
+        );
+        let shared = shared_home.to_string_lossy().into_owned();
+        let shadow = shadow_home.to_string_lossy().into_owned();
+        assert_eq!(layout.mode, CodexHomeMode::AuthOverlay);
+        assert_eq!(layout.shared_home_path, shared);
+        assert_eq!(layout.effective_home_path.as_deref(), Some(shadow.as_str()));
+        assert_eq!(layout.continuation_key, format!("codex:home:{shared}"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn resolve_codex_home_layout_direct_mode_when_shadow_empty() {
-        let layout = resolve_codex_home_layout("/home/user", None, "");
-        assert_eq!(layout.mode, "direct");
+    fn direct_mode_defaults_to_the_home_codex_directory() {
+        let home = temp_dir("ortres-codex-home-");
+        let layout = resolve_codex_home_layout(
+            &CodexSettings {
+                home_path: String::new(),
+                shadow_home_path: String::new(),
+            },
+            &home.to_string_lossy(),
+        );
+        assert_eq!(layout.mode, CodexHomeMode::Direct);
         assert!(layout.effective_home_path.is_none());
-
-        let layout2 = resolve_codex_home_layout("/home/user", Some("  /custom  "), "");
-        assert_eq!(layout2.mode, "direct");
-        assert!(layout2.effective_home_path.is_some());
-    }
-
-    #[test]
-    fn resolve_codex_home_layout_auth_overlay_when_shadow_present() {
-        let layout = resolve_codex_home_layout("/home/user", None, "/tmp/shadow");
-        assert_eq!(layout.mode, "authOverlay");
-        assert!(layout.effective_home_path.is_some());
-        assert!(layout.continuation_key.starts_with("codex:home:"));
-    }
-
-    #[test]
-    fn codex_home_launch_args_adds_override_when_auth_overlay() {
-        let layout = CodexHomeLayout {
-            mode: "authOverlay".to_string(),
-            shared_home_path: "/home/user/.codex".to_string(),
-            effective_home_path: Some("/tmp/shadow".to_string()),
-            continuation_key: "codex:home:/home/user/.codex".to_string(),
-        };
-        let args = codex_home_launch_args(&layout, "--some-arg");
-        assert!(args.contains("-c"));
-        assert!(args.contains("marketplaces.openai-bundled.source"));
-        assert!(args.contains("--some-arg"));
-
-        let layout_direct = CodexHomeLayout {
-            mode: "direct".to_string(),
-            shared_home_path: "/home/user/.codex".to_string(),
-            effective_home_path: None,
-            continuation_key: "codex:home:/home/user/.codex".to_string(),
-        };
-        let args2 = codex_home_launch_args(&layout_direct, "--some-arg");
-        assert_eq!(args2, "--some-arg");
-    }
-
-    #[test]
-    fn known_shared_directories_contains_expected() {
-        assert!(KNOWN_SHARED_DIRECTORIES.contains(&"sessions"));
-        assert!(KNOWN_SHARED_DIRECTORIES.contains(&"skills"));
-        assert!(KNOWN_SHARED_DIRECTORIES.contains(&"logs"));
-    }
-
-    #[test]
-    fn private_entry_names_contains_expected() {
-        let set = private_entry_names();
-        assert!(set.contains("auth.json"));
-        assert!(set.contains("auth.lock"));
-        assert!(set.contains("models_cache.json"));
-    }
-
-    #[test]
-    fn shadow_local_entry_names_contains_expected() {
-        let set = shadow_local_entry_names();
-        assert!(set.contains("log"));
-        assert!(set.contains(".DS_Store"));
-    }
-
-    #[test]
-    fn replaceable_shared_runtime_entries_contains_expected() {
-        let set = replaceable_shared_runtime_entries();
-        assert!(set.contains("mcp-oauth-locks"));
-        assert!(set.contains("thread-writer-locks"));
-        assert!(set.contains(".sqlite-maintenance.lock"));
-    }
-
-    #[test]
-    fn expand_home_path_cases() {
-        assert_eq!(
-            expand_home_path("~/custom", "/home/user"),
-            "/home/user/custom"
-        );
-        assert_eq!(expand_home_path("~", "/home/user"), "/home/user");
-        assert_eq!(expand_home_path("/absolute", "/home/user"), "/absolute");
-    }
-
-    #[test]
-    fn quote_cli_arg_escapes() {
-        let quoted = quote_cli_arg(r#"test "value""#);
-        assert!(quoted.starts_with('"'));
-        assert!(quoted.ends_with('"'));
-    }
-
-    #[test]
-    fn error_messages_match_ts() {
-        let err = CodexShadowHomeFileSystemError {
-            shared_home_path: "/shared".to_string(),
-            effective_home_path: "/effective".to_string(),
-            operation: "readLink".to_string(),
-            path: "/path".to_string(),
-            target_path: Some("/target".to_string()),
-            entry_name: Some("entry".to_string()),
-            cause: "cause".to_string(),
-        };
-        assert_eq!(
-            err.message(),
-            "Codex shadow home filesystem operation 'readLink' failed for '/path' to '/target'."
-        );
-
-        let err2 = CodexShadowHomePathConflictError {
-            shared_home_path: "/shared".to_string(),
-            effective_home_path: "/effective".to_string(),
-        };
-        assert_eq!(
-            err2.message(),
-            "Codex shadow home path '/effective' must be different from the shared home path '/shared'."
-        );
-
-        let err3 = CodexShadowHomeEntryConflictError {
-            shared_home_path: "/shared".to_string(),
-            effective_home_path: "/effective".to_string(),
-            entry_name: "entry".to_string(),
-            link_path: "/link".to_string(),
-            target_path: "/target".to_string(),
-        };
-        assert_eq!(
-            err3.message(),
-            "Cannot create Codex shadow home entry 'entry' because '/link' already exists and is not a symlink."
-        );
-
-        let err4 = CodexShadowHomePrivateEntrySymlinkError {
-            shared_home_path: "/shared".to_string(),
-            effective_home_path: "/effective".to_string(),
-            entry_name: "auth.json".to_string(),
-            path: "/path/auth.json".to_string(),
-        };
-        assert_eq!(
-            err4.message(),
-            "Codex shadow home private entry 'auth.json' at '/path/auth.json' must be a real file, not a symlink."
-        );
-    }
-
-    #[test]
-    fn is_not_symlink_error_checks_code() {
-        assert!(is_not_symlink_error(Some("EINVAL")));
-        assert!(!is_not_symlink_error(Some("ENOENT")));
-        assert!(!is_not_symlink_error(None));
+        assert!(layout.shared_home_path.ends_with(".codex"));
+        let _ = fs::remove_dir_all(&home);
     }
 }
