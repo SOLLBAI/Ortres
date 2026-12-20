@@ -226,12 +226,12 @@ mod provider {
         #[path = "codex_home_layout/mod.rs"]
         pub mod codex_home_layout;
     }
-    #[path = "provider_maintenance_command_coordinator.rs"]
-    pub mod provider_maintenance_command_coordinator;
     #[path = "document_text.rs"]
     pub mod document_text;
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
+    #[path = "provider_maintenance_command_coordinator.rs"]
+    pub mod provider_maintenance_command_coordinator;
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     #[path = "unavailable_provider_snapshot.rs"]
