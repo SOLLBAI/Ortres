@@ -163,8 +163,10 @@ mod tests {
         }
     }
 
+    type SpawnCalls = Arc<Mutex<Vec<(String, Vec<String>)>>>;
+
     struct FakeSpawner {
-        calls: Arc<Mutex<Vec<(String, Vec<String>)>>>,
+        calls: SpawnCalls,
         responses: Arc<Mutex<HashMap<String, (i32, String)>>>,
     }
 
@@ -197,9 +199,7 @@ mod tests {
         }
     }
 
-    fn runner_with(
-        responses: HashMap<String, (i32, String)>,
-    ) -> (ProcessRunner, Arc<Mutex<Vec<(String, Vec<String>)>>>) {
+    fn runner_with(responses: HashMap<String, (i32, String)>) -> (ProcessRunner, SpawnCalls) {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let runner = crate::process_runner::make(
             Arc::new(FakeSpawner {

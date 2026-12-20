@@ -205,10 +205,10 @@ mod project {
 }
 mod project_shells;
 mod preview {
-    #[path = "preview_browser/mod.rs"]
-    pub mod preview_browser;
     #[path = "manager/mod.rs"]
     pub mod manager;
+    #[path = "preview_browser/mod.rs"]
+    pub mod preview_browser;
     #[path = "preview_browser_host.rs"]
     pub mod preview_browser_host;
     #[path = "server_browser_page/mod.rs"]
