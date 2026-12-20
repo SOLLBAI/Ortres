@@ -32,6 +32,8 @@ mod auth_utils;
 mod cloud {
     #[path = "config.rs"]
     pub mod config;
+    #[path = "environment_keys.rs"]
+    pub mod environment_keys;
     pub mod pinned_runtime;
     #[path = "relay_client_ledger.rs"]
     pub mod relay_client_ledger;
@@ -74,6 +76,10 @@ mod forge {
     pub mod ssh {
         pub mod errors;
     }
+    pub mod tailscale {
+        #[allow(clippy::module_inception)]
+        pub mod tailscale;
+    }
     pub mod source_control_azure_devops {
         pub mod server_azure_dev_ops_change_request_template;
         #[path = "server_azure_dev_ops_issue_json/mod.rs"]
@@ -106,10 +112,13 @@ mod forge {
         pub mod shared_reference_autolinks;
     }
     pub mod issue_tracker_linear {
+        pub mod server_linear_api;
         pub mod shared_issue_url;
     }
     pub mod source_control_gitlab {
         pub mod server_git_lab_auth_status;
+        #[path = "server_git_lab_merge_request_json/mod.rs"]
+        pub mod server_git_lab_merge_request_json;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
@@ -124,6 +133,7 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod issue_tracker_vikunja {
+        pub mod server_vikunja_api;
         pub mod shared_issue_url;
     }
 }
@@ -194,6 +204,9 @@ mod process_runner;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
+    #[path = "project_clone_tracker.rs"]
+    pub mod project_clone_tracker;
+    pub mod worktree_container;
 }
 mod project_shells;
 mod preview {
@@ -221,7 +234,12 @@ mod provider {
     pub mod claude_usage_limits;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
+    #[path = "codex_model_catalog.rs"]
+    pub mod codex_model_catalog;
+    #[path = "harness_discovery/mod.rs"]
+    pub mod harness_discovery;
     pub mod drivers {
+        pub mod claude_executable;
         pub mod claude_skill_dispatch;
         #[path = "codex_home_layout/mod.rs"]
         pub mod codex_home_layout;
@@ -241,6 +259,8 @@ mod proxy;
 mod pull_request {
     #[path = "pull_request_review_guide_normalize.rs"]
     pub mod pull_request_review_guide_normalize;
+    #[path = "pull_request_review_position.rs"]
+    pub mod pull_request_review_position;
 }
 #[path = "pull_request/pull_request_viewed_files.rs"]
 mod pull_request_viewed_files;
@@ -250,9 +270,12 @@ mod reset_credit_coordinator;
 #[path = "resource_monitor/resource_attribution.rs"]
 mod resource_attribution;
 mod resource_monitor {
+    #[path = "host_resources.rs"]
+    pub mod host_resources;
     pub mod model;
     pub mod native_monitor_client;
     pub mod resource_monitor_binary;
+    pub mod resource_monitor_history;
 }
 mod review_commits;
 mod rpc_initial_items;
@@ -274,9 +297,12 @@ mod server_azure_dev_ops_blob_zip;
 mod server_git_hub_auth_status;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
 mod server_git_hub_pull_request_api;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json.rs"]
+mod server_git_hub_pull_request_json;
 mod server_lifecycle_events;
 #[path = "forge/source_control_core/server_pull_request_utils.rs"]
 mod server_pull_request_utils;
+mod server_refresh_usage_rates;
 mod server_settings;
 #[path = "forge/source_control_core/server_source_control_host.rs"]
 mod server_source_control_host;
@@ -304,6 +330,9 @@ mod server_environment_label;
 mod server_environment_machine;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
+mod agent_assets {
+    pub mod skill_library;
+}
 #[path = "utils/subscribe_before_snapshot.rs"]
 mod subscribe_before_snapshot;
 mod task_detail;
@@ -327,6 +356,11 @@ mod turn_diff_repositories;
 mod turn_item;
 mod usage_aggregator;
 mod usage_antigravity;
+mod issue {
+    pub mod issue_tracker_connections;
+    pub mod issue_tracker_host_live;
+    pub mod issue_tracker_registry;
+}
 mod usage_claude;
 mod usage_codex;
 mod usage_codex_history;
@@ -338,6 +372,8 @@ mod usage_opencode;
 mod usage_pi;
 mod usage_pricing;
 mod usage_records;
+#[path = "usage/usage_scan_cache/mod.rs"]
+mod usage_scan_cache;
 mod usage_service;
 mod usage_summary;
 mod usage_transcript;
@@ -362,8 +398,13 @@ mod workflows {
     #[allow(clippy::module_inception)]
     pub mod workflows;
 }
+#[path = "workspace/host_drive_path.rs"]
+mod host_drive_path;
 mod workspace;
+#[path = "workspace/workspace_paths.rs"]
+mod workspace_paths;
 mod worktree_thread_ids;
+mod worktrees_directory;
 
 use anyhow::{Context, bail};
 use axum::Router;
@@ -431,6 +472,7 @@ struct Prepared {
     secret: String,
     ortresd_url: String,
     vcs: Arc<vcs_branch::VcsState>,
+    lifecycle: server_lifecycle_events::ServerLifecycleEvents,
     servers: tokio::task::JoinSet<std::io::Result<()>>,
 }
 
@@ -444,17 +486,20 @@ async fn prepare() -> anyhow::Result<Prepared> {
     let ortresd_listener = TcpListener::bind("127.0.0.1:0").await?;
     let ortresd_url = internal::url(ortresd_listener.local_addr()?);
     let vcs = Arc::new(vcs_branch::VcsState::default());
+    let lifecycle = server_lifecycle_events::layer();
     let mut servers = tokio::task::JoinSet::new();
     servers.spawn(internal::serve(
         ortresd_listener,
         secret.clone(),
         vcs.clone(),
+        lifecycle.clone(),
     ));
     Ok(Prepared {
         internal_port,
         secret,
         ortresd_url,
         vcs,
+        lifecycle,
         servers,
     })
 }
@@ -566,6 +611,7 @@ async fn serve(
         marketplace: Arc::new(listen.marketplace.clone()),
         search_indexes: Arc::default(),
         vcs,
+        lifecycle: prepared.lifecycle.clone(),
     });
     let app = Router::new()
         .fallback(proxy::handle)
@@ -652,6 +698,8 @@ mod antigravity_child_work;
 #[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
 mod checkpoint_untracked_blobs;
 mod keybindings_file;
+#[path = "workspace/layout_command_approval_writes.rs"]
+mod layout_command_approval_writes;
 #[path = "workspace/layout_command_approvals.rs"]
 mod layout_command_approvals;
 mod milestones;
@@ -671,6 +719,8 @@ mod server_forgejo_pull_requests;
 mod server_git_lab_change_request_template;
 #[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
 mod server_git_lab_issue_json;
+#[path = "forge/source_control_gitlab/server_git_lab_merge_requests.rs"]
+mod server_git_lab_merge_requests;
 #[path = "forge/source_control_core/server_issue_tracker.rs"]
 mod server_issue_tracker;
 #[path = "forge/source_control_core/server_pull_request_checks.rs"]
@@ -689,6 +739,8 @@ mod triage_prompt;
 mod webhook_filter;
 mod zip_archive;
 mod text_generation {
+    #[path = "text_generation_presets.rs"]
+    pub mod text_generation_presets;
     #[path = "text_generator_drivers.rs"]
     pub mod text_generator_drivers;
 }

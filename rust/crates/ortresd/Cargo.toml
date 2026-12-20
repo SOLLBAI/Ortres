@@ -12,7 +12,7 @@ hex = "0.4"
 hmac = "0.12"
 icu_collator = "2.4"
 icu_locale_core = "2"
-indexmap = "2"
+indexmap = { version = "2", features = ["serde"] }
 jiff.workspace = true
 regex = "1"
 fff-search = { version = "=0.11.0", default-features = false, features = ["ripgrep"] }
