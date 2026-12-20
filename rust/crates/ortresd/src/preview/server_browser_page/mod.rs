@@ -2,6 +2,8 @@
 #![allow(private_interfaces)]
 #![allow(clippy::result_large_err, clippy::type_complexity)]
 
+pub mod shrink_png;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -510,8 +512,8 @@ pub fn without_tree_data_payloads(tree: &str) -> String {
         .join("\n")
 }
 
-const SNAPSHOT_TIMEOUT_MS: u64 = 10_000;
-const FRAME_ANSWER_MS: u64 = 1_000;
+pub(crate) const SNAPSHOT_TIMEOUT_MS: u64 = 10_000;
+pub(crate) const FRAME_ANSWER_MS: u64 = 1_000;
 
 #[rustfmt::skip]
 const DOTTED_SCRIPT: &str = r#"(() => {
