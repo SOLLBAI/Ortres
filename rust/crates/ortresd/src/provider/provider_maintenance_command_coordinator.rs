@@ -20,6 +20,9 @@ pub fn machine_lock_file(lock_key: &str) -> PathBuf {
     lock_directory().join(&hex[..32])
 }
 
+type OnQueued =
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync>;
+
 #[derive(Debug, Clone)]
 pub struct MachineLockError {
     pub held: bool,
@@ -94,13 +97,7 @@ impl ProviderMaintenanceCommandCoordinator {
         &self,
         target_key: String,
         lock_key: String,
-        on_queued: Option<
-            Arc<
-                dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
-                    + Send
-                    + Sync,
-            >,
-        >,
+        on_queued: Option<OnQueued>,
         run: F,
         make_already_running_error: &dyn Fn(String) -> E,
     ) -> Result<T, E>
