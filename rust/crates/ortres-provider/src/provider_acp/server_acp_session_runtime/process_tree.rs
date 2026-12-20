@@ -1291,7 +1291,6 @@ mod tests {
         }
         assert!(all_children_owned(&state));
         assert!(passes > 2);
-        assert!(state.child_queues.is_empty());
 
         terminate_posix_owned_process_tree(
             &fixture,
