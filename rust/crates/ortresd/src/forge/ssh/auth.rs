@@ -38,9 +38,13 @@ pub struct SshAuthOptions {
     pub interactive_auth: Option<bool>,
 }
 
+pub type SshPasswordRequestFn = Box<
+    dyn Fn(&SshPasswordRequest) -> Result<Option<String>, SshPasswordPromptError> + Send + Sync,
+>;
+
 pub struct SshPasswordPromptShape {
     pub is_available: bool,
-    pub request: Box<dyn Fn(&SshPasswordRequest) -> Result<Option<String>, SshPasswordPromptError> + Send + Sync>,
+    pub request: SshPasswordRequestFn,
 }
 
 pub struct SshPasswordPrompt {
@@ -237,17 +241,18 @@ fn ensure_default_ssh_askpass_helpers_for_user(user_id: Option<u32>) -> io::Resu
         .lock()
         .map_err(|_| io::Error::other("ssh askpass state lock poisoned"))?;
     let mut runtime_directory = slot.clone();
-    if let Some(cached) = runtime_directory.as_deref() {
-        if !runtime_directory_is_reusable(cached, user_id) {
-            runtime_directory = None;
-        }
+    if let Some(cached) = runtime_directory.as_deref()
+        && !runtime_directory_is_reusable(cached, user_id)
+    {
+        runtime_directory = None;
     }
     let runtime_directory = match runtime_directory {
         Some(directory) => directory,
         None => create_runtime_temp_directory()?,
     };
     let platform = host_process::platform();
-    let helper_directory = join_ssh_askpass_path(&runtime_directory, SSH_ASKPASS_DIR_NAME, platform);
+    let helper_directory =
+        join_ssh_askpass_path(&runtime_directory, SSH_ASKPASS_DIR_NAME, platform);
     let helper_path = ensure_ssh_askpass_helpers(&helper_directory, platform)?;
     *slot = Some(runtime_directory);
     Ok(helper_path)
@@ -323,10 +328,7 @@ fn build_ssh_child_environment_for(
             return Ok(env);
         }
         let preload = if is_executable {
-            Some(format!(
-                "--require \"{}\"",
-                helper_path.replace('\\', "/")
-            ))
+            Some(format!("--require \"{}\"", helper_path.replace('\\', "/")))
         } else {
             None
         };
@@ -432,7 +434,10 @@ mod tests {
         .expect("environment");
         let askpass_path = join_ssh_askpass_path(&directory, "ssh-askpass.sh", "linux");
         assert_eq!(env.get("SSH_ASKPASS"), Some(&askpass_path));
-        assert_eq!(env.get("SSH_ASKPASS_REQUIRE").map(String::as_str), Some("force"));
+        assert_eq!(
+            env.get("SSH_ASKPASS_REQUIRE").map(String::as_str),
+            Some("force")
+        );
         assert_eq!(
             env.get("T3_SSH_AUTH_SECRET").map(String::as_str),
             Some("super-secret")
@@ -504,8 +509,14 @@ mod tests {
             .expect("environment");
             assert_eq!(env.get("SSH_ASKPASS"), Some(&askpass));
             assert_eq!(env.get("NODE_OPTIONS"), node_options.as_ref());
-            assert_eq!(env.get("ELECTRON_RUN_AS_NODE").map(String::as_str), run_as_node);
-            assert_eq!(env.get("SSH_ASKPASS_REQUIRE").map(String::as_str), Some("force"));
+            assert_eq!(
+                env.get("ELECTRON_RUN_AS_NODE").map(String::as_str),
+                run_as_node
+            );
+            assert_eq!(
+                env.get("SSH_ASKPASS_REQUIRE").map(String::as_str),
+                Some("force")
+            );
             assert_eq!(
                 env.get("T3_SSH_AUTH_SECRET").map(String::as_str),
                 Some("super-secret")

@@ -30,7 +30,9 @@ pub fn in_order(
     let mut first: Vec<SourceControlDefinition> = Vec::new();
     if let Some(first_kinds) = first_kinds {
         for kind in first_kinds {
-            if let Some(definition) = definitions.iter().find(|definition| &definition.kind == kind)
+            if let Some(definition) = definitions
+                .iter()
+                .find(|definition| &definition.kind == kind)
             {
                 first.push(definition.clone());
             }
@@ -99,8 +101,15 @@ mod tests {
 
     #[test]
     fn in_order_puts_requested_kinds_first_and_keeps_the_rest() {
-        let definitions = vec![definition("github"), definition("gitlab"), definition("forgejo")];
-        let ordered = in_order(&definitions, Some(&["forgejo".to_owned(), "github".to_owned()]));
+        let definitions = vec![
+            definition("github"),
+            definition("gitlab"),
+            definition("forgejo"),
+        ];
+        let ordered = in_order(
+            &definitions,
+            Some(&["forgejo".to_owned(), "github".to_owned()]),
+        );
         let kinds: Vec<&str> = ordered.iter().map(|entry| entry.kind.as_str()).collect();
         assert_eq!(kinds, vec!["forgejo", "github", "gitlab"]);
         let unchanged_order = in_order(&definitions, None);

@@ -1,4 +1,4 @@
-﻿#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err)]
 
 //! Port of `packages/source-control-core/src/server/PullRequestProvider.ts` lines 306â€“710 (X898).
 //!
@@ -14,11 +14,10 @@ use serde::{Deserialize, Serialize};
 use super::{
     ProviderAcrossListCursor, ProviderBatchedChangeRequestPage, ProviderChangeRequestActivity,
     ProviderChangeRequestDetail, ProviderChangeRequestPage, ProviderChangeRequestStack,
-    ProviderChangeRequestStat, ProviderChangeRequestSummary,
-    ProviderChangeRequestWatchFingerprint, ProviderCheckLog, ProviderCheckReference,
-    ProviderCheckRerun, ProviderDiffSlice, ProviderListCursor, ProviderRepositoryNumber,
-    PullRequestActor, PullRequestCheck, PullRequestLabel, PullRequestProviderError,
-    PullRequestViewerPermissions,
+    ProviderChangeRequestStat, ProviderChangeRequestSummary, ProviderChangeRequestWatchFingerprint,
+    ProviderCheckLog, ProviderCheckReference, ProviderCheckRerun, ProviderDiffSlice,
+    ProviderListCursor, ProviderRepositoryNumber, PullRequestActor, PullRequestCheck,
+    PullRequestLabel, PullRequestProviderError, PullRequestViewerPermissions,
 };
 
 pub type SourceControlProviderKind = String;
@@ -447,11 +446,8 @@ pub trait PullRequestProviderApi {
         true
     }
 
-    fn get_viewer(
-        &self,
-        cwd: &str,
-        host: Option<&str>,
-    ) -> Result<String, PullRequestProviderError>;
+    fn get_viewer(&self, cwd: &str, host: Option<&str>)
+    -> Result<String, PullRequestProviderError>;
 
     #[allow(clippy::too_many_arguments)]
     fn list_change_requests(
@@ -739,7 +735,10 @@ pub trait PullRequestProviderApi {
         repository: &ProviderRepositoryRef,
         query: Option<&str>,
         sigil: Option<PullRequestReferenceSigil>,
-    ) -> Result<Option<ProviderFilterOptionPage<PullRequestReferenceCandidate>>, PullRequestProviderError> {
+    ) -> Result<
+        Option<ProviderFilterOptionPage<PullRequestReferenceCandidate>>,
+        PullRequestProviderError,
+    > {
         let _ = (repository, query, sigil);
         Ok(None)
     }
@@ -845,7 +844,10 @@ mod tests {
             revisions,
             complete: Some(true),
         };
-        assert_eq!(result.revisions.get("src/deleted.ts").map(String::as_str), Some(""));
+        assert_eq!(
+            result.revisions.get("src/deleted.ts").map(String::as_str),
+            Some("")
+        );
         assert_eq!(result.complete, Some(true));
     }
 

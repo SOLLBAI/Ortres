@@ -9,7 +9,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::{
-    LEGACY_MARKERS, PLACEHOLDER, REVIEW_TOKEN, ParsedEntry, element_record, inline_terminal_label,
+    LEGACY_MARKERS, PLACEHOLDER, ParsedEntry, REVIEW_TOKEN, element_record, inline_terminal_label,
     is_legacy_context_records, is_review_comment_context_record, parse_entries, preview_record,
     review_record, terminal_record,
 };
@@ -24,13 +24,12 @@ const COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS: usize = 8_000;
 const SHORT_STRING_MAX_CHARS: usize = 2_048;
 
 static LABEL_SEPARATORS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"[[\]\\\r\n]").ok());
+    LazyLock::new(|| Regex::new(r"[\[\]\\\r\n]").ok());
 static WHITESPACE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\s+").ok());
 static PRECEDING_BOUNDARY: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?:\p{L}|\p{N}|\p{M}|[_@.-])$").ok());
-static FOLLOWING_BOUNDARY: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^(?:[\p{L}\p{N}\p{M}_-]|[.@]+[\p{L}\p{N}\p{M}_-])").ok()
-});
+static FOLLOWING_BOUNDARY: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^(?:[\p{L}\p{N}\p{M}_-]|[.@]+[\p{L}\p{N}\p{M}_-])").ok());
 static REVIEW_OPEN: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"<review_comment\b([^>]*)>").ok());
 static CONTEXT_OPEN: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -44,7 +43,10 @@ fn char_len(value: &str) -> usize {
 }
 
 fn trimmed_len(value: &str) -> usize {
-    value.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}').chars().count()
+    value
+        .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .chars()
+        .count()
 }
 
 fn sanitize_composer_context_label(label: &str, kind: &str) -> String {
@@ -100,10 +102,13 @@ fn nullable_string_max_len(record: &Value, key: &str, max: usize) -> bool {
 }
 
 fn trimmed_non_empty_max_len(record: &Value, key: &str, max: usize) -> bool {
-    record.get(key).and_then(Value::as_str).is_some_and(|value| {
-        let trimmed = trimmed_len(value);
-        trimmed > 0 && trimmed <= max
-    })
+    record
+        .get(key)
+        .and_then(Value::as_str)
+        .is_some_and(|value| {
+            let trimmed = trimmed_len(value);
+            trimmed > 0 && trimmed <= max
+        })
 }
 
 fn non_negative_int(record: &Value, key: &str) -> Option<i64> {
@@ -134,7 +139,11 @@ fn valid_element_details(record: &Value) -> bool {
         && nullable_string_max_len(record, "pageTitle", SHORT_STRING_MAX_CHARS)
         && trimmed_non_empty_max_len(record, "tagName", 255)
         && nullable_string_max_len(record, "selector", SHORT_STRING_MAX_CHARS)
-        && string_max_len(record, "htmlPreview", COMPOSER_CONTEXT_ELEMENT_HTML_MAX_CHARS)
+        && string_max_len(
+            record,
+            "htmlPreview",
+            COMPOSER_CONTEXT_ELEMENT_HTML_MAX_CHARS,
+        )
         && nullable_string_max_len(record, "componentName", SHORT_STRING_MAX_CHARS)
         && string_max_len(record, "styles", COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS)
         && match record.get("source") {
@@ -147,12 +156,12 @@ fn valid_element_details(record: &Value) -> bool {
                 };
                 string_or_null("functionName")
                     && string_or_null("fileName")
-                    && source
-                        .get("lineNumber")
-                        .is_some_and(|value| value.is_null() || value.as_i64().is_some_and(|n| n >= 0))
-                    && source
-                        .get("columnNumber")
-                        .is_some_and(|value| value.is_null() || value.as_i64().is_some_and(|n| n >= 0))
+                    && source.get("lineNumber").is_some_and(|value| {
+                        value.is_null() || value.as_i64().is_some_and(|n| n >= 0)
+                    })
+                    && source.get("columnNumber").is_some_and(|value| {
+                        value.is_null() || value.as_i64().is_some_and(|n| n >= 0)
+                    })
             }
             _ => false,
         }
@@ -181,9 +190,10 @@ fn valid_preview_record(record: &Value) -> bool {
         .and_then(Value::as_array)
         .is_some_and(|changes| {
             changes.len() <= 200
-                && changes
-                    .iter()
-                    .all(|item| item.as_str().is_some_and(|text| char_len(text) <= SHORT_STRING_MAX_CHARS))
+                && changes.iter().all(|item| {
+                    item.as_str()
+                        .is_some_and(|text| char_len(text) <= SHORT_STRING_MAX_CHARS)
+                })
         });
     let elements_ok = match record.get("elements") {
         None => true,
@@ -197,7 +207,11 @@ fn valid_preview_record(record: &Value) -> bool {
         && string_max_len(record, "annotationId", SHORT_STRING_MAX_CHARS)
         && string_max_len(record, "pageUrl", SHORT_STRING_MAX_CHARS)
         && nullable_string_max_len(record, "pageTitle", SHORT_STRING_MAX_CHARS)
-        && string_max_len(record, "comment", COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS)
+        && string_max_len(
+            record,
+            "comment",
+            COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
+        )
         && string_max_len(record, "targetSummary", SHORT_STRING_MAX_CHARS)
         && style_changes_ok
         && elements_ok
@@ -226,8 +240,9 @@ fn valid_context_records(records: &[Value]) -> bool {
     if !is_legacy_context_records(records) {
         return false;
     }
-    records.iter().all(|record| {
-        match record.get("kind").and_then(Value::as_str) {
+    records
+        .iter()
+        .all(|record| match record.get("kind").and_then(Value::as_str) {
             Some("terminal") => valid_terminal_record(record),
             Some("element") => valid_element_record(record),
             Some("preview-annotation") => valid_preview_record(record),
@@ -235,14 +250,10 @@ fn valid_context_records(records: &[Value]) -> bool {
                 is_review_comment_context_record(record) && valid_review_record(record)
             }
             _ => false,
-        }
-    })
+        })
 }
 
-fn replace_review_blocks_local(
-    text: &str,
-    replace: impl Fn(&str, &str, &str) -> String,
-) -> String {
+fn replace_review_blocks_local(text: &str, replace: impl Fn(&str, &str, &str) -> String) -> String {
     let Some(review_open) = REVIEW_OPEN.as_ref() else {
         return text.to_owned();
     };
@@ -308,10 +319,10 @@ fn replace_review_blocks_local(
                     fence_length = 0;
                 }
             }
-            if fence_length == 0 {
-                if let Some(relative) = line.find("</review_comment>") {
-                    closing_at = Some(cursor + relative);
-                }
+            if fence_length == 0
+                && let Some(relative) = line.find("</review_comment>")
+            {
+                closing_at = Some(cursor + relative);
             }
             if let Some(closing_start) = closing_at {
                 let close_end = closing_start + "</review_comment>".len();
@@ -348,7 +359,8 @@ fn strip_trailing_context(text: &str, tag: &str) -> Option<(String, String)> {
     let closing_start = trimmed_end.len() - closing.len();
     let prefix = &trimmed_end[..closing_start];
     let open_line = format!("<{tag}>\n");
-    let (open_start, body_start) = if let Some(line_start) = prefix.rfind(&format!("\n{open_line}")) {
+    let (open_start, body_start) = if let Some(line_start) = prefix.rfind(&format!("\n{open_line}"))
+    {
         let start = line_start + 1;
         (start, start + open_line.len())
     } else if prefix.starts_with(&open_line) {
@@ -389,13 +401,13 @@ pub fn upgrade_legacy_context_message(text: &str) -> super::UpgradedLegacyContex
         review_token.push_str(&review_token.clone());
     }
     let escaped_token = regex_escape_literal(&review_token);
-    let review_token_pattern = Regex::new(&format!("{escaped_token}(\\d+){escaped_token}"))
-        .ok();
+    let review_token_pattern = Regex::new(&format!("{escaped_token}(\\d+){escaped_token}")).ok();
     let trailing_review_token_pattern =
         Regex::new(&format!("(?:\\s*{escaped_token}\\d+{escaped_token})+\\s*$")).ok();
 
     let mut rest = replace_review_blocks_local(text, |whole, attributes, raw_body| {
-        let Some(record) = review_record(attributes, raw_body, reviews_cell.borrow().len() as i64 + 1)
+        let Some(record) =
+            review_record(attributes, raw_body, reviews_cell.borrow().len() as i64 + 1)
         else {
             return whole.to_owned();
         };
@@ -411,26 +423,26 @@ pub fn upgrade_legacy_context_message(text: &str) -> super::UpgradedLegacyContex
     // Peel appended blocks in reverse send order. Peel reviews only to expose context blocks,
     // preserving inline prose spacing.
     let mut trailing_review_tokens: Vec<i64> = Vec::new();
-    if let Some(pattern) = trailing_review_token_pattern.as_ref() {
-        if let Some(tokens) = pattern.find(&rest) {
-            if !tokens.as_str().is_empty() {
-                let preceding = &rest[..tokens.start()];
-                let has_trailing_context = strip_trailing_context(preceding, "preview_annotation").is_some()
-                    || strip_trailing_context(preceding, "element_context").is_some()
-                    || strip_trailing_context(preceding, "terminal_context").is_some();
-                if has_trailing_context {
-                    if let Some(token_pattern) = review_token_pattern.as_ref() {
-                        for captures in token_pattern.captures_iter(tokens.as_str()) {
-                            if let Some(index) =
-                                captures.get(1).and_then(|m| m.as_str().parse::<i64>().ok())
-                            {
-                                trailing_review_tokens.push(index);
-                            }
-                        }
+    if let Some(pattern) = trailing_review_token_pattern.as_ref()
+        && let Some(tokens) = pattern.find(&rest)
+        && !tokens.as_str().is_empty()
+    {
+        let preceding = &rest[..tokens.start()];
+        let has_trailing_context = strip_trailing_context(preceding, "preview_annotation")
+            .is_some()
+            || strip_trailing_context(preceding, "element_context").is_some()
+            || strip_trailing_context(preceding, "terminal_context").is_some();
+        if has_trailing_context {
+            if let Some(token_pattern) = review_token_pattern.as_ref() {
+                for captures in token_pattern.captures_iter(tokens.as_str()) {
+                    if let Some(index) =
+                        captures.get(1).and_then(|m| m.as_str().parse::<i64>().ok())
+                    {
+                        trailing_review_tokens.push(index);
                     }
-                    rest = preceding.to_owned();
                 }
             }
+            rest = preceding.to_owned();
         }
     }
 
@@ -533,7 +545,8 @@ pub fn upgrade_legacy_context_message(text: &str) -> super::UpgradedLegacyContex
     }
     body = with_placeholders;
 
-    let mut placed_terminals: HashSet<usize> = (0..placeholder_index.min(terminals.len())).collect();
+    let mut placed_terminals: HashSet<usize> =
+        (0..placeholder_index.min(terminals.len())).collect();
     for (index, record) in terminals.iter().enumerate() {
         if placed_terminals.contains(&index) {
             continue;
@@ -637,7 +650,9 @@ mod tests {
             ),
             (
                 "preview_annotation",
-                format!("Page: Example\n<element_context>\n- <div>:\n  html:\n    {review}\n</element_context>"),
+                format!(
+                    "Page: Example\n<element_context>\n- <div>:\n  html:\n    {review}\n</element_context>"
+                ),
                 json!({"kind": "preview-annotation"}),
             ),
         ];
@@ -664,7 +679,9 @@ mod tests {
                 let review_count = result
                     .records
                     .iter()
-                    .filter(|record| record.get("kind").and_then(Value::as_str) == Some("review-comment"))
+                    .filter(|record| {
+                        record.get("kind").and_then(Value::as_str) == Some("review-comment")
+                    })
                     .count();
                 assert_eq!(review_count, if suffix.is_empty() { 1 } else { 2 });
                 assert!(!result.text.contains('\u{E000}'));
@@ -710,8 +727,7 @@ mod tests {
 
     #[test]
     fn preserves_a_review_with_an_unterminated_fence() {
-        let text =
-            "<review_comment sectionId=\"s\" filePath=\"f.ts\" startIndex=\"1\" endIndex=\"1\">\nNote\n```diff\n+ source\n</review_comment>";
+        let text = "<review_comment sectionId=\"s\" filePath=\"f.ts\" startIndex=\"1\" endIndex=\"1\">\nNote\n```diff\n+ source\n</review_comment>";
         let result = upgrade_legacy_context_message(text);
         assert_eq!(result.text, text);
         assert!(result.records.is_empty());
@@ -744,9 +760,7 @@ mod tests {
             ));
             assert_eq!(
                 result.text,
-                format!(
-                    "{prompt}\n\n[Build line 7](t3-context://v1/terminal/legacy_terminal_1)"
-                )
+                format!("{prompt}\n\n[Build line 7](t3-context://v1/terminal/legacy_terminal_1)")
             );
         }
     }
@@ -832,9 +846,11 @@ mod tests {
     #[test]
     fn preserves_markdown_hard_breaks_while_removing_legacy_context() {
         let text = "Line with hard break  \nnext\n\n<terminal_context>\n- Build line 7:\n  7 | done\n</terminal_context>";
-        assert!(upgrade_legacy_context_message(text)
-            .text
-            .contains("Line with hard break  \nnext"));
+        assert!(
+            upgrade_legacy_context_message(text)
+                .text
+                .contains("Line with hard break  \nnext")
+        );
     }
 
     #[test]
@@ -881,8 +897,7 @@ mod tests {
             upgrade_legacy_context_message(text).text,
             "[T line 1](t3-context://v1/terminal/legacy_terminal_1) and"
         );
-        let no_placeholder =
-            "hi\n\n<terminal_context>\n- T line 1:\n  1 | x\n</terminal_context>";
+        let no_placeholder = "hi\n\n<terminal_context>\n- T line 1:\n  1 | x\n</terminal_context>";
         assert_eq!(
             upgrade_legacy_context_message(no_placeholder).text,
             "hi\n\n[T line 1](t3-context://v1/terminal/legacy_terminal_1)"
@@ -981,7 +996,10 @@ mod tests {
         );
         assert_eq!(upgraded.records.len(), 1);
         assert_eq!(upgraded.records[0]["annotationId"], "annotation-1");
-        assert_eq!(upgraded.records[0]["comment"], "Render <preview_annotation>");
+        assert_eq!(
+            upgraded.records[0]["comment"],
+            "Render <preview_annotation>"
+        );
         assert_eq!(upgraded.records[0]["targetSummary"], "1 selected element.");
     }
 
