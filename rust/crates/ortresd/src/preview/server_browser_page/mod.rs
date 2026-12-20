@@ -2,6 +2,8 @@
 #![allow(private_interfaces)]
 #![allow(clippy::result_large_err, clippy::type_complexity)]
 
+pub mod frame_unanswered;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -15,6 +17,8 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::preview::session_control::BrowserControlInterrupted;
+
+pub mod page_answer;
 
 const MAX_EVALUATION_BYTES: usize = 64_000;
 const MAX_VISIBLE_TEXT_LENGTH: usize = 20_000;

@@ -1,84 +1,26 @@
 #![allow(dead_code)]
-//! Port of apps/server/src/environment/ServerEnvironmentMachine.ts 171 lines
-//! Declarations: DMI_ROOT, KERNEL_RELEASE_PATH, DMI_CHASSIS_KINDS, VIRTUALIZATION_MARKERS, normalize, machineKindFromAppleProductName, machineKindFromDmi, readOptionalFile, runProbe, detectDarwinMachineKind, detectLinuxMachineKind, machineKindOverride, detectServerEnvironmentMachineKind
+
+//! Port of `apps/server/src/environment/ServerEnvironmentMachine.ts`.
 
 use std::collections::HashMap;
-use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EnvironmentMachineKind {
-    Desktop,
-    Laptop,
-    Server,
-    Cloud,
-    Linux,
-    MacMini,
-    MacStudio,
-    Custom(String),
-}
+use crate::process_runner::{ProcessRunInput, ProcessRunner};
 
-impl EnvironmentMachineKind {
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Desktop => "desktop",
-            Self::Laptop => "laptop",
-            Self::Server => "server",
-            Self::Cloud => "cloud",
-            Self::Linux => "linux",
-            Self::MacMini => "mac-mini",
-            Self::MacStudio => "mac-studio",
-            Self::Custom(s) => s.as_str(),
-        }
-    }
+const DMI_ROOT: &str = "/sys/class/dmi/id";
+const KERNEL_RELEASE_PATH: &str = "/proc/sys/kernel/osrelease";
 
-    pub fn from_str(s: &str) -> Option<Self> {
-        match s {
-            "desktop" => Some(Self::Desktop),
-            "laptop" => Some(Self::Laptop),
-            "server" => Some(Self::Server),
-            "cloud" => Some(Self::Cloud),
-            "linux" => Some(Self::Linux),
-            "mac-mini" => Some(Self::MacMini),
-            "mac-studio" => Some(Self::MacStudio),
-            _ => None,
-        }
+/// SMBIOS 3.x System Enclosure types (table 17).
+fn dmi_chassis_kind(chassis_type: &str) -> Option<&'static str> {
+    match chassis_type {
+        "3" | "4" | "5" | "6" | "7" | "13" | "15" | "16" | "35" => Some("desktop"),
+        "8" | "9" | "10" | "14" | "31" | "32" => Some("laptop"),
+        "17" | "18" | "19" | "20" | "21" | "22" | "23" | "24" | "28" => Some("server"),
+        _ => None,
     }
 }
 
-pub const DMI_ROOT: &str = "/sys/class/dmi/id";
-pub const KERNEL_RELEASE_PATH: &str = "/proc/sys/kernel/osrelease";
-
-pub fn dmi_chassis_kinds() -> HashMap<String, EnvironmentMachineKind> {
-    let map = HashMap::from([
-        ("3", EnvironmentMachineKind::Desktop),
-        ("4", EnvironmentMachineKind::Desktop),
-        ("5", EnvironmentMachineKind::Desktop),
-        ("6", EnvironmentMachineKind::Desktop),
-        ("7", EnvironmentMachineKind::Desktop),
-        ("8", EnvironmentMachineKind::Laptop),
-        ("9", EnvironmentMachineKind::Laptop),
-        ("10", EnvironmentMachineKind::Laptop),
-        ("13", EnvironmentMachineKind::Desktop),
-        ("14", EnvironmentMachineKind::Laptop),
-        ("15", EnvironmentMachineKind::Desktop),
-        ("16", EnvironmentMachineKind::Desktop),
-        ("17", EnvironmentMachineKind::Server),
-        ("18", EnvironmentMachineKind::Server),
-        ("19", EnvironmentMachineKind::Server),
-        ("20", EnvironmentMachineKind::Server),
-        ("21", EnvironmentMachineKind::Server),
-        ("22", EnvironmentMachineKind::Server),
-        ("23", EnvironmentMachineKind::Server),
-        ("24", EnvironmentMachineKind::Server),
-        ("28", EnvironmentMachineKind::Server),
-        ("31", EnvironmentMachineKind::Laptop),
-        ("32", EnvironmentMachineKind::Laptop),
-        ("35", EnvironmentMachineKind::Desktop),
-    ]);
-    map.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
-}
-
-pub const VIRTUALIZATION_MARKERS: &[&str] = &[
+/// VMs read as cloud regardless of chassis. Match Hyper-V's product, since Surface shares its vendor.
+const VIRTUALIZATION_MARKERS: [&str; 18] = [
     "qemu",
     "kvm",
     "bochs",
@@ -99,288 +41,426 @@ pub const VIRTUALIZATION_MARKERS: &[&str] = &[
     "virtual machine",
 ];
 
+/// `normalize`.
 pub fn normalize(value: Option<&str>) -> Option<String> {
-    value.and_then(|v| {
-        let trimmed = v.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        }
-    })
+    let trimmed = value?.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
 }
 
-pub fn machine_kind_from_apple_product_name(name: &str) -> Option<EnvironmentMachineKind> {
-    let normalized = name
+/// `machineKindFromAppleProductName`. Returns the contract
+/// `EnvironmentMachineKind` string values.
+pub fn machine_kind_from_apple_product_name(name: &str) -> Option<&'static str> {
+    let normalized: String = name
         .trim()
         .to_lowercase()
-        .replace(|c: char| c.is_whitespace(), "");
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
     if normalized.starts_with("macmini") {
-        return Some(EnvironmentMachineKind::MacMini);
+        return Some("mac-mini");
     }
     if normalized.starts_with("macstudio") {
-        return Some(EnvironmentMachineKind::MacStudio);
+        return Some("mac-studio");
     }
     if normalized.starts_with("macbook") {
-        return Some(EnvironmentMachineKind::Laptop);
+        return Some("laptop");
     }
     if normalized.starts_with("imac") || normalized.starts_with("macpro") {
-        return Some(EnvironmentMachineKind::Desktop);
+        return Some("desktop");
     }
     None
 }
 
-pub struct DmiInput {
-    pub chassis_type: Option<String>,
-    pub sys_vendor: Option<String>,
-    pub product_name: Option<String>,
-}
-
-pub fn machine_kind_from_dmi(input: &DmiInput) -> Option<EnvironmentMachineKind> {
-    let product_name = input.product_name.as_deref().unwrap_or("");
-    let vendor_and_product = format!(
-        "{} {}",
-        input.sys_vendor.as_deref().unwrap_or(""),
-        product_name
-    )
-    .to_lowercase();
+/// `machineKindFromDmi`.
+pub fn machine_kind_from_dmi(
+    chassis_type: Option<&str>,
+    sys_vendor: Option<&str>,
+    product_name: Option<&str>,
+) -> Option<&'static str> {
+    let product_name = product_name.unwrap_or("");
+    let vendor_and_product =
+        format!("{} {}", sys_vendor.unwrap_or(""), product_name).to_lowercase();
     if VIRTUALIZATION_MARKERS
         .iter()
         .any(|marker| vendor_and_product.contains(marker))
     {
-        return Some(EnvironmentMachineKind::Cloud);
+        return Some("cloud");
     }
     if let Some(apple_kind) = machine_kind_from_apple_product_name(product_name) {
         return Some(apple_kind);
     }
-    if let Some(chassis) = &input.chassis_type {
-        let kinds = dmi_chassis_kinds();
-        return kinds.get(chassis).cloned();
-    }
-    None
+    chassis_type.and_then(|chassis_type| dmi_chassis_kind(chassis_type.trim()))
 }
 
-pub async fn read_optional_file(path: &str) -> Option<String> {
-    match tokio::fs::read_to_string(path).await {
-        Ok(content) => normalize(Some(&content)),
-        Err(_) => None,
+/// `readOptionalFile`.
+pub fn read_optional_file(
+    path: &str,
+    read_file: &dyn Fn(&str) -> Result<String, String>,
+) -> Option<String> {
+    read_file(path)
+        .ok()
+        .and_then(|contents| normalize(Some(&contents)))
+}
+
+/// `runProbe`.
+pub async fn run_probe(
+    process_runner: &ProcessRunner,
+    command: &str,
+    args: &[String],
+) -> Option<String> {
+    let input = ProcessRunInput {
+        command: command.to_owned(),
+        args: args.to_vec(),
+        cwd: None,
+        spawn_cwd: None,
+        timeout: Some("5 seconds".to_owned()),
+        env: None,
+        stdin: None,
+        on_stdout_chunk: None,
+        on_spawn: None,
+        max_output_bytes: None,
+        output_mode: None,
+        truncated_marker: None,
+        timeout_behavior: Some("timedOutResult".to_owned()),
+    };
+    match process_runner.run(input).await {
+        Ok(result) if result.code == Some(0) => normalize(Some(&result.stdout)),
+        _ => None,
     }
 }
 
-pub async fn run_probe(command: &str, args: &[String]) -> Option<String> {
-    use tokio::process::Command;
-    let output = Command::new(command).args(args).output().await.ok()?;
-    if output.status.code() != Some(0) {
-        return None;
+fn parse_ioreg_product_name(output: &str) -> Option<String> {
+    let key = "\"product-name\"";
+    let key_index = output.find(key)?;
+    let after_key = &output[key_index + key.len()..];
+    let equals_index = after_key.find('=')?;
+    let after_equals = after_key[equals_index + 1..].trim_start();
+    let rest = after_equals.strip_prefix('<')?;
+    let close = rest.find('>')?;
+    let inside = rest[..close].trim();
+    let value = inside.strip_prefix('"')?.strip_suffix('"')?;
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_owned())
     }
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    normalize(Some(&stdout))
 }
 
-pub async fn detect_darwin_machine_kind() -> Option<EnvironmentMachineKind> {
+/// `detectDarwinMachineKind`.
+pub async fn detect_darwin_machine_kind(process_runner: &ProcessRunner) -> Option<&'static str> {
     let ioreg = run_probe(
+        process_runner,
         "ioreg",
-        &["-rd1".to_string(), "-n".to_string(), "product".to_string()],
+        &["-rd1".to_owned(), "-n".to_owned(), "product".to_owned()],
     )
     .await;
-    if let Some(ref ioreg_str) = ioreg {
-        // Regex: "product-name"\s*=\s*<"([^"]+)">
-        if let Some(caps) = regex::Regex::new(r#""product-name"\s*=\s*<"([^"]+)">"#)
-            .ok()?
-            .captures(ioreg_str)
-        {
-            if let Some(product_name) = caps.get(1).map(|m| m.as_str()) {
-                if let Some(kind) = machine_kind_from_apple_product_name(product_name) {
-                    return Some(kind);
-                }
-            }
-        }
+    let product_name = ioreg.as_deref().and_then(parse_ioreg_product_name);
+    let from_product_name = product_name
+        .as_deref()
+        .and_then(machine_kind_from_apple_product_name);
+    if from_product_name.is_some() {
+        return from_product_name;
     }
-    let model = run_probe("sysctl", &["-n".to_string(), "hw.model".to_string()]).await;
-    model.and_then(|m| machine_kind_from_apple_product_name(&m))
+    // Apple silicon exposes IOKit's marketing name; Intel needs the hw.model fallback.
+    let model = run_probe(
+        process_runner,
+        "sysctl",
+        &["-n".to_owned(), "hw.model".to_owned()],
+    )
+    .await;
+    model
+        .as_deref()
+        .and_then(machine_kind_from_apple_product_name)
 }
 
-pub async fn detect_linux_machine_kind() -> Option<EnvironmentMachineKind> {
-    let kernel_release = read_optional_file(KERNEL_RELEASE_PATH).await;
-    let chassis_type = read_optional_file(&format!("{DMI_ROOT}/chassis_type")).await;
-    let sys_vendor = read_optional_file(&format!("{DMI_ROOT}/sys_vendor")).await;
-    let product_name = read_optional_file(&format!("{DMI_ROOT}/product_name")).await;
-
+/// `detectLinuxMachineKind`.
+pub fn detect_linux_machine_kind(
+    read_file: &dyn Fn(&str) -> Result<String, String>,
+) -> Option<&'static str> {
+    let kernel_release = read_optional_file(KERNEL_RELEASE_PATH, read_file);
+    let chassis_type = read_optional_file(&format!("{DMI_ROOT}/chassis_type"), read_file);
+    let sys_vendor = read_optional_file(&format!("{DMI_ROOT}/sys_vendor"), read_file);
+    let product_name = read_optional_file(&format!("{DMI_ROOT}/product_name"), read_file);
     // Check WSL first; WSL 2 presents as a Hyper-V VM in DMI.
-    if let Some(ref release) = kernel_release {
-        if release.to_lowercase().contains("microsoft") {
-            return Some(EnvironmentMachineKind::Linux);
-        }
+    if kernel_release
+        .as_deref()
+        .is_some_and(|kernel| kernel.to_lowercase().contains("microsoft"))
+    {
+        return Some("linux");
     }
-
-    machine_kind_from_dmi(&DmiInput {
-        chassis_type,
-        sys_vendor,
-        product_name,
-    })
+    machine_kind_from_dmi(
+        chassis_type.as_deref(),
+        sys_vendor.as_deref(),
+        product_name.as_deref(),
+    )
 }
 
-pub fn machine_kind_override_from_env(env_value: Option<&str>) -> Option<EnvironmentMachineKind> {
-    // Config.schema EnvironmentMachineKind ORTRES_ENVIRONMENT_MACHINE_KIND option
-    normalize(env_value).and_then(|v| EnvironmentMachineKind::from_str(&v))
+const MACHINE_KINDS: [&str; 7] = [
+    "server",
+    "cloud",
+    "linux",
+    "desktop",
+    "laptop",
+    "mac-mini",
+    "mac-studio",
+];
+
+/// `machineKindOverride`: `ORTRES_ENVIRONMENT_MACHINE_KIND` validated against
+/// the contract values.
+pub fn machine_kind_override(environment: &HashMap<String, String>) -> Option<String> {
+    let value = environment.get("ORTRES_ENVIRONMENT_MACHINE_KIND")?.trim();
+    if MACHINE_KINDS.contains(&value) {
+        Some(value.to_owned())
+    } else {
+        None
+    }
 }
 
+/// `detectServerEnvironmentMachineKind`.
 pub async fn detect_server_environment_machine_kind(
-    env_override: Option<&str>,
     platform: &str,
-) -> Option<EnvironmentMachineKind> {
-    if let Some(override_kind) = machine_kind_override_from_env(env_override) {
+    environment: &HashMap<String, String>,
+    process_runner: &ProcessRunner,
+    read_file: &dyn Fn(&str) -> Result<String, String>,
+) -> Option<String> {
+    if let Some(override_kind) = machine_kind_override(environment) {
         return Some(override_kind);
     }
     match platform {
-        "darwin" => detect_darwin_machine_kind().await,
-        "linux" => detect_linux_machine_kind().await,
+        "darwin" => detect_darwin_machine_kind(process_runner)
+            .await
+            .map(str::to_owned),
+        "linux" => detect_linux_machine_kind(read_file).map(str::to_owned),
         _ => None,
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn normalize_trims_and_none_for_empty() {
-        assert_eq!(normalize(Some("  value  ")), Some("value".to_string()));
-        assert_eq!(normalize(Some("   ")), None);
-        assert_eq!(normalize(None), None);
+    use futures::future::BoxFuture;
+    use futures::stream::StreamExt;
+    use serde_json::Value;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner};
+
+    struct ScriptedHandle {
+        stdout: String,
+        code: i32,
+    }
+
+    impl ChildProcessHandle for ScriptedHandle {
+        fn stdout(&self) -> futures::stream::BoxStream<'static, Result<Vec<u8>, Value>> {
+            futures::stream::iter(vec![Ok(self.stdout.clone().into_bytes())]).boxed()
+        }
+        fn stderr(&self) -> futures::stream::BoxStream<'static, Result<Vec<u8>, Value>> {
+            futures::stream::empty().boxed()
+        }
+        fn write_stdin(&self, _input: Vec<u8>) -> BoxFuture<'static, Result<(), Value>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn exit_code(&self) -> BoxFuture<'static, Result<i32, Value>> {
+            let code = self.code;
+            Box::pin(async move { Ok(code) })
+        }
+    }
+
+    struct ScriptedSpawner {
+        outputs: Mutex<VecDeque<(String, i32)>>,
+    }
+
+    impl ChildProcessSpawner for ScriptedSpawner {
+        fn spawn(
+            &self,
+            _command: String,
+            _args: Vec<String>,
+            _cwd: Option<String>,
+            _env: Option<HashMap<String, String>>,
+            _extend_env: bool,
+            _shell: bool,
+            _force_kill_after_ms: u64,
+        ) -> BoxFuture<'static, Result<Arc<dyn ChildProcessHandle>, Value>> {
+            let (stdout, code) = self
+                .outputs
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| (String::new(), 1));
+            Box::pin(async move {
+                Ok(Arc::new(ScriptedHandle { stdout, code }) as Arc<dyn ChildProcessHandle>)
+            })
+        }
+    }
+
+    fn runner(outputs: Vec<(&str, i32)>) -> ProcessRunner {
+        crate::process_runner::make(
+            Arc::new(ScriptedSpawner {
+                outputs: Mutex::new(
+                    outputs
+                        .into_iter()
+                        .map(|(stdout, code)| (stdout.to_owned(), code))
+                        .collect(),
+                ),
+            }),
+            "darwin",
+            HashMap::new(),
+            None,
+        )
+    }
+
+    fn no_files(_path: &str) -> Result<String, String> {
+        Err("missing".to_owned())
     }
 
     #[test]
-    fn machine_kind_from_apple_product_name_cases() {
+    fn maps_apple_product_names_and_dmi_values() {
+        assert_eq!(machine_kind_from_apple_product_name("Mac16,1"), None);
         assert_eq!(
             machine_kind_from_apple_product_name("Macmini9,1"),
-            Some(EnvironmentMachineKind::MacMini)
+            Some("mac-mini")
         );
         assert_eq!(
-            machine_kind_from_apple_product_name("MacStudio"),
-            Some(EnvironmentMachineKind::MacStudio)
+            machine_kind_from_apple_product_name("Macmini"),
+            Some("mac-mini")
         );
         assert_eq!(
-            machine_kind_from_apple_product_name("MacBookPro18,1"),
-            Some(EnvironmentMachineKind::Laptop)
+            machine_kind_from_apple_product_name("Mac Studio"),
+            Some("mac-studio")
+        );
+        assert_eq!(
+            machine_kind_from_apple_product_name("MacBook Pro"),
+            Some("laptop")
         );
         assert_eq!(
             machine_kind_from_apple_product_name("iMac20,1"),
-            Some(EnvironmentMachineKind::Desktop)
+            Some("desktop")
         );
         assert_eq!(
             machine_kind_from_apple_product_name("MacPro7,1"),
-            Some(EnvironmentMachineKind::Desktop)
+            Some("desktop")
         );
-        assert_eq!(machine_kind_from_apple_product_name("Unknown"), None);
+        assert_eq!(machine_kind_from_apple_product_name("Surface Laptop"), None);
+
         assert_eq!(
-            machine_kind_from_apple_product_name("  Macmini  "),
-            Some(EnvironmentMachineKind::MacMini)
+            machine_kind_from_dmi(Some("3"), Some("Dell Inc."), Some("OptiPlex")),
+            Some("desktop")
         );
+        assert_eq!(
+            machine_kind_from_dmi(Some("10"), None, None),
+            Some("laptop")
+        );
+        assert_eq!(
+            machine_kind_from_dmi(Some("17"), None, None),
+            Some("server")
+        );
+        assert_eq!(
+            machine_kind_from_dmi(
+                Some("3"),
+                Some("Microsoft Corporation"),
+                Some("Virtual Machine")
+            ),
+            Some("cloud")
+        );
+        assert_eq!(
+            machine_kind_from_dmi(Some("3"), Some("Apple Inc."), Some("Macmini9,1")),
+            Some("mac-mini")
+        );
+        assert_eq!(machine_kind_from_dmi(Some("999"), None, None), None);
     }
 
     #[test]
-    fn machine_kind_from_dmi_virtualization_markers() {
-        let input = DmiInput {
-            chassis_type: Some("3".to_string()),
-            sys_vendor: Some("QEMU".to_string()),
-            product_name: Some("Standard PC".to_string()),
+    fn detects_linux_kinds_and_wsl_first() {
+        let linux = |files: Vec<(&'static str, &'static str)>| {
+            let map: HashMap<String, String> = files
+                .into_iter()
+                .map(|(path, value)| (path.to_owned(), value.to_owned()))
+                .collect();
+            move |path: &str| map.get(path).cloned().ok_or_else(|| "missing".to_owned())
         };
         assert_eq!(
-            machine_kind_from_dmi(&input),
-            Some(EnvironmentMachineKind::Cloud)
-        );
-
-        let input2 = DmiInput {
-            chassis_type: Some("3".to_string()),
-            sys_vendor: Some("VMware".to_string()),
-            product_name: Some("VMware Virtual Platform".to_string()),
-        };
-        assert_eq!(
-            machine_kind_from_dmi(&input2),
-            Some(EnvironmentMachineKind::Cloud)
-        );
-    }
-
-    #[test]
-    fn machine_kind_from_dmi_chassis_kinds() {
-        let kinds = dmi_chassis_kinds();
-        assert_eq!(kinds.get("3"), Some(&EnvironmentMachineKind::Desktop));
-        assert_eq!(kinds.get("8"), Some(&EnvironmentMachineKind::Laptop));
-        assert_eq!(kinds.get("17"), Some(&EnvironmentMachineKind::Server));
-        assert_eq!(kinds.get("99"), None);
-    }
-
-    #[test]
-    fn machine_kind_from_dmi_apple_product() {
-        let input = DmiInput {
-            chassis_type: None,
-            sys_vendor: Some("Apple Inc.".to_string()),
-            product_name: Some("MacBookPro18,1".to_string()),
-        };
-        assert_eq!(
-            machine_kind_from_dmi(&input),
-            Some(EnvironmentMachineKind::Laptop)
-        );
-    }
-
-    #[test]
-    fn machine_kind_from_dmi_chassis_type_fallback() {
-        let input = DmiInput {
-            chassis_type: Some("8".to_string()),
-            sys_vendor: None,
-            product_name: None,
-        };
-        assert_eq!(
-            machine_kind_from_dmi(&input),
-            Some(EnvironmentMachineKind::Laptop)
-        );
-        let input2 = DmiInput {
-            chassis_type: None,
-            sys_vendor: None,
-            product_name: None,
-        };
-        assert_eq!(machine_kind_from_dmi(&input2), None);
-    }
-
-    #[test]
-    fn dmi_root_and_kernel_release_path_constants() {
-        assert_eq!(DMI_ROOT, "/sys/class/dmi/id");
-        assert_eq!(KERNEL_RELEASE_PATH, "/proc/sys/kernel/osrelease");
-    }
-
-    #[test]
-    fn virtualization_markers_contains_expected() {
-        assert!(VIRTUALIZATION_MARKERS.contains(&"qemu"));
-        assert!(VIRTUALIZATION_MARKERS.contains(&"vmware"));
-        assert!(VIRTUALIZATION_MARKERS.contains(&"amazon ec2"));
-        assert!(VIRTUALIZATION_MARKERS.contains(&"virtual machine"));
-    }
-
-    #[test]
-    fn machine_kind_override_from_env_cases() {
-        assert_eq!(
-            machine_kind_override_from_env(Some("  desktop  ")),
-            Some(EnvironmentMachineKind::Desktop)
+            detect_linux_machine_kind(&linux(vec![
+                (KERNEL_RELEASE_PATH, "6.6.87.2-microsoft-standard-WSL2\n"),
+                ("/sys/class/dmi/id/chassis_type", "3\n"),
+            ])),
+            Some("linux")
         );
         assert_eq!(
-            machine_kind_override_from_env(Some("laptop")),
-            Some(EnvironmentMachineKind::Laptop)
+            detect_linux_machine_kind(&linux(vec![
+                (KERNEL_RELEASE_PATH, "6.8.0-45-generic\n"),
+                ("/sys/class/dmi/id/chassis_type", "10\n"),
+            ])),
+            Some("laptop")
         );
-        assert_eq!(machine_kind_override_from_env(Some("   ")), None);
-        assert_eq!(machine_kind_override_from_env(None), None);
-        assert_eq!(machine_kind_override_from_env(Some("invalid")), None);
+        assert_eq!(
+            detect_linux_machine_kind(&linux(vec![("/sys/class/dmi/id/sys_vendor", "QEMU\n")])),
+            Some("cloud")
+        );
+        assert_eq!(detect_linux_machine_kind(&no_files), None);
     }
 
     #[tokio::test]
-    async fn detect_server_environment_machine_kind_override_takes_precedence() {
-        let result = detect_server_environment_machine_kind(Some("  server  "), "linux").await;
-        assert_eq!(result, Some(EnvironmentMachineKind::Server));
+    async fn detects_darwin_machine_kind_with_ioreg_and_sysctl_fallback() {
+        let direct = runner(vec![("  \"product-name\" = <\"Mac Studio\">\n", 0)]);
+        assert_eq!(
+            detect_darwin_machine_kind(&direct).await,
+            Some("mac-studio")
+        );
+
+        let fallback = runner(vec![
+            ("ioreg output without key", 0),
+            ("MacBookPro18,3\n", 0),
+        ]);
+        assert_eq!(detect_darwin_machine_kind(&fallback).await, Some("laptop"));
+
+        let failing = runner(vec![("nope", 1), ("nope", 1)]);
+        assert_eq!(detect_darwin_machine_kind(&failing).await, None);
     }
 
     #[tokio::test]
-    async fn detect_server_environment_machine_kind_returns_none_for_unknown_platform() {
-        let result = detect_server_environment_machine_kind(None, "win32").await;
-        assert_eq!(result, None);
+    async fn override_wins_and_unknown_platform_returns_none() {
+        let process_runner = runner(vec![]);
+        let mut environment = HashMap::new();
+        environment.insert(
+            "ORTRES_ENVIRONMENT_MACHINE_KIND".to_owned(),
+            "laptop".to_owned(),
+        );
+        assert_eq!(
+            detect_server_environment_machine_kind(
+                "linux",
+                &environment,
+                &process_runner,
+                &no_files,
+            )
+            .await,
+            Some("laptop".to_owned())
+        );
+        let mut invalid = HashMap::new();
+        invalid.insert(
+            "ORTRES_ENVIRONMENT_MACHINE_KIND".to_owned(),
+            "toaster".to_owned(),
+        );
+        assert_eq!(
+            detect_server_environment_machine_kind("win32", &invalid, &process_runner, &no_files)
+                .await,
+            None
+        );
+        assert_eq!(
+            detect_server_environment_machine_kind(
+                "win32",
+                &HashMap::new(),
+                &process_runner,
+                &no_files
+            )
+            .await,
+            None
+        );
     }
 }
