@@ -101,6 +101,7 @@ pub mod provider_grok {
     pub mod server_probe_environment;
 }
 pub mod provider_omp {
+    pub mod client;
     pub mod settings;
 }
 pub mod provider_options;
