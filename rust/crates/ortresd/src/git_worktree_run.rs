@@ -15,8 +15,14 @@
 //! Progress callbacks and cancellation are the caller's; the shared-config lock is taken
 //! through the caller's `ConfigLock` (S17, `vcs_write`).
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
 
 use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute, separator};
 use serde_json::{Map, Value, json};
@@ -1020,6 +1026,39 @@ fn refresh_run<'a>(worktree_path: &'a str, index_file: Option<&str>) -> GitRun<'
     run
 }
 
+struct IndexRefresh {
+    id: u64,
+    cancel: Arc<Notify>,
+    handle: JoinHandle<()>,
+}
+
+fn index_refreshes() -> &'static Mutex<HashMap<String, IndexRefresh>> {
+    static REFRESHES: OnceLock<Mutex<HashMap<String, IndexRefresh>>> = OnceLock::new();
+    REFRESHES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn refresh_key(worktree_path: &str) -> String {
+    #[cfg(windows)]
+    return worktree_path.to_lowercase();
+    #[cfg(not(windows))]
+    worktree_path.to_string()
+}
+
+async fn stop_index_refresh(worktree_path: &str) {
+    let refresh = {
+        let mut refreshes = index_refreshes()
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        refreshes.remove(&refresh_key(worktree_path))
+    };
+    if let Some(refresh) = refresh {
+        refresh.cancel.notify_one();
+        let _ = refresh.handle.await;
+    }
+}
+
+static NEXT_REFRESH_ID: AtomicU64 = AtomicU64::new(0);
+
 /// `refreshNewWorktreeIndex`: rewrite the new index once so its files are not racily clean.
 async fn refresh_new_worktree_index(git: &str, worktree_path: &str) -> Result<(), GitFailure> {
     let index_run = GitRun::new(
@@ -1053,15 +1092,44 @@ async fn refresh_new_worktree_index(git: &str, worktree_path: &str) -> Result<()
         return Ok(());
     }
     // Refresh a copy in the background and take the lock only to swap it in.
+    let refresh_id = NEXT_REFRESH_ID.fetch_add(1, Ordering::Relaxed);
+    let cancel = Arc::new(Notify::new());
+    let task_cancel = cancel.clone();
+    let key = refresh_key(worktree_path);
+    let task_key = key.clone();
     let git = git.to_string();
     let worktree_path = worktree_path.to_string();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(u64::try_from(delay).unwrap_or(0))).await;
+    let mut refreshes = index_refreshes()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    // Register under the lock so the task cannot finish before its entry exists.
+    let handle = tokio::spawn(async move {
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_millis(u64::try_from(delay).unwrap_or(0))) => {}
+            () = task_cancel.notified() => return,
+        }
         let copy_path = format!("{index_path}.t3-refresh");
         let _ =
             refresh_index_copy(&git, &worktree_path, &index_path, &copy_path, checkout_time).await;
         let _ = std::fs::remove_file(&copy_path);
+        let mut refreshes = index_refreshes()
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if refreshes
+            .get(&task_key)
+            .is_some_and(|entry| entry.id == refresh_id)
+        {
+            refreshes.remove(&task_key);
+        }
     });
+    refreshes.insert(
+        key,
+        IndexRefresh {
+            id: refresh_id,
+            cancel,
+            handle,
+        },
+    );
     Ok(())
 }
 
@@ -1186,6 +1254,7 @@ async fn remove_linked_worktree_inner(
     force: bool,
     annexed: Option<&str>,
 ) -> Result<Removal, GitFailure> {
+    stop_index_refresh(worktree_path).await;
     let wrote = annexed.is_some();
     if let Some(admin_dir) = annexed {
         let replaced = std::fs::remove_file(git_file)

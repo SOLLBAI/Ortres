@@ -4,7 +4,6 @@
 //! texts of packages/provider-core/src/server/orchestrationInstructions.ts.
 
 use ortres_shared::js_text::{is_js_space, js_trim};
-use serde::Deserialize;
 
 /// `PULL_REQUEST_LINKING_INSTRUCTIONS` (runtimeInstructions.ts).
 pub const PULL_REQUEST_LINKING_INSTRUCTIONS: &str = r####"<pull_request_linking>
@@ -73,23 +72,10 @@ pub fn t3_code_device_tool_instructions_with_tool_search() -> String {
     )
 }
 
-/// One folder of `ProviderAdapterV2RuntimeWorkspace`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceFolder {
-    pub name: String,
-    pub path: String,
-    pub is_git_repository: bool,
-}
-
-/// `ProviderAdapterV2RuntimeWorkspace`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RuntimeWorkspace {
-    pub folders: Vec<WorkspaceFolder>,
-    /// Folder paths outside `cwd`.
-    pub extra_roots: Vec<String>,
-}
+pub use crate::provider_adapter_input::{
+    ProviderAdapterV2RuntimeWorkspace as RuntimeWorkspace,
+    ProviderAdapterV2RuntimeWorkspaceFolder as WorkspaceFolder,
+};
 
 /// The `cwd` and `workspace` of a `ProviderAdapterV2RuntimePolicy`.
 #[derive(Debug, Clone, Copy, Default)]
