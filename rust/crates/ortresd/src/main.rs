@@ -345,7 +345,9 @@ mod turn_item;
 mod usage_aggregator;
 mod usage_antigravity;
 mod issue {
+    pub mod issue_tracker_connections;
     pub mod issue_tracker_host_live;
+    pub mod issue_tracker_registry;
 }
 mod usage_claude;
 mod usage_codex;
