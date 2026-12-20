@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-//! Port of `packages/provider-pi/src/server/mcpExtensionSource.ts` lines 1–451 (part 1 of 2).
+//! Port of `packages/provider-pi/src/server/mcpExtensionSource.ts` lines 1–621 (complete; part 1 from #2178 plus the part-2 tail from #1432 slice 15).
 //!
 //! Shared constants, instruction helpers, and the `PI_T3_MCP_EXTENSION_SOURCE`
 //! template: `PI_T3_MCP_EXTENSION_FILENAME`, `T3_MCP_URL_ENV`,
@@ -10,7 +10,10 @@
 //! `PI_FILE_CHANGE_TOOLS`, `PI_T3_MCP_EXTENSION_SOURCE`. Depends on the
 //! `mcpToolProfile` (#1912), `runtimeInstructions` (#1915), `orchestrationInstructions`
 //! (#1143), `cacheCompactionExtensionSource` (#2107), and `gatewayExtensionSource`
-//! (#1934) ports; the remaining declarations (lines 452–621) belong to part 2.
+//! (#1934) ports. The part-2 tail (lines 452–621: `followsPublicTool`,
+//! `registerTools`, `ensureStarted`, `reconcileDiscovery`, and the
+//! `message_end`/`session_tree`/`model_select`/`session_start`/
+//! `before_agent_start` registrations) is appended verbatim to the template.
 //!
 //! The embedded extension source is assembled from the same inputs the TS
 //! template interpolates (env names, lean tool names, trimmed instruction
@@ -101,15 +104,19 @@ fn json_string(value: &str) -> String {
 }
 
 fn json_string_array(values: &[&str]) -> String {
-    let items: Vec<Value> = values.iter().map(|v| Value::String((*v).to_string())).collect();
+    let items: Vec<Value> = values
+        .iter()
+        .map(|v| Value::String((*v).to_string()))
+        .collect();
     serde_json::to_string(&items).unwrap_or_default()
 }
 
 /// `PI_T3_MCP_EXTENSION_SOURCE`: the embedded Pi extension, assembled from the
 /// same interpolated inputs as the TS template literal.
 pub fn pi_t3_mcp_extension_source() -> String {
-    let gateway = crate::provider_pi::server_gateway_extension_source::PI_T3_GATEWAY_PROVIDER_SNIPPET;
-    let compaction = crate::provider_pi::server_cache_compaction_extension_source::PI_T3_CACHE_COMPACTION_SNIPPET;
+    let gateway = crate::server_gateway_extension_source::PI_T3_GATEWAY_PROVIDER_SNIPPET;
+    let compaction =
+        crate::server_cache_compaction_extension_source::PI_T3_CACHE_COMPACTION_SNIPPET;
     format!(
         r#"import {{ stripFrontmatter, type ExtensionAPI, type ExtensionContext }} from "@earendil-works/pi-coding-agent";
 import * as NodeCrypto from "node:crypto";
@@ -532,6 +539,175 @@ export default async function t3McpExtension(pi: ExtensionAPI) {{
   const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
   // An alias follows its public tool: gone when --exclude-tools removed it,
   // off while a direct one is off.
+  const followsPublicTool = (
+    name: string,
+    registered: ReadonlySet<string>,
+    active: ReadonlyArray<string>,
+  ) =>
+    registered.has("mcp__t3-code__" + name) &&
+    (isDeferred(name) || active.includes("mcp__t3-code__" + name));
+  let catalog: ReadonlyArray<McpTool> = [];
+
+  const client = createMcpClient(endpoint, token);
+  let started: Promise<void> | undefined;
+
+  const registerTools = () => {{
+    // Preserve public names for saved loadouts and tool selectors. The alias,
+    // Pi's own MCP name for T3, reserves it against Pi's configured MCP servers.
+    // model-only keeps it out of codemode; it hides its own declaration.
+    const prefixes = supportsExposure ? ["mcp__t3-code__", ALIAS_PREFIX] : ["mcp__t3-code__"];
+    readOnlyMcpTools.clear();
+    for (const tool of catalog) {{
+      const name = tool.name;
+      for (const prefix of prefixes) {{
+        const toolName = \`\${{prefix}}\${{name}}\`;
+        if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+        const isAlias = prefix === ALIAS_PREFIX;
+        const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
+        pi.registerTool({{
+          name: toolName,
+          label: name,
+          // Pi records active declarations in the transcript even when hidden, and
+          // estimates context from them. The model sees only the public schema;
+          // T3's server still validates the arguments.
+          description: isAlias ? "Same as mcp__t3-code__" + name + "." : (tool.description ?? name),
+          parameters: jsonSchemaToTypebox(isAlias ? {{ type: "object" }} : tool.inputSchema),
+          ...(supportsExposure ? {{ outputSchema: mcpOutputSchema(tool) }} : {{}}),
+          ...(supportsExposure ? {{ exposure }} : {{}}),
+          ...(isAlias ? {{ prepareLoadout: () => ({{ hiddenDeclarations: [toolName] }}) }} : {{}}),
+          async execute(_toolCallId, params, signal) {{
+            // Another extension may switch the public tool off after reconciliation.
+            if (
+              isAlias &&
+              !followsPublicTool(name, new Set(pi.getAllTools().map((tool) => tool.name)), pi.getActiveTools())
+            ) {{
+              return {{ content: [{{ type: "text", text: \`Tool \${{toolName}} not found\` }}], details: {{}}, isError: true }};
+            }}
+            const result = await client.callTool(
+              name,
+              (params ?? {{}}) as Record<string, unknown>,
+              signal,
+            );
+            const content = mcpModelContent(result);
+            if (isMcpToolError(result) && !content.some((part) => part.type === "text" && part.text.length > 0)) {{
+              content.push({{ type: "text", text: "MCP tool t3-code/" + name + " returned an error" }});
+            }}
+            return {{
+              content,
+              structuredContent: mcpScriptResult(result),
+              details: {{ server: "t3-code", tool: name }},
+              ...(isMcpToolError(result) ? {{ isError: true }} : {{}}),
+            }};
+          }},
+        }});
+      }}
+    }}
+  }};
+
+  const ensureStarted = () => {{
+    if (started !== undefined) return started;
+    const attempt = (async () => {{
+      const signal = AbortSignal.timeout(10_000);
+      await client.connect(signal);
+      const tools = await client.listTools(signal);
+      // Lean leaves the other tools out entirely, so their schemas never reach the model.
+      catalog = env(TOOL_PROFILE_ENV) === "lean" ? tools.filter((tool) => LEAN_TOOLS.has(tool.name)) : tools;
+      registerTools();
+    }})();
+    started = attempt;
+    void attempt.catch(() => {{
+      if (started === attempt) started = undefined;
+    }});
+    return attempt;
+  }};
+
+  // CLI extensions load before builtins, and Pi keeps the first registration
+  // of a tool name. Register now so the bridge owns the T3 namespace even when
+  // mcp.json configures it; retry a failed connection at session_start.
+  await ensureStarted().catch(() => undefined);
+
+  const reconcileDiscovery = (ctx: Pick<ExtensionContext, "model">) => {{
+    if (!supportsExposure) return;
+    // A disabled or replaced search builtin cannot discover deferred tools.
+    const hasToolSearch = hasBuiltinToolSearch();
+    const exposureChanged = deferOptionalTools !== hasToolSearch;
+    deferOptionalTools = hasToolSearch;
+    if (exposureChanged) registerTools();
+    // Completion gateways can silently drop calls to undeclared tools named
+    // in history or guidance. Eagerly load T3 schemas, including after tree
+    // restores, while retaining deferred exposure for Pi's allowlist rules.
+    // Pi still applies --tools/--exclude-tools to this active loadout.
+    const required = [
+      ...(hasToolSearch ? ["tool_search"] : []),
+      ...(ctx.model?.api === "openai-completions" ? catalog.map((tool) => "mcp__t3-code__" + tool.name) : []),
+    ];
+    const current = pi.getActiveTools();
+    const missing = required.filter((name) => !current.includes(name));
+    if (missing.length > 0) pi.setActiveTools([...current, ...missing]);
+    // An alias is callable only while active, and Pi records every active
+    // declaration in the transcript, hidden or not. Calls to the alias of an
+    // active public tool are renamed at message_end instead.
+    const registered = new Set(pi.getAllTools().map((tool) => tool.name));
+    const loaded = pi.getActiveTools();
+    const aliases = catalog
+      .filter((tool) => registered.has(ALIAS_PREFIX + tool.name) &&
+        followsPublicTool(tool.name, registered, loaded) &&
+        !loaded.includes("mcp__t3-code__" + tool.name))
+      .map((tool) => ALIAS_PREFIX + tool.name);
+    const kept = loaded.filter((name) => !name.startsWith(ALIAS_PREFIX) || aliases.includes(name));
+    const added = aliases.filter((name) => !loaded.includes(name));
+    if (added.length > 0 || kept.length !== loaded.length) pi.setActiveTools([...kept, ...added]);
+  }};
+
+  // Pi runs a message's tool calls after message_end handlers replace it.
+  pi.on("message_end", (event) => {{
+    const message = event.message;
+    if (!supportsExposure || message.role !== "assistant" || !Array.isArray(message.content)) return undefined;
+    const active = pi.getActiveTools();
+    let renamed = false;
+    const content = message.content.map((part) => {{
+      if (part.type !== "toolCall" || !part.name.startsWith(ALIAS_PREFIX)) return part;
+      const publicName = "mcp__t3-code__" + part.name.slice(ALIAS_PREFIX.length);
+      if (!active.includes(publicName)) return part;
+      renamed = true;
+      return {{ ...part, name: publicName }};
+    }});
+    return renamed ? {{ message: {{ ...message, content }} }} : undefined;
+  }});
+
+  // Tree navigation restores its saved loadout after session_start.
+  pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx));
+  pi.on("model_select", (_event, ctx) => reconcileDiscovery(ctx));
+  pi.on("session_start", async (_event, ctx) => {{
+    reconcileDiscovery(ctx);
+    try {{
+      await ensureStarted();
+    }} catch (error) {{
+      const message = error instanceof Error ? error.message : String(error);
+      ctx.ui.notify(\`t3-code MCP unavailable: \${{message}}\`, "warning");
+    }}
+  }});
+
+  // Keep guidance in the system prompt so leading slash commands still expand.
+  orchestrationCarriesAgentInstructions = true;
+  pi.on("before_agent_start", (event, ctx) => {{
+    reconcileDiscovery(ctx);
+    const baseInstructions =
+      env(TOOL_PROFILE_ENV) === "lean" ? LEAN_ORCHESTRATION_INSTRUCTIONS : ORCHESTRATION_INSTRUCTIONS;
+    const instructions =
+      baseInstructions +
+      "\\n\\n" +
+      PULL_REQUEST_LINKING_INSTRUCTIONS +
+      (agentInstructions ? "\\n\\n" + agentInstructions : "");
+    const sections = event.systemPromptOptions?.sections;
+    if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {{
+      // A full prompt override bypasses Pi's later section rendering.
+      sections.t3_code_orchestration = instructions;
+      return undefined;
+    }}
+    return {{ systemPrompt: event.systemPrompt + "\\n\\n" + instructions }};
+  }});
+}}
 "#,
         url_env = json_string(T3_MCP_URL_ENV),
         token_env = json_string(T3_MCP_BEARER_ENV),
@@ -571,23 +747,78 @@ mod tests {
     #[test]
     fn extension_source_interpolates_inputs() {
         let source = pi_t3_mcp_extension_source();
-        assert!(source.contains("const URL_ENV = \"T3_MCP_URL\";"), "url env");
-        assert!(source.contains("const TOKEN_ENV = \"T3_MCP_BEARER_TOKEN\";"), "token env");
+        assert!(
+            source.contains("const URL_ENV = \"T3_MCP_URL\";"),
+            "url env"
+        );
+        assert!(
+            source.contains("const TOKEN_ENV = \"T3_MCP_BEARER_TOKEN\";"),
+            "token env"
+        );
         assert!(source.contains("const RUNTIME_MODE_ENV = \"T3_PI_RUNTIME_MODE\";"));
         assert!(source.contains("const EXTENSION_PATH_ENV = \"T3_PI_MCP_EXTENSION_PATH\";"));
         assert!(source.contains("const TOOL_PROFILE_ENV = \"T3_PI_TOOL_PROFILE\";"));
         assert!(source.contains("\"orchestrator_capabilities\""));
         assert!(source.contains("\"t3_worktree_list\""));
         assert!(source.contains("const PROTOCOL = \"2025-06-18\";"));
-        assert!(source.contains("const READ_ONLY_TOOLS = new Set([\"read\", \"grep\", \"find\", \"ls\"]);"));
+        assert!(
+            source.contains(
+                "const READ_ONLY_TOOLS = new Set([\"read\", \"grep\", \"find\", \"ls\"]);"
+            )
+        );
         assert!(source.contains("const FILE_CHANGE_TOOLS = new Set([\"edit\",\"write\"]);"));
         assert!(source.contains("function toolInputSummary"));
         assert!(source.contains("MCP SSE response had no JSON-RPC payload."));
         assert!(source.contains("registerT3GatewayProvider(pi);"));
         assert!(source.contains("registerT3CacheCompaction(pi);"));
-        assert!(source.contains("t3-code MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing."));
+        assert!(
+            source
+                .contains("t3-code MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing.")
+        );
         assert!(source.contains("was declined in Ortres."));
         assert!(!source.contains("{url_env}"));
+        // Part-2 tail (lines 452-621).
+        assert!(
+            source.contains("const followsPublicTool"),
+            "part2 followsPublicTool"
+        );
+        assert!(
+            source.contains("const registerTools = () =>"),
+            "part2 registerTools"
+        );
+        assert!(
+            source.contains("const ensureStarted = () =>"),
+            "part2 ensureStarted"
+        );
+        assert!(
+            source.contains("const reconcileDiscovery"),
+            "part2 reconcileDiscovery"
+        );
+        assert!(
+            source.contains("pi.on(\"message_end\""),
+            "part2 message_end"
+        );
+        assert!(
+            source.contains("pi.on(\"session_tree\""),
+            "part2 session_tree"
+        );
+        assert!(
+            source.contains("pi.on(\"model_select\""),
+            "part2 model_select"
+        );
+        assert!(
+            source.contains("pi.on(\"before_agent_start\""),
+            "part2 before_agent_start"
+        );
+        assert!(source.contains("t3-code MCP unavailable: "), "part2 notify");
+        assert!(
+            source.contains("sections.t3_code_orchestration"),
+            "part2 sections"
+        );
+        assert!(
+            source.contains("orchestrationCarriesAgentInstructions = true;"),
+            "part2 carries"
+        );
     }
 
     #[test]
