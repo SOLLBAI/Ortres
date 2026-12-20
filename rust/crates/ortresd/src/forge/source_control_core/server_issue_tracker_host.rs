@@ -7,278 +7,33 @@
 //! (`IssueTrackerAccount`, default `null`) carrying the account the current call is
 //! made as, and `asIssueTrackerAccount`, which wraps every `IssueTrackerApi` method
 //! so each call runs with that account provided. In Rust the service becomes a
-//! struct passed explicitly, the reference becomes a thread-local / task-local
-//! cell with the same `None`-means-first-account default, and the wrapper becomes
-//! an `Arc`-backed decorator that injects the account before delegating.
+//! struct passed explicitly, the reference becomes a thread-local cell with the
+//! same `None`-means-first-account default, and the wrapper becomes an `Arc`-backed
+//! decorator that injects the account before delegating.
 //!
-//! `IssueTrackerApi` itself lives in `IssueTracker.ts`, which is not in this
-//! issue's scope (imported type only, no Rust port yet). So the wrapper here is
-//! generic over a minimal `IssueTrackerApi`-shaped trait defined in this file:
-//! `kind`, `capabilities`, and the 12 methods - the 4 required
-//! (`get_viewer`, `list_issues`, `get_issue`, `get_comments`) plus the 8 optional
-//! ones (`get_issue_link`, `create`, `comment`, `update`, `set_state`,
-//! `set_reaction`, `list_templates`, `list_candidates`), each returning
-//! `Result<_, IssueTrackerError>`. Optional methods return `None` when absent,
-//! exactly like the TS `| undefined` fields that `asIssueTrackerAccount` filters
-//! out of the wrapped object. See QUESTIONS in the report.
+//! `IssueTrackerApi` and the contract shapes it exchanges live in
+//! [`crate::server_issue_tracker`]; this module re-exports them and keeps only the
+//! host plumbing.
 
 use std::cell::RefCell;
 use std::future::Future;
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
-/// `IssueTrackerKind`: trimmed, max 64 chars, `/^[a-z][a-z0-9-]*$/`
-/// (`packages/contracts/src/issue.ts`). Kept as a validated newtype string so
-/// the wire spelling is preserved byte for byte.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct IssueTrackerKind(pub String);
-
-impl IssueTrackerKind {
-    pub fn new(value: &str) -> Option<Self> {
-        let trimmed = js_trim(value);
-        if trimmed.is_empty()
-            || trimmed.chars().count() > 64
-            || !trimmed.starts_with(|c: char| c.is_ascii_lowercase())
-            || !trimmed
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        {
-            return None;
-        }
-        Some(Self(trimmed.to_string()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Display for IssueTrackerKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// `IssueTrackerAccountId`: trimmed, max 64 chars, `/^[a-z0-9][a-z0-9-]*$/`
-/// (`packages/contracts/src/issue.ts`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct IssueTrackerAccountId(pub String);
-
-impl IssueTrackerAccountId {
-    pub fn new(value: &str) -> Option<Self> {
-        let trimmed = js_trim(value);
-        if trimmed.is_empty()
-            || trimmed.chars().count() > 64
-            || !trimmed
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_alphanumeric())
-            || !trimmed
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        {
-            return None;
-        }
-        Some(Self(trimmed.to_string()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Display for IssueTrackerAccountId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-fn is_js_trim_char(value: char) -> bool {
-    matches!(
-        value,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-    )
-}
-
-fn js_trim(value: &str) -> &str {
-    value.trim_matches(is_js_trim_char)
-}
-
-/// `IssueTrackerError` (`IssueTracker.ts`): `message` reads
-/// `` `${tracker} failed in ${operation}: ${detail}` ``.
-#[derive(Debug, Clone, PartialEq)]
-pub struct IssueTrackerError {
-    pub tracker: IssueTrackerKind,
-    pub operation: String,
-    pub reason: String,
-    pub detail: String,
-    pub retry_at: Option<f64>,
-    pub cause: Option<String>,
-}
-
-impl IssueTrackerError {
-    pub fn message(&self) -> String {
-        format!(
-            "{} failed in {}: {}",
-            self.tracker.as_str(),
-            self.operation,
-            self.detail
-        )
-    }
-}
-
-impl std::fmt::Display for IssueTrackerError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.message())
-    }
-}
-
-impl std::error::Error for IssueTrackerError {}
-
-/// `IssueCapabilities` (`@ortres/contracts` `issue.ts`): what a tracker can do at all.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IssueCapabilities {
-    pub create: bool,
-    pub edit: bool,
-    pub comment: bool,
-    pub labels: bool,
-    pub assignees: bool,
-    pub reactions: bool,
-    pub templates: bool,
-    pub linked_pull_requests: bool,
-    pub events: bool,
-    pub search: bool,
-}
-
-/// Placeholder for the service-layer argument types. `IssueTracker.ts` defines them
-/// against `@ortres/contracts` types that the generated `ortres-types` crate does
-/// not yet expose as named structs (see QUESTIONS); the wrapper only needs to
-/// forward them unchanged, so each is an opaque JSON value here.
-pub type IssueTarget = Value;
-pub type IssueScopeTarget = Value;
-pub type TrackerIssueSummary = Value;
-pub type TrackerIssuePage = Value;
-pub type TrackerIssueDetail = Value;
-pub type TrackerIssueLink = Value;
-pub type IssueCommentsPage = Value;
-pub type IssueCreateResult = Value;
-pub type IssueTemplateList = Value;
-pub type IssueCandidates = Value;
-
-/// Minimal `IssueTrackerApi` surface (`IssueTracker.ts`), with `Effect` calls
-/// becoming `impl Future`s returning `Result<_, IssueTrackerError>`. Optional
-/// methods return `Option<Box<dyn Fn...>>`-equivalent `None` via a `has_*`
-/// presence flag plus the boxed future - modelled as methods returning
-/// `Option<Pin<Box<dyn Future>>>` so a missing method stays missing, exactly
-/// like the TS `undefined` fields `asIssueTrackerAccount` filters out.
-pub trait IssueTrackerApi: Send + Sync {
-    fn kind(&self) -> &IssueTrackerKind;
-    fn capabilities(&self) -> &IssueCapabilities;
-
-    fn get_viewer<'a>(
-        &'a self,
-        input: &'a Value,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<String, IssueTrackerError>> + Send + 'a>>;
-    fn list_issues<'a>(
-        &'a self,
-        input: &'a Value,
-    ) -> std::pin::Pin<
-        Box<dyn Future<Output = Result<TrackerIssuePage, IssueTrackerError>> + Send + 'a>,
-    >;
-    fn get_issue<'a>(
-        &'a self,
-        input: &'a Value,
-    ) -> std::pin::Pin<
-        Box<dyn Future<Output = Result<TrackerIssueDetail, IssueTrackerError>> + Send + 'a>,
-    >;
-    fn get_comments<'a>(
-        &'a self,
-        input: &'a Value,
-    ) -> std::pin::Pin<
-        Box<dyn Future<Output = Result<IssueCommentsPage, IssueTrackerError>> + Send + 'a>,
-    >;
-
-    fn get_issue_link<'a>(
-        &'a self,
-        _input: &'a Value,
-    ) -> Option<
-        std::pin::Pin<
-            Box<dyn Future<Output = Result<TrackerIssueLink, IssueTrackerError>> + Send + 'a>,
-        >,
-    > {
-        None
-    }
-    fn create<'a>(
-        &'a self,
-        _input: &'a Value,
-    ) -> Option<
-        std::pin::Pin<
-            Box<dyn Future<Output = Result<IssueCreateResult, IssueTrackerError>> + Send + 'a>,
-        >,
-    > {
-        None
-    }
-    fn comment<'a>(
-        &'a self,
-        _input: &'a Value,
-    ) -> Option<std::pin::Pin<Box<dyn Future<Output = Result<(), IssueTrackerError>> + Send + 'a>>>
-    {
-        None
-    }
-    fn update<'a>(
-        &'a self,
-        _input: &'a Value,
-    ) -> Option<std::pin::Pin<Box<dyn Future<Output = Result<(), IssueTrackerError>> + Send + 'a>>>
-    {
-        None
-    }
-    fn set_state<'a>(
-        &'a self,
-        _input: &'a Value,
-    ) -> Option<std::pin::Pin<Box<dyn Future<Output = Result<(), IssueTrackerError>> + Send + 'a>>>
-    {
-        None
-    }
-    fn set_reaction<'a>(
-        &'a self,
-        _input: &'a Value,
-    ) -> Option<std::pin::Pin<Box<dyn Future<Output = Result<(), IssueTrackerError>> + Send + 'a>>>
-    {
-        None
-    }
-    fn list_templates<'a>(
-        &'a self,
-        _input: &'a Value,
-    ) -> Option<
-        std::pin::Pin<
-            Box<dyn Future<Output = Result<IssueTemplateList, IssueTrackerError>> + Send + 'a>,
-        >,
-    > {
-        None
-    }
-    fn list_candidates<'a>(
-        &'a self,
-        _input: &'a Value,
-    ) -> Option<
-        std::pin::Pin<
-            Box<dyn Future<Output = Result<IssueCandidates, IssueTrackerError>> + Send + 'a>,
-        >,
-    > {
-        None
-    }
-}
+#[allow(unused_imports)]
+pub use crate::server_issue_tracker::{
+    BoxFuture, IssueActor, IssueAssigneeCandidate, IssueCandidates, IssueCapabilities,
+    IssueComment, IssueCommentQuery, IssueCommentsPage, IssueCommentsQuery, IssueCreateQuery,
+    IssueCreateResult, IssueEvent, IssueEventKind, IssueEventReference, IssueEventReferenceKind,
+    IssueExternalTemplate, IssueInvolvement, IssueInvolvementFilter, IssueLabel,
+    IssueLabelCandidate, IssueLinkedPullRequest, IssueListQuery, IssueListSort, IssueListState,
+    IssueReaction, IssueReactionContent, IssueReactionQuery, IssueScopeTarget, IssueSetStateQuery,
+    IssueState, IssueStateCategory, IssueTarget, IssueTemplate, IssueTemplateList,
+    IssueTrackerAccountId, IssueTrackerApi, IssueTrackerError, IssueTrackerErrorReason,
+    IssueTrackerKind, IssueTrackerProbeResult, IssueTrackerScope, IssueUpdateQuery,
+    IssueViewerPermissions, ParsedIssueUrl, PullRequestState, StandaloneIssueTrackerApi,
+    StandaloneIssueTrackerCredential, StandaloneIssueTrackerDescriptor, TrackerIssueDetail,
+    TrackerIssueLink, TrackerIssuePage, TrackerIssueSummary, is_standalone_issue_tracker,
+};
 
 /// What a standalone tracker package may ask of the server it runs in: the
 /// credential the user saved in Settings. Git-host trackers never need it.
@@ -290,20 +45,16 @@ pub struct IssueTrackerHost {
 #[derive(Clone)]
 pub struct IssueTrackerHostCredentials {
     inner: Arc<
-        dyn Fn(
-                &IssueTrackerKind,
-            ) -> std::pin::Pin<
-                Box<dyn Future<Output = Result<Option<String>, IssueTrackerError>> + Send>,
-            > + Send
+        dyn Fn(&IssueTrackerKind) -> BoxFuture<'static, Result<Option<String>, IssueTrackerError>>
+            + Send
             + Sync,
     >,
     base_url: Option<
         Arc<
             dyn Fn(
                     &IssueTrackerKind,
-                ) -> std::pin::Pin<
-                    Box<dyn Future<Output = Result<Option<String>, IssueTrackerError>> + Send>,
-                > + Send
+                ) -> BoxFuture<'static, Result<Option<String>, IssueTrackerError>>
+                + Send
                 + Sync,
         >,
     >,
@@ -389,26 +140,23 @@ pub fn as_issue_tracker_account(
         None => api,
         Some(account_id) => Arc::new(AccountWrappedApi {
             inner: api,
-            account_id: Some(account_id),
+            account_id,
         }),
     }
 }
 
 struct AccountWrappedApi {
     inner: Arc<dyn IssueTrackerApi>,
-    account_id: Option<IssueTrackerAccountId>,
+    account_id: IssueTrackerAccountId,
 }
 
 impl AccountWrappedApi {
-    fn with_account<'a, Fut>(
-        &'a self,
-        fut: Fut,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Fut::Output> + Send + 'a>>
+    fn with_account<'a, Fut>(&'a self, fut: Fut) -> BoxFuture<'a, Fut::Output>
     where
         Fut: Future + Send + 'a,
         Fut::Output: Send + 'a,
     {
-        let account = self.account_id.clone();
+        let account = Some(self.account_id.clone());
         Box::pin(async move {
             let previous =
                 CURRENT_ACCOUNT.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), account));
@@ -428,129 +176,105 @@ impl IssueTrackerApi for AccountWrappedApi {
         self.inner.capabilities()
     }
 
+    fn standalone(&self) -> Option<&StandaloneIssueTrackerDescriptor> {
+        self.inner.standalone()
+    }
+
     fn get_viewer<'a>(
         &'a self,
-        input: &'a Value,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<String, IssueTrackerError>> + Send + 'a>>
-    {
-        let inner_fut = self.inner.get_viewer(input);
+        cwd: &'a str,
+        host: &'a str,
+    ) -> BoxFuture<'a, Result<String, IssueTrackerError>> {
+        let inner_fut = self.inner.get_viewer(cwd, host);
         self.with_account(inner_fut)
     }
 
     fn list_issues<'a>(
         &'a self,
-        input: &'a Value,
-    ) -> std::pin::Pin<
-        Box<dyn Future<Output = Result<TrackerIssuePage, IssueTrackerError>> + Send + 'a>,
-    > {
+        input: &'a IssueListQuery,
+    ) -> BoxFuture<'a, Result<TrackerIssuePage, IssueTrackerError>> {
         let inner_fut = self.inner.list_issues(input);
         self.with_account(inner_fut)
     }
 
     fn get_issue<'a>(
         &'a self,
-        input: &'a Value,
-    ) -> std::pin::Pin<
-        Box<dyn Future<Output = Result<TrackerIssueDetail, IssueTrackerError>> + Send + 'a>,
-    > {
+        input: &'a IssueTarget,
+    ) -> BoxFuture<'a, Result<TrackerIssueDetail, IssueTrackerError>> {
         let inner_fut = self.inner.get_issue(input);
-        self.with_account(inner_fut)
-    }
-
-    fn get_comments<'a>(
-        &'a self,
-        input: &'a Value,
-    ) -> std::pin::Pin<
-        Box<dyn Future<Output = Result<IssueCommentsPage, IssueTrackerError>> + Send + 'a>,
-    > {
-        let inner_fut = self.inner.get_comments(input);
         self.with_account(inner_fut)
     }
 
     fn get_issue_link<'a>(
         &'a self,
-        input: &'a Value,
-    ) -> Option<
-        std::pin::Pin<
-            Box<dyn Future<Output = Result<TrackerIssueLink, IssueTrackerError>> + Send + 'a>,
-        >,
-    > {
-        self.inner
-            .get_issue_link(input)
-            .map(|fut| self.with_account(fut))
+        input: &'a IssueTarget,
+    ) -> Option<BoxFuture<'a, Result<TrackerIssueLink, IssueTrackerError>>> {
+        let inner_fut = self.inner.get_issue_link(input)?;
+        Some(self.with_account(inner_fut))
+    }
+
+    fn get_comments<'a>(
+        &'a self,
+        input: &'a IssueCommentsQuery,
+    ) -> BoxFuture<'a, Result<IssueCommentsPage, IssueTrackerError>> {
+        let inner_fut = self.inner.get_comments(input);
+        self.with_account(inner_fut)
     }
 
     fn create<'a>(
         &'a self,
-        input: &'a Value,
-    ) -> Option<
-        std::pin::Pin<
-            Box<dyn Future<Output = Result<IssueCreateResult, IssueTrackerError>> + Send + 'a>,
-        >,
-    > {
-        self.inner.create(input).map(|fut| self.with_account(fut))
+        input: &'a IssueCreateQuery,
+    ) -> Option<BoxFuture<'a, Result<IssueCreateResult, IssueTrackerError>>> {
+        let inner_fut = self.inner.create(input)?;
+        Some(self.with_account(inner_fut))
     }
 
     fn comment<'a>(
         &'a self,
-        input: &'a Value,
-    ) -> Option<std::pin::Pin<Box<dyn Future<Output = Result<(), IssueTrackerError>> + Send + 'a>>>
-    {
-        self.inner.comment(input).map(|fut| self.with_account(fut))
+        input: &'a IssueCommentQuery,
+    ) -> Option<BoxFuture<'a, Result<(), IssueTrackerError>>> {
+        let inner_fut = self.inner.comment(input)?;
+        Some(self.with_account(inner_fut))
     }
 
     fn update<'a>(
         &'a self,
-        input: &'a Value,
-    ) -> Option<std::pin::Pin<Box<dyn Future<Output = Result<(), IssueTrackerError>> + Send + 'a>>>
-    {
-        self.inner.update(input).map(|fut| self.with_account(fut))
+        input: &'a IssueUpdateQuery,
+    ) -> Option<BoxFuture<'a, Result<(), IssueTrackerError>>> {
+        let inner_fut = self.inner.update(input)?;
+        Some(self.with_account(inner_fut))
     }
 
     fn set_state<'a>(
         &'a self,
-        input: &'a Value,
-    ) -> Option<std::pin::Pin<Box<dyn Future<Output = Result<(), IssueTrackerError>> + Send + 'a>>>
-    {
-        self.inner
-            .set_state(input)
-            .map(|fut| self.with_account(fut))
+        input: &'a IssueSetStateQuery,
+    ) -> Option<BoxFuture<'a, Result<(), IssueTrackerError>>> {
+        let inner_fut = self.inner.set_state(input)?;
+        Some(self.with_account(inner_fut))
     }
 
     fn set_reaction<'a>(
         &'a self,
-        input: &'a Value,
-    ) -> Option<std::pin::Pin<Box<dyn Future<Output = Result<(), IssueTrackerError>> + Send + 'a>>>
-    {
-        self.inner
-            .set_reaction(input)
-            .map(|fut| self.with_account(fut))
+        input: &'a IssueReactionQuery,
+    ) -> Option<BoxFuture<'a, Result<(), IssueTrackerError>>> {
+        let inner_fut = self.inner.set_reaction(input)?;
+        Some(self.with_account(inner_fut))
     }
 
     fn list_templates<'a>(
         &'a self,
-        input: &'a Value,
-    ) -> Option<
-        std::pin::Pin<
-            Box<dyn Future<Output = Result<IssueTemplateList, IssueTrackerError>> + Send + 'a>,
-        >,
-    > {
-        self.inner
-            .list_templates(input)
-            .map(|fut| self.with_account(fut))
+        input: &'a IssueScopeTarget,
+    ) -> Option<BoxFuture<'a, Result<IssueTemplateList, IssueTrackerError>>> {
+        let inner_fut = self.inner.list_templates(input)?;
+        Some(self.with_account(inner_fut))
     }
 
     fn list_candidates<'a>(
         &'a self,
-        input: &'a Value,
-    ) -> Option<
-        std::pin::Pin<
-            Box<dyn Future<Output = Result<IssueCandidates, IssueTrackerError>> + Send + 'a>,
-        >,
-    > {
-        self.inner
-            .list_candidates(input)
-            .map(|fut| self.with_account(fut))
+        input: &'a IssueScopeTarget,
+    ) -> Option<BoxFuture<'a, Result<IssueCandidates, IssueTrackerError>>> {
+        let inner_fut = self.inner.list_candidates(input)?;
+        Some(self.with_account(inner_fut))
     }
 }
 
@@ -559,22 +283,32 @@ impl IssueTrackerApi for AccountWrappedApi {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
-    use std::sync::Arc;
+    use std::sync::Mutex;
 
-    /// Records the account seen on each call and the input it arrived with.
+    #[derive(Debug, Clone, PartialEq)]
+    enum Op {
+        GetViewer,
+        ListIssues,
+        GetIssue,
+        GetComments,
+        Create,
+        GetIssueLink,
+    }
+
+    type Seen = Arc<Mutex<Vec<(Op, Option<IssueTrackerAccountId>, String)>>>;
+
+    /// Records the account seen on each call and the issue key or host it arrived with.
     #[derive(Debug, Clone)]
     struct Recorder {
-        seen: Arc<std::sync::Mutex<Vec<(String, Option<IssueTrackerAccountId>, Value)>>>,
+        seen: Seen,
     }
 
     impl Recorder {
-        fn record(&self, op: &str, input: &Value) {
-            self.seen.lock().unwrap().push((
-                op.to_string(),
-                current_issue_tracker_account(),
-                input.clone(),
-            ));
+        fn record(&self, op: Op, key: &str) {
+            self.seen
+                .lock()
+                .unwrap()
+                .push((op, current_issue_tracker_account(), key.to_owned()));
         }
     }
 
@@ -583,13 +317,13 @@ mod tests {
         with_optionals: bool,
     }
 
-    impl IssueTrackerApi for FakeApi {
-        fn kind(&self) -> &IssueTrackerKind {
+    impl FakeApi {
+        fn kind() -> &'static IssueTrackerKind {
             static KIND: std::sync::OnceLock<IssueTrackerKind> = std::sync::OnceLock::new();
-            KIND.get_or_init(|| IssueTrackerKind("linear".to_string()))
+            KIND.get_or_init(|| IssueTrackerKind::new("linear").unwrap())
         }
 
-        fn capabilities(&self) -> &IssueCapabilities {
+        fn capabilities() -> &'static IssueCapabilities {
             static CAPS: std::sync::OnceLock<IssueCapabilities> = std::sync::OnceLock::new();
             CAPS.get_or_init(|| IssueCapabilities {
                 create: true,
@@ -604,108 +338,124 @@ mod tests {
                 search: true,
             })
         }
+    }
+
+    impl IssueTrackerApi for FakeApi {
+        fn kind(&self) -> &IssueTrackerKind {
+            Self::kind()
+        }
+
+        fn capabilities(&self) -> &IssueCapabilities {
+            Self::capabilities()
+        }
 
         fn get_viewer<'a>(
             &'a self,
-            input: &'a Value,
-        ) -> std::pin::Pin<Box<dyn Future<Output = Result<String, IssueTrackerError>> + Send + 'a>>
-        {
+            _cwd: &'a str,
+            host: &'a str,
+        ) -> BoxFuture<'a, Result<String, IssueTrackerError>> {
             let recorder = self.recorder.clone();
-            let input = input.clone();
+            let host = host.to_owned();
             Box::pin(async move {
-                recorder.record("getViewer", &input);
-                Ok("alice".to_string())
+                recorder.record(Op::GetViewer, &host);
+                Ok("alice".to_owned())
             })
         }
 
         fn list_issues<'a>(
             &'a self,
-            input: &'a Value,
-        ) -> std::pin::Pin<
-            Box<dyn Future<Output = Result<TrackerIssuePage, IssueTrackerError>> + Send + 'a>,
-        > {
+            input: &'a IssueListQuery,
+        ) -> BoxFuture<'a, Result<TrackerIssuePage, IssueTrackerError>> {
             let recorder = self.recorder.clone();
-            let input = input.clone();
+            let key = input.target.scope.clone();
             Box::pin(async move {
-                recorder.record("listIssues", &input);
-                Ok(json!({ "items": [] }))
+                recorder.record(Op::ListIssues, &key);
+                Ok(TrackerIssuePage {
+                    items: Vec::new(),
+                    next_cursor: None,
+                })
             })
         }
 
         fn get_issue<'a>(
             &'a self,
-            input: &'a Value,
-        ) -> std::pin::Pin<
-            Box<dyn Future<Output = Result<TrackerIssueDetail, IssueTrackerError>> + Send + 'a>,
-        > {
+            input: &'a IssueTarget,
+        ) -> BoxFuture<'a, Result<TrackerIssueDetail, IssueTrackerError>> {
             let recorder = self.recorder.clone();
-            let input = input.clone();
+            let key = input.key.clone();
             Box::pin(async move {
-                recorder.record("getIssue", &input);
-                Ok(json!({ "id": "1" }))
+                recorder.record(Op::GetIssue, &key);
+                Err(test_error("getIssue"))
             })
         }
 
         fn get_comments<'a>(
             &'a self,
-            input: &'a Value,
-        ) -> std::pin::Pin<
-            Box<dyn Future<Output = Result<IssueCommentsPage, IssueTrackerError>> + Send + 'a>,
-        > {
+            input: &'a IssueCommentsQuery,
+        ) -> BoxFuture<'a, Result<IssueCommentsPage, IssueTrackerError>> {
             let recorder = self.recorder.clone();
-            let input = input.clone();
+            let key = input.target.key.clone();
             Box::pin(async move {
-                recorder.record("getComments", &input);
-                Ok(json!({ "items": [] }))
+                recorder.record(Op::GetComments, &key);
+                Ok(IssueCommentsPage {
+                    comments: Vec::new(),
+                    next_cursor: None,
+                })
             })
         }
 
         fn create<'a>(
             &'a self,
-            input: &'a Value,
-        ) -> Option<
-            std::pin::Pin<
-                Box<dyn Future<Output = Result<IssueCreateResult, IssueTrackerError>> + Send + 'a>,
-            >,
-        > {
+            input: &'a IssueCreateQuery,
+        ) -> Option<BoxFuture<'a, Result<IssueCreateResult, IssueTrackerError>>> {
             if !self.with_optionals {
                 return None;
             }
             let recorder = self.recorder.clone();
-            let input = input.clone();
+            let key = input.target.scope.clone();
             Some(Box::pin(async move {
-                recorder.record("create", &input);
-                Ok(json!({ "id": "2" }))
+                recorder.record(Op::Create, &key);
+                Ok(IssueCreateResult {
+                    key: "2".to_owned(),
+                    display_key: "ENG-2".to_owned(),
+                    url: "https://linear.app/issue/ENG-2".to_owned(),
+                })
             }))
         }
 
         fn get_issue_link<'a>(
             &'a self,
-            input: &'a Value,
-        ) -> Option<
-            std::pin::Pin<
-                Box<dyn Future<Output = Result<TrackerIssueLink, IssueTrackerError>> + Send + 'a>,
-            >,
-        > {
+            input: &'a IssueTarget,
+        ) -> Option<BoxFuture<'a, Result<TrackerIssueLink, IssueTrackerError>>> {
             if !self.with_optionals {
                 return None;
             }
             let recorder = self.recorder.clone();
-            let input = input.clone();
+            let key = input.key.clone();
             Some(Box::pin(async move {
-                recorder.record("getIssueLink", &input);
-                Ok(json!({ "title": "t", "url": "u", "displayKey": "ENG-1" }))
+                recorder.record(Op::GetIssueLink, &key);
+                Ok(TrackerIssueLink {
+                    title: "t".to_owned(),
+                    url: "u".to_owned(),
+                    display_key: "ENG-1".to_owned(),
+                })
             }))
         }
     }
 
-    fn fake(
-        with_optionals: bool,
-    ) -> (
-        Arc<dyn IssueTrackerApi>,
-        Arc<std::sync::Mutex<Vec<(String, Option<IssueTrackerAccountId>, Value)>>>,
-    ) {
-        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    fn test_error(operation: &str) -> IssueTrackerError {
+        IssueTrackerError {
+            tracker: IssueTrackerKind::new("linear").unwrap(),
+            operation: operation.to_owned(),
+            reason: IssueTrackerErrorReason::Failed,
+            detail: "boom".to_owned(),
+            retry_at: None,
+            cause: None,
+        }
+    }
+
+    fn fake(with_optionals: bool) -> (Arc<dyn IssueTrackerApi>, Seen) {
+        let seen: Seen = Arc::new(Mutex::new(Vec::new()));
         let api: Arc<dyn IssueTrackerApi> = Arc::new(FakeApi {
             recorder: Recorder { seen: seen.clone() },
             with_optionals,
@@ -713,19 +463,61 @@ mod tests {
         (api, seen)
     }
 
+    fn scope_target() -> IssueScopeTarget {
+        IssueScopeTarget {
+            cwd: "/repo".to_owned(),
+            host: "linear.app".to_owned(),
+            scope: "ENG".to_owned(),
+        }
+    }
+
+    fn target(key: &str) -> IssueTarget {
+        IssueTarget {
+            cwd: "/repo".to_owned(),
+            host: "linear.app".to_owned(),
+            scope: "ENG".to_owned(),
+            key: key.to_owned(),
+        }
+    }
+
+    fn list_query() -> IssueListQuery {
+        IssueListQuery {
+            target: scope_target(),
+            involvement: IssueInvolvementFilter::All,
+            state: IssueListState::Open,
+            limit: 20,
+            query: None,
+            labels: None,
+            assignee: None,
+            sort: IssueListSort::Updated,
+            cursor: None,
+            refresh: None,
+        }
+    }
+
+    fn create_query() -> IssueCreateQuery {
+        IssueCreateQuery {
+            target: scope_target(),
+            title: "t".to_owned(),
+            body: String::new(),
+            labels: Vec::new(),
+            assignees: Vec::new(),
+        }
+    }
+
     #[test]
     fn kind_and_account_id_validation_copies_contract_patterns() {
         assert_eq!(
-            IssueTrackerKind::new("linear").map(|k| k.as_str().to_string()),
-            Some("linear".to_string())
+            IssueTrackerKind::new("linear").map(|k| k.as_str().to_owned()),
+            Some("linear".to_owned())
         );
         assert_eq!(IssueTrackerKind::new("Linear"), None);
         assert_eq!(IssueTrackerKind::new("1linear"), None);
         assert_eq!(IssueTrackerKind::new(""), None);
         assert_eq!(IssueTrackerKind::new(&"a".repeat(65)), None);
         assert_eq!(
-            IssueTrackerAccountId::new("acct-1").map(|a| a.as_str().to_string()),
-            Some("acct-1".to_string())
+            IssueTrackerAccountId::new("acct-1").map(|a| a.as_str().to_owned()),
+            Some("acct-1".to_owned())
         );
         assert_eq!(IssueTrackerAccountId::new("Acct"), None);
         assert_eq!(IssueTrackerAccountId::new("-acct"), None);
@@ -736,14 +528,11 @@ mod tests {
     async fn as_issue_tracker_account_null_returns_api_unchanged() {
         let (api, seen) = fake(true);
         let wrapped = as_issue_tracker_account(api.clone(), None);
-        let out = wrapped
-            .get_viewer(&json!({ "cwd": "/repo", "host": "linear.app" }))
-            .await;
+        let out = wrapped.get_viewer("/repo", "linear.app").await;
         assert_eq!(out.unwrap(), "alice");
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].0, "getViewer");
-        assert_eq!(seen[0].1, None);
+        assert_eq!(seen[0], (Op::GetViewer, None, "linear.app".to_owned()));
         assert_eq!(current_issue_tracker_account(), None);
     }
 
@@ -753,26 +542,19 @@ mod tests {
         let account = IssueTrackerAccountId::new("work").unwrap();
         let wrapped = as_issue_tracker_account(api, Some(account.clone()));
 
+        wrapped.get_viewer("/repo", "linear.app").await.unwrap();
+        wrapped.list_issues(&list_query()).await.unwrap();
+        assert!(wrapped.get_issue(&target("ENG-1")).await.is_err());
         wrapped
-            .get_viewer(&json!({ "cwd": "/repo", "host": "linear.app" }))
+            .get_comments(&IssueCommentsQuery {
+                target: target("ENG-1"),
+                cursor: "c".to_owned(),
+            })
             .await
             .unwrap();
+        wrapped.create(&create_query()).unwrap().await.unwrap();
         wrapped
-            .list_issues(&json!({ "cwd": "/repo" }))
-            .await
-            .unwrap();
-        wrapped.get_issue(&json!({ "key": "ENG-1" })).await.unwrap();
-        wrapped
-            .get_comments(&json!({ "key": "ENG-1", "cursor": "c" }))
-            .await
-            .unwrap();
-        wrapped
-            .create(&json!({ "title": "t" }))
-            .unwrap()
-            .await
-            .unwrap();
-        wrapped
-            .get_issue_link(&json!({ "key": "ENG-1" }))
+            .get_issue_link(&target("ENG-1"))
             .unwrap()
             .await
             .unwrap();
@@ -780,7 +562,7 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 6);
         for (op, acct, _) in seen.iter() {
-            assert_eq!(*acct, Some(account.clone()), "op {}", op);
+            assert_eq!(*acct, Some(account.clone()), "op {:?}", op);
         }
         assert_eq!(current_issue_tracker_account(), None);
     }
@@ -790,18 +572,55 @@ mod tests {
         let (api, seen) = fake(false);
         let wrapped =
             as_issue_tracker_account(api, Some(IssueTrackerAccountId::new("work").unwrap()));
-        assert!(wrapped.create(&json!({})).is_none());
-        assert!(wrapped.get_issue_link(&json!({})).is_none());
-        assert!(wrapped.comment(&json!({})).is_none());
-        assert!(wrapped.update(&json!({})).is_none());
-        assert!(wrapped.set_state(&json!({})).is_none());
-        assert!(wrapped.set_reaction(&json!({})).is_none());
-        assert!(wrapped.list_templates(&json!({})).is_none());
-        assert!(wrapped.list_candidates(&json!({})).is_none());
+        assert!(wrapped.create(&create_query()).is_none());
+        assert!(wrapped.get_issue_link(&target("ENG-1")).is_none());
+        assert!(
+            wrapped
+                .comment(&IssueCommentQuery {
+                    target: target("ENG-1"),
+                    body: "b".to_owned(),
+                })
+                .is_none()
+        );
+        assert!(
+            wrapped
+                .update(&IssueUpdateQuery {
+                    target: target("ENG-1"),
+                    title: Some("t".to_owned()),
+                    body: None,
+                    labels: None,
+                    assignees: None,
+                })
+                .is_none()
+        );
+        assert!(
+            wrapped
+                .set_state(&IssueSetStateQuery {
+                    target: target("ENG-1"),
+                    state: "Done".to_owned(),
+                })
+                .is_none()
+        );
+        assert!(
+            wrapped
+                .set_reaction(&IssueReactionQuery {
+                    target: target("ENG-1"),
+                    subject_id: None,
+                    content: IssueReactionContent::Heart,
+                    reacted: true,
+                })
+                .is_none()
+        );
+        assert!(wrapped.list_templates(&scope_target()).is_none());
+        assert!(wrapped.list_candidates(&scope_target()).is_none());
         assert!(seen.lock().unwrap().is_empty());
         // Required methods still delegate with the account provided.
-        let viewer = wrapped.get_viewer(&json!(null)).await.unwrap();
+        let viewer = wrapped.get_viewer("/repo", "linear.app").await.unwrap();
         assert_eq!(viewer, "alice");
+        assert_eq!(
+            seen.lock().unwrap()[0].1,
+            Some(IssueTrackerAccountId::new("work").unwrap())
+        );
     }
 
     #[tokio::test]
@@ -834,13 +653,13 @@ mod tests {
     async fn credentials_get_base_url_reads_stored_base_url() {
         let host = IssueTrackerHost {
             credentials: IssueTrackerHostCredentials::new(|_| async {
-                Ok(Some("secret".to_string()))
+                Ok(Some("secret".to_owned()))
             })
             .with_base_url(|tracker: &IssueTrackerKind| {
-                let owned = tracker.as_str().to_string();
+                let owned = tracker.as_str().to_owned();
                 async move {
                     assert_eq!(owned, "linear");
-                    Ok(Some("https://linear.example.com".to_string()))
+                    Ok(Some("https://linear.example.com".to_owned()))
                 }
             }),
         };
@@ -865,24 +684,24 @@ mod tests {
         let inner = IssueTrackerAccountId::new("inner").unwrap();
         let after = with_issue_tracker_account(Some(outer), || {
             assert_eq!(
-                current_issue_tracker_account().map(|a| a.as_str().to_string()),
-                Some("outer".to_string())
+                current_issue_tracker_account().map(|a| a.as_str().to_owned()),
+                Some("outer".to_owned())
             );
             with_issue_tracker_account(Some(inner), || {
                 assert_eq!(
-                    current_issue_tracker_account().map(|a| a.as_str().to_string()),
-                    Some("inner".to_string())
+                    current_issue_tracker_account().map(|a| a.as_str().to_owned()),
+                    Some("inner".to_owned())
                 );
             });
             assert_eq!(
-                current_issue_tracker_account().map(|a| a.as_str().to_string()),
-                Some("outer".to_string())
+                current_issue_tracker_account().map(|a| a.as_str().to_owned()),
+                Some("outer".to_owned())
             );
             current_issue_tracker_account()
         });
         assert_eq!(
-            after.map(|a| a.as_str().to_string()),
-            Some("outer".to_string())
+            after.map(|a| a.as_str().to_owned()),
+            Some("outer".to_owned())
         );
         assert_eq!(current_issue_tracker_account(), None);
     }
@@ -891,9 +710,9 @@ mod tests {
     fn issue_tracker_error_message_format() {
         let err = IssueTrackerError {
             tracker: IssueTrackerKind::new("linear").unwrap(),
-            operation: "listIssues".to_string(),
-            reason: "failed".to_string(),
-            detail: "boom".to_string(),
+            operation: "listIssues".to_owned(),
+            reason: IssueTrackerErrorReason::Failed,
+            detail: "boom".to_owned(),
             retry_at: None,
             cause: None,
         };
