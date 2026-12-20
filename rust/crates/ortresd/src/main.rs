@@ -253,6 +253,8 @@ mod provider {
     pub mod harness_discovery;
     pub mod drivers {
         pub mod claude_executable;
+        #[path = "claude_skills/mod.rs"]
+        pub mod claude_skills;
         pub mod claude_skill_dispatch;
         #[path = "codex_home_layout/mod.rs"]
         pub mod codex_home_layout;
