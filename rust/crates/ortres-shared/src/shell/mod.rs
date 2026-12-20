@@ -3,10 +3,52 @@
 //! Ported from `packages/shared/src/shell.ts` lines 1–304.
 //! Part 1 holds shared types and mod lines for other parts.
 
+pub mod command_resolution_cache_max_entries;
+pub mod is_command_available;
 pub mod resolve_command_path;
+pub mod windows_environment_value_command;
+
+pub use command_resolution_cache_max_entries::{
+    COMMAND_RESOLUTION_CACHE_KEY_SEPARATOR, COMMAND_RESOLUTION_CACHE_MAX_ENTRIES,
+    CommandResolutionCache, CommandResolutionCacheEntry, PathDirectoryListing,
+    resolve_command_path_for_platform,
+};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::time::Instant;
+
+static MONOTONIC_EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+fn monotonic_time_nanos() -> i128 {
+    i128::try_from(MONOTONIC_EPOCH.elapsed().as_nanos()).unwrap_or(i128::MAX)
+}
+
+fn process_environment() -> HashMap<String, String> {
+    crate::host_process::environment()
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| (name, value)))
+        .collect()
+}
+
+/// `resolveCommandPath`.
+pub fn resolve_command_path(
+    command: &str,
+    options: Option<&CommandAvailabilityOptions>,
+    cache: &mut CommandResolutionCache,
+) -> Option<String> {
+    let env = options
+        .and_then(|options| options.env.clone())
+        .unwrap_or_else(process_environment);
+    resolve_command_path_for_platform(
+        command,
+        crate::host_process::platform(),
+        &env,
+        cache,
+        monotonic_time_nanos(),
+    )
+}
 
 pub const WINDOWS_PATH_DELIMITER: &str = ";";
 pub const POSIX_PATH_DELIMITER: &str = ":";
@@ -398,6 +440,44 @@ mod tests {
         let result = resolve_spawn_executable_with_node("/bin/sh", "linux", &env);
         // On linux container /bin/sh likely exists, but may not in test env; just check it doesn't panic
         let _ = result;
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn resolve_command_path_uses_the_host_platform_and_supplied_environment() {
+        let directory =
+            std::env::temp_dir().join(format!("ortres-shell-wrapper-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let executable_name = if cfg!(target_os = "windows") {
+            "ortres-wrapper-tool.EXE"
+        } else {
+            "ortres-wrapper-tool"
+        };
+        let executable = directory.join(executable_name);
+        std::fs::write(&executable, b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let command = "ortres-wrapper-tool";
+        let mut env = HashMap::new();
+        env.insert("PATH".to_owned(), directory.to_string_lossy().into_owned());
+        env.insert("PATHEXT".to_owned(), ".EXE".to_owned());
+        let options = CommandAvailabilityOptions {
+            env: Some(env),
+            extend_env: None,
+        };
+        let mut cache = CommandResolutionCache::new();
+        assert_eq!(
+            resolve_command_path(command, Some(&options), &mut cache),
+            Some(executable.to_string_lossy().into_owned())
+        );
+        assert_eq!(cache.len(), 1);
+        let cached = resolve_command_path(command, Some(&options), &mut cache);
+        assert_eq!(cached, Some(executable.to_string_lossy().into_owned()));
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
