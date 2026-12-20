@@ -1,286 +1,332 @@
 #![allow(dead_code)]
-//! Ported from `packages/provider-core/src/server/libraryAssets.ts`.
+
+//! Port of `packages/provider-core/src/server/libraryAssets.ts`.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::fs;
-use std::path::Path;
 
 use super::server_mcp_scope::{
-    marketplace_installation_applies_to_session, read_marketplace_mcp_installations,
-    MarketplaceMcpSessionScope,
+    MarketplaceMcpSessionScope, marketplace_installation_applies_to_session,
+    read_marketplace_mcp_installations,
 };
 
-/// `LibraryMcpServer`: A server from the app's shared library, in a transport-neutral shape every adapter can map.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryMcpServer {
     pub name: String,
-    pub transport: Transport,
+    pub transport: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     pub args: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub env: Option<HashMap<String, String>>,
+    pub env: Option<BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub headers: Option<HashMap<String, String>>,
+    pub headers: Option<BTreeMap<String, String>>,
 }
 
-/// `Transport`: The transport type for MCP servers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Transport {
-    Stdio,
-    Http,
-    Sse,
-}
-
-impl std::fmt::Display for Transport {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Transport::Stdio => write!(f, "stdio"),
-            Transport::Http => write!(f, "http"),
-            Transport::Sse => write!(f, "sse"),
-        }
-    }
-}
-
-/// `LibraryMcpSelection`: The shared library's servers a session may use, and the Marketplace tools it turned off.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryMcpSelection {
     pub servers: Vec<LibraryMcpServer>,
-    /// Marketplace tool ids keyed by server name, for harnesses with a per-tool deny option.
-    pub disabled_tools: HashMap<String, Vec<String>>,
+    pub disabled_tools: BTreeMap<String, Vec<String>>,
 }
 
-/// `LIBRARY_MCP_FILE_NAME`: The shared library's MCP configuration file name.
-const LIBRARY_MCP_FILE_NAME: &str = "mcp.json";
+pub const LIBRARY_MCP_FILE_NAME: &str = "mcp.json";
 
-/// `isRecord`: Check if a value is a record (non-null, non-array object).
-fn is_record(value: &Value) -> bool {
-    value.is_object() && !value.is_array()
+pub fn is_record(value: &Value) -> bool {
+    matches!(value, Value::Object(_))
 }
 
-/// `stringRecord`: Filter for string records, returning undefined if empty or not a record.
-fn string_record(value: &Value) -> Option<HashMap<String, String>> {
-    if !is_record(value) {
+pub fn string_record(value: &Value) -> Option<BTreeMap<String, String>> {
+    let Value::Object(object) = value else {
         return None;
-    }
+    };
+    let entries: BTreeMap<String, String> = object
+        .iter()
+        .filter_map(|(key, value)| value.as_str().map(|text| (key.clone(), text.to_owned())))
+        .collect();
+    (!entries.is_empty()).then_some(entries)
+}
 
-    let mut result = HashMap::new();
-    if let Some(obj) = value.as_object() {
-        for (key, val) in obj {
-            if let Some(s) = val.as_str() {
-                result.insert(key.clone(), s.to_string());
-            }
-        }
-    }
+pub fn library_directory_of(base_dir: &str) -> String {
+    Path::new(base_dir)
+        .join("library")
+        .to_string_lossy()
+        .into_owned()
+}
 
-    if result.is_empty() {
-        None
-    } else {
-        Some(result)
+fn js_string(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        Value::Bool(true) => "true".to_owned(),
+        Value::Bool(false) => "false".to_owned(),
+        Value::Null => "null".to_owned(),
+        Value::Array(values) => values
+            .iter()
+            .map(|value| match value {
+                Value::Null => String::new(),
+                other => js_string(other),
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".to_owned(),
     }
 }
 
-/// `libraryDirectoryOf`: The app library lives beside the server's state directory, sharing it with every harness.
-fn library_directory_of(base_dir: &str) -> String {
-    format!("{}/library", base_dir)
+fn empty_selection() -> LibraryMcpSelection {
+    LibraryMcpSelection {
+        servers: Vec::new(),
+        disabled_tools: BTreeMap::new(),
+    }
 }
 
-/// `readLibraryMcpSelection`: The shared library's enabled MCP servers, filtered to the session's Marketplace scope and tool availability.
-///
-/// A hand-written `mcp.json` and the Marketplace write the same `mcpServers`/`mcp`/`servers` groups,
-/// so each is read the same way.
-pub fn read_library_mcp_selection(
+pub async fn read_library_mcp_selection(
     base_dir: &str,
     scope: Option<&MarketplaceMcpSessionScope>,
-) -> Result<LibraryMcpSelection, Box<dyn std::error::Error>> {
-    let library_dir = library_directory_of(base_dir);
-    let mcp_file_path = Path::new(&library_dir).join(LIBRARY_MCP_FILE_NAME);
-
-    // Read file, return empty on error
-    let contents = match fs::read_to_string(&mcp_file_path) {
-        Ok(contents) => contents,
-        Err(_) => {
-            return Ok(LibraryMcpSelection {
-                servers: vec![],
-                disabled_tools: HashMap::new(),
-            });
-        }
-    };
-
-    // Parse JSON, return empty on error
+) -> LibraryMcpSelection {
+    let library_directory = library_directory_of(base_dir);
+    let contents =
+        match tokio::fs::read_to_string(Path::new(&library_directory).join(LIBRARY_MCP_FILE_NAME))
+            .await
+        {
+            Ok(contents) => contents,
+            Err(_) => return empty_selection(),
+        };
     let parsed: Value = match serde_json::from_str(&contents) {
         Ok(parsed) => parsed,
-        Err(_) => {
-            return Ok(LibraryMcpSelection {
-                servers: vec![],
-                disabled_tools: HashMap::new(),
-            });
-        }
+        Err(_) => return empty_selection(),
     };
+    let Value::Object(parsed_object) = parsed else {
+        return empty_selection();
+    };
+    let installations = read_marketplace_mcp_installations(&library_directory).await;
+    let mut servers = Vec::new();
+    let mut disabled_tools: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut seen = HashSet::new();
 
-    // Check if parsed is a record
-    if !is_record(&parsed) {
-        return Ok(LibraryMcpSelection {
-            servers: vec![],
-            disabled_tools: HashMap::new(),
-        });
-    }
-
-    // Read marketplace installations
-    let installations = read_marketplace_mcp_installations(&library_dir)?;
-
-    let mut servers: Vec<LibraryMcpServer> = Vec::new();
-    let mut disabled_tools: HashMap<String, Vec<String>> = HashMap::new();
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-    // Process groups: mcpServers, mcp, servers
-    for group_key in &["mcpServers", "mcp", "servers"] {
-        let group = match parsed.get(group_key) {
-            Some(g) if is_record(g) => g,
-            _ => continue,
+    for group_key in ["mcpServers", "mcp", "servers"] {
+        let Some(Value::Object(group)) = parsed_object.get(group_key) else {
+            continue;
         };
-
-        if let Some(group_obj) = group.as_object() {
-            for (raw_name, raw) in group_obj {
-                let name = raw_name.trim().to_string();
-                if name.is_empty() || seen.contains(&name) || !is_record(raw) {
+        for (raw_name, raw) in group {
+            let name = raw_name.trim().to_owned();
+            if name.is_empty() || seen.contains(&name) || !is_record(raw) {
+                continue;
+            }
+            seen.insert(name.clone());
+            let Value::Object(raw) = raw else {
+                continue;
+            };
+            if matches!(raw.get("disabled"), Some(Value::Bool(true))) {
+                continue;
+            }
+            if let Some(installation) = installations.get(&name) {
+                if !marketplace_installation_applies_to_session(installation, scope) {
                     continue;
                 }
-                seen.insert(name.clone());
-
-                // Skip if disabled
-                if raw.get("disabled").and_then(|v| v.as_bool()) == Some(true) {
-                    continue;
+                if !installation.disabled_tools.is_empty() {
+                    disabled_tools.insert(name.clone(), installation.disabled_tools.clone());
                 }
-
-                // Check marketplace installation
-                if let Some(installation) = installations.get(&name) {
-                    if !marketplace_installation_applies_to_session(installation, scope) {
-                        continue;
-                    }
-                    if !installation.disabled_tools.is_empty() {
-                        disabled_tools.insert(name.clone(), installation.disabled_tools.clone());
-                    }
-                }
-
-                let env = string_record(raw.get("env").unwrap_or(&Value::Null));
-                let headers = string_record(raw.get("headers").unwrap_or(&Value::Null));
-                let url = raw
-                    .get("url")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                let command = raw
-                    .get("command")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-
-                if !command.is_empty() {
-                    let args = raw
-                        .get("args")
-                        .and_then(|v| v.as_array())
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|v| v.as_str())
-                                .map(|s| s.to_string())
-                                .collect()
-                        })
-                        .unwrap_or_default();
-
-                    servers.push(LibraryMcpServer {
-                        name,
-                        transport: Transport::Stdio,
-                        command: Some(command),
-                        args,
-                        env,
-                        url: None,
-                        headers: None,
-                    });
-                } else if !url.is_empty() {
-                    let transport = if raw.get("type").and_then(|v| v.as_str()) == Some("sse")
-                        || raw.get("transport").and_then(|v| v.as_str()) == Some("sse")
-                    {
-                        Transport::Sse
-                    } else {
-                        Transport::Http
-                    };
-
-                    servers.push(LibraryMcpServer {
-                        name,
-                        transport,
-                        command: None,
-                        args: vec![],
-                        env: None,
-                        url: Some(url),
-                        headers,
-                    });
-                }
+            }
+            let env = string_record(raw.get("env").unwrap_or(&Value::Null));
+            let headers = string_record(raw.get("headers").unwrap_or(&Value::Null));
+            let url = raw
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let command = raw
+                .get("command")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            if !command.is_empty() {
+                let args: Vec<String> = raw
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|values| values.iter().map(js_string).collect())
+                    .unwrap_or_default();
+                servers.push(LibraryMcpServer {
+                    name,
+                    transport: "stdio".to_owned(),
+                    command: Some(command.to_owned()),
+                    args,
+                    env,
+                    url: None,
+                    headers: None,
+                });
+            } else if !url.is_empty() {
+                let is_sse = matches!(raw.get("type"), Some(Value::String(value)) if value == "sse")
+                    || matches!(raw.get("transport"), Some(Value::String(value)) if value == "sse");
+                servers.push(LibraryMcpServer {
+                    name,
+                    transport: if is_sse { "sse" } else { "http" }.to_owned(),
+                    command: None,
+                    args: Vec::new(),
+                    env: None,
+                    url: Some(url.to_owned()),
+                    headers,
+                });
             }
         }
     }
 
-    Ok(LibraryMcpSelection {
+    LibraryMcpSelection {
         servers,
         disabled_tools,
-    })
+    }
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::fs;
 
-    #[test]
-    fn test_is_record() {
-        assert!(is_record(&serde_json::json!({"key": "value"})));
-        assert!(!is_record(&serde_json::json!([])));
-        assert!(!is_record(&serde_json::json!(null)));
-        assert!(!is_record(&serde_json::json!("string")));
+    fn library_with(contents: Value, marketplace: Option<Value>) -> tempfile::TempDir {
+        let root = tempfile::Builder::new()
+            .prefix("t3-library-assets-")
+            .tempdir()
+            .expect("tempdir");
+        let library = root.path().join("library");
+        fs::create_dir_all(&library).expect("mkdir library");
+        fs::write(library.join("mcp.json"), contents.to_string()).expect("write mcp");
+        if let Some(marketplace) = marketplace {
+            fs::write(
+                library.join("marketplace-state.json"),
+                marketplace.to_string(),
+            )
+            .expect("write marketplace");
+        }
+        root
     }
 
-    #[test]
-    fn test_string_record() {
-        let value = serde_json::json!({"key1": "value1", "key2": "value2"});
-        let result = string_record(&value);
-        assert!(result.is_some());
-        let map = result.unwrap();
-        assert_eq!(map.get("key1"), Some(&"value1".to_string()));
-        assert_eq!(map.get("key2"), Some(&"value2".to_string()));
-
-        let empty = serde_json::json!({});
-        assert!(string_record(&empty).is_none());
-
-        let mixed = serde_json::json!({"key1": "value1", "key2": 123});
-        let result = string_record(&mixed);
-        assert!(result.is_some());
-        let map = result.unwrap();
-        assert_eq!(map.len(), 1);
+    #[tokio::test]
+    async fn reads_stdio_and_remote_servers_from_every_group() {
+        let root = library_with(
+            serde_json::json!({
+                "mcpServers": {
+                    "memory": { "command": "npx", "args": ["-y", "memory"], "env": { "TOKEN": "x" } },
+                    "search": { "type": "sse", "url": "https://search.example/mcp", "headers": { "X": "y" } }
+                },
+                "mcp": { "disabled": { "command": "node", "disabled": true } }
+            }),
+            None,
+        );
+        let selection = read_library_mcp_selection(&root.path().to_string_lossy(), None).await;
+        assert_eq!(
+            selection,
+            LibraryMcpSelection {
+                servers: vec![
+                    LibraryMcpServer {
+                        name: "memory".to_owned(),
+                        transport: "stdio".to_owned(),
+                        command: Some("npx".to_owned()),
+                        args: vec!["-y".to_owned(), "memory".to_owned()],
+                        env: Some(BTreeMap::from([("TOKEN".to_owned(), "x".to_owned())])),
+                        url: None,
+                        headers: None,
+                    },
+                    LibraryMcpServer {
+                        name: "search".to_owned(),
+                        transport: "sse".to_owned(),
+                        command: None,
+                        args: Vec::new(),
+                        env: None,
+                        url: Some("https://search.example/mcp".to_owned()),
+                        headers: Some(BTreeMap::from([("X".to_owned(), "y".to_owned())])),
+                    }
+                ],
+                disabled_tools: BTreeMap::new(),
+            }
+        );
     }
 
-    #[test]
-    fn test_library_directory_of() {
-        assert_eq!(library_directory_of("/base/dir"), "/base/dir/library");
-        assert_eq!(library_directory_of("relative"), "relative/library");
+    #[tokio::test]
+    async fn returns_nothing_for_a_missing_or_malformed_library() {
+        let missing = std::env::temp_dir().join("no-such-t3");
+        assert_eq!(
+            read_library_mcp_selection(&missing.to_string_lossy(), None).await,
+            empty_selection()
+        );
+        let root = library_with(serde_json::json!([]), None);
+        assert_eq!(
+            read_library_mcp_selection(&root.path().to_string_lossy(), None).await,
+            empty_selection()
+        );
     }
 
-    #[test]
-    fn test_transport_display() {
-        assert_eq!(Transport::Stdio.to_string(), "stdio");
-        assert_eq!(Transport::Http.to_string(), "http");
-        assert_eq!(Transport::Sse.to_string(), "sse");
+    #[tokio::test]
+    async fn keeps_only_the_servers_whose_marketplace_scope_matches_the_session() {
+        let root = library_with(
+            serde_json::json!({
+                "mcpServers": {
+                    "memory": { "command": "npx", "args": ["-y", "memory"] },
+                    "search": { "command": "npx", "args": ["-y", "search"] }
+                }
+            }),
+            Some(serde_json::json!({
+                "installations": {
+                    "mcp:memory": { "itemId": "mcp:memory", "enabled": true, "scope": "project", "projectIds": ["project-a"] },
+                    "mcp:search": { "itemId": "mcp:search", "enabled": true, "scope": "project", "projectIds": ["project-b"] }
+                }
+            })),
+        );
+        let scope = MarketplaceMcpSessionScope {
+            project_id: Some("project-a".to_owned()),
+            provider_instance_id: None,
+            agent_profile_id: None,
+        };
+        let selection =
+            read_library_mcp_selection(&root.path().to_string_lossy(), Some(&scope)).await;
+        assert_eq!(
+            selection
+                .servers
+                .iter()
+                .map(|server| server.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["memory"]
+        );
+        assert!(selection.disabled_tools.is_empty());
     }
 
-    #[test]
-    fn test_library_mcp_file_name() {
-        assert_eq!(LIBRARY_MCP_FILE_NAME, "mcp.json");
+    #[tokio::test]
+    async fn reports_the_tools_marketplace_turned_off_for_the_server() {
+        let root = library_with(
+            serde_json::json!({
+                "mcpServers": { "memory": { "command": "npx", "args": ["-y", "memory"] } }
+            }),
+            Some(serde_json::json!({
+                "installations": {
+                    "mcp:memory": {
+                        "itemId": "mcp:memory",
+                        "enabled": true,
+                        "scope": "global",
+                        "tools": [
+                            { "name": "create_entities", "enabled": false },
+                            { "name": "read_graph", "enabled": true }
+                        ]
+                    }
+                }
+            })),
+        );
+        let selection = read_library_mcp_selection(&root.path().to_string_lossy(), None).await;
+        assert_eq!(
+            selection
+                .servers
+                .iter()
+                .map(|server| server.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["memory"]
+        );
+        assert_eq!(
+            selection.disabled_tools,
+            BTreeMap::from([("memory".to_owned(), vec!["create_entities".to_owned()])])
+        );
     }
 }

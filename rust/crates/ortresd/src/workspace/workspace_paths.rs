@@ -1,22 +1,20 @@
 #![allow(dead_code)]
-//! Ported from `apps/server/src/workspace/WorkspacePaths.ts`.
+//! Port of apps/server/src/workspace/WorkspacePaths.ts 212 lines
+//! Declarations: WorkspaceRootNotExistsError, WorkspaceRootCreateFailedError, WorkspaceRootStatFailedError, WorkspaceRootNotDirectoryError, WorkspacePathOutsideRootError, WorkspacePathsError, WorkspacePaths, make, layer
 
-use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// `WorkspaceRootNotExistsError`: Workspace root does not exist error.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct WorkspaceRootNotExistsError {
     pub workspace_root: String,
     pub normalized_workspace_root: String,
 }
 
 impl WorkspaceRootNotExistsError {
-    pub fn new(workspace_root: String, normalized_workspace_root: String) -> Self {
+    pub fn new(workspace_root: &str, normalized_workspace_root: &str) -> Self {
         Self {
-            workspace_root,
-            normalized_workspace_root,
+            workspace_root: workspace_root.to_string(),
+            normalized_workspace_root: normalized_workspace_root.to_string(),
         }
     }
 
@@ -28,9 +26,7 @@ impl WorkspaceRootNotExistsError {
     }
 }
 
-/// `WorkspaceRootCreateFailedError`: Failed to create workspace root error.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct WorkspaceRootCreateFailedError {
     pub workspace_root: String,
     pub normalized_workspace_root: String,
@@ -38,14 +34,10 @@ pub struct WorkspaceRootCreateFailedError {
 }
 
 impl WorkspaceRootCreateFailedError {
-    pub fn new(
-        workspace_root: String,
-        normalized_workspace_root: String,
-        cause: String,
-    ) -> Self {
+    pub fn new(workspace_root: &str, normalized_workspace_root: &str, cause: String) -> Self {
         Self {
-            workspace_root,
-            normalized_workspace_root,
+            workspace_root: workspace_root.to_string(),
+            normalized_workspace_root: normalized_workspace_root.to_string(),
             cause,
         }
     }
@@ -58,44 +50,25 @@ impl WorkspaceRootCreateFailedError {
     }
 }
 
-/// `WorkspaceRootStatFailedError`: Failed to stat workspace root error.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct WorkspaceRootStatFailedError {
     pub workspace_root: String,
     pub normalized_workspace_root: String,
-    pub phase: StatPhase,
+    pub phase: String, // validate-existing | verify-created
     pub cause: String,
-}
-
-/// `StatPhase`: The phase during which stat failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum StatPhase {
-    ValidateExisting,
-    VerifyCreated,
-}
-
-impl std::fmt::Display for StatPhase {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            StatPhase::ValidateExisting => write!(f, "validate-existing"),
-            StatPhase::VerifyCreated => write!(f, "verify-created"),
-        }
-    }
 }
 
 impl WorkspaceRootStatFailedError {
     pub fn new(
-        workspace_root: String,
-        normalized_workspace_root: String,
-        phase: StatPhase,
+        workspace_root: &str,
+        normalized_workspace_root: &str,
+        phase: &str,
         cause: String,
     ) -> Self {
         Self {
-            workspace_root,
-            normalized_workspace_root,
-            phase,
+            workspace_root: workspace_root.to_string(),
+            normalized_workspace_root: normalized_workspace_root.to_string(),
+            phase: phase.to_string(),
             cause,
         }
     }
@@ -108,19 +81,17 @@ impl WorkspaceRootStatFailedError {
     }
 }
 
-/// `WorkspaceRootNotDirectoryError`: Workspace root is not a directory error.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct WorkspaceRootNotDirectoryError {
     pub workspace_root: String,
     pub normalized_workspace_root: String,
 }
 
 impl WorkspaceRootNotDirectoryError {
-    pub fn new(workspace_root: String, normalized_workspace_root: String) -> Self {
+    pub fn new(workspace_root: &str, normalized_workspace_root: &str) -> Self {
         Self {
-            workspace_root,
-            normalized_workspace_root,
+            workspace_root: workspace_root.to_string(),
+            normalized_workspace_root: normalized_workspace_root.to_string(),
         }
     }
 
@@ -132,19 +103,17 @@ impl WorkspaceRootNotDirectoryError {
     }
 }
 
-/// `WorkspacePathOutsideRootError`: Workspace file path must be relative to the project root error.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct WorkspacePathOutsideRootError {
     pub workspace_root: String,
     pub relative_path: String,
 }
 
 impl WorkspacePathOutsideRootError {
-    pub fn new(workspace_root: String, relative_path: String) -> Self {
+    pub fn new(workspace_root: &str, relative_path: &str) -> Self {
         Self {
-            workspace_root,
-            relative_path,
+            workspace_root: workspace_root.to_string(),
+            relative_path: relative_path.to_string(),
         }
     }
 
@@ -156,268 +125,268 @@ impl WorkspacePathOutsideRootError {
     }
 }
 
-/// `WorkspacePathsError`: Union type of all workspace path errors.
-#[derive(Debug, Clone, PartialEq)]
-pub enum WorkspacePathsError {
-    RootNotExists(WorkspaceRootNotExistsError),
-    RootCreateFailed(WorkspaceRootCreateFailedError),
-    RootStatFailed(WorkspaceRootStatFailedError),
-    RootNotDirectory(WorkspaceRootNotDirectoryError),
-    PathOutsideRoot(WorkspacePathOutsideRootError),
-}
-
-impl WorkspacePathsError {
-    pub fn message(&self) -> String {
-        match self {
-            WorkspacePathsError::RootNotExists(e) => e.message(),
-            WorkspacePathsError::RootCreateFailed(e) => e.message(),
-            WorkspacePathsError::RootStatFailed(e) => e.message(),
-            WorkspacePathsError::RootNotDirectory(e) => e.message(),
-            WorkspacePathsError::PathOutsideRoot(e) => e.message(),
-        }
-    }
-}
-
-/// `NormalizeWorkspaceRootOptions`: Options for normalizing workspace root.
-#[derive(Debug, Clone, Default)]
-pub struct NormalizeWorkspaceRootOptions {
-    pub create_if_missing: bool,
-}
-
-/// `ResolveRelativePathInput`: Input for resolving relative path within root.
 #[derive(Debug, Clone)]
-pub struct ResolveRelativePathInput {
-    pub workspace_root: String,
-    pub relative_path: String,
+pub enum WorkspacePathsError {
+    NotExists(WorkspaceRootNotExistsError),
+    CreateFailed(WorkspaceRootCreateFailedError),
+    StatFailed(WorkspaceRootStatFailedError),
+    NotDirectory(WorkspaceRootNotDirectoryError),
+    OutsideRoot(WorkspacePathOutsideRootError),
 }
 
-/// `ResolveRelativePathResult`: Result of resolving relative path within root.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ResolveRelativePathResult {
-    pub absolute_path: String,
-    pub relative_path: String,
-}
-
-/// `WorkspacePaths`: Main service for workspace path operations.
-pub struct WorkspacePaths;
-
-impl WorkspacePaths {
-    /// Create a new service instance.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// `normalizeWorkspaceRoot`: Normalize and validate workspace root path.
-    pub fn normalize_workspace_root(
-        &self,
-        workspace_root: &str,
-        options: Option<NormalizeWorkspaceRootOptions>,
-    ) -> Result<String, WorkspacePathsError> {
-        // Expand home path and resolve
-        let expanded = expand_home_path(workspace_root.trim());
-        let normalized = std::fs::canonicalize(&expanded)
-            .unwrap_or_else(|_| PathBuf::from(&expanded))
-            .to_string_lossy()
-            .to_string();
-
-        // Stat the workspace root
-        let mut workspace_stat = self.stat_workspace_root(
-            workspace_root,
-            &normalized,
-            StatPhase::ValidateExisting,
-        )?;
-
-        // Create if missing and options allow
-        if workspace_stat.is_none() && options.map_or(false, |o| o.create_if_missing) {
-            std::fs::create_dir_all(&normalized).map_err(|e| {
-                WorkspacePathsError::RootCreateFailed(WorkspaceRootCreateFailedError::new(
-                    workspace_root.to_string(),
-                    normalized.clone(),
-                    e.to_string(),
-                ))
-            })?;
-
-            workspace_stat =
-                self.stat_workspace_root(workspace_root, &normalized, StatPhase::VerifyCreated)?;
-        }
-
-        // Check if exists
-        let stat = workspace_stat.ok_or_else(|| {
-            WorkspacePathsError::RootNotExists(WorkspaceRootNotExistsError::new(
-                workspace_root.to_string(),
-                normalized.clone(),
-            ))
-        })?;
-
-        // Check if directory
-        if !stat.is_dir() {
-            return Err(WorkspacePathsError::RootNotDirectory(
-                WorkspaceRootNotDirectoryError::new(workspace_root.to_string(), normalized.clone()),
-            ));
-        }
-
-        Ok(normalized)
-    }
-
-    /// `resolveRelativePathWithinRoot`: Resolve relative path within workspace root.
-    pub fn resolve_relative_path_within_root(
-        &self,
-        input: ResolveRelativePathInput,
-    ) -> Result<ResolveRelativePathResult, WorkspacePathsError> {
-        // Check if absolute
-        if Path::new(&input.relative_path).is_absolute() {
-            return Err(WorkspacePathsError::PathOutsideRoot(
-                WorkspacePathOutsideRootError::new(
-                    input.workspace_root.clone(),
-                    input.relative_path.clone(),
-                ),
-            ));
-        }
-
-        // Resolve absolute path
-        let absolute_path = std::fs::canonicalize(&input.relative_path)
-            .unwrap_or_else(|_| {
-                Path::new(&input.workspace_root)
-                    .join(&input.relative_path)
-            })
-            .to_string_lossy()
-            .to_string();
-
-        // Get relative path from root
-        let relative_to_root = pathdiff::diff_paths(&absolute_path, &input.workspace_root)
-            .unwrap_or_else(|| PathBuf::from(&absolute_path))
-            .to_string_lossy()
-            .replace(std::path::MAIN_SEPARATOR, "/");
-
-        // Validate relative path
-        if relative_to_root.is_empty()
-            || relative_to_root == "."
-            || relative_to_root.starts_with("../")
-            || relative_to_root == ".."
-            || Path::new(&relative_to_root).is_absolute()
-        {
-            return Err(WorkspacePathsError::PathOutsideRoot(
-                WorkspacePathOutsideRootError::new(
-                    input.workspace_root.clone(),
-                    input.relative_path.clone(),
-                ),
-            ));
-        }
-
-        Ok(ResolveRelativePathResult {
-            absolute_path,
-            relative_path: relative_to_root,
-        })
-    }
-
-    /// `statWorkspaceRoot`: Internal helper to stat workspace root.
-    fn stat_workspace_root(
-        &self,
-        _workspace_root: &str,
-        normalized_workspace_root: &str,
-        _phase: StatPhase,
-    ) -> Result<Option<std::fs::Metadata>, WorkspacePathsError> {
-        match std::fs::metadata(normalized_workspace_root) {
-            Ok(metadata) => Ok(Some(metadata)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(WorkspacePathsError::RootStatFailed(
-                WorkspaceRootStatFailedError::new(
-                    _workspace_root.to_string(),
-                    normalized_workspace_root.to_string(),
-                    _phase,
-                    e.to_string(),
-                ),
-            )),
-        }
+pub fn expand_home_path(path: &str, home: &str) -> String {
+    if let Some(rest) = path.strip_prefix("~/") {
+        format!("{}/{}", home.trim_end_matches('/'), rest)
+    } else if path == "~" {
+        home.to_string()
+    } else {
+        path.to_string()
     }
 }
 
-/// Helper to expand home path (simplified implementation).
-fn expand_home_path(path: &str) -> String {
-    if path.starts_with('~') {
-        if let Some(home) = dirs::home_dir() {
-            return path.replacen('~', &home.to_string_lossy(), 1);
-        }
+pub fn normalize_workspace_root(
+    workspace_root: &str,
+    normalized_workspace_root: &str,
+    create_if_missing: bool,
+) -> Result<String, WorkspacePathsError> {
+    // Simplified version of TS logic for Rust port
+    // In TS, it does: normalized = path.resolve(expandHomePath(workspaceRoot.trim(), home))
+    // Then stat, if not exists and createIfMissing, makeDirectory recursive, then stat again
+    // For Rust, we take normalized_workspace_root as already resolved, and check existence
+
+    let path = Path::new(normalized_workspace_root);
+
+    let exists = path.exists();
+    if !exists
+        && create_if_missing
+        && let Err(e) = std::fs::create_dir_all(path)
+    {
+        return Err(WorkspacePathsError::CreateFailed(
+            WorkspaceRootCreateFailedError::new(
+                workspace_root,
+                normalized_workspace_root,
+                e.to_string(),
+            ),
+        ));
     }
-    path.to_string()
+
+    let metadata = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) => {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return Err(WorkspacePathsError::NotExists(
+                    WorkspaceRootNotExistsError::new(workspace_root, normalized_workspace_root),
+                ));
+            } else {
+                return Err(WorkspacePathsError::StatFailed(
+                    WorkspaceRootStatFailedError::new(
+                        workspace_root,
+                        normalized_workspace_root,
+                        if create_if_missing {
+                            "verify-created"
+                        } else {
+                            "validate-existing"
+                        },
+                        e.to_string(),
+                    ),
+                ));
+            }
+        }
+    };
+
+    if !metadata.is_dir() {
+        return Err(WorkspacePathsError::NotDirectory(
+            WorkspaceRootNotDirectoryError::new(workspace_root, normalized_workspace_root),
+        ));
+    }
+
+    Ok(normalized_workspace_root.to_string())
+}
+
+pub fn resolve_relative_path_within_root(
+    workspace_root: &str,
+    relative_path: &str,
+) -> Result<(String, String), WorkspacePathsError> {
+    let workspace_path = Path::new(workspace_root);
+    let relative_path_obj = Path::new(relative_path);
+
+    if relative_path_obj.is_absolute() {
+        return Err(WorkspacePathsError::OutsideRoot(
+            WorkspacePathOutsideRootError::new(workspace_root, relative_path),
+        ));
+    }
+
+    let absolute_path = workspace_path.join(relative_path_obj);
+    let absolute_path_normalized = match absolute_path.canonicalize() {
+        Ok(p) => p,
+        Err(_) => absolute_path, // If canonicalize fails (file doesn't exist), use joined path
+    };
+
+    // Only the host separator becomes `/`: on POSIX `\` is a file name character.
+    // In Rust, we need to mimic path.relative and replaceAll path.sep with "/"
+    // For simplicity, use relative path logic: strip workspace_root prefix
+    let relative_to_root = match absolute_path_normalized.strip_prefix(workspace_path) {
+        Ok(rel) => rel
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/"),
+        Err(_) => {
+            // Try canonicalize workspace_root too
+            let ws_canonical = workspace_path
+                .canonicalize()
+                .unwrap_or_else(|_| workspace_path.to_path_buf());
+            match absolute_path_normalized.strip_prefix(&ws_canonical) {
+                Ok(rel) => rel
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+                Err(_) => {
+                    // If still fails, check if path is outside
+                    // Use pathdiff or simple check
+                    let abs_str = absolute_path_normalized.to_string_lossy().to_string();
+                    let ws_str = workspace_path.to_string_lossy().to_string();
+                    if !abs_str.starts_with(&ws_str) {
+                        return Err(WorkspacePathsError::OutsideRoot(
+                            WorkspacePathOutsideRootError::new(workspace_root, relative_path),
+                        ));
+                    }
+                    // Fallback to relative_path as provided, normalized with / separator
+                    relative_path.replace(std::path::MAIN_SEPARATOR, "/")
+                }
+            }
+        }
+    };
+
+    if relative_to_root.is_empty()
+        || relative_to_root == "."
+        || relative_to_root.starts_with("../")
+        || relative_to_root == ".."
+        || Path::new(&relative_to_root).is_absolute()
+    {
+        return Err(WorkspacePathsError::OutsideRoot(
+            WorkspacePathOutsideRootError::new(workspace_root, relative_path),
+        ));
+    }
+
+    Ok((
+        absolute_path_normalized.to_string_lossy().to_string(),
+        relative_to_root,
+    ))
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_workspace_root_not_exists_error_message() {
-        let error = WorkspaceRootNotExistsError::new(
-            "/original".to_string(),
-            "/normalized".to_string(),
-        );
+    fn workspace_root_not_exists_error_message() {
+        let err = WorkspaceRootNotExistsError::new("/ws", "/normalized/ws");
         assert_eq!(
-            error.message(),
-            "Workspace root does not exist: /normalized"
+            err.message(),
+            "Workspace root does not exist: /normalized/ws"
         );
     }
 
     #[test]
-    fn test_workspace_root_create_failed_error_message() {
-        let error = WorkspaceRootCreateFailedError::new(
-            "/original".to_string(),
-            "/normalized".to_string(),
-            "permission denied".to_string(),
-        );
+    fn workspace_root_create_failed_error_message() {
+        let err = WorkspaceRootCreateFailedError::new("/ws", "/normalized/ws", "cause".to_string());
         assert_eq!(
-            error.message(),
-            "Failed to create workspace root: /normalized"
+            err.message(),
+            "Failed to create workspace root: /normalized/ws"
         );
     }
 
     #[test]
-    fn test_workspace_root_stat_failed_error_message() {
-        let error = WorkspaceRootStatFailedError::new(
-            "/original".to_string(),
-            "/normalized".to_string(),
-            StatPhase::ValidateExisting,
-            "io error".to_string(),
+    fn workspace_root_stat_failed_error_message() {
+        let err = WorkspaceRootStatFailedError::new(
+            "/ws",
+            "/normalized/ws",
+            "validate-existing",
+            "cause".to_string(),
         );
         assert_eq!(
-            error.message(),
-            "Failed to stat workspace root '/normalized' during 'validate-existing'."
+            err.message(),
+            "Failed to stat workspace root '/normalized/ws' during 'validate-existing'."
         );
     }
 
     #[test]
-    fn test_workspace_root_not_directory_error_message() {
-        let error = WorkspaceRootNotDirectoryError::new(
-            "/original".to_string(),
-            "/normalized".to_string(),
-        );
+    fn workspace_root_not_directory_error_message() {
+        let err = WorkspaceRootNotDirectoryError::new("/ws", "/normalized/ws");
         assert_eq!(
-            error.message(),
-            "Workspace root is not a directory: /normalized"
+            err.message(),
+            "Workspace root is not a directory: /normalized/ws"
         );
     }
 
     #[test]
-    fn test_workspace_path_outside_root_error_message() {
-        let error = WorkspacePathOutsideRootError::new(
-            "/root".to_string(),
-            "../outside".to_string(),
-        );
+    fn workspace_path_outside_root_error_message() {
+        let err = WorkspacePathOutsideRootError::new("/ws", "../outside");
         assert_eq!(
-            error.message(),
+            err.message(),
             "Workspace file path must be relative to the project root: ../outside"
         );
     }
 
     #[test]
-    fn test_stat_phase_display() {
-        assert_eq!(StatPhase::ValidateExisting.to_string(), "validate-existing");
-        assert_eq!(StatPhase::VerifyCreated.to_string(), "verify-created");
+    fn expand_home_path_cases() {
+        assert_eq!(
+            expand_home_path("~/custom", "/home/user"),
+            "/home/user/custom"
+        );
+        assert_eq!(expand_home_path("~", "/home/user"), "/home/user");
+        assert_eq!(expand_home_path("/absolute", "/home/user"), "/absolute");
+        assert_eq!(expand_home_path("relative", "/home/user"), "relative");
     }
 
     #[test]
-    fn test_normalize_workspace_root_options_default() {
-        let options = NormalizeWorkspaceRootOptions::default();
-        assert!(!options.create_if_missing);
+    fn resolve_relative_path_within_root_rejects_absolute() {
+        let result = resolve_relative_path_within_root("/workspace", "/absolute/path");
+        assert!(result.is_err());
+        match result.unwrap_err() {
+            WorkspacePathsError::OutsideRoot(_) => {}
+            _ => panic!("expected OutsideRoot"),
+        }
+    }
+
+    #[test]
+    fn resolve_relative_path_within_root_rejects_dot_and_dotdot() {
+        let result = resolve_relative_path_within_root("/workspace", ".");
+        assert!(result.is_err());
+
+        let result2 = resolve_relative_path_within_root("/workspace", "..");
+        assert!(result2.is_err());
+
+        let result3 = resolve_relative_path_within_root("/workspace", "../outside");
+        assert!(result3.is_err());
+
+        let result4 = resolve_relative_path_within_root("/workspace", "");
+        assert!(result4.is_err());
+    }
+
+    #[test]
+    fn resolve_relative_path_within_root_accepts_relative() {
+        let result = resolve_relative_path_within_root("/workspace", "file.txt").unwrap();
+        assert!(result.0.contains("file.txt"));
+        assert_eq!(result.1, "file.txt");
+
+        let result2 = resolve_relative_path_within_root("/workspace", "subdir/file.txt").unwrap();
+        assert_eq!(result2.1, "subdir/file.txt");
+    }
+
+    #[test]
+    fn resolve_relative_path_within_root_backslash_is_filename_on_posix() {
+        // On POSIX `\` is a file name character, not separator
+        // So "a\b" should be treated as single segment, not escape
+        // This test documents the behavior comment: Only the host separator becomes `/`: on POSIX `\` is a file name character.
+        let result = resolve_relative_path_within_root("/workspace", "a\\b");
+        // On Windows, \ is separator, so it would be a/b, on POSIX it's a single file a\b
+        // Our implementation replaces MAIN_SEPARATOR with /, so on Windows \ becomes /, on POSIX \ stays
+        if std::path::MAIN_SEPARATOR == '\\' {
+            // Windows: \ is separator, so relativeToRoot becomes a/b
+            assert_eq!(result.unwrap().1, "a/b");
+        } else {
+            // POSIX: \ is filename char
+            assert_eq!(result.unwrap().1, "a\\b");
+        }
     }
 }
