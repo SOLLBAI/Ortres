@@ -195,7 +195,10 @@ mod tests {
         assert_eq!(layout.mode, CodexHomeMode::AuthOverlay);
         assert_eq!(layout.shared_home_path, path_string(&shared_home));
         assert_eq!(layout.effective_home_path, Some(path_string(&shadow_home)));
-        assert_eq!(layout.continuation_key, path_string(&shared_home));
+        assert_eq!(
+            layout.continuation_key,
+            format!("codex:home:{}", path_string(&shared_home))
+        );
     }
 
     #[test]
