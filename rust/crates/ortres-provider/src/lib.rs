@@ -98,6 +98,8 @@ pub mod provider_fx {
     pub mod server_skills;
 }
 pub mod provider_grok {
+    #[path = "server_acp_support.rs"]
+    pub mod server_acp_support;
     pub mod server_probe_environment;
 }
 pub mod provider_omp {
