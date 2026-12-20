@@ -1,4 +1,5 @@
 pub mod client;
+pub mod selection_transition;
 pub mod server_adapter_driver;
 pub mod server_app_context;
 pub mod server_compatibility;
@@ -10,13 +11,16 @@ pub mod server_library_assets;
 pub mod server_mcp_scope;
 pub mod server_mcp_tool_profile;
 pub mod server_model_catalog;
+pub mod server_provider_adapter;
 pub mod server_provider_auth_flow;
 pub mod server_provider_continuation_requests;
 pub mod server_provider_event_loggers;
 pub mod server_provider_host;
 pub mod server_provider_latest_versions;
 pub mod server_runtime_instructions;
+pub mod server_snapshot_settings;
 pub mod server_subagent_projection;
 pub mod server_text_generation_utils;
+pub mod server_thread_title_context;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub mod server_usage_limits;
