@@ -250,6 +250,7 @@ mod reset_credit_coordinator;
 #[path = "resource_monitor/resource_attribution.rs"]
 mod resource_attribution;
 mod resource_monitor {
+    pub mod host_resources;
     pub mod model;
     pub mod native_monitor_client;
     pub mod resource_monitor_binary;
