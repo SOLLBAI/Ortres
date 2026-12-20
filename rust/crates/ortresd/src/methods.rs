@@ -48,6 +48,7 @@ const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const GET_SETTINGS: &str = "server.getSettings";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
+const SUBSCRIBE_SERVER_LIFECYCLE: &str = "subscribeServerLifecycle";
 const VCS_REFRESH_STATUS: &str = "vcs.refreshStatus";
 const VCS_CREATE_REF: &str = "vcs.createRef";
 const VCS_INIT: &str = "vcs.init";
@@ -93,6 +94,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS) => {
                         payload.is_some_and(Value::is_object)
                     }
+                    Some(SUBSCRIBE_SERVER_LIFECYCLE) => payload.is_some_and(Value::is_object),
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
                     Some(GET_THREAD_TITLES | GET_THREAD_LINK_METADATA) => {
                         payload.is_some_and(is_valid_thread_ids)
@@ -811,7 +813,35 @@ pub fn router(
     let switch_ref_scopes = scopes.clone();
     let switch_ref_vcs = state.vcs.clone();
     let switch_ref_git = git.clone();
+    let lifecycle_scopes = scopes.clone();
+    let lifecycle = state.lifecycle.clone();
     Router::new()
+        .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
+            if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
+                return futures::stream::once(async { Err(failure) }).boxed();
+            }
+            // Subscribe before reading the snapshot so no publish can fall between them.
+            let live = lifecycle.stream();
+            let snapshot = lifecycle.snapshot();
+            let mut events = snapshot.events;
+            events.sort_by_key(|event| {
+                event
+                    .get("sequence")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default()
+            });
+            let snapshot_sequence = snapshot.sequence;
+            let initial = futures::stream::iter(events.into_iter().map(|event| Ok(vec![event])));
+            let live = live
+                .filter(move |event| {
+                    let sequence = event.get("sequence").and_then(Value::as_u64);
+                    futures::future::ready(
+                        sequence.is_some_and(|sequence| sequence > snapshot_sequence),
+                    )
+                })
+                .map(|event| Ok(vec![event]));
+            initial.chain(live).boxed()
+        })
         .stream(SUBSCRIBE_VCS_STATUS, move |payload, _| {
             if let Err(failure) = require_scope(&status_scopes, "orchestration:read") {
                 return futures::stream::once(async { Err(failure) }).boxed();
