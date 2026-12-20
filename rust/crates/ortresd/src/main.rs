@@ -321,10 +321,6 @@ mod terminal_history;
 mod terminal_process;
 mod terminal_sanitize;
 mod terminal_sequence;
-mod text_generation {
-    #[path = "text_generation_presets.rs"]
-    pub mod text_generation_presets;
-}
 mod terminal_wire;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
@@ -699,6 +695,8 @@ mod triage_prompt;
 mod webhook_filter;
 mod zip_archive;
 mod text_generation {
+    #[path = "text_generation_presets.rs"]
+    pub mod text_generation_presets;
     #[path = "text_generator_drivers.rs"]
     pub mod text_generator_drivers;
 }

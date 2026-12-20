@@ -51,6 +51,12 @@ pub fn custom_text_generation_policy(overrides: TextGenerationPolicy) -> TextGen
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::assertions_on_constants,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used
+)]
 mod tests {
     use super::*;
 
