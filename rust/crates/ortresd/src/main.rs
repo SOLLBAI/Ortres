@@ -110,6 +110,8 @@ mod forge {
     }
     pub mod source_control_gitlab {
         pub mod server_git_lab_auth_status;
+        #[path = "server_git_lab_merge_request_json/mod.rs"]
+        pub mod server_git_lab_merge_request_json;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
