@@ -5,6 +5,9 @@ import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
 
 import { WsRpcGroup } from "../src/rpc.ts";
+import { ServerProviderUsageLimits } from "../src/providerUsageLimits.ts";
+import { ServerProvider } from "../src/server.ts";
+import { ServerSettingsError } from "../src/settings.ts";
 
 // These documents describe the encoded wire form, so the Rust side decodes exactly what WebSocket
 // clients send and receive.
@@ -12,6 +15,14 @@ const wire = (schema: Schema.Top) => Schema.toJsonSchemaDocument(Schema.toEncode
 
 const schemaDirectory = NodePath.resolve(import.meta.dirname, "../../../rust/schema");
 const rpcDirectory = NodePath.join(schemaDirectory, "rpc");
+const typesDirectory = NodePath.join(schemaDirectory, "types");
+
+/** Named contract schemas exported standalone, for Rust ports that speak in snapshots. */
+const standaloneTypes: ReadonlyArray<readonly [string, Schema.Top]> = [
+  ["ServerProvider", ServerProvider],
+  ["ServerProviderUsageLimits", ServerProviderUsageLimits],
+  ["ServerSettingsError", ServerSettingsError],
+];
 const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
 
 /** Generates every schema file in memory, so `--check` can compare without writing. */
@@ -44,6 +55,13 @@ const generate = (): Map<string, string> => {
     );
   }
 
+  for (const [name, schema] of standaloneTypes) {
+    files.set(
+      NodePath.join(typesDirectory, `${name}.json`),
+      `${JSON.stringify(wire(schema), null, 2)}\n`,
+    );
+  }
+
   return files;
 };
 
@@ -59,8 +77,9 @@ if (process.argv.includes("--check")) {
   }
 
   // A removed method left a stale file behind, and the set must match exactly; that is drift too.
-  if (NodeFS.existsSync(rpcDirectory)) {
-    for (const entry of NodeFS.readdirSync(rpcDirectory, {
+  for (const directory of [rpcDirectory, typesDirectory]) {
+    if (!NodeFS.existsSync(directory)) continue;
+    for (const entry of NodeFS.readdirSync(directory, {
       recursive: true,
       withFileTypes: true,
     })) {
@@ -81,5 +100,7 @@ if (process.argv.includes("--check")) {
   // A removed method must lose its file, so the directory is recreated on every run.
   NodeFS.rmSync(rpcDirectory, { recursive: true, force: true });
   NodeFS.mkdirSync(rpcDirectory, { recursive: true });
+  NodeFS.rmSync(typesDirectory, { recursive: true, force: true });
+  NodeFS.mkdirSync(typesDirectory, { recursive: true });
   for (const [path, content] of files) NodeFS.writeFileSync(path, content);
 }
