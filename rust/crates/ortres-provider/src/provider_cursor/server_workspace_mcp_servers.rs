@@ -585,6 +585,7 @@ fn load_disabled(cursor_data_directory: &Path, project_root: &str) -> HashSet<St
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
