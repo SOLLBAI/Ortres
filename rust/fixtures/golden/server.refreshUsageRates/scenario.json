@@ -1,0 +1,25 @@
+{
+  "cases": [
+    {
+      "name": "cached",
+      "ratesFile": "{\"fetchedAtMs\":1785000000000,\"document\":{\"claude-fable-5\":{\"input_cost_per_token\":0.00001,\"output_cost_per_token\":0.00005,\"cache_read_input_token_cost\":0.000001,\"cache_creation_input_token_cost\":0.0000125,\"cache_creation_input_token_cost_above_1hr\":0.00002,\"provider_specific_entry\":{\"fast\":6}},\"anthropic/claude-sable-4\":{\"input_cost_per_token\":0.000003,\"output_cost_per_token\":0.000015}}}"
+    },
+    {
+      "name": "missing-file",
+      "ratesFile": null
+    },
+    {
+      "name": "empty-document",
+      "ratesFile": "{\"fetchedAtMs\":1785000000000,\"document\":{}}"
+    },
+    {
+      "name": "incomplete-entries",
+      "ratesFile": "{\"fetchedAtMs\":1785000000000,\"document\":{\"only-input\":{\"input_cost_per_token\":0.00001},\"good-model\":{\"input_cost_per_token\":1,\"output_cost_per_token\":2}}}"
+    },
+    {
+      "name": "cached-once",
+      "ratesFile": "{\"fetchedAtMs\":1785000000000,\"document\":{\"model-a\":{\"input_cost_per_token\":1,\"output_cost_per_token\":2}}}",
+      "ratesFileAfter": "{\"fetchedAtMs\":1786000000000,\"document\":{\"model-a\":{\"input_cost_per_token\":1,\"output_cost_per_token\":2},\"model-b\":{\"input_cost_per_token\":1,\"output_cost_per_token\":2},\"model-c\":{\"input_cost_per_token\":1,\"output_cost_per_token\":2}}}"
+    }
+  ]
+}
