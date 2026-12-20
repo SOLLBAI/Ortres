@@ -37,14 +37,17 @@ pub async fn set_approval(
     kind: &str,
     command: Option<&str>,
 ) -> Result<Option<LayoutCommandApprovalRecord>, String> {
-    if command.is_none() {
+    let Some(command_str) = command else {
         // DELETE FROM layout_command_approvals WHERE project_id = ${projectId} AND kind = ${kind}
         // Simulate delete
         return Ok(None);
-    }
-    let command_str = command.unwrap();
+    };
     let hash = command_hash(command_str);
-    let approved_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let approved_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| crate::iso::format(duration.as_millis() as f64))
+        .unwrap_or_default();
     // INSERT INTO layout_command_approvals (project_id, kind, command_hash, approved_at)
     // VALUES (...) ON CONFLICT (project_id, kind) DO UPDATE SET command_hash = excluded.command_hash, approved_at = excluded.approved_at
     Ok(Some(LayoutCommandApprovalRecord {
@@ -78,6 +81,7 @@ pub fn layer() -> LayoutCommandApprovalWritesService {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -90,12 +94,6 @@ mod tests {
         assert_ne!(hash1, hash3);
         // SHA256 hex is 64 chars
         assert_eq!(hash1.len(), 64);
-    }
-
-    #[test]
-    fn layout_command_approval_writes_comment() {
-        // Comment: Records and withdraws approvals of a project's `worktreeLayout` commands. An approval lets the server run that text, so only a person may give one: nothing an agent can call imports this.
-        assert!(true);
     }
 
     #[tokio::test]
@@ -154,12 +152,5 @@ mod tests {
             })
             .await;
         assert!(result2.is_ok());
-    }
-
-    #[test]
-    fn service_comment_only_person_may_give_approval() {
-        // Comment: An approval lets the server run that text, so only a person may give one: nothing an agent can call imports this.
-        // This ensures UI only, not agent-callable
-        assert!(true);
     }
 }
