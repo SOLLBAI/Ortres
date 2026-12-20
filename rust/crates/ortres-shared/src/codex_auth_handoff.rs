@@ -379,7 +379,7 @@ pub fn read_codex_auth_delivery(value: &str) -> Option<(Delivery, String)> {
     } else {
         return_url.set_fragment(Some(fragment));
     }
-    let sanitized = provider_auth_return_url(Some(&return_url.to_string()))?;
+    let sanitized = provider_auth_return_url(Some(return_url.as_str()))?;
     Some((input, sanitized))
 }
 
@@ -501,13 +501,13 @@ mod tests {
             "redirect_uri",
             "http://localhost:54213/auth/callback",
         );
-        assert!(codex_authorization_request(&url.to_string()).is_err());
+        assert!(codex_authorization_request(url.as_str()).is_err());
         set_query_param(
             &mut url,
             "redirect_uri",
             "https://attacker.example/auth/callback",
         );
-        assert!(codex_authorization_request(&url.to_string()).is_err());
+        assert!(codex_authorization_request(url.as_str()).is_err());
         assert!(
             codex_auth_delivery_url(&input, &format!("{}&state=another", callback_url())).is_err()
         );
