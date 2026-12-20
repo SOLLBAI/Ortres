@@ -64,6 +64,8 @@ pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
 pub mod pi_rpc;
 pub mod provider_acp_registry {
+    #[path = "server_acp_registry_support/mod.rs"]
+    pub mod server_acp_registry_support;
     pub mod server_authentication_state;
     pub mod server_copilot_acp;
     #[path = "server_devin_acp.rs"]
