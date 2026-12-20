@@ -142,6 +142,7 @@ mod forge {
         pub mod shared_issue_url;
     }
     pub mod secret_provider_onepassword {
+        pub mod server_driver;
         pub mod shared_definition;
     }
 }
