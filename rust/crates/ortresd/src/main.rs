@@ -206,6 +206,7 @@ mod project {
     pub mod git_clone_progress;
     #[path = "project_clone_tracker.rs"]
     pub mod project_clone_tracker;
+    pub mod worktree_container;
 }
 mod project_shells;
 mod preview {
