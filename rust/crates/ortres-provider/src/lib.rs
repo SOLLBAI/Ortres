@@ -195,6 +195,8 @@ pub mod server_status;
 pub mod server_text_flush_interval;
 #[path = "provider_pi/server_text_generation.rs"]
 pub mod server_text_generation;
+#[path = "provider_pi/server_usage.rs"]
+pub mod server_usage;
 #[path = "provider_acp_registry/settings.rs"]
 pub mod settings;
 pub mod t3_mcp_tools;

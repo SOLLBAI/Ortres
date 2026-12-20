@@ -23,15 +23,15 @@ use crate::provider_core::server_compatibility::{
 };
 use crate::provider_core::server_text_generation_utils::TextGenerationError;
 use crate::provider_pi::server_flavor::{PI_FLAVOR, PiFlavor};
+use crate::provider_pi::settings::PiSettings;
 use crate::server_gateway::PiGatewaySourceTrait;
 use crate::server_mcp_injection::{
     BuildPiRpcLaunchInput, PiLaunchArgsResolution, build_pi_rpc_launch, resolve_pi_launch_args,
 };
 use crate::server_model_capabilities::is_pi_thinking_level;
 use crate::server_rpc::{PiRpcConnection, PiRpcError};
-use crate::server_status::{CommandResult, parse_generic_cli_version};
-use crate::provider_pi::settings::PiSettings;
 use crate::server_rpc::{pi_record_field, pi_record_string};
+use crate::server_status::{CommandResult, parse_generic_cli_version};
 
 /// `PI_TIMEOUT_MS` (line 25).
 pub const PI_TIMEOUT_MS: u64 = 180_000;
