@@ -188,6 +188,7 @@ pub async fn read_contained_workflow_file(
             dev: metadata.dev(),
             ino: metadata.ino(),
         };
+        #[allow(clippy::needless_return)] // the non-unix block below follows it
         return read_content(file, metadata.len(), input, identity, resolved_str).await;
     }
 

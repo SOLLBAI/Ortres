@@ -1,0 +1,33 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "timeoutMs": {
+        "type": "integer",
+        "maximum": 9007199254740991,
+        "exclusiveMinimum": 0
+      },
+      "pendingStages": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "metrics",
+            "frames",
+            "page state",
+            "screenshot",
+            "accessibility tree"
+          ]
+        },
+        "maxItems": 5
+      }
+    },
+    "required": [
+      "timeoutMs",
+      "pendingStages"
+    ],
+    "additionalProperties": true
+  },
+  "definitions": {}
+}

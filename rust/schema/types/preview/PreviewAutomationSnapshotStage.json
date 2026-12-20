@@ -1,0 +1,14 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "string",
+    "enum": [
+      "metrics",
+      "frames",
+      "page state",
+      "screenshot",
+      "accessibility tree"
+    ]
+  },
+  "definitions": {}
+}
