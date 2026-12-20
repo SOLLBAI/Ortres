@@ -287,10 +287,10 @@ mod speech {
 mod codex_usage_history;
 #[path = "vcs/git_index_stat.rs"]
 mod git_index_stat;
-#[path = "environment/server_environment_machine.rs"]
-mod server_environment_machine;
 #[path = "environment/server_environment_label.rs"]
 mod server_environment_label;
+#[path = "environment/server_environment_machine.rs"]
+mod server_environment_machine;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 #[path = "utils/subscribe_before_snapshot.rs"]
