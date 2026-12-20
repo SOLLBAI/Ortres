@@ -458,6 +458,7 @@ struct Prepared {
     secret: String,
     ortresd_url: String,
     vcs: Arc<vcs_branch::VcsState>,
+    lifecycle: server_lifecycle_events::ServerLifecycleEvents,
     servers: tokio::task::JoinSet<std::io::Result<()>>,
 }
 
@@ -471,17 +472,20 @@ async fn prepare() -> anyhow::Result<Prepared> {
     let ortresd_listener = TcpListener::bind("127.0.0.1:0").await?;
     let ortresd_url = internal::url(ortresd_listener.local_addr()?);
     let vcs = Arc::new(vcs_branch::VcsState::default());
+    let lifecycle = server_lifecycle_events::layer();
     let mut servers = tokio::task::JoinSet::new();
     servers.spawn(internal::serve(
         ortresd_listener,
         secret.clone(),
         vcs.clone(),
+        lifecycle.clone(),
     ));
     Ok(Prepared {
         internal_port,
         secret,
         ortresd_url,
         vcs,
+        lifecycle,
         servers,
     })
 }
@@ -593,6 +597,7 @@ async fn serve(
         marketplace: Arc::new(listen.marketplace.clone()),
         search_indexes: Arc::default(),
         vcs,
+        lifecycle: prepared.lifecycle.clone(),
     });
     let app = Router::new()
         .fallback(proxy::handle)
