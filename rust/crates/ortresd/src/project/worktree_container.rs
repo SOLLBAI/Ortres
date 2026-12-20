@@ -2,13 +2,10 @@
 //! Port of apps/server/src/project/worktreeContainer.ts 95 lines
 //! Declarations: parseGitfileTarget, splitNul, makeIsWorktreeContainer
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub fn parse_gitfile_target(contents: &str) -> Option<String> {
-    let first_line = contents
-        .split(|c| c == '\r' || c == '\n')
-        .next()
-        .unwrap_or("");
+    let first_line = contents.split(['\r', '\n']).next().unwrap_or("");
     if !first_line.starts_with("gitdir:") {
         return None;
     }
@@ -36,8 +33,9 @@ fn is_inside(parent: &Path, child: &Path) -> bool {
         Ok(relative) => {
             let rel_str = relative.to_string_lossy().to_string();
             if rel_str.is_empty()
-                || rel_str == ".."
-                || rel_str.starts_with(&format!("..{}", std::path::MAIN_SEPARATOR))
+                || relative
+                    .components()
+                    .any(|part| part == std::path::Component::ParentDir)
             {
                 return false;
             }
@@ -91,7 +89,7 @@ pub async fn is_worktree_container(workspace_root: &str) -> bool {
     // The TS uses ProcessRunner with env = {...unsetInheritedRepositoryEnv(process.env, platform), ...explicitBareRepositoryEnv(process.env, platform)}
     // For Rust, we will use Command with env_remove for GIT_* and set GIT_CEILING_DIRECTORIES? Simplified: just run git with env that unsets GIT_DIR and sets GIT_CEILING_DIRECTORIES empty? Actually explicitBareRepositoryEnv sets GIT_DIR? Let's check TS VcsProcess.ts for that function – but for this port we can run git with env that does not inherit repo env.
 
-    let git = |args: Vec<String>| async {
+    let git = |args: Vec<String>| async move {
         // Simplified env handling: remove GIT_DIR, GIT_WORK_TREE, etc, and set explicit bare repo env
         let mut cmd = tokio::process::Command::new("git");
         cmd.arg("-C").arg(workspace_root);
@@ -132,10 +130,9 @@ pub async fn is_worktree_container(workspace_root: &str) -> bool {
             "HEAD^{commit}".to_string(),
         ])
         .await;
-        let has_commit = match has_commit {
-            Some(v) => v,
-            None => return false,
-        };
+        if has_commit.is_none() {
+            return false;
+        }
         // if hasCommit null return false (already handled)
         let index_path = gitdir_real.join("index");
         let has_index = tokio::fs::try_exists(&index_path).await.unwrap_or(true);
@@ -175,6 +172,7 @@ pub async fn is_worktree_container(workspace_root: &str) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

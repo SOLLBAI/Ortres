@@ -200,9 +200,9 @@ mod process_runner;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
-    pub mod worktree_container;
     #[path = "project_clone_tracker.rs"]
     pub mod project_clone_tracker;
+    pub mod worktree_container;
 }
 mod project_shells;
 mod preview {
@@ -316,8 +316,6 @@ mod speech {
 mod codex_usage_history;
 #[path = "vcs/git_index_stat.rs"]
 mod git_index_stat;
-#[path = "environment/server_environment_label.rs"]
-mod server_environment_label;
 #[path = "environment/server_environment_label.rs"]
 mod server_environment_label;
 #[path = "environment/server_environment_machine.rs"]
