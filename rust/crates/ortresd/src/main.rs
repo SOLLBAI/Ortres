@@ -360,6 +360,8 @@ mod task_folder;
 mod task_rollup;
 #[path = "team/team_move.rs"]
 mod team_move;
+#[path = "team/team_document/mod.rs"]
+mod team_document;
 mod team_workspace;
 mod terminal_history;
 mod terminal_process;
