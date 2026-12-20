@@ -90,6 +90,8 @@ mod forge {
         #[path = "server_azure_dev_ops_issue_json/to_reactions.rs"]
         pub mod server_azure_dev_ops_issue_json_to_reactions;
         pub mod server_azure_dev_ops_pull_requests;
+        #[path = "server_azure_dev_ops_cli/mod.rs"]
+        pub mod server_azure_dev_ops_cli;
         pub mod shared_icon;
     }
     pub mod source_control_bitbucket {
