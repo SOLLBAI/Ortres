@@ -6,6 +6,7 @@
 use std::fmt;
 
 pub mod linux_cgroup;
+pub mod process_tree;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AcpProcessGroupTerminationError {
