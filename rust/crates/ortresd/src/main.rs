@@ -703,6 +703,8 @@ mod triage_prompt;
 mod webhook_filter;
 mod zip_archive;
 mod text_generation {
+    #[path = "text_generation_presets.rs"]
+    pub mod text_generation_presets;
     #[path = "text_generator_drivers.rs"]
     pub mod text_generator_drivers;
 }
