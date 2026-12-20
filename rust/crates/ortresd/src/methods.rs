@@ -17,6 +17,7 @@ const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
 const GET_INFERENCE_USAGE: &str = "server.getInferenceUsage";
 const GET_USAGE_SUMMARY: &str = "server.getUsageSummary";
+const REFRESH_USAGE_RATES: &str = "server.refreshUsageRates";
 const PEER_LINK_NAMES: &str = "peerLinks.names";
 const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
 const BROWSE: &str = "filesystem.browse";
@@ -49,6 +50,7 @@ const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const GET_SETTINGS: &str = "server.getSettings";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
+const SUBSCRIBE_SERVER_LIFECYCLE: &str = "subscribeServerLifecycle";
 const VCS_REFRESH_STATUS: &str = "vcs.refreshStatus";
 const VCS_CREATE_REF: &str = "vcs.createRef";
 const VCS_INIT: &str = "vcs.init";
@@ -94,6 +96,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS) => {
                         payload.is_some_and(Value::is_object)
                     }
+                    Some(SUBSCRIBE_SERVER_LIFECYCLE) => payload.is_some_and(Value::is_object),
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
                     Some(GET_THREAD_TITLES | GET_THREAD_LINK_METADATA) => {
                         payload.is_some_and(is_valid_thread_ids)
@@ -180,6 +183,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     }),
                     Some(GET_USAGE_SUMMARY) => {
                         payload.is_some_and(crate::usage_summary::is_valid_input)
+                    }
+                    Some(REFRESH_USAGE_RATES) => {
+                        payload.is_some_and(crate::server_refresh_usage_rates::is_valid_input)
                     }
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
@@ -437,6 +443,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | GET_THREAD_INFERENCE_REQUEST
             | GET_INFERENCE_USAGE
             | GET_USAGE_SUMMARY
+            | REFRESH_USAGE_RATES
             | PEER_LINK_NAMES
             | LIST_IGNORED_FILES
             | BROWSE
@@ -731,6 +738,9 @@ pub fn router(
     let usage_summary_files = state.files.clone();
     let usage_summary_db = state.db.clone();
     let usage_summary_vcs = state.vcs.clone();
+    let refresh_rates_scopes = scopes.clone();
+    let refresh_rates_cache = Arc::new(crate::server_refresh_usage_rates::RatesCache::default());
+    let refresh_rates_state_dir = state.files.server.state_dir.clone();
     let usage_db = db.clone();
     let peer_scopes = scopes.clone();
     let peer_db = db.clone();
@@ -818,7 +828,35 @@ pub fn router(
     let switch_ref_scopes = scopes.clone();
     let switch_ref_vcs = state.vcs.clone();
     let switch_ref_git = git.clone();
+    let lifecycle_scopes = scopes.clone();
+    let lifecycle = state.lifecycle.clone();
     Router::new()
+        .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
+            if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
+                return futures::stream::once(async { Err(failure) }).boxed();
+            }
+            // Subscribe before reading the snapshot so no publish can fall between them.
+            let live = lifecycle.stream();
+            let snapshot = lifecycle.snapshot();
+            let mut events = snapshot.events;
+            events.sort_by_key(|event| {
+                event
+                    .get("sequence")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default()
+            });
+            let snapshot_sequence = snapshot.sequence;
+            let initial = futures::stream::iter(events.into_iter().map(|event| Ok(vec![event])));
+            let live = live
+                .filter(move |event| {
+                    let sequence = event.get("sequence").and_then(Value::as_u64);
+                    futures::future::ready(
+                        sequence.is_some_and(|sequence| sequence > snapshot_sequence),
+                    )
+                })
+                .map(|event| Ok(vec![event]));
+            initial.chain(live).boxed()
+        })
         .stream(SUBSCRIBE_VCS_STATUS, move |payload, _| {
             if let Err(failure) = require_scope(&status_scopes, "orchestration:read") {
                 return futures::stream::once(async { Err(failure) }).boxed();
@@ -1497,6 +1535,20 @@ pub fn router(
             }
             .boxed()
         })
+        .unary(REFRESH_USAGE_RATES, move |_payload, _| {
+            let scopes = refresh_rates_scopes.clone();
+            let cache = refresh_rates_cache.clone();
+            let state_dir = refresh_rates_state_dir.clone();
+            async move {
+                require_scope(&scopes, "diagnostics:read")?;
+                tokio::task::spawn_blocking(move || cache.pricing(&state_dir))
+                    .await
+                    .ok()
+                    .flatten()
+                    .ok_or_else(unsupported)
+            }
+            .boxed()
+        })
         .unary(GET_THREAD_INFERENCE_REQUEST, move |payload, _| {
             let scopes = inference_scopes.clone();
             let db = db.clone();
@@ -1727,6 +1779,17 @@ mod tests {
         assert!(is_local(&request(input("2026-03-01")), &session));
         assert!(!is_local(&request(json!(null)), &session));
         assert!(may_hand_back(GET_USAGE_SUMMARY));
+    }
+
+    #[test]
+    fn refresh_usage_rates_takes_object_payloads_only() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": REFRESH_USAGE_RATES, "payload": payload, "headers": [] });
+        assert!(is_local(&request(json!({})), &session));
+        assert!(!is_local(&request(json!(null)), &session));
+        assert!(!is_local(&request(json!([])), &session));
+        // The handler loads saved rates or hands back.
+        assert!(may_hand_back(REFRESH_USAGE_RATES));
     }
 
     #[test]
