@@ -108,7 +108,13 @@ pub fn parse_skill_frontmatter(contents: &str) -> Frontmatter {
     // FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/
     // Remove BOM \uFEFF at start
     let contents = contents.trim_start_matches('\u{feff}');
-    let re = regex::Regex::new(r"(?s)^---\r?\n(.*?)\r?\n---(?:\r?\n|$)").unwrap();
+    static FRONTMATTER: std::sync::LazyLock<Option<regex::Regex>> =
+        std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?s)^---\r?\n(.*?)\r?\n---(?:\r?\n|$)").ok()
+        });
+    let Some(re) = FRONTMATTER.as_ref() else {
+        return Frontmatter::default();
+    };
     let caps = match re.captures(contents) {
         Some(c) => c,
         None => return Frontmatter::default(),
@@ -120,19 +126,13 @@ pub fn parse_skill_frontmatter(contents: &str) -> Frontmatter {
     let mut frontmatter = Frontmatter::default();
     for line in yaml_str.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with("name:") {
-            let val = trimmed["name:".len()..]
-                .trim()
-                .trim_matches(|c| c == '"' || c == '\'')
-                .trim();
+        if let Some(rest) = trimmed.strip_prefix("name:") {
+            let val = rest.trim().trim_matches(|c| c == '"' || c == '\'').trim();
             if !val.is_empty() {
                 frontmatter.name = Some(val.to_string());
             }
-        } else if trimmed.starts_with("description:") {
-            let val = trimmed["description:".len()..]
-                .trim()
-                .trim_matches(|c| c == '"' || c == '\'')
-                .trim();
+        } else if let Some(rest) = trimmed.strip_prefix("description:") {
+            let val = rest.trim().trim_matches(|c| c == '"' || c == '\'').trim();
             if !val.is_empty() {
                 frontmatter.description = Some(val.to_string());
             }
@@ -256,15 +256,14 @@ pub async fn import_library_skill(input: ImportInput) -> Result<LibrarySkill, St
     };
 
     let destination = library_skills_directory(&input.base_directory).join(&name);
-    if input.force != Some(true) {
-        if read_file_or_null(&destination.join(SKILL_FILE_NAME).to_string_lossy())
+    if input.force != Some(true)
+        && read_file_or_null(&destination.join(SKILL_FILE_NAME).to_string_lossy())
             .await
             .is_some()
-        {
-            return Err(format!(
-                "Skill {name} already exists. Replace it or remove it first."
-            ));
-        }
+    {
+        return Err(format!(
+            "Skill {name} already exists. Replace it or remove it first."
+        ));
     }
 
     // Copy beside the skills folder, then swap in, so a failed import leaves nothing behind and a forced import from the destination itself still has its source while copying.
@@ -289,7 +288,9 @@ pub async fn import_library_skill(input: ImportInput) -> Result<LibrarySkill, St
         )
         .await?;
         let _ = tokio::fs::remove_dir_all(&destination).await;
-        let _ = tokio::fs::create_dir_all(destination.parent().unwrap()).await;
+        if let Some(parent) = destination.parent() {
+            let _ = tokio::fs::create_dir_all(parent).await;
+        }
         tokio::fs::rename(&staging, &destination)
             .await
             .map_err(|e| e.to_string())?;
@@ -459,8 +460,7 @@ pub async fn sync_skills_to_directory(
     for skill in &skills {
         let target = Path::new(target_directory).join(&skill.name);
         let target_str = target.to_string_lossy().to_string();
-        let stats = tokio::fs::symlink_metadata(&target).await.ok();
-        if stats.is_none() {
+        let Ok(stats) = tokio::fs::symlink_metadata(&target).await else {
             // symlink
             #[cfg(windows)]
             {
@@ -472,8 +472,7 @@ pub async fn sync_skills_to_directory(
             }
             linked.push(skill.name.clone());
             continue;
-        }
-        let stats = stats.unwrap();
+        };
         if !stats.is_symlink() {
             skipped.push(SkippedSkill {
                 name: skill.name.clone(),
@@ -492,10 +491,9 @@ pub async fn sync_skills_to_directory(
             });
             continue;
         }
-        let _ = tokio::fs::remove_file(&target)
-            .await
-            .or_else(|_| tokio::fs::remove_dir_all(&target).await)
-            .await;
+        if tokio::fs::remove_file(&target).await.is_err() {
+            let _ = tokio::fs::remove_dir_all(&target).await;
+        }
         #[cfg(windows)]
         {
             let _ = tokio::fs::symlink_dir(&skill.directory, &target).await;
@@ -535,10 +533,9 @@ pub async fn sync_skills_to_directory(
         if !points_into_library(&target_str, &library_real).await {
             continue;
         }
-        let _ = tokio::fs::remove_file(&target)
-            .await
-            .or_else(|_| tokio::fs::remove_dir_all(&target).await)
-            .await;
+        if tokio::fs::remove_file(&target).await.is_err() {
+            let _ = tokio::fs::remove_dir_all(&target).await;
+        }
         removed.push(entry.file_name().to_string_lossy().to_string());
     }
 
@@ -551,6 +548,7 @@ pub async fn sync_skills_to_directory(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -608,7 +606,7 @@ mod tests {
         let front3 = parse_skill_frontmatter(content_empty);
         assert!(front3.name.is_none());
 
-        let content_with_bom = format!("\u{feff}---\nname: Bom Skill\n---\n");
+        let content_with_bom = "\u{feff}---\nname: Bom Skill\n---\n".to_string();
         let front4 = parse_skill_frontmatter(&content_with_bom);
         assert_eq!(front4.name, Some("Bom Skill".to_string()));
     }
