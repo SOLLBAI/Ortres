@@ -1,0 +1,40 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "tabId": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "expression": {
+        "type": "string",
+        "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+        "minLength": 1,
+        "maxLength": 64000
+      },
+      "awaitPromise": {
+        "anyOf": [
+          {
+            "type": "boolean",
+            "description": "Default true."
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "expression"
+    ],
+    "additionalProperties": true
+  },
+  "definitions": {}
+}

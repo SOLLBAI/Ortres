@@ -1,0 +1,34 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "level": {
+        "type": "string"
+      },
+      "text": {
+        "type": "string"
+      },
+      "timestamp": {
+        "type": "string"
+      },
+      "source": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "level",
+      "text",
+      "timestamp"
+    ],
+    "additionalProperties": true
+  },
+  "definitions": {}
+}

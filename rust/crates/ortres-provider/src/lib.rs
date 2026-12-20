@@ -63,12 +63,17 @@ pub mod opencode_usage;
 pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
 pub mod pi_rpc;
+pub mod provider_adapter_error;
 pub mod provider_acp_registry {
+    #[path = "server_acp_registry_support/mod.rs"]
+    pub mod server_acp_registry_support;
     pub mod server_authentication_state;
     pub mod server_copilot_acp;
     #[path = "server_devin_acp.rs"]
     pub mod server_devin_acp;
     pub mod server_droid_acp;
+    pub mod server_kilo_usage;
+    pub mod server_kimi_acp;
     pub mod server_learned_model_options;
     pub mod server_mcp_transport;
     pub mod server_omp_acp;
@@ -81,6 +86,8 @@ pub mod provider_cursor {
     pub mod server_api_key;
     #[path = "server_auth/mod.rs"]
     pub mod server_auth;
+    #[path = "server_credential_store.rs"]
+    pub mod server_credential_store;
     pub mod server_cursor_account_reader;
     pub mod server_cursor_sdk;
     #[path = "server_sdk.rs"]
@@ -102,11 +109,13 @@ pub mod provider_grok {
     #[path = "server_acp_support.rs"]
     pub mod server_acp_support;
     pub mod server_probe_environment;
+    pub mod server_usage_limits;
 }
 pub mod provider_muse {
     pub mod server_usage_limits;
 }
 pub mod provider_omp {
+    pub mod client;
     pub mod settings;
 }
 pub mod provider_options;
