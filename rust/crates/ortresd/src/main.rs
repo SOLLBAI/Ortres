@@ -219,10 +219,10 @@ mod provider {
     }
     #[path = "document_text.rs"]
     pub mod document_text;
-    #[path = "provider_compatibility.rs"]
-    pub mod provider_compatibility;
     #[path = "project_settings_override_sweep.rs"]
     pub mod project_settings_override_sweep;
+    #[path = "provider_compatibility.rs"]
+    pub mod provider_compatibility;
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     #[path = "unavailable_provider_snapshot.rs"]
