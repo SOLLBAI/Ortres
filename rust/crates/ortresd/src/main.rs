@@ -76,6 +76,10 @@ mod forge {
     pub mod ssh {
         pub mod errors;
     }
+    pub mod tailscale {
+        #[allow(clippy::module_inception)]
+        pub mod tailscale;
+    }
     pub mod source_control_azure_devops {
         pub mod server_azure_dev_ops_change_request_template;
         #[path = "server_azure_dev_ops_issue_json/mod.rs"]
