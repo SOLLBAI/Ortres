@@ -1,0 +1,95 @@
+# Long-lived services in ortresd
+
+Phase C moves RPC methods from Node to `ortresd` one group at a time while the Node sidecar
+keeps answering everything Rust does not. Per-method forwarding is safe for pure functions and
+database reads, but not for services that own live state (PTYs, browser tabs, device sessions,
+child processes, peer link secrets) or that are used by Node code other than the RPC handler.
+
+The split plans live in #1440 (C14 terminal) and #1452 (C26 preview, devices, local engines,
+cloud relay, peer links, resource monitor). This page records the rule that constrains how
+those phases may be cut.
+
+## One owner per live service
+
+A service with live state must be owned by exactly one process. Moving a subset of its RPC
+methods to Rust while Node still runs the service creates two independent states:
+
+- Terminal sessions are read and mutated outside RPC by `ThreadSettlementService`,
+  `ThreadLaunchService`, `ResourceCleanupService`, `ProjectSetupScriptRunner`, `storageCleanup`
+  and `restoreMissingWorktree` (`closeOnSettle`, `closeIdle`, `hasActiveSubprocess`, the workspace
+  lease). A Rust `terminal.open` racing a Node worktree restore also bypasses Node's in-process
+  `withWorkspaceLease`, which is not a cross-process lock.
+- `PreviewManager`'s tab registry and `serverEpoch` are shared with MCP preview automation and
+  resource cleanup; `ServerBrowser` owns the Playwright/CDP runtime and the on-disk profile
+  catalog behind `preview.reportProfiles` and `preview.clearProfile`.
+- `DeviceService` backs the device MCP toolkit, the authenticated `/api/device-hub` proxy and
+  resource cleanup. Its toolchain deliberately runs npm/Node tools (`expo-device-hub`,
+  `agent-device`); Rust should orchestrate those tools, not replace them.
+- `LocalEngineManager` owns spawned engine processes and log rings, and `saveConfig` writes
+  server settings.
+- `ResourceMonitor` merges the native monitor child with the desktop host channel and is read by
+  terminal subprocess inspection, diagnostics, provider attribution and background power policy.
+- `PeerLinks`, `PeerThreadRelay`, `PeerLinkRequests` and the pairing issuer depend on the secret
+  store, auth sessions, orchestration turn items/notifications and the MCP OAuth endpoint.
+- `RelayClient` status/install is part of the same lifecycle as `CloudLink` and
+  `RelayClientLedger`; installing or resolving the relay client without the tunnel owner leaves
+  the two disagreeing about which process is active.
+
+When a service is shared, the first task is the ownership decision, not the RPC handler. Either
+the whole service moves to Rust (and Node consumers are migrated or call Rust over an internal
+channel, as `VcsStatusBroadcaster` does), or the RPCs stay forwarded until the service moves.
+There is no safe middle state.
+
+## State that outlives a process
+
+Terminal history logs and the preview profile catalog are files in the server state directory.
+Two writers corrupt history replay and profile state even when no RPC overlaps. File ownership
+must switch in the same change as the service ownership; existing files must stay readable so
+users keep their terminal history and browser profiles.
+
+`serverEpoch` in preview tab ids is generated once per process and returned by `preview.list`.
+Clients persist tab ids with that epoch, so the RPCs that mint and list preview tabs cannot move
+independently of the service that stamps them.
+
+## External processes and platform binaries
+
+Several C26 services are mostly orchestration around binaries Rust does not own: the Node/npm
+device toolchain, `cloudflared` downloads (pinned version and checksums in
+`packages/shared/src/relayClient.ts`), local inference engine binaries, and the native
+resource-monitor binary that is already Rust. The Rust port must keep the same pinned versions,
+checksums, install locks and timeouts. Any new outbound request from Rust is governed by
+`docs/user/network-calls.md`.
+
+`DesktopHostChannel` (resource monitor) and `DesktopBrowserChannel` (preview) carry Electron's
+private pipe protocol. Their Rust counterparts need a native-app host channel; a headless
+`ortresd` server reports desktop metrics and browser state as unavailable, as the Node server
+does without a desktop host.
+
+## Server-side browser automation
+
+`ServerBrowser` is built on `playwright-core` and drives Chromium over CDP for contexts, pages,
+screencast, downloads, dialogs, PDF and PDF navigation. No allowed Rust crate provides this, so
+porting preview RPCs that touch the server browser requires a decision: implement the required
+CDP subset over the existing WebSocket dependency, or keep the server browser and its dependent
+preview methods in Node. Porting only `PreviewManager` without that decision splits tab state
+from the runtime that emits `PreviewEvent`s.
+
+## Porting order constraints
+
+Pure pieces port independently and should land first: terminal history/wire/sequence/process
+helpers, preview session/page helpers, device action/hub helpers, local engine adapters, resource
+monitor model/binary/native monitor client. Service migrations follow dependencies that already
+freeze state ownership:
+
+| Service | Must follow |
+|---|---|
+| Resource monitor | native monitor client and model/history ports; desktop channel design for headless |
+| Local engines | settings write ownership (C16) |
+| Terminal | Rust ownership of orchestration cleanup and workspace lease, or an internal channel |
+| Preview | CDP decision; PortDiscovery needs terminal/agent process registration |
+| Devices | secret resolution (C15), settings (C16), MCP device toolkit (C23) |
+| Peer links | auth/session and secret store (C15), orchestration writes (C3/C18), MCP endpoint (C23) |
+| Cloud relay | relay client, ledger and `CloudLink` lifecycle moved together |
+
+The per-method R issues are the implementation checklist once a service's owner is settled; they
+are not safe to hand out before that decision.
