@@ -375,6 +375,7 @@ mod workspace;
 #[path = "workspace/workspace_paths.rs"]
 mod workspace_paths;
 mod worktree_thread_ids;
+mod worktrees_directory;
 
 use anyhow::{Context, bail};
 use axum::Router;
