@@ -274,6 +274,64 @@ fn normalize_path_entry(entry: &str, platform: &str) -> String {
     }
 }
 
+fn normalize_path_entry_for_comparison(entry: &str, platform: &str) -> String {
+    let normalized = normalize_path_entry(entry, platform);
+    if platform == "win32" {
+        normalized.to_lowercase()
+    } else {
+        normalized
+    }
+}
+
+fn sanitize_path_entry(entry: &str, platform: &str) -> String {
+    if platform == "win32" {
+        entry.replace('"', "")
+    } else {
+        entry.to_owned()
+    }
+}
+
+/// `mergePathValues`.
+pub fn merge_path_values(
+    preferred_path: Option<&str>,
+    inherited_path: Option<&str>,
+    platform: &str,
+) -> Option<String> {
+    let delimiter = if platform == "win32" { ";" } else { ":" };
+    let mut merged: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for raw_value in [preferred_path, inherited_path] {
+        let Some(raw_value) = raw_value.filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        for entry in raw_value.split(delimiter) {
+            let sanitized = sanitize_path_entry(&trim_path_entry(entry, platform), platform);
+            if sanitized.is_empty() {
+                continue;
+            }
+            let normalized = normalize_path_entry_for_comparison(&sanitized, platform);
+            if normalized.is_empty() || seen.contains(&normalized) {
+                continue;
+            }
+            seen.insert(normalized);
+            merged.push(sanitized);
+        }
+    }
+    if merged.is_empty() {
+        None
+    } else {
+        Some(merged.join(delimiter))
+    }
+}
+
+/// `readEnvPath`.
+pub(crate) fn read_env_path(env: &HashMap<String, String>) -> Option<String> {
+    env.get("PATH")
+        .or_else(|| env.get("Path"))
+        .or_else(|| env.get("path"))
+        .cloned()
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -614,5 +672,58 @@ mod tests {
             "C:\\Program Files"
         );
         assert_eq!(normalize_path_entry("/opt/bin\"", "linux"), "/opt/bin\"");
+    }
+
+    #[test]
+    fn merge_path_values_sanitizes_and_dedupes_windows_entries_while_preserving_preferred_order() {
+        assert_eq!(
+            merge_path_values(
+                Some("C:\\Users\\testuser\\AppData\\Roaming\\npm;\"C:\\Program Files\\nodejs\""),
+                Some("c:\\users\\testuser\\appdata\\roaming\\npm;C:\\Windows\\System32"),
+                "win32",
+            ),
+            Some(
+                "C:\\Users\\testuser\\AppData\\Roaming\\npm;C:\\Program Files\\nodejs;C:\\Windows\\System32"
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn merge_path_values_removes_stray_quotes_from_windows_entries() {
+        assert_eq!(
+            merge_path_values(
+                Some("C:\\Windows\\System32;C:\\cloudflared.exe;C:\";C:\\Program Files\\nodejs"),
+                None,
+                "win32",
+            ),
+            Some(
+                "C:\\Windows\\System32;C:\\cloudflared.exe;C:;C:\\Program Files\\nodejs".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn merge_path_values_dedupes_case_sensitively_on_posix() {
+        assert_eq!(
+            merge_path_values(
+                Some("/usr/local/bin:/usr/bin"),
+                Some("/usr/bin:/USR/BIN"),
+                "linux",
+            ),
+            Some("/usr/local/bin:/usr/bin:/USR/BIN".to_owned())
+        );
+        assert_eq!(
+            merge_path_values(
+                Some("/opt/bin :/opt/bin"),
+                Some("/opt/bin :/usr/bin"),
+                "linux",
+            ),
+            Some("/opt/bin :/opt/bin:/usr/bin".to_owned())
+        );
+        assert_eq!(
+            merge_path_values(Some("/opt/bin\""), Some("/opt/bin"), "linux"),
+            Some("/opt/bin\":/opt/bin".to_owned())
+        );
     }
 }
