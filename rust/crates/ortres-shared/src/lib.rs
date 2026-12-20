@@ -48,6 +48,7 @@ pub mod markdown_frontmatter;
 pub mod markdown_github_alerts;
 pub mod markdown_ordered_list_numbers;
 pub mod markdown_windows_paths;
+pub mod managed_policy_file;
 pub mod mcp_response_payloads;
 pub mod media_preview;
 pub mod native_sqlite_worker;
