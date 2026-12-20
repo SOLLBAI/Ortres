@@ -196,5 +196,6 @@ mod provider_opencode {
     pub mod server_tool_items;
     pub mod server_usage_limits;
     pub mod server_v2_usage_limits;
+    pub mod server_version_probe;
     pub mod settings;
 }
