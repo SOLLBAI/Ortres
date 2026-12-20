@@ -1,0 +1,70 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "tabId": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "text": {
+        "type": "string"
+      },
+      "selector": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "locator": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "clear": {
+        "anyOf": [
+          {
+            "type": "boolean",
+            "description": "Clear the input first. Default false."
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "timeoutMs": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "maximum": 60000,
+            "exclusiveMinimum": 0
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Default 15000."
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "additionalProperties": true
+  },
+  "definitions": {}
+}

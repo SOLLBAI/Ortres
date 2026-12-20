@@ -4292,6 +4292,8 @@ pub enum ServerGetConfigSuccessKeybindingsItemVariant0CommandVariant0 {
     PullRequestCopyNumber,
     #[serde(rename = "diff.toggle")]
     DiffToggle,
+    #[serde(rename = "issues.open")]
+    IssuesOpen,
     #[serde(rename = "preview.toggle")]
     PreviewToggle,
     #[serde(rename = "preview.refresh")]
@@ -5445,6 +5447,13 @@ pub struct ServerGetConfigSuccessProvidersItemVariant0ModelsItem {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub supports_text_generation: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "unavailableReason",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unavailable_reason: ::std::option::Option<::std::option::Option<::std::string::String>>,
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
@@ -6304,6 +6313,13 @@ pub struct ServerGetConfigSuccessProvidersItemVariant0WorkspaceSnapshotsItemMode
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub supports_text_generation: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "unavailableReason",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unavailable_reason: ::std::option::Option<::std::option::Option<::std::string::String>>,
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
@@ -17849,6 +17865,8 @@ pub enum ServerGetUsageSummarySuccessBucketsItemVariant0Provider {
     Cursor,
     #[serde(rename = "opencode")]
     Opencode,
+    #[serde(rename = "kilo")]
+    Kilo,
     #[serde(rename = "antigravity")]
     Antigravity,
     #[serde(rename = "pi")]
@@ -18100,6 +18118,8 @@ pub enum ServerGetUsageSummarySuccessSourcesItemVariant0FingerprintProvider {
     Cursor,
     #[serde(rename = "opencode")]
     Opencode,
+    #[serde(rename = "kilo")]
+    Kilo,
     #[serde(rename = "antigravity")]
     Antigravity,
     #[serde(rename = "pi")]
@@ -22176,6 +22196,1805 @@ pub struct ServerProbeSuccess {
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
+///`ServerProvider`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProvider {
+    #[serde(
+        rename = "accentColor",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub accent_color: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub auth: ServerProviderAuth,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub availability: ::std::option::Option<::std::option::Option<ServerProviderAvailability>>,
+    #[serde(
+        rename = "badgeLabel",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub badge_label: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "catalogDigest",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub catalog_digest: ::std::option::Option<::std::string::String>,
+    #[serde(rename = "checkedAt")]
+    pub checked_at: ::std::string::String,
+    #[serde(
+        rename = "compatibilityAdvisory",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub compatibility_advisory: ::std::option::Option<ServerProviderCompatibilityAdvisory>,
+    #[serde(
+        rename = "configurableProviders",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub configurable_providers: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub continuation: ::std::option::Option<::std::option::Option<ServerProviderContinuation>>,
+    #[serde(
+        rename = "displayName",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub display_name: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub driver: ::std::string::String,
+    pub enabled: bool,
+    #[serde(
+        rename = "iconUrl",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub icon_url: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub inference: ::std::option::Option<ServerProviderInference>,
+    #[serde(
+        rename = "inferenceServerId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub inference_server_id: ::std::option::Option<::std::string::String>,
+    pub installed: bool,
+    #[serde(
+        rename = "installedVersion",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub installed_version: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(rename = "instanceId")]
+    pub instance_id: ::std::string::String,
+    #[serde(
+        rename = "loadedCatalogDigest",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub loaded_catalog_digest: ::std::option::Option<::std::string::String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub message: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub models: ::std::vec::Vec<ServerProviderModelsItem>,
+    #[serde(
+        rename = "modelsRetained",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub models_retained: ::std::option::Option<bool>,
+    #[serde(
+        rename = "nativeSessions",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub native_sessions: ::std::option::Option<::std::option::Option<ServerProviderNativeSessions>>,
+    #[serde(
+        rename = "reportsContextWindow",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub reports_context_window: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "runtimePaths",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub runtime_paths: ::std::option::Option<ServerProviderRuntimePaths>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub setup: ::std::option::Option<::std::option::Option<ServerProviderSetup>>,
+    #[serde(
+        rename = "showInteractionModeToggle",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub show_interaction_mode_toggle: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub skills:
+        ::std::option::Option<::std::option::Option<::std::vec::Vec<ServerProviderSkillsItem>>>,
+    #[serde(
+        rename = "slashCommands",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub slash_commands: ::std::option::Option<
+        ::std::option::Option<::std::vec::Vec<ServerProviderSlashCommandsItem>>,
+    >,
+    pub status: ServerProviderStatus,
+    #[serde(
+        rename = "subProviders",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub sub_providers: ::std::option::Option<
+        ::std::option::Option<::std::vec::Vec<ServerProviderSubProvidersItem>>,
+    >,
+    #[serde(
+        rename = "supportedRuntimeModes",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub supported_runtime_modes: ::std::option::Option<
+        ::std::option::Option<::std::vec::Vec<ServerProviderSupportedRuntimeModesItem>>,
+    >,
+    #[serde(
+        rename = "supportsConversationRollback",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub supports_conversation_rollback: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "supportsTextGeneration",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub supports_text_generation: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "unavailableReason",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unavailable_reason: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "updateRequiredModels",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub update_required_models:
+        ::std::option::Option<::std::vec::Vec<ServerProviderUpdateRequiredModelsItem>>,
+    #[serde(
+        rename = "updateState",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub update_state: ::std::option::Option<ServerProviderUpdateState>,
+    #[serde(
+        rename = "usageLimits",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub usage_limits: ::std::option::Option<::std::option::Option<ServerProviderUsageLimits>>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub version: ::std::option::Option<::std::string::String>,
+    #[serde(
+        rename = "versionAdvisory",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub version_advisory: ::std::option::Option<ServerProviderVersionAdvisory>,
+    #[serde(
+        rename = "workspaceRescannedAt",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub workspace_rescanned_at: ::std::option::Option<::std::string::String>,
+    #[serde(
+        rename = "workspaceSnapshots",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub workspace_snapshots:
+        ::std::option::Option<::std::vec::Vec<ServerProviderWorkspaceSnapshotsItem>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderAuth`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderAuth {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub action: ::std::option::Option<::std::option::Option<ServerProviderAuthAction>>,
+    #[serde(
+        rename = "canLogout",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub can_logout: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub email: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub endpoint: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub label: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "profileId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub profile_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub status: ServerProviderAuthStatus,
+    #[serde(
+        rename = "subscriptionSharing",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub subscription_sharing: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "type",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub type_: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "workspaceId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub workspace_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderAuthAction`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderAuthAction {
+    #[serde(
+        rename = "createdAt",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub created_at: ::std::option::Option<ServerProviderAuthActionCreatedAt>,
+    #[serde(rename = "elicitationId")]
+    pub elicitation_id: ::std::string::String,
+    #[serde(
+        rename = "expiresAt",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub expires_at: ::std::option::Option<ServerProviderAuthActionExpiresAt>,
+    pub message: ServerProviderAuthActionMessage,
+    pub url: ServerProviderAuthActionUrl,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderAuthActionCreatedAt`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct ServerProviderAuthActionCreatedAt(::std::string::String);
+impl ::std::ops::Deref for ServerProviderAuthActionCreatedAt {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<ServerProviderAuthActionCreatedAt> for ::std::string::String {
+    fn from(value: ServerProviderAuthActionCreatedAt) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for ServerProviderAuthActionCreatedAt {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ServerProviderAuthActionCreatedAt {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ServerProviderAuthActionCreatedAt {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`ServerProviderAuthActionExpiresAt`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct ServerProviderAuthActionExpiresAt(::std::string::String);
+impl ::std::ops::Deref for ServerProviderAuthActionExpiresAt {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<ServerProviderAuthActionExpiresAt> for ::std::string::String {
+    fn from(value: ServerProviderAuthActionExpiresAt) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for ServerProviderAuthActionExpiresAt {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ServerProviderAuthActionExpiresAt {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ServerProviderAuthActionExpiresAt {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`ServerProviderAuthActionMessage`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct ServerProviderAuthActionMessage(::std::string::String);
+impl ::std::ops::Deref for ServerProviderAuthActionMessage {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<ServerProviderAuthActionMessage> for ::std::string::String {
+    fn from(value: ServerProviderAuthActionMessage) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for ServerProviderAuthActionMessage {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ServerProviderAuthActionMessage {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ServerProviderAuthActionMessage {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`ServerProviderAuthActionUrl`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct ServerProviderAuthActionUrl(::std::string::String);
+impl ::std::ops::Deref for ServerProviderAuthActionUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<ServerProviderAuthActionUrl> for ::std::string::String {
+    fn from(value: ServerProviderAuthActionUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for ServerProviderAuthActionUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ServerProviderAuthActionUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ServerProviderAuthActionUrl {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`ServerProviderAuthStatus`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderAuthStatus {
+    #[serde(rename = "authenticated")]
+    Authenticated,
+    #[serde(rename = "unauthenticated")]
+    Unauthenticated,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+///`ServerProviderAvailability`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderAvailability {
+    #[serde(rename = "available")]
+    Available,
+    #[serde(rename = "unavailable")]
+    Unavailable,
+}
+///`ServerProviderCompatibilityAdvisory`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderCompatibilityAdvisory {
+    #[serde(
+        rename = "latestVersionStatus",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub latest_version_status:
+        ::std::option::Option<ServerProviderCompatibilityAdvisoryLatestVersionStatus>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub message: ::std::option::Option<::std::string::String>,
+    #[serde(
+        rename = "recommendedRange",
+        deserialize_with = "::std::option::Option::deserialize"
+    )]
+    pub recommended_range: ::std::option::Option<::std::string::String>,
+    #[serde(
+        rename = "recommendedVersion",
+        deserialize_with = "::std::option::Option::deserialize"
+    )]
+    pub recommended_version: ::std::option::Option<::std::string::String>,
+    pub status: ServerProviderCompatibilityAdvisoryStatus,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderCompatibilityAdvisoryLatestVersionStatus`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderCompatibilityAdvisoryLatestVersionStatus {
+    #[serde(rename = "unknown")]
+    Unknown,
+    #[serde(rename = "supported")]
+    Supported,
+    #[serde(rename = "graceful")]
+    Graceful,
+    #[serde(rename = "unsupported")]
+    Unsupported,
+    #[serde(rename = "broken")]
+    Broken,
+}
+///`ServerProviderCompatibilityAdvisoryStatus`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderCompatibilityAdvisoryStatus {
+    #[serde(rename = "unknown")]
+    Unknown,
+    #[serde(rename = "supported")]
+    Supported,
+    #[serde(rename = "graceful")]
+    Graceful,
+    #[serde(rename = "unsupported")]
+    Unsupported,
+    #[serde(rename = "broken")]
+    Broken,
+}
+///`ServerProviderContinuation`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderContinuation {
+    #[serde(rename = "groupKey")]
+    pub group_key: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderInference`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderInference {
+    #[serde(rename = "local")]
+    Local,
+    #[serde(rename = "cloud")]
+    Cloud,
+}
+///`ServerProviderModelsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderModelsItem {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub aliases:
+        ::std::option::Option<::std::option::Option<::std::vec::Vec<::std::string::String>>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub badge: ::std::option::Option<::std::option::Option<ServerProviderModelsItemBadge>>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub capabilities: ::std::option::Option<ServerProviderModelsItemCapabilities>,
+    #[serde(rename = "isCustom")]
+    pub is_custom: bool,
+    #[serde(
+        rename = "isDefault",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub is_default: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "isLegacy",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub is_legacy: ::std::option::Option<::std::option::Option<bool>>,
+    pub name: ::std::string::String,
+    #[serde(
+        rename = "shortName",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub short_name: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub slug: ::std::string::String,
+    #[serde(
+        rename = "subProvider",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub sub_provider: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "supportsTextGeneration",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub supports_text_generation: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "unavailableReason",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unavailable_reason: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderModelsItemBadge`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderModelsItemBadge {
+    #[serde(rename = "new")]
+    New,
+}
+///`ServerProviderModelsItemCapabilities`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderModelsItemCapabilities {
+    #[serde(
+        rename = "optionDescriptors",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub option_descriptors: ::std::option::Option<
+        ::std::option::Option<
+            ::std::vec::Vec<ServerProviderModelsItemCapabilitiesOptionDescriptorsItem>,
+        >,
+    >,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderModelsItemCapabilitiesOptionDescriptorsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum ServerProviderModelsItemCapabilitiesOptionDescriptorsItem {
+    Variant0 {
+        #[serde(
+            rename = "currentValue",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        current_value: ::std::option::Option<::std::option::Option<::std::string::String>>,
+        #[serde(
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+        id: ::std::string::String,
+        label: ::std::string::String,
+        options: ::std::vec::Vec<
+            ServerProviderModelsItemCapabilitiesOptionDescriptorsItemVariant0OptionsItem,
+        >,
+        #[serde(
+            rename = "promptInjectedValues",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        prompt_injected_values:
+            ::std::option::Option<::std::option::Option<::std::vec::Vec<::std::string::String>>>,
+        #[serde(
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        role: ::std::option::Option<
+            ::std::option::Option<
+                ServerProviderModelsItemCapabilitiesOptionDescriptorsItemVariant0Role,
+            >,
+        >,
+        #[serde(rename = "type")]
+        type_: ServerProviderModelsItemCapabilitiesOptionDescriptorsItemVariant0Type,
+        #[serde(flatten)]
+        extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    },
+    Variant1 {
+        #[serde(
+            rename = "currentValue",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        current_value: ::std::option::Option<::std::option::Option<bool>>,
+        #[serde(
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+        id: ::std::string::String,
+        label: ::std::string::String,
+        #[serde(rename = "type")]
+        type_: ServerProviderModelsItemCapabilitiesOptionDescriptorsItemVariant1Type,
+        #[serde(flatten)]
+        extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    },
+}
+///`ServerProviderModelsItemCapabilitiesOptionDescriptorsItemVariant0OptionsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderModelsItemCapabilitiesOptionDescriptorsItemVariant0OptionsItem {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub id: ::std::string::String,
+    #[serde(
+        rename = "isDefault",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub is_default: ::std::option::Option<::std::option::Option<bool>>,
+    pub label: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderModelsItemCapabilitiesOptionDescriptorsItemVariant0Role`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderModelsItemCapabilitiesOptionDescriptorsItemVariant0Role {
+    #[serde(rename = "reasoning")]
+    Reasoning,
+}
+///`ServerProviderModelsItemCapabilitiesOptionDescriptorsItemVariant0Type`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderModelsItemCapabilitiesOptionDescriptorsItemVariant0Type {
+    #[serde(rename = "select")]
+    Select,
+}
+///`ServerProviderModelsItemCapabilitiesOptionDescriptorsItemVariant1Type`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderModelsItemCapabilitiesOptionDescriptorsItemVariant1Type {
+    #[serde(rename = "boolean")]
+    Boolean,
+}
+///`ServerProviderNativeSessions`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderNativeSessions {
+    #[serde(
+        rename = "canDelete",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub can_delete: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(rename = "canList")]
+    pub can_list: bool,
+    #[serde(rename = "canLoad")]
+    pub can_load: bool,
+    #[serde(rename = "canResume")]
+    pub can_resume: bool,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderRuntimePaths`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderRuntimePaths {
+    #[serde(rename = "homePath")]
+    pub home_path: ::std::string::String,
+    #[serde(
+        rename = "shadowHomePath",
+        deserialize_with = "::std::option::Option::deserialize"
+    )]
+    pub shadow_home_path: ::std::option::Option<::std::string::String>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderSetup`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderSetup {
+    #[serde(rename = "canAuthenticate")]
+    pub can_authenticate: bool,
+    #[serde(rename = "canInstall")]
+    pub can_install: bool,
+    #[serde(
+        rename = "documentationUrl",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub documentation_url: ::std::option::Option<::std::string::String>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderSkillsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderSkillsItem {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "displayName",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub display_name: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub enabled: bool,
+    pub name: ::std::string::String,
+    pub path: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub scope: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "shortDescription",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub short_description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "userInvocable",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub user_invocable: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "userInvocationOnly",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub user_invocation_only: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderSlashCommandsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderSlashCommandsItem {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub input: ::std::option::Option<::std::option::Option<ServerProviderSlashCommandsItemInput>>,
+    pub name: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderSlashCommandsItemInput`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderSlashCommandsItemInput {
+    pub hint: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderStatus`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderStatus {
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "warning")]
+    Warning,
+    #[serde(rename = "error")]
+    Error,
+    #[serde(rename = "disabled")]
+    Disabled,
+}
+///`ServerProviderSubProvidersItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderSubProvidersItem {
+    pub name: ::std::string::String,
+    #[serde(
+        rename = "unavailableReason",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unavailable_reason: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderSupportedRuntimeModesItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum ServerProviderSupportedRuntimeModesItem {
+    Variant0(ServerProviderSupportedRuntimeModesItemVariant0),
+    Variant1(::serde_json::Value),
+}
+impl ::std::convert::From<ServerProviderSupportedRuntimeModesItemVariant0>
+    for ServerProviderSupportedRuntimeModesItem
+{
+    fn from(value: ServerProviderSupportedRuntimeModesItemVariant0) -> Self {
+        Self::Variant0(value)
+    }
+}
+impl ::std::convert::From<::serde_json::Value> for ServerProviderSupportedRuntimeModesItem {
+    fn from(value: ::serde_json::Value) -> Self {
+        Self::Variant1(value)
+    }
+}
+///`ServerProviderSupportedRuntimeModesItemVariant0`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderSupportedRuntimeModesItemVariant0 {
+    #[serde(rename = "approval-required")]
+    ApprovalRequired,
+    #[serde(rename = "auto-accept-edits")]
+    AutoAcceptEdits,
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "full-access")]
+    FullAccess,
+}
+///`ServerProviderUpdateRequiredModelsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderUpdateRequiredModelsItem {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub badge:
+        ::std::option::Option<::std::option::Option<ServerProviderUpdateRequiredModelsItemBadge>>,
+    #[serde(rename = "minVersion")]
+    pub min_version: ::std::string::String,
+    pub name: ::std::string::String,
+    pub slug: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderUpdateRequiredModelsItemBadge`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderUpdateRequiredModelsItemBadge {
+    #[serde(rename = "new")]
+    New,
+}
+///`ServerProviderUpdateState`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderUpdateState {
+    #[serde(
+        rename = "finishedAt",
+        deserialize_with = "::std::option::Option::deserialize"
+    )]
+    pub finished_at: ::std::option::Option<::std::string::String>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub message: ::std::option::Option<::std::string::String>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub output: ::std::option::Option<ServerProviderUpdateStateOutput>,
+    #[serde(
+        rename = "startedAt",
+        deserialize_with = "::std::option::Option::deserialize"
+    )]
+    pub started_at: ::std::option::Option<::std::string::String>,
+    pub status: ServerProviderUpdateStateStatus,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderUpdateStateOutput`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct ServerProviderUpdateStateOutput(::std::string::String);
+impl ::std::ops::Deref for ServerProviderUpdateStateOutput {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<ServerProviderUpdateStateOutput> for ::std::string::String {
+    fn from(value: ServerProviderUpdateStateOutput) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for ServerProviderUpdateStateOutput {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 10000usize {
+            return Err("longer than 10000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ServerProviderUpdateStateOutput {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ServerProviderUpdateStateOutput {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`ServerProviderUpdateStateStatus`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderUpdateStateStatus {
+    #[serde(rename = "idle")]
+    Idle,
+    #[serde(rename = "queued")]
+    Queued,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "succeeded")]
+    Succeeded,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "unchanged")]
+    Unchanged,
+}
+///`ServerProviderUsageLimits`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderUsageLimits {
+    #[serde(rename = "checkedAt")]
+    pub checked_at: ::std::string::String,
+    #[serde(
+        rename = "credentialFingerprint",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub credential_fingerprint: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "externalUsage",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub external_usage:
+        ::std::option::Option<::std::option::Option<ServerProviderUsageLimitsExternalUsage>>,
+    #[serde(
+        rename = "resetCredits",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub reset_credits:
+        ::std::option::Option<::std::option::Option<ServerProviderUsageLimitsResetCredits>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unavailable:
+        ::std::option::Option<::std::option::Option<ServerProviderUsageLimitsUnavailable>>,
+    pub windows: ::std::vec::Vec<ServerProviderUsageLimitsWindowsItem>,
+    #[serde(
+        rename = "zeroSpendCap",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub zero_spend_cap: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderUsageLimitsExternalUsage`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderUsageLimitsExternalUsage {
+    pub label: ::std::string::String,
+    pub url: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderUsageLimitsResetCredits`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderUsageLimitsResetCredits {
+    #[serde(rename = "availableCount")]
+    pub available_count: i64,
+    #[serde(
+        rename = "nextCreditId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub next_credit_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "nextExpiresAt",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub next_expires_at: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub options: ::std::option::Option<
+        ::std::option::Option<::std::vec::Vec<ServerProviderUsageLimitsResetCreditsOptionsItem>>,
+    >,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderUsageLimitsResetCreditsOptionsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum ServerProviderUsageLimitsResetCreditsOptionsItem {
+    Variant0 {
+        #[serde(rename = "availableCount")]
+        available_count: i64,
+        #[serde(rename = "creditId")]
+        credit_id: ::std::string::String,
+        description: ::std::string::String,
+        #[serde(
+            rename = "expiresAt",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        expires_at: ::std::option::Option<::std::option::Option<::std::string::String>>,
+        label: ::std::string::String,
+        #[serde(flatten)]
+        extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    },
+    Variant1(::serde_json::Value),
+}
+impl ::std::convert::From<::serde_json::Value>
+    for ServerProviderUsageLimitsResetCreditsOptionsItem
+{
+    fn from(value: ::serde_json::Value) -> Self {
+        Self::Variant1(value)
+    }
+}
+///`ServerProviderUsageLimitsUnavailable`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderUsageLimitsUnavailable {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub message: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub reason: ServerProviderUsageLimitsUnavailableReason,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderUsageLimitsUnavailableReason`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderUsageLimitsUnavailableReason {
+    #[serde(rename = "unsupported")]
+    Unsupported,
+    #[serde(rename = "probeFailed")]
+    ProbeFailed,
+}
+///`ServerProviderUsageLimitsWindowsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum ServerProviderUsageLimitsWindowsItem {
+    Variant0 {
+        id: ::std::string::String,
+        kind: ServerProviderUsageLimitsWindowsItemVariant0Kind,
+        label: ::std::string::String,
+        #[serde(
+            rename = "modelIds",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        model_ids:
+            ::std::option::Option<::std::option::Option<::std::vec::Vec<::std::string::String>>>,
+        #[serde(
+            rename = "providerIds",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        provider_ids:
+            ::std::option::Option<::std::option::Option<::std::vec::Vec<::std::string::String>>>,
+        #[serde(
+            rename = "resetsAt",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        resets_at: ::std::option::Option<::std::option::Option<::std::string::String>>,
+        #[serde(rename = "usedPercent")]
+        used_percent: ServerProviderUsageLimitsWindowsItemVariant0UsedPercent,
+        #[serde(
+            rename = "windowDurationMins",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        window_duration_mins: ::std::option::Option<::std::option::Option<i64>>,
+        #[serde(flatten)]
+        extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    },
+    Variant1(::serde_json::Value),
+}
+impl ::std::convert::From<::serde_json::Value> for ServerProviderUsageLimitsWindowsItem {
+    fn from(value: ::serde_json::Value) -> Self {
+        Self::Variant1(value)
+    }
+}
+///`ServerProviderUsageLimitsWindowsItemVariant0Kind`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderUsageLimitsWindowsItemVariant0Kind {
+    #[serde(rename = "session")]
+    Session,
+    #[serde(rename = "weekly")]
+    Weekly,
+    #[serde(rename = "monthly")]
+    Monthly,
+    #[serde(rename = "other")]
+    Other,
+}
+///`ServerProviderUsageLimitsWindowsItemVariant0UsedPercent`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum ServerProviderUsageLimitsWindowsItemVariant0UsedPercent {
+    Number(::serde_json::Number),
+    String(ServerProviderUsageLimitsWindowsItemVariant0UsedPercentString),
+}
+impl ::std::convert::From<::serde_json::Number>
+    for ServerProviderUsageLimitsWindowsItemVariant0UsedPercent
+{
+    fn from(value: ::serde_json::Number) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<ServerProviderUsageLimitsWindowsItemVariant0UsedPercentString>
+    for ServerProviderUsageLimitsWindowsItemVariant0UsedPercent
+{
+    fn from(value: ServerProviderUsageLimitsWindowsItemVariant0UsedPercentString) -> Self {
+        Self::String(value)
+    }
+}
+///`ServerProviderUsageLimitsWindowsItemVariant0UsedPercentString`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderUsageLimitsWindowsItemVariant0UsedPercentString {
+    Infinity,
+    #[serde(rename = "-Infinity")]
+    XInfinity,
+    NaN,
+}
+///`ServerProviderVersionAdvisory`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderVersionAdvisory {
+    #[serde(
+        rename = "canInstallVersion",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub can_install_version: ::std::option::Option<bool>,
+    #[serde(
+        rename = "canUpdate",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub can_update: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "checkedAt",
+        deserialize_with = "::std::option::Option::deserialize"
+    )]
+    pub checked_at: ::std::option::Option<::std::string::String>,
+    #[serde(
+        rename = "currentVersion",
+        deserialize_with = "::std::option::Option::deserialize"
+    )]
+    pub current_version: ::std::option::Option<::std::string::String>,
+    #[serde(
+        rename = "latestVersion",
+        deserialize_with = "::std::option::Option::deserialize"
+    )]
+    pub latest_version: ::std::option::Option<::std::string::String>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub message: ::std::option::Option<::std::string::String>,
+    pub status: ServerProviderVersionAdvisoryStatus,
+    #[serde(
+        rename = "updateCommand",
+        deserialize_with = "::std::option::Option::deserialize"
+    )]
+    pub update_command: ::std::option::Option<::std::string::String>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderVersionAdvisoryStatus`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderVersionAdvisoryStatus {
+    #[serde(rename = "unknown")]
+    Unknown,
+    #[serde(rename = "current")]
+    Current,
+    #[serde(rename = "behind_latest")]
+    BehindLatest,
+}
+///`ServerProviderWorkspaceSnapshotsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderWorkspaceSnapshotsItem {
+    #[serde(rename = "checkedAt")]
+    pub checked_at: ::std::string::String,
+    pub cwd: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub models: ::std::option::Option<
+        ::std::option::Option<::std::vec::Vec<ServerProviderWorkspaceSnapshotsItemModelsItem>>,
+    >,
+    #[serde(
+        rename = "modelsPending",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub models_pending: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "optionDescriptors",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub option_descriptors: ::std::option::Option<
+        ::std::option::Option<
+            ::std::vec::Vec<ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItem>,
+        >,
+    >,
+    pub skills: ::std::vec::Vec<ServerProviderWorkspaceSnapshotsItemSkillsItem>,
+    #[serde(rename = "slashCommands")]
+    pub slash_commands: ::std::vec::Vec<ServerProviderWorkspaceSnapshotsItemSlashCommandsItem>,
+    #[serde(
+        rename = "slashCommandsPending",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub slash_commands_pending: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderWorkspaceSnapshotsItemModelsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderWorkspaceSnapshotsItemModelsItem {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub aliases:
+        ::std::option::Option<::std::option::Option<::std::vec::Vec<::std::string::String>>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub badge: ::std::option::Option<
+        ::std::option::Option<ServerProviderWorkspaceSnapshotsItemModelsItemBadge>,
+    >,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub capabilities:
+        ::std::option::Option<ServerProviderWorkspaceSnapshotsItemModelsItemCapabilities>,
+    #[serde(rename = "isCustom")]
+    pub is_custom: bool,
+    #[serde(
+        rename = "isDefault",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub is_default: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "isLegacy",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub is_legacy: ::std::option::Option<::std::option::Option<bool>>,
+    pub name: ::std::string::String,
+    #[serde(
+        rename = "shortName",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub short_name: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub slug: ::std::string::String,
+    #[serde(
+        rename = "subProvider",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub sub_provider: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "supportsTextGeneration",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub supports_text_generation: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "unavailableReason",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unavailable_reason: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderWorkspaceSnapshotsItemModelsItemBadge`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderWorkspaceSnapshotsItemModelsItemBadge {
+    #[serde(rename = "new")]
+    New,
+}
+///`ServerProviderWorkspaceSnapshotsItemModelsItemCapabilities`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderWorkspaceSnapshotsItemModelsItemCapabilities {
+    #[serde(
+        rename = "optionDescriptors",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub option_descriptors: ::std::option::Option<
+        ::std::option::Option<
+            ::std::vec::Vec<
+                ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItem,
+            >,
+        >,
+    >,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItem {
+    Variant0 {
+        #[serde(
+            rename = "currentValue",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        current_value: ::std::option::Option<
+            ::std::option::Option<::std::string::String>,
+        >,
+        #[serde(
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+        id: ::std::string::String,
+        label: ::std::string::String,
+        options: ::std::vec::Vec<
+            ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItemVariant0OptionsItem,
+        >,
+        #[serde(
+            rename = "promptInjectedValues",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        prompt_injected_values: ::std::option::Option<
+            ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+        >,
+        #[serde(
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        role: ::std::option::Option<
+            ::std::option::Option<
+                ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItemVariant0Role,
+            >,
+        >,
+        #[serde(rename = "type")]
+        type_: ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItemVariant0Type,
+        #[serde(flatten)]
+        extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    },
+    Variant1 {
+        #[serde(
+            rename = "currentValue",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        current_value: ::std::option::Option<::std::option::Option<bool>>,
+        #[serde(
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+        id: ::std::string::String,
+        label: ::std::string::String,
+        #[serde(rename = "type")]
+        type_: ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItemVariant1Type,
+        #[serde(flatten)]
+        extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    },
+}
+///`ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItemVariant0OptionsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItemVariant0OptionsItem
+{
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub id: ::std::string::String,
+    #[serde(
+        rename = "isDefault",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub is_default: ::std::option::Option<::std::option::Option<bool>>,
+    pub label: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItemVariant0Role`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItemVariant0Role
+{
+    #[serde(rename = "reasoning")]
+    Reasoning,
+}
+///`ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItemVariant0Type`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItemVariant0Type
+{
+    #[serde(rename = "select")]
+    Select,
+}
+///`ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItemVariant1Type`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderWorkspaceSnapshotsItemModelsItemCapabilitiesOptionDescriptorsItemVariant1Type
+{
+    #[serde(rename = "boolean")]
+    Boolean,
+}
+///`ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItem {
+    Variant0 {
+        #[serde(
+            rename = "currentValue",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        current_value: ::std::option::Option<::std::option::Option<::std::string::String>>,
+        #[serde(
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+        id: ::std::string::String,
+        label: ::std::string::String,
+        options: ::std::vec::Vec<
+            ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItemVariant0OptionsItem,
+        >,
+        #[serde(
+            rename = "promptInjectedValues",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        prompt_injected_values:
+            ::std::option::Option<::std::option::Option<::std::vec::Vec<::std::string::String>>>,
+        #[serde(
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        role: ::std::option::Option<
+            ::std::option::Option<
+                ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItemVariant0Role,
+            >,
+        >,
+        #[serde(rename = "type")]
+        type_: ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItemVariant0Type,
+        #[serde(flatten)]
+        extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    },
+    Variant1 {
+        #[serde(
+            rename = "currentValue",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        current_value: ::std::option::Option<::std::option::Option<bool>>,
+        #[serde(
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+        id: ::std::string::String,
+        label: ::std::string::String,
+        #[serde(rename = "type")]
+        type_: ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItemVariant1Type,
+        #[serde(flatten)]
+        extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    },
+}
+///`ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItemVariant0OptionsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItemVariant0OptionsItem {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub id: ::std::string::String,
+    #[serde(
+        rename = "isDefault",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub is_default: ::std::option::Option<::std::option::Option<bool>>,
+    pub label: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItemVariant0Role`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItemVariant0Role {
+    #[serde(rename = "reasoning")]
+    Reasoning,
+}
+///`ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItemVariant0Type`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItemVariant0Type {
+    #[serde(rename = "select")]
+    Select,
+}
+///`ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItemVariant1Type`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerProviderWorkspaceSnapshotsItemOptionDescriptorsItemVariant1Type {
+    #[serde(rename = "boolean")]
+    Boolean,
+}
+///`ServerProviderWorkspaceSnapshotsItemSkillsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderWorkspaceSnapshotsItemSkillsItem {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "displayName",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub display_name: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub enabled: bool,
+    pub name: ::std::string::String,
+    pub path: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub scope: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "shortDescription",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub short_description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "userInvocable",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub user_invocable: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "userInvocationOnly",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub user_invocation_only: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderWorkspaceSnapshotsItemSlashCommandsItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderWorkspaceSnapshotsItemSlashCommandsItem {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub description: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub input: ::std::option::Option<
+        ::std::option::Option<ServerProviderWorkspaceSnapshotsItemSlashCommandsItemInput>,
+    >,
+    pub name: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerProviderWorkspaceSnapshotsItemSlashCommandsItemInput`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerProviderWorkspaceSnapshotsItemSlashCommandsItemInput {
+    pub hint: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
 ///`ServerReclaimDatabaseSpaceError`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
@@ -23697,6 +25516,13 @@ pub struct ServerRefreshProvidersSuccessProvidersItemVariant0ModelsItem {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub supports_text_generation: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "unavailableReason",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unavailable_reason: ::std::option::Option<::std::option::Option<::std::string::String>>,
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
@@ -24577,6 +26403,15 @@ pub struct ServerRefreshProvidersSuccessProvidersItemVariant0WorkspaceSnapshotsI
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub supports_text_generation: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "unavailableReason",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unavailable_reason: ::std::option::Option<
+        ::std::option::Option<::std::string::String>,
+    >,
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
@@ -25506,6 +27341,8 @@ pub enum ServerRemoveKeybindingPayloadCommandVariant0 {
     PullRequestCopyNumber,
     #[serde(rename = "diff.toggle")]
     DiffToggle,
+    #[serde(rename = "issues.open")]
+    IssuesOpen,
     #[serde(rename = "preview.toggle")]
     PreviewToggle,
     #[serde(rename = "preview.refresh")]
@@ -25799,6 +27636,8 @@ pub enum ServerRemoveKeybindingSuccessKeybindingsItemVariant0CommandVariant0 {
     PullRequestCopyNumber,
     #[serde(rename = "diff.toggle")]
     DiffToggle,
+    #[serde(rename = "issues.open")]
+    IssuesOpen,
     #[serde(rename = "preview.toggle")]
     PreviewToggle,
     #[serde(rename = "preview.refresh")]
@@ -29799,6 +31638,97 @@ pub enum ServerSetAgentMcpServerEnabledSuccessSkillsItemOrigin {
     #[serde(rename = "harness")]
     Harness,
 }
+///`ServerSettingsError`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerSettingsError {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub cause: ::std::option::Option<::std::option::Option<::serde_json::Value>>,
+    #[serde(
+        rename = "environmentVariable",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub environment_variable: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "managedBy",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub managed_by: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "managedSetting",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub managed_setting: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub operation: ServerSettingsErrorOperation,
+    #[serde(
+        rename = "providerInstanceId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub provider_instance_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "providerLabel",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub provider_label: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(rename = "settingsPath")]
+    pub settings_path: ::std::string::String,
+    #[serde(rename = "_tag")]
+    pub tag: ServerSettingsErrorTag,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerSettingsErrorOperation`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerSettingsErrorOperation {
+    #[serde(rename = "normalize")]
+    Normalize,
+    #[serde(rename = "check-exists")]
+    CheckExists,
+    #[serde(rename = "create-provider-instance")]
+    CreateProviderInstance,
+    #[serde(rename = "read-file")]
+    ReadFile,
+    #[serde(rename = "read-provider-history")]
+    ReadProviderHistory,
+    #[serde(rename = "read-project-settings")]
+    ReadProjectSettings,
+    #[serde(rename = "read-secret")]
+    ReadSecret,
+    #[serde(rename = "remove-secret")]
+    RemoveSecret,
+    #[serde(rename = "remove-stale-secret")]
+    RemoveStaleSecret,
+    #[serde(rename = "write-secret")]
+    WriteSecret,
+    #[serde(rename = "write-secret-provider")]
+    WriteSecretProvider,
+    #[serde(rename = "write-file")]
+    WriteFile,
+    #[serde(rename = "prepare-directory")]
+    PrepareDirectory,
+    #[serde(rename = "write-managed-setting")]
+    WriteManagedSetting,
+    #[serde(rename = "use-disallowed-provider")]
+    UseDisallowedProvider,
+}
+///`ServerSettingsErrorTag`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerSettingsErrorTag {
+    ServerSettingsError,
+}
 ///`ServerSignalProcessError`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ServerSignalProcessError {
@@ -31587,6 +33517,13 @@ pub struct ServerUpdateProviderSuccessProvidersItemVariant0ModelsItem {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub supports_text_generation: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "unavailableReason",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unavailable_reason: ::std::option::Option<::std::option::Option<::std::string::String>>,
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
@@ -32460,6 +34397,15 @@ pub struct ServerUpdateProviderSuccessProvidersItemVariant0WorkspaceSnapshotsIte
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub supports_text_generation: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        rename = "unavailableReason",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unavailable_reason: ::std::option::Option<
+        ::std::option::Option<::std::string::String>,
+    >,
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
@@ -40953,6 +42899,8 @@ pub enum ServerUpsertKeybindingPayloadCommandVariant0 {
     PullRequestCopyNumber,
     #[serde(rename = "diff.toggle")]
     DiffToggle,
+    #[serde(rename = "issues.open")]
+    IssuesOpen,
     #[serde(rename = "preview.toggle")]
     PreviewToggle,
     #[serde(rename = "preview.refresh")]
@@ -41163,6 +43111,8 @@ pub enum ServerUpsertKeybindingPayloadReplaceCommandVariant0 {
     PullRequestCopyNumber,
     #[serde(rename = "diff.toggle")]
     DiffToggle,
+    #[serde(rename = "issues.open")]
+    IssuesOpen,
     #[serde(rename = "preview.toggle")]
     PreviewToggle,
     #[serde(rename = "preview.refresh")]
@@ -41456,6 +43406,8 @@ pub enum ServerUpsertKeybindingSuccessKeybindingsItemVariant0CommandVariant0 {
     PullRequestCopyNumber,
     #[serde(rename = "diff.toggle")]
     DiffToggle,
+    #[serde(rename = "issues.open")]
+    IssuesOpen,
     #[serde(rename = "preview.toggle")]
     PreviewToggle,
     #[serde(rename = "preview.refresh")]
