@@ -8,6 +8,7 @@ license.workspace = true
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 futures = "0.3"
+getrandom = "0.3"
 hex = "0.4"
 hmac = "0.12"
 icu_collator = "2.4"

@@ -23,6 +23,8 @@ mod auth_mtls_pki;
 mod auth_policy;
 #[path = "auth/replay_markers.rs"]
 mod auth_replay_markers;
+#[path = "auth/server_secret_store.rs"]
+mod auth_server_secret_store;
 #[path = "auth/session_tokens.rs"]
 mod auth_session_tokens;
 #[path = "auth/transport_security.rs"]
