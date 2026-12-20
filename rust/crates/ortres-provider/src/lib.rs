@@ -125,6 +125,8 @@ pub mod server_client_policy;
 pub mod server_commands;
 #[path = "provider_cursor/server_cursor_sdk_catalog.rs"]
 pub mod server_cursor_sdk_catalog;
+#[path = "provider_acp/server_elicitation_form.rs"]
+pub mod server_elicitation_form;
 #[path = "provider_acp_registry/server_extension_binary.rs"]
 pub mod server_extension_binary;
 #[path = "provider_pi/server_gateway_extension_source.rs"]
@@ -145,6 +147,8 @@ pub mod server_mcp_provider_sessions;
 pub mod server_mcp_session;
 #[path = "provider_pi/server_model_capabilities.rs"]
 pub mod server_model_capabilities;
+#[path = "provider_acp/server_native_acp_mcp_bridge.rs"]
+pub mod server_native_acp_mcp_bridge;
 #[path = "provider_core/server_notification.rs"]
 pub mod server_notification;
 #[path = "provider_acp_registry/server_opencode_acp.rs"]
