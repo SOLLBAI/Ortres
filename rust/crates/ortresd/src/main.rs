@@ -128,6 +128,8 @@ mod forge {
     pub mod source_control_forgejo {
         #[path = "server_forgejo_change_request_template.rs"]
         pub mod server_forgejo_change_request_template;
+        #[path = "server_forgejo_cli/mod.rs"]
+        pub mod server_forgejo_cli;
         pub mod server_forgejo_required_checks;
         pub mod shared_icon;
     }
