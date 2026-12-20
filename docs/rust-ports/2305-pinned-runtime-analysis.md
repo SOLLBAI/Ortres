@@ -1,52 +1,82 @@
-# 2305 X48 pinnedRuntime 1-336 analysis (refs #2305)
+# X48 `pinnedRuntime.ts` lines 1–336 — Rust port analysis
 
-## Status
-- #1768 X54 serviceProtocol CLOSED READY (isExactServiceVersion, parseServiceState, SERVICE_STATE_FILE)
-- #2244 X325 processRunner 1-409 CLOSED READY (ProcessRunner)
-- #1944 X794 HostProcess CLOSED READY
-- #1953 X803 cliRelease CLOSED READY (CLI_RELEASE_CHECKSUMS_FILE, cliArchiveFileName, cliArchivePlatformKey, cliArchiveTarCommand, cliReleaseAssetUrl, CliArchivePlatformKey, parseChecksums)
+Snapshot: `origin/main` at `60bb93274` (2026-12-19). Issue: #2305. Target: `rust/crates/ortresd/src/cloud/pinned_runtime/mod.rs`.
 
-All READY unblocked after checking #1768 now CLOSED.
+**Result: BLOCKED by scope/runtime gaps.** All declared dependencies (including #1768, omitted from the manager message but present in the issue body) are closed/merged, but lines 1–336 cut through functions whose helpers and tests live outside the slice, and the Effect `HttpClient`/filesystem/clock/retry runtime needed by `fetchReleaseAsset`/`downloadArchive` has no Rust service abstraction or test harness. This branch is docs-only (`docs/2305-pinned-runtime-analysis`; the standard `feat/2305-pinned-runtime` branch already exists in another worktree at old base in this checkout). No Rust code is drafted.
 
-## Declarations in scope 1-336
-- PINNED_RUNTIME_DIR runtime
-- PINNED_RUNTIME_INSTALL_TIMEOUT Duration.minutes 10 = 600 secs
-- PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT Duration.minutes 1 = 60 secs
-- PINNED_RUNTIME_ARCHIVE_FILE t3-runtime-archive
-- Separate layers share one install lock across this process.
-- pinnedRuntimeInstallLock Semaphore.makeUnsafe 1
-- PinnedRuntimePaths versionDir entryPath sentinelPath
-- pinnedRuntimeCommand paths => {command paths.entryPath args []}
-- pinnedRuntimeVersionsDir path Path baseDir string => string path.join baseDir PINNED_RUNTIME_DIR versions
-- pinnedRuntimePaths path Path baseDir string version string platform NodeJS.Platform => PinnedRuntimePaths versionDir path.join versionsDir version entryPath path.join versionDir platform === win32 ? t3.exe : t3 sentinelPath path.join versionDir .install-complete
-- PinnedRuntimeInstallError TaggedError PinnedRuntimeInstallError step String exitCode optional Number stdoutLength optional Number stderrLength optional Number httpStatus optional Number downloadHost optional String cause optional Defect message exitCode === undefined ? Pinned runtime install failed while ${step}. : Pinned runtime install failed while ${step} (exit code ${exitCode}).
-- PinnedRuntimePreflightBlockedError TaggedError version String reason String message reason
-- PinnedRuntimeProgress stage download received number total number|undefined | stage verify | extract | validate | cached
-- Comment Tar writes executable before native packages; only validated install gets sentinel.
-- PinnedRuntimeInstallInput baseDir string version string fs FileSystem path Path runner ProcessRunner Service validate (paths) => Effect void InstallError | PreflightBlockedError platform NodeJS.Platform arch string httpClient HttpClient releaseBaseUrl? string requirePublishedRelease? bool onProgress? (progress) => void
-- GitHub release downloads intermittently answer 5xx during incidents; a retry usually lands.
-- DOWNLOAD_RETRY times 3 schedule Schedule.exponential 2 seconds
-- isTransientDownloadFailure error HttpClientError | TimeoutError => bool A slow link stalls past bound and then recovers; the retry resumes from bytes held. TimeoutError true, DecodeError true (Body bytes are read raw, so DecodeError is body that failed after host answered), status >=500 || 429 || 408
-- CONTENT_RANGE regex /^bytes (\d+)-\d+\/(\d+|\*)$/
-- concatChunks chunks ReadonlyArray Uint8Array length number => Uint8Array bytes new Uint8Array length offset 0 for chunk of chunks bytes.set chunk offset offset += chunk.byteLength return bytes
-- fetchReleaseAsset Effect.fn cloud.pinned_runtime.fetch_release_asset httpClient HttpClient url string step string resume bool onProgress? => Effect Uint8Array: Bytes from earlier attempts outlive retry so stalled download resumes with Range, chunks Array Uint8Array received 0 Bound stalls while holding install lock but allow transfers that keep receiving bytes to finish regardless of total duration, suspend if !resume chunks = [] received = 0 return httpClient.execute received>0 ? get url setHeader range bytes=${received}- : get url, filterOrElse response received>0 && status 416 else filterStatusOk, timeout DOWNLOAD_STALL_TIMEOUT, flatMap response if status 416 return concatChunks chunks received, contentRange response status 206 ? CONTENT_RANGE exec headers content-range ?? "" : null, if status 206 && Number(contentRange?.[1]) !== received chunks=[] received=0 return HttpClientError DecodeError request response description partial content does not resume bytes already received, if contentRange null chunks=[] received=0, length Number contentRange null ? headers content-length : contentRange[2], total isFinite length && length>0 ? length : undefined, onProgress download received total, attemptStart received, stream pipe timeoutOrElse duration DOWNLOAD_STALL_TIMEOUT orElse Stream.fail TimeoutError, runForEach chunk push chunk received+=byteLength onProgress download received total, A server may end 206 before declared total retry asks for rest: if resume && contentRange !== null && total !== undefined && received>attemptStart && received<total return HttpClientError DecodeError description partial content ended before declared total, if total undefined && received>0 onProgress download received total received, return concatChunks chunks received, retry times schedule while isTransientDownloadFailure, mapError cause => PinnedRuntimeInstallError step cause._tag TimeoutError ? `${step} (timed out)` : step httpStatus isHttpClientError && reason _tag StatusCodeError ? response.status : undefined downloadHost URL.parse isHttpClientError ? request.url : url ?.host cause
-- downloadArchive Effect.fn cloud.pinned_runtime.download_archive input PinnedRuntimeInstallInput: platformKey cliArchivePlatformKey platform arch if undefined return PinnedRuntimeInstallError step selecting a t3 release archive for ${platform}-${arch}, httpClient input.httpClient onProgress download received 0 total undefined, {fileName expected} yield* publishedArchive input platformKey, archive yield* fetchReleaseAsset httpClient cliReleaseAssetUrl version fileName releaseBaseUrl downloading the t3 release archive true onProgress, onProgress verify, digest tryPromise crypto.subtle.digest SHA-256 archive catch cause PinnedRuntimeInstallError step verifying the t3 release archive cause, if Hex.encode digest !== expected return PinnedRuntimeInstallError step verifying the t3 release archive checksum, return archive
-- installFromArchive Effect.fn cloud.pinned_runtime.install_archive input stagingDir string archive Uint8Array: fs path archivePath path.join stagingDir PINNED_RUNTIME_ARCHIVE_FILE writeFile archivePath archive pipe mapError cause PinnedRuntimeInstallError step writing the t3 release archive cause, onProgress extract, extractStep extracting the t3 release archive Strip archive's stem directory so executable lands at <versionDir>/t3, runner.run command cliArchiveTarCommand platform process.env args [-xf archivePath -C stagingDir --strip-components=1] timeout PINNED_RUNTIME_INSTALL_TIMEOUT pipe mapError cause PinnedRuntimeInstallError step extractStep cause filterOrFail result code===0 result => PinnedRuntimeInstallError step extractStep exitCode Number code stdoutLength result.stdout.length stderrLength result.stderr.length, remove archivePath force true ignore
-- publishedArchive Effect.fn cloud.pinned_runtime.published_archive input platformKey CliArchivePlatformKey (remaining beyond 336 lines, not in scope for part 1 but noted)
+## Dependency status
 
-## Tests
-pinnedRuntime.test.ts: port every case – tests for version dir, paths, command, errors, isTransientDownloadFailure, concatChunks etc.
+| Dependency | State | Evidence |
+| --- | --- | --- |
+| #1768 X54 `cloud/serviceProtocol.ts` (in issue Depends on) | Closed Done, PR #2980 merged | `ortresd/src/cloud/service_protocol.rs` exists: `SERVICE_STATE_FILE`, `is_exact_service_version` (:436), `parse_service_state` (:673), plus launcher protocol; note these are used by later parts, not lines 1–336 (only `isExactServiceVersion` etc imported at top). |
+| #2244 X325 `processRunner.ts` 1–409 | Closed Done, PR #3199 merged | `ortresd/src/process_runner/mod.rs`: `ProcessRunInput` (:31), `ProcessRunOutput` (:48), `ProcessRunError` (:243), `ChildProcessSpawner`/`ChildProcessHandle` traits (:265-285), `ProcessRunner` struct (:287), `make`/`layer` (:296/:313), `pub async fn run(&self, ProcessRunInput) -> Result<ProcessRunOutput, ProcessRunError>` (:697). |
+| #1944 X794 `HostProcess.ts` | Closed Done, PR #3164 merged | `ortres-shared/src/host_process.rs` (`platform()`, `home_directory()`, `environment()`). |
+| #1953 X803 `cliRelease.ts` | Closed Done, PR #3248 merged | `ortres-shared/src/cli_release.rs`: `CLI_RELEASE_CHECKSUMS_FILE` (:16), `cli_archive_platform_key` (:29), `cli_archive_tar_command` (:38), `cli_archive_file_name` (:50), `cli_release_asset_url` (:113), `parse_checksums` (:144). |
+| `windowsSystem.ts` → #1289 (listed available) | Closed | `ortres-shared/src/windows_system.rs:11` `windows_powershell_path(&dyn Fn(&str)->Option<String>)`. |
 
-## Rust plan
-- File rust/crates/ortresd/src/cloud/pinned_runtime/mod.rs holds shared types and mod lines for other parts – use what part 1 defines; do not redefine
-- Types: PinnedRuntimePaths, PinnedRuntimeInstallError with message formatting exitCode handling, PinnedRuntimePreflightBlockedError, PinnedRuntimeProgress enum Download {received total Option} Verify Extract Validate Cached, PinnedRuntimeInstallInput, constants PINNED_RUNTIME_DIR runtime, INSTALL_TIMEOUT 10 minutes 600 secs, DOWNLOAD_STALL 1 minute 60 secs, ARCHIVE_FILE t3-runtime-archive, DOWNLOAD_RETRY times 3 schedule 2 seconds exponential, CONTENT_RANGE regex ^bytes (\d+)-\d+/(\d+|\*)$, concatChunks, isTransientDownloadFailure status Option u16 is_timeout bool is_decode_error bool => true if timeout or decode error or status >=500 or 429 or 408, FetchReleaseAssetState chunks received etc
-- Functions: pinned_runtime_versions_dir base_dir => PathBuf join runtime versions, pinned_runtime_paths base_dir version platform => PinnedRuntimePaths versionDir entryPath t3.exe vs t3 sentinelPath .install-complete, pinned_runtime_command paths => (command entryPath args empty), pinned_runtime_install_error message formatting, etc
-- Verification: cargo fmt --check, cargo clippy --workspace -- -D warnings, cargo test -p ortresd
+Rust dependencies present in `ortresd/Cargo.toml`: `reqwest 0.12` (stream/json/http2/rustls-tls-manual-roots), `sha2 0.10`, `hex 0.4`, `jiff`, `regex`, `tokio`; `ortres-shared` path dep. So the low-level crates exist, but the Effect services/test seams do not.
 
-## Files
-- rust/crates/ortresd/src/cloud/pinned_runtime/mod.rs and mod line in lib.rs/main.rs
-- Only allowed files
+## Scope boundary blockers (lines 1–336)
 
-## Self-check for READY
-- All declarations in scope 1-336 ported or NOT DONE listed with reason
-- Strings exact: runtime, t3-runtime-archive, Pinned runtime install failed while ${step}. etc exact from TS
+- **Lines 1–336 end at the `publishedArchive` doc comment (:336); `publishedArchive` body is :337-359 (outside scope).** `downloadArchive` (:264-295) calls `yield* publishedArchive(input, platformKey)` at :275. Under the rule “If the code calls something that is not ported yet and is not in Depends on, stop at that call, leave that function out, list it under NOT DONE”, `downloadArchive` cannot be completed in this part unless scope includes `publishedArchive` (or the split moves to :296).
+- **`installFromArchive` (:297-334) is inside lines 1–336 but omitted from the issue's “Declarations in scope” list.** The list stops at `downloadArchive`/`platformKey`; it also includes local variable names (`status`, `bytes`, `offset`, `chunks`, `received`, `contentRange`, `length`, `total`, `attemptStart`) instead of `installFromArchive`, `isUnpublishedRelease`, `publishedArchive`. Confirm/correct the declaration list before porting.
+- **All 19 TS tests are outside lines 1–336:** `pinnedRuntime.test.ts` has **19 `it.effect`/`it` test declarations** in two `it.layer` blocks, covering `ensurePinnedRuntimeInstalled` (:495), `isUnpublishedRelease` (:364), `isVersionExecutable` (:581), `prunePinnedRuntimes` (:932), launcher lookup (:997) and Windows shim; none test only the pure lines 1–336 helpers. They indirectly exercise `fetchReleaseAsset`/`downloadArchive`/`installFromArchive` through `ensurePinnedRuntimeInstalled`, but the issue rule “port every case” cannot be satisfied until later parts exist. `TS cases: 19, Rust cases: 0`.
+
+## Additional blockers beyond declared deps
+
+- **Effect `HttpClient` service absent in Rust:** `fetchReleaseAsset` depends on `HttpClient.execute(HttpClientRequest.get(url))`, `HttpClientRequest.setHeader("range", ...)`, `HttpClientResponse.filterStatusOk`, status/headers/streaming body, `response.request.url`, and `HttpClientError` reasons `TimeoutError`, `DecodeError`, `StatusCodeError`; tests use `HttpClient.make` to return custom 200/206/416/404/502 responses and inspect request URLs/headers. Rust has direct `reqwest` but no injectable HTTP client trait/service; constructing retry/stream semantics without a test seam would not port the test cases.
+- **Effect retry/stream/clock/semaphore/fs abstractions:** `DOWNLOAD_RETRY = { times: 3, schedule: Schedule.exponential("2 seconds") }`, per-chunk `Stream.timeoutOrElse(PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT)`, whole-response `Effect.timeout(1 minute)`, `PINNED_RUNTIME_INSTALL_TIMEOUT = 10 minutes`, process-level `Semaphore.makeUnsafe(1)`, `Effect.suspend` retaining chunks/received across retries, `Effect.tryPromise(crypto.subtle.digest)`, `FileSystem.FileSystem` (`writeFile`, `remove({force:true})`), `Path.Path`, `ProcessRunner` service. Rust has tokio/reqwest/sha2/hex/std::fs/ProcessRunner but no agreed service-injection pattern (especially mocked FileSystem/HttpClient/Clock used by NodeServices tests).
+- **`PinnedRuntimeInstallInput` Rust shape:** includes `fs`, `path` services (Effect), `runner: ProcessRunner["Service"]` (Rust `ProcessRunner` is a concrete struct, not a trait/service), `validate: (paths) -> Effect<void, InstallError | PreflightBlockedError>` callback, `platform`, `arch`, `httpClient`, optional `releaseBaseUrl`, optional `requirePublishedRelease`, optional `onProgress` callback. Design of a Rust equivalent (trait objects/closures) is required; `validate` is used only in later parts (:398/:450/:488), not in lines 1–336 except in the input type.
+
+## Declarations in scope checklist (lines 1–336)
+
+- Constants:
+  - `PINNED_RUNTIME_DIR = "runtime"`, `PINNED_RUNTIME_INSTALL_TIMEOUT = Duration.minutes(10)`, `PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT = Duration.minutes(1)`, `PINNED_RUNTIME_ARCHIVE_FILE = "t3-runtime-archive"`, `pinnedRuntimeInstallLock = Semaphore.makeUnsafe(1)`.
+  - `DOWNLOAD_RETRY = { times: 3, schedule: Schedule.exponential("2 seconds") }`.
+  - `CONTENT_RANGE = /^bytes (\d+)-\d+\/(\d+|\*)$/`.
+- `PinnedRuntimePaths { versionDir, entryPath, sentinelPath }`.
+- `pinnedRuntimeCommand(paths)` -> `{ command: entryPath, args: [] }`.
+- `pinnedRuntimeVersionsDir(path, baseDir)` -> `path.join(baseDir, "runtime", "versions")`.
+- `pinnedRuntimePaths(path, baseDir, version, platform)`: `versionDir = versionsDir/version`; `entryPath = versionDir/(win32 ? "t3.exe" : "t3")`; `sentinelPath = versionDir/.install-complete`.
+- `PinnedRuntimeInstallError` (TaggedError tag `"PinnedRuntimeInstallError"`): optional `exitCode`, `stdoutLength`, `stderrLength`, `httpStatus: Number`, `downloadHost: String`, optional defect `cause`; message: `exitCode === undefined ? "Pinned runtime install failed while ${step}." : "Pinned runtime install failed while ${step} (exit code ${exitCode})."`; fields: `step: String`.
+- `PinnedRuntimePreflightBlockedError` (tag `"PinnedRuntimePreflightBlockedError"`): `version: String`, `reason: String`; message returns `reason`.
+- `PinnedRuntimeProgress` union: `{stage:"download", received:number, total:number|undefined}` or `{stage:"verify"|"extract"|"validate"|"cached"}`.
+- `PinnedRuntimeInstallInput` (see shape above; `platform: NodeJS.Platform`, `arch: string`, etc.).
+- `isTransientDownloadFailure(error: HttpClientError | TimeoutError)`: `_tag === "TimeoutError"` -> true; `error.reason._tag === "DecodeError"` -> true; `response?.status` defined and `>= 500 || === 429 || === 408`; else false. (Note ordering: TimeoutError has no `reason`; TypeScript discriminant).
+- `concatChunks(chunks, length)`: allocate `Uint8Array(length)`, copy each chunk at offset sequentially, assumes sum <= length.
+- `fetchReleaseAsset(httpClient, url, step, resume, onProgress?)`:
+  - state `chunks=[]`, `received=0` outside retry (`Effect.fn` closure), reset only when `!resume` inside `Effect.suspend`;
+  - GET `url` with `range: bytes=${received}-` when `received > 0`;
+  - `filterOrElse(received > 0 && status === 416, filterStatusOk)`: if held bytes and 416, returns `concatChunks(chunks, received)` without body;
+  - timeout overall `PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT`;
+  - response handling: 206 content-range regex from header `content-range ?? ""`; 206 where `Number(contentRange?.[1]) !== received` -> reset chunks/received and throw `HttpClientError` with `DecodeError` description `"partial content does not resume the bytes already received"`; when contentRange null resets chunks/received; `length = Number(contentRange === null ? headers["content-length"] : contentRange[2])`; `total = Number.isFinite(length) && length > 0 ? length : undefined`; progress download received/total; `attemptStart = received`; stream chunks with per-chunk 1-minute timeout failing `TimeoutError`; each chunk push, received += byteLength, progress; after stream if `resume && contentRange !== null && total !== undefined && received > attemptStart && received < total` -> DecodeError description `"partial content ended before the declared total"`; if `total === undefined && received > 0` -> progress download received/total=received; return concatChunks(chunks, received);
+  - retry 3 times exp 2s while `isTransientDownloadFailure`;
+  - map error: `PinnedRuntimeInstallError { step: cause._tag === "TimeoutError" ? "${step} (timed out)" : step, httpStatus: isHttpClientError(cause) && cause.reason._tag === "StatusCodeError" ? cause.reason.response.status : undefined, downloadHost: URL.parse(isHttpClientError(cause) ? cause.request.url : url)?.host, cause }`.
+- `downloadArchive(input)`:
+  - `platformKey = cliArchivePlatformKey(platform, arch)`; undefined -> install error step `selecting a t3 release archive for ${platform}-${arch}`;
+  - progress `{stage:"download", received:0, total:undefined}`;
+  - `publishedArchive(input, platformKey)` (outside scope :337) -> `{fileName, expected}`;
+  - `fetchReleaseAsset(httpClient, cliReleaseAssetUrl(version, fileName, releaseBaseUrl), "downloading the t3 release archive", true, onProgress)`;
+  - progress `{stage:"verify"}`;
+  - SHA-256 digest of archive (tryPromise error -> install error step `"verifying the t3 release archive"` with cause);
+  - hex digest lower != expected -> install error step `"verifying the t3 release archive checksum"`;
+  - return archive.
+- `installFromArchive(input, stagingDir, archive)` (in line range, omitted from issue declaration list):
+  - `archivePath = path.join(stagingDir, "t3-runtime-archive")`; `fs.writeFile(archivePath, archive)` error -> step `"writing the t3 release archive"` cause;
+  - progress `{stage:"extract"}`; `extractStep = "extracting the t3 release archive"`;
+  - `runner.run({ command: cliArchiveTarCommand(platform, process.env), args: ["-xf", archivePath, "-C", stagingDir, "--strip-components=1"], timeout: 10 minutes })`; run error -> step extractStep cause; result.code !== 0 -> step extractStep with `exitCode: Number(result.code)`, `stdoutLength: result.stdout.length`, `stderrLength: result.stderr.length`;
+  - `fs.remove(archivePath, {force:true})` ignored.
+- Not included in lines 1–336 but imported/used later: `publishedArchive`, `isPinnedRuntimeInstallError`, `isUnpublishedRelease`, `installPinnedRuntime`, `ensurePinnedRuntimeInstalled`, launcher/prune helpers; do NOT port here.
+
+## Tests (required)
+
+No Rust code/tests written. `pinnedRuntime.test.ts` has 19 cases covering later functions (as listed above); they are NOT DONE for #2305 until scope is extended or tests are re-scoped to part 1 constants/pure helpers. When scope includes `publishedArchive`/`ensurePinnedRuntimeInstalled`, port every case with identical release server mocks (HttpClient), temp FileSystem, ProcessRunner mock tar, TestClock/Deferred/fiber tests, Windows shim casing, PATH launcher lookup, etc.
+
+## Questions / next steps
+
+1. **Scope boundary:** move part-1 split to include `publishedArchive` (:337-359) (and possibly `isUnpublishedRelease` :364) or agree that `downloadArchive` is NOT DONE because it calls unported `publishedArchive`. Also correct declaration list to include `installFromArchive` and remove local variable names.
+2. **Test scope:** 19 TS tests cannot run against lines 1–336 alone; confirm whether part 1 should have its own branch tests from constants/errors while full test port waits for later parts, like other split issues.
+3. **Rust service seam:** choose injectable Http/FileSystem/Path/Clock/runner context (or trait) for `PinnedRuntimeInstallInput` so release-server and filesystem failure tests can be ported; `reqwest`, `sha2`, `hex`, `ProcessRunner` callable but no `HttpClient`/FS service abstraction exists.
+4. **Branch conflict:** `feat/2305-pinned-runtime` already exists in another worktree at old base; this PR uses `docs/2305-pinned-runtime-analysis`. No Rust code written in this docs-only PR.
+
+— Ortres
