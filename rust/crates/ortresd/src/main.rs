@@ -116,6 +116,8 @@ mod forge {
     }
     pub mod issue_tracker_linear {
         pub mod server_linear_api;
+        #[path = "server_linear_issue_tracker/mod.rs"]
+        pub mod server_linear_issue_tracker;
         pub mod shared_issue_url;
     }
     pub mod source_control_gitlab {
