@@ -117,6 +117,9 @@ mod forge {
     pub mod issue_tracker_vikunja {
         pub mod shared_issue_url;
     }
+    pub mod secret_provider_onepassword {
+        pub mod shared_definition;
+    }
 }
 mod git;
 mod git_branch_run;
