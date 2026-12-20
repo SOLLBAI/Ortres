@@ -1,4 +1,5 @@
 pub mod client;
+pub mod selection_transition;
 pub mod server_adapter_driver;
 pub mod server_app_context;
 pub mod server_compatibility;
