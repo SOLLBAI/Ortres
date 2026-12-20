@@ -2,28 +2,38 @@
 
 //! Port of `apps/server/src/environment/ServerEnvironmentLabel.ts`.
 
+use std::collections::HashMap;
 use std::fmt;
 
-use ortres_shared::js_text::js_trim;
+use serde_json::Value;
 
 use crate::process_runner::{ProcessRunInput, ProcessRunner};
-
-pub const SERVER_ENVIRONMENT_LABEL_COMMAND_PROBE: [&str; 2] =
-    ["macos-computer-name", "linux-pretty-hostname"];
-
-/// `ServerEnvironmentLabelCommandProbe`: one of `SERVER_ENVIRONMENT_LABEL_COMMAND_PROBE`.
-pub type ServerEnvironmentLabelCommandProbe = &'static str;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolveServerEnvironmentLabelInput {
     pub cwd_base_name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerEnvironmentLabelCommandProbe {
+    MacosComputerName,
+    LinuxPrettyHostname,
+}
+
+impl ServerEnvironmentLabelCommandProbe {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MacosComputerName => "macos-computer-name",
+            Self::LinuxPrettyHostname => "linux-pretty-hostname",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ServerEnvironmentLabelFileError {
     pub operation: String,
     pub path: String,
-    pub cause: String,
+    pub cause: Value,
 }
 
 impl ServerEnvironmentLabelFileError {
@@ -43,19 +53,20 @@ impl fmt::Display for ServerEnvironmentLabelFileError {
 
 impl std::error::Error for ServerEnvironmentLabelFileError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ServerEnvironmentLabelCommandError {
-    pub probe: String,
+    pub probe: ServerEnvironmentLabelCommandProbe,
     pub executable: String,
     pub argument_count: usize,
-    pub cause: String,
+    pub cause: Value,
 }
 
 impl ServerEnvironmentLabelCommandError {
     pub fn message(&self) -> String {
         format!(
             "Failed to run environment-label probe '{}' with {}.",
-            self.probe, self.executable
+            self.probe.as_str(),
+            self.executable
         )
     }
 }
@@ -68,80 +79,77 @@ impl fmt::Display for ServerEnvironmentLabelCommandError {
 
 impl std::error::Error for ServerEnvironmentLabelCommandError {}
 
-fn normalize_label(value: Option<&str>) -> Option<String> {
-    let trimmed = js_trim(value?);
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+/// `normalizeLabel`.
+pub fn normalize_label(value: Option<&str>) -> Option<String> {
+    let trimmed = value?.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
 }
 
-fn parse_machine_info_value(raw: &str, key: &str) -> Option<String> {
+/// `parseMachineInfoValue`.
+pub fn parse_machine_info_value(raw: &str, key: &str) -> Option<String> {
     for line in raw.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
-        let trimmed = js_trim(line);
-        if trimmed.is_empty()
-            || trimmed.starts_with('#')
-            || !trimmed.starts_with(&format!("{key}="))
-        {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let value = js_trim(&trimmed[key.len() + 1..]);
-        let quoted = (value.starts_with('"') && value.ends_with('"'))
-            || (value.starts_with('\'') && value.ends_with('\''));
-        if quoted {
-            let inner = if value.len() >= 2 {
-                &value[1..value.len() - 1]
-            } else {
-                ""
-            };
-            return normalize_label(Some(inner));
+        let Some(rest) = trimmed.strip_prefix(&format!("{key}=")) else {
+            continue;
+        };
+        let value = rest.trim();
+        if (value.starts_with('"') && value.ends_with('"') && value.len() >= 2)
+            || (value.starts_with('\'') && value.ends_with('\'') && value.len() >= 2)
+        {
+            return normalize_label(Some(&value[1..value.len() - 1]));
         }
         return normalize_label(Some(value));
     }
     None
 }
 
-fn read_linux_machine_info<Exists, Read>(exists: &Exists, read_file: &Read) -> Option<String>
-where
-    Exists: Fn(&str) -> Result<bool, String>,
-    Read: Fn(&str) -> Result<String, String>,
-{
-    const MACHINE_INFO_PATH: &str = "/etc/machine-info";
-    let exists_result = exists(MACHINE_INFO_PATH).map_err(|cause| {
-        let _ = ServerEnvironmentLabelFileError {
-            operation: "inspect".to_owned(),
-            path: MACHINE_INFO_PATH.to_owned(),
-            cause,
-        }
-        .message();
+const MACHINE_INFO_PATH: &str = "/etc/machine-info";
+
+/// `readLinuxMachineInfo`. File access is injected so tests can feed the
+/// document the way the TS FileSystem service does.
+pub fn read_linux_machine_info(
+    exists: &dyn Fn(&str) -> Result<bool, String>,
+    read_file: &dyn Fn(&str) -> Result<String, String>,
+) -> Option<String> {
+    let inspected = exists(MACHINE_INFO_PATH).map_err(|cause| ServerEnvironmentLabelFileError {
+        operation: "inspect".into(),
+        path: MACHINE_INFO_PATH.into(),
+        cause: Value::String(cause),
     });
-    match exists_result {
-        Err(()) => None,
+    match inspected {
         Ok(false) => None,
-        Ok(true) => match read_file(MACHINE_INFO_PATH) {
-            Ok(contents) => Some(contents),
-            Err(cause) => {
-                let _ = ServerEnvironmentLabelFileError {
-                    operation: "read".to_owned(),
-                    path: MACHINE_INFO_PATH.to_owned(),
-                    cause,
-                }
-                .message();
-                None
-            }
-        },
+        Err(_) => None,
+        Ok(true) => read_file(MACHINE_INFO_PATH)
+            .map_err(|cause| ServerEnvironmentLabelFileError {
+                operation: "read".into(),
+                path: MACHINE_INFO_PATH.into(),
+                cause: Value::String(cause),
+            })
+            .ok(),
     }
 }
 
-async fn run_friendly_label_command(
-    runner: &ProcessRunner,
+/// `runFriendlyLabelCommand`.
+pub async fn run_friendly_label_command(
+    process_runner: &ProcessRunner,
     probe: ServerEnvironmentLabelCommandProbe,
     command: &str,
-    args: &[&str],
+    args: &[String],
 ) -> Option<String> {
     let input = ProcessRunInput {
         command: command.to_owned(),
-        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        args: args.to_vec(),
         cwd: None,
         spawn_cwd: None,
+        // Server startup waits on this; hostnamectl can block on D-Bus when hostnamed is down.
         timeout: Some("5 seconds".to_owned()),
         env: None,
         stdin: None,
@@ -152,16 +160,17 @@ async fn run_friendly_label_command(
         truncated_marker: None,
         timeout_behavior: Some("timedOutResult".to_owned()),
     };
-    let result = match runner.run(input).await {
+    let result = process_runner.run(input).await;
+    let result = match result {
         Ok(result) => result,
         Err(cause) => {
-            let _ = ServerEnvironmentLabelCommandError {
-                probe: probe.to_owned(),
+            let error = ServerEnvironmentLabelCommandError {
+                probe,
                 executable: command.to_owned(),
                 argument_count: args.len(),
-                cause: cause.to_string(),
-            }
-            .message();
+                cause: Value::String(cause.to_string()),
+            };
+            let _ = error.message();
             return None;
         }
     };
@@ -171,22 +180,19 @@ async fn run_friendly_label_command(
     normalize_label(Some(&result.stdout))
 }
 
-async fn resolve_friendly_host_label<Exists, Read>(
+/// `resolveFriendlyHostLabel`.
+pub async fn resolve_friendly_host_label(
+    process_runner: &ProcessRunner,
     platform: &str,
-    exists: &Exists,
-    read_file: &Read,
-    runner: &ProcessRunner,
-) -> Option<String>
-where
-    Exists: Fn(&str) -> Result<bool, String>,
-    Read: Fn(&str) -> Result<String, String>,
-{
+    exists: &dyn Fn(&str) -> Result<bool, String>,
+    read_file: &dyn Fn(&str) -> Result<String, String>,
+) -> Option<String> {
     if platform == "darwin" {
         return run_friendly_label_command(
-            runner,
-            "macos-computer-name",
+            process_runner,
+            ServerEnvironmentLabelCommandProbe::MacosComputerName,
             "scutil",
-            &["--get", "ComputerName"],
+            &["--get".to_owned(), "ComputerName".to_owned()],
         )
         .await;
     }
@@ -195,63 +201,61 @@ where
         if let Some(machine_info) = machine_info
             && let Some(pretty_hostname) =
                 parse_machine_info_value(&machine_info, "PRETTY_HOSTNAME")
-            && !pretty_hostname.is_empty()
         {
             return Some(pretty_hostname);
         }
         return run_friendly_label_command(
-            runner,
-            "linux-pretty-hostname",
+            process_runner,
+            ServerEnvironmentLabelCommandProbe::LinuxPrettyHostname,
             "hostnamectl",
-            &["--pretty"],
+            &["--pretty".to_owned()],
         )
         .await;
     }
     None
 }
 
-fn is_wsl<Read>(platform: &str, read_file: &Read) -> bool
-where
-    Read: Fn(&str) -> Result<String, String>,
-{
+const KERNEL_RELEASE_PATH: &str = "/proc/sys/kernel/osrelease";
+
+/// `isWsl`.
+pub fn is_wsl(platform: &str, read_file: &dyn Fn(&str) -> Result<String, String>) -> bool {
     if platform != "linux" {
         return false;
     }
-    let kernel_release = read_file("/proc/sys/kernel/osrelease").unwrap_or_default();
+    let kernel_release = read_file(KERNEL_RELEASE_PATH).unwrap_or_default();
     kernel_release.to_lowercase().contains("microsoft")
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn resolve_server_environment_label<Exists, Read>(
+/// `labelOverride`: `ORTRES_ENVIRONMENT_LABEL` from the provided environment.
+pub fn label_override(environment: &HashMap<String, String>) -> Option<String> {
+    normalize_label(
+        environment
+            .get("ORTRES_ENVIRONMENT_LABEL")
+            .map(String::as_str),
+    )
+}
+
+/// `resolveServerEnvironmentLabel`.
+pub async fn resolve_server_environment_label(
     input: &ResolveServerEnvironmentLabelInput,
     platform: &str,
     hostname: &str,
-    environment: &[(String, Option<String>)],
-    label_override: Option<&str>,
-    exists: Exists,
-    read_file: Read,
-    runner: &ProcessRunner,
-) -> String
-where
-    Exists: Fn(&str) -> Result<bool, String>,
-    Read: Fn(&str) -> Result<String, String>,
-{
-    if let Some(override_value) = normalize_label(label_override) {
-        return override_value;
+    environment: &HashMap<String, String>,
+    file_exists: &dyn Fn(&str) -> Result<bool, String>,
+    read_file: &dyn Fn(&str) -> Result<String, String>,
+    process_runner: &ProcessRunner,
+) -> String {
+    if let Some(override_label) = label_override(environment) {
+        return override_label;
     }
-
     if let Some(friendly_host_label) =
-        resolve_friendly_host_label(platform, &exists, &read_file, runner).await
+        resolve_friendly_host_label(process_runner, platform, file_exists, read_file).await
     {
         return friendly_host_label;
     }
-
     if let Some(hostname) = normalize_label(Some(hostname)) {
-        if is_wsl(platform, &read_file) {
-            let distro = environment
-                .iter()
-                .find(|(key, _)| key == "WSL_DISTRO_NAME")
-                .and_then(|(_, value)| normalize_label(value.as_deref()));
+        if is_wsl(platform, read_file) {
+            let distro = normalize_label(environment.get("WSL_DISTRO_NAME").map(String::as_str));
             return match distro {
                 Some(distro) => format!("{hostname} WSL ({distro})"),
                 None => format!("{hostname} WSL"),
@@ -259,47 +263,37 @@ where
         }
         return hostname;
     }
-
     normalize_label(Some(&input.cwd_base_name)).unwrap_or_else(|| "T3 environment".to_owned())
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
-    use std::collections::HashMap;
+    use super::*;
     use std::sync::Arc;
 
     use futures::future::BoxFuture;
-    use futures::stream::{self, BoxStream, StreamExt};
+    use futures::stream::{self, StreamExt};
 
-    use super::*;
-    use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner, make};
+    use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner};
 
     struct PendingHandle;
-
     impl ChildProcessHandle for PendingHandle {
-        fn stdout(&self) -> BoxStream<'static, Result<Vec<u8>, serde_json::Value>> {
+        fn stdout(&self) -> futures::stream::BoxStream<'static, Result<Vec<u8>, Value>> {
             stream::pending().boxed()
         }
-
-        fn stderr(&self) -> BoxStream<'static, Result<Vec<u8>, serde_json::Value>> {
+        fn stderr(&self) -> futures::stream::BoxStream<'static, Result<Vec<u8>, Value>> {
             stream::pending().boxed()
         }
-
-        fn write_stdin(
-            &self,
-            _input: Vec<u8>,
-        ) -> BoxFuture<'static, Result<(), serde_json::Value>> {
+        fn write_stdin(&self, _input: Vec<u8>) -> BoxFuture<'static, Result<(), Value>> {
             Box::pin(async { Ok(()) })
         }
-
-        fn exit_code(&self) -> BoxFuture<'static, Result<i32, serde_json::Value>> {
+        fn exit_code(&self) -> BoxFuture<'static, Result<i32, Value>> {
             Box::pin(std::future::pending())
         }
     }
 
     struct NeverExitsSpawner;
-
     impl ChildProcessSpawner for NeverExitsSpawner {
         fn spawn(
             &self,
@@ -310,38 +304,30 @@ mod tests {
             _extend_env: bool,
             _shell: bool,
             _force_kill_after_ms: u64,
-        ) -> BoxFuture<'static, Result<Arc<dyn ChildProcessHandle>, serde_json::Value>> {
+        ) -> BoxFuture<'static, Result<Arc<dyn ChildProcessHandle>, Value>> {
             Box::pin(async { Ok(Arc::new(PendingHandle) as Arc<dyn ChildProcessHandle>) })
         }
     }
 
     struct ExitHandle(i32);
-
     impl ChildProcessHandle for ExitHandle {
-        fn stdout(&self) -> BoxStream<'static, Result<Vec<u8>, serde_json::Value>> {
+        fn stdout(&self) -> futures::stream::BoxStream<'static, Result<Vec<u8>, Value>> {
             stream::empty().boxed()
         }
-
-        fn stderr(&self) -> BoxStream<'static, Result<Vec<u8>, serde_json::Value>> {
+        fn stderr(&self) -> futures::stream::BoxStream<'static, Result<Vec<u8>, Value>> {
             stream::empty().boxed()
         }
-
-        fn write_stdin(
-            &self,
-            _input: Vec<u8>,
-        ) -> BoxFuture<'static, Result<(), serde_json::Value>> {
+        fn write_stdin(&self, _input: Vec<u8>) -> BoxFuture<'static, Result<(), Value>> {
             Box::pin(async { Ok(()) })
         }
-
-        fn exit_code(&self) -> BoxFuture<'static, Result<i32, serde_json::Value>> {
+        fn exit_code(&self) -> BoxFuture<'static, Result<i32, Value>> {
             let code = self.0;
             Box::pin(async move { Ok(code) })
         }
     }
 
-    struct ExitSpawner(i32);
-
-    impl ChildProcessSpawner for ExitSpawner {
+    struct ExitsWithFailureSpawner;
+    impl ChildProcessSpawner for ExitsWithFailureSpawner {
         fn spawn(
             &self,
             _command: String,
@@ -351,25 +337,33 @@ mod tests {
             _extend_env: bool,
             _shell: bool,
             _force_kill_after_ms: u64,
-        ) -> BoxFuture<'static, Result<Arc<dyn ChildProcessHandle>, serde_json::Value>> {
-            let code = self.0;
-            Box::pin(async move { Ok(Arc::new(ExitHandle(code)) as Arc<dyn ChildProcessHandle>) })
+        ) -> BoxFuture<'static, Result<Arc<dyn ChildProcessHandle>, Value>> {
+            Box::pin(async { Ok(Arc::new(ExitHandle(1)) as Arc<dyn ChildProcessHandle>) })
         }
+    }
+
+    fn no_files(_path: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    fn empty_file(_path: &str) -> Result<String, String> {
+        Ok(String::new())
     }
 
     #[tokio::test]
     async fn falls_back_to_the_hostname_when_hostnamectl_never_answers() {
-        let runner = make(Arc::new(NeverExitsSpawner), "linux", HashMap::new(), None);
+        let runner =
+            crate::process_runner::make(Arc::new(NeverExitsSpawner), "linux", HashMap::new(), None);
+        let input = ResolveServerEnvironmentLabelInput {
+            cwd_base_name: "project".into(),
+        };
         let label = resolve_server_environment_label(
-            &ResolveServerEnvironmentLabelInput {
-                cwd_base_name: "project".to_owned(),
-            },
+            &input,
             "linux",
             "devbox",
-            &[],
-            None,
-            |_path| Ok(false),
-            |_path| Ok(String::new()),
+            &HashMap::new(),
+            &no_files,
+            &empty_file,
             &runner,
         )
         .await;
@@ -378,46 +372,87 @@ mod tests {
 
     #[tokio::test]
     async fn qualifies_the_inherited_windows_hostname_only_inside_wsl() {
+        let runner = crate::process_runner::make(
+            Arc::new(ExitsWithFailureSpawner),
+            "linux",
+            HashMap::new(),
+            None,
+        );
+        let mut environment = HashMap::new();
+        environment.insert("WSL_DISTRO_NAME".to_owned(), "Ubuntu".to_owned());
+        struct Case {
+            kernel: &'static str,
+            machine_info: Option<&'static str>,
+            expected: &'static str,
+        }
         let cases = [
-            (
-                "6.6.87.2-microsoft-standard-WSL2",
-                None,
-                "DESKTOP-PC WSL (Ubuntu)",
-            ),
-            ("6.8.0-45-generic", None, "DESKTOP-PC"),
-            (
-                "6.6.87.2-microsoft-standard-WSL2",
-                Some("PRETTY_HOSTNAME=\"Work WSL\""),
-                "Work WSL",
-            ),
+            Case {
+                kernel: "6.6.87.2-microsoft-standard-WSL2",
+                machine_info: None,
+                expected: "DESKTOP-PC WSL (Ubuntu)",
+            },
+            Case {
+                kernel: "6.8.0-45-generic",
+                machine_info: None,
+                expected: "DESKTOP-PC",
+            },
+            Case {
+                kernel: "6.6.87.2-microsoft-standard-WSL2",
+                machine_info: Some("PRETTY_HOSTNAME=\"Work WSL\""),
+                expected: "Work WSL",
+            },
         ];
-        for (kernel, machine_info, expected) in cases {
-            let files: HashMap<&str, Option<String>> = HashMap::from([
-                ("/proc/sys/kernel/osrelease", Some(format!("{kernel}\n"))),
-                ("/etc/machine-info", machine_info.map(str::to_owned)),
-            ]);
-            let runner = make(Arc::new(ExitSpawner(1)), "linux", HashMap::new(), None);
-            let exists_files = files.clone();
-            let read_files = files;
+        for case in cases {
+            let kernel = case.kernel;
+            let machine_info = case.machine_info;
+            let expected = case.expected;
+            let exists =
+                move |path: &str| Ok(path == "/etc/machine-info" && machine_info.is_some());
+            let read = move |path: &str| match path {
+                "/proc/sys/kernel/osrelease" => Ok(format!("{kernel}\n")),
+                "/etc/machine-info" => Ok(machine_info.unwrap_or("").to_owned()),
+                _ => Err("missing".to_owned()),
+            };
+            let input = ResolveServerEnvironmentLabelInput {
+                cwd_base_name: "project".into(),
+            };
             let label = resolve_server_environment_label(
-                &ResolveServerEnvironmentLabelInput {
-                    cwd_base_name: "project".to_owned(),
-                },
+                &input,
                 "linux",
                 "DESKTOP-PC",
-                &[("WSL_DISTRO_NAME".to_owned(), Some("Ubuntu".to_owned()))],
-                None,
-                move |path| Ok(exists_files.get(path).is_some_and(Option::is_some)),
-                move |path| {
-                    Ok(read_files
-                        .get(path)
-                        .and_then(Clone::clone)
-                        .unwrap_or_default())
-                },
+                &environment,
+                &exists,
+                &read,
                 &runner,
             )
             .await;
-            assert_eq!(label, expected, "{kernel}");
+            assert_eq!(label, expected, "{}", kernel);
         }
+    }
+
+    #[test]
+    fn normalizes_labels_and_parses_machine_info_values() {
+        assert_eq!(
+            normalize_label(Some("  Work WSL  ")),
+            Some("Work WSL".into())
+        );
+        assert_eq!(normalize_label(Some("   ")), None);
+        assert_eq!(normalize_label(None), None);
+        assert_eq!(
+            parse_machine_info_value("# c\nPRETTY_HOSTNAME=\"Work WSL\"\n", "PRETTY_HOSTNAME"),
+            Some("Work WSL".into())
+        );
+        assert_eq!(
+            parse_machine_info_value("PRETTY_HOSTNAME='Lab'\r\n", "PRETTY_HOSTNAME"),
+            Some("Lab".into())
+        );
+        assert_eq!(
+            parse_machine_info_value("PRETTY_HOSTNAME=Box\n", "PRETTY_HOSTNAME"),
+            Some("Box".into())
+        );
+        assert_eq!(
+            parse_machine_info_value("PRETTY_HOSTNAME=\n", "PRETTY_HOSTNAME"),
+            None
+        );
     }
 }
