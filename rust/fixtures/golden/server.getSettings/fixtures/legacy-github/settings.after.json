@@ -1,0 +1,17 @@
+{
+  "projectSettingsFolded": true,
+  "idleCompaction": "onReturn",
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    }
+  },
+  "sourceControlHosts": {
+    "github": {
+      "tokens": {
+        "github.com": "••••••"
+      }
+    }
+  }
+}

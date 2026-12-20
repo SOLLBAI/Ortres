@@ -317,10 +317,21 @@ export function planMermaidWorkflow(
   };
 }
 
-/** Pulls the first ```mermaid block out of a chat message, if any. */
+/**
+ * Pulls the workflow out of a chat message: its last ```mermaid block that reads cleanly, or its
+ * first block when none does (so the errors still show). A reply may sketch a draft before the
+ * real diagram; the draft's "..." lines must not stand in for the workflow it ends with.
+ */
 export function extractMermaidBlock(text: string): string | null {
-  const match = /```mermaid\s*\n([\s\S]*?)```/i.exec(text);
-  return match === null ? null : match[1]!.trim();
+  const blocks = [...text.matchAll(/```mermaid\s*\n([\s\S]*?)```/gi)].map((match) =>
+    match[1]!.trim(),
+  );
+  if (blocks.length === 0) return null;
+  const clean = blocks.findLast((block) => {
+    const parsed = parseWorkflowMermaid(block);
+    return parsed.errors.length === 0 && parsed.nodes.length > 0;
+  });
+  return clean ?? blocks[0]!;
 }
 
 /** Most cards in one visual column before a fan-out wraps into the next column. */

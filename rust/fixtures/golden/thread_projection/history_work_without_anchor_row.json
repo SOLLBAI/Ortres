@@ -1,0 +1,11 @@
+{
+  "threadId": "hwork",
+  "throughEntryId": "item-hw-nosuch",
+  "workMode": "work",
+  "pages": [
+    {
+      "cursor": "eyJ2IjoxLCJzZXEiOjAsInN0IjoiaHdvcmsiLCJzaSI6Imhpc3RvcnktZW5kIiwicCI6MTAwMDAwMH0",
+      "page": { "error": "ProjectionStoreReadError", "threadId": "hwork" }
+    }
+  ]
+}

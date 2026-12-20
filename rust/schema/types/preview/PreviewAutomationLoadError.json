@@ -1,0 +1,26 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string"
+      },
+      "code": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "description": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "url",
+      "code",
+      "description"
+    ],
+    "additionalProperties": true
+  },
+  "definitions": {}
+}

@@ -21,14 +21,17 @@ pub struct AppState {
     pub files: Arc<ortres_fs::metadata::MetadataHost>,
     pub db: Arc<crate::db::Store>,
     pub git: Arc<Option<String>>,
-    /// Node's `localeCompare` sorts like English, which is all `filesystem.browse` ports.
-    pub english_collation: bool,
+    /// Node's `localeCompare` sorts by a ported collation (English or Vietnamese, see
+    /// `ortres_fs::collation`), so the locale-sorted methods may answer.
+    pub collation_ported: bool,
     /// The server's `settings.json`, and whether a managed policy lays over it.
     pub settings: Arc<crate::agent_sessions::SettingsSource>,
     pub marketplace: Arc<crate::marketplace::Marketplace>,
     /// Workspace search indexes for `projects.searchEntries`.
     pub search_indexes: Arc<crate::file_search::Indexes>,
     pub vcs: Arc<crate::vcs_branch::VcsState>,
+    /// The lifecycle log `subscribeServerLifecycle` streams.
+    pub lifecycle: crate::server_lifecycle_events::ServerLifecycleEvents,
 }
 
 pub async fn handle(

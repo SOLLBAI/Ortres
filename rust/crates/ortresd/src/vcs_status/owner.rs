@@ -1521,7 +1521,7 @@ mod tests {
     fn state() -> Arc<VcsState> {
         let state = Arc::new(VcsState::default());
         state.set_git(Some("git".into()));
-        state.set_english_collation(true);
+        state.set_collation_ported(true);
         state
     }
 

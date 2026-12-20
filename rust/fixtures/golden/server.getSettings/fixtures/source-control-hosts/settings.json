@@ -1,0 +1,22 @@
+{
+  "projectSettingsFolded": true,
+  "sourceControlHosts": {
+    "github": {
+      "hosts": ["github.com", "GHE.example.test"],
+      "tokens": {
+        "github.com": "••••••",
+        " GHE.Example.test ": { "provider": "vault", "reference": "op://Fake/ghe/token" },
+        "quiet.example.test": "",
+        "nofile.example.test": "••••••"
+      },
+      "signIns": { "github.com": "••••••" }
+    },
+    "gitcafe": { "token": "••••••" },
+    "tanstack-source": { "tokens": "", "signIns": {} },
+    "bitbucket": {
+      "email": "fake@bitbucket.example.test",
+      "accessToken": { "provider": "vault", "reference": "op://Fake/bitbucket/token" },
+      "apiToken": "••••••"
+    }
+  }
+}

@@ -166,6 +166,107 @@ export function acpMcpBridgeExecutableName(platform: typeof BuildPlatform.Type):
   return platform === "win" ? "t3-acp-mcp-bridge.exe" : "t3-acp-mcp-bridge";
 }
 
+export function ortresdExecutableName(platform: typeof BuildPlatform.Type): string {
+  return platform === "win" ? "ortresd.exe" : "ortresd";
+}
+
+/**
+ * Helper executables under the Windows `resources/` that a signed build must sign. They are
+ * extraResources, which electron-builder copies through its signing transformer (see
+ * `windowsConfigSignsExtraResource`), so listing them here changes no build: it is what
+ * `verify-windows-desktop-artifact.ts --expect-signed` and the tests check.
+ */
+export const WINDOWS_SIGNED_RESOURCE_EXECUTABLES = [
+  "resource-monitor/t3-resource-monitor.exe",
+  "agent-host/m3-agent-host.exe",
+  "acp-mcp-bridge/t3-acp-mcp-bridge.exe",
+  "ortresd/ortresd.exe",
+] as const;
+
+/**
+ * Mach-O helpers under `Contents/Resources/`. scripts/sign-macos.ts hands the app to
+ * @electron/osx-sign, which walks the whole bundle and signs every binary file it finds with
+ * hardened runtime on by default, so none needs `mac.binaries`. ortresd needs no special
+ * entitlements; it gets the inherited set like the other helpers.
+ */
+export const MAC_SIGNED_RESOURCE_BINARIES = [
+  "resource-monitor/t3-resource-monitor",
+  "agent-host/m3-agent-host",
+  "acp-mcp-bridge/t3-acp-mcp-bridge",
+  "ortresd/ortresd",
+] as const;
+
+/**
+ * Whether electron-builder signs an extraResources file with this `win` config. Mirrors
+ * app-builder-lib's WinPackager: `createTransformerForExtraFiles` signs every copied file
+ * that `shouldSignFile` accepts unless `signAndEditExecutable`/`signExecutable` is false.
+ */
+export function windowsConfigSignsExtraResource(
+  winConfig: Readonly<Record<string, unknown>>,
+  file: string,
+): boolean {
+  if (winConfig.signAndEditExecutable === false || winConfig.signExecutable === false) {
+    return false;
+  }
+  const isExe = file.endsWith(".exe");
+  const signExts = Array.isArray(winConfig.signExts)
+    ? winConfig.signExts.filter((ext): ext is string => typeof ext === "string")
+    : [];
+  if (signExts.length === 0) return isExe;
+  if (signExts.some((ext) => file.endsWith(ext))) return true;
+  if (signExts.some((ext) => ext.startsWith("!") && file.endsWith(ext.slice(1)))) return false;
+  return isExe;
+}
+
+/** Read by apps/desktop/src/backend/DesktopOrtresd.ts (`VERSION_FILE`) next to the binary. */
+export const ORTRESD_VERSION_FILE = "ortresd-version.json";
+/** Read by apps/desktop/src/backend/DesktopOrtresd.ts (`POLICY_FILE`) next to the binary. */
+export const ORTRESD_POLICY_FILE = "policy.json";
+
+/** Whether a release runs ortresd; the desktop's precedence (DesktopOrtresd.decide) applies it. */
+export interface OrtresdPolicy {
+  /** ortresd runs unless something turns it off. True for preview builds, or with --ortresd-default-on. */
+  readonly defaultOn: boolean;
+  /** No env var or setting can turn ortresd on in this build. */
+  readonly forceOff: boolean;
+}
+
+export function resolveOrtresdPolicy(
+  version: string,
+  forceOff: boolean,
+  defaultOn = false,
+): OrtresdPolicy {
+  return { defaultOn: defaultOn || isDesktopPreviewVersion(version), forceOff };
+}
+/** ortresd lives in the separate `rust/` workspace, not under `native/`. */
+export const ORTRESD_WORKSPACE_DIR = "rust";
+export const ORTRESD_CRATE_DIR = "rust/crates/ortresd";
+
+/**
+ * The `version` ortresd prints on its attach line (rust/crates/ortresd/src/attach.rs):
+ * `CARGO_PKG_VERSION`, plus `+<sha>` when compiled with a non-blank `ORTRESD_GIT_SHA`.
+ * The release workflow leaves it unset.
+ */
+export function ortresdAttachVersion(crateVersion: string, gitSha: string | undefined): string {
+  const sha = gitSha?.trim();
+  return sha ? `${crateVersion}+${sha}` : crateVersion;
+}
+
+export function parseCargoPackageVersion(manifest: string): string | undefined {
+  let inPackage = false;
+  for (const rawLine of manifest.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.startsWith("[")) {
+      inPackage = line === "[package]";
+      continue;
+    }
+    if (!inPackage) continue;
+    const match = /^version\s*=\s*"([^"]+)"\s*(?:#.*)?$/.exec(line);
+    if (match) return match[1];
+  }
+  return undefined;
+}
+
 const PLATFORM_CONFIG: Record<typeof BuildPlatform.Type, PlatformConfig> = {
   mac: {
     cliFlag: "--mac",
@@ -197,6 +298,8 @@ interface BuildCliInput {
   readonly mockUpdates: Option.Option<boolean>;
   readonly mockUpdateServerPort: Option.Option<number>;
   readonly wslRuntime: Option.Option<string>;
+  readonly ortresdForceOff: Option.Option<boolean>;
+  readonly ortresdDefaultOn: Option.Option<boolean>;
 }
 
 function detectHostBuildPlatform(hostPlatform: string): typeof BuildPlatform.Type | undefined {
@@ -465,6 +568,38 @@ export class ResourceMonitorBuildOutputMissingError extends Schema.TaggedError<R
 ) {
   override get message(): string {
     return `Resource monitor build for ${this.rustTarget} did not produce ${this.binaryPath}.`;
+  }
+}
+
+export class OrtresdVersionUnresolvedError extends Schema.TaggedError<OrtresdVersionUnresolvedError>()(
+  "OrtresdVersionUnresolvedError",
+  { manifestPath: Schema.String },
+) {
+  override get message(): string {
+    return `Could not read a literal [package] version from ${this.manifestPath}; the desktop refuses an ortresd without ${ORTRESD_VERSION_FILE}.`;
+  }
+}
+
+export class PackagedOrtresdInvalidError extends Schema.TaggedError<PackagedOrtresdInvalidError>()(
+  "PackagedOrtresdInvalidError",
+  { resourcesDir: Schema.String, problems: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    return `The packaged app has no usable ortresd under ${this.resourcesDir}: ${this.problems.join("; ")}.`;
+  }
+}
+
+export class WindowsSignatureVerificationError extends Schema.TaggedError<WindowsSignatureVerificationError>()(
+  "WindowsSignatureVerificationError",
+  {
+    packagedAppDir: Schema.String,
+    // Paths and Get-AuthenticodeSignature status names only; never certificate details.
+    invalid: Schema.Array(Schema.Struct({ file: Schema.String, status: Schema.String })),
+  },
+) {
+  override get message(): string {
+    const files = this.invalid.map(({ file, status }) => `${file} (${status})`).join(", ");
+    return `Windows files without a valid Authenticode signature in ${this.packagedAppDir}: ${files}.`;
   }
 }
 
@@ -742,6 +877,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "sidecar-invalid",
   "unpacked-native-missing",
   "resource-monitor-missing",
+  "ortresd-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
@@ -767,6 +903,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
+    }
+    if (this.reason === "ortresd-missing") {
+      return `Windows packaged payload is missing ${(this.missingFiles ?? []).join(", ")} under resources/.`;
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -952,6 +1091,8 @@ interface ResolvedBuildOptions {
   readonly mockUpdates: boolean;
   readonly mockUpdateServerPort: number | undefined;
   readonly wslRuntime: string | undefined;
+  readonly ortresdForceOff: boolean;
+  readonly ortresdDefaultOn: boolean;
 }
 
 interface StagePackageJson {
@@ -1005,6 +1146,9 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   // A native library cannot load from inside app.asar.
   "!apps/desktop/prod-resources/sqlite-worker",
   "!apps/desktop/prod-resources/sqlite-worker/**/*",
+  // Shipped as an extra resource with its version file; keep both out of app.asar.
+  "!apps/desktop/prod-resources/ortresd",
+  "!apps/desktop/prod-resources/ortresd/**/*",
   "!apps/desktop/gnome-extension",
   "!apps/desktop/gnome-extension/**/*",
 ] as const;
@@ -1123,6 +1267,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/sqlite-worker",
     to: "sqlite-worker",
+  },
+  {
+    from: "apps/desktop/prod-resources/ortresd",
+    to: "ortresd",
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -1629,6 +1777,12 @@ const BuildEnvConfig = Config.all({
   mockUpdates: Config.Boolean("ORTRES_DESKTOP_MOCK_UPDATES").pipe(Config.withDefault(false)),
   mockUpdateServerPort: Config.String("ORTRES_DESKTOP_MOCK_UPDATE_SERVER_PORT").pipe(Config.option),
   wslRuntime: Config.String("ORTRES_DESKTOP_WSL_RUNTIME").pipe(Config.option),
+  ortresdForceOff: Config.Boolean("ORTRES_DESKTOP_ORTRESD_FORCE_OFF").pipe(
+    Config.withDefault(false),
+  ),
+  ortresdDefaultOn: Config.Boolean("ORTRES_DESKTOP_ORTRESD_DEFAULT_ON").pipe(
+    Config.withDefault(false),
+  ),
 });
 
 const MockUpdateServerPortSchema = Schema.NumberFromString.check(
@@ -1721,6 +1875,8 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
 
   const wslRuntime =
     Option.getOrUndefined(input.wslRuntime) ?? Option.getOrUndefined(env.wslRuntime);
+  const ortresdForceOff = resolveBooleanFlag(input.ortresdForceOff, env.ortresdForceOff);
+  const ortresdDefaultOn = resolveBooleanFlag(input.ortresdDefaultOn, env.ortresdDefaultOn);
 
   return {
     platform,
@@ -1735,6 +1891,8 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     mockUpdates,
     mockUpdateServerPort,
     wslRuntime,
+    ortresdForceOff,
+    ortresdDefaultOn,
   } satisfies ResolvedBuildOptions;
 });
 
@@ -2347,11 +2505,24 @@ const stageNativeBinary = Effect.fn("stageNativeBinary")(function* (
     readonly outputName?: string;
     readonly label: string;
     readonly reuseEnv: string;
+    /**
+     * For a crate outside `native/`: its directory and its workspace's directory, both
+     * relative to the repo root. Cargo runs in the workspace (so its rust-toolchain.toml
+     * applies; the root .cargo/config.toml still does) and writes `<workspace>/target`.
+     */
+    readonly workspace?: { readonly crateDir: string; readonly workspaceDir: string };
   },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const manifestPath = path.join(input.repoRoot, `native/${input.crate}/Cargo.toml`);
+  const crateDir = input.workspace?.crateDir ?? `native/${input.crate}`;
+  const targetDir = input.workspace
+    ? `${input.workspace.workspaceDir}/target`
+    : `native/${input.crate}/target`;
+  const cargoCwd = input.workspace
+    ? path.join(input.repoRoot, input.workspace.workspaceDir)
+    : input.repoRoot;
+  const manifestPath = path.join(input.repoRoot, `${crateDir}/Cargo.toml`);
   const executableName = input.executableName;
   const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
   const reuseResourceMonitor = yield* Config.Boolean(input.reuseEnv).pipe(
@@ -2372,7 +2543,7 @@ const stageNativeBinary = Effect.fn("stageNativeBinary")(function* (
       ]);
       yield* runCommand(
         ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-          cwd: input.repoRoot,
+          cwd: cargoCwd,
           shell: spawnCommand.shell,
         }),
         {
@@ -2384,7 +2555,7 @@ const stageNativeBinary = Effect.fn("stageNativeBinary")(function* (
 
     const binaryPath = path.join(
       input.repoRoot,
-      `native/${input.crate}/target`,
+      targetDir,
       rustTarget,
       "release",
       input.outputName ?? executableName,
@@ -2461,6 +2632,47 @@ export const stageAcpMcpBridge = Effect.fn("stageAcpMcpBridge")(function* (
     label: "ACP MCP bridge",
     reuseEnv: "ORTRES_DESKTOP_REUSE_ACP_MCP_BRIDGE",
   });
+});
+
+/**
+ * The Rust backend (rust/crates/ortresd), launched by apps/desktop/src/backend/DesktopOrtresd.ts
+ * from `resources/ortresd/`. The desktop compares the version file staged beside it with the
+ * binary's attach line and refuses a packaged binary without one, so both are staged together,
+ * with ORTRESD_POLICY_FILE (`{"defaultOn":<bool>,"forceOff":<bool>}`).
+ */
+export const stageOrtresd = Effect.fn("stageOrtresd")(function* (
+  input: NativeBinaryStageInput & { readonly policy: OrtresdPolicy },
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const manifestPath = path.join(input.repoRoot, ORTRESD_CRATE_DIR, "Cargo.toml");
+  const crateVersion = parseCargoPackageVersion(yield* fs.readFileString(manifestPath));
+  if (crateVersion === undefined) {
+    return yield* new OrtresdVersionUnresolvedError({ manifestPath });
+  }
+  // Cargo passes this environment to rustc, so a build here bakes in the same value.
+  const gitSha = yield* Config.String("ORTRESD_GIT_SHA").pipe(Config.withDefault(""));
+  const version = ortresdAttachVersion(crateVersion, gitSha);
+  yield* stageNativeBinary({
+    ...input,
+    crate: "ortresd",
+    executableName: ortresdExecutableName(input.platform),
+    label: "ortresd",
+    reuseEnv: "ORTRES_DESKTOP_REUSE_ORTRESD",
+    workspace: { crateDir: ORTRESD_CRATE_DIR, workspaceDir: ORTRESD_WORKSPACE_DIR },
+  });
+  yield* fs.writeFileString(
+    path.join(input.stageResourcesDir, "ortresd", ORTRESD_VERSION_FILE),
+    `${yield* encodeJsonString({ version })}\n`,
+  );
+  const policy: OrtresdPolicy = {
+    defaultOn: input.policy.defaultOn,
+    forceOff: input.policy.forceOff,
+  };
+  yield* fs.writeFileString(
+    path.join(input.stageResourcesDir, "ortresd", ORTRESD_POLICY_FILE),
+    `${yield* encodeJsonString(policy)}\n`,
+  );
 });
 
 export function sqliteWorkerOutputName(platform: typeof BuildPlatform.Type): string {
@@ -3407,6 +3619,57 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
   yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose });
 });
 
+// Statuses in input order, one per line; paths arrive through the environment, unquoted.
+const WINDOWS_AUTHENTICODE_STATUS_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "foreach ($file in ($env:ORTRES_SIGNED_FILES -split [char]10)) { if (Test-Path -LiteralPath $file -PathType Leaf) { (Get-AuthenticodeSignature -LiteralPath $file).Status.ToString() } else { 'Missing' } }",
+].join("; ");
+
+/**
+ * Checks that the app executable and every `WINDOWS_SIGNED_RESOURCE_EXECUTABLES` entry of a
+ * packaged `win-<arch>-unpacked` directory have a valid Authenticode signature. Windows only.
+ */
+export const verifyWindowsResourceSignatures = Effect.fn(
+  "desktopArtifact.verifyWindowsResourceSignatures",
+)(function* (input: { readonly packagedAppDir: string; readonly appExecutableName: string }) {
+  const path = yield* Path.Path;
+  const files = [
+    input.appExecutableName,
+    ...WINDOWS_SIGNED_RESOURCE_EXECUTABLES.map((file) => `resources/${file}`),
+  ];
+  const result = yield* spawnAndCollectOutput(
+    ChildProcess.make(
+      "powershell.exe",
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_AUTHENTICODE_STATUS_SCRIPT],
+      {
+        env: {
+          ...process.env,
+          ORTRES_SIGNED_FILES: files
+            .map((file) => path.join(input.packagedAppDir, ...file.split("/")))
+            .join("\n"),
+        },
+      },
+    ),
+  );
+  const statuses = result.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const invalid = files.flatMap((file, index) => {
+    const status = result.exitCode === 0 ? (statuses[index] ?? "Missing") : "Unreadable";
+    return status === "Valid" ? [] : [{ file, status }];
+  });
+  if (invalid.length > 0) {
+    return yield* new WindowsSignatureVerificationError({
+      packagedAppDir: input.packagedAppDir,
+      invalid,
+    });
+  }
+  yield* Effect.log(
+    `[desktop-artifact] ${String(files.length)} Windows executables have valid signatures.`,
+  );
+});
+
 export const validateWindowsPackagedPayload = Effect.fn(
   "desktopArtifact.validateWindowsPackagedPayload",
 )(function* (input: {
@@ -3506,6 +3769,27 @@ export const validateWindowsPackagedPayload = Effect.fn(
       reason: "resource-monitor-missing",
       packagedAppDir,
       missingFiles: ["resource-monitor/t3-resource-monitor.exe"],
+    });
+  }
+
+  // DesktopOrtresd refuses a packaged ortresd without its version file, and a build
+  // without its policy file never turns ortresd on by default, so require all three.
+  const ortresdFiles = [
+    `ortresd/${ortresdExecutableName("win")}`,
+    `ortresd/${ORTRESD_VERSION_FILE}`,
+    `ortresd/${ORTRESD_POLICY_FILE}`,
+  ];
+  const missingOrtresdFiles: string[] = [];
+  for (const file of ortresdFiles) {
+    if (!(yield* isFile(path.join(resourcesDir, ...file.split("/"))))) {
+      missingOrtresdFiles.push(file);
+    }
+  }
+  if (missingOrtresdFiles.length > 0) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "ortresd-missing",
+      packagedAppDir,
+      missingFiles: missingOrtresdFiles,
     });
   }
 
@@ -3639,6 +3923,41 @@ export class MacPackagedAppMissingError extends Schema.TaggedError<MacPackagedAp
   }
 }
 
+/**
+ * ortresd and its version file sit in the packaged resources (DesktopOrtresd refuses the
+ * binary without the file). On Linux the binary must stay 0755 after afterPack, which only
+ * strips group/other write bits; Windows hosts cannot express POSIX modes, so skip it there.
+ */
+const assertPackagedOrtresd = Effect.fn("desktopArtifact.assertPackagedOrtresd")(function* (input: {
+  readonly resourcesDir: string;
+  readonly platform: "mac" | "linux";
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const binary = `ortresd/${ortresdExecutableName(input.platform)}`;
+  const problems: string[] = [];
+  const binaryStat = yield* fs
+    .stat(path.join(input.resourcesDir, ...binary.split("/")))
+    .pipe(Effect.orElseSucceed(() => null));
+  if (binaryStat?.type !== "File") {
+    problems.push(`${binary} is missing`);
+  } else if (input.platform === "linux" && (yield* HostProcess.Platform) !== "win32") {
+    const mode = binaryStat.mode & 0o777;
+    if (mode !== 0o755) problems.push(`${binary} has mode 0${mode.toString(8)}, expected 0755`);
+  }
+  const versionStat = yield* fs
+    .stat(path.join(input.resourcesDir, "ortresd", ORTRESD_VERSION_FILE))
+    .pipe(Effect.orElseSucceed(() => null));
+  if (versionStat?.type !== "File") problems.push(`ortresd/${ORTRESD_VERSION_FILE} is missing`);
+  const policyStat = yield* fs
+    .stat(path.join(input.resourcesDir, "ortresd", ORTRESD_POLICY_FILE))
+    .pipe(Effect.orElseSucceed(() => null));
+  if (policyStat?.type !== "File") problems.push(`ortresd/${ORTRESD_POLICY_FILE} is missing`);
+  if (problems.length > 0) {
+    return yield* new PackagedOrtresdInvalidError({ resourcesDir: input.resourcesDir, problems });
+  }
+});
+
 export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
   function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
     const fs = yield* FileSystem.FileSystem;
@@ -3659,6 +3978,7 @@ export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMac
     }
     for (const asarPath of asarPaths) {
       yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+      yield* assertPackagedOrtresd({ resourcesDir: path.dirname(asarPath), platform: "mac" });
     }
     yield* Effect.log(
       `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
@@ -3688,6 +4008,7 @@ export const validateLinuxPackagedPayload = Effect.fn(
   }
   for (const asarPath of asarPaths) {
     yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+    yield* assertPackagedOrtresd({ resourcesDir: path.dirname(asarPath), platform: "linux" });
   }
   yield* Effect.log(
     `[desktop-artifact] Validated Linux payload (${String(asarPaths.length)} app bundle(s)).`,
@@ -3919,6 +4240,22 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     platform: options.platform,
     arch: options.arch,
     verbose: options.verbose,
+  });
+  const ortresdPolicy = resolveOrtresdPolicy(
+    appVersion,
+    options.ortresdForceOff,
+    options.ortresdDefaultOn,
+  );
+  yield* Effect.log(
+    `[desktop-artifact] ortresd policy: defaultOn=${ortresdPolicy.defaultOn} forceOff=${ortresdPolicy.forceOff}`,
+  );
+  yield* stageOrtresd({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+    policy: ortresdPolicy,
   });
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
@@ -4356,6 +4693,18 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   wslRuntime: Flag.String("wsl-runtime").pipe(
     Flag.withDescription(
       "Path to the Linux CLI release archive (t3-<version>-linux-x64.tar.gz) to embed as the WSL runtime of a Windows build (env: ORTRES_DESKTOP_WSL_RUNTIME).",
+    ),
+    Flag.optional,
+  ),
+  ortresdForceOff: Flag.Boolean("ortresd-force-off").pipe(
+    Flag.withDescription(
+      "Ship resources/ortresd/policy.json with forceOff=true: no env var or setting turns ortresd on in this build (env: ORTRES_DESKTOP_ORTRESD_FORCE_OFF).",
+    ),
+    Flag.optional,
+  ),
+  ortresdDefaultOn: Flag.Boolean("ortresd-default-on").pipe(
+    Flag.withDescription(
+      "Ship resources/ortresd/policy.json with defaultOn=true, as preview builds do, for a build of any version; users can still turn it off (env: ORTRES_DESKTOP_ORTRESD_DEFAULT_ON).",
     ),
     Flag.optional,
   ),

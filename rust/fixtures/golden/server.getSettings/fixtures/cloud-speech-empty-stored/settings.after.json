@@ -1,0 +1,11 @@
+{
+  "projectSettingsFolded": true,
+  "cloudSpeechCredentials": { "openai": "••••••", "xai": "••••••" },
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true,
+      "environment": [{ "name": "FAKE_PLAIN", "value": "plain-value-0002" }]
+    }
+  }
+}

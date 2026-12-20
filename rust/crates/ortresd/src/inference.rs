@@ -4,6 +4,7 @@
 //! JSON or date text this port does not reproduce, or a database error.
 
 use crate::methods::is_untrimmed;
+use ortres_fs::collation::{Unsortable, check_sortable};
 use rusqlite::Connection;
 use rusqlite::types::ValueRef;
 use serde_json::{Map, Value};
@@ -74,7 +75,8 @@ fn read_records(
 
 /// `server.getInferenceUsage`, ported from `summarize`, at `now` in milliseconds.
 /// Node turns a row its schema rejects into an empty summary; that goes to Node too.
-pub fn usage(connection: &Connection, window: &str, now: i64) -> Option<Value> {
+/// `Some(Err(Unsortable))` when a server, model or purpose may sort unlike Node's collation.
+pub fn usage(connection: &Connection, window: &str, now: i64) -> Option<Result<Value, Unsortable>> {
     let window_ms: i64 = match window {
         "24h" => 24 * 60 * 60 * 1_000,
         "7d" => 7 * 24 * 60 * 60 * 1_000,
@@ -101,6 +103,13 @@ pub fn usage(connection: &Connection, window: &str, now: i64) -> Option<Value> {
     }
     // `localeCompare` on server, model and purpose; a tie would leave the order to SQLite's.
     let collator = ortres_fs::browse::COLLATOR.as_ref()?;
+    let keys = groups
+        .iter()
+        .flatten()
+        .flat_map(|record| [&record.server_id, &record.model, &record.purpose].map(String::as_str));
+    if let Err(unsortable) = check_sortable(keys) {
+        return Some(Err(unsortable));
+    }
     let order = |a: &Record, b: &Record| {
         collator
             .compare(&a.server_id, &b.server_id)
@@ -130,7 +139,7 @@ pub fn usage(connection: &Connection, window: &str, now: i64) -> Option<Value> {
         Value::String(crate::iso::format(now as f64)?),
     );
     summary.insert("rows".into(), Value::Array(rows));
-    Some(Value::Object(summary))
+    Some(Ok(Value::Object(summary)))
 }
 
 /// One `InferenceUsageRow`, keys in its schema's order.
@@ -582,6 +591,10 @@ mod tests {
 
     const DAY: i64 = 86_400_000;
 
+    fn answered(connection: &Connection, window: &str, now: i64) -> Option<Value> {
+        usage(connection, window, now).and_then(Result::ok)
+    }
+
     #[test]
     fn summarizes_the_window_like_node() {
         let connection = database();
@@ -627,7 +640,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            usage(&connection, "24h", now).map(|v| v.to_string()),
+            answered(&connection, "24h", now).map(|v| v.to_string()),
             Some(
                 concat!(
                     r#"{"window":"24h","generatedAt":"1970-01-11T00:00:00.000Z","rows":["#,
@@ -639,17 +652,17 @@ mod tests {
             )
         );
         assert_eq!(
-            usage(&connection, "7d", now).and_then(|v| v["rows"][1]["requests"].as_u64()),
+            answered(&connection, "7d", now).and_then(|v| v["rows"][1]["requests"].as_u64()),
             Some(3)
         );
-        assert_eq!(usage(&connection, "1h", now), None);
+        assert_eq!(answered(&connection, "1h", now), None);
     }
 
     #[test]
     fn summarizes_nothing() {
         let connection = database();
         assert_eq!(
-            usage(&connection, "7d", DAY),
+            answered(&connection, "7d", DAY),
             Some(json!({ "window": "7d", "generatedAt": "1970-01-02T00:00:00.000Z", "rows": [] }))
         );
     }
@@ -677,14 +690,14 @@ mod tests {
             Some("unknown"),
             None,
         );
-        assert_eq!(usage(&connection, "24h", DAY), None);
+        assert_eq!(answered(&connection, "24h", DAY), None);
 
         let connection = database();
         insert_usage(&connection, "a", "s", "m", "failed", DAY, None, None);
         insert_usage(&connection, "b", "s", "m", "failed", DAY, None, None);
-        assert!(usage(&connection, "24h", DAY).is_some());
+        assert!(answered(&connection, "24h", DAY).is_some());
         insert_usage(&connection, "c", "s", "m", "weird", DAY, None, None);
-        assert_eq!(usage(&connection, "24h", DAY), None);
+        assert_eq!(answered(&connection, "24h", DAY), None);
     }
 
     #[test]
@@ -699,12 +712,16 @@ mod tests {
         ] {
             insert_usage(&connection, id, "s", model, "completed", DAY, None, None);
         }
-        let models: Vec<String> = usage(&connection, "24h", DAY).expect("usage")["rows"]
+        let models: Vec<String> = answered(&connection, "24h", DAY).expect("usage")["rows"]
             .as_array()
             .expect("rows")
             .iter()
             .map(|row| row["model"].as_str().unwrap_or_default().to_string())
             .collect();
         assert_eq!(models, ["a-2", "a10", "a2", "b", "B"]);
+
+        // A model name icu4x may order unlike Node goes to Node with the locale reason.
+        insert_usage(&connection, "6", "s", "模型", "completed", DAY, None, None);
+        assert_eq!(usage(&connection, "24h", DAY), Some(Err(Unsortable)));
     }
 }

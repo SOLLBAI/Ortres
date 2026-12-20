@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import {
   GitManagerError,
@@ -30,6 +31,7 @@ import {
 } from "@ortres/contracts";
 
 import { trimAsciiWhitespace } from "@ortres/contracts";
+import { clearCacheDirectories } from "./clearCacheDirectories.ts";
 import * as GitManager from "./GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -145,6 +147,15 @@ export class GitWorkflowService extends Context.Service<
     readonly switchRef: (
       input: VcsSwitchRefInput,
     ) => Effect.Effect<VcsSwitchRefResult, GitCommandError>;
+    /**
+     * Runs `effect` under the checkout lease `switchRef` and `createRef` with `switchRef` hold:
+     * the workspace lease on the real path of `cwd`'s repository root. For ortresd, which runs
+     * those writes in this server's place.
+     */
+    readonly withCheckoutLease: <A, E>(
+      cwd: string,
+      effect: Effect.Effect<A, E>,
+    ) => Effect.Effect<A, E | GitCommandError>;
     readonly renameBranch: (input: {
       readonly exactName?: boolean;
       readonly cwd: string;
@@ -196,12 +207,19 @@ export const make = Effect.gen(function* () {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const gitManager = yield* GitManager.GitManager;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
 
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
   const withCheckoutLease = <A, E, R>(rootPath: string, effect: Effect.Effect<A, E, R>) =>
     fileSystem.realPath(rootPath).pipe(
       Effect.orElseSucceed(() => rootPath),
       Effect.flatMap((cwd) => withWorkspaceLease(cwd, effect)),
+    );
+
+  /** `withCheckoutLease` on `cwd`'s repository root, for ortresd's ref switches. */
+  const withRepositoryCheckoutLease = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
+    ensureGitCommand("GitWorkflowService.withCheckoutLease", cwd).pipe(
+      Effect.flatMap((handle) => withCheckoutLease(handle.repository.rootPath, effect)),
     );
 
   const ensureGit = Effect.fn("GitWorkflowService.ensureGit")(function* (
@@ -537,7 +555,26 @@ export const make = Effect.gen(function* () {
       return ensureGitCommand("GitWorkflowService.createRef", input.cwd).pipe(
         Effect.flatMap((handle) =>
           input.switchRef
-            ? withCheckoutLease(handle.repository.rootPath, git.createRef(input))
+            ? withCheckoutLease(
+                handle.repository.rootPath,
+                git.createRef(input).pipe(
+                  // The branch is made either way; a cache that stays only costs disk space.
+                  Effect.tap(() =>
+                    input.clearCaches === true
+                      ? clearCacheDirectories(handle.repository.rootPath).pipe(
+                          Effect.provideService(FileSystem.FileSystem, fileSystem),
+                          Effect.provideService(Path.Path, path),
+                          Effect.tap((removed) =>
+                            removed.length === 0
+                              ? Effect.void
+                              : Effect.logInfo("cleared build caches", { removed }),
+                          ),
+                          Effect.ignore,
+                        )
+                      : Effect.void,
+                  ),
+                ),
+              )
             : git.createRef(input),
         ),
       );
@@ -549,6 +586,7 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
+    withCheckoutLease: withRepositoryCheckoutLease,
     renameBranch: Effect.fn("GitWorkflowService.renameBranch")(function (input) {
       return ensureGit("GitWorkflowService.renameBranch", input.cwd).pipe(
         Effect.andThen(git.renameBranch(input)),

@@ -15,6 +15,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { GitManager } from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
 import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
@@ -50,6 +51,7 @@ const makeFakeOrtresd = Effect.gen(function* () {
         "internal.vcs.refreshLocalStatus": () => Effect.die(deferral),
         "internal.vcs.refreshPullRequestStatus": () => Effect.die(deferral),
         "internal.vcs.refreshAfterCheckout": () => Effect.die(deferral),
+        "internal.lifecycle.publish": () => Effect.succeed(null),
         "internal.vcs.nodeRequests": () =>
           Stream.unwrap(
             Effect.gen(function* () {
@@ -229,6 +231,7 @@ const layerHandlerServices = (options: {
     Layer.mock(GitManager)({ invalidateStatus: () => Effect.void, ...options.git }),
     Layer.mock(GitVcsDriver.GitVcsDriver)({ ...options.driver }),
     Layer.mock(GitWorkflowService.GitWorkflowService)({ ...options.workflow }),
+    Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({}),
     Layer.mock(BackgroundPolicy.BackgroundPolicy)({
       shouldRunScopeWork: (scope) =>
         Effect.succeed(scope.type === "vcs-status" && (options.shouldRun?.(scope.cwd) ?? false)),

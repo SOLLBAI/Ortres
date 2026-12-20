@@ -1,0 +1,17 @@
+{
+  "projectSettingsFolded": true,
+  "usageLimitSources": {
+    "inline": {
+      "kind": "http",
+      "url": "https://inline.example.test",
+      "managementKey": "fake-usage-inline-0001",
+      "enabled": false
+    },
+    "proxy": {
+      "kind": "cliproxy",
+      "url": "http://127.0.0.1:59321",
+      "managementKey": "",
+      "enabled": false
+    }
+  }
+}

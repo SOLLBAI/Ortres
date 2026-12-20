@@ -1,4 +1,5 @@
 pub mod acp_content;
+pub mod acp_decode;
 pub mod acp_mcp_identity;
 pub mod acp_normalize;
 pub mod acp_normalize_setup;
@@ -13,19 +14,28 @@ pub mod acp_tool_fields;
 pub mod acp_tool_output;
 pub mod adapter_event;
 pub mod antigravity_edit_input;
+pub mod antigravity_edit_patch;
 pub mod antigravity_questions;
+pub mod antigravity_session_repairs;
 pub mod antigravity_tool_text;
 pub mod antigravity_turn_outcome;
 pub mod claude_background_tasks;
+pub mod claude_can_use_tool;
 pub mod claude_catalog_effort;
 pub mod claude_catalog_scope;
 pub mod claude_descendants;
+pub mod claude_launch;
 pub mod claude_message_text;
 pub mod claude_model_catalog;
 pub mod claude_plan_steps;
+pub mod claude_process;
+pub mod claude_query_options;
+pub mod claude_query_runner;
 pub mod claude_requests;
 pub mod claude_result;
 pub mod claude_result_failure;
+pub mod claude_session;
+pub mod claude_session_runtime;
 pub mod claude_subagent_text;
 pub mod claude_tool_input;
 pub mod claude_tool_result;
@@ -39,6 +49,7 @@ pub mod codex_jsonrpc;
 pub mod codex_launch_args;
 pub mod codex_models;
 pub mod codex_stderr;
+pub mod codex_thread_revert;
 pub mod codex_tool_output;
 pub mod codex_tool_presentation;
 pub mod codex_turn_usage;
@@ -55,11 +66,110 @@ pub mod pi_rpc;
 pub mod provider_acp_registry {
     #[path = "server_acp_registry_runtime_coordinator.rs"]
     pub mod server_acp_registry_runtime_coordinator;
+pub mod provider_adapter_error;
+    #[path = "server_acp_registry_support/mod.rs"]
+    pub mod server_acp_registry_support;
+    pub mod server_authentication_state;
+    pub mod server_copilot_acp;
+    #[path = "server_devin_acp.rs"]
+    pub mod server_devin_acp;
+    pub mod server_droid_acp;
+    pub mod server_kilo_usage;
+    pub mod server_kimi_acp;
+    pub mod server_learned_model_options;
+    pub mod server_mcp_transport;
+    pub mod server_omp_acp;
+}
+pub mod provider_adapter_input;
+pub mod provider_core;
+pub mod provider_cursor {
+    //! Ports of `packages/provider-cursor/src/server/` small files.
+    pub mod server_account_cache;
+    pub mod server_api_key;
+    #[path = "server_auth/mod.rs"]
+    pub mod server_auth;
+    #[path = "server_credential_store.rs"]
+    pub mod server_credential_store;
+    pub mod server_cursor_account_reader;
+    pub mod server_cursor_sdk;
+    #[path = "server_sdk.rs"]
+    pub mod server_sdk;
+    pub mod server_skills;
+    #[path = "server_transport_failure.rs"]
+    pub mod server_transport_failure;
+    pub mod server_usage_limits;
 }
 pub mod provider_failure;
 pub mod provider_failure_text;
+pub mod provider_fx {
+    #[path = "server_acp_support.rs"]
+    pub mod server_acp_support;
+    #[path = "server_skills.rs"]
+    pub mod server_skills;
+}
+pub mod provider_grok {
+    #[path = "server_acp_support.rs"]
+    pub mod server_acp_support;
+    pub mod server_probe_environment;
+    pub mod server_usage_limits;
+}
+pub mod provider_muse {
+    pub mod server_usage_limits;
+}
+pub mod provider_omp {
+    pub mod client;
+    pub mod settings;
+}
 pub mod provider_options;
+pub mod provider_pi;
+pub mod runtime_instructions;
 pub mod semver;
+#[path = "provider_acp/server_acp_session_router/mod.rs"]
+pub mod server_acp_session_router;
+#[path = "provider_core/server_attachment_prompt.rs"]
+pub mod server_attachment_prompt;
+#[path = "provider_pi/server_cache_compaction_extension_source.rs"]
+pub mod server_cache_compaction_extension_source;
+#[path = "provider_acp/server_client_policy.rs"]
+pub mod server_client_policy;
+#[path = "provider_pi/server_commands.rs"]
+pub mod server_commands;
+#[path = "provider_cursor/server_cursor_sdk_catalog.rs"]
+pub mod server_cursor_sdk_catalog;
+#[path = "provider_acp/server_elicitation_form.rs"]
+pub mod server_elicitation_form;
+#[path = "provider_acp_registry/server_extension_binary.rs"]
+pub mod server_extension_binary;
+#[path = "provider_pi/server_gateway_extension_source.rs"]
+pub mod server_gateway_extension_source;
+#[path = "provider_core/server_handoff_budget.rs"]
+pub mod server_handoff_budget;
+#[path = "provider_acp/server_harness_memory_limit.rs"]
+pub mod server_harness_memory_limit;
+#[path = "provider_muse/server_item_presentation.rs"]
+pub mod server_item_presentation;
+#[path = "provider_acp_registry/server_m3_native_acp.rs"]
+pub mod server_m3_native_acp;
+#[path = "provider_acp/server_mcp_over_acp_bridge.rs"]
+pub mod server_mcp_over_acp_bridge;
+#[path = "provider_core/server_mcp_provider_sessions.rs"]
+pub mod server_mcp_provider_sessions;
+#[path = "provider_core/server_mcp_session.rs"]
+pub mod server_mcp_session;
+#[path = "provider_pi/server_model_capabilities.rs"]
+pub mod server_model_capabilities;
+#[path = "provider_acp/server_native_acp_mcp_bridge.rs"]
+pub mod server_native_acp_mcp_bridge;
+#[path = "provider_core/server_notification.rs"]
+pub mod server_notification;
+#[path = "provider_acp_registry/server_opencode_acp.rs"]
+pub mod server_opencode_acp;
+#[path = "provider_acp/server_session_config.rs"]
+pub mod server_session_config;
+#[path = "provider_acp/server_text_flush_interval.rs"]
+pub mod server_text_flush_interval;
+#[path = "provider_acp_registry/settings.rs"]
+pub mod settings;
 pub mod t3_mcp_tools;
 pub mod text_delta_coalescer;
 pub mod tool_activity;
@@ -71,3 +181,19 @@ pub mod usage_record;
 pub mod xai_notifications;
 pub mod xai_requests;
 pub mod xai_tool_calls;
+mod provider_noname {
+    #[path = "server_api.rs"]
+    pub mod server_api;
+    #[path = "server_bridge.rs"]
+    pub mod server_bridge;
+}
+mod provider_opencode {
+    pub mod server_gateway;
+    pub mod server_mcp_server_name;
+    pub mod server_open_code_server_ledger;
+    pub mod server_provider_error_message;
+    pub mod server_tool_items;
+    pub mod server_usage_limits;
+    pub mod server_v2_usage_limits;
+    pub mod settings;
+}

@@ -642,6 +642,44 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("claims a cold scan for ortresd only once and fills its own cache meanwhile", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const sessions = NodePath.join(home, "codex", "sessions");
+      const rollout = [
+        { type: "session_meta", payload: { id: "cold-session" } },
+        { type: "turn_context", payload: { model: "gpt-6-astra" } },
+        {
+          type: "event_msg",
+          timestamp: "2026-08-01T10:00:00Z",
+          payload: {
+            type: "token_count",
+            info: { last_token_usage: { input_tokens: 10, output_tokens: 17 } },
+          },
+        },
+      ]
+        .map((line) => encodeUnknownJsonString(line))
+        .join("\n");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(sessions, { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(sessions, "cold.jsonl"), rollout + "\n");
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        assert.strictEqual(yield* service.claimColdScan(WINDOW, new Set()), true);
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 17);
+        // The scan it started, or this one, now fills the cache.
+        assert.strictEqual(yield* service.claimColdScan(WINDOW, new Set()), false);
+        yield* service.awaitPersisted;
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(yield* restarted.claimColdScan(WINDOW, new Set()), false);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-cold-claim", home, settings })),
+      );
+    }),
+  );
+
   it.effect("keeps the first host identity across recreation and explicit override removal", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

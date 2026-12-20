@@ -4,6 +4,7 @@
 
 use crate::net::{SIDECAR_HEADER, secret_matches};
 use crate::proxy::status;
+use crate::server_lifecycle_events::ServerLifecycleEvents;
 use crate::vcs_branch::{self, VcsState};
 use axum::body::Body;
 use axum::extract::State;
@@ -35,6 +36,7 @@ const REFRESH_PULL_REQUEST_STATUS: &str = "internal.vcs.refreshPullRequestStatus
 const REFRESH_AFTER_CHECKOUT: &str = "internal.vcs.refreshAfterCheckout";
 const NODE_REQUESTS: &str = "internal.vcs.nodeRequests";
 const ANSWER: &str = "internal.vcs.answer";
+const LIFECYCLE_PUBLISH: &str = "internal.lifecycle.publish";
 const MAX_MESSAGE_BYTES: usize = 64 << 20;
 
 pub fn url(address: SocketAddr) -> String {
@@ -44,16 +46,22 @@ pub fn url(address: SocketAddr) -> String {
 struct Internal {
     secret: String,
     vcs: Arc<VcsState>,
+    lifecycle: ServerLifecycleEvents,
 }
 
 pub async fn serve(
     listener: TcpListener,
     secret: String,
     vcs: Arc<VcsState>,
+    lifecycle: ServerLifecycleEvents,
 ) -> std::io::Result<()> {
     let app = axum::Router::new()
         .route(PATH, axum::routing::get(upgrade))
-        .with_state(Arc::new(Internal { secret, vcs }));
+        .with_state(Arc::new(Internal {
+            secret,
+            vcs,
+            lifecycle,
+        }));
     axum::serve(listener, app).await
 }
 
@@ -69,12 +77,13 @@ async fn upgrade(
         return status(StatusCode::UNAUTHORIZED);
     }
     let vcs = internal.vcs.clone();
+    let lifecycle = internal.lifecycle.clone();
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| serve_socket(socket, vcs))
+        .on_upgrade(move |socket| serve_socket(socket, vcs, lifecycle))
 }
 
-async fn serve_socket(socket: WebSocket, vcs: Arc<VcsState>) {
+async fn serve_socket(socket: WebSocket, vcs: Arc<VcsState>, lifecycle: ServerLifecycleEvents) {
     let (outgoing, incoming) = socket.split();
     let incoming = incoming
         .take_while(|message| future::ready(message.is_ok()))
@@ -90,7 +99,7 @@ async fn serve_socket(socket: WebSocket, vcs: Arc<VcsState>) {
     serve_connection(
         incoming,
         Box::pin(outgoing),
-        Arc::new(router(vcs)),
+        Arc::new(router(vcs, lifecycle)),
         ServerOptions::default(),
     )
     .await;
@@ -123,8 +132,9 @@ where
 
 /// What Node's `VcsStatusBroadcaster` asks of ortresd. A read that fails with
 /// `OrtresdDefer` (a stream's only ever before its first value) is Node's to run.
-fn router(vcs: Arc<VcsState>) -> Router {
+fn router(vcs: Arc<VcsState>, lifecycle: ServerLifecycleEvents) -> Router {
     use crate::vcs_status::owner;
+    let lifecycle_publish = lifecycle;
     let detailed_vcs = vcs.clone();
     let changes_vcs = vcs.clone();
     let status_vcs = vcs.clone();
@@ -230,6 +240,13 @@ fn router(vcs: Arc<VcsState>) -> Router {
             };
             future::ready(answered).boxed()
         })
+        .unary(LIFECYCLE_PUBLISH, move |payload, _| {
+            if !payload.is_object() {
+                return future::ready(Err(Failure::Die(json!("Expected object")))).boxed();
+            }
+            lifecycle_publish.publish(payload);
+            future::ready(Ok(Value::Null)).boxed()
+        })
         .unary(PING, |_, _| async { Ok(json!("pong")) }.boxed())
         .stream(TICKS, |payload, _| {
             let Some(count) = payload.get("count").and_then(Value::as_u64) else {
@@ -259,9 +276,16 @@ mod tests {
     }
 
     async fn listen_with(vcs: Arc<VcsState>) -> std::io::Result<String> {
+        listen_with_lifecycle(vcs, crate::server_lifecycle_events::layer()).await
+    }
+
+    async fn listen_with_lifecycle(
+        vcs: Arc<VcsState>,
+        lifecycle: ServerLifecycleEvents,
+    ) -> std::io::Result<String> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
-        tokio::spawn(serve(listener, "secret".into(), vcs));
+        tokio::spawn(serve(listener, "secret".into(), vcs, lifecycle));
         Ok(url(address))
     }
 
@@ -317,6 +341,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn publishes_lifecycle_events_from_node() -> Result<(), String> {
+        let lifecycle = crate::server_lifecycle_events::layer();
+        let url = listen_with_lifecycle(Arc::default(), lifecycle.clone())
+            .await
+            .map_err(|e| e.to_string())?;
+        let client = connect(&url, Some("secret")).await?;
+        let event = json!({"version": 1, "type": "welcome", "payload": {"cwd": "/repo"}});
+        assert_eq!(
+            client.call(LIFECYCLE_PUBLISH, event.clone()).await,
+            Ok(Value::Null)
+        );
+        let snapshot = lifecycle.snapshot();
+        assert_eq!(snapshot.sequence, 1);
+        assert_eq!(
+            snapshot.events,
+            vec![json!({
+                "version": 1,
+                "type": "welcome",
+                "payload": {"cwd": "/repo"},
+                "sequence": 1
+            })]
+        );
+        assert_eq!(
+            client.call(LIFECYCLE_PUBLISH, json!("not an object")).await,
+            Err(CallError::Die(json!("Expected object")))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn serves_branches_and_their_changes_to_node() -> Result<(), String> {
         let vcs = Arc::new(VcsState::default());
         vcs.set_git(Some("git".into()));
@@ -353,9 +407,9 @@ mod tests {
             .map_err(|e| e.to_string())?;
         let read = json!({ "cwd": cwd, "includeBranchChanges": true });
         let deferred = Err(CallError::Die(json!({ "_tag": "OrtresdDefer" })));
-        // Paths sort by Node's localeCompare, which only an English collation matches.
+        // Paths sort by Node's localeCompare, which only a ported collation matches.
         assert_eq!(client.call(READ_LOCAL_STATUS, read.clone()).await, deferred);
-        vcs.set_english_collation(true);
+        vcs.set_collation_ported(true);
         assert_eq!(
             client.call(READ_LOCAL_STATUS, read).await,
             Ok(crate::vcs_status::local::non_repository())

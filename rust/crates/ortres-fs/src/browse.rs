@@ -1,26 +1,26 @@
 //! `filesystem.browse`, ported from `browse` and `resolveBrowseTarget` in
 //! `apps/server/src/workspace/WorkspaceEntries.ts`: the child folders matching a
-//! partly typed path. `None` means Node answers, which it does for every error.
+//! partly typed path. `None` means Node answers, which it does for every error;
+//! `Some(Err(Unsortable))` that it answers because a name may sort unlike Node's collation.
 
 use std::fs;
 use std::io;
-use std::sync::LazyLock;
 
-use icu_collator::{CollatorBorrowed, options::CollatorOptions};
-use icu_locale_core::locale;
 use ortres_paths::{expand_home_path, is_explicit_relative_path, is_windows_absolute_path};
 use serde_json::{Map, Value};
 
 use crate::metadata::{is_sep, namespaced_path};
 use crate::read_file::{is_plain_root, resolve_absolute, separator};
 
-/// Node's `localeCompare` under an English locale (ortresd only calls `browse` then).
-pub static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> = LazyLock::new(|| {
-    icu_collator::Collator::try_new(locale!("en-US").into(), CollatorOptions::default()).ok()
-});
+pub use crate::collation::COLLATOR;
+use crate::collation::Unsortable;
 
 /// The answer for `partialPath`, resolved against `cwd` when it starts with `./` or `../`.
-pub fn browse(partial_path: &str, cwd: Option<&str>, home: &str) -> Option<Value> {
+pub fn browse(
+    partial_path: &str,
+    cwd: Option<&str>,
+    home: &str,
+) -> Option<Result<Value, Unsortable>> {
     let resolved = resolve_target(partial_path, cwd, home)?;
     let ends_with_separator = partial_path.ends_with(['/', '\\']) || partial_path == "~";
     let (parent_path, prefix) = if ends_with_separator {
@@ -34,7 +34,7 @@ pub fn browse(partial_path: &str, cwd: Option<&str>, home: &str) -> Option<Value
         Ok(dirents) => dirents,
         // Node lists nothing for EACCES and EPERM.
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-            return Some(result(&parent_path, Vec::new()));
+            return Some(Ok(result(&parent_path, Vec::new())));
         }
         Err(_) => return None,
     };
@@ -61,11 +61,14 @@ pub fn browse(partial_path: &str, cwd: Option<&str>, home: &str) -> Option<Value
             if name.trim() != name {
                 return None;
             }
+            if !crate::collation::sortable(&name) {
+                return Some(Err(Unsortable));
+            }
             entries.push((name, full_path));
         }
     }
     entries.sort_by(|(left, _), (right, _)| collator.compare(left, right));
-    Some(result(&parent_path, entries))
+    Some(Ok(result(&parent_path, entries)))
 }
 
 fn resolve_target(partial_path: &str, cwd: Option<&str>, home: &str) -> Option<String> {
@@ -252,8 +255,8 @@ mod tests {
         fs::write(dir.path().join("file.txt"), "x").expect("file");
         let root = dir.path().to_string_lossy().to_string();
         let sep = separator();
-        let names = |answer: Option<Value>| -> Vec<String> {
-            answer.expect("answer")["entries"]
+        let names = |answer: Option<Result<Value, Unsortable>>| -> Vec<String> {
+            answer.expect("answer").expect("sortable")["entries"]
                 .as_array()
                 .expect("entries")
                 .iter()
@@ -286,7 +289,9 @@ mod tests {
             [".hidden"]
         );
         assert_eq!(names(browse("./deep/", Some(&root), "")), ["one"]);
-        let answer = browse(&format!("{root}{sep}a"), None, "").expect("answer");
+        let answer = browse(&format!("{root}{sep}a"), None, "")
+            .expect("answer")
+            .expect("sortable");
         assert_eq!(answer["parentPath"], Value::String(root.clone()));
         assert_eq!(
             answer["entries"][0]["fullPath"],

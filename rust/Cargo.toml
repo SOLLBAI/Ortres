@@ -2,6 +2,14 @@
 resolver = "3"
 members = ["crates/*"]
 
+[workspace.dependencies]
+# Time zones for usage day buckets (#1129). The tz database is bundled on every
+# platform, so day boundaries do not depend on the OS's zoneinfo.
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# ES256 (ECDSA P-256) verification for DPoP proofs (#1137). RustCrypto, pure Rust,
+# no C or assembly. ortresd only verifies; its signing half is unused.
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+
 [workspace.package]
 edition = "2024"
 license = "MIT"
@@ -20,6 +28,17 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Every agent worktree builds its own rust/target, and with full debug info and
+# incremental data one build took 2-4 GB; ten agents at once filled the disk.
+# Keep file and line numbers for panic backtraces, drop the rest. Tests inherit
+# from dev.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
 
 # The generated types are hundreds of thousands of lines; their debug info alone
 # pushes the library past the 4 GB archive limit of the MSVC linker.

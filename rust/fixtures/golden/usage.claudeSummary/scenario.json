@@ -1,0 +1,109 @@
+{
+ "files": {
+  "claude/projects/proj-one/s1.jsonl": "{\"type\":\"assistant\",\"timestamp\":\"2026-08-01T10:00:00.000Z\",\"requestId\":\"req_1\",\"sessionId\":\"session-a\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-fable-5\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1097,\"cache_read_input_tokens\":67934,\"output_tokens\":3}}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-08-01T10:00:00.000Z\",\"requestId\":\"req_1\",\"sessionId\":\"session-a\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-fable-5\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1097,\"cache_read_input_tokens\":67934,\"output_tokens\":264}}}\n{\"type\": \"user\", \"timestamp\": \"2026-08-01T10:00:01.000Z\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-08-01T23:30:00.000Z\",\"requestId\":\"req_2\",\"sessionId\":\"session-a\",\"message\":{\"id\":\"msg_2\",\"model\":\"claude-sable-4\",\"usage\":{\"input_tokens\":100,\"output_tokens\":50,\"cache_creation\":{\"ephemeral_1h_input_tokens\":40,\"ephemeral_5m_input_tokens\":10},\"cache_creation_input_tokens\":50}}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-08-02T01:15:00.000Z\",\"requestId\":\"req_3\",\"sessionId\":\"session-a\",\"message\":{\"id\":\"msg_3\",\"model\":\"claude-fable-5\",\"usage\":{\"input_tokens\":7,\"output_tokens\":9,\"speed\":\"fast\"}}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-07-20T10:00:00.000Z\",\"requestId\":\"req_4\",\"sessionId\":\"session-a\",\"message\":{\"id\":\"msg_4\",\"model\":\"claude-fable-5\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-08-01T12:00:00.000Z\",\"requestId\":\"req_5\",\"sessionId\":\"session-a\",\"message\":{\"id\":\"msg_5\",\"model\":\"<synthetic>\",\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-08-01T12:30:00.000Z\",\"requestId\":\"req_6\",\"sessionId\":\"session-a\",\"message\":{\"id\":\"msg_6\",\"model\":\"claude-override-1\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":2000}}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-08-01T13:00:00.000Z\",\"requestId\":\"req_7\",\"sessionId\":\"session-a\",\"message\":{\"id\":\"msg_7\",\"model\":\"local-llama\",\"usage\":{\"input_tokens\":300,\"output_tokens\":30}}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-08-01T14:00:00.000Z\",\"requestId\":\"req_8\",\"sessionId\":\"session-a\",\"message\":{\"id\":\"msg_8\",\"model\":\"claude-unknown-9\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}},\"costUSD\":0.25}\n{broken\n",
+  "claude/projects/proj-two/sub/s2.jsonl": "{\"type\":\"assistant\",\"timestamp\":\"2026-08-01T10:00:00.000Z\",\"requestId\":\"req_1\",\"sessionId\":\"session-a\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-fable-5\",\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1097,\"cache_read_input_tokens\":67934,\"output_tokens\":264}}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-08-01T15:45:00.000Z\",\"requestId\":\"req_9\",\"sessionId\":\"session-b\",\"message\":{\"id\":\"msg_9\",\"model\":\"claude-sable-4\",\"usage\":{\"input_tokens\":20,\"output_tokens\":40}}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-08-01T16:00:00.000Z\",\"requestId\":\"req_10\",\"sessionId\":\"session-b\",\"message\":{\"id\":\"msg_10\",\"model\":\"claude-fable-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":6}}}",
+  "claude/projects/proj-three/empty.jsonl": "{\"type\": \"user\", \"message\": \"no usage here\"}\n",
+  "claude/projects/proj-three/notes.txt": "not a transcript\n"
+ },
+ "settings": {
+  "providerInstances": {
+   "claudeAgent": {
+    "driver": "claudeAgent",
+    "config": {
+     "homePath": "claude"
+    }
+   }
+  },
+  "usagePriceOverrides": {
+   "claude-override-1": {
+    "inputCostPerMillionTokens": 3,
+    "outputCostPerMillionTokens": 15
+   }
+  },
+  "usageModelAliases": {
+   "claude-sable-4": "claude-fable-5"
+  }
+ },
+ "ratesFetchedAtMs": 1785000000000,
+ "rates": {
+  "claude-fable-5": {
+   "input_cost_per_token": 1e-05,
+   "output_cost_per_token": 5e-05,
+   "cache_read_input_token_cost": 1e-06,
+   "cache_creation_input_token_cost": 1.25e-05,
+   "cache_creation_input_token_cost_above_1hr": 2e-05,
+   "provider_specific_entry": {
+    "fast": 6
+   }
+  },
+  "anthropic/claude-sable-4": {
+   "input_cost_per_token": 3e-06,
+   "output_cost_per_token": 1.5e-05
+  }
+ },
+ "steps": [
+  {
+   "name": "utc-days",
+   "input": {
+    "timeZone": "UTC",
+    "sinceDay": "2026-07-31",
+    "untilDay": "2026-08-02"
+   }
+  },
+  {
+   "name": "tokyo-days",
+   "input": {
+    "timeZone": "Asia/Tokyo",
+    "sinceDay": "2026-08-01",
+    "untilDay": "2026-08-02"
+   },
+   "localModels": [
+    "local-llama"
+   ]
+  },
+  {
+   "name": "hourly",
+   "input": {
+    "timeZone": "UTC",
+    "sinceDay": "2026-08-01",
+    "untilDay": "2026-08-01",
+    "resolution": "hour",
+    "sinceTime": "2026-08-01T09:00:00.000Z",
+    "untilTime": "2026-08-01T17:00:00.000Z"
+   }
+  },
+  {
+   "name": "filtered",
+   "input": {
+    "timeZone": "UTC",
+    "sinceDay": "2026-07-31",
+    "untilDay": "2026-08-02",
+    "modelFilter": {
+     "exclude": [
+      {
+       "provider": "claude",
+       "model": "claude-sable-4"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "no-rates",
+   "rates": false,
+   "input": {
+    "timeZone": "UTC",
+    "sinceDay": "2026-07-31",
+    "untilDay": "2026-08-02"
+   }
+  },
+  {
+   "name": "empty-window",
+   "input": {
+    "timeZone": "UTC",
+    "sinceDay": "2025-01-01",
+    "untilDay": "2025-01-02"
+   }
+  }
+ ]
+}
