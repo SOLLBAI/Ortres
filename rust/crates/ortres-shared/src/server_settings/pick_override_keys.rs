@@ -1,0 +1,1116 @@
+#![allow(dead_code)]
+
+//! Port of `packages/shared/src/serverSettings.ts` lines 301–806 (part 2 of 2).
+//!
+//! Declarations: `pickOverrideKeys`, `mergeProjectSettingsOverridesPatch`,
+//! `deriveLegacyProjectOverrides`, `projectAgentBrowserAccessOverrides`,
+//! `projectAutoPullOverrides`, `projectScriptOverrides`,
+//! `translateLegacyProjectOverridePatch`, `patchedIdleCompaction`,
+//! `MAX_MODEL_USAGE_PER_PROVIDER`, `capModelUsagePerProvider`,
+//! `applyServerSettingsPatch`, `resolveModelPreferences`,
+//! `modelPreferencesMigrationPatch`. Depends on part 1 (#2119) and the
+//! `Array` (#1942) port; `deepMerge` mirrors `Struct.ts`.
+//!
+//! `ServerSettings`/`ServerSettingsPatch`/`ProjectSettingsOverrides` are not
+//! generated into `ortres-types` yet, so settings are modelled as JSON objects
+//! (`serde_json::Map`), matching the TS merge semantics field-for-field.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use serde_json::{Map, Value};
+
+/// `knownProjectOverrideKeys = new Set(Object.keys(ProjectSettingsOverrides.fields))`.
+pub const KNOWN_PROJECT_OVERRIDE_KEYS: [&str; 6] = [
+    "enableAgentBrowserAccess",
+    "defaultAutoPull",
+    "defaultProjectScripts",
+    "providerInstances",
+    "textGenerationModelSelection",
+    "sourceControlWriterModelSelection",
+];
+
+/// `pickOverrideKeys(entry, known)`: keep only known keys (`known=true`) or
+/// only unknown keys (`known=false`).
+pub fn pick_override_keys(
+    entry: Option<&Map<String, Value>>,
+    known: bool,
+) -> Map<String, Value> {
+    entry
+        .map(|entry| {
+            entry
+                .iter()
+                .filter(|(key, _)| KNOWN_PROJECT_OVERRIDE_KEYS.contains(&key.as_str()) == known)
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Older clients omit `providerInstances` during whole-entry replacement; preserve it to avoid wiping overrides.
+pub fn merge_project_settings_overrides_patch(
+    current: &Map<String, Value>,
+    patch: &Map<String, Value>,
+) -> Map<String, Value> {
+    let mut next: Map<String, Value> = current.clone();
+    for (project_id, entry) in patch {
+        if entry.is_null() {
+            next.remove(project_id);
+            continue;
+        }
+        let Some(entry_object) = entry.as_object() else {
+            continue;
+        };
+        let current_entry = current.get(project_id).and_then(Value::as_object);
+        let stored_provider_instances = current_entry.and_then(|e| e.get("providerInstances"));
+        let mut merged = pick_override_keys(current_entry, false);
+        merged.extend(pick_override_keys(Some(entry_object), true));
+        if !entry_object.contains_key("providerInstances")
+            && let Some(stored) = stored_provider_instances
+        {
+            merged.insert("providerInstances".to_string(), stored.clone());
+        }
+        next.insert(project_id.clone(), Value::Object(merged));
+    }
+    next
+}
+
+/// `deriveLegacyProjectOverrides`: projects the canonical per-project overrides
+/// onto the legacy flat maps.
+pub fn derive_legacy_project_overrides(
+    settings: &Map<String, Value>,
+) -> (
+    Map<String, Value>,
+    Map<String, Value>,
+    Map<String, Value>,
+) {
+    let mut browser_access: Map<String, Value> = Map::new();
+    let mut auto_pull: Map<String, Value> = Map::new();
+    let mut scripts: Map<String, Value> = Map::new();
+    if let Some(overrides) = settings
+        .get("projectSettingsOverrides")
+        .and_then(Value::as_object)
+    {
+        for (project_id, entry) in overrides {
+            let Some(entry) = entry.as_object() else {
+                continue;
+            };
+            if let Some(value) = entry.get("enableAgentBrowserAccess") {
+                browser_access.insert(project_id.clone(), value.clone());
+            }
+            if let Some(value) = entry.get("defaultAutoPull") {
+                auto_pull.insert(project_id.clone(), value.clone());
+            }
+            if let Some(value) = entry.get("defaultProjectScripts") {
+                scripts.insert(project_id.clone(), value.clone());
+            }
+        }
+    }
+    (
+        browser_access,
+        auto_pull,
+        scripts,
+    )
+}
+
+const LEGACY_PROJECT_OVERRIDE_KEYS: [(&str, &str); 3] = [
+    ("projectAgentBrowserAccessOverrides", "enableAgentBrowserAccess"),
+    ("projectAutoPullOverrides", "defaultAutoPull"),
+    ("projectScriptOverrides", "defaultProjectScripts"),
+];
+
+fn translate_legacy_project_override_patch(
+    current: &Map<String, Value>,
+    patch: &Map<String, Value>,
+) -> Map<String, Value> {
+    let has_legacy = LEGACY_PROJECT_OVERRIDE_KEYS
+        .iter()
+        .any(|(legacy_key, _)| patch.contains_key(*legacy_key));
+    if !has_legacy {
+        return patch.clone();
+    }
+    let mut rest: Map<String, Value> = patch.clone();
+    for (legacy_key, _) in LEGACY_PROJECT_OVERRIDE_KEYS {
+        rest.remove(legacy_key);
+    }
+    let current_entries = current
+        .get("projectSettingsOverrides")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let rest_entries = rest
+        .get("projectSettingsOverrides")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut entries: Map<String, Value> = rest_entries
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    // Canonical entries outrank legacy maps, including deliberately omitted keys.
+    let canonical_project_ids: HashSet<String> = rest_entries.keys().cloned().collect();
+    for (legacy_key, canonical_key) in LEGACY_PROJECT_OVERRIDE_KEYS {
+        let Some(legacy_map) = patch.get(legacy_key).and_then(Value::as_object) else {
+            continue;
+        };
+        for (project_id, value) in legacy_map {
+            if canonical_project_ids.contains(project_id) {
+                continue;
+            }
+            let base = entries
+                .get(project_id)
+                .filter(|v| !v.is_null())
+                .and_then(Value::as_object)
+                .cloned()
+                .or_else(|| {
+                    current_entries
+                        .get(project_id)
+                        .and_then(Value::as_object)
+                        .cloned()
+                })
+                .unwrap_or_default();
+            let mut entry = base;
+            if value.is_null() {
+                entry.remove(canonical_key);
+            } else {
+                entry.insert(canonical_key.to_string(), value.clone());
+            }
+            if entry.is_empty() {
+                entries.insert(project_id.clone(), Value::Null);
+            } else {
+                entries.insert(project_id.clone(), Value::Object(entry));
+            }
+        }
+    }
+    rest.insert(
+        "projectSettingsOverrides".to_string(),
+        Value::Object(entries),
+    );
+    rest
+}
+
+/// `IdleCompactionMode` values handled here: `off` / `onReturn` / `beforeCacheExpires`.
+fn global_idle_compaction(current: &Map<String, Value>) -> String {
+    // Mirrors `@ortres/contracts` `globalIdleCompaction`: the stored mode, else derived from the legacy switch.
+    if let Some(mode) = current.get("idleCompaction").and_then(Value::as_str) {
+        return mode.to_string();
+    }
+    match current.get("compactIdleThreads") {
+        Some(Value::Bool(true)) => "beforeCacheExpires".to_string(),
+        Some(Value::Bool(false)) => "off".to_string(),
+        _ => "onReturn".to_string(),
+    }
+}
+
+/// A client from before `idleCompaction` patches the old boolean switch. Turning
+/// it off keeps "Never" rather than reverting to the default.
+fn patched_idle_compaction(current: &Map<String, Value>, patch: &Map<String, Value>) -> String {
+    if let Some(mode) = patch.get("idleCompaction").and_then(Value::as_str) {
+        return mode.to_string();
+    }
+    let Some(legacy) = patch.get("compactIdleThreads") else {
+        return global_idle_compaction(current);
+    };
+    if let Some(mode) = legacy.as_str() {
+        return mode.to_string();
+    }
+    if legacy.as_bool() == Some(true) {
+        return "beforeCacheExpires".to_string();
+    }
+    if global_idle_compaction(current) == "off" {
+        "off".to_string()
+    } else {
+        "onReturn".to_string()
+    }
+}
+
+/// Bound each harness's tally; the picker only ever shows five, so older rows are noise.
+pub const MAX_MODEL_USAGE_PER_PROVIDER: usize = 25;
+
+#[derive(Debug, Clone, PartialEq)]
+struct ModelUsageEntry {
+    provider: String,
+    model: String,
+    count: f64,
+    last_used_at: f64,
+}
+
+fn model_usage_entry(value: &Value) -> ModelUsageEntry {
+    ModelUsageEntry {
+        provider: value.get("provider").and_then(Value::as_str).unwrap_or("").to_string(),
+        model: value.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
+        count: value.get("count").and_then(Value::as_f64).unwrap_or(0.0),
+        last_used_at: value.get("lastUsedAt").and_then(Value::as_f64).unwrap_or(0.0),
+    }
+}
+
+fn cap_model_usage_per_provider(usage: &[Value]) -> Vec<Value> {
+    let key_of = |entry: &ModelUsageEntry| format!("{}\u{0}{}", entry.provider, entry.model);
+    let mut by_provider: BTreeMap<String, Vec<ModelUsageEntry>> = BTreeMap::new();
+    for item in usage {
+        let entry = model_usage_entry(item);
+        by_provider.entry(entry.provider.clone()).or_default().push(entry);
+    }
+    let mut dropped: HashSet<String> = HashSet::new();
+    for list in by_provider.values() {
+        if list.len() <= MAX_MODEL_USAGE_PER_PROVIDER {
+            continue;
+        }
+        let mut ranked: Vec<&ModelUsageEntry> = list.iter().collect();
+        ranked.sort_by(|a, b| {
+            b.count
+                .partial_cmp(&a.count)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    b.last_used_at
+                        .partial_cmp(&a.last_used_at)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        });
+        for entry in ranked.iter().skip(MAX_MODEL_USAGE_PER_PROVIDER) {
+            dropped.insert(key_of(entry));
+        }
+    }
+    // Keep the caller's order; only the surplus entries are removed.
+    if dropped.is_empty() {
+        usage.to_vec()
+    } else {
+        usage
+            .iter()
+            .filter(|item| !dropped.contains(&key_of(&model_usage_entry(item))))
+            .cloned()
+            .collect()
+    }
+}
+
+/// `deepMerge` from `Struct.ts`: patch wins scalar-wise, plain objects merge
+/// recursively, arrays replace.
+fn deep_merge(base: &Value, patch: &Value) -> Value {
+    match (base, patch) {
+        (Value::Object(base_object), Value::Object(patch_object)) => {
+            let mut merged = base_object.clone();
+            for (key, patch_value) in patch_object {
+                if patch_value.is_null() {
+                    // deepMerge drops null patch values (settings use per-entry merges for removals).
+                    continue;
+                }
+                let next = match merged.get(key) {
+                    Some(base_value) => deep_merge(base_value, patch_value),
+                    None => patch_value.clone(),
+                };
+                merged.insert(key.clone(), next);
+            }
+            Value::Object(merged)
+        }
+        (_, patch_value) => patch_value.clone(),
+    }
+}
+
+fn merge_settings_entries(
+    current: &Map<String, Value>,
+    patch: &Map<String, Value>,
+) -> Map<String, Value> {
+    let mut next = current.clone();
+    for (id, config) in patch {
+        if config.is_null() {
+            next.remove(id);
+        } else {
+            next.insert(id.clone(), config.clone());
+        }
+    }
+    next
+}
+
+/// Secret persistence keys tokens by trimmed, lowercased host, so merge on the same key.
+fn by_host(tokens: Option<&Value>) -> Map<String, Value> {
+    tokens
+        .and_then(Value::as_object)
+        .map(|object| {
+            object
+                .iter()
+                .map(|(host, token)| (host.trim().to_lowercase(), token.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `ModelPreferences` resolution with legacy migration fallback.
+pub fn resolve_model_preferences(
+    settings: &Map<String, Value>,
+    legacy: &Map<String, Value>,
+) -> Map<String, Value> {
+    let favorites = settings
+        .get("favorites")
+        .filter(|v| !v.is_null())
+        .cloned()
+        .or_else(|| legacy.get("favorites").cloned())
+        .unwrap_or_else(|| Value::Array(Vec::new()));
+    let preferences = settings
+        .get("providerModelPreferences")
+        .filter(|v| !v.is_null())
+        .cloned()
+        .or_else(|| legacy.get("providerModelPreferences").cloned())
+        .unwrap_or_else(|| Value::Object(Map::new()));
+    Map::from_iter([
+        ("favorites".to_string(), favorites),
+        ("providerModelPreferences".to_string(), preferences),
+    ])
+}
+
+/// Empty legacy values do not claim ownership before another client can migrate its saved list.
+pub fn model_preferences_migration_patch(
+    settings: &Map<String, Value>,
+    legacy: &Map<String, Value>,
+) -> Option<Map<String, Value>> {
+    let favorites = if settings.get("favorites") == Some(&Value::Null)
+        && legacy
+            .get("favorites")
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty())
+    {
+        legacy.get("favorites").cloned()
+    } else {
+        None
+    };
+    let preferences = if settings.get("providerModelPreferences") == Some(&Value::Null)
+        && legacy
+            .get("providerModelPreferences")
+            .and_then(Value::as_object)
+            .is_some_and(|object| !object.is_empty())
+    {
+        legacy.get("providerModelPreferences").cloned()
+    } else {
+        None
+    };
+    if favorites.is_none() && preferences.is_none() {
+        return None;
+    }
+    let mut migration: Map<String, Value> = Map::new();
+    if let Some(favorites) = favorites {
+        migration.insert("favorites".to_string(), favorites);
+    }
+    if let Some(preferences) = preferences {
+        migration.insert("providerModelPreferences".to_string(), preferences);
+    }
+    Some(Map::from_iter([(
+        "migrateModelPreferences".to_string(),
+        Value::Object(migration),
+    )]))
+}
+
+pub fn apply_server_settings_patch(
+    current: &Map<String, Value>,
+    raw_patch: &Map<String, Value>,
+) -> Map<String, Value> {
+    let patch = translate_legacy_project_override_patch(current, raw_patch);
+    let mut next = deep_merge(&Value::Object(current.clone()), &Value::Object(patch.clone()))
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+
+    // Favorites: patch list, then migration, then per-change upserts/removals.
+    let initial_favorites: Option<Vec<Value>> = patch
+        .get("favorites")
+        .filter(|v| !v.is_null())
+        .cloned()
+        .or_else(|| current.get("favorites").cloned().filter(|v| !v.is_null()))
+        .or_else(|| {
+            patch
+                .get("migrateModelPreferences")
+                .and_then(|m| m.get("favorites"))
+                .cloned()
+        })
+        .and_then(|v| v.as_array().cloned());
+    let mut favorites: Vec<Value> = initial_favorites.clone().unwrap_or_default();
+    if let Some(changes) = patch.get("setModelFavorites").and_then(Value::as_array) {
+        for change in changes {
+            let Some(change) = change.as_object() else {
+                continue;
+            };
+            let provider = change.get("provider").and_then(Value::as_str).unwrap_or("");
+            let model = change.get("model").and_then(Value::as_str).unwrap_or("");
+            let matches = |favorite: &Value| {
+                favorite.get("provider").and_then(Value::as_str) == Some(provider)
+                    && favorite.get("model").and_then(Value::as_str) == Some(model)
+            };
+            if change.get("favorite").and_then(Value::as_bool) == Some(true) {
+                if !favorites.iter().any(|f| matches(f)) {
+                    favorites.push(serde_json::json!({ "provider": provider, "model": model }));
+                }
+            } else {
+                favorites.retain(|favorite| !matches(favorite));
+            }
+        }
+        next.insert("favorites".to_string(), Value::Array(favorites));
+    } else if let Some(initial) = initial_favorites {
+        next.insert("favorites".to_string(), Value::Array(initial));
+    }
+
+    // Model usage: reset, record (count + stamp, capped per provider).
+    let mut usage: Vec<Value> = if patch.get("resetModelUsage").and_then(Value::as_bool) == Some(true) {
+        Vec::new()
+    } else {
+        current
+            .get("modelUsage")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    if let Some(record) = patch.get("recordModelUsage").and_then(Value::as_object) {
+        let provider = record.get("provider").and_then(Value::as_str).unwrap_or("").to_string();
+        let model = record.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+        let last_used_at = record.get("lastUsedAt").and_then(Value::as_f64).unwrap_or(0.0);
+        if let Some(existing) = usage.iter_mut().find(|entry| {
+            entry.get("provider").and_then(Value::as_str) == Some(provider.as_str())
+                && entry.get("model").and_then(Value::as_str) == Some(model.as_str())
+        }) {
+            let count = existing.get("count").and_then(Value::as_f64).unwrap_or(0.0);
+            if let Some(object) = existing.as_object_mut() {
+                object.insert("count".to_string(), serde_json::json!(count + 1.0));
+                object.insert("lastUsedAt".to_string(), serde_json::json!(last_used_at));
+            }
+        } else {
+            usage.push(serde_json::json!({
+                "provider": provider,
+                "model": model,
+                "count": 1,
+                "lastUsedAt": last_used_at,
+            }));
+        }
+        usage = cap_model_usage_per_provider(&usage);
+    }
+    next.insert("modelUsage".to_string(), Value::Array(usage));
+
+    // Provider model preferences: hidden-model and order edits.
+    next = apply_model_preferences(&mut next, current, &patch);
+
+    // Per-entry replacements (null removes).
+    for key in [
+        "usageLimitSources",
+        "inferenceServers",
+        "textGenerators",
+        "secretProviders",
+        "usagePriceOverrides",
+        "usageModelAliases",
+    ] {
+        if let Some(patch_entries) = patch.get(key).and_then(Value::as_object)
+            && let Some(current_entries) = current.get(key).and_then(Value::as_object)
+        {
+            next.insert(
+                key.to_string(),
+                Value::Object(merge_settings_entries(current_entries, patch_entries)),
+            );
+        }
+    }
+
+    // Project overrides with entry replacement + empty-entry pruning.
+    if let Some(overrides_patch) = patch.get("projectSettingsOverrides").and_then(Value::as_object) {
+        let current_overrides = current
+            .get("projectSettingsOverrides")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let merged = merge_project_settings_overrides_patch(&current_overrides, overrides_patch);
+        let pruned: Map<String, Value> = merged
+            .into_iter()
+            .filter(|(_, entry)| {
+                entry.as_object().is_some_and(|object| !object.is_empty())
+            })
+            .collect();
+        next.insert(
+            "projectSettingsOverrides".to_string(),
+            Value::Object(pruned),
+        );
+    }
+
+    // Source-control hosts: per-host field replacement, token maps merged by host.
+    if let Some(hosts_patch) = patch.get("sourceControlHosts").and_then(Value::as_object) {
+        let current_hosts = current
+            .get("sourceControlHosts")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut hosts = current_hosts.clone();
+        for (kind, fields) in hosts_patch {
+            let Some(fields) = fields.as_object() else {
+                continue;
+            };
+            let saved = current_hosts.get(kind).and_then(Value::as_object).cloned();
+            let mut merged = saved.clone().unwrap_or_default();
+            for (field, value) in fields {
+                merged.insert(field.clone(), value.clone());
+            }
+            if let Some(tokens) = fields.get("tokens").and_then(Value::as_object)
+                && !tokens.is_empty()
+            {
+                let mut merged_tokens = by_host(saved.as_ref().and_then(|s| s.get("tokens")));
+                merged_tokens.extend(by_host(fields.get("tokens")));
+                merged.insert("tokens".to_string(), Value::Object(merged_tokens));
+            }
+            hosts.insert(kind.clone(), Value::Object(merged));
+        }
+        next.insert("sourceControlHosts".to_string(), Value::Object(hosts));
+    }
+
+    // Entry replacements that deepMerge must not blur.
+    for key in [
+        "providerInstances",
+        "defaultModelSelection",
+        "fallbackModelSelection",
+        "speechPostProcessingModelSelection",
+        "defaultProjectScripts",
+        "sourceControlWriterModelSelection",
+        "reviewGuideModelSelection",
+    ] {
+        if let Some(value) = patch.get(key) {
+            next.insert(key.to_string(), value.clone());
+        }
+    }
+
+    // Worktrees directory history.
+    if let Some(directory) = patch.get("worktreesDirectory").and_then(Value::as_str)
+        && Some(directory) != current.get("worktreesDirectory").and_then(Value::as_str)
+    {
+        let mut previous: Vec<Value> = current
+            .get("previousWorktreesDirectories")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|item| item.as_str() != Some(directory))
+            .collect();
+        if let Some(old) = current.get("worktreesDirectory").and_then(Value::as_str)
+            && !old.is_empty()
+            && !previous.iter().any(|item| item.as_str() == Some(old))
+        {
+            previous.push(Value::String(old.to_string()));
+        }
+        next.insert(
+            "previousWorktreesDirectories".to_string(),
+            Value::Array(previous),
+        );
+    }
+
+    // Background activity + legacy interval aliases (resolved values win).
+    apply_background_activity(&mut next, current, &patch);
+
+    // Idle compaction mode + legacy boolean mirror.
+    let idle_mode = patched_idle_compaction(current, &patch);
+    next.insert("idleCompaction".to_string(), Value::String(idle_mode.clone()));
+    next.insert(
+        "compactIdleThreads".to_string(),
+        Value::Bool(idle_mode != "off"),
+    );
+
+    // Legacy project-override mirrors derived from the canonical entries.
+    let (browser, auto_pull, scripts) = derive_legacy_project_overrides(&next);
+    next.insert(
+        "projectAgentBrowserAccessOverrides".to_string(),
+        Value::Object(browser),
+    );
+    next.insert(
+        "projectAutoPullOverrides".to_string(),
+        Value::Object(auto_pull),
+    );
+    next.insert(
+        "projectScriptOverrides".to_string(),
+        Value::Object(scripts),
+    );
+
+    // Text generation selection: replace or merge options by id.
+    if let Some(selection_patch) = patch.get("textGenerationModelSelection").and_then(Value::as_object) {
+        let explicit = patch
+            .get("textGenerationModelSelectionExplicit")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let current_selection = current
+            .get("textGenerationModelSelection")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let instance_id = selection_patch
+            .get("instanceId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| current_selection.get("instanceId").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        let model = selection_patch
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| current_selection.get("model").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        let replace = selection_patch.contains_key("instanceId")
+            || selection_patch.contains_key("model");
+        let options = if replace {
+            selection_patch.get("options").cloned()
+        } else {
+            merge_model_selection_options(
+                current_selection.get("options"),
+                selection_patch.get("options"),
+            )
+        };
+        let mut selection: Map<String, Value> = Map::from_iter([
+            ("instanceId".to_string(), Value::String(instance_id)),
+            ("model".to_string(), Value::String(model)),
+        ]);
+        if let Some(options) = options {
+            selection.insert("options".to_string(), options);
+        }
+        next.insert(
+            "textGenerationModelSelection".to_string(),
+            Value::Object(selection),
+        );
+        next.insert(
+            "textGenerationModelSelectionExplicit".to_string(),
+            Value::Bool(explicit),
+        );
+    }
+
+    next
+}
+
+fn apply_model_preferences(
+    next: &mut Map<String, Value>,
+    current: &Map<String, Value>,
+    patch: &Map<String, Value>,
+) -> Map<String, Value> {
+    let mut preferences: Option<Map<String, Value>> = patch
+        .get("providerModelPreferences")
+        .and_then(Value::as_object)
+        .cloned()
+        .or_else(|| current.get("providerModelPreferences").and_then(Value::as_object).cloned())
+        .or_else(|| {
+            patch
+                .get("migrateModelPreferences")
+                .and_then(|m| m.get("providerModelPreferences"))
+                .and_then(Value::as_object)
+                .cloned()
+        });
+    if let Some(changes) = patch.get("setModelsHidden").and_then(Value::as_array)
+        && !changes.is_empty()
+    {
+        let mut updated = preferences.clone().unwrap_or_default();
+        for change in changes {
+            let Some(change) = change.as_object() else {
+                continue;
+            };
+            let provider = change.get("provider").and_then(Value::as_str).unwrap_or("").to_string();
+            let model = change.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+            let mut provider_prefs = updated
+                .get(&provider)
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_else(|| {
+                    Map::from_iter([
+                        ("hiddenModels".to_string(), Value::Array(Vec::new())),
+                        ("modelOrder".to_string(), Value::Array(Vec::new())),
+                    ])
+                });
+            let mut hidden: Vec<Value> = provider_prefs
+                .get("hiddenModels")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|item| item.as_str() != Some(model.as_str()))
+                .collect();
+            if change.get("hidden").and_then(Value::as_bool) == Some(true) {
+                hidden.push(Value::String(model.clone()));
+            }
+            provider_prefs.insert("hiddenModels".to_string(), Value::Array(hidden));
+            updated.insert(provider.clone(), Value::Object(provider_prefs));
+        }
+        preferences = Some(updated);
+    }
+    if let Some(order) = patch.get("setProviderModelOrder").and_then(Value::as_object) {
+        let provider = order.get("provider").and_then(Value::as_str).unwrap_or("").to_string();
+        let mut updated = preferences.clone().unwrap_or_default();
+        let mut provider_prefs = updated
+            .get(&provider)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_else(|| {
+                Map::from_iter([
+                    ("hiddenModels".to_string(), Value::Array(Vec::new())),
+                    ("modelOrder".to_string(), Value::Array(Vec::new())),
+                ])
+            });
+        provider_prefs.insert(
+            "modelOrder".to_string(),
+            order.get("modelOrder").cloned().unwrap_or(Value::Array(Vec::new())),
+        );
+        updated.insert(provider, Value::Object(provider_prefs));
+        preferences = Some(updated);
+    }
+    if let Some(preferences) = preferences {
+        next.insert(
+            "providerModelPreferences".to_string(),
+            Value::Object(preferences),
+        );
+    }
+    next.clone()
+}
+
+fn merge_model_selection_options(current: Option<&Value>, patch: Option<&Value>) -> Option<Value> {
+    let Some(patch_items) = patch.and_then(Value::as_array) else {
+        return current.cloned();
+    };
+    if patch_items.is_empty() {
+        return None;
+    }
+    let mut merged: BTreeMap<String, Value> = BTreeMap::new();
+    let mut order: Vec<String> = Vec::new();
+    if let Some(current_items) = current.and_then(Value::as_array) {
+        for item in current_items {
+            if let (Some(id), Some(value)) = (
+                item.get("id").and_then(Value::as_str),
+                item.get("value"),
+            ) {
+                if !merged.contains_key(id) {
+                    order.push(id.to_string());
+                }
+                merged.insert(id.to_string(), value.clone());
+            }
+        }
+    }
+    for item in patch_items {
+        if let (Some(id), Some(value)) = (
+            item.get("id").and_then(Value::as_str),
+            item.get("value"),
+        ) {
+            if !merged.contains_key(id) {
+                order.push(id.to_string());
+            }
+            merged.insert(id.to_string(), value.clone());
+        }
+    }
+    Some(Value::Array(
+        order
+            .iter()
+            .map(|id| serde_json::json!({ "id": id, "value": merged[id] }))
+            .collect(),
+    ))
+}
+
+#[allow(clippy::too_many_lines)]
+fn apply_background_activity(
+    next: &mut Map<String, Value>,
+    current: &Map<String, Value>,
+    patch: &Map<String, Value>,
+) {
+    // Mirrors normalize/resolve from backgroundActivitySettings (#1952):
+    // a legacy interval patch (or a profile patch) becomes a versioned record;
+    // resolved intervals then sync back to the legacy alias fields.
+    let profile_patch = patch.get("backgroundActivityProfile").and_then(Value::as_str);
+    let fetch_interval = patch.get("automaticGitFetchInterval");
+    let health_interval = patch.get("providerHealthRefreshInterval");
+    let has_intervals = fetch_interval.is_some() || health_interval.is_some();
+
+    let current_activity = current
+        .get("backgroundActivity")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let current_profile = current_activity
+        .get("profile")
+        .and_then(Value::as_str)
+        .unwrap_or("balanced");
+
+    let record: Option<Map<String, Value>> = if let Some(profile) = profile_patch {
+        let mut record: Map<String, Value> = Map::from_iter([
+            ("schemaVersion".to_string(), Value::from(1)),
+            (
+                "profile".to_string(),
+                Value::String(if has_intervals {
+                    "custom".to_string()
+                } else {
+                    profile.to_string()
+                }),
+            ),
+        ]);
+        let mut overrides: Map<String, Value> = Map::new();
+        if has_intervals {
+            record.insert("baseProfile".to_string(), Value::String(profile.to_string()));
+            if let Some(value) = fetch_interval {
+                overrides.insert("automaticGitFetchInterval".to_string(), value.clone());
+            }
+            if let Some(value) = health_interval {
+                overrides.insert("providerHealthRefreshInterval".to_string(), value.clone());
+            }
+        }
+        record.insert("overrides".to_string(), Value::Object(overrides));
+        Some(record)
+    } else if has_intervals {
+        let mut overrides: Map<String, Value> = if current_profile == "custom" {
+            current_activity
+                .get("overrides")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            Map::new()
+        };
+        if let Some(value) = fetch_interval {
+            overrides.insert("automaticGitFetchInterval".to_string(), value.clone());
+        }
+        if let Some(value) = health_interval {
+            overrides.insert("providerHealthRefreshInterval".to_string(), value.clone());
+        }
+        Some(Map::from_iter([
+            ("schemaVersion".to_string(), Value::from(1)),
+            ("profile".to_string(), Value::String("custom".to_string())),
+            (
+                "baseProfile".to_string(),
+                Value::String(
+                    current_activity
+                        .get("baseProfile")
+                        .and_then(Value::as_str)
+                        .unwrap_or(current_profile)
+                        .to_string(),
+                ),
+            ),
+            ("overrides".to_string(), Value::Object(overrides)),
+        ]))
+    } else if let Some(activity_patch) = patch.get("backgroundActivity").and_then(Value::as_object) {
+        let merged = deep_merge(
+            &Value::Object(current_activity.clone()),
+            &Value::Object(activity_patch.clone()),
+        );
+        let mut object = merged.as_object().cloned().unwrap_or_default();
+        if let Some(overrides) = activity_patch.get("overrides") {
+            object.insert("overrides".to_string(), overrides.clone());
+        }
+        Some(object)
+    } else {
+        None
+    };
+
+    let Some(mut record) = record else {
+        // Keep the current record (normalized elsewhere); sync legacy aliases from it.
+        sync_background_aliases(next, &current_activity);
+        return;
+    };
+    record.insert("schemaVersion".to_string(), Value::from(1));
+    next.insert("backgroundActivity".to_string(), Value::Object(record.clone()));
+    sync_background_aliases(next, &record);
+}
+
+fn sync_background_aliases(next: &mut Map<String, Value>, activity: &Map<String, Value>) {
+    let profile = activity.get("profile").and_then(Value::as_str).unwrap_or("balanced");
+    let base_profile = activity
+        .get("baseProfile")
+        .and_then(Value::as_str)
+        .unwrap_or(profile);
+    let overrides = activity
+        .get("overrides")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let preset = |key: &str| -> Option<Value> {
+        // Preset intervals from backgroundActivitySettings (#1952).
+        match (base_profile, key) {
+            ("battery-saver", "automaticGitFetchInterval") => Some(Value::from(900_000)),
+            ("battery-saver", "providerHealthRefreshInterval") => Some(Value::from(300_000)),
+            ("performance", "automaticGitFetchInterval") => Some(Value::from(60_000)),
+            ("performance", "providerHealthRefreshInterval") => Some(Value::from(30_000)),
+            (_, "automaticGitFetchInterval") => Some(Value::from(300_000)),
+            (_, "providerHealthRefreshInterval") => Some(Value::from(120_000)),
+        }
+    };
+    for key in ["automaticGitFetchInterval", "providerHealthRefreshInterval"] {
+        let value = overrides.get(key).cloned().or_else(|| preset(key));
+        if let Some(value) = value {
+            next.insert(key.to_string(), value);
+        }
+    }
+    next.insert(
+        "backgroundActivityProfile".to_string(),
+        Value::String(
+            if profile == "custom" {
+                base_profile.to_string()
+            } else {
+                profile.to_string()
+            },
+        ),
+    );
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn settings() -> Map<String, Value> {
+        Map::from_iter([
+            ("idleCompaction".to_string(), json!("onReturn")),
+            ("compactIdleThreads".to_string(), json!(true)),
+            ("modelUsage".to_string(), json!([])),
+            ("favorites".to_string(), Value::Null),
+            ("providerModelPreferences".to_string(), Value::Null),
+            ("previousWorktreesDirectories".to_string(), json!([])),
+            ("worktreesDirectory".to_string(), json!("")),
+            ("projectSettingsOverrides".to_string(), json!({})),
+        ])
+    }
+
+    // TS: "translates a shipped client's idle compaction switch into a mode"
+    #[test]
+    fn translates_idle_compaction_switch() {
+        let off = apply_server_settings_patch(
+            &settings(),
+            &Map::from_iter([("idleCompaction".to_string(), json!("off"))]),
+        );
+        assert_eq!(off["idleCompaction"], json!("off"));
+        assert_eq!(off["compactIdleThreads"], json!(false));
+        let still_off = apply_server_settings_patch(
+            &off,
+            &Map::from_iter([("compactIdleThreads".to_string(), json!(false))]),
+        );
+        assert_eq!(still_off["idleCompaction"], json!("off"));
+        let on = apply_server_settings_patch(
+            &off,
+            &Map::from_iter([("compactIdleThreads".to_string(), json!(true))]),
+        );
+        assert_eq!(on["idleCompaction"], json!("beforeCacheExpires"));
+        assert_eq!(on["compactIdleThreads"], json!(true));
+    }
+
+    // TS: "drops an override key this server does not know from a patch and keeps one it stored"
+    #[test]
+    fn drops_unknown_override_keys_from_patches() {
+        let mut patch: Map<String, Value> = Map::new();
+        patch.insert(
+            "projectSettingsOverrides".to_string(),
+            json!({ "project-1": { "unknownFutureKey": true }}),
+        );
+        let next = apply_server_settings_patch(&settings(), &patch);
+        let overrides = next["projectSettingsOverrides"].as_object().expect("overrides");
+        assert!(!overrides.contains_key("project-1") || overrides["project-1"].as_object().is_some_and(|o| o.is_empty()));
+
+        let mut current = settings();
+        current.insert(
+            "projectSettingsOverrides".to_string(),
+            json!({ "project-1": { "unknownFutureKey": true }}),
+        );
+        let mut empty_patch: Map<String, Value> = Map::new();
+        empty_patch.insert(
+            "projectSettingsOverrides".to_string(),
+            json!({ "project-1": { "defaultAutoPull": true }}),
+        );
+        let next = apply_server_settings_patch(&current, &empty_patch);
+        let entry = next["projectSettingsOverrides"]["project-1"].as_object().expect("entry");
+        assert_eq!(entry["unknownFutureKey"], json!(true));
+        assert_eq!(entry["defaultAutoPull"], json!(true));
+    }
+
+    // TS: "keeps a project's providerInstances override when a patch entry omits the key"
+    #[test]
+    fn preserves_provider_instances_when_patch_omits_them() {
+        let mut current = settings();
+        current.insert(
+            "projectSettingsOverrides".to_string(),
+            json!({ "project-1": { "providerInstances": { "inst": { "enabled": false }}}}),
+        );
+        let mut patch: Map<String, Value> = Map::new();
+        patch.insert(
+            "projectSettingsOverrides".to_string(),
+            json!({ "project-1": { "defaultAutoPull": true }}),
+        );
+        let next = apply_server_settings_patch(&current, &patch);
+        let entry = next["projectSettingsOverrides"]["project-1"].clone();
+        assert_eq!(entry["providerInstances"], json!({ "inst": { "enabled": false }}));
+        assert_eq!(entry["defaultAutoPull"], json!(true));
+    }
+
+    // TS: "counts a harness's selections and stamps the time it was sent" / "resets every harness"
+    #[test]
+    fn records_and_resets_model_usage() {
+        let record = |last_used: i64| {
+            Map::from_iter([(
+                "recordModelUsage".to_string(),
+                json!({ "provider": "codex", "model": "gpt-5", "lastUsedAt": last_used }),
+            )])
+        };
+        let once = apply_server_settings_patch(&settings(), &record(100));
+        let usage = once["modelUsage"].as_array().expect("usage");
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0]["count"], json!(1));
+        assert_eq!(usage[0]["lastUsedAt"], json!(100));
+        let twice = apply_server_settings_patch(&once, &record(200));
+        assert_eq!(twice["modelUsage"][0]["count"], json!(2));
+        assert_eq!(twice["modelUsage"][0]["lastUsedAt"], json!(200));
+        let reset = apply_server_settings_patch(
+            &twice,
+            &Map::from_iter([("resetModelUsage".to_string(), json!(true))]),
+        );
+        assert_eq!(reset["modelUsage"], json!([]));
+    }
+
+    // TS: "bounds each harness's tally to the most used models"
+    #[test]
+    fn caps_model_usage_per_provider() {
+        let mut usage: Vec<Value> = Vec::new();
+        for i in 0..30 {
+            usage.push(json!({
+                "provider": "codex",
+                "model": format!("m{i}"),
+                "count": i,
+                "lastUsedAt": 1000 + i,
+            }));
+        }
+        let capped = cap_model_usage_per_provider(&usage);
+        assert_eq!(capped.len(), 25);
+        // Lowest-count entries are dropped; caller order preserved for survivors.
+        let models: Vec<&str> = capped
+            .iter()
+            .map(|e| e["model"].as_str().expect("model"))
+            .collect();
+        assert_eq!(models[0], "m5");
+        assert!(models.contains(&"m29"));
+    }
+
+    // TS: "keeps explicit clears when a delayed migration arrives from another device"
+    #[test]
+    fn migration_ignores_empty_legacy_lists() {
+        let legacy: Map<String, Value> = Map::from_iter([
+            ("favorites".to_string(), json!([{ "provider": "p", "model": "m" }])),
+            ("providerModelPreferences".to_string(), json!({})),
+        ]);
+        let patch = model_preferences_migration_patch(&settings(), &legacy).expect("patch");
+        let migration = patch["migrateModelPreferences"].as_object().expect("migration");
+        assert!(migration.contains_key("favorites"));
+        assert!(!migration.contains_key("providerModelPreferences"));
+
+        let empty_legacy: Map<String, Value> = Map::from_iter([
+            ("favorites".to_string(), json!([])),
+            ("providerModelPreferences".to_string(), json!({})),
+        ]);
+        assert_eq!(model_preferences_migration_patch(&settings(), &empty_legacy), None);
+
+        let resolved = resolve_model_preferences(&settings(), &legacy);
+        assert_eq!(resolved["favorites"], json!([{ "provider": "p", "model": "m" }]));
+    }
+
+    #[test]
+    fn legacy_maps_translate_to_canonical_overrides() {
+        let mut patch_map: Map<String, Value> = Map::new();
+        patch_map.insert(
+            "projectAutoPullOverrides".to_string(),
+            json!({ "project-1": true }),
+        );
+        let next = apply_server_settings_patch(&settings(), &patch_map);
+        assert_eq!(
+            next["projectSettingsOverrides"]["project-1"]["defaultAutoPull"],
+            json!(true)
+        );
+        assert_eq!(next["projectAutoPullOverrides"]["project-1"], json!(true));
+
+        let reset: Map<String, Value> = Map::from_iter([(
+            "projectAutoPullOverrides".to_string(),
+            json!({ "project-1": null }),
+        )]);
+        let cleared = apply_server_settings_patch(&next, &reset);
+        assert!(cleared["projectSettingsOverrides"].as_object().expect("overrides").is_empty());
+    }
+}

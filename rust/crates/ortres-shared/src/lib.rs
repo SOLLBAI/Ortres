@@ -79,6 +79,8 @@ pub mod remote;
 pub mod search_ranking;
 pub mod semver;
 pub mod server_settings;
+#[path = "server_settings/pick_override_keys.rs"]
+pub mod server_settings_pick_override_keys;
 pub mod shell;
 pub mod small_shared;
 pub mod string;
