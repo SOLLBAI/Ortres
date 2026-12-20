@@ -23,6 +23,7 @@ pub mod provider_event_ingestor;
 pub mod provider_session_transition_policy;
 pub mod pull_request_watch;
 pub mod queued_run_order;
+pub mod restart_background_note;
 pub mod run_interrupt_result;
 pub mod run_output;
 pub mod session_admission;
