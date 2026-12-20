@@ -1,8 +1,11 @@
 import { expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
-import { Tool } from "effect/ai";
+import { McpSchema, Tool } from "effect/ai";
 
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { OrchestratorToolkit } from "./tools.ts";
 
 // Oversized page sizes clamp on decode, so the schema has no `maximum`; Codex also drops
@@ -27,3 +30,41 @@ it("refuses a t3_thread_update whose fields do not fit its action", () => {
     true,
   );
 });
+
+// A team hands work out through the team chat; child agents of its own would bypass the members.
+it.effect("hides child-agent tools from a team member but not from other threads", () =>
+  Effect.gen(function* () {
+    const listed = (
+      name: keyof typeof OrchestratorToolkit.tools,
+      scope: McpInvocationContext.McpInvocationScope | undefined,
+    ) => {
+      const enabledWhen = Context.getOrUndefined(
+        OrchestratorToolkit.tools[name].annotations,
+        McpSchema.EnabledWhen,
+      );
+      const check = Effect.sync(() =>
+        enabledWhen === undefined ? true : enabledWhen({ protocolVersion: "", capabilities: {} }),
+      );
+      return scope === undefined
+        ? check
+        : check.pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scope));
+    };
+    const thread = { threadId: "thread-1" } as never;
+    const member = {
+      thread,
+      capabilities: new Set(["orchestration", "team-member"]),
+    } as unknown as McpInvocationContext.McpInvocationScope;
+    const solo = {
+      thread,
+      capabilities: new Set(["orchestration"]),
+    } as unknown as McpInvocationContext.McpInvocationScope;
+    const outside = {
+      capabilities: new Set(["orchestration"]),
+    } as unknown as McpInvocationContext.McpInvocationScope;
+    for (const name of ["delegate_task", "task_status", "task_cancel", "create_threads"] as const) {
+      expect(yield* listed(name, member), name).toBe(false);
+      expect(yield* listed(name, solo), name).toBe(true);
+      expect(yield* listed(name, outside), name).toBe(false);
+    }
+  }),
+);
