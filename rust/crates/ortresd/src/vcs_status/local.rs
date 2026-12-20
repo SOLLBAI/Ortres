@@ -50,7 +50,7 @@ pub fn non_repository() -> Value {
 }
 
 /// The `VcsStatusLocalResult` Node sends for `cwd`. Callers must also hold Node's
-/// English collation (file paths sort by `localeCompare`).
+/// collation to be ported (file paths sort by `localeCompare`).
 pub async fn read_local_status(
     caches: &Caches,
     git: &str,
@@ -313,6 +313,12 @@ async fn read(runner: &Runner<'_>, cwd: &str, include_branch_changes: bool) -> R
         }
     }
     let collator = ortres_fs::browse::COLLATOR.as_ref().ok_or(Stop::HandBack)?;
+    if !stats
+        .iter()
+        .all(|stat| ortres_fs::collation::sortable(&stat.0))
+    {
+        return Err(Stop::HandBack);
+    }
     stats.sort_by(|left, right| collator.compare(&left.0, &right.0));
     let files: Vec<Value> = stats
         .into_iter()

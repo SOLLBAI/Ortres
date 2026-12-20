@@ -31,6 +31,20 @@ import {
   readWorkspaceConfig,
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
+  MAC_SIGNED_RESOURCE_BINARIES,
+  ORTRESD_POLICY_FILE,
+  ORTRESD_VERSION_FILE,
+  PackagedOrtresdInvalidError,
+  resolveOrtresdPolicy,
+  verifyWindowsResourceSignatures,
+  WINDOWS_SIGNED_RESOURCE_EXECUTABLES,
+  windowsConfigSignsExtraResource,
+  WindowsSignatureVerificationError,
+  ortresdAttachVersion,
+  ortresdExecutableName,
+  OrtresdVersionUnresolvedError,
+  parseCargoPackageVersion,
+  stageOrtresd,
   InvalidMacPasskeyRpDomainError,
   InvalidMacPasskeyPublishableKeyError,
   UnsupportedDesktopBuildArchitectureError,
@@ -173,6 +187,16 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
     path.join(resourcesDir, "resource-monitor/t3-resource-monitor.exe"),
     "monitor",
   );
+  yield* fs.makeDirectory(path.join(resourcesDir, "ortresd"), { recursive: true });
+  yield* fs.writeFileString(path.join(resourcesDir, "ortresd/ortresd.exe"), "ortresd");
+  yield* fs.writeFileString(
+    path.join(resourcesDir, "ortresd", ORTRESD_VERSION_FILE),
+    '{"version":"0.1.0"}\n',
+  );
+  yield* fs.writeFileString(
+    path.join(resourcesDir, "ortresd", ORTRESD_POLICY_FILE),
+    '{"defaultOn":false,"forceOff":false}\n',
+  );
   const appExecutableName = "t3code.exe";
   yield* fs.writeFileString(path.join(packagedAppDir, appExecutableName), "electron");
   yield* fs.writeFileString(path.join(packagedAppDir, "chrome_crashpad_handler.exe"), "crashpad");
@@ -221,6 +245,7 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
 const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function* (input: {
   readonly serverEntrySource?: string;
   readonly resourcesPath?: string;
+  readonly ortresd?: false;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -239,7 +264,20 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   yield* Effect.promise(() =>
     createPackageWithOptions(sourceDir, path.join(resourcesDir, "app.asar"), {}),
   );
-  return { stageDistDir } as const;
+  if (input.ortresd !== false) {
+    yield* fs.makeDirectory(path.join(resourcesDir, "ortresd"), { recursive: true });
+    yield* fs.writeFileString(path.join(resourcesDir, "ortresd/ortresd"), "ortresd");
+    yield* fs.chmod(path.join(resourcesDir, "ortresd/ortresd"), 0o755);
+    yield* fs.writeFileString(
+      path.join(resourcesDir, "ortresd", ORTRESD_VERSION_FILE),
+      '{"version":"0.1.0"}\n',
+    );
+    yield* fs.writeFileString(
+      path.join(resourcesDir, "ortresd", ORTRESD_POLICY_FILE),
+      '{"defaultOn":false,"forceOff":false}\n',
+    );
+  }
+  return { stageDistDir, resourcesDir } as const;
 });
 
 it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
@@ -1236,6 +1274,276 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     );
   });
 
+  it.effect("ships ortresd and its version file as an extra resource outside app.asar", () =>
+    Effect.gen(function* () {
+      for (const [platform, target] of [
+        ["win", "nsis"],
+        ["mac", "dmg"],
+        ["linux", "AppImage"],
+      ] as const) {
+        const config = yield* createBuildConfig(
+          platform,
+          target,
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        const extraResources = config.extraResources as ReadonlyArray<{
+          readonly from: string;
+          readonly to: string;
+        }>;
+        assert.deepInclude(
+          extraResources,
+          { from: "apps/desktop/prod-resources/ortresd", to: "ortresd" },
+          platform,
+        );
+      }
+
+      // extraResources never enter app.asar; the exclusions keep the copy that
+      // prod-resources leaves in the app tree out of it too (Windows would
+      // otherwise unpack the .exe a second time).
+      const appFiles = [
+        "apps/desktop/prod-resources/ortresd",
+        "apps/desktop/prod-resources/ortresd/ortresd.exe",
+        `apps/desktop/prod-resources/ortresd/${ORTRESD_VERSION_FILE}`,
+      ];
+      for (const file of appFiles) {
+        const excluded = DESKTOP_FILE_EXCLUSIONS.some(
+          (pattern) => pattern.startsWith("!") && NodePath.matchesGlob(file, pattern.slice(1)),
+        );
+        assert.isTrue(excluded, file);
+      }
+    }),
+  );
+
+  it("names the ortresd binary per platform", () => {
+    assert.equal(ortresdExecutableName("win"), "ortresd.exe");
+    assert.isTrue(ortresdExecutableName("win").endsWith(".exe"));
+    assert.equal(ortresdExecutableName("mac"), "ortresd");
+    assert.equal(ortresdExecutableName("linux"), "ortresd");
+  });
+
+  it("reads only the literal [package] version of a Cargo manifest", () => {
+    assert.equal(
+      parseCargoPackageVersion(
+        '[package]\r\nname = "ortresd"\r\nversion = "0.4.2" # bump with releases\r\n\r\n[dependencies]\r\nversion = "9"\r\n',
+      ),
+      "0.4.2",
+    );
+    assert.isUndefined(
+      parseCargoPackageVersion('[dependencies]\nversion = "1"\n[package]\nname = "x"\n'),
+    );
+    assert.isUndefined(parseCargoPackageVersion("[package]\nversion.workspace = true\n"));
+  });
+
+  it("writes the attach line's version, with +sha only when ORTRESD_GIT_SHA is set", () => {
+    assert.equal(ortresdAttachVersion("0.1.0", undefined), "0.1.0");
+    assert.equal(ortresdAttachVersion("0.1.0", "  "), "0.1.0");
+    assert.equal(ortresdAttachVersion("0.1.0", " abc1234 "), "0.1.0+abc1234");
+  });
+
+  it.effect("reads the real ortresd crate version", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const manifest = yield* fs.readFileString(
+        NodePath.join(import.meta.dirname, "../rust/crates/ortresd/Cargo.toml"),
+      );
+      assert.match(parseCargoPackageVersion(manifest) ?? "", /^\d+\.\d+\.\d+/);
+    }),
+  );
+
+  const makeOrtresdRepo = Effect.fn("test.makeOrtresdRepo")(function* (input: {
+    readonly rustTarget: string;
+    readonly executableName: string;
+    readonly manifest?: string;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const repoRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ortresd-stage-" });
+    yield* fs.makeDirectory(path.join(repoRoot, "rust/crates/ortresd"), { recursive: true });
+    yield* fs.writeFileString(
+      path.join(repoRoot, "rust/crates/ortresd/Cargo.toml"),
+      input.manifest ?? '[package]\nname = "ortresd"\nversion = "7.8.9"\n',
+    );
+    const releaseDir = path.join(repoRoot, "rust/target", input.rustTarget, "release");
+    yield* fs.makeDirectory(releaseDir, { recursive: true });
+    yield* fs.writeFileString(path.join(releaseDir, input.executableName), "ortresd-binary");
+    return { repoRoot, stageResourcesDir: path.join(repoRoot, "stage/resources") };
+  });
+
+  it.effect("stages a reused ortresd with its version file and runs no cargo", () => {
+    const commands: string[] = [];
+    const spawnerLayer = Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make((command) => {
+        commands.push((command as unknown as { readonly command: string }).command);
+        return Effect.succeed(mockProcess(1));
+      }),
+    );
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { repoRoot, stageResourcesDir } = yield* makeOrtresdRepo({
+          rustTarget: "x86_64-pc-windows-msvc",
+          executableName: "ortresd.exe",
+        });
+
+        yield* stageOrtresd({
+          repoRoot,
+          stageResourcesDir,
+          platform: "win",
+          arch: "x64",
+          verbose: false,
+          policy: resolveOrtresdPolicy("1.2.3-preview.20261201.4", false),
+        });
+
+        assert.lengthOf(commands, 0);
+        assert.equal(
+          yield* fs.readFileString(path.join(stageResourcesDir, "ortresd/ortresd.exe")),
+          "ortresd-binary",
+        );
+        // Exactly the attach line's `version` of a build without ORTRESD_GIT_SHA.
+        assert.equal(
+          yield* fs.readFileString(path.join(stageResourcesDir, "ortresd", ORTRESD_VERSION_FILE)),
+          '{"version":"7.8.9"}\n',
+        );
+        assert.equal(
+          yield* fs.readFileString(path.join(stageResourcesDir, "ortresd", ORTRESD_POLICY_FILE)),
+          '{"defaultOn":true,"forceOff":false}\n',
+        );
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          spawnerLayer,
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { ORTRES_DESKTOP_REUSE_ORTRESD: "true" } }),
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.effect("builds ortresd in the rust/ workspace and stages it executable", () => {
+    const commands: Array<{
+      readonly command: string;
+      readonly args: ReadonlyArray<string>;
+      readonly options: { readonly cwd?: string };
+    }> = [];
+    const spawnerLayer = Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make((command) => {
+        commands.push(command as unknown as (typeof commands)[number]);
+        return Effect.succeed(mockProcess(0));
+      }),
+    );
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { repoRoot, stageResourcesDir } = yield* makeOrtresdRepo({
+          rustTarget: "aarch64-unknown-linux-gnu",
+          executableName: "ortresd",
+        });
+
+        yield* stageOrtresd({
+          repoRoot,
+          stageResourcesDir,
+          platform: "linux",
+          arch: "arm64",
+          verbose: false,
+          policy: resolveOrtresdPolicy("1.2.3", true),
+        });
+
+        assert.lengthOf(commands, 1);
+        assert.equal(commands[0]!.command, "cargo");
+        assert.deepStrictEqual(commands[0]!.args, [
+          "build",
+          "--locked",
+          "--release",
+          "--manifest-path",
+          path.join(repoRoot, "rust/crates/ortresd/Cargo.toml"),
+          "--target",
+          "aarch64-unknown-linux-gnu",
+        ]);
+        assert.equal(commands[0]!.options.cwd, path.join(repoRoot, "rust"));
+        const staged = path.join(stageResourcesDir, "ortresd/ortresd");
+        assert.equal(yield* fs.readFileString(staged), "ortresd-binary");
+        if (NodePath.sep === "/") {
+          assert.equal((yield* fs.stat(staged)).mode & 0o777, 0o755);
+        }
+        assert.equal(
+          yield* fs.readFileString(path.join(stageResourcesDir, "ortresd", ORTRESD_VERSION_FILE)),
+          '{"version":"7.8.9+deadbee"}\n',
+        );
+        assert.equal(
+          yield* fs.readFileString(path.join(stageResourcesDir, "ortresd", ORTRESD_POLICY_FILE)),
+          '{"defaultOn":false,"forceOff":true}\n',
+        );
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          spawnerLayer,
+          Layer.succeed(HostProcess.Platform, "linux"),
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ORTRESD_GIT_SHA: "deadbee" } })),
+        ),
+      ),
+    );
+  });
+
+  it("turns ortresd on by default for preview builds only", () => {
+    const cases: ReadonlyArray<readonly [string, boolean]> = [
+      ["1.2.3", false],
+      ["1.2.3-nightly.20261201.4", false],
+      ["1.2.3-preview.20261201.4", true],
+      ["1.2.3-pr.3153.1", true],
+    ];
+    for (const [version, defaultOn] of cases) {
+      assert.deepStrictEqual(
+        resolveOrtresdPolicy(version, false),
+        { defaultOn, forceOff: false },
+        version,
+      );
+      // --ortresd-force-off sets only forceOff; DesktopOrtresd lets it win over defaultOn.
+      assert.deepStrictEqual(
+        resolveOrtresdPolicy(version, true),
+        { defaultOn, forceOff: true },
+        version,
+      );
+    }
+  });
+
+  it.effect("refuses to stage ortresd without a literal crate version", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { repoRoot, stageResourcesDir } = yield* makeOrtresdRepo({
+          rustTarget: "aarch64-apple-darwin",
+          executableName: "ortresd",
+          manifest: '[package]\nname = "ortresd"\nversion.workspace = true\n',
+        });
+        const error = yield* stageOrtresd({
+          repoRoot,
+          stageResourcesDir,
+          platform: "mac",
+          arch: "arm64",
+          verbose: false,
+          policy: resolveOrtresdPolicy("1.2.3", false),
+        }).pipe(Effect.flip);
+        assert.instanceOf(error, OrtresdVersionUnresolvedError);
+      }),
+    ).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { ORTRES_DESKTOP_REUSE_ORTRESD: "true" } }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("refuses a Linux build on a host that cannot build the browser secret helper", () => {
     const commands: Array<{ readonly command: string }> = [];
     const spawnerLayer = Layer.succeed(
@@ -1412,6 +1720,38 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.deepStrictEqual(resourceMonitorError.missingFiles, [
           "resource-monitor/t3-resource-monitor.exe",
         ]);
+
+        yield* fs.remove(resourceMonitorPath, { recursive: true });
+        yield* fs.writeFileString(resourceMonitorPath, "monitor");
+        yield* fs.remove(
+          path.join(fixture.packagedAppDir, "resources/ortresd", ORTRESD_VERSION_FILE),
+        );
+        const ortresdError = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+        }).pipe(Effect.flip);
+        assert.instanceOf(ortresdError, WindowsPackagedPayloadValidationError);
+        assert.equal(ortresdError.reason, "ortresd-missing");
+        assert.deepStrictEqual(ortresdError.missingFiles, [`ortresd/${ORTRESD_VERSION_FILE}`]);
+
+        yield* fs.writeFileString(
+          path.join(fixture.packagedAppDir, "resources/ortresd", ORTRESD_VERSION_FILE),
+          '{"version":"0.1.0"}\n',
+        );
+        yield* fs.remove(
+          path.join(fixture.packagedAppDir, "resources/ortresd", ORTRESD_POLICY_FILE),
+        );
+        const policyError = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+        }).pipe(Effect.flip);
+        assert.instanceOf(policyError, WindowsPackagedPayloadValidationError);
+        assert.equal(policyError.reason, "ortresd-missing");
+        assert.deepStrictEqual(policyError.missingFiles, [`ortresd/${ORTRESD_POLICY_FILE}`]);
       }),
     ),
   );
@@ -1528,6 +1868,176 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.isNotEmpty(packaging);
       for (const job of packaging) assert.strictEqual(job.with?.untrusted_bundle, true);
     }),
+  );
+
+  it.effect("signs ortresd.exe with the other Windows helper executables", () =>
+    Effect.gen(function* () {
+      assert.include(WINDOWS_SIGNED_RESOURCE_EXECUTABLES, "ortresd/ortresd.exe");
+      for (const hostPlatform of ["win32", "linux"]) {
+        const config = yield* createBuildConfig(
+          "win",
+          "nsis",
+          "1.2.3",
+          true,
+          false,
+          undefined,
+          undefined,
+        ).pipe(Effect.provideService(HostProcess.Platform, hostPlatform));
+        const winConfig = config.win as Record<string, unknown>;
+        const extraResourceDirs = (config.extraResources as ReadonlyArray<{ to: string }>).map(
+          (resource) => resource.to,
+        );
+        for (const file of WINDOWS_SIGNED_RESOURCE_EXECUTABLES) {
+          assert.include(extraResourceDirs, file.split("/")[0], file);
+          assert.isTrue(
+            windowsConfigSignsExtraResource(winConfig, `C:/app/resources/${file}`),
+            `${hostPlatform}: ${file}`,
+          );
+        }
+        assert.isFalse(windowsConfigSignsExtraResource(winConfig, "C:/app/resources/x.json"));
+      }
+      assert.isFalse(windowsConfigSignsExtraResource({ signExts: ["!.exe"] }, "ortresd.exe"));
+      assert.isFalse(windowsConfigSignsExtraResource({ signExecutable: false }, "ortresd.exe"));
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: "T3",
+              AZURE_TRUSTED_SIGNING_ENDPOINT: "https://eus.codesigning.azure.net/",
+              AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: "profile",
+              AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: "account",
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("leaves ortresd to the macOS signer's bundle walk with hardened runtime", () =>
+    Effect.gen(function* () {
+      assert.include(MAC_SIGNED_RESOURCE_BINARIES, "ortresd/ortresd");
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "1.2.3",
+        true,
+        false,
+        undefined,
+        undefined,
+      );
+      const mac = config.mac as Record<string, unknown>;
+      assert.match(mac.sign as string, /scripts[\\/]sign-macos\.ts$/);
+      // osx-sign signs every binary under Contents/ with hardened runtime unless told otherwise.
+      assert.notStrictEqual(mac.hardenedRuntime, false);
+      assert.notProperty(mac, "signIgnore");
+      const extraResourceDirs = (config.extraResources as ReadonlyArray<{ to: string }>).map(
+        (resource) => resource.to,
+      );
+      for (const file of MAC_SIGNED_RESOURCE_BINARIES) {
+        assert.include(extraResourceDirs, file.split("/")[0], file);
+      }
+    }),
+  );
+
+  it.effect("requires a valid Authenticode signature on ortresd.exe when asked", () => {
+    const commands: Array<{
+      readonly command: string;
+      readonly options: { readonly env?: Record<string, string | undefined> };
+    }> = [];
+    const spawnerLayer = Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make((command) => {
+        commands.push(command as unknown as (typeof commands)[number]);
+        const files = (commands.at(-1)!.options.env?.ORTRES_SIGNED_FILES ?? "").split("\n");
+        const statuses = files.map((file) =>
+          file.endsWith("ortresd.exe") && commands.length === 1 ? "NotSigned" : "Valid",
+        );
+        return Effect.succeed(mockProcess(0, `${statuses.join("\r\n")}\r\n`));
+      }),
+    );
+    return Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const packagedAppDir = path.join("C:", "dist", "win-unpacked");
+      const error = yield* verifyWindowsResourceSignatures({
+        packagedAppDir,
+        appExecutableName: "Ortres.exe",
+      }).pipe(Effect.flip);
+      assert.instanceOf(error, WindowsSignatureVerificationError);
+      assert.deepStrictEqual(error.invalid, [
+        { file: "resources/ortresd/ortresd.exe", status: "NotSigned" },
+      ]);
+      assert.equal(commands[0]!.command, "powershell.exe");
+      const files = commands[0]!.options.env?.ORTRES_SIGNED_FILES?.split("\n") ?? [];
+      assert.lengthOf(files, 1 + WINDOWS_SIGNED_RESOURCE_EXECUTABLES.length);
+      assert.equal(files[0], path.join(packagedAppDir, "Ortres.exe"));
+      assert.include(files, path.join(packagedAppDir, "resources", "ortresd", "ortresd.exe"));
+
+      yield* verifyWindowsResourceSignatures({ packagedAppDir, appExecutableName: "Ortres.exe" });
+    }).pipe(Effect.provide(spawnerLayer));
+  });
+
+  it.effect(
+    "rejects packaged macOS and Linux apps without ortresd, its version or policy file",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const mac = yield* makePackagedAppFixture({ ortresd: false });
+          const macError = yield* validateMacPackagedPayload({
+            stageDistDir: mac.stageDistDir,
+          }).pipe(Effect.flip);
+          assert.instanceOf(macError, PackagedOrtresdInvalidError);
+          assert.deepStrictEqual(macError.problems, [
+            "ortresd/ortresd is missing",
+            `ortresd/${ORTRESD_VERSION_FILE} is missing`,
+            `ortresd/${ORTRESD_POLICY_FILE} is missing`,
+          ]);
+
+          const linux = yield* makePackagedAppFixture({
+            resourcesPath: "linux-x64-unpacked/resources",
+          });
+          yield* validateLinuxPackagedPayload({ stageDistDir: linux.stageDistDir });
+          yield* fs.remove(path.join(linux.resourcesDir, "ortresd", ORTRESD_VERSION_FILE));
+          const linuxError = yield* validateLinuxPackagedPayload({
+            stageDistDir: linux.stageDistDir,
+          }).pipe(Effect.flip);
+          assert.instanceOf(linuxError, PackagedOrtresdInvalidError);
+          assert.deepStrictEqual(linuxError.problems, [
+            `ortresd/${ORTRESD_VERSION_FILE} is missing`,
+          ]);
+
+          const macPolicy = yield* makePackagedAppFixture({});
+          yield* fs.remove(path.join(macPolicy.resourcesDir, "ortresd", ORTRESD_POLICY_FILE));
+          const macPolicyError = yield* validateMacPackagedPayload({
+            stageDistDir: macPolicy.stageDistDir,
+          }).pipe(Effect.flip);
+          assert.instanceOf(macPolicyError, PackagedOrtresdInvalidError);
+          assert.deepStrictEqual(macPolicyError.problems, [
+            `ortresd/${ORTRESD_POLICY_FILE} is missing`,
+          ]);
+        }),
+      ),
+  );
+
+  it.effect("rejects a packaged Linux ortresd that is not mode 0755", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        if (NodePath.sep !== "/") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const linux = yield* makePackagedAppFixture({
+          resourcesPath: "linux-arm64-unpacked/resources",
+        });
+        yield* fs.chmod(path.join(linux.resourcesDir, "ortresd/ortresd"), 0o644);
+        const error = yield* validateLinuxPackagedPayload({
+          stageDistDir: linux.stageDistDir,
+        }).pipe(Effect.flip);
+        assert.instanceOf(error, PackagedOrtresdInvalidError);
+        assert.deepStrictEqual(error.problems, ["ortresd/ortresd has mode 0644, expected 0755"]);
+      }),
+    ),
   );
 
   it.effect("rejects a macOS stage without a packaged app", () =>
@@ -1871,6 +2381,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             mockUpdates: Option.none(),
             mockUpdateServerPort: Option.none(),
             wslRuntime: Option.none(),
+            ortresdForceOff: Option.none(),
+            ortresdDefaultOn: Option.none(),
           }),
         );
 
@@ -1895,6 +2407,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         mockUpdates: Option.some(false),
         mockUpdateServerPort: Option.none(),
         wslRuntime: Option.none(),
+        ortresdForceOff: Option.some(false),
+        ortresdDefaultOn: Option.none(),
       }).pipe(
         Effect.provide(
           ConfigProvider.layer(
@@ -1905,6 +2419,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
                 ORTRES_DESKTOP_SIGNED: "true",
                 ORTRES_DESKTOP_VERBOSE: "true",
                 ORTRES_DESKTOP_MOCK_UPDATES: "true",
+                ORTRES_DESKTOP_ORTRESD_FORCE_OFF: "true",
               },
             }),
           ),
@@ -1916,6 +2431,76 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(resolved.signed, false);
       assert.equal(resolved.verbose, false);
       assert.equal(resolved.mockUpdates, false);
+      assert.equal(resolved.ortresdForceOff, false);
+    }),
+  );
+
+  it.effect("turns ortresd on by default from --ortresd-default-on or its env var", () =>
+    Effect.gen(function* () {
+      const resolve = (ortresdDefaultOn: Option.Option<boolean>, env: Record<string, string>) =>
+        resolveBuildOptions({
+          platform: Option.some("mac"),
+          target: Option.none(),
+          arch: Option.some("arm64"),
+          buildVersion: Option.none(),
+          outputDir: Option.some("release-test"),
+          skipBuild: Option.none(),
+          keepStage: Option.none(),
+          signed: Option.none(),
+          verbose: Option.none(),
+          mockUpdates: Option.none(),
+          mockUpdateServerPort: Option.none(),
+          wslRuntime: Option.none(),
+          ortresdForceOff: Option.none(),
+          ortresdDefaultOn,
+        }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
+
+      assert.equal((yield* resolve(Option.none(), {})).ortresdDefaultOn, false);
+      assert.equal((yield* resolve(Option.some(true), {})).ortresdDefaultOn, true);
+      assert.equal(
+        (yield* resolve(Option.none(), { ORTRES_DESKTOP_ORTRESD_DEFAULT_ON: "true" }))
+          .ortresdDefaultOn,
+        true,
+      );
+      // A beta or stable version ships defaultOn only when asked; forceOff still wins at runtime.
+      assert.deepStrictEqual(resolveOrtresdPolicy("0.1.8-beta.1", false), {
+        defaultOn: false,
+        forceOff: false,
+      });
+      assert.deepStrictEqual(resolveOrtresdPolicy("0.1.8-beta.1", false, true), {
+        defaultOn: true,
+        forceOff: false,
+      });
+    }),
+  );
+
+  it.effect("forces ortresd off from --ortresd-force-off or its env var only", () =>
+    Effect.gen(function* () {
+      const resolve = (ortresdForceOff: Option.Option<boolean>, env: Record<string, string>) =>
+        resolveBuildOptions({
+          platform: Option.some("mac"),
+          target: Option.none(),
+          arch: Option.some("arm64"),
+          buildVersion: Option.none(),
+          outputDir: Option.some("release-test"),
+          skipBuild: Option.none(),
+          keepStage: Option.none(),
+          signed: Option.none(),
+          verbose: Option.none(),
+          mockUpdates: Option.none(),
+          mockUpdateServerPort: Option.none(),
+          wslRuntime: Option.none(),
+          ortresdForceOff,
+          ortresdDefaultOn: Option.none(),
+        }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
+
+      assert.equal((yield* resolve(Option.none(), {})).ortresdForceOff, false);
+      assert.equal((yield* resolve(Option.some(true), {})).ortresdForceOff, true);
+      assert.equal(
+        (yield* resolve(Option.none(), { ORTRES_DESKTOP_ORTRESD_FORCE_OFF: "true" }))
+          .ortresdForceOff,
+        true,
+      );
     }),
   );
 });

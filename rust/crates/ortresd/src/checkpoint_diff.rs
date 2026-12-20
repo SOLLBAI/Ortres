@@ -19,7 +19,7 @@ pub struct TurnDiffFile {
 }
 
 /// `parseTurnDiffFilesFromNumstat`, sorted by path with Node's `localeCompare`.
-/// `None` when `ortres_fs::browse::COLLATOR` is unavailable.
+/// `None` when `ortres_fs::browse::COLLATOR` is unavailable or cannot order a path like Node.
 pub fn parse_numstat(numstat: &str) -> Option<Vec<TurnDiffFile>> {
     let collator = ortres_fs::browse::COLLATOR.as_ref()?;
     let records: Vec<&str> = numstat.split('\0').collect();
@@ -57,6 +57,12 @@ pub fn parse_numstat(numstat: &str) -> Option<Vec<TurnDiffFile>> {
             deletions: count(deletions_text),
         });
         index += 1;
+    }
+    if !files
+        .iter()
+        .all(|file| ortres_fs::collation::sortable(&file.path))
+    {
+        return None;
     }
     files.sort_by(|left, right| collator.compare(&left.path, &right.path));
     Some(files)

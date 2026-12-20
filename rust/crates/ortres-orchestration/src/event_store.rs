@@ -1,7 +1,10 @@
 #![allow(dead_code)]
 
 use std::fmt;
+use std::sync::Arc;
 
+use futures::future::BoxFuture;
+use futures::stream::{BoxStream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
 
@@ -363,8 +366,558 @@ impl fmt::Display for EventStoreV2Error {
 
 impl std::error::Error for EventStoreV2Error {}
 
+/// Contract identifiers/events are not generated in `ortres-types` yet; aliases keep the TS names.
+pub type CommandId = String;
+pub type ThreadId = String;
+pub type OrchestrationV2DomainEvent = Value;
+pub type OrchestrationV2StoredEvent = Value;
+pub type ApplicationProjectEvent = Value;
+pub type ApplicationStoredEvent = Value;
+pub type UnsequencedProjectEvent = Value;
+
+/// The `OrchestrationEventStore` service methods `EventStore.ts` calls, passed explicitly.
+pub trait OrchestrationEventStore: Send + Sync {
+    fn append_agent_events(
+        &self,
+        command_id: Option<CommandId>,
+        events: Vec<OrchestrationV2DomainEvent>,
+    ) -> BoxFuture<'static, Result<Vec<OrchestrationV2StoredEvent>, Value>>;
+
+    fn append_project_event(
+        &self,
+        event: UnsequencedProjectEvent,
+    ) -> BoxFuture<'static, Result<ApplicationProjectEvent, Value>>;
+
+    fn read_agent_events(
+        &self,
+        after_sequence: Option<f64>,
+        through_sequence: Option<f64>,
+        thread_id: Option<ThreadId>,
+        command_id: Option<CommandId>,
+        event_type: Option<String>,
+        limit: Option<f64>,
+    ) -> BoxStream<'static, Result<OrchestrationV2StoredEvent, Value>>;
+
+    fn latest_agent_sequence(
+        &self,
+        thread_id: Option<ThreadId>,
+    ) -> BoxFuture<'static, Result<f64, Value>>;
+
+    fn latest_application_sequence(&self) -> BoxFuture<'static, Result<f64, Value>>;
+
+    fn publish_committed(&self, events: Vec<ApplicationStoredEvent>) -> BoxFuture<'static, ()>;
+}
+
+/// `EventStoreV2Shape`.
+pub trait EventStoreV2Shape: Send + Sync {
+    fn append(
+        &self,
+        command_id: Option<CommandId>,
+        events: Vec<OrchestrationV2DomainEvent>,
+    ) -> BoxFuture<'static, Result<Vec<OrchestrationV2StoredEvent>, EventStoreV2Error>>;
+
+    fn append_project_event(
+        &self,
+        event: UnsequencedProjectEvent,
+    ) -> BoxFuture<'static, Result<ApplicationProjectEvent, EventStoreV2Error>>;
+
+    fn read(
+        &self,
+        after_sequence: Option<f64>,
+        through_sequence: Option<f64>,
+        thread_id: Option<ThreadId>,
+        event_type: Option<String>,
+        limit: Option<f64>,
+    ) -> BoxStream<'static, Result<OrchestrationV2StoredEvent, EventStoreV2Error>>;
+
+    fn read_by_command_id(
+        &self,
+        command_id: CommandId,
+    ) -> BoxStream<'static, Result<OrchestrationV2StoredEvent, EventStoreV2Error>>;
+
+    fn latest_sequence(
+        &self,
+        thread_id: Option<ThreadId>,
+    ) -> BoxFuture<'static, Result<f64, EventStoreV2Error>>;
+
+    fn latest_application_sequence(&self) -> BoxFuture<'static, Result<f64, EventStoreV2Error>>;
+
+    fn publish_committed(&self, events: Vec<ApplicationStoredEvent>) -> BoxFuture<'static, ()>;
+}
+
+/// `EventStoreV2`.
+#[derive(Clone)]
+pub struct EventStoreV2 {
+    application_events: Arc<dyn OrchestrationEventStore>,
+}
+
+impl EventStoreV2Shape for EventStoreV2 {
+    fn append(
+        &self,
+        command_id: Option<CommandId>,
+        events: Vec<OrchestrationV2DomainEvent>,
+    ) -> BoxFuture<'static, Result<Vec<OrchestrationV2StoredEvent>, EventStoreV2Error>> {
+        let store = Arc::clone(&self.application_events);
+        let event_count = events.len() as u64;
+        Box::pin(async move {
+            store
+                .append_agent_events(command_id, events)
+                .await
+                .map_err(|cause| {
+                    EventStoreV2Error::AppendEvents(EventStoreAppendEventsError::new(
+                        event_count,
+                        Some(cause),
+                    ))
+                })
+        })
+    }
+
+    fn append_project_event(
+        &self,
+        event: UnsequencedProjectEvent,
+    ) -> BoxFuture<'static, Result<ApplicationProjectEvent, EventStoreV2Error>> {
+        let store = Arc::clone(&self.application_events);
+        Box::pin(async move {
+            store.append_project_event(event).await.map_err(|cause| {
+                EventStoreV2Error::AppendEvents(EventStoreAppendEventsError::new(1u64, Some(cause)))
+            })
+        })
+    }
+
+    fn read(
+        &self,
+        after_sequence: Option<f64>,
+        through_sequence: Option<f64>,
+        thread_id: Option<ThreadId>,
+        event_type: Option<String>,
+        limit: Option<f64>,
+    ) -> BoxStream<'static, Result<OrchestrationV2StoredEvent, EventStoreV2Error>> {
+        let store = Arc::clone(&self.application_events);
+        let after_sequence_error = after_sequence.and_then(Number::from_f64);
+        let thread_id_error = thread_id.clone();
+        store
+            .read_agent_events(
+                after_sequence,
+                through_sequence,
+                thread_id,
+                None,
+                event_type,
+                limit,
+            )
+            .map(move |item| match item {
+                Ok(event) => Ok(event),
+                Err(cause) => {
+                    let after_sequence = after_sequence_error.clone();
+                    let thread_id = thread_id_error.clone();
+                    Err(EventStoreV2Error::ReadEvents(
+                        EventStoreReadEventsError::new(after_sequence, thread_id, Some(cause)),
+                    ))
+                }
+            })
+            .boxed()
+    }
+
+    fn read_by_command_id(
+        &self,
+        command_id: CommandId,
+    ) -> BoxStream<'static, Result<OrchestrationV2StoredEvent, EventStoreV2Error>> {
+        let store = Arc::clone(&self.application_events);
+        store
+            .read_agent_events(None, None, None, Some(command_id), None, None)
+            .map(|item| match item {
+                Ok(event) => Ok(event),
+                Err(cause) => Err(EventStoreV2Error::ReadEvents(
+                    EventStoreReadEventsError::new(None, None, Some(cause)),
+                )),
+            })
+            .boxed()
+    }
+
+    fn latest_sequence(
+        &self,
+        thread_id: Option<ThreadId>,
+    ) -> BoxFuture<'static, Result<f64, EventStoreV2Error>> {
+        let store = Arc::clone(&self.application_events);
+        let thread_id_error = thread_id.clone();
+        Box::pin(async move {
+            store
+                .latest_agent_sequence(thread_id)
+                .await
+                .map_err(|cause| {
+                    EventStoreV2Error::ReadEvents(EventStoreReadEventsError::new(
+                        None,
+                        thread_id_error,
+                        Some(cause),
+                    ))
+                })
+        })
+    }
+
+    fn latest_application_sequence(&self) -> BoxFuture<'static, Result<f64, EventStoreV2Error>> {
+        let store = Arc::clone(&self.application_events);
+        Box::pin(async move {
+            store.latest_application_sequence().await.map_err(|cause| {
+                EventStoreV2Error::ReadEvents(EventStoreReadEventsError::new(
+                    None,
+                    None,
+                    Some(cause),
+                ))
+            })
+        })
+    }
+
+    fn publish_committed(&self, events: Vec<ApplicationStoredEvent>) -> BoxFuture<'static, ()> {
+        let store = Arc::clone(&self.application_events);
+        Box::pin(async move {
+            store.publish_committed(events).await;
+        })
+    }
+}
+
+/// `layerBase` with `OrchestrationEventStore` passed explicitly.
+pub fn layer_base(application_events: Arc<dyn OrchestrationEventStore>) -> EventStoreV2 {
+    EventStoreV2 { application_events }
+}
+
+/// `layerFromOrchestrationEventStore`.
+pub fn layer_from_orchestration_event_store(
+    application_events: Arc<dyn OrchestrationEventStore>,
+) -> EventStoreV2 {
+    layer_base(application_events)
+}
+
+/// `layer` (the SQL client that builds `OrchestrationEventStore` is passed as the service).
+pub fn layer(application_events: Arc<dyn OrchestrationEventStore>) -> EventStoreV2 {
+    layer_base(application_events)
+}
+
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod service_tests {
+    use std::sync::{Arc, Mutex};
+
+    use futures::StreamExt;
+    use serde_json::json;
+
+    use super::*;
+
+    #[derive(Clone)]
+    struct FakeStore {
+        calls: Arc<Mutex<Vec<String>>>,
+        fail: bool,
+        read_events: Vec<Value>,
+    }
+
+    impl FakeStore {
+        fn new(fail: bool, read_events: Vec<Value>) -> Self {
+            Self {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                fail,
+                read_events,
+            }
+        }
+
+        fn record(&self, call: String) {
+            self.calls.lock().unwrap().push(call);
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl OrchestrationEventStore for FakeStore {
+        fn append_agent_events(
+            &self,
+            command_id: Option<CommandId>,
+            events: Vec<OrchestrationV2DomainEvent>,
+        ) -> BoxFuture<'static, Result<Vec<OrchestrationV2StoredEvent>, Value>> {
+            self.record(format!("appendAgentEvents:{command_id:?}:{}", events.len()));
+            let fail = self.fail;
+            Box::pin(async move {
+                if fail {
+                    Err(Value::String("cause".to_string()))
+                } else {
+                    Ok(events)
+                }
+            })
+        }
+
+        fn append_project_event(
+            &self,
+            event: UnsequencedProjectEvent,
+        ) -> BoxFuture<'static, Result<ApplicationProjectEvent, Value>> {
+            self.record("appendProjectEvent".to_string());
+            let fail = self.fail;
+            Box::pin(async move {
+                if fail {
+                    Err(Value::String("cause".to_string()))
+                } else {
+                    Ok(event)
+                }
+            })
+        }
+
+        fn read_agent_events(
+            &self,
+            after_sequence: Option<f64>,
+            through_sequence: Option<f64>,
+            thread_id: Option<ThreadId>,
+            command_id: Option<CommandId>,
+            event_type: Option<String>,
+            limit: Option<f64>,
+        ) -> BoxStream<'static, Result<OrchestrationV2StoredEvent, Value>> {
+            self.record(format!(
+                "readAgentEvents:afterSequence={after_sequence:?}:throughSequence={through_sequence:?}:threadId={thread_id:?}:commandId={command_id:?}:eventType={event_type:?}:limit={limit:?}"
+            ));
+            let items: Vec<Result<OrchestrationV2StoredEvent, Value>> = if self.fail {
+                vec![Err(Value::String("cause".to_string()))]
+            } else {
+                self.read_events.iter().cloned().map(Ok).collect::<Vec<_>>()
+            };
+            futures::stream::iter(items).boxed()
+        }
+
+        fn latest_agent_sequence(
+            &self,
+            thread_id: Option<ThreadId>,
+        ) -> BoxFuture<'static, Result<f64, Value>> {
+            self.record(format!("latestAgentSequence:{thread_id:?}"));
+            let fail = self.fail;
+            Box::pin(async move {
+                if fail {
+                    Err(Value::String("cause".to_string()))
+                } else {
+                    Ok(42.0)
+                }
+            })
+        }
+
+        fn latest_application_sequence(&self) -> BoxFuture<'static, Result<f64, Value>> {
+            self.record("latestApplicationSequence".to_string());
+            let fail = self.fail;
+            Box::pin(async move {
+                if fail {
+                    Err(Value::String("cause".to_string()))
+                } else {
+                    Ok(7.0)
+                }
+            })
+        }
+
+        fn publish_committed(&self, events: Vec<ApplicationStoredEvent>) -> BoxFuture<'static, ()> {
+            self.record(format!("publishCommitted:{}", events.len()));
+            Box::pin(async {})
+        }
+    }
+
+    fn service(store: &FakeStore) -> EventStoreV2 {
+        layer(Arc::new(store.clone()))
+    }
+
+    #[tokio::test]
+    async fn append_forwards_and_wraps_store_errors() {
+        let store = FakeStore::new(false, Vec::new());
+        let stored = service(&store)
+            .append(Some("commandId".to_string()), vec![json!({"id": 1})])
+            .await
+            .expect("append");
+        assert_eq!(stored, vec![json!({"id": 1})]);
+        assert_eq!(
+            store.calls(),
+            vec!["appendAgentEvents:Some(\"commandId\"):1"]
+        );
+
+        let failing = FakeStore::new(true, Vec::new());
+        let error = service(&failing)
+            .append(None, vec![json!({}), json!({})])
+            .await
+            .expect_err("append error");
+        match error {
+            EventStoreV2Error::AppendEvents(error) => {
+                assert_eq!(error.event_count, Number::from(2));
+                assert_eq!(error.cause, Some(json!("cause")));
+                assert_eq!(
+                    error.message(),
+                    "Failed to append 2 agent orchestration event(s)."
+                );
+            }
+            EventStoreV2Error::ReadEvents(_) => panic!("expected append error"),
+        }
+    }
+
+    #[tokio::test]
+    async fn append_project_event_forwards_and_wraps_with_count_one() {
+        let store = FakeStore::new(false, Vec::new());
+        let appended = service(&store)
+            .append_project_event(json!({"type": "project.created"}))
+            .await
+            .expect("append project event");
+        assert_eq!(appended, json!({"type": "project.created"}));
+        assert_eq!(store.calls(), vec!["appendProjectEvent"]);
+
+        let failing = FakeStore::new(true, Vec::new());
+        let error = service(&failing)
+            .append_project_event(json!({}))
+            .await
+            .expect_err("append project error");
+        match error {
+            EventStoreV2Error::AppendEvents(error) => {
+                assert_eq!(error.event_count, Number::from(1));
+                assert_eq!(error.cause, Some(json!("cause")));
+            }
+            EventStoreV2Error::ReadEvents(_) => panic!("expected append error"),
+        }
+    }
+
+    #[tokio::test]
+    async fn read_forwards_filters_and_maps_stream_errors() {
+        let store = FakeStore::new(false, vec![json!({"sequence": 1})]);
+        let items: Vec<Result<Value, EventStoreV2Error>> = service(&store)
+            .read(
+                Some(1.5),
+                Some(2.5),
+                Some("threadId".to_string()),
+                Some("type".to_string()),
+                Some(10.0),
+            )
+            .collect()
+            .await;
+        assert_eq!(items, vec![Ok(json!({"sequence": 1}))]);
+        assert_eq!(
+            store.calls(),
+            vec![
+                "readAgentEvents:afterSequence=Some(1.5):throughSequence=Some(2.5):threadId=Some(\"threadId\"):commandId=None:eventType=Some(\"type\"):limit=Some(10.0)"
+            ]
+        );
+
+        let failing = FakeStore::new(true, Vec::new());
+        let items: Vec<Result<Value, EventStoreV2Error>> = service(&failing)
+            .read(Some(1.5), None, Some("threadId".to_string()), None, None)
+            .collect()
+            .await;
+        match &items[0] {
+            Err(EventStoreV2Error::ReadEvents(error)) => {
+                assert_eq!(error.after_sequence, Number::from_f64(1.5));
+                assert_eq!(error.thread_id.as_deref(), Some("threadId"));
+                assert_eq!(error.cause, Some(json!("cause")));
+                assert_eq!(
+                    error.message(),
+                    "Failed to read agent orchestration events for thread threadId."
+                );
+            }
+            _ => panic!("expected read error"),
+        }
+    }
+
+    #[tokio::test]
+    async fn read_by_command_id_forwards_the_command_and_maps_errors() {
+        let store = FakeStore::new(false, vec![json!({"sequence": 2})]);
+        let items: Vec<Result<Value, EventStoreV2Error>> = service(&store)
+            .read_by_command_id("commandId".to_string())
+            .collect()
+            .await;
+        assert_eq!(items, vec![Ok(json!({"sequence": 2}))]);
+        assert_eq!(
+            store.calls(),
+            vec![
+                "readAgentEvents:afterSequence=None:throughSequence=None:threadId=None:commandId=Some(\"commandId\"):eventType=None:limit=None"
+            ]
+        );
+
+        let failing = FakeStore::new(true, Vec::new());
+        let items: Vec<Result<Value, EventStoreV2Error>> = service(&failing)
+            .read_by_command_id("commandId".to_string())
+            .collect()
+            .await;
+        match &items[0] {
+            Err(EventStoreV2Error::ReadEvents(error)) => {
+                assert_eq!(error.after_sequence, None);
+                assert_eq!(error.thread_id, None);
+                assert_eq!(error.cause, Some(json!("cause")));
+                assert_eq!(
+                    error.message(),
+                    "Failed to read agent orchestration events."
+                );
+            }
+            _ => panic!("expected read error"),
+        }
+    }
+
+    #[tokio::test]
+    async fn latest_sequence_forwards_thread_id_and_wraps_errors() {
+        let store = FakeStore::new(false, Vec::new());
+        assert_eq!(
+            service(&store)
+                .latest_sequence(Some("threadId".to_string()))
+                .await,
+            Ok(42.0)
+        );
+        assert_eq!(
+            store.calls(),
+            vec!["latestAgentSequence:Some(\"threadId\")"]
+        );
+
+        let failing = FakeStore::new(true, Vec::new());
+        let error = service(&failing)
+            .latest_sequence(Some("threadId".to_string()))
+            .await
+            .expect_err("latest sequence error");
+        match error {
+            EventStoreV2Error::ReadEvents(error) => {
+                assert_eq!(error.thread_id.as_deref(), Some("threadId"));
+                assert_eq!(error.cause, Some(json!("cause")));
+            }
+            EventStoreV2Error::AppendEvents(_) => panic!("expected read error"),
+        }
+    }
+
+    #[tokio::test]
+    async fn latest_application_sequence_wraps_errors() {
+        let store = FakeStore::new(false, Vec::new());
+        assert_eq!(service(&store).latest_application_sequence().await, Ok(7.0));
+        assert_eq!(store.calls(), vec!["latestApplicationSequence"]);
+
+        let failing = FakeStore::new(true, Vec::new());
+        let error = service(&failing)
+            .latest_application_sequence()
+            .await
+            .expect_err("latest application sequence error");
+        match error {
+            EventStoreV2Error::ReadEvents(error) => {
+                assert_eq!(error.thread_id, None);
+                assert_eq!(error.cause, Some(json!("cause")));
+            }
+            EventStoreV2Error::AppendEvents(_) => panic!("expected read error"),
+        }
+    }
+
+    #[tokio::test]
+    async fn publish_committed_forwards_events() {
+        let store = FakeStore::new(false, Vec::new());
+        service(&store)
+            .publish_committed(vec![json!({"sequence": 1}), json!({"sequence": 2})])
+            .await;
+        assert_eq!(store.calls(), vec!["publishCommitted:2"]);
+    }
+
+    #[tokio::test]
+    async fn layer_variants_wrap_the_explicit_store() {
+        for builder in [
+            layer as fn(Arc<dyn OrchestrationEventStore>) -> EventStoreV2,
+            layer_base,
+            layer_from_orchestration_event_store,
+        ] {
+            let store = FakeStore::new(false, Vec::new());
+            let built = builder(Arc::new(store.clone()));
+            assert_eq!(built.latest_application_sequence().await, Ok(7.0));
+            assert_eq!(store.calls(), vec!["latestApplicationSequence"]);
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use serde_json::json;
 

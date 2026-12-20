@@ -13,8 +13,9 @@
 //!   which share what the thread's own patch left of the byte budget.
 //!
 //! Node answers the rest: a pending legacy transcript import (a write), a file list Rust cannot
-//! sort with Node's English collator, a failing thread patch, a scope folder that is not a plain
-//! absolute path, and any git run that times out or cannot start.
+//! sort like Node's collation (`ortres_fs::collation::sortable`), a failing thread patch, a
+//! scope folder that is not a plain absolute path, and any git run that times out or cannot
+//! start.
 
 use std::time::Duration;
 

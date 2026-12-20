@@ -12,10 +12,13 @@ mod antigravity_profile_paths;
 #[path = "provider/drivers/antigravity_skills/mod.rs"]
 mod antigravity_skills;
 mod assets;
+mod attach;
 #[path = "auth/desktop_bootstrap_token.rs"]
 mod auth_desktop_bootstrap_token;
 #[path = "auth/dpop.rs"]
 mod auth_dpop;
+#[path = "auth/mtls_pki/mod.rs"]
+mod auth_mtls_pki;
 #[path = "auth/policy.rs"]
 mod auth_policy;
 #[path = "auth/replay_markers.rs"]
@@ -29,6 +32,11 @@ mod auth_utils;
 mod cloud {
     #[path = "config.rs"]
     pub mod config;
+    #[path = "environment_keys.rs"]
+    pub mod environment_keys;
+    pub mod pinned_runtime;
+    #[path = "relay_client_ledger.rs"]
+    pub mod relay_client_ledger;
     #[path = "service_protocol.rs"]
     pub mod service_protocol;
     #[path = "service_selection_lock.rs"]
@@ -57,6 +65,70 @@ mod desktop_update {
 mod device;
 mod diff_contents;
 mod file_search;
+mod forge {
+    pub mod source_control_core {
+        pub mod server_driver;
+        pub mod server_issue_tracker_host;
+        pub mod server_merge_message;
+        pub mod server_source_control_rate_limit;
+        pub mod shared_definition;
+    }
+    pub mod ssh {
+        pub mod errors;
+    }
+    pub mod source_control_azure_devops {
+        pub mod server_azure_dev_ops_change_request_template;
+        #[path = "server_azure_dev_ops_issue_json/mod.rs"]
+        pub mod server_azure_dev_ops_issue_json;
+        #[path = "server_azure_dev_ops_issue_json/to_reactions.rs"]
+        pub mod server_azure_dev_ops_issue_json_to_reactions;
+        pub mod server_azure_dev_ops_pull_requests;
+        pub mod shared_icon;
+    }
+    pub mod source_control_bitbucket {
+        pub mod server_bitbucket_pull_request_json;
+        pub mod server_bitbucket_pull_requests;
+        pub mod shared_icon;
+    }
+    pub mod source_control_gitcafe {
+        pub mod server_git_cafe_pull_request_json;
+        pub mod shared_icon;
+    }
+    pub mod source_control_tanstack_source {
+        #[path = "server_tan_stack_source_listing.rs"]
+        pub mod server_tan_stack_source_listing;
+        pub mod shared_icon;
+    }
+    pub mod source_control_github {
+        #[path = "server_git_hub_change_request_template.rs"]
+        pub mod server_git_hub_change_request_template;
+        #[path = "server_git_hub_quota.rs"]
+        pub mod server_git_hub_quota;
+        pub mod shared_icon;
+        pub mod shared_reference_autolinks;
+    }
+    pub mod issue_tracker_linear {
+        pub mod shared_issue_url;
+    }
+    pub mod source_control_gitlab {
+        pub mod server_git_lab_auth_status;
+        pub mod shared_icon;
+        #[path = "shared_reference_autolinks.rs"]
+        pub mod shared_reference_autolinks;
+    }
+    pub mod source_control_forgejo {
+        #[path = "server_forgejo_change_request_template.rs"]
+        pub mod server_forgejo_change_request_template;
+        pub mod server_forgejo_required_checks;
+        pub mod shared_icon;
+    }
+    pub mod source_control_cursor_origin {
+        pub mod shared_icon;
+    }
+    pub mod issue_tracker_vikunja {
+        pub mod shared_issue_url;
+    }
+}
 mod git;
 mod git_branch_run;
 mod git_command_error;
@@ -77,6 +149,8 @@ mod http_cors;
 mod ignore_patterns;
 mod image_mime;
 mod inference;
+#[path = "inference/inference_image_verdicts.rs"]
+mod inference_image_verdicts;
 #[path = "inference/inference_stops.rs"]
 mod inference_stops;
 mod internal;
@@ -93,11 +167,18 @@ mod list_folders;
 mod list_refs;
 #[path = "inference/local_engine_adapters/mod.rs"]
 mod local_engine_adapters;
+#[path = "policy/managed_settings/mod.rs"]
+mod managed_settings;
 #[path = "policy/managed_updates.rs"]
 mod managed_updates;
 mod marketplace;
+mod mcp_apps {
+    #[path = "mcp_app_snapshot.rs"]
+    pub mod mcp_app_snapshot;
+}
 #[path = "mcp/toolkits/attachment/input.rs"]
 mod mcp_attachment_input;
+mod mcp_tools;
 mod methods;
 mod net;
 mod no_copy_on_write;
@@ -111,12 +192,19 @@ mod peer_links;
 mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
+mod process_runner;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
 }
 mod project_shells;
 mod preview {
+    #[path = "manager/mod.rs"]
+    pub mod manager;
+    #[path = "preview_browser_host.rs"]
+    pub mod preview_browser_host;
+    #[path = "server_browser_page/mod.rs"]
+    pub mod server_browser_page;
     #[path = "session_control.rs"]
     pub mod session_control;
 }
@@ -127,11 +215,25 @@ mod provider {
         #[path = "antigravity_client_files.rs"]
         pub mod antigravity_client_files;
     }
+    #[path = "antigravity_usage_limits.rs"]
+    pub mod antigravity_usage_limits;
+    #[path = "claude_reset_credits.rs"]
+    pub mod claude_reset_credits;
+    #[path = "claude_usage_limits.rs"]
+    pub mod claude_usage_limits;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
+    #[path = "codex_model_catalog.rs"]
+    pub mod codex_model_catalog;
     pub mod drivers {
         pub mod claude_skill_dispatch;
+        #[path = "codex_home_layout/mod.rs"]
+        pub mod codex_home_layout;
     }
+    #[path = "document_text.rs"]
+    pub mod document_text;
+    #[path = "provider_compatibility.rs"]
+    pub mod provider_compatibility;
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     #[path = "unavailable_provider_snapshot.rs"]
@@ -150,21 +252,40 @@ mod reset_credit_coordinator;
 #[path = "resource_monitor/resource_attribution.rs"]
 mod resource_attribution;
 mod resource_monitor {
+    pub mod host_resources;
     pub mod model;
+    pub mod native_monitor_client;
+    pub mod resource_monitor_binary;
+    pub mod resource_monitor_history;
 }
 mod review_commits;
 mod rpc_initial_items;
+mod rpc_log;
 mod rpc_scopes;
 mod scheduled_tasks;
 mod scheduling {
     #[path = "due_hint.rs"]
     pub mod due_hint;
+    #[path = "scheduler.rs"]
+    pub mod scheduler;
 }
 mod server_activation;
+#[path = "forge/source_control_azure_devops/server_azure_cli_launcher.rs"]
+mod server_azure_cli_launcher;
+#[path = "forge/source_control_azure_devops/server_azure_dev_ops_blob_zip.rs"]
+mod server_azure_dev_ops_blob_zip;
+#[path = "forge/source_control_github/server_git_hub_auth_status.rs"]
+mod server_git_hub_auth_status;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
 mod server_git_hub_pull_request_api;
 mod server_lifecycle_events;
+#[path = "forge/source_control_core/server_pull_request_utils.rs"]
+mod server_pull_request_utils;
 mod server_settings;
+#[path = "forge/source_control_core/server_source_control_host.rs"]
+mod server_source_control_host;
+#[path = "forge/source_control_core/server_source_control_provider.rs"]
+mod server_source_control_provider;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
@@ -177,12 +298,24 @@ mod speech {
     #[path = "platform.rs"]
     pub mod platform;
 }
+#[path = "usage/codex_usage_history.rs"]
+mod codex_usage_history;
+#[path = "vcs/git_index_stat.rs"]
+mod git_index_stat;
+#[path = "environment/server_environment_label.rs"]
+mod server_environment_label;
+#[path = "environment/server_environment_machine.rs"]
+mod server_environment_machine;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
+#[path = "utils/subscribe_before_snapshot.rs"]
+mod subscribe_before_snapshot;
 mod task_detail;
 mod task_folder;
 #[path = "tasks/task_rollup.rs"]
 mod task_rollup;
+#[path = "team/team_move.rs"]
+mod team_move;
 mod team_workspace;
 mod terminal_history;
 mod terminal_process;
@@ -192,6 +325,7 @@ mod text_generation {
     #[path = "text_generation_presets.rs"]
     pub mod text_generation_presets;
 }
+mod terminal_wire;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
 mod thread_titles;
@@ -216,6 +350,8 @@ mod usage_service;
 mod usage_summary;
 mod usage_transcript;
 mod vcs_branch;
+#[path = "vcs/vcs_project_config.rs"]
+mod vcs_project_config;
 mod vcs_status;
 mod vcs_write;
 mod webhook_deliveries;
@@ -224,7 +360,19 @@ mod webhook_template;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
 mod workflow_run;
+mod workflows {
+    #[path = "options.rs"]
+    pub mod options;
+    pub mod run_references;
+    #[path = "triggers.rs"]
+    pub mod triggers;
+    pub mod workflow_agents;
+    #[allow(clippy::module_inception)]
+    pub mod workflows;
+}
 mod workspace;
+#[path = "workspace/workspace_paths.rs"]
+mod workspace_paths;
 mod worktree_thread_ids;
 
 use anyhow::{Context, bail};
@@ -258,15 +406,45 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> anyhow::Result<Args> {
 }
 
 fn main() -> anyhow::Result<()> {
-    let args = parse_args(std::env::args().skip(1))?;
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(requested) = attach::requested(&argv) {
+        let result = requested
+            .map_err(anyhow::Error::from)
+            .and_then(|()| runtime()?.block_on(run_attach()));
+        // Exit here: a blocking stdin read would keep the runtime from dropping.
+        let code = match result {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("Error: {error:#}");
+                error
+                    .downcast_ref::<attach::Error>()
+                    .map_or(1, attach::Error::exit_code)
+            }
+        };
+        std::process::exit(code);
+    }
+    let args = parse_args(argv.into_iter())?;
+    runtime()?.block_on(run(args))
+}
+
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .max_blocking_threads(8)
-        .build()?
-        .block_on(run(args))
+        .build()
 }
 
-async fn run(args: Args) -> anyhow::Result<()> {
+/// What ortresd sets up before the Node server reports its listener: the
+/// loopback port Node serves on, the secret, and ortresd's internal listener.
+struct Prepared {
+    internal_port: u16,
+    secret: String,
+    ortresd_url: String,
+    vcs: Arc<vcs_branch::VcsState>,
+    servers: tokio::task::JoinSet<std::io::Result<()>>,
+}
+
+async fn prepare() -> anyhow::Result<Prepared> {
     let internal_port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
     let secret = format!(
         "{}{}",
@@ -282,26 +460,97 @@ async fn run(args: Args) -> anyhow::Result<()> {
         secret.clone(),
         vcs.clone(),
     ));
+    Ok(Prepared {
+        internal_port,
+        secret,
+        ortresd_url,
+        vcs,
+        servers,
+    })
+}
+
+async fn run(args: Args) -> anyhow::Result<()> {
+    let mut prepared = prepare().await?;
     let mut sidecar = sidecar::start(
         &args.node,
         &args.entry,
         &args.rest,
-        internal_port,
-        &secret,
-        &ortresd_url,
+        prepared.internal_port,
+        &prepared.secret,
+        &prepared.ortresd_url,
     )
     .await?;
     let listen = sidecar.listen.clone();
     if listen.mtls {
         bail!("ortresd cannot serve local mTLS yet; run the Node server directly");
     }
+    serve(&listen, &mut prepared).await?;
+    tokio::select! {
+        status = sidecar.child.wait() => {
+            let status: std::process::ExitStatus = status?;
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        Some(result) = prepared.servers.join_next() => {
+            result??;
+            bail!("a listener stopped");
+        }
+        _ = tokio::signal::ctrl_c() => {
+            let _ = sidecar.child.kill().await;
+        }
+    }
+    Ok(())
+}
+
+/// `ortresd --attach` (see `attach`): Node is started by the parent, which
+/// feeds its stdout to our stdin; we serve until stdin closes.
+async fn run_attach() -> anyhow::Result<()> {
+    use std::io::Write;
+    use tokio::io::AsyncBufReadExt;
+
+    let mut prepared = prepare().await?;
+    let header = attach::Header {
+        internal_port: prepared.internal_port,
+        ortresd_url: prepared.ortresd_url.clone(),
+        secret: prepared.secret.clone(),
+    };
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "{}", header.line())?;
+    stdout.flush()?;
+    drop(stdout);
+    let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+    let listen = attach::read_listen(&mut lines).await?;
+    let addresses = serve(&listen, &mut prepared).await?;
+    let port = addresses.first().map_or(listen.port, SocketAddr::port);
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "{}", attach::ready_line(port))?;
+    stdout.flush()?;
+    drop(stdout);
+    tokio::select! {
+        () = attach::until_closed(&mut lines) => {}
+        Some(result) = prepared.servers.join_next() => {
+            result??;
+            bail!("a listener stopped");
+        }
+        _ = tokio::signal::ctrl_c() => {}
+    }
+    Ok(())
+}
+
+/// Everything after Node's listen line: point ortresd's methods at Node's
+/// paths and open the public listeners, which run on `prepared.servers`.
+/// Returns the addresses bound.
+async fn serve(
+    listen: &sidecar::Listen,
+    prepared: &mut Prepared,
+) -> anyhow::Result<Vec<SocketAddr>> {
+    rpc_log::start(std::path::Path::new(&listen.state_dir));
+    let vcs = prepared.vcs.clone();
     vcs.set_git(listen.git_command.clone());
-    let english_collation =
-        listen.collation_locale == "en" || listen.collation_locale.starts_with("en-");
-    vcs.set_english_collation(english_collation);
+    let collation_ported = ortres_fs::collation::set_node_locale(&listen.collation_locale);
+    vcs.set_collation_ported(collation_ported);
     let state = Arc::new(AppState {
-        upstream_port: internal_port,
-        secret,
+        upstream_port: prepared.internal_port,
+        secret: prepared.secret.clone(),
         http: reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -319,7 +568,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
             listen.migration_head,
         )),
         git: Arc::new(listen.git_command.clone()),
-        english_collation,
+        collation_ported,
         settings: Arc::new(agent_sessions::SettingsSource {
             path: std::path::Path::new(&listen.state_dir).join("settings.json"),
             managed_policy: listen.managed_policy,
@@ -333,36 +582,29 @@ async fn run(args: Args) -> anyhow::Result<()> {
         .with_state(state)
         .into_make_service_with_connect_info::<proxy::Peer>();
 
+    let mut addresses = Vec::new();
     for listener in bind(listen.host.as_deref(), listen.port).await? {
+        addresses.push(listener.local_addr()?);
         let listener = Filtered {
             inner: listener,
             private_only: listen.private_network_only,
         };
-        servers.spawn(axum::serve(listener, app.clone()).into_future());
+        prepared
+            .servers
+            .spawn(axum::serve(listener, app.clone()).into_future());
     }
-    tokio::select! {
-        status = sidecar.child.wait() => {
-            let status: std::process::ExitStatus = status?;
-            std::process::exit(status.code().unwrap_or(1));
-        }
-        Some(result) = servers.join_next() => {
-            result??;
-            bail!("a listener stopped");
-        }
-        _ = tokio::signal::ctrl_c() => {
-            let _ = sidecar.child.kill().await;
-        }
-    }
-    Ok(())
+    Ok(addresses)
 }
 
 async fn bind(host: Option<&str>, port: u16) -> anyhow::Result<Vec<TcpListener>> {
     if let Some(host) = host {
-        return Ok(vec![
-            TcpListener::bind((host, port))
-                .await
-                .with_context(|| format!("could not listen on {host}:{port}"))?,
-        ]);
+        return Ok(vec![TcpListener::bind((host, port)).await.map_err(
+            |error| {
+                anyhow::Error::new(error).context(attach::Error::Bind(format!(
+                    "could not listen on {host}:{port}"
+                )))
+            },
+        )?]);
     }
     let mut listeners = Vec::new();
     let mut last_error = None;
@@ -374,7 +616,9 @@ async fn bind(host: Option<&str>, port: u16) -> anyhow::Result<Vec<TcpListener>>
     }
     if listeners.is_empty() {
         let error = last_error.map_or_else(|| "no address".to_string(), |e| e.to_string());
-        bail!("could not listen on port {port}: {error}");
+        return Err(
+            attach::Error::Bind(format!("could not listen on port {port}: {error}")).into(),
+        );
     }
     Ok(listeners)
 }
@@ -413,5 +657,94 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
         Self(*stream.remote_addr())
     }
 }
+#[path = "provider/acp/antigravity_child_work/mod.rs"]
+mod antigravity_child_work;
+#[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
+mod checkpoint_untracked_blobs;
 mod keybindings_file;
+#[path = "workspace/layout_command_approvals.rs"]
+mod layout_command_approvals;
 mod milestones;
+#[path = "terminal/output_protocol.rs"]
+mod output_protocol;
+#[path = "forge/source_control_azure_devops/server_azure_dev_ops_diff.rs"]
+mod server_azure_dev_ops_diff;
+#[path = "forge/source_control_core/server_diff_file_revisions.rs"]
+mod server_diff_file_revisions;
+#[path = "forge/secret_provider_core/server_driver.rs"]
+mod server_driver;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_request_json.rs"]
+mod server_forgejo_pull_request_json;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
+mod server_forgejo_pull_requests;
+#[path = "forge/source_control_gitlab/server_git_lab_change_request_template.rs"]
+mod server_git_lab_change_request_template;
+#[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
+mod server_git_lab_issue_json;
+#[path = "forge/source_control_core/server_issue_tracker.rs"]
+mod server_issue_tracker;
+#[path = "forge/source_control_core/server_pull_request_checks.rs"]
+mod server_pull_request_checks;
+#[path = "forge/source_control_core/server_pull_request_provider/mod.rs"]
+mod server_pull_request_provider;
+#[path = "forge/source_control_tanstack_source/server_tan_stack_source_auth_status.rs"]
+mod server_tan_stack_source_auth_status;
+#[path = "service_launcher/mod.rs"]
+mod service_launcher;
+#[path = "forge/secret_provider_core/shared_definition.rs"]
+mod shared_definition;
+#[path = "triage/triage_prompt.rs"]
+mod triage_prompt;
+#[path = "scheduled_tasks/webhook_filter.rs"]
+mod webhook_filter;
+mod zip_archive;
+mod text_generation {
+    #[path = "text_generator_drivers.rs"]
+    pub mod text_generator_drivers;
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod attach_serve_tests {
+    use super::*;
+    use axum::http::HeaderMap;
+
+    /// `serve()` in front of a fake Node: a forwarded GET reaches it carrying
+    /// the sidecar secret, as Node's `isSidecarRequest` expects.
+    #[tokio::test]
+    async fn attach_serve_forwards_to_the_upstream_with_the_sidecar_header() -> anyhow::Result<()> {
+        let upstream = TcpListener::bind("127.0.0.1:0").await?;
+        let upstream_port = upstream.local_addr()?.port();
+        let fake_node = Router::new().fallback(|headers: HeaderMap| async move {
+            headers
+                .get(net::SIDECAR_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("missing")
+                .to_string()
+        });
+        tokio::spawn(axum::serve(upstream, fake_node).into_future());
+
+        let home = tempfile::tempdir()?;
+        let dir = home.path().to_string_lossy().replace('\\', "/");
+        let listen = sidecar::Listen::parse(&format!(
+            r#"ORTRES_SIDECAR_LISTEN {{"host":"127.0.0.1","port":0,"privateNetworkOnly":false,"mtls":false,"homeDir":"{dir}","stateDir":"{dir}/u","secretsDir":"{dir}/u/secrets","mtlsDir":"{dir}/u/mtls","dbPath":"{dir}/u/state.sqlite","migrationHead":1,"gitCommand":null,"collationLocale":"en-US","managedPolicy":false,"marketplaceLibraryDir":"{dir}/library","marketplaceCatalog":null}}"#
+        ))
+        .context("listen line")?;
+        let mut prepared = prepare().await?;
+        prepared.internal_port = upstream_port;
+        let addresses = serve(&listen, &mut prepared).await?;
+        let address = addresses.first().context("a public listener")?;
+        assert!(address.ip().is_loopback());
+
+        let body = reqwest::Client::builder()
+            .no_proxy()
+            .build()?
+            .get(format!("http://{address}/some/path?x=1"))
+            .send()
+            .await?
+            .text()
+            .await?;
+        assert_eq!(body, prepared.secret);
+        Ok(())
+    }
+}

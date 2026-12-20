@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "http2", "rustls-tls-manual-roots"] }
 ortres-paths = { path = "../ortres-paths" }
 ortres-shared = { path = "../ortres-shared" }
 serde = { version = "1", features = ["derive"] }
@@ -13,6 +15,7 @@ thiserror = "2.0"
 rusqlite = { version = "0.44", features = ["bundled"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["full"] }
+unicode-general-category = "1.1"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]

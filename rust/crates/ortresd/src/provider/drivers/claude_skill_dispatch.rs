@@ -186,6 +186,7 @@ pub fn plan_claude_skill_dispatch(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     fn skill_path(name: &str) -> String {

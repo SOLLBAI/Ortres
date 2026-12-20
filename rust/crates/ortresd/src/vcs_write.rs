@@ -59,7 +59,7 @@ use crate::git_execute::GitFailure;
 use crate::git_pull_run::StatusFetchClaim;
 use crate::git_worktree_run::{ConfigLock, CreateWorktreeInput, CreateWorktreeOptions};
 use crate::list_refs::trim_ascii;
-use crate::methods::{hand_back, is_untrimmed};
+use crate::methods::{HandBack, hand_back_because, is_untrimmed};
 use crate::node_calls::NodeCalls;
 use crate::vcs_branch::VcsState;
 
@@ -292,10 +292,22 @@ fn refresh_status_after(vcs: &Arc<VcsState>, cwd: &str) {
     });
 }
 
+fn lease_refused() -> Failure {
+    hand_back_because(HandBack::Lease)
+}
+
+fn unsupported() -> Failure {
+    hand_back_because(HandBack::Unsupported)
+}
+
+fn gate() -> Failure {
+    hand_back_because(HandBack::Gate)
+}
+
 fn failure(error: GitFailure) -> Failure {
     match error {
         GitFailure::Error(error) => Failure::Fail(error),
-        GitFailure::HandBack => hand_back(),
+        GitFailure::HandBack => hand_back_because(HandBack::Unsupported),
     }
 }
 
@@ -304,8 +316,8 @@ fn failure(error: GitFailure) -> Failure {
 /// driver's `createRef` (`git branch` under the shared-config lock). With `switchRef`, see
 /// `create_and_switch_ref`.
 pub async fn create_ref(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
-    let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
-    let ref_name = payload["refName"].as_str().ok_or_else(hand_back)?;
+    let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
+    let ref_name = payload["refName"].as_str().ok_or_else(gate)?;
     let start_point = payload.get("startPoint").and_then(Value::as_str);
     if payload.get("switchRef") == Some(&Value::Bool(true)) {
         let clear_caches = payload.get("clearCaches") == Some(&Value::Bool(true));
@@ -313,7 +325,7 @@ pub async fn create_ref(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Resu
     }
     let lease = WriteLease::acquire(vcs.node(), cwd, WriteLock::SharedConfig)
         .await
-        .ok_or_else(hand_back)?;
+        .ok_or_else(lease_refused)?;
     let result = crate::git_ref_run::create_ref(git, cwd, ref_name, start_point).await;
     lease.release().await;
     let value = result.map_err(failure)?;
@@ -325,10 +337,10 @@ pub async fn create_ref(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Resu
 /// failure is a `VcsError` this port does not build, so Node answers it, running
 /// `git init` again, which changes nothing a first failed run left.
 pub async fn init(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
-    let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
+    let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
     let lease = WriteLease::acquire(vcs.node(), cwd, WriteLock::None)
         .await
-        .ok_or_else(hand_back)?;
+        .ok_or_else(lease_refused)?;
     let result = crate::git_ref_run::init_repo(git, cwd).await;
     lease.release().await;
     let value = result.map_err(failure)?;
@@ -388,15 +400,15 @@ pub async fn create_worktree(
     git: &str,
     payload: &Value,
 ) -> Result<Value, Failure> {
-    let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
-    let ref_name = payload["refName"].as_str().ok_or_else(hand_back)?;
+    let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
+    let ref_name = payload["refName"].as_str().ok_or_else(gate)?;
     let node = vcs.node();
     let plan = node
         .call(CREATE_WORKTREE_PLAN, payload.clone(), ACQUIRE_TIMEOUT)
         .await
-        .map_err(|_| hand_back())?;
+        .map_err(|_| hand_back_because(HandBack::NodeCall))?;
     // Null: a task folder is made for the request, which only Node does.
-    let plan = WorktreePlan::parse(&plan).ok_or_else(hand_back)?;
+    let plan = WorktreePlan::parse(&plan).ok_or_else(unsupported)?;
     let input = CreateWorktreeInput {
         cwd,
         ref_name,
@@ -413,7 +425,7 @@ pub async fn create_worktree(
     };
     let lease = WriteLease::acquire(node, cwd, WriteLock::Repository)
         .await
-        .ok_or_else(hand_back)?;
+        .ok_or_else(lease_refused)?;
     let config = LeasedConfigLock { node, cwd };
     let result =
         crate::git_worktree_run::create_worktree_locked(git, input, options, &config).await;
@@ -446,8 +458,8 @@ pub async fn remove_worktree(
     git: &str,
     payload: &Value,
 ) -> Result<Value, Failure> {
-    let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
-    let path = payload["path"].as_str().ok_or_else(hand_back)?;
+    let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
+    let path = payload["path"].as_str().ok_or_else(gate)?;
     let force = payload.get("force") == Some(&Value::Bool(true));
     let node = vcs.node();
     let plan = node
@@ -457,13 +469,13 @@ pub async fn remove_worktree(
             ACQUIRE_TIMEOUT,
         )
         .await
-        .map_err(|_| hand_back())?;
+        .map_err(|_| hand_back_because(HandBack::NodeCall))?;
     if plan.get("taskFolder") != Some(&Value::Bool(false)) {
-        return Err(hand_back());
+        return Err(unsupported());
     }
     let lease = WriteLease::acquire(node, cwd, WriteLock::Repository)
         .await
-        .ok_or_else(hand_back)?;
+        .ok_or_else(lease_refused)?;
     let result = crate::git_worktree_run::remove_worktree(git, cwd, path, force).await;
     lease.release().await;
     result.map_err(failure)?;
@@ -525,14 +537,14 @@ async fn refresh_after_checkout(vcs: &Arc<VcsState>, cwd: &str) {
 /// repository the same way), and the driver's `switchRef`, which leases the shared-config lock
 /// around the writes Node takes it for. Then `refreshAfterCheckout`.
 pub async fn switch_ref(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
-    let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
-    let ref_name = payload["refName"].as_str().ok_or_else(hand_back)?;
+    let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
+    let ref_name = payload["refName"].as_str().ok_or_else(gate)?;
     let node = vcs.node();
     let config = LeasedConfigLock { node, cwd };
     let write = crate::git_switch_ref_run::switch_ref_locked(git, cwd, ref_name, &config, false);
     let result = under_checkout_lease(node, "GitWorkflowService.switchRef", cwd, write)
         .await
-        .ok_or_else(hand_back)?;
+        .ok_or_else(lease_refused)?;
     let value = result.map_err(failure)?;
     refresh_after_checkout(vcs, cwd).await;
     Ok(value)
@@ -568,7 +580,7 @@ async fn create_and_switch_ref(
     };
     let result = under_checkout_lease(node, "GitWorkflowService.createRef", cwd, write)
         .await
-        .ok_or_else(hand_back)?;
+        .ok_or_else(lease_refused)?;
     let value = result.map_err(failure)?;
     refresh_after_checkout(vcs, cwd).await;
     Ok(value)
@@ -597,11 +609,11 @@ impl StatusFetchClaim for LeasedStatusFetch<'_> {
 /// claim of the remote's status fetch is a second lease, taken once the remote is read and
 /// before the pull; one Node refuses hands the request back with nothing written.
 pub async fn pull(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
-    let cwd = payload["cwd"].as_str().ok_or_else(hand_back)?;
+    let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
     let node = vcs.node();
     let lease = WriteLease::acquire(node, cwd, WriteLock::Repository)
         .await
-        .ok_or_else(hand_back)?;
+        .ok_or_else(lease_refused)?;
     let claim = LeasedStatusFetch { node, cwd };
     let result = crate::git_pull_run::pull_current_branch_claimed(git, cwd, &claim).await;
     lease.release().await;
@@ -614,6 +626,7 @@ pub async fn pull(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Val
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::methods::hand_back;
     use futures::StreamExt;
     use pretty_assertions::assert_eq;
     use std::path::Path;
@@ -806,6 +819,7 @@ mod tests {
                 Some("vcs.init") => init(&state, "git", payload).await,
                 Some("vcs.listRefs") => crate::list_refs::answer("git", payload)
                     .await
+                    .and_then(Result::ok)
                     .ok_or_else(hand_back),
                 other => panic!("unexpected method {other:?}"),
             };
@@ -817,7 +831,12 @@ mod tests {
                     let Err(failure) = answer else {
                         panic!("{name}: expected a hand-back");
                     };
-                    assert_eq!(failure, hand_back(), "{name}");
+                    let reason = if name == "init.missing" {
+                        HandBack::Unsupported
+                    } else {
+                        HandBack::Lease
+                    };
+                    assert_eq!(failure, hand_back_because(reason), "{name}");
                     continue;
                 }
                 _ => {}
@@ -857,11 +876,14 @@ mod tests {
         let r1 = dir.path().join("r1");
         let state = state();
         let payload = json!({ "cwd": r1.to_string_lossy(), "refName": "never" });
-        assert_eq!(create_ref(&state, "git", &payload).await, Err(hand_back()));
+        assert_eq!(
+            create_ref(&state, "git", &payload).await,
+            Err(lease_refused())
+        );
         assert_eq!(git_output(&r1, &["branch", "--list", "never"]), "");
         let fresh = dir.path().join("fresh");
         let payload = json!({ "cwd": fresh.to_string_lossy() });
-        assert_eq!(init(&state, "git", &payload).await, Err(hand_back()));
+        assert_eq!(init(&state, "git", &payload).await, Err(lease_refused()));
         assert!(!fresh.join(".git").exists());
     }
 
@@ -1090,12 +1112,12 @@ mod tests {
         let state = state();
         assert_eq!(
             create_worktree(&state, "git", &create).await,
-            Err(hand_back())
+            Err(hand_back_because(HandBack::NodeCall))
         );
         let remove = json!({ "cwd": cwd, "path": dir.path().join("wt").to_string_lossy() });
         assert_eq!(
             remove_worktree(&state, "git", &remove).await,
-            Err(hand_back())
+            Err(hand_back_because(HandBack::NodeCall))
         );
 
         // Node makes a task folder for the request.
@@ -1106,7 +1128,7 @@ mod tests {
         );
         assert_eq!(
             create_worktree(&state, "git", &create).await,
-            Err(hand_back())
+            Err(unsupported())
         );
         assert_eq!(git_output(&r1, &["branch", "--list", "tf"]), "");
         assert!(!worktrees.exists());
@@ -1127,7 +1149,7 @@ mod tests {
         let remove = json!({ "cwd": cwd, "path": path.to_string_lossy() });
         assert_eq!(
             remove_worktree(&state, "git", &remove).await,
-            Err(hand_back())
+            Err(unsupported())
         );
         assert!(path.join("a.txt").exists());
         let log = node.log.lock().unwrap().clone();
@@ -1316,7 +1338,7 @@ mod tests {
         let payload = json!({ "cwd": r2.to_string_lossy() });
 
         let alone = state();
-        assert_eq!(pull(&alone, "git", &payload).await, Err(hand_back()));
+        assert_eq!(pull(&alone, "git", &payload).await, Err(lease_refused()));
 
         let state = state();
         let node = fake_node_with(
@@ -1324,7 +1346,7 @@ mod tests {
             Arc::new(tokio::sync::Mutex::new(())),
             json!({ "refusePull": true }),
         );
-        assert_eq!(pull(&state, "git", &payload).await, Err(hand_back()));
+        assert_eq!(pull(&state, "git", &payload).await, Err(unsupported()));
         assert_eq!(git_output(&r2, &["rev-parse", "HEAD"]), before);
         assert_eq!(
             git_output(&r2, &["rev-parse", "origin/main"]),
@@ -1346,7 +1368,7 @@ mod tests {
         assert_eq!(releases, 2);
 
         let not_repo = json!({ "cwd": dir.path().join("plain").to_string_lossy() });
-        assert_eq!(pull(&state, "git", &not_repo).await, Err(hand_back()));
+        assert_eq!(pull(&state, "git", &not_repo).await, Err(lease_refused()));
         node.task.abort();
     }
 
@@ -1516,8 +1538,14 @@ mod tests {
         let create = json!({ "cwd": r1.to_string_lossy(), "refName": "never", "switchRef": true });
 
         let alone = state();
-        assert_eq!(switch_ref(&alone, "git", &switch).await, Err(hand_back()));
-        assert_eq!(create_ref(&alone, "git", &create).await, Err(hand_back()));
+        assert_eq!(
+            switch_ref(&alone, "git", &switch).await,
+            Err(lease_refused())
+        );
+        assert_eq!(
+            create_ref(&alone, "git", &create).await,
+            Err(lease_refused())
+        );
 
         let state = state();
         let node = fake_node_with(
@@ -1525,8 +1553,14 @@ mod tests {
             Arc::new(tokio::sync::Mutex::new(())),
             json!({ "busy": true }),
         );
-        assert_eq!(switch_ref(&state, "git", &switch).await, Err(hand_back()));
-        assert_eq!(create_ref(&state, "git", &create).await, Err(hand_back()));
+        assert_eq!(
+            switch_ref(&state, "git", &switch).await,
+            Err(lease_refused())
+        );
+        assert_eq!(
+            create_ref(&state, "git", &create).await,
+            Err(lease_refused())
+        );
         assert_eq!(head_branch(&r1), "main");
         assert_eq!(git_output(&r1, &["branch", "--list", "never"]), "");
         assert!(
@@ -1541,7 +1575,10 @@ mod tests {
         let fresh = super::tests::state();
         let node = fake_node(&fresh, Arc::new(tokio::sync::Mutex::new(())));
         let plain = json!({ "cwd": dir.path().join("plain").to_string_lossy(), "refName": "main" });
-        assert_eq!(switch_ref(&fresh, "git", &plain).await, Err(hand_back()));
+        assert_eq!(
+            switch_ref(&fresh, "git", &plain).await,
+            Err(lease_refused())
+        );
         node.task.abort();
     }
 
@@ -1691,6 +1728,7 @@ mod tests {
                 Some("vcs.createRef") => create_ref(&state, "git", payload).await,
                 Some("vcs.listRefs") => crate::list_refs::answer("git", payload)
                     .await
+                    .and_then(Result::ok)
                     .ok_or_else(hand_back),
                 // A status read, answered by ortresd's status owner; the end-to-end run
                 // compared it.
@@ -1699,7 +1737,10 @@ mod tests {
             };
             // Not a repository: Node's lease refuses, so Node answers.
             if name.ends_with("notRepo") || name.ends_with("NotRepo") {
-                assert_eq!(answer, Err(hand_back()), "{name}");
+                let Err(Failure::Die(defect)) = answer else {
+                    panic!("{name}: expected a hand-back");
+                };
+                assert_eq!(defect["_tag"], "OrtresdDefer", "{name}");
                 continue;
             }
             let mut actual = match answer {

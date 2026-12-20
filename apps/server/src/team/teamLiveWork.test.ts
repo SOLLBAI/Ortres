@@ -165,6 +165,55 @@ describe("workflowWriteRefusal", () => {
     }),
   );
 
+  it.effect("lets the manager's finished turn apply the workflow its answer drew", () =>
+    Effect.gen(function* () {
+      // Stored: the manager's run is still marked running, its answer not yet saved.
+      const stored = {
+        ...base(),
+        agents: base().agents.map((agent) =>
+          agent.id === "m" ? { ...agent, status: "running" as const } : agent,
+        ),
+        groupRequests: [{ messageId: "ask-1", agentId: "m", groupId: "team-1", status: "running" }],
+        messages: { "team-1": [{ id: "ask-1", role: "user", text: "set prompts" }] },
+      } as TeamDocument;
+      // Incoming: the run ended, its answer is marked applied and the prompt it drew is set.
+      const finished = {
+        ...stored,
+        agents: base().agents.map((agent) =>
+          agent.id === "w" ? { ...agent, instructions: "Fix your issue." } : agent,
+        ),
+        groupRequests: [{ messageId: "ask-1", agentId: "m", groupId: "team-1", status: "done" }],
+        messages: {
+          "team-1": [
+            { id: "ask-1", role: "user", text: "set prompts" },
+            {
+              id: "answer-1",
+              role: "agent",
+              senderId: "m",
+              requestId: "ask-1",
+              text: "```mermaid ...```",
+              final: true,
+              workflowApplied: true,
+            },
+          ],
+        },
+      } as TeamDocument;
+      expect(yield* refusal(stored, finished, new Set([MANAGER_THREAD]))).toBeNull();
+      // Another member still working keeps the lock.
+      expect(yield* refusal(stored, finished, new Set([MANAGER_THREAD, WORKER_THREAD]))).toContain(
+        "Worker is working",
+      );
+      // A run still going may not apply anything yet.
+      const midRun = {
+        ...finished,
+        groupRequests: [{ messageId: "ask-1", agentId: "m", groupId: "team-1", status: "running" }],
+      } as TeamDocument;
+      expect(yield* refusal(stored, midRun, new Set([MANAGER_THREAD]))).toContain(
+        "Manager is working",
+      );
+    }),
+  );
+
   it.effect("allows a save that only changes statuses while a session runs", () =>
     Effect.gen(function* () {
       const before = base();

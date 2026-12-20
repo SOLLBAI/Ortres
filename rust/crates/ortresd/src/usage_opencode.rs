@@ -16,7 +16,6 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
 
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
@@ -29,18 +28,14 @@ use crate::usage_records::UsageRecord;
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-/// Node's default collator (`en-US`), for `localeCompare`.
-static COLLATOR: LazyLock<Option<icu_collator::CollatorBorrowed<'static>>> = LazyLock::new(|| {
-    icu_collator::Collator::try_new(
-        icu_locale_core::locale!("en-US").into(),
-        icu_collator::options::CollatorOptions::default(),
-    )
-    .ok()
-});
-
-/// `left.localeCompare(right)`; `None` when the collator data failed to load.
+/// `left.localeCompare(right)` under Node's collation (`ortres_fs::collation`); `None`, which
+/// hands the request back, when the collator data failed to load or either text may sort unlike
+/// Node (`ortres_fs::collation::sortable`, which also refuses an unported locale).
 pub(crate) fn locale_compare(left: &str, right: &str) -> Option<Ordering> {
-    COLLATOR
+    if !ortres_fs::collation::sortable(left) || !ortres_fs::collation::sortable(right) {
+        return None;
+    }
+    ortres_fs::collation::COLLATOR
         .as_ref()
         .map(|collator| collator.compare(left, right))
 }
