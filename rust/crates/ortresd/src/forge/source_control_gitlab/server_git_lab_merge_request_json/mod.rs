@@ -519,6 +519,7 @@ pub fn to_labels(raw: Option<&[RawLabelRef]>) -> Vec<GitLabLabel> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use serde_json::json;
