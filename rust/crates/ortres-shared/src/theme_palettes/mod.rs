@@ -4,8 +4,10 @@
 //! mod.rs holds lines 1-372 (T3 chat theme), grove_theme.rs holds 373-777 (GROVE/OCEAN/EMBER), iris theme and builtins hold remainder.
 
 pub mod grove_theme;
+pub mod iris_theme;
 
 pub use grove_theme::{ember_theme, grove_theme, ocean_theme};
+pub use iris_theme::{built_in_themes, get_theme_colors_for_appearance, iris_theme};
 
 use std::collections::HashMap;
 
