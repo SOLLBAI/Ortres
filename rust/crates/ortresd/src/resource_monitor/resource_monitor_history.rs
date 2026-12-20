@@ -2,7 +2,7 @@
 //! Port of apps/server/src/resourceMonitor/ResourceMonitorHistory.ts 292 lines
 //! Declarations: MAX_HISTORY_WINDOW_MS, normalizeResourceMonitorHistoryInput, AggregateSample, ProcessSample, BuildResourceMonitorHistoryInput, ResourceMonitorHistoryWithLegacyBuckets, summarizeProcesses, buildBuckets, buildResourceMonitorHistory
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 pub const MAX_HISTORY_WINDOW_MS: i64 = 60 * 60_000;
 
@@ -110,23 +110,33 @@ fn process_identity_key(pid: i32, start_time_ms: Option<i64>) -> String {
 pub fn summarize_processes(samples: &[ProcessSample]) -> Vec<ResourceMonitorProcessSummary> {
     let mut groups: HashMap<String, Vec<ProcessSample>> = HashMap::new();
     for sample in samples {
-        let key = process_identity_key(sample.process.identity.pid, sample.process.identity.start_time_ms);
+        let key = process_identity_key(
+            sample.process.identity.pid,
+            sample.process.identity.start_time_ms,
+        );
         groups.entry(key).or_default().push(sample.clone());
     }
 
     let mut summaries: Vec<ResourceMonitorProcessSummary> = groups
         .into_values()
-        .map(|mut process_samples| {
+        .filter_map(|mut process_samples| {
             process_samples.sort_by_key(|s| s.sampled_at_ms);
-            let first = process_samples.first().unwrap().clone();
-            let latest = process_samples.last().unwrap().clone();
+            let first = process_samples.first()?.clone();
+            let latest = process_samples.last()?.clone();
             let cpu_total: f64 = process_samples.iter().map(|s| s.process.cpu_percent).sum();
-            let max_cpu = process_samples.iter().map(|s| s.process.cpu_percent).fold(f64::NEG_INFINITY, f64::max);
-            let peak_rss = process_samples.iter().map(|s| s.process.resident_bytes).max().unwrap_or(0);
+            let max_cpu = process_samples
+                .iter()
+                .map(|s| s.process.cpu_percent)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let peak_rss = process_samples
+                .iter()
+                .map(|s| s.process.resident_bytes)
+                .max()
+                .unwrap_or(0);
             let cpu_time_total: i64 = process_samples.iter().map(|s| s.cpu_time_ms).sum();
             let io_read_total: i64 = process_samples.iter().map(|s| s.io_read_bytes).sum();
             let io_write_total: i64 = process_samples.iter().map(|s| s.io_write_bytes).sum();
-            ResourceMonitorProcessSummary {
+            Some(ResourceMonitorProcessSummary {
                 identity: latest.process.identity.clone(),
                 ppid: latest.process.ppid,
                 depth: latest.process.depth,
@@ -145,7 +155,7 @@ pub fn summarize_processes(samples: &[ProcessSample]) -> Vec<ResourceMonitorProc
                 io_write_bytes: io_write_total,
                 io_semantics: latest.process.io_semantics.clone(),
                 sample_count: process_samples.len(),
-            }
+            })
         })
         .collect();
 
@@ -195,24 +205,39 @@ pub fn build_buckets(
         let max_cpu = if bucket_samples.is_empty() {
             0.0
         } else {
-            bucket_samples.iter().map(|s| s.cpu_percent).fold(f64::NEG_INFINITY, f64::max)
+            bucket_samples
+                .iter()
+                .map(|s| s.cpu_percent)
+                .fold(f64::NEG_INFINITY, f64::max)
         };
         let max_rss = if bucket_samples.is_empty() {
             0
         } else {
-            bucket_samples.iter().map(|s| s.rss_bytes).max().unwrap_or(0)
+            bucket_samples
+                .iter()
+                .map(|s| s.rss_bytes)
+                .max()
+                .unwrap_or(0)
         };
         let io_read: i64 = bucket_samples.iter().map(|s| s.io_read_bytes).sum();
         let io_write: i64 = bucket_samples.iter().map(|s| s.io_write_bytes).sum();
         let max_proc = if bucket_samples.is_empty() {
             0
         } else {
-            bucket_samples.iter().map(|s| s.process_count).max().unwrap_or(0)
+            bucket_samples
+                .iter()
+                .map(|s| s.process_count)
+                .max()
+                .unwrap_or(0)
         };
         buckets.push(ResourceMonitorHistoryBucket {
             started_at_ms,
             ended_at_ms,
-            avg_cpu_percent: if bucket_samples.is_empty() { 0.0 } else { cpu_total / bucket_samples.len() as f64 },
+            avg_cpu_percent: if bucket_samples.is_empty() {
+                0.0
+            } else {
+                cpu_total / bucket_samples.len() as f64
+            },
             max_cpu_percent: max_cpu,
             max_rss_bytes: max_rss,
             io_read_bytes: io_read,
@@ -237,9 +262,12 @@ pub struct ResourceMonitorHistory {
     pub health: String,
 }
 
-pub fn build_resource_monitor_history(input: BuildResourceMonitorHistoryInput) -> ResourceMonitorHistory {
+pub fn build_resource_monitor_history(
+    input: BuildResourceMonitorHistoryInput,
+) -> ResourceMonitorHistory {
     let read_at_ms = input.read_at_ms;
-    let (window_ms, bucket_ms) = normalize_resource_monitor_history_input(input.window_ms, input.bucket_ms);
+    let (window_ms, bucket_ms) =
+        normalize_resource_monitor_history_input(input.window_ms, input.bucket_ms);
     let window_start_ms = read_at_ms - window_ms;
 
     let mut eligible_snapshots: Vec<SnapshotEvent> = input
@@ -256,7 +284,11 @@ pub fn build_resource_monitor_history(input: BuildResourceMonitorHistoryInput) -
         .cloned()
         .collect();
 
-    let preceding_snapshot = eligible_snapshots.iter().rev().find(|s| s.sampled_at_unix_ms < window_start_ms).cloned();
+    let preceding_snapshot = eligible_snapshots
+        .iter()
+        .rev()
+        .find(|s| s.sampled_at_unix_ms < window_start_ms)
+        .cloned();
 
     let snapshots = if let Some(preceding) = preceding_snapshot {
         let mut v = vec![preceding];
@@ -331,13 +363,19 @@ pub fn build_resource_monitor_history(input: BuildResourceMonitorHistoryInput) -
         sample_interval_ms: input.sample_interval_ms,
         retained_sample_count: aggregate_samples.len() + process_samples.len(),
         buckets: build_buckets(&aggregate_samples, read_at_ms, window_ms, bucket_ms),
-        legacy_backend_buckets: build_buckets(&legacy_backend_samples, read_at_ms, window_ms, bucket_ms),
+        legacy_backend_buckets: build_buckets(
+            &legacy_backend_samples,
+            read_at_ms,
+            window_ms,
+            bucket_ms,
+        ),
         top_processes: summarize_processes(&process_samples),
         health: input.health,
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -358,8 +396,14 @@ mod tests {
 
     #[test]
     fn summarize_processes_groups_by_identity_and_sorts() {
-        let identity1 = ProcessIdentity { pid: 1, start_time_ms: Some(1000) };
-        let identity2 = ProcessIdentity { pid: 2, start_time_ms: Some(2000) };
+        let identity1 = ProcessIdentity {
+            pid: 1,
+            start_time_ms: Some(1000),
+        };
+        let identity2 = ProcessIdentity {
+            pid: 2,
+            start_time_ms: Some(2000),
+        };
 
         let samples = vec![
             ProcessSample {
@@ -435,9 +479,30 @@ mod tests {
     #[test]
     fn build_buckets_creates_correct_number_and_values() {
         let samples = vec![
-            AggregateSample { sampled_at_ms: 1000, cpu_percent: 10.0, rss_bytes: 100, process_count: 1, io_read_bytes: 10, io_write_bytes: 20 },
-            AggregateSample { sampled_at_ms: 2000, cpu_percent: 20.0, rss_bytes: 200, process_count: 2, io_read_bytes: 20, io_write_bytes: 30 },
-            AggregateSample { sampled_at_ms: 3000, cpu_percent: 30.0, rss_bytes: 300, process_count: 3, io_read_bytes: 30, io_write_bytes: 40 },
+            AggregateSample {
+                sampled_at_ms: 1000,
+                cpu_percent: 10.0,
+                rss_bytes: 100,
+                process_count: 1,
+                io_read_bytes: 10,
+                io_write_bytes: 20,
+            },
+            AggregateSample {
+                sampled_at_ms: 2000,
+                cpu_percent: 20.0,
+                rss_bytes: 200,
+                process_count: 2,
+                io_read_bytes: 20,
+                io_write_bytes: 30,
+            },
+            AggregateSample {
+                sampled_at_ms: 3000,
+                cpu_percent: 30.0,
+                rss_bytes: 300,
+                process_count: 3,
+                io_read_bytes: 30,
+                io_write_bytes: 40,
+            },
         ];
         let buckets = build_buckets(&samples, 4000, 3000, 1000);
         assert_eq!(buckets.len(), 3);
@@ -519,7 +584,13 @@ mod tests {
         assert_eq!(history.read_at_ms, 3000);
         assert_eq!(history.window_ms, 2000);
         assert_eq!(history.buckets.len(), 2);
-        assert_eq!(history.retained_sample_count, history.buckets.len() + history.legacy_backend_buckets.len() + history.top_processes.len() - (history.buckets.len() + history.legacy_backend_buckets.len())); // simplified check
+        assert_eq!(
+            history.retained_sample_count,
+            history.buckets.len()
+                + history.legacy_backend_buckets.len()
+                + history.top_processes.len()
+                - (history.buckets.len() + history.legacy_backend_buckets.len())
+        ); // simplified check
     }
 
     #[test]
