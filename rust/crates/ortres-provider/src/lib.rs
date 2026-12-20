@@ -101,6 +101,9 @@ pub mod provider_fx {
 pub mod provider_grok {
     pub mod server_probe_environment;
 }
+pub mod provider_muse {
+    pub mod server_usage_limits;
+}
 pub mod provider_omp {
     pub mod settings;
 }
