@@ -2,7 +2,7 @@
 //! Port of apps/server/src/workspace/WorkspacePaths.ts 212 lines
 //! Declarations: WorkspaceRootNotExistsError, WorkspaceRootCreateFailedError, WorkspaceRootStatFailedError, WorkspaceRootNotDirectoryError, WorkspacePathOutsideRootError, WorkspacePathsError, WorkspacePaths, make, layer
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Debug, Clone)]
 pub struct WorkspaceRootNotExistsError {
@@ -135,8 +135,8 @@ pub enum WorkspacePathsError {
 }
 
 pub fn expand_home_path(path: &str, home: &str) -> String {
-    if path.starts_with("~/") {
-        format!("{}/{}", home.trim_end_matches('/'), &path[2..])
+    if let Some(rest) = path.strip_prefix("~/") {
+        format!("{}/{}", home.trim_end_matches('/'), rest)
     } else if path == "~" {
         home.to_string()
     } else {
@@ -157,16 +157,17 @@ pub fn normalize_workspace_root(
     let path = Path::new(normalized_workspace_root);
 
     let exists = path.exists();
-    if !exists && create_if_missing {
-        if let Err(e) = std::fs::create_dir_all(path) {
-            return Err(WorkspacePathsError::CreateFailed(
-                WorkspaceRootCreateFailedError::new(
-                    workspace_root,
-                    normalized_workspace_root,
-                    e.to_string(),
-                ),
-            ));
-        }
+    if !exists
+        && create_if_missing
+        && let Err(e) = std::fs::create_dir_all(path)
+    {
+        return Err(WorkspacePathsError::CreateFailed(
+            WorkspaceRootCreateFailedError::new(
+                workspace_root,
+                normalized_workspace_root,
+                e.to_string(),
+            ),
+        ));
     }
 
     let metadata = match std::fs::metadata(path) {
@@ -272,6 +273,7 @@ pub fn resolve_relative_path_within_root(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
