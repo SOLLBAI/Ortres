@@ -76,6 +76,7 @@ mod forge {
         pub mod shared_definition;
     }
     pub mod ssh {
+        pub mod auth;
         pub mod errors;
     }
     pub mod tailscale {
@@ -334,6 +335,8 @@ mod speech {
     #[path = "platform.rs"]
     pub mod platform;
 }
+#[path = "vcs/checkout_cloner.rs"]
+mod checkout_cloner;
 #[path = "usage/codex_usage_history.rs"]
 mod codex_usage_history;
 #[path = "vcs/git_index_stat.rs"]
@@ -718,6 +721,8 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 mod antigravity_child_work;
 #[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
 mod checkpoint_untracked_blobs;
+#[path = "forge/source_control_gitlab/server_git_lab_issue_json/decode_label_events_json.rs"]
+mod decode_label_events_json;
 mod keybindings_file;
 #[path = "workspace/layout_command_approval_writes.rs"]
 mod layout_command_approval_writes;

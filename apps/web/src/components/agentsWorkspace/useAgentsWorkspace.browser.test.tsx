@@ -254,6 +254,7 @@ it("a reload starts nothing until Continue all, then dispatches the server copy'
   await vi.waitFor(() => expect(probe.api?.heldTeamIds.has("team")).toBe(false));
   const input = mock.startTurn.mock.calls[0]?.[0] as {
     input: {
+      threadId: string;
       message: { text: string };
       bootstrap?: { prepareWorktree?: { requireWorktree?: boolean } };
     };
@@ -261,6 +262,14 @@ it("a reload starts nothing until Continue all, then dispatches the server copy'
   expect(input.input.message.text).toContain("Task from server");
   expect(input.input.message.text).not.toContain("Task from local");
   expect(input.input.bootstrap?.prepareWorktree?.requireWorktree).toBe(true);
+  // The server lists team tools only for a thread the saved team names, so the save comes first.
+  const savedFirst = mock.saveTeamWorkspace.mock.calls.findIndex((call) =>
+    (call[0] as { input: { state: string } }).input.state.includes(input.input.threadId),
+  );
+  expect(savedFirst).toBeGreaterThanOrEqual(0);
+  expect(mock.saveTeamWorkspace.mock.invocationCallOrder[savedFirst]).toBeLessThan(
+    mock.startTurn.mock.invocationCallOrder[0]!,
+  );
 });
 
 /** Loads a held team (queued task, free member) and returns the hook's latest value. */
