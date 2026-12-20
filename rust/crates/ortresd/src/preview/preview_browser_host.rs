@@ -213,7 +213,7 @@ pub async fn sandbox_blocked(platform: &str) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use std::sync::{Arc, Mutex};
 

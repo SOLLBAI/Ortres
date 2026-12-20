@@ -470,7 +470,7 @@ fn ensure_shadow_auth_is_private(input: &ShadowInput<'_>) -> Result<(), CodexSha
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

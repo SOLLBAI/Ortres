@@ -186,10 +186,10 @@ mod project {
 }
 mod project_shells;
 mod preview {
-    #[path = "preview_browser_host.rs"]
-    pub mod preview_browser_host;
     #[path = "manager/mod.rs"]
     pub mod manager;
+    #[path = "preview_browser_host.rs"]
+    pub mod preview_browser_host;
     #[path = "server_browser_page/mod.rs"]
     pub mod server_browser_page;
     #[path = "session_control.rs"]
@@ -679,6 +679,7 @@ mod text_generation {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod attach_serve_tests {
     use super::*;
     use axum::http::HeaderMap;
