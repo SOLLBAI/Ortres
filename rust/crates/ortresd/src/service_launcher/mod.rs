@@ -2,6 +2,11 @@
 //! Shared launcher constants, types and helpers, ported from
 //! `apps/server/src/serviceLauncher.ts` lines 1–303.
 
+mod owned;
+mod resolved_database_path;
+mod restore_marker_path;
+mod service_log_path;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
