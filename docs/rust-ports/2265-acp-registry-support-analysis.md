@@ -1,90 +1,60 @@
-# #2265 X558 AcpRegistrySupport lines 1–301 — dependency analysis (BLOCKED, docs only)
+# 2265 X558 AcpRegistrySupport lines 1–301 analysis
 
-Source: `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts` lines 1–301 of 2286.
-Target per issue: `rust/crates/ortres-provider/src/provider_acp_registry/server_acp_registry_support/mod.rs`
-(manager note named `rust/crates/ortres-provider-acp-registry/src/acp_registry_support.rs`, but that crate does not exist; the issue's file path is authoritative).
+Source: `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts` (2286 lines; scope lines 1–301).
+Target: `rust/crates/ortres-provider/src/provider_acp_registry/server_acp_registry_support/mod.rs`.
 
-## Dependency check
+Note: #2250 X386 antigravityUsageReader was skipped because branch `feat/2250-antigravity-usage-reader` already exists (taken).
 
-Closed and present on `origin/main` `60bb93274`:
-- #1883 `server_acp_registry_runtime_coordinator.rs` ✅
-- #1888 `server_extension_binary.rs` ✅
-- #1889 `server_m3_native_acp.rs` ✅
-- #1903 `provider_core/server_provider_host.rs` ✅
-- #1906 `provider_core/server_collect_stream_text.rs` ✅
-- #1944 `host_process.rs` ✅
-- #1953 `shared/cli_release.rs` ✅
-- #2120 shell.ts part 1 (shell module exists) ✅
-- #2190 shell.ts part 4 (shell module exists) ✅
+## Dependency status
 
-Still OPEN (hard blockers per issue step 1):
-- #2188 X848 `packages/shared/src/shell.ts` lines 305–604 — OPEN.
-- #2189 X849 `packages/shared/src/shell.ts` lines 605–926 — OPEN.
-- #2191 X851 `packages/shared/src/shell.ts` lines 1237–1390 — OPEN.
-- Imported helpers `mergePathEntries` and `resolveSpawnCommand` from `@ortres/shared/shell` are not exported in `rust/crates/ortres-shared/src/shell/mod.rs` (only `command_resolution_cache_max_entries`, `is_command_available`, `resolve_command_path`, `windows_environment_value_command`, and `SpawnExecutableResolution` struct exist; `rg merge_path_entries|resolve_spawn_command` = 0).
+| Dependency | Status | Notes |
+|---|---|---|
+| #1883 X557 AcpRegistryRuntimeCoordinator | Done/merged | PR #2990 |
+| #1888 X575 extensionBinary | Done/merged | PR #3319 |
+| #1889 X579 m3NativeAcp | Done/merged | PR #3287 |
+| #1903 X621 ProviderHost | Done/merged | PR #3292 |
+| #1906 X624 collectStreamText | Done/merged | PR #3169 |
+| #1944 X794 HostProcess | Done/merged | — |
+| #1953 X803 cliRelease | Done/merged | PR #3248 |
+| #2120 X847 shell.ts 1–304 | Done/merged | PR #3184 |
+| #2188 X848 shell.ts 305–604 | **open (In review)** | PR #3181 merged, closesIssue true, issue not closed |
+| #2189 X849 shell.ts 605–926 | **open (In progress)** | PR #3186 closed not merged; PR #3200 merged closesIssue false |
+| #2190 X850 shell.ts 927–1236 | Done/merged | — |
+| #2191 X851 shell.ts 1237–1390 | **open (In review)** | PR #3189 merged, closesIssue true, issue not closed |
 
-Conclusion: BLOCKED. Docs only, no Rust files added, #2265 stays open.
+**Status: BLOCKED** by #2188, #2189, #2191 per the #967 rule. No Rust written.
 
-## Breakdown / checklist for lines 1–301
+Additional port gaps found while checking imports:
+- `mergePathEntries` (shell.ts line 202, inside #2120 range) is not present in `rust/crates/ortres-shared/src/shell/` despite #2120 being closed.
+- `resolveSpawnCommand` (shell.ts line 1168, inside #2190 range) is not present in the Rust shell module either.
+- `rust/crates/ortres-shared/src/shell/mod.rs` declares only `pub mod resolve_command_path;`; the split part files (`windows_environment_value_command.rs`, `is_command_available.rs`, `command_resolution_cache_max_entries.rs`) exist on disk but are not wired into the module.
 
-Constants (lines 75–95):
-- `ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"`
-- `MAX_REGISTRY_BYTES = 1024 * 1024`
-- `MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024`
-- `MAX_COMMAND_OUTPUT_BYTES = 1024 * 1024`
-- `MAX_COMMAND_ERROR_TAIL_CHARS = 1_000`
-- `MAX_ARCHIVE_LISTING_BYTES = 64 * 1024 * 1024`
-- `MAX_PACKAGE_MANIFEST_BYTES = 1024 * 1024`
-- `DEFAULT_SEARCH_LIMIT = 20`
-- `REGISTRY_REQUEST_TIMEOUT = "30 seconds"`
-- `REGISTRY_SEARCH_MAX_AGE_MS = 5 * 60 * 1_000`
-- `ARCHIVE_REQUEST_TIMEOUT = "20 minutes"`
-- `PACKAGE_INSTALL_TIMEOUT = "20 minutes"`
-- `PACKAGE_QUERY_TIMEOUT = "30 seconds"`
+## Contract types check
 
-Schema validators (lines 97–151), all implemented via serde JSON + validation helpers (match Effect Schema constraints and exact filter messages):
-- `BoundedAgentId`: string max 128, pattern `^[a-z0-9][a-z0-9._-]*$`.
-- `BoundedName`: trimmed non-empty max 160.
-- `BoundedVersion`: trimmed non-empty max 128, pattern `^[A-Za-z0-9][A-Za-z0-9._+-]*$` (blocks `.`/`..` path traversal).
-- `BoundedDescription`: string max 1024; `BoundedMetadata` max 256; `BoundedArgument` max 1024.
-- `PackageCommandName`: string max 128, pattern `^[a-z0-9][a-z0-9._-]*$` case-insensitive; `isPackageCommandName`.
-- `EXACT_RUNNER_VERSION = "v?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?"`.
-- `EXACT_NPX_PACKAGE = ^(?:@[^/@\s]+/[^@\s]+|[a-z0-9][a-z0-9._-]*)@<version>$` (case-insensitive).
-- `EXACT_UVX_PACKAGE = ^[a-z0-9][a-z0-9._-]*(?:@|==)<version>$` (case-insensitive).
-- `NpxPackage`: string max 256 + filter message `"ACP Registry npx packages must include an exact version."`.
-- `UvxPackage`: string max 256 + filter message `"ACP Registry uvx packages must include an exact version."`.
-- `HttpsUrl`: string max 2048; URL parse validation: protocol `https:` with empty username/password, else `"ACP Registry URLs must use HTTPS without embedded credentials."`; parse failure `"ACP Registry URLs must be valid absolute URLs."` (use `url::Url`, already in ortres-shared deps).
-- `url` validator wrapper for the URL helper.
-- `AcpRegistryPackageDistributionFields`: optional `args` max 64 of `BoundedArgument`, optional `env` record `BoundedMetadata -> BoundedArgument`.
-- `AcpRegistryNpxDistribution`: `{ package: NpxPackage, ...distributionFields }`; `AcpRegistryUvxDistribution` analogous with `UvxPackage` (line 154; check issue scope boundary).
+`rust/crates/ortres-types/src/server.rs` already contains `AcpRegistryOperationError`, `AcpRegistryOperationErrorReason`, `AcpRegistryDistribution`, `AcpRegistryPrepareInput/Result`, `AcpRegistrySearchInput/Result`, `AcpRegistryManagedBinaryUninstallInput/Result`, `ACP_REGISTRY_MAX_AGENTS`, `Cline`/`CLINE_THINKING_LEVELS`, `TrimmedNonEmptyString` equivalents (verified by grep). No missing contract type noted for the in-scope schemas.
 
-Additional declarations in lines 155–301 (present in same TS part even if declaration scanner cut at 301):
-- `AcpRegistryBinaryTarget { archive: HttpsUrl, cmd: BoundedArgument, sha256?: ^[a-f0-9]{64}$i, args?, env? }`.
-- `AcpRegistryAgent { id: BoundedAgentId, name: BoundedName, version: BoundedVersion, description: BoundedDescription, authors? max16, license? max128, website?/repository?/icon? HttpsUrl, distribution: { binary?: Record<string, BinaryTarget>, npx?: NpxDistribution, uvx?: UvxDistribution } }`.
-- `NpmPackageManifest { name: String, version: String, bin: BoundedArgument | Record<PackageCommandName, BoundedArgument> }`.
-- `AcpRegistryPackageInstallReceipt` + encode/decode helpers.
-- `AcpRegistryIndexEnvelope { version: BoundedVersion, agents: Array<unknown> max ACP_REGISTRY_MAX_AGENTS }`; `AcpRegistryIndex { version, agents }`.
-- `AcpRegistryErrorReason` alias of contracts `AcpRegistryOperationErrorReason`.
-- `AcpRegistryError` tagged error `{ reason, detail, cause? }` message = detail;
-  `toAcpRegistryOperationError` maps reason/message/cause; `isAcpRegistryError`.
-- `AcpRegistryPlatformTarget` union (`darwin-aarch64`, `darwin-x86_64`, `linux-aarch64`,
-  `linux-x86_64`, `windows-aarch64`, `windows-x86_64`);
-  `resolveAcpRegistryPlatformTarget(platform, architecture)` (darwin/linux/win32,
-  arm64->aarch64, x64->x86_64, else undefined);
-  `resolveAcpRegistryPlatformTargetCandidates` (windows-aarch64 -> [windows-aarch64,
-  windows-x86_64]).
-- `ExactPackageSpec { name, version }`, `parseNpxPackageSpec` (lastIndexOf `@`, strip
-  leading v case-insensitive), `parseUvxPackageSpec` (lastIndexOf `==` else `@`, strip
-  leading v), `packageManagerFor` (npx->npm, uvx->uv else undefined),
-  `packageCommandCandidates(agent, packageName)` (set of agent.id, unscoped package,
-  unscoped without `-acp`, filtered by isPackageCommandName; line 280-301 start).
+## Breakdown (when unblocked)
 
-Tests: `AcpRegistrySupport.test.ts` has 46 test cases across the whole source; port
-relevant cases for lines 1–301 once `shell` #2188/#2189/#2191 land (schema bounds,
-package-name/version filters, HTTPS URL credentials/protocol errors, platform target
-resolution, package spec parsing, command candidates, error conversion).
+Declarations in lines 1–301 → Rust mapping:
+- Constants: `ACP_REGISTRY_URL` (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`), `MAX_REGISTRY_BYTES` 1 MiB, `MAX_ARCHIVE_BYTES` 1 GiB, `MAX_COMMAND_OUTPUT_BYTES` 1 MiB, `MAX_COMMAND_ERROR_TAIL_CHARS` 1000, `MAX_ARCHIVE_LISTING_BYTES` 64 MiB, `MAX_PACKAGE_MANIFEST_BYTES` 1 MiB, `DEFAULT_SEARCH_LIMIT` 20, `REGISTRY_REQUEST_TIMEOUT` "30 seconds", `REGISTRY_SEARCH_MAX_AGE_MS` 300000, `ARCHIVE_REQUEST_TIMEOUT` "20 minutes", `PACKAGE_INSTALL_TIMEOUT` "20 minutes", `PACKAGE_QUERY_TIMEOUT` "30 seconds".
+- Schema validators: `BoundedAgentId` (max 128, `/^[a-z0-9][a-z0-9._-]*$/u`), `BoundedName` (trimmed non-empty, max 160), `BoundedVersion` (trimmed non-empty, max 128, `/^[A-Za-z0-9][A-Za-z0-9._+-]*$/u`), `BoundedDescription` (1024), `BoundedMetadata` (256), `BoundedArgument` (1024), `PackageCommandName` (128, `/^[a-z0-9][a-z0-9._-]*$/iu`), `isPackageCommandName`.
+- Runner packages: `EXACT_RUNNER_VERSION` regex string, `EXACT_NPX_PACKAGE`, `EXACT_UVX_PACKAGE`, `NpxPackage` (max 256 + exact-version filter message `"ACP Registry npx packages must include an exact version."`), `UvxPackage` (same with uvx message).
+- `HttpsUrl`: max 2048; URL absolute check, `https:` protocol, no username/password; messages `"ACP Registry URLs must use HTTPS without embedded credentials."` and `"ACP Registry URLs must be valid absolute URLs."` (Rust URL parsing via `url` crate available in ortres-provider? check Cargo.toml — currently no `url` dependency; needs either ortres-shared re-export or dependency approval).
+- Registry model structs: `AcpRegistryPackageDistributionFields` (args max 64 optional key, env record), `AcpRegistryNpxDistribution`, `AcpRegistryUvxDistribution`, `AcpRegistryBinaryTarget` (archive, cmd, optional sha256 `/^[a-f0-9]{64}$/iu`, args, env), `AcpRegistryAgent` (id, name, version, description, optional authors max 16, license max 128, website/repository/icon, distribution binary/npx/uvx), `AcpRegistryIndexEnvelope` (version + agents max `ACP_REGISTRY_MAX_AGENTS`), `AcpRegistryIndex`, optional-key semantics.
+- Decoders/encoders: `decodeRegistryIndexEnvelope`, `decodeRegistryAgent` (Option), `decodeJson`, `decodeNpmPackageManifest`, `decodePackageInstallReceipt` (Option), `encodePackageInstallReceipt`, `decodeHttpsUrl`, `decodeBoundedAgentId`; package receipt fields `agentId`, `agentVersion`, `distribution` literal `npx|uvx`, `packageSpec`, `managerPath`, `binDirectory`, `executablePath`, optional `packageRoot`/`packageVersion`.
+- Error/type: `AcpRegistryErrorReason` alias, `AcpRegistryError` (`reason`, `detail`, optional `cause`; message = detail), `toAcpRegistryOperationError`, `isAcpRegistryError`.
+- Platform: `AcpRegistryPlatformTarget` 6-value union, `resolveAcpRegistryPlatformTarget(platform, architecture)` (darwin/linux/win32 + arm64→aarch64, x64→x86_64), `resolveAcpRegistryPlatformTargetCandidates` (windows-aarch64 → `["windows-aarch64","windows-x86_64"]`).
+- Package specs: `ExactPackageSpec { name, version }`, `parseNpxPackageSpec` (lastIndexOf `@`, strip leading `v` case-insensitive), `parseUvxPackageSpec` (prefer lastIndexOf `==`, else `@`, strip leading `v`), `packageManagerFor` (`npx`→`"npm"`, `uvx`→`"uv"`).
 
-## Branch
+## Tests
 
-- Branch: `docs/2265-acp-registry-support-analysis` (docs only because blocked).
-- File: `docs/rust-ports/2265-acp-registry-support-analysis.md`.
+`packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts` has **39 cases** (distribution selection, local command/executable resolution, Command Code configs, missing/non-executable errors, overrides, managed npm/uv installs, Windows PATH/prefix, error tail truncation, managed binary cache, Antigravity temp dir, contained `..`-prefixed binary, version-bump cache, tar archive with root entry, search ranking/caching/retry/filter, invalid agents, unpinned recipes, wrong-runner package syntax, SHA-256, fallback cache, unsafe command paths, disk inspection/corrupt cache/effective env, executable cache checks, uninstall while prepared/waiting, concurrent download resolve, reserve prepared binary, managed binary directories). None ported (blocked); TS cases: 39, Rust cases: 0.
+
+## Verify (after port)
+
+```
+cd rust
+cargo fmt --check
+cargo clippy --workspace -- -D warnings
+cargo test -p ortres-provider
+```
