@@ -1,4 +1,4 @@
-﻿#![allow(dead_code)]
+#![allow(dead_code)]
 //! Port of packages/shared/src/themePalettes.ts lines 373-777 GROVE, OCEAN, EMBER themes
 //! These are part of X858 #2122
 

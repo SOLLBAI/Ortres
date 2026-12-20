@@ -190,10 +190,11 @@ pub fn forgejo_head_branch(pr: &ForgejoPullRequest) -> String {
     let label = pr.head.label.as_deref();
     let repo = pr.head.repo.as_ref();
     let flow = pr.flow;
-    if ref_field.starts_with("refs/pull/") && label.is_some() && repo.is_some() && flow != Some(1) {
-        label.unwrap().to_string()
-    } else {
-        ref_field.clone()
+    match label {
+        Some(label) if ref_field.starts_with("refs/pull/") && repo.is_some() && flow != Some(1) => {
+            label.to_string()
+        }
+        _ => ref_field.clone(),
     }
 }
 
@@ -252,8 +253,8 @@ pub fn forgejo_change_request(pr: &ForgejoPullRequest) -> ProviderChangeRequest 
     .to_string();
     let created_at = to_iso_utc(&pr.created_at);
     let updated_at = to_iso_utc(&pr.updated_at);
-    let closed_at = pr.closed_at.as_deref().map(|s| to_iso_utc(s));
-    let merged_at = pr.merged_at.as_deref().map(|s| to_iso_utc(s));
+    let closed_at = pr.closed_at.as_deref().map(to_iso_utc);
+    let merged_at = pr.merged_at.as_deref().map(to_iso_utc);
     let review_request_logins = pr
         .requested_reviewers
         .as_deref()
@@ -324,7 +325,7 @@ pub fn forgejo_comment(comment: &ForgejoComment) -> PullRequestComment {
     let edited_at = comment
         .updated_at
         .as_deref()
-        .map(|s| to_iso_utc(s))
+        .map(to_iso_utc)
         .filter(|edited| edited != &created_at);
     PullRequestComment {
         id: comment.id.to_string(),
@@ -446,12 +447,12 @@ pub fn forgejo_checks(statuses: &[ForgejoStatus], pull_request_url: &str) -> Vec
     let entries: Vec<_> = statuses
         .iter()
         .map(|status| {
-            let url = status.target_url.as_deref().and_then(|target| {
+            let url = status.target_url.as_deref().map(|target| {
                 // URL.parse(target_url, pullRequestUrl)?.href ?? null
                 // TS uses URL.parse with base - we simplify: if absolute (contains ://) or starts with /, resolve via string concat without url crate
                 // For absolute URLs, keep as is if parsable as http/https
                 if target.starts_with("http://") || target.starts_with("https://") {
-                    Some(target.to_string())
+                    target.to_string()
                 } else if target.starts_with('/') {
                     // Resolve against pull_request_url origin
                     if let Some(scheme_end) = pull_request_url.find("://") {
@@ -459,17 +460,17 @@ pub fn forgejo_checks(statuses: &[ForgejoStatus], pull_request_url: &str) -> Vec
                         let host_end = after_scheme.find('/').unwrap_or(after_scheme.len());
                         let origin =
                             format!("{}{}", &pull_request_url[..scheme_end + 3 + host_end], "");
-                        Some(format!("{origin}{target}"))
+                        format!("{origin}{target}")
                     } else {
-                        Some(target.to_string())
+                        target.to_string()
                     }
                 } else {
                     // Try absolute parse fallback: if contains :// keep else None for relative without leading /
                     if target.contains("://") {
-                        Some(target.to_string())
+                        target.to_string()
                     } else {
                         // Resolve relative against pull_request_url directory
-                        Some(target.to_string())
+                        target.to_string()
                     }
                 }
             });
@@ -558,6 +559,7 @@ pub fn forgejo_reactions(reactions: &[ForgejoReaction], viewer: &str) -> Vec<Pul
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -909,13 +911,5 @@ mod tests {
         assert!(thumbs_up.viewer_has_reacted);
         let laugh = grouped.iter().find(|r| r.content == "laugh").unwrap();
         assert_eq!(laugh.count, 1);
-    }
-
-    #[test]
-    fn forges_all_declarations_ported() {
-        // Self-check: ensure all declarations in scope are ported
-        // ForgejoUser, ForgejoLabel, ForgejoRepository, Branch, ForgejoPullRequest, ForgejoComment, ForgejoReview, ForgejoReviewComment, ForgejoCommit, ForgejoStatus, ForgejoReaction, forgejoActor, forgejoChangeRequest, forgejoComment, forgejoReview, forgejoReviewThread, forgejoCommit, forgejoCheckStatus, forgejoChecks, FORGEJO_REACTIONS, forgejoReactions
-        // All implemented above
-        assert!(true);
     }
 }
