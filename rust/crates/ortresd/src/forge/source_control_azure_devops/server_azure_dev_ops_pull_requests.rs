@@ -274,6 +274,7 @@ pub fn decode_single_json(raw: &str) -> Result<NormalizedAzureDevOpsPullRequestR
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
