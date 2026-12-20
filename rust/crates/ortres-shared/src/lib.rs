@@ -25,6 +25,7 @@ pub mod dev_home;
 pub mod dev_proxy;
 pub mod diff_cut_lines;
 pub mod drainable_worker;
+pub mod editor;
 pub mod env_trampoline;
 pub mod error_tag;
 pub mod feature_flags;
