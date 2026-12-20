@@ -72,6 +72,7 @@ pub mod provider_acp_registry {
     #[path = "server_devin_acp.rs"]
     pub mod server_devin_acp;
     pub mod server_droid_acp;
+    pub mod server_kilo_usage;
     pub mod server_learned_model_options;
     pub mod server_mcp_transport;
     pub mod server_omp_acp;
