@@ -6,6 +6,7 @@ pub mod server_driver;
 pub mod server_errors;
 pub mod server_inference_gateway;
 pub mod server_instance_environment;
+pub mod server_library_assets;
 pub mod server_mcp_scope;
 pub mod server_mcp_tool_profile;
 pub mod server_model_catalog;
@@ -17,3 +18,5 @@ pub mod server_provider_latest_versions;
 pub mod server_runtime_instructions;
 pub mod server_subagent_projection;
 pub mod server_text_generation_utils;
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+pub mod server_usage_limits;
