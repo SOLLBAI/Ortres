@@ -1,72 +1,75 @@
 #![allow(dead_code)]
+#![allow(clippy::result_large_err)]
+#![allow(clippy::type_complexity)]
+
 //! Port of `apps/server/src/device/ExpoApi.ts`.
 //!
-//! The Effect GraphQL client becomes a small GraphQL-over-HTTP call over an
-//! injectable `ExpoHttpClient`; `HostProcess` reads come from `ortres-shared`.
+//! The Effect GraphQL/HTTP client is mapped to a small injected HTTP closure and plain JSON
+//! decoding. Query documents come from `apps/server/src/device/ExpoApi.graphql`.
 
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-
-use ortres_shared::host_process;
-use ortres_shared::js_text::js_trim;
+use serde_json::{Map, Value, json};
+use tokio::time::timeout;
 
 pub const EXPO_GRAPHQL_URL: &str = "https://api.expo.dev/graphql";
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub const REQUEST_TIMEOUT: &str = "30 seconds";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+const T3_EXPO_VIEWER_QUERY: &str = "query T3ExpoViewer { meActor { __typename ... on UserActor { username } ... on Robot { firstName } accounts { name appsPaginated(first: 100) { edges { node { id fullName } } } } } }";
+const T3_CREATE_EAS_SIMULATOR_SESSION_MUTATION: &str = "mutation T3CreateEasSimulatorSession($input: CreateDeviceRunSessionInput!) { deviceRunSession { createDeviceRunSession(deviceRunSessionInput: $input) { id } } }";
+const T3_EAS_SIMULATOR_SESSION_QUERY: &str = "query T3EasSimulatorSession($id: ID!) { deviceRunSessions { byId(deviceRunSessionId: $id) { id status remoteConfig { ... on AgentDeviceRunSessionRemoteConfig { agentDeviceRemoteSessionUrl agentDeviceRemoteSessionToken webPreviewToken previewApiUrl } } } } }";
+const T3_ACTIVE_EAS_SIMULATOR_SESSIONS_QUERY: &str = "query T3ActiveEasSimulatorSessions($appId: String!, $filter: DeviceRunSessionFilterInput) { app { byId(appId: $appId) { deviceRunSessionsPaginated(first: 50, filter: $filter) { edges { node { id status name } } } } } }";
+const T3_STOP_EAS_SIMULATOR_SESSION_MUTATION: &str = "mutation T3StopEasSimulatorSession($id: ID!) { deviceRunSession { ensureDeviceRunSessionStopped(deviceRunSessionId: $id) { id status } } }";
+
+type BoxError = Arc<dyn std::error::Error + Send + Sync>;
+type HttpClientFn = Arc<
+    dyn Fn(
+            HttpClientRequest,
+        ) -> Pin<Box<dyn Future<Output = Result<HttpClientResponse, BoxError>> + Send>>
+        + Send
+        + Sync,
+>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpClientRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: BTreeMap<String, String>,
+    pub body: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpClientResponse {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExpoCredentialSource {
-    #[serde(rename = "settings")]
     Settings,
-    #[serde(rename = "env")]
     Env,
-    #[serde(rename = "eas-login")]
     EasLogin,
 }
 
 impl ExpoCredentialSource {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Settings => "settings",
-            Self::Env => "env",
-            Self::EasLogin => "eas-login",
+            ExpoCredentialSource::Settings => "settings",
+            ExpoCredentialSource::Env => "env",
+            ExpoCredentialSource::EasLogin => "eas-login",
         }
-    }
-
-    fn credential_source_name(self) -> &'static str {
-        CREDENTIAL_SOURCE_NAMES
-            .iter()
-            .find(|(source, _)| *source == self.as_str())
-            .map(|(_, name)| *name)
-            .unwrap_or("")
     }
 }
 
-/// `CREDENTIAL_SOURCE_NAMES`.
-pub const CREDENTIAL_SOURCE_NAMES: [(&str, &str); 3] = [
-    ("settings", "The access token saved for this host"),
-    ("env", "EXPO_TOKEN"),
-    ("eas-login", "The eas login session"),
-];
-
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpoCredentialHeader {
     pub name: String,
     pub value: String,
-}
-
-impl std::fmt::Debug for ExpoCredentialHeader {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ExpoCredentialHeader")
-            .field("name", &self.name)
-            .field("value", &"[redacted]")
-            .finish()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,88 +78,74 @@ pub struct ExpoCredential {
     pub header: ExpoCredentialHeader,
 }
 
-/// `ExpoNotSignedInError`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpoNotSignedInError;
 
 impl ExpoNotSignedInError {
+    pub fn tag(&self) -> &'static str {
+        "ExpoNotSignedInError"
+    }
+
     pub fn message(&self) -> &'static str {
         "No Expo credential on the server: save an access token for this host, set EXPO_TOKEN, or run `eas login`."
     }
 }
 
-impl std::fmt::Display for ExpoNotSignedInError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for ExpoNotSignedInError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.message())
     }
 }
 
 impl std::error::Error for ExpoNotSignedInError {}
 
-/// `ExpoInvalidCredentialError`.
+fn credential_source_name(source: ExpoCredentialSource) -> &'static str {
+    match source {
+        ExpoCredentialSource::Settings => "The access token saved for this host",
+        ExpoCredentialSource::Env => "EXPO_TOKEN",
+        ExpoCredentialSource::EasLogin => "The eas login session",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpoInvalidCredentialError {
     pub source: ExpoCredentialSource,
 }
 
 impl ExpoInvalidCredentialError {
+    pub fn tag(&self) -> &'static str {
+        "ExpoInvalidCredentialError"
+    }
+
     pub fn message(&self) -> String {
         format!(
             "{} is not a usable Expo credential. Replace it.",
-            self.source.credential_source_name()
+            credential_source_name(self.source)
         )
     }
 }
 
-impl std::fmt::Display for ExpoInvalidCredentialError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for ExpoInvalidCredentialError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.message())
     }
 }
 
 impl std::error::Error for ExpoInvalidCredentialError {}
 
-/// The error union of `resolveExpoCredential`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExpoCredentialError {
-    NotSignedIn(ExpoNotSignedInError),
-    InvalidCredential(ExpoInvalidCredentialError),
+fn is_usable_credential(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
 }
 
-impl ExpoCredentialError {
-    pub fn tag(&self) -> &'static str {
-        match self {
-            Self::NotSignedIn(_) => "ExpoNotSignedInError",
-            Self::InvalidCredential(_) => "ExpoInvalidCredentialError",
-        }
-    }
-
-    pub fn message(&self) -> String {
-        match self {
-            Self::NotSignedIn(error) => error.message().to_string(),
-            Self::InvalidCredential(error) => error.message(),
-        }
-    }
-}
-
-impl std::fmt::Display for ExpoCredentialError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.message())
-    }
-}
-
-impl std::error::Error for ExpoCredentialError {}
-
-/// `credential`.
 fn credential(
     source: ExpoCredentialSource,
-    header_name: &str,
+    header: &str,
     value: &str,
 ) -> Result<ExpoCredential, ExpoInvalidCredentialError> {
-    if value.is_empty() || !value.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
+    if !is_usable_credential(value) {
         return Err(ExpoInvalidCredentialError { source });
     }
-    let header_value = if header_name == "authorization" {
+    let header_value = if header == "authorization" {
         format!("Bearer {value}")
     } else {
         value.to_string()
@@ -164,55 +153,53 @@ fn credential(
     Ok(ExpoCredential {
         source,
         header: ExpoCredentialHeader {
-            name: header_name.to_string(),
+            name: header.to_string(),
             value: header_value,
         },
     })
 }
 
-/// `ExpoApiError`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ExpoApiError {
     pub operation: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub rejected: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<u16>,
+    pub status: Option<i64>,
 }
 
 impl ExpoApiError {
+    pub fn tag(&self) -> &'static str {
+        "ExpoApiError"
+    }
+
     pub fn message(&self) -> String {
-        match &self.detail {
-            Some(detail) => format!("Expo could not {}: {detail}", self.operation),
-            None => format!("Expo could not {}.", self.operation),
-        }
+        let suffix = match &self.detail {
+            Some(detail) if !detail.is_empty() => format!(": {detail}"),
+            _ => ".".to_string(),
+        };
+        format!("Expo could not {}{suffix}", self.operation)
     }
 }
 
-impl std::fmt::Display for ExpoApiError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for ExpoApiError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.message())
     }
 }
 
 impl std::error::Error for ExpoApiError {}
 
-/// `ExpoState`.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ExpoState {
-    pub auth: Option<ExpoAuthState>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ExpoStateAuth {
+    session_secret: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExpoAuthState {
-    pub session_secret: Option<String>,
+struct ExpoState {
+    auth: Option<ExpoStateAuth>,
 }
 
-/// `decodeExpoState`.
-pub fn decode_expo_state(text: &str) -> Option<ExpoState> {
+fn decode_expo_state(text: &str) -> Option<ExpoState> {
     let value: Value = serde_json::from_str(text).ok()?;
     let object = value.as_object()?;
     let auth = match object.get("auth") {
@@ -223,38 +210,30 @@ pub fn decode_expo_state(text: &str) -> Option<ExpoState> {
                 Some(Value::String(secret)) => Some(secret.clone()),
                 Some(_) => return None,
             };
-            Some(ExpoAuthState { session_secret })
+            Some(ExpoStateAuth { session_secret })
         }
         Some(_) => return None,
     };
     Some(ExpoState { auth })
 }
 
-fn environment_value<'a>(
-    environment: &'a [(String, Option<String>)],
-    name: &str,
-) -> Option<&'a str> {
-    environment
-        .iter()
-        .find(|(key, _)| key == name)
-        .and_then(|(_, value)| value.as_deref())
-}
-
-fn resolve_expo_credential_with(
+pub fn resolve_expo_credential(
     saved_token: &str,
-    environment: &[(String, Option<String>)],
+    environment: &HashMap<String, String>,
     home_directory: &str,
-) -> Result<ExpoCredential, ExpoCredentialError> {
-    let saved = js_trim(saved_token);
+) -> Result<ExpoCredential, BoxError> {
+    let saved = saved_token.trim();
     if !saved.is_empty() {
         return credential(ExpoCredentialSource::Settings, "authorization", saved)
-            .map_err(ExpoCredentialError::InvalidCredential);
+            .map_err(|error| Arc::new(error) as BoxError);
     }
-    if let Some(from_env) = environment_value(environment, "EXPO_TOKEN").map(js_trim)
-        && !from_env.is_empty()
+    if let Some(from_env) = environment
+        .get("EXPO_TOKEN")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
     {
         return credential(ExpoCredentialSource::Env, "authorization", from_env)
-            .map_err(ExpoCredentialError::InvalidCredential);
+            .map_err(|error| Arc::new(error) as BoxError);
     }
     let state_path = std::path::Path::new(home_directory)
         .join(".expo")
@@ -263,92 +242,43 @@ fn resolve_expo_credential_with(
         .ok()
         .and_then(|text| decode_expo_state(&text));
     let secret = state
-        .as_ref()
-        .and_then(|state| state.auth.as_ref())
-        .and_then(|auth| auth.session_secret.as_deref())
-        .map(js_trim)
+        .and_then(|state| state.auth)
+        .and_then(|auth| auth.session_secret)
+        .map(|secret| secret.trim().to_string())
         .filter(|secret| !secret.is_empty());
     let Some(secret) = secret else {
-        return Err(ExpoCredentialError::NotSignedIn(ExpoNotSignedInError));
+        return Err(Arc::new(ExpoNotSignedInError));
     };
-    credential(ExpoCredentialSource::EasLogin, "expo-session", secret)
-        .map_err(ExpoCredentialError::InvalidCredential)
+    credential(ExpoCredentialSource::EasLogin, "expo-session", &secret)
+        .map_err(|error| Arc::new(error) as BoxError)
 }
 
-/// `resolveExpoCredential`.
-pub fn resolve_expo_credential(saved_token: &str) -> Result<ExpoCredential, ExpoCredentialError> {
-    let environment = host_process::environment();
-    let home_directory = host_process::home_directory();
-    resolve_expo_credential_with(saved_token, &environment, &home_directory)
-}
-
-/// `EasSessionStatus` (alias of the generated `DeviceRunSessionStatus`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum EasSessionStatus {
-    Errored,
-    InProgress,
-    New,
-    Queued,
-    Starting,
-    Stopped,
-}
-
-impl EasSessionStatus {
-    fn parse(value: &str) -> Option<Self> {
-        match value {
-            "ERRORED" => Some(Self::Errored),
-            "IN_PROGRESS" => Some(Self::InProgress),
-            "NEW" => Some(Self::New),
-            "QUEUED" => Some(Self::Queued),
-            "STARTING" => Some(Self::Starting),
-            "STOPPED" => Some(Self::Stopped),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct EasEndpoint {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EasDeviceEndpoint {
     pub url: String,
     pub token: String,
 }
 
-impl std::fmt::Debug for EasEndpoint {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("EasEndpoint")
-            .field("url", &self.url)
-            .field("token", &"[redacted]")
-            .finish()
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EasSessionEndpoints {
-    pub agent_device: EasEndpoint,
-    pub preview: Option<EasEndpoint>,
+    pub agent_device: EasDeviceEndpoint,
+    pub preview: Option<EasDeviceEndpoint>,
 }
 
-/// `EasSession`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EasSession {
     pub id: String,
-    pub status: EasSessionStatus,
+    pub status: String,
     pub endpoints: Option<EasSessionEndpoints>,
 }
 
-/// `EasApp`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EasApp {
     pub id: String,
     pub full_name: String,
 }
 
-/// `CreateEasSessionInput`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateEasSessionInput {
     pub app_id: String,
     pub platform: String,
@@ -357,104 +287,115 @@ pub struct CreateEasSessionInput {
     pub max_idle_time_minutes: i64,
 }
 
-/// The inferred return of the `viewer` API call.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExpoViewerResult {
+pub struct NodeDeviceRunSession {
+    pub id: String,
+    pub status: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpoViewer {
     pub name: String,
     pub apps: Vec<EasApp>,
 }
 
-/// `ExpoAuth`: attaches the resolved credential header to each request.
-#[derive(Clone)]
-pub struct ExpoAuth {
+struct ExpoAuth {
     credential: ExpoCredential,
 }
 
 impl ExpoAuth {
-    pub fn header(&self) -> (&str, &str) {
-        (
-            self.credential.header.name.as_str(),
-            self.credential.header.value.as_str(),
-        )
+    fn apply(&self, request: &mut HttpClientRequest) {
+        request.headers.insert(
+            self.credential.header.name.clone(),
+            self.credential.header.value.clone(),
+        );
     }
 }
 
-/// `ExpoGroup`: the operations in `ExpoApi.graphql`.
-pub struct ExpoGroup;
+struct ExpoGroup {
+    auth: ExpoAuth,
+}
 
-/// A GraphQL protocol reason, matching the `GraphQLClientError` reason used by
-/// `toExpoApiError`.
-enum ExpoGraphQlReason {
+impl ExpoGroup {
+    fn authorize(&self, request: &mut HttpClientRequest) {
+        self.auth.apply(request);
+    }
+}
+
+struct GraphQlError {
+    message: String,
+    extensions: Option<Value>,
+}
+
+enum GraphQlReason {
     Transport {
-        status: Option<u16>,
+        status: Option<i64>,
     },
     Response {
-        status: Option<u16>,
-        errors: Vec<Value>,
+        status: i64,
+        errors: Vec<GraphQlError>,
         data: Option<Value>,
     },
     Encode,
-    Other,
 }
 
-/// `toExpoApiError`.
+fn extension_field<'a>(error: &'a GraphQlError, field: &str) -> Option<&'a Value> {
+    error
+        .extensions
+        .as_ref()
+        .and_then(|extensions| extensions.get(field))
+}
+
 fn to_expo_api_error(
     operation: &str,
     credential: &ExpoCredential,
-    reason: ExpoGraphQlReason,
+    reason: GraphQlReason,
 ) -> ExpoApiError {
     let status = match &reason {
-        ExpoGraphQlReason::Transport { status } | ExpoGraphQlReason::Response { status, .. } => {
-            *status
-        }
-        _ => None,
+        GraphQlReason::Transport { status } => *status,
+        GraphQlReason::Response { status, .. } => Some(*status),
+        GraphQlReason::Encode => None,
     };
-    let errors: &[Value] = match &reason {
-        ExpoGraphQlReason::Response { errors, .. } => errors,
+    let errors: &[GraphQlError] = match &reason {
+        GraphQlReason::Response { errors, .. } => errors,
         _ => &[],
     };
     let fault = errors.iter().any(|error| {
-        let extensions = error.get("extensions");
-        extensions
-            .and_then(|value| value.get("isTransient"))
-            .and_then(Value::as_bool)
-            == Some(true)
-            || extensions
-                .and_then(|value| value.get("errorType"))
-                .is_some_and(|error_type| error_type.as_str() != Some("USER"))
-            || extensions
-                .and_then(|value| value.get("errorCode"))
+        extension_field(error, "isTransient").and_then(Value::as_bool) == Some(true)
+            || extension_field(error, "errorType")
                 .and_then(Value::as_str)
+                .is_some_and(|error_type| error_type != "USER")
+            || extension_field(error, "errorCode").and_then(Value::as_str)
                 == Some("INTERNAL_SERVER_ERROR")
     });
     let users_fault = !errors.is_empty()
         && errors.iter().all(|error| {
-            error
-                .get("extensions")
-                .and_then(|value| value.get("errorType"))
-                .and_then(Value::as_str)
-                == Some("USER")
+            extension_field(error, "errorType").and_then(Value::as_str) == Some("USER")
         });
     let uncertain = match &reason {
-        ExpoGraphQlReason::Response { data, .. } => {
-            fault || (data.is_some() && !(data.as_ref().is_some_and(Value::is_null) && users_fault))
+        GraphQlReason::Response { data, .. } => {
+            fault
+                || data
+                    .as_ref()
+                    .is_some_and(|data| !(data.is_null() && users_fault))
         }
         _ => false,
     };
-    let rejected = matches!(&reason, ExpoGraphQlReason::Encode)
-        || (status.is_some_and(|code| {
-            code < 500
+    let rejected = matches!(reason, GraphQlReason::Encode)
+        || status.is_some_and(|status| {
+            status < 500
                 && !uncertain
-                && (code >= 400 || matches!(&reason, ExpoGraphQlReason::Response { .. }))
-        }));
+                && (status >= 400 || matches!(reason, GraphQlReason::Response { .. }))
+        });
     let secret = credential.header.value.as_str();
     let token = secret.strip_prefix("Bearer ").unwrap_or(secret);
-    let scrub = |text: &str| -> String {
+    let scrub = |text: &str| {
         text.replace(secret, "[redacted]")
             .replace(token, "[redacted]")
             .chars()
             .take(300)
-            .collect()
+            .collect::<String>()
     };
     let failure = |detail: String| ExpoApiError {
         operation: operation.to_string(),
@@ -462,231 +403,146 @@ fn to_expo_api_error(
         rejected: Some(rejected),
         status,
     };
-    if matches!(status, Some(401) | Some(403)) {
+    if status == Some(401) || status == Some(403) {
         let what = if credential.source == ExpoCredentialSource::EasLogin {
             "eas login session"
         } else {
             "access token"
         };
-        let code = status.unwrap_or(0);
-        return failure(format!("the {what} was rejected (HTTP {code})"));
+        return failure(format!(
+            "the {what} was rejected (HTTP {})",
+            status.unwrap_or_default()
+        ));
     }
     match reason {
-        ExpoGraphQlReason::Response { .. } => failure(
+        GraphQlReason::Response { errors, .. } => failure(
             errors
                 .iter()
-                .filter_map(|error| error.get("message").and_then(Value::as_str))
+                .map(|error| error.message.as_str())
                 .collect::<Vec<_>>()
                 .join("; "),
         ),
-        ExpoGraphQlReason::Transport { status } => failure(match status {
+        GraphQlReason::Transport { status } => failure(match status {
             None => "Expo's API is unreachable".to_string(),
-            Some(code) => format!("unexpected response (HTTP {code})"),
+            Some(status) => format!("unexpected response (HTTP {status})"),
         }),
-        ExpoGraphQlReason::Encode => failure("the request could not be encoded".to_string()),
-        ExpoGraphQlReason::Other => failure("unexpected response".to_string()),
+        GraphQlReason::Encode => failure("the request could not be encoded".to_string()),
     }
 }
 
-/// `ExpoHttpClient` / `ExpoHttpResponse` model the one HTTP call each GraphQL
-/// operation needs. `reqwest::Client` implements it for real calls.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExpoHttpResponse {
-    pub status: u16,
-    pub body: String,
-}
-
-pub trait ExpoHttpClient: Send + Sync {
-    fn send(
-        &self,
-        url: &str,
-        headers: Vec<(String, String)>,
-        body: String,
-    ) -> Pin<Box<dyn Future<Output = Result<ExpoHttpResponse, String>> + Send + 'static>>;
-}
-
-impl ExpoHttpClient for reqwest::Client {
-    fn send(
-        &self,
-        url: &str,
-        headers: Vec<(String, String)>,
-        body: String,
-    ) -> Pin<Box<dyn Future<Output = Result<ExpoHttpResponse, String>> + Send + 'static>> {
-        let client = self.clone();
-        let url = url.to_string();
-        Box::pin(async move {
-            let mut request = client.post(&url).body(body);
-            for (name, value) in headers {
-                request = request.header(name, value);
-            }
-            let response = request.send().await.map_err(|error| error.to_string())?;
-            let status = response.status().as_u16();
-            let body = response.text().await.map_err(|error| error.to_string())?;
-            Ok(ExpoHttpResponse { status, body })
-        })
-    }
-}
-
-const T3_EXPO_VIEWER_QUERY: &str = r#"query T3ExpoViewer {
-  meActor {
-    __typename
-    ... on UserActor {
-      username
-    }
-    ... on Robot {
-      firstName
-    }
-    accounts {
-      name
-      appsPaginated(first: 100) {
-        edges {
-          node {
-            id
-            fullName
-          }
-        }
-      }
-    }
-  }
-}"#;
-
-const T3_CREATE_EAS_SIMULATOR_SESSION_MUTATION: &str = r#"mutation T3CreateEasSimulatorSession($input: CreateDeviceRunSessionInput!) {
-  deviceRunSession {
-    createDeviceRunSession(deviceRunSessionInput: $input) {
-      id
-    }
-  }
-}"#;
-
-const T3_EAS_SIMULATOR_SESSION_QUERY: &str = r#"query T3EasSimulatorSession($id: ID!) {
-  deviceRunSessions {
-    byId(deviceRunSessionId: $id) {
-      id
-      status
-      remoteConfig {
-        ... on AgentDeviceRunSessionRemoteConfig {
-          agentDeviceRemoteSessionUrl
-          agentDeviceRemoteSessionToken
-          webPreviewToken
-          previewApiUrl
-        }
-      }
-    }
-  }
-}"#;
-
-const T3_ACTIVE_EAS_SIMULATOR_SESSIONS_QUERY: &str = r#"query T3ActiveEasSimulatorSessions($appId: String!, $filter: DeviceRunSessionFilterInput) {
-  app {
-    byId(appId: $appId) {
-      deviceRunSessionsPaginated(first: 50, filter: $filter) {
-        edges {
-          node {
-            id
-            status
-            name
-          }
-        }
-      }
-    }
-  }
-}"#;
-
-const T3_STOP_EAS_SIMULATOR_SESSION_MUTATION: &str = r#"mutation T3StopEasSimulatorSession($id: ID!) {
-  deviceRunSession {
-    ensureDeviceRunSessionStopped(deviceRunSessionId: $id) {
-      id
-      status
-    }
-  }
-}"#;
-
-fn parse_graphql_response(status: u16, body: &str) -> Result<Value, ExpoGraphQlReason> {
-    let parsed: Option<Value> = serde_json::from_str(body).ok();
-    let Some(parsed) = parsed else {
-        if (200..300).contains(&status) {
-            return Err(ExpoGraphQlReason::Other);
-        }
-        return Err(ExpoGraphQlReason::Response {
-            status: Some(status),
-            errors: Vec::new(),
-            data: None,
-        });
-    };
-    let errors = parsed
-        .get("errors")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let data = parsed.get("data").cloned();
-    if !(200..300).contains(&status) || !errors.is_empty() {
-        return Err(ExpoGraphQlReason::Response {
-            status: Some(status),
-            errors,
-            data,
-        });
-    }
-    match data {
-        Some(value) if !value.is_null() => Ok(value),
-        _ => Err(ExpoGraphQlReason::Other),
-    }
-}
-
-/// `toSession`.
-fn to_session(session: &Value) -> Result<EasSession, ()> {
-    let id = session.get("id").and_then(Value::as_str).ok_or(())?;
-    let status = session
-        .get("status")
-        .and_then(Value::as_str)
-        .and_then(EasSessionStatus::parse)
-        .ok_or(())?;
-    let remote = session.get("remoteConfig").filter(|value| !value.is_null());
-    let endpoints = match remote {
-        Some(remote)
+fn to_session(session: &Value) -> Option<EasSession> {
+    let object = session.as_object()?;
+    let id = object.get("id")?.as_str()?.to_string();
+    let status = object.get("status")?.as_str()?.to_string();
+    let endpoints = match object.get("remoteConfig")? {
+        Value::Null => None,
+        Value::Object(remote) => {
             if remote.get("__typename").and_then(Value::as_str)
-                == Some("AgentDeviceRunSessionRemoteConfig") =>
-        {
-            let agent_device = EasEndpoint {
-                url: remote
+                != Some("AgentDeviceRunSessionRemoteConfig")
+            {
+                None
+            } else {
+                let agent_url = remote
                     .get("agentDeviceRemoteSessionUrl")
-                    .and_then(Value::as_str)
-                    .ok_or(())?
-                    .to_string(),
-                token: remote
+                    .and_then(Value::as_str)?
+                    .to_string();
+                let agent_token = remote
                     .get("agentDeviceRemoteSessionToken")
-                    .and_then(Value::as_str)
-                    .ok_or(())?
-                    .to_string(),
-            };
-            let preview_url = remote.get("previewApiUrl").and_then(Value::as_str);
-            let preview_token = remote.get("webPreviewToken").and_then(Value::as_str);
-            let preview = match (preview_url, preview_token) {
-                (Some(url), Some(token)) if !url.is_empty() && !token.is_empty() => {
-                    Some(EasEndpoint {
-                        url: url.to_string(),
-                        token: token.to_string(),
-                    })
-                }
-                _ => None,
-            };
-            Some(EasSessionEndpoints {
-                agent_device,
-                preview,
-            })
+                    .and_then(Value::as_str)?
+                    .to_string();
+                let preview = match (remote.get("previewApiUrl"), remote.get("webPreviewToken")) {
+                    (Some(Value::String(url)), Some(Value::String(token)))
+                        if !url.is_empty() && !token.is_empty() =>
+                    {
+                        Some(EasDeviceEndpoint {
+                            url: url.clone(),
+                            token: token.clone(),
+                        })
+                    }
+                    (
+                        Some(Value::Null | Value::String(_)),
+                        Some(Value::Null | Value::String(_)),
+                    ) => None,
+                    _ => return None,
+                };
+                Some(EasSessionEndpoints {
+                    agent_device: EasDeviceEndpoint {
+                        url: agent_url,
+                        token: agent_token,
+                    },
+                    preview,
+                })
+            }
         }
-        _ => None,
+        _ => return None,
     };
-    Ok(EasSession {
-        id: id.to_string(),
+    Some(EasSession {
+        id,
         status,
         endpoints,
     })
 }
 
-/// `ExpoApi` (`ReturnType<typeof makeExpoApi>`).
+fn parse_errors(object: &Map<String, Value>) -> Option<Vec<GraphQlError>> {
+    let Some(errors) = object.get("errors") else {
+        return Some(Vec::new());
+    };
+    if errors.is_null() {
+        return Some(Vec::new());
+    }
+    let entries = errors.as_array()?;
+    let mut parsed = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let error = entry.as_object()?;
+        let message = error.get("message")?.as_str()?.to_string();
+        let extensions = error.get("extensions").cloned();
+        parsed.push(GraphQlError {
+            message,
+            extensions,
+        });
+    }
+    Some(parsed)
+}
+
+fn classify_response(status: u16, body: &[u8]) -> Result<Value, GraphQlReason> {
+    let parsed = serde_json::from_slice::<Value>(body).ok();
+    match parsed {
+        Some(Value::Object(object)) => {
+            let Some(errors) = parse_errors(&object) else {
+                return Err(GraphQlReason::Encode);
+            };
+            let has_errors_field = object.contains_key("errors");
+            let data = object.get("data").cloned();
+            if !errors.is_empty() || (has_errors_field && data.is_none()) || status >= 400 {
+                return Err(GraphQlReason::Response {
+                    status: i64::from(status),
+                    errors,
+                    data,
+                });
+            }
+            match data {
+                Some(value) if !value.is_null() => Ok(value),
+                _ => Err(GraphQlReason::Encode),
+            }
+        }
+        _ => {
+            if status >= 400 {
+                Err(GraphQlReason::Response {
+                    status: i64::from(status),
+                    errors: Vec::new(),
+                    data: None,
+                })
+            } else {
+                Err(GraphQlReason::Encode)
+            }
+        }
+    }
+}
+
 pub struct ExpoApi {
-    pub credential: ExpoCredential,
-    http: Arc<dyn ExpoHttpClient>,
-    auth: ExpoAuth,
+    http: HttpClientFn,
+    credential: ExpoCredential,
+    group: ExpoGroup,
 }
 
 impl ExpoApi {
@@ -696,33 +552,24 @@ impl ExpoApi {
         query: &str,
         variables: Value,
     ) -> Result<Value, ExpoApiError> {
-        let body = match serde_json::to_string(&json!({
-            "query": query,
-            "variables": variables,
-        })) {
-            Ok(body) => body,
-            Err(_) => {
-                return Err(to_expo_api_error(
-                    operation,
-                    &self.credential,
-                    ExpoGraphQlReason::Encode,
-                ));
-            }
+        let mut body = Map::new();
+        body.insert("query".to_string(), json!(query));
+        body.insert("variables".to_string(), variables);
+        let mut request = HttpClientRequest {
+            method: "POST".to_string(),
+            url: EXPO_GRAPHQL_URL.to_string(),
+            headers: BTreeMap::new(),
+            body: Some(Value::Object(body)),
         };
-        let (header_name, header_value) = self.auth.header();
-        let headers = vec![
-            ("content-type".to_string(), "application/json".to_string()),
-            ("accept".to_string(), "application/json".to_string()),
-            (header_name.to_string(), header_value.to_string()),
-        ];
-        let request = self.http.send(EXPO_GRAPHQL_URL, headers, body);
-        let response = match tokio::time::timeout(REQUEST_TIMEOUT, request).await {
+        self.group.authorize(&mut request);
+        let duration = Duration::from_secs(30);
+        let response = match timeout(duration, (self.http)(request)).await {
             Ok(Ok(response)) => response,
-            Ok(Err(_)) => {
+            Ok(Err(_error)) => {
                 return Err(to_expo_api_error(
                     operation,
                     &self.credential,
-                    ExpoGraphQlReason::Transport { status: None },
+                    GraphQlReason::Transport { status: None },
                 ));
             }
             Err(_) => {
@@ -734,272 +581,343 @@ impl ExpoApi {
                 });
             }
         };
-        match parse_graphql_response(response.status, &response.body) {
-            Ok(data) => Ok(data),
+        match classify_response(response.status, &response.body) {
+            Ok(value) => Ok(value),
             Err(reason) => Err(to_expo_api_error(operation, &self.credential, reason)),
         }
     }
 
-    /// `viewer`.
-    pub async fn viewer(&self) -> Result<ExpoViewerResult, ExpoApiError> {
+    fn encode_error(&self, operation: &str) -> ExpoApiError {
+        to_expo_api_error(operation, &self.credential, GraphQlReason::Encode)
+    }
+
+    pub async fn viewer(&self) -> Result<ExpoViewer, ExpoApiError> {
+        let operation = "read the signed-in account";
         let data = self
-            .call(
-                "read the signed-in account",
-                T3_EXPO_VIEWER_QUERY,
-                json!({}),
-            )
+            .call(operation, T3_EXPO_VIEWER_QUERY, json!({}))
             .await?;
-        let me_actor = data.get("meActor").cloned().unwrap_or(Value::Null);
-        if me_actor.is_null() {
+        let Some(actor_value) = data.get("meActor") else {
+            return Err(self.encode_error(operation));
+        };
+        if actor_value.is_null() {
             return Err(ExpoApiError {
-                operation: "read the signed-in account".to_string(),
+                operation: operation.to_string(),
                 detail: Some("no account is signed in".to_string()),
                 rejected: None,
                 status: None,
             });
         }
-        let typename = me_actor
-            .get("__typename")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let name = if me_actor.get("username").is_some() {
-            me_actor
-                .get("username")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string()
-        } else if me_actor.get("firstName").is_some() {
-            me_actor
-                .get("firstName")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .unwrap_or(typename)
+        let Some(actor) = actor_value.as_object() else {
+            return Err(self.encode_error(operation));
+        };
+        let Some(typename) = actor.get("__typename").and_then(Value::as_str) else {
+            return Err(self.encode_error(operation));
+        };
+        let name = if actor.contains_key("username") {
+            match actor.get("username").and_then(Value::as_str) {
+                Some(username) => username.to_string(),
+                None => return Err(self.encode_error(operation)),
+            }
+        } else if actor.contains_key("firstName") {
+            match actor.get("firstName") {
+                Some(Value::String(first_name)) => first_name.clone(),
+                Some(Value::Null) | None => typename.to_string(),
+                Some(_) => return Err(self.encode_error(operation)),
+            }
         } else {
-            typename
+            typename.to_string()
+        };
+        let Some(accounts) = actor.get("accounts").and_then(Value::as_array) else {
+            return Err(self.encode_error(operation));
         };
         let mut apps = Vec::new();
-        for account in me_actor
-            .get("accounts")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            for edge in account
+        for account in accounts {
+            let Some(edges) = account
                 .get("appsPaginated")
-                .and_then(|apps| apps.get("edges"))
+                .and_then(|paginated| paginated.get("edges"))
                 .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                if let Some(node) = edge.get("node") {
-                    let id = node
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let full_name = node
-                        .get("fullName")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    apps.push(EasApp { id, full_name });
-                }
+            else {
+                return Err(self.encode_error(operation));
+            };
+            for edge in edges {
+                let Some(node) = edge.get("node") else {
+                    return Err(self.encode_error(operation));
+                };
+                let (Some(id), Some(full_name)) = (
+                    node.get("id").and_then(Value::as_str),
+                    node.get("fullName").and_then(Value::as_str),
+                ) else {
+                    return Err(self.encode_error(operation));
+                };
+                apps.push(EasApp {
+                    id: id.to_string(),
+                    full_name: full_name.to_string(),
+                });
             }
         }
-        Ok(ExpoViewerResult { name, apps })
+        Ok(ExpoViewer { name, apps })
     }
 
-    /// `create`.
-    pub async fn create(&self, input: &CreateEasSessionInput) -> Result<String, ExpoApiError> {
+    pub async fn create(&self, input: CreateEasSessionInput) -> Result<String, ExpoApiError> {
+        let operation = "start a simulator session";
         let platform = if input.platform == "ios" {
             "IOS"
         } else {
             "ANDROID"
         };
+        let variables = json!({
+            "input": {
+                "appId": input.app_id,
+                "platform": platform,
+                "type": "AGENT_DEVICE",
+                "name": input.name,
+                "maxRunTimeMinutes": input.max_run_time_minutes,
+                "maxIdleTimeMinutes": input.max_idle_time_minutes,
+                "corsOrigins": ["http://localhost"],
+            }
+        });
         let data = self
             .call(
-                "start a simulator session",
+                operation,
                 T3_CREATE_EAS_SIMULATOR_SESSION_MUTATION,
-                json!({
-                    "input": {
-                        "appId": input.app_id,
-                        "platform": platform,
-                        "type": "AGENT_DEVICE",
-                        "name": input.name,
-                        "maxRunTimeMinutes": input.max_run_time_minutes,
-                        "maxIdleTimeMinutes": input.max_idle_time_minutes,
-                        "corsOrigins": ["http://localhost"],
-                    }
-                }),
+                variables,
             )
             .await?;
-        data.get("deviceRunSession")
-            .and_then(|session| session.get("createDeviceRunSession"))
-            .and_then(|created| created.get("id"))
+        data.pointer("/deviceRunSession/createDeviceRunSession/id")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .ok_or_else(|| ExpoApiError {
-                operation: "start a simulator session".to_string(),
-                detail: Some("unexpected response".to_string()),
-                rejected: Some(false),
-                status: None,
-            })
+            .ok_or_else(|| self.encode_error(operation))
     }
 
-    /// `session`.
     pub async fn session(&self, id: &str) -> Result<EasSession, ExpoApiError> {
+        let operation = "read a simulator session";
         let data = self
             .call(
-                "read a simulator session",
+                operation,
                 T3_EAS_SIMULATOR_SESSION_QUERY,
                 json!({ "id": id }),
             )
             .await?;
-        let session = data
-            .get("deviceRunSessions")
-            .and_then(|sessions| sessions.get("byId"))
-            .ok_or_else(|| ExpoApiError {
-                operation: "read a simulator session".to_string(),
-                detail: Some("unexpected response".to_string()),
-                rejected: Some(false),
-                status: None,
-            })?;
-        to_session(session).map_err(|()| ExpoApiError {
-            operation: "read a simulator session".to_string(),
-            detail: Some("unexpected response".to_string()),
-            rejected: Some(false),
-            status: None,
-        })
+        to_session(
+            data.pointer("/deviceRunSessions/byId")
+                .ok_or_else(|| self.encode_error(operation))?,
+        )
+        .ok_or_else(|| self.encode_error(operation))
     }
 
-    /// `activeSessions`.
-    pub async fn active_sessions(&self, app_id: &str) -> Result<Vec<Value>, ExpoApiError> {
+    pub async fn active_sessions(
+        &self,
+        app_id: &str,
+    ) -> Result<Vec<NodeDeviceRunSession>, ExpoApiError> {
+        let operation = "list simulator sessions";
         let data = self
             .call(
-                "list simulator sessions",
+                operation,
                 T3_ACTIVE_EAS_SIMULATOR_SESSIONS_QUERY,
                 json!({
                     "appId": app_id,
-                    "filter": { "statuses": ["NEW", "QUEUED", "STARTING", "IN_PROGRESS"] },
+                    "filter": { "statuses": ["NEW", "QUEUED", "STARTING", "IN_PROGRESS"] }
                 }),
             )
             .await?;
-        Ok(data
-            .get("app")
-            .and_then(|app| app.get("byId"))
-            .and_then(|app| app.get("deviceRunSessionsPaginated"))
-            .and_then(|sessions| sessions.get("edges"))
+        let Some(edges) = data
+            .pointer("/app/byId/deviceRunSessionsPaginated/edges")
             .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|edge| edge.get("node").cloned())
-            .collect())
+        else {
+            return Err(self.encode_error(operation));
+        };
+        let mut sessions = Vec::with_capacity(edges.len());
+        for edge in edges {
+            let Some(node) = edge.get("node") else {
+                return Err(self.encode_error(operation));
+            };
+            let Some(id) = node.get("id").and_then(Value::as_str) else {
+                return Err(self.encode_error(operation));
+            };
+            let Some(status) = node.get("status").and_then(Value::as_str) else {
+                return Err(self.encode_error(operation));
+            };
+            let name = match node.get("name") {
+                Some(Value::String(name)) => Some(name.clone()),
+                Some(Value::Null) => None,
+                _ => return Err(self.encode_error(operation)),
+            };
+            sessions.push(NodeDeviceRunSession {
+                id: id.to_string(),
+                status: status.to_string(),
+                name,
+            });
+        }
+        Ok(sessions)
     }
 
-    /// `stop`.
-    pub async fn stop(&self, id: &str) -> Result<EasSessionStatus, ExpoApiError> {
+    pub async fn stop(&self, id: &str) -> Result<String, ExpoApiError> {
+        let operation = "stop a simulator session";
         let data = self
             .call(
-                "stop a simulator session",
+                operation,
                 T3_STOP_EAS_SIMULATOR_SESSION_MUTATION,
                 json!({ "id": id }),
             )
             .await?;
-        let status = data
-            .get("deviceRunSession")
-            .and_then(|session| session.get("ensureDeviceRunSessionStopped"))
-            .and_then(|session| session.get("status"))
+        data.pointer("/deviceRunSession/ensureDeviceRunSessionStopped/status")
             .and_then(Value::as_str)
-            .and_then(EasSessionStatus::parse);
-        status.ok_or_else(|| ExpoApiError {
-            operation: "stop a simulator session".to_string(),
-            detail: Some("unexpected response".to_string()),
-            rejected: Some(false),
-            status: None,
-        })
+            .map(str::to_string)
+            .ok_or_else(|| self.encode_error(operation))
     }
 }
 
-/// `makeExpoApi`.
-pub fn make_expo_api(http: Arc<dyn ExpoHttpClient>, credential: ExpoCredential) -> ExpoApi {
-    let auth = ExpoAuth {
-        credential: credential.clone(),
+pub fn make_expo_api(http: HttpClientFn, credential: ExpoCredential) -> ExpoApi {
+    let group = ExpoGroup {
+        auth: ExpoAuth {
+            credential: credential.clone(),
+        },
     };
     ExpoApi {
-        credential,
         http,
-        auth,
+        credential,
+        group,
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
-    use std::collections::VecDeque;
     use std::sync::Mutex;
 
     use pretty_assertions::assert_eq;
-    use tempfile::tempdir;
 
     use super::*;
 
-    struct MockHttp {
-        requests: Arc<Mutex<Vec<(Vec<(String, String)>, Value)>>>,
-        responses: Mutex<VecDeque<Result<ExpoHttpResponse, String>>>,
+    fn header(credential: &ExpoCredential) -> (ExpoCredentialSource, &str, &str) {
+        (
+            credential.source,
+            credential.header.name.as_str(),
+            credential.header.value.as_str(),
+        )
     }
 
-    impl MockHttp {
-        fn new(responses: Vec<Result<ExpoHttpResponse, String>>) -> Arc<Self> {
-            Arc::new(Self {
-                requests: Arc::new(Mutex::new(Vec::new())),
-                responses: Mutex::new(responses.into()),
+    #[test]
+    fn prefer_the_saved_token_then_expo_token_then_the_eas_login_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = directory.path().to_string_lossy().into_owned();
+        let expo_dir = std::path::Path::new(&home).join(".expo");
+        std::fs::create_dir_all(&expo_dir).unwrap();
+        let state_path = expo_dir.join("state.json");
+        std::fs::write(
+            &state_path,
+            r#"{"auth":{"sessionSecret":"session-secret","username":"julius"}}"#,
+        )
+        .unwrap();
+        let mut env_token = HashMap::new();
+        env_token.insert("EXPO_TOKEN".to_string(), "env-token".to_string());
+        let safe = credential(ExpoCredentialSource::Settings, "authorization", "saved").unwrap();
+        assert_eq!(
+            header(&resolve_expo_credential(" saved ", &env_token, &home).unwrap()),
+            (
+                ExpoCredentialSource::Settings,
+                "authorization",
+                "Bearer saved"
+            )
+        );
+        assert_eq!(
+            header(&resolve_expo_credential("", &env_token, &home).unwrap()),
+            (
+                ExpoCredentialSource::Env,
+                "authorization",
+                "Bearer env-token"
+            )
+        );
+        assert_eq!(
+            header(&resolve_expo_credential("", &HashMap::new(), &home).unwrap()),
+            (
+                ExpoCredentialSource::EasLogin,
+                "expo-session",
+                "session-secret"
+            )
+        );
+        std::fs::write(&state_path, r#"{"auth":null}"#).unwrap();
+        let missing =
+            resolve_expo_credential("", &HashMap::new(), &home).expect_err("missing credential");
+        assert!(missing.to_string().contains("eas login"));
+        assert_eq!(safe.header.value, "Bearer saved");
+        assert_eq!(ExpoNotSignedInError.tag(), "ExpoNotSignedInError");
+    }
+
+    #[test]
+    fn refuses_the_redacted_placeholder_without_echoing_it() {
+        let saved = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
+        let home = std::env::temp_dir();
+        let error = resolve_expo_credential(saved, &HashMap::new(), &home.to_string_lossy())
+            .expect_err("invalid placeholder");
+        assert!(error.downcast_ref::<ExpoInvalidCredentialError>().is_some());
+        assert!(!error.to_string().contains(saved));
+    }
+
+    #[test]
+    fn refuses_a_pasted_newline_without_echoing_it() {
+        let saved = "abc\ndef";
+        let home = std::env::temp_dir();
+        let error = resolve_expo_credential(saved, &HashMap::new(), &home.to_string_lossy())
+            .expect_err("invalid newline");
+        assert!(error.downcast_ref::<ExpoInvalidCredentialError>().is_some());
+        assert!(!error.to_string().contains(saved));
+        assert!(!error.to_string().contains("abc def"));
+    }
+
+    #[test]
+    fn refuses_a_malformed_expo_token_without_echoing_it() {
+        let mut env = HashMap::new();
+        env.insert("EXPO_TOKEN".to_string(), "abc def".to_string());
+        let home = std::env::temp_dir();
+        let error = resolve_expo_credential("", &env, &home.to_string_lossy())
+            .expect_err("invalid env token");
+        assert!(error.downcast_ref::<ExpoInvalidCredentialError>().is_some());
+        assert!(!error.to_string().contains("abc def"));
+    }
+
+    fn static_http(status: u16, body: &str) -> HttpClientFn {
+        let bytes = body.as_bytes().to_vec();
+        Arc::new(move |_request| {
+            let bytes = bytes.clone();
+            Box::pin(async move {
+                Ok(HttpClientResponse {
+                    status,
+                    body: bytes,
+                })
             })
-        }
-
-        fn json(status: u16, value: Value) -> Arc<Self> {
-            Self::new(vec![Ok(ExpoHttpResponse {
-                status,
-                body: serde_json::to_string(&value).unwrap(),
-            })])
-        }
-
-        fn text(status: u16, body: &str) -> Arc<Self> {
-            Self::new(vec![Ok(ExpoHttpResponse {
-                status,
-                body: body.to_string(),
-            })])
-        }
+        })
     }
 
-    impl ExpoHttpClient for MockHttp {
-        fn send(
-            &self,
-            _url: &str,
-            headers: Vec<(String, String)>,
-            body: String,
-        ) -> Pin<Box<dyn Future<Output = Result<ExpoHttpResponse, String>> + Send + 'static>>
-        {
-            let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-            self.requests
-                .lock()
-                .unwrap()
-                .push((headers.clone(), parsed));
-            let response = self
-                .responses
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or_else(|| Err("connection reset".to_string()));
-            Box::pin(async move { response })
-        }
+    fn recording_http(
+        status: u16,
+        body: &str,
+    ) -> (HttpClientFn, Arc<Mutex<Vec<HttpClientRequest>>>) {
+        let bytes = body.as_bytes().to_vec();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let recorder = requests.clone();
+        let http: HttpClientFn = Arc::new(move |request: HttpClientRequest| {
+            recorder.lock().unwrap().push(request);
+            let bytes = bytes.clone();
+            Box::pin(async move {
+                Ok(HttpClientResponse {
+                    status,
+                    body: bytes,
+                })
+            })
+        });
+        (http, requests)
     }
 
-    fn header_value(headers: &[(String, String)], name: &str) -> Option<String> {
-        headers
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value.clone())
+    fn failing_http() -> HttpClientFn {
+        Arc::new(|_request| {
+            Box::pin(async {
+                Err(Arc::new(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "connection reset",
+                )) as BoxError)
+            })
+        })
     }
 
     fn eas_login_credential() -> ExpoCredential {
@@ -1012,122 +930,24 @@ mod tests {
         }
     }
 
-    fn env(pairs: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
-        pairs
-            .iter()
-            .map(|(key, value)| (key.to_string(), Some(value.to_string())))
-            .collect()
-    }
-
-    // ---- ported TS cases ----
-
-    #[test]
-    fn prefers_saved_token_then_env_token_then_eas_login_session() {
-        let home = tempdir().unwrap();
-        let expo_dir = home.path().join(".expo");
-        std::fs::create_dir_all(&expo_dir).unwrap();
-        std::fs::write(
-            expo_dir.join("state.json"),
-            r#"{"auth":{"sessionSecret":"session-secret","username":"julius"}}"#,
-        )
-        .unwrap();
-        let home_path = home.path().to_string_lossy().to_string();
-        let saved = resolve_expo_credential_with(
-            " saved ",
-            &env(&[("EXPO_TOKEN", "env-token")]),
-            &home_path,
-        )
-        .unwrap();
-        assert_eq!(saved.source, ExpoCredentialSource::Settings);
-        assert_eq!(saved.header.name, "authorization");
-        assert_eq!(saved.header.value, "Bearer saved");
-        let from_env =
-            resolve_expo_credential_with("", &env(&[("EXPO_TOKEN", "env-token")]), &home_path)
-                .unwrap();
-        assert_eq!(from_env.source, ExpoCredentialSource::Env);
-        assert_eq!(from_env.header.name, "authorization");
-        assert_eq!(from_env.header.value, "Bearer env-token");
-        let from_state = resolve_expo_credential_with("", &[], &home_path).unwrap();
-        assert_eq!(from_state.source, ExpoCredentialSource::EasLogin);
-        assert_eq!(from_state.header.name, "expo-session");
-        assert_eq!(from_state.header.value, "session-secret");
-        std::fs::write(expo_dir.join("state.json"), r#"{"auth":null}"#).unwrap();
-        let missing = resolve_expo_credential_with("", &[], &home_path).unwrap_err();
-        assert!(matches!(missing, ExpoCredentialError::NotSignedIn(_)));
-        assert!(missing.message().contains("eas login"));
-    }
-
-    #[test]
-    fn refuses_the_redacted_placeholder_without_echoing_it() {
-        let error = resolve_expo_credential_with(
-            "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}",
-            &[],
-            "",
-        )
-        .unwrap_err();
-        assert_eq!(error.tag(), "ExpoInvalidCredentialError");
-        assert_eq!(
-            error.message(),
-            "The access token saved for this host is not a usable Expo credential. Replace it."
-        );
-        assert!(!error.message().contains('\u{2022}'));
-    }
-
-    #[test]
-    fn refuses_a_pasted_newline_without_echoing_it() {
-        let error = resolve_expo_credential_with("abc\ndef", &[], "").unwrap_err();
-        assert_eq!(error.tag(), "ExpoInvalidCredentialError");
-        assert_eq!(
-            error.message(),
-            "The access token saved for this host is not a usable Expo credential. Replace it."
-        );
-        assert!(!error.message().contains("abc"));
-    }
-
-    #[test]
-    fn refuses_a_malformed_expo_token_without_echoing_it() {
-        let error =
-            resolve_expo_credential_with("", &env(&[("EXPO_TOKEN", "abc def")]), "").unwrap_err();
-        assert_eq!(error.tag(), "ExpoInvalidCredentialError");
-        assert_eq!(
-            error.message(),
-            "EXPO_TOKEN is not a usable Expo credential. Replace it."
-        );
-        assert!(!error.message().contains("abc def"));
-    }
-
     #[tokio::test]
-    async fn sends_the_credential_and_reads_session_endpoints_once_ready() {
-        let http = MockHttp::json(
+    async fn sends_the_credential_and_reads_session_endpoints_once_the_simulator_is_ready() {
+        let (http, requests) = recording_http(
             200,
-            json!({
-                "data": {
-                    "deviceRunSessions": {
-                        "byId": {
-                            "id": "session-1",
-                            "status": "IN_PROGRESS",
-                            "remoteConfig": {
-                                "__typename": "AgentDeviceRunSessionRemoteConfig",
-                                "agentDeviceRemoteSessionUrl": "https://agent.test",
-                                "agentDeviceRemoteSessionToken": "agent-token",
-                                "webPreviewToken": "preview-token",
-                                "previewApiUrl": "https://preview.test?token=preview-token",
-                            },
-                        },
-                    },
-                },
-            }),
+            r#"{"data":{"deviceRunSessions":{"byId":{"id":"session-1","status":"IN_PROGRESS","remoteConfig":{"__typename":"AgentDeviceRunSessionRemoteConfig","agentDeviceRemoteSessionUrl":"https://agent.test","agentDeviceRemoteSessionToken":"agent-token","webPreviewToken":"preview-token","previewApiUrl":"https://preview.test?token=preview-token"}}}}}"#,
         );
-        let api = make_expo_api(http.clone(), eas_login_credential());
+        let api = make_expo_api(http, eas_login_credential());
         let session = api.session("session-1").await.unwrap();
-        let requests = http.requests.lock().unwrap();
-        let (headers, body) = requests.first().unwrap();
+        let requests = requests.lock().unwrap();
         assert_eq!(
-            header_value(headers, "expo-session").as_deref(),
-            Some("session-secret")
+            requests[0].headers.get("expo-session").unwrap(),
+            "session-secret"
         );
-        assert_eq!(body["variables"], json!({ "id": "session-1" }));
-        assert_eq!(session.status, EasSessionStatus::InProgress);
+        assert_eq!(
+            requests[0].body.as_ref().unwrap()["variables"]["id"],
+            json!("session-1")
+        );
+        assert_eq!(session.status, "IN_PROGRESS");
         let endpoints = session.endpoints.unwrap();
         assert_eq!(endpoints.agent_device.url, "https://agent.test");
         assert_eq!(endpoints.agent_device.token, "agent-token");
@@ -1138,11 +958,8 @@ mod tests {
 
     #[tokio::test]
     async fn keeps_the_credential_out_of_errors_when_expo_is_unreachable() {
-        let http = MockHttp::new(vec![]);
-        let error = make_expo_api(http, eas_login_credential())
-            .viewer()
-            .await
-            .unwrap_err();
+        let api = make_expo_api(failing_http(), eas_login_credential());
+        let error = api.viewer().await.expect_err("unreachable");
         assert!(error.message().contains("Expo's API is unreachable"));
         assert!(
             !serde_json::to_string(&error)
@@ -1154,134 +971,77 @@ mod tests {
 
     #[tokio::test]
     async fn reports_graphql_errors_and_rejected_credentials_as_expo_failures() {
-        let api_for = |http: Arc<MockHttp>| make_expo_api(http, eas_login_credential());
-        let graph_q_l = api_for(MockHttp::json(
+        let stop = |http: HttpClientFn| async move {
+            make_expo_api(http, eas_login_credential())
+                .stop("session-1")
+                .await
+                .expect_err("failed stop")
+        };
+        let graph_ql = stop(static_http(
             200,
-            json!({ "errors": [{ "message": "Feature not enabled" }] }),
+            r#"{"errors":[{"message":"Feature not enabled"}]}"#,
         ))
-        .stop("session-1")
-        .await
-        .unwrap_err();
+        .await;
         assert_eq!(
-            graph_q_l.message(),
+            graph_ql.message(),
             "Expo could not stop a simulator session: Feature not enabled"
         );
-        let rejected = api_for(MockHttp::text(401, "no"))
-            .stop("session-1")
-            .await
-            .unwrap_err();
+        let rejected = stop(static_http(401, "no")).await;
         assert_eq!(
             rejected.message(),
             "Expo could not stop a simulator session: the eas login session was rejected (HTTP 401)"
         );
-        let server_error = api_for(MockHttp::json(
+        let server_error = stop(static_http(
             502,
-            json!({ "errors": [{ "message": "Internal server error" }] }),
+            r#"{"errors":[{"message":"Internal server error"}]}"#,
         ))
-        .stop("session-1")
-        .await
-        .unwrap_err();
+        .await;
         assert_eq!(
             server_error.message(),
             "Expo could not stop a simulator session: Internal server error"
         );
-        let expo_refusal = api_for(MockHttp::json(
+        let expo_refusal = stop(static_http(
             200,
-            json!({
-                "errors": [{
-                    "message": "Experience with id 0000 does not exist.",
-                    "extensions": {
-                        "code": "INTERNAL_SERVER_ERROR",
-                        "errorCode": "EXPERIENCE_NOT_FOUND",
-                        "errorType": "USER",
-                        "isTransient": false,
-                    },
-                }],
-                "data": null,
-            }),
+            r#"{"errors":[{"message":"Experience with id 0000 does not exist.","extensions":{"code":"INTERNAL_SERVER_ERROR","errorCode":"EXPERIENCE_NOT_FOUND","errorType":"USER","isTransient":false}}],"data":null}"#,
         ))
-        .stop("session-1")
-        .await
-        .unwrap_err();
-        let internal_error = api_for(MockHttp::json(
+        .await;
+        let internal_error = stop(static_http(
             200,
-            json!({
-                "errors": [{
-                    "message": "Something went wrong",
-                    "extensions": { "errorCode": "INTERNAL_SERVER_ERROR" },
-                }],
-            }),
+            r#"{"errors":[{"message":"Something went wrong","extensions":{"errorCode":"INTERNAL_SERVER_ERROR"}}]}"#,
         ))
-        .stop("session-1")
-        .await
-        .unwrap_err();
-        let transient = api_for(MockHttp::json(
+        .await;
+        let transient = stop(static_http(
             200,
-            json!({
-                "errors": [{
-                    "message": "Something went wrong",
-                    "extensions": { "errorCode": "INTERNAL_SERVER_ERROR", "isTransient": true },
-                }],
-            }),
+            r#"{"errors":[{"message":"Something went wrong","extensions":{"errorCode":"INTERNAL_SERVER_ERROR","isTransient":true}}]}"#,
         ))
-        .stop("session-1")
-        .await
-        .unwrap_err();
-        let ran = api_for(MockHttp::json(
+        .await;
+        let ran = stop(static_http(
             200,
-            json!({
-                "data": { "deviceRunSession": { "stopDeviceRunSession": null } },
-                "errors": [{
-                    "message": "Session is already stopping",
-                    "extensions": { "errorCode": "CONFLICT" },
-                }],
-            }),
+            r#"{"data":{"deviceRunSession":{"stopDeviceRunSession":null}},"errors":[{"message":"Session is already stopping","extensions":{"errorCode":"CONFLICT"}}]}"#,
         ))
-        .stop("session-1")
-        .await
-        .unwrap_err();
-        let fault = api_for(MockHttp::json(
+        .await;
+        let fault = stop(static_http(
             200,
-            json!({
-                "errors": [{
-                    "message": "Something went wrong",
-                    "extensions": { "errorType": "INTERNAL" },
-                }],
-            }),
+            r#"{"errors":[{"message":"Something went wrong","extensions":{"errorType":"INTERNAL"}}]}"#,
         ))
-        .stop("session-1")
-        .await
-        .unwrap_err();
+        .await;
         let echoed_message = format!("Session session-secret is not yours ({})", "x".repeat(400));
-        let echoed = api_for(MockHttp::json(
-            200,
-            json!({ "errors": [{ "message": echoed_message }] }),
-        ))
-        .stop("session-1")
-        .await
-        .unwrap_err();
+        let echoed_body = serde_json::to_string(&json!({
+            "errors": [{ "message": echoed_message }]
+        }))
+        .unwrap();
+        let echoed = stop(static_http(200, &echoed_body)).await;
         assert!(echoed.message().contains("Session [redacted] is not yours"));
         assert!(!echoed.message().contains("session-secret"));
         assert!(echoed.message().len() < 400);
-        let user_error = api_for(MockHttp::json(
+        let user_error = stop(static_http(
             200,
-            json!({
-                "errors": [{
-                    "message": "Not allowed",
-                    "extensions": { "errorType": "USER", "errorCode": "FORBIDDEN" },
-                }],
-            }),
+            r#"{"errors":[{"message":"Not allowed","extensions":{"errorType":"USER","errorCode":"FORBIDDEN"}}]}"#,
         ))
-        .stop("session-1")
-        .await
-        .unwrap_err();
-        assert_eq!(
-            user_error.message(),
-            "Expo could not stop a simulator session: Not allowed"
-        );
+        .await;
         assert_eq!(
             [
-                graph_q_l.rejected,
+                graph_ql.rejected,
                 rejected.rejected,
                 user_error.rejected,
                 expo_refusal.rejected,

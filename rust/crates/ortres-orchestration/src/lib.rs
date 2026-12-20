@@ -17,6 +17,7 @@ pub mod no_pull_request_rechecks;
 pub mod notification_mailbox;
 pub mod placeholder_thread_title;
 pub mod project_commands;
+pub mod projection_maintenance;
 pub mod provider_commit_batch;
 pub mod provider_event_ingestor;
 pub mod provider_session_transition_policy;
