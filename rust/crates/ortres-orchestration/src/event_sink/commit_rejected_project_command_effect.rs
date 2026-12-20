@@ -72,8 +72,12 @@ pub fn catch_up(
             .filter(|e| {
                 e.sequence > current_after
                     && e.sequence <= through_sequence
-                    && thread_id.map(|tid| e.thread_id.as_deref() == Some(tid)).unwrap_or(true)
-                    && event_type.map(|et| e.event_type.as_deref() == Some(et)).unwrap_or(true)
+                    && thread_id
+                        .map(|tid| e.thread_id.as_deref() == Some(tid))
+                        .unwrap_or(true)
+                    && event_type
+                        .map(|et| e.event_type.as_deref() == Some(et))
+                        .unwrap_or(true)
             })
             .take(PAGE_SIZE)
             .cloned()
@@ -107,10 +111,16 @@ pub fn replay(
     event_type: Option<&str>,
     events: &[StoredEvent],
 ) -> Vec<StoredEvent> {
-    catch_up(after_sequence, through_sequence, thread_id, event_type, events)
-        .into_iter()
-        .filter(|e| stream_matches(e, thread_id, event_type))
-        .collect()
+    catch_up(
+        after_sequence,
+        through_sequence,
+        thread_id,
+        event_type,
+        events,
+    )
+    .into_iter()
+    .filter(|e| stream_matches(e, thread_id, event_type))
+    .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -123,7 +133,7 @@ pub struct ProviderBatchPublication {
 }
 
 pub fn commit_then_publish<T>(
-    thread_ids: &[String],
+    _thread_ids: &[String],
     batch: Option<&ProviderBatchPublication>,
     transaction: impl Fn() -> T,
     publish: impl Fn(&T),
@@ -131,7 +141,7 @@ pub fn commit_then_publish<T>(
     // Simplified: if batch is None, check sql transactionService option, else barrier etc – for this port we just run transaction and publish
     // Waits only for queued provider snapshots of threadIds, the threads this write touches.
     let result = transaction();
-    if let Some(b) = batch {
+    if batch.is_some() {
         // publish.push(publish(committed)) logic
         publish(&result);
     }
@@ -148,10 +158,7 @@ pub fn with_provider_batch(
     current_batch: Option<ProviderBatchPublication>,
     batch: ProviderBatchPublication,
 ) -> ProviderBatchPublication {
-    if current_batch.is_some() {
-        return current_batch.unwrap();
-    }
-    batch
+    current_batch.unwrap_or(batch)
 }
 
 #[derive(Debug, Clone)]
@@ -172,6 +179,7 @@ pub fn layer() -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -208,14 +216,21 @@ mod tests {
             status: "rejected".to_string(),
             error: "existing error".to_string(),
         };
-        let receipt = commit_rejected_project_command_effect(input, 5, Some(existing.clone())).unwrap();
+        let receipt =
+            commit_rejected_project_command_effect(input, 5, Some(existing.clone())).unwrap();
         assert_eq!(receipt.accepted_at, 900);
         assert_eq!(receipt.error, "existing error");
     }
 
     #[test]
     fn catch_up_paginates_with_page_size() {
-        let events: Vec<StoredEvent> = (1..=300).map(|i| StoredEvent { sequence: i, thread_id: None, event_type: None }).collect();
+        let events: Vec<StoredEvent> = (1..=300)
+            .map(|i| StoredEvent {
+                sequence: i,
+                thread_id: None,
+                event_type: None,
+            })
+            .collect();
         let result = catch_up(0, 300, None, None, &events);
         assert_eq!(result.len(), 300);
         assert_eq!(result[0].sequence, 1);
@@ -225,9 +240,21 @@ mod tests {
     #[test]
     fn catch_up_filters_by_thread_id_and_event_type() {
         let events = vec![
-            StoredEvent { sequence: 1, thread_id: Some("t1".to_string()), event_type: Some("typeA".to_string()) },
-            StoredEvent { sequence: 2, thread_id: Some("t2".to_string()), event_type: Some("typeA".to_string()) },
-            StoredEvent { sequence: 3, thread_id: Some("t1".to_string()), event_type: Some("typeB".to_string()) },
+            StoredEvent {
+                sequence: 1,
+                thread_id: Some("t1".to_string()),
+                event_type: Some("typeA".to_string()),
+            },
+            StoredEvent {
+                sequence: 2,
+                thread_id: Some("t2".to_string()),
+                event_type: Some("typeA".to_string()),
+            },
+            StoredEvent {
+                sequence: 3,
+                thread_id: Some("t1".to_string()),
+                event_type: Some("typeB".to_string()),
+            },
         ];
         let result = catch_up(0, 10, Some("t1"), Some("typeA"), &events);
         assert_eq!(result.len(), 1);
@@ -236,7 +263,11 @@ mod tests {
 
     #[test]
     fn stream_matches_filters() {
-        let event = StoredEvent { sequence: 1, thread_id: Some("t1".to_string()), event_type: Some("typeA".to_string()) };
+        let event = StoredEvent {
+            sequence: 1,
+            thread_id: Some("t1".to_string()),
+            event_type: Some("typeA".to_string()),
+        };
         assert!(stream_matches(&event, Some("t1"), Some("typeA")));
         assert!(!stream_matches(&event, Some("t2"), Some("typeA")));
         assert!(!stream_matches(&event, Some("t1"), Some("typeB")));
@@ -252,9 +283,17 @@ mod tests {
             projection_thread_touches: HashMap::new(),
             projected_sequence: None,
         };
-        let mut published = false;
-        let result = commit_then_publish(&["t1".to_string()], Some(&batch), || 42, |_| published = true);
+        let published = std::cell::Cell::new(false);
+        let result = commit_then_publish(
+            &["t1".to_string()],
+            Some(&batch),
+            || 42,
+            |_| {
+                published.set(true);
+            },
+        );
         assert_eq!(result, 42);
+        assert!(published.get());
         // Simplified: publish called synchronously
     }
 
