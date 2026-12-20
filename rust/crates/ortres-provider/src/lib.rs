@@ -64,8 +64,6 @@ pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
 pub mod pi_rpc;
 pub mod provider_adapter_error;
-#[path = "provider_pi/server_rpc.rs"]
-pub mod server_rpc;
 pub mod provider_acp_registry {
     #[path = "server_acp_registry_runtime_coordinator.rs"]
     pub mod server_acp_registry_runtime_coordinator;
@@ -139,6 +137,8 @@ pub mod server_client_policy;
 pub mod server_commands;
 #[path = "provider_cursor/server_cursor_sdk_catalog.rs"]
 pub mod server_cursor_sdk_catalog;
+#[path = "provider_pi/server_driver.rs"]
+pub mod server_driver;
 #[path = "provider_acp/server_elicitation_form.rs"]
 pub mod server_elicitation_form;
 #[path = "provider_acp_registry/server_extension_binary.rs"]
@@ -171,6 +171,8 @@ pub mod server_native_acp_mcp_bridge;
 pub mod server_notification;
 #[path = "provider_acp_registry/server_opencode_acp.rs"]
 pub mod server_opencode_acp;
+#[path = "provider_pi/server_rpc.rs"]
+pub mod server_rpc;
 #[path = "provider_acp/server_session_config.rs"]
 pub mod server_session_config;
 #[path = "provider_acp/server_text_flush_interval.rs"]
