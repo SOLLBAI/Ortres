@@ -329,6 +329,8 @@ mod usage_opencode;
 mod usage_pi;
 mod usage_pricing;
 mod usage_records;
+#[path = "usage/usage_scan_cache/mod.rs"]
+mod usage_scan_cache;
 mod usage_service;
 mod usage_summary;
 mod usage_transcript;
