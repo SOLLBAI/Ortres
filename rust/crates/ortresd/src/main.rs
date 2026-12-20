@@ -179,6 +179,8 @@ mod project {
 }
 mod project_shells;
 mod preview {
+    #[path = "manager/mod.rs"]
+    pub mod manager;
     #[path = "server_browser_page/mod.rs"]
     pub mod server_browser_page;
     #[path = "session_control.rs"]
