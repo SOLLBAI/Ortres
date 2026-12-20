@@ -210,6 +210,7 @@ mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
 mod process_runner;
+mod non_blocking_spawner;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
