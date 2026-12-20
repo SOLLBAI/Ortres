@@ -111,6 +111,7 @@ mod forge {
         pub mod server_git_hub_change_request_template;
         #[path = "server_git_hub_quota.rs"]
         pub mod server_git_hub_quota;
+        pub mod shared_definition;
         pub mod shared_icon;
         pub mod shared_reference_autolinks;
     }
