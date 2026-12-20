@@ -1,4 +1,4 @@
-﻿#![allow(dead_code)]
+#![allow(dead_code)]
 //! Port of packages/shared/src/orchestrationV2BoundedSnapshot.ts 50 lines
 //! Declarations: isLocalTimelineRow, omitLocalVisibleTurnItems, restoreLocalVisibleTurnItems, boundedSnapshotProjection
 
@@ -96,6 +96,7 @@ pub fn bounded_snapshot_projection(snapshot: &BoundedSnapshot) -> ThreadProjecti
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
