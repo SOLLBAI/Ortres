@@ -60,7 +60,7 @@ pub fn clonefile(source: &str, destination: &str) -> Result<(), CheckoutCloneErr
     // For this port, we attempt to use std::fs hard link? Actually clonefile is macOS specific copy-on-write
     // We simulate by copying file, but real implementation would use ffi-rs clonefile(2)
     // Here we try to use reflink via std::fs::copy for simplicity, returning error if destination exists
-    if Path::new(destination).exists() {
+    if std::path::Path::new(destination).exists() {
         return Err(CheckoutCloneError::new(source, destination));
     }
     // Try to use clonefile via libc if available
@@ -96,9 +96,7 @@ pub fn layer() -> CheckoutCloner {
     {
         // Load clonefile via ffi-rs equivalent: in Rust we have direct function
         // Return boxed closure that calls clonefile
-        Some(Box::new(|source: &str, destination: &str| {
-            clonefile(source, destination)
-        }))
+        Some(Box::new(clonefile))
     }
     #[cfg(not(target_os = "macos"))]
     {
