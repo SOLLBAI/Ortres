@@ -1,0 +1,472 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export const TERMINAL_RUN_STATUSES = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+  "rolled_back",
+]);
+
+export function sanitizedEnv(extra = {}) {
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (/^(ORTRES|T3CODE|T3)_/i.test(key)) continue;
+    env[key] = value;
+  }
+  env.ORTRES_AUTO_BOOTSTRAP_PROJECT_FROM_CWD = "0";
+  return { ...env, ...extra };
+}
+
+export async function reservePort() {
+  return await new Promise((resolve, reject) => {
+    const server = NodeNet.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+export function makeGitRepository(root, files = {}) {
+  const initial = {
+    "README.md": "# Scenario workspace\n",
+    "src/math.ts": "export const sum = (a: number, b: number) => a + b;\n",
+    ...files,
+  };
+  for (const [relative, contents] of Object.entries(initial)) {
+    const target = NodePath.join(root, relative);
+    NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+    NodeFS.writeFileSync(target, contents);
+  }
+  if (!NodeFS.existsSync(NodePath.join(root, ".git"))) {
+    NodeFS.mkdirSync(root, { recursive: true });
+    const git = (...args) =>
+      NodeChildProcess.execFileSync("git", args, {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    git("init", "--quiet", "--initial-branch=main");
+    git("add", "--all");
+    git(
+      "-c",
+      "user.name=Scenario",
+      "-c",
+      "user.email=scenario@example.invalid",
+      "commit",
+      "--quiet",
+      "--message",
+      "Initial commit",
+    );
+  }
+  return root;
+}
+
+export function writeReplaySettings(home, repoRoot) {
+  const userdata = NodePath.join(home, "userdata");
+  NodeFS.mkdirSync(userdata, { recursive: true });
+  const settings = {
+    defaultModelSelection: { instanceId: "devReplay", model: "multi-turn" },
+    providerInstances: {
+      devReplay: {
+        driver: "acpRegistry",
+        displayName: "Replay (dev)",
+        config: {
+          source: "local",
+          commandPath: process.execPath,
+          commandArgs: [NodePath.join(repoRoot, "apps/server/scripts/dev-replay-agent.ts")],
+        },
+      },
+    },
+  };
+  NodeFS.writeFileSync(
+    NodePath.join(userdata, "settings.json"),
+    `${JSON.stringify(settings, null, 2)}\n`,
+  );
+}
+
+function killTree(child) {
+  if (child === undefined || child.exitCode !== null) return;
+  if (NodePath.sep === "\\") {
+    try {
+      NodeChildProcess.execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+        stdio: "ignore",
+      });
+    } catch {
+      try {
+        child.kill();
+      } catch {}
+    }
+    return;
+  }
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch {
+    try {
+      child.kill("SIGTERM");
+    } catch {}
+  }
+}
+
+async function waitForRuntime(home, timeoutMs) {
+  const file = NodePath.join(home, "userdata", "server-runtime.json");
+  const started = Date.now();
+  let lastError;
+  while (Date.now() - started < timeoutMs) {
+    try {
+      if (NodeFS.existsSync(file)) {
+        const parsed = JSON.parse(NodeFS.readFileSync(file, "utf8"));
+        if (typeof parsed.origin === "string" && parsed.origin.length > 0) return parsed;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+    await sleep(25);
+  }
+  throw new Error(`Timed out waiting for ${file}${lastError ? `: ${lastError}` : ""}`);
+}
+
+async function issueToken(repoRoot, home, env, timeoutMs) {
+  const started = Date.now();
+  let last = "";
+  while (Date.now() - started < timeoutMs) {
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [
+        "apps/server/src/bin.ts",
+        "auth",
+        "session",
+        "issue",
+        "--base-dir",
+        home,
+        "--token-only",
+        "--label",
+        "scenario",
+      ],
+      { cwd: repoRoot, env, encoding: "utf8", timeout: 60_000 },
+    );
+    const token = String(result.stdout ?? "").trim();
+    if (result.status === 0 && token.length > 0) return token;
+    last = `${result.stderr ?? ""}`.trim();
+    await sleep(200);
+  }
+  throw new Error(`Could not issue a session token: ${last}`);
+}
+
+function decodeWsMessage(data) {
+  if (typeof data === "string") return JSON.parse(data);
+  if (data instanceof ArrayBuffer) return JSON.parse(Buffer.from(data).toString("utf8"));
+  if (ArrayBuffer.isView(data)) {
+    return JSON.parse(Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("utf8"));
+  }
+  return JSON.parse(String(data));
+}
+
+export function createRpcClient(wsUrl) {
+  const ws = new WebSocket(wsUrl);
+  let nextId = 1;
+  const pending = new Map();
+  const streams = new Map();
+  const open = new Promise((resolve, reject) => {
+    ws.addEventListener("open", () => resolve());
+    ws.addEventListener("error", () => reject(new Error("WebSocket failed to open")));
+    ws.addEventListener("close", () => {
+      for (const waiter of pending.values()) {
+        waiter.reject(new Error("WebSocket closed before the request answered"));
+      }
+      pending.clear();
+      for (const stream of streams.values()) stream.onExit?.({ _tag: "Failure", cause: [] });
+      streams.clear();
+    });
+  });
+
+  ws.addEventListener("message", (event) => {
+    const message = decodeWsMessage(event.data);
+    if (message._tag === "Chunk") {
+      const stream = streams.get(message.requestId);
+      if (stream !== undefined) {
+        for (const value of message.values ?? []) stream.onValue(value);
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ _tag: "Ack", requestId: message.requestId }));
+        }
+      }
+      return;
+    }
+    if (message._tag === "Exit") {
+      const waiter = pending.get(message.requestId);
+      if (waiter !== undefined) {
+        pending.delete(message.requestId);
+        waiter.resolve(message.exit);
+      }
+      const stream = streams.get(message.requestId);
+      if (stream !== undefined) {
+        streams.delete(message.requestId);
+        stream.onExit?.(message.exit);
+      }
+      return;
+    }
+    if (message._tag === "Defect") {
+      for (const waiter of pending.values())
+        waiter.reject(new Error(`Defect: ${JSON.stringify(message.defect)}`));
+      pending.clear();
+    }
+  });
+
+  function send(message) {
+    ws.send(JSON.stringify(message));
+  }
+
+  function request(tag, payload = {}) {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      send({
+        _tag: "Request",
+        id,
+        tag,
+        payload,
+        traceId: "0".repeat(32),
+        spanId: "0".repeat(16),
+        sampled: true,
+        headers: [],
+      });
+    });
+  }
+
+  function stream(tag, payload, onValue, onExit) {
+    const id = nextId++;
+    streams.set(id, { onValue, onExit });
+    send({
+      _tag: "Request",
+      id,
+      tag,
+      payload,
+      traceId: "0".repeat(32),
+      spanId: "0".repeat(16),
+      sampled: true,
+      headers: [],
+    });
+    return {
+      id,
+      interrupt() {
+        if (ws.readyState === WebSocket.OPEN) send({ _tag: "Interrupt", requestId: id });
+      },
+    };
+  }
+
+  return { ws, ready: open, request, stream, close: () => ws.close() };
+}
+
+export async function startBackend(options) {
+  const { backend, repoRoot, ortresdPath } = options;
+  const timeoutMs = options.startupTimeoutMs ?? 60_000;
+  const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `ortres-scenarios-${backend}-`));
+  const home = NodePath.join(tmp, "home");
+  writeReplaySettings(home, repoRoot);
+  const port = await reservePort();
+  const env = sanitizedEnv();
+  const flags = ["--base-dir", home, "--port", String(port), "--host", "127.0.0.1", "--no-browser"];
+  let child;
+  if (backend === "node") {
+    child = NodeChildProcess.spawn(process.execPath, ["apps/server/src/bin.ts", ...flags], {
+      cwd: repoRoot,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      detached: NodePath.sep !== "\\",
+    });
+  } else if (backend === "ortresd") {
+    if (ortresdPath === undefined || !NodeFS.existsSync(ortresdPath)) {
+      throw new Error(`ortresd binary not found at ${ortresdPath}`);
+    }
+    child = NodeChildProcess.spawn(
+      ortresdPath,
+      ["--node", process.execPath, "--node-entry", "apps/server/src/bin.ts", ...flags],
+      {
+        cwd: repoRoot,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        detached: NodePath.sep !== "\\",
+      },
+    );
+  } else {
+    throw new Error(`Unknown backend: ${backend}`);
+  }
+
+  let logs = "";
+  const append = (label, data) => {
+    const text = String(data);
+    logs = `${logs}${label}: ${text}`.slice(-40_000);
+    if (options.verbose) process.stderr.write(`[${backend}${label}] ${text}`);
+  };
+  child.stdout.on("data", (data) => append("", data));
+  child.stderr.on("data", (data) => append("!", data));
+
+  const exited = new Promise((resolve) => {
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+
+  try {
+    const runtime = await Promise.race([
+      waitForRuntime(home, timeoutMs),
+      exited.then(({ code, signal }) => {
+        throw new Error(
+          `${backend} exited before listening (code ${code}, signal ${signal})\n${logs}`,
+        );
+      }),
+    ]);
+    const origin = backend === "ortresd" ? `http://127.0.0.1:${port}` : runtime.origin;
+    const token = await issueToken(repoRoot, home, env, timeoutMs);
+    const started = Date.now();
+    let ticket;
+    let lastError = "";
+    while (Date.now() - started < timeoutMs) {
+      try {
+        const response = await fetch(`${origin}/api/auth/websocket-ticket/rpc`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}` },
+        });
+        if (response.ok) {
+          const body = await response.json();
+          if (typeof body.ticket === "string") {
+            ticket = body.ticket;
+            break;
+          }
+        }
+        lastError = `HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`;
+      } catch (error) {
+        lastError = String(error);
+      }
+      await sleep(100);
+    }
+    if (ticket === undefined) {
+      throw new Error(`${backend} did not issue a WebSocket ticket: ${lastError}\n${logs}`);
+    }
+    const wsUrl = new URL(origin);
+    wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
+    wsUrl.pathname = "/ws";
+    wsUrl.search = `?orchestrationProtocol=2&wsTicket=${encodeURIComponent(ticket)}`;
+    const client = createRpcClient(wsUrl.toString());
+    await client.ready;
+
+    return {
+      backend,
+      origin,
+      tmp,
+      home,
+      port,
+      client,
+      logs: () => logs,
+      async stop() {
+        client.close();
+        killTree(child);
+        await Promise.race([exited, sleep(5000)]);
+        if (!options.keep) {
+          try {
+            NodeFS.rmSync(tmp, { recursive: true, force: true });
+          } catch {}
+        }
+      },
+    };
+  } catch (error) {
+    killTree(child);
+    if (!options.keep) {
+      try {
+        NodeFS.rmSync(tmp, { recursive: true, force: true });
+      } catch {}
+    }
+    throw error;
+  }
+}
+
+export function createNormalizer(replacements) {
+  const interned = new Map();
+  const replacementsSorted = [...replacements]
+    .filter(([, value]) => typeof value === "string" && value.length > 0)
+    .flatMap(([name, value]) => [
+      [value, `<${name}>`],
+      [value.replaceAll("\\", "/"), `<${name}>`],
+      [JSON.stringify(value).slice(1, -1), `<${name}>`],
+    ])
+    .sort((a, b) => b[0].length - a[0].length);
+
+  const intern = (prefix, value) => {
+    if (!interned.has(value)) interned.set(value, `<${prefix}:${interned.size + 1}>`);
+    return interned.get(value);
+  };
+
+  const normalizeString = (value) => {
+    let text = value;
+    for (const [from, to] of replacementsSorted) {
+      if (from.length > 0) text = text.split(from).join(to);
+    }
+    text = text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, "<TIME>");
+    text = text.replace(
+      /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+      (match) => intern("ID", match.toLowerCase()),
+    );
+    return text;
+  };
+
+  const walk = (value, key) => {
+    if (typeof value === "string") return normalizeString(value);
+    if (typeof value === "number") {
+      if (key === "pid" || key === "checkedAt" || key === "generatedAt" || key === "scannedAt") {
+        return "<VOLATILE>";
+      }
+      return value;
+    }
+    if (Array.isArray(value)) return value.map((item) => walk(item));
+    if (value !== null && typeof value === "object") {
+      const result = {};
+      for (const [childKey, childValue] of Object.entries(value)) {
+        result[childKey] = walk(childValue, childKey);
+      }
+      return result;
+    }
+    return value;
+  };
+
+  return (value) => walk(value);
+}
+
+export function unwrapExit(exit, label) {
+  if (exit?._tag === "Success") return exit.value;
+  const reasons = exit?.cause ?? [];
+  const detail = reasons
+    .map((reason) =>
+      reason._tag === "Fail"
+        ? JSON.stringify(reason.error)
+        : reason._tag === "Die"
+          ? JSON.stringify(reason.defect)
+          : reason._tag,
+    )
+    .join(", ");
+  throw new Error(`${label} failed: ${detail}`);
+}
+
+export function deepEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, index) => deepEqual(item, b[index]));
+  }
+  if (a !== null && b !== null && typeof a === "object") {
+    const aKeys = Object.keys(a).sort();
+    const bKeys = Object.keys(b).sort();
+    if (!deepEqual(aKeys, bKeys)) return false;
+    return aKeys.every((key) => deepEqual(a[key], b[key]));
+  }
+  return false;
+}

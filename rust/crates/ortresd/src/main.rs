@@ -17,6 +17,8 @@ mod attach;
 mod auth_desktop_bootstrap_token;
 #[path = "auth/dpop.rs"]
 mod auth_dpop;
+#[path = "auth/mtls_pki/mod.rs"]
+mod auth_mtls_pki;
 #[path = "auth/policy.rs"]
 mod auth_policy;
 #[path = "auth/replay_markers.rs"]
@@ -32,6 +34,9 @@ mod cloud {
     pub mod config;
     #[path = "environment_keys.rs"]
     pub mod environment_keys;
+    pub mod pinned_runtime;
+    #[path = "relay_client_ledger.rs"]
+    pub mod relay_client_ledger;
     #[path = "service_protocol.rs"]
     pub mod service_protocol;
     #[path = "service_selection_lock.rs"]
@@ -75,9 +80,18 @@ mod forge {
         pub mod server_azure_dev_ops_change_request_template;
         #[path = "server_azure_dev_ops_issue_json/mod.rs"]
         pub mod server_azure_dev_ops_issue_json;
+        #[path = "server_azure_dev_ops_issue_json/to_reactions.rs"]
+        pub mod server_azure_dev_ops_issue_json_to_reactions;
+        pub mod server_azure_dev_ops_pull_requests;
+        pub mod shared_icon;
+    }
+    pub mod source_control_bitbucket {
+        pub mod server_bitbucket_pull_request_json;
+        pub mod server_bitbucket_pull_requests;
         pub mod shared_icon;
     }
     pub mod source_control_gitcafe {
+        pub mod server_git_cafe_pull_request_json;
         pub mod shared_icon;
     }
     pub mod source_control_tanstack_source {
@@ -88,6 +102,8 @@ mod forge {
     pub mod source_control_github {
         #[path = "server_git_hub_change_request_template.rs"]
         pub mod server_git_hub_change_request_template;
+        #[path = "server_git_hub_quota.rs"]
+        pub mod server_git_hub_quota;
         pub mod shared_icon;
         pub mod shared_reference_autolinks;
     }
@@ -151,6 +167,8 @@ mod list_folders;
 mod list_refs;
 #[path = "inference/local_engine_adapters/mod.rs"]
 mod local_engine_adapters;
+#[path = "policy/managed_settings/mod.rs"]
+mod managed_settings;
 #[path = "policy/managed_updates.rs"]
 mod managed_updates;
 mod marketplace;
@@ -181,6 +199,10 @@ mod project {
 }
 mod project_shells;
 mod preview {
+    #[path = "manager/mod.rs"]
+    pub mod manager;
+    #[path = "preview_browser_host.rs"]
+    pub mod preview_browser_host;
     #[path = "server_browser_page/mod.rs"]
     pub mod server_browser_page;
     #[path = "session_control.rs"]
@@ -193,13 +215,23 @@ mod provider {
         #[path = "antigravity_client_files.rs"]
         pub mod antigravity_client_files;
     }
+    #[path = "antigravity_usage_limits.rs"]
+    pub mod antigravity_usage_limits;
+    #[path = "claude_reset_credits.rs"]
+    pub mod claude_reset_credits;
     #[path = "claude_usage_limits.rs"]
     pub mod claude_usage_limits;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
+    #[path = "codex_model_catalog.rs"]
+    pub mod codex_model_catalog;
     pub mod drivers {
         pub mod claude_skill_dispatch;
+        #[path = "codex_home_layout/mod.rs"]
+        pub mod codex_home_layout;
     }
+    #[path = "document_text.rs"]
+    pub mod document_text;
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
     #[path = "provider_workspace_id.rs"]
@@ -223,6 +255,7 @@ mod resource_monitor {
     pub mod model;
     pub mod native_monitor_client;
     pub mod resource_monitor_binary;
+    pub mod resource_monitor_history;
 }
 mod review_commits;
 mod rpc_initial_items;
@@ -257,8 +290,6 @@ mod settings_nested;
 mod settings_plain;
 #[path = "secrets/settings_secret_value.rs"]
 mod settings_secret_value;
-#[path = "forge/source_control_bitbucket/shared_icon.rs"]
-mod shared_icon;
 mod shell_snapshot_rpcs;
 mod sidecar;
 mod socket;
@@ -266,8 +297,14 @@ mod speech {
     #[path = "platform.rs"]
     pub mod platform;
 }
+#[path = "usage/codex_usage_history.rs"]
+mod codex_usage_history;
 #[path = "vcs/git_index_stat.rs"]
 mod git_index_stat;
+#[path = "environment/server_environment_label.rs"]
+mod server_environment_label;
+#[path = "environment/server_environment_machine.rs"]
+mod server_environment_machine;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 #[path = "utils/subscribe_before_snapshot.rs"]
@@ -322,6 +359,8 @@ mod workflows {
     #[path = "options.rs"]
     pub mod options;
     pub mod run_references;
+    #[path = "triggers.rs"]
+    pub mod triggers;
     pub mod workflow_agents;
     #[allow(clippy::module_inception)]
     pub mod workflows;
@@ -627,6 +666,8 @@ mod server_azure_dev_ops_diff;
 mod server_diff_file_revisions;
 #[path = "forge/secret_provider_core/server_driver.rs"]
 mod server_driver;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_request_json.rs"]
+mod server_forgejo_pull_request_json;
 #[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
 mod server_forgejo_pull_requests;
 #[path = "forge/source_control_gitlab/server_git_lab_change_request_template.rs"]
@@ -656,6 +697,7 @@ mod text_generation {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod attach_serve_tests {
     use super::*;
     use axum::http::HeaderMap;
