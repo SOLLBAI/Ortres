@@ -138,6 +138,8 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod issue_tracker_vikunja {
+        #[path = "server_vikunja_api/list_project_users.rs"]
+        pub mod list_project_users;
         pub mod server_vikunja_api;
         pub mod shared_issue_url;
     }
