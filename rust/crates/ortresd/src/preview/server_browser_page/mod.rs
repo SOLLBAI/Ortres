@@ -3,6 +3,7 @@
 #![allow(clippy::result_large_err, clippy::type_complexity)]
 
 pub mod frame_unanswered;
+pub mod net_error_codes;
 
 use std::collections::HashMap;
 use std::future::Future;
