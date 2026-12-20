@@ -122,6 +122,8 @@ pub mod provider_omp {
     pub mod settings;
 }
 pub mod provider_options;
+#[path = "provider_pi/server_mcp_extension_source/mod.rs"]
+pub mod provider_pi_mcp_extension_source;
 pub mod provider_pi;
 pub mod runtime_instructions;
 pub mod semver;
