@@ -27,6 +27,7 @@ pub mod diff_cut_lines;
 pub mod drainable_worker;
 pub mod env_trampoline;
 pub mod error_tag;
+pub mod feature_flags;
 pub mod git_config;
 pub mod git_patch_path;
 pub mod git_remote;

@@ -73,6 +73,7 @@ pub mod provider_acp_registry {
     pub mod server_mcp_transport;
     pub mod server_omp_acp;
 }
+pub mod provider_adapter_input;
 pub mod provider_core;
 pub mod provider_cursor {
     //! Ports of `packages/provider-cursor/src/server/` small files.
@@ -98,7 +99,12 @@ pub mod provider_fx {
     pub mod server_skills;
 }
 pub mod provider_grok {
+    #[path = "server_acp_support.rs"]
+    pub mod server_acp_support;
     pub mod server_probe_environment;
+}
+pub mod provider_muse {
+    pub mod server_usage_limits;
 }
 pub mod provider_omp {
     pub mod settings;

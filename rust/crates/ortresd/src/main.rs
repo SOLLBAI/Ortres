@@ -32,6 +32,8 @@ mod auth_utils;
 mod cloud {
     #[path = "config.rs"]
     pub mod config;
+    #[path = "environment_keys.rs"]
+    pub mod environment_keys;
     pub mod pinned_runtime;
     #[path = "relay_client_ledger.rs"]
     pub mod relay_client_ledger;
@@ -89,6 +91,7 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod source_control_gitcafe {
+        pub mod server_git_cafe_pull_request_json;
         pub mod shared_icon;
     }
     pub mod source_control_tanstack_source {
@@ -220,6 +223,8 @@ mod provider {
     pub mod claude_usage_limits;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
+    #[path = "codex_model_catalog.rs"]
+    pub mod codex_model_catalog;
     pub mod drivers {
         pub mod claude_skill_dispatch;
         #[path = "codex_home_layout/mod.rs"]
@@ -238,6 +243,8 @@ mod proxy;
 mod pull_request {
     #[path = "pull_request_review_guide_normalize.rs"]
     pub mod pull_request_review_guide_normalize;
+    #[path = "pull_request_review_position.rs"]
+    pub mod pull_request_review_position;
 }
 #[path = "pull_request/pull_request_viewed_files.rs"]
 mod pull_request_viewed_files;
@@ -247,9 +254,11 @@ mod reset_credit_coordinator;
 #[path = "resource_monitor/resource_attribution.rs"]
 mod resource_attribution;
 mod resource_monitor {
+    pub mod host_resources;
     pub mod model;
     pub mod native_monitor_client;
     pub mod resource_monitor_binary;
+    pub mod resource_monitor_history;
 }
 mod review_commits;
 mod rpc_initial_items;
@@ -271,9 +280,12 @@ mod server_azure_dev_ops_blob_zip;
 mod server_git_hub_auth_status;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
 mod server_git_hub_pull_request_api;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json.rs"]
+mod server_git_hub_pull_request_json;
 mod server_lifecycle_events;
 #[path = "forge/source_control_core/server_pull_request_utils.rs"]
 mod server_pull_request_utils;
+mod server_refresh_usage_rates;
 mod server_settings;
 #[path = "forge/source_control_core/server_source_control_host.rs"]
 mod server_source_control_host;
@@ -335,6 +347,8 @@ mod usage_opencode;
 mod usage_pi;
 mod usage_pricing;
 mod usage_records;
+#[path = "usage/usage_scan_cache/mod.rs"]
+mod usage_scan_cache;
 mod usage_service;
 mod usage_summary;
 mod usage_transcript;
@@ -360,7 +374,10 @@ mod workflows {
     pub mod workflows;
 }
 mod workspace;
+#[path = "workspace/workspace_paths.rs"]
+mod workspace_paths;
 mod worktree_thread_ids;
+mod worktrees_directory;
 
 use anyhow::{Context, bail};
 use axum::Router;
@@ -660,6 +677,8 @@ mod server_azure_dev_ops_diff;
 mod server_diff_file_revisions;
 #[path = "forge/secret_provider_core/server_driver.rs"]
 mod server_driver;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_request_json.rs"]
+mod server_forgejo_pull_request_json;
 #[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
 mod server_forgejo_pull_requests;
 #[path = "forge/source_control_gitlab/server_git_lab_change_request_template.rs"]
