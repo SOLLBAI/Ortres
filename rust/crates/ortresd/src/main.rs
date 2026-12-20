@@ -82,6 +82,8 @@ mod forge {
     pub mod tailscale {
         #[allow(clippy::module_inception)]
         pub mod tailscale;
+        #[path = "tailscale/dialed_host_port.rs"]
+        pub mod dialed_host_port;
     }
     pub mod source_control_azure_devops {
         pub mod server_azure_dev_ops_change_request_template;
