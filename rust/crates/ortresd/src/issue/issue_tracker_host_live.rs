@@ -3,10 +3,10 @@
 //! Declarations: issueTrackerSecretName, issueTrackerBaseUrlSecretName, decoder, make, layer
 //! The server's `IssueTrackerHost`: standalone tracker credentials out of the secret store, one per tracker account. The first account's name is stable across releases so a saved key survives upgrades.
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use crate::auth_utils::base64_url_encode;
 
 pub fn issue_tracker_secret_name(tracker: &str, account_id: Option<&str>) -> String {
-    let kind = URL_SAFE_NO_PAD.encode(tracker.as_bytes());
+    let kind = base64_url_encode(tracker.as_bytes());
     match account_id {
         None => format!("issue-tracker-{kind}-token"),
         Some(id) => format!("issue-tracker-{kind}-account-{id}-token"),
@@ -14,7 +14,7 @@ pub fn issue_tracker_secret_name(tracker: &str, account_id: Option<&str>) -> Str
 }
 
 pub fn issue_tracker_base_url_secret_name(tracker: &str, account_id: Option<&str>) -> String {
-    let kind = URL_SAFE_NO_PAD.encode(tracker.as_bytes());
+    let kind = base64_url_encode(tracker.as_bytes());
     match account_id {
         None => format!("issue-tracker-{kind}-base-url"),
         Some(id) => format!("issue-tracker-{kind}-account-{id}-base-url"),
@@ -53,29 +53,14 @@ pub struct IssueTrackerHost {
     pub credentials: Credentials,
 }
 
+pub type CredentialFuture = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Option<String>, IssueTrackerError>> + Send>,
+>;
+pub type CredentialReader = Box<dyn Fn(&str) -> CredentialFuture + Send + Sync>;
+
 pub struct Credentials {
-    pub get: Box<
-        dyn Fn(
-                &str,
-            ) -> std::pin::Pin<
-                Box<
-                    dyn std::future::Future<Output = Result<Option<String>, IssueTrackerError>>
-                        + Send,
-                >,
-            > + Send
-            + Sync,
-    >,
-    pub get_base_url: Box<
-        dyn Fn(
-                &str,
-            ) -> std::pin::Pin<
-                Box<
-                    dyn std::future::Future<Output = Result<Option<String>, IssueTrackerError>>
-                        + Send,
-                >,
-            > + Send
-            + Sync,
-    >,
+    pub get: CredentialReader,
+    pub get_base_url: CredentialReader,
 }
 
 fn decoder_decode(bytes: &[u8]) -> String {
@@ -87,14 +72,14 @@ pub async fn make(
     account: Option<String>,
 ) -> Result<IssueTrackerHost, IssueTrackerError> {
     let account_id = account;
-    let secrets = secret_store;
+    let _secrets = secret_store;
 
-    let read_secret = |tracker: String,
-                       name_for: Box<dyn Fn(Option<String>) -> String + Send + Sync>,
-                       operation: String| {
+    let _read_secret = |_tracker: String,
+                        name_for: Box<dyn Fn(Option<String>) -> String + Send + Sync>,
+                        _operation: String| {
         let account_clone = account_id.clone();
         async move {
-            let secret_name = name_for(account_clone);
+            let _secret_name = name_for(account_clone);
             // secrets.get(nameFor(accountId))
             // For this port, we simulate with empty store returning None, mapping to Option.map decoder.decode
             // Real implementation would call secret_store.get(&secret_name).await
@@ -112,8 +97,8 @@ pub async fn make(
     let get_closure = {
         let account_clone = account_for_closure.clone();
         move |tracker: &str| {
-            let tracker_owned = tracker.to_string();
-            let account_owned = account_clone.clone();
+            let _tracker_owned = tracker.to_string();
+            let _account_owned = account_clone.clone();
             Box::pin(async move {
                 // readSecret tracker nameFor operation
                 // nameFor accountId => issueTrackerSecretName tracker accountId
@@ -134,8 +119,8 @@ pub async fn make(
     let get_base_url_closure = {
         let account_clone = account_for_closure.clone();
         move |tracker: &str| {
-            let tracker_owned = tracker.to_string();
-            let account_owned = account_clone.clone();
+            let _tracker_owned = tracker.to_string();
+            let _account_owned = account_clone.clone();
             Box::pin(async move { Ok::<Option<String>, IssueTrackerError>(None) })
                 as std::pin::Pin<
                     Box<
@@ -160,6 +145,7 @@ pub fn layer() -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
