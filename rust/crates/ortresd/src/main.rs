@@ -256,6 +256,10 @@ mod provider {
         pub mod claude_skill_dispatch;
         #[path = "codex_home_layout/mod.rs"]
         pub mod codex_home_layout;
+        pub mod antigravity_usage_reader {
+            #[path = "antigravity_usage_reader/usage_candidates.rs"]
+            pub mod usage_candidates;
+        }
     }
     #[path = "document_text.rs"]
     pub mod document_text;
