@@ -98,6 +98,7 @@ pub mod provider_cursor {
     #[path = "server_transport_failure.rs"]
     pub mod server_transport_failure;
     pub mod server_usage_limits;
+    pub mod server_workspace_mcp_servers;
 }
 pub mod provider_failure;
 pub mod provider_failure_text;
