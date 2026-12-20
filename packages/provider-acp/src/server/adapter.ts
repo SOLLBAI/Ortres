@@ -790,6 +790,8 @@ export interface AcpAdapterV2Flavor {
   readonly restartRuntimeAfterInterrupt?: boolean;
   /** Prompt failures after which the agent process keeps failing until replaced. */
   readonly restartRuntimeAfterPromptError?: (error: unknown) => boolean;
+  /** Sees every prompt failure the user did not cause, with the model the turn ran on. */
+  readonly observePromptError?: (error: unknown, selection: ModelSelection | null) => void;
   readonly restartRuntimeOnEveryInterrupt?: boolean;
   readonly terminateRuntimeProcessGroupOnInterrupt?: boolean;
   readonly preserveRuntimeOnSettledInterrupt?: boolean;
@@ -9788,6 +9790,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       error.success._tag === "AcpRequestError" &&
                       error.success.code === -32800);
                   const failure = Cause.squash(cause);
+                  if (!interrupted && flavor.observePromptError !== undefined) {
+                    flavor.observePromptError(failure, yield* Ref.get(activeSelection));
+                  }
                   // A resumed prompt stands in for an outcome failure, which always restarts.
                   if (
                     !interrupted &&

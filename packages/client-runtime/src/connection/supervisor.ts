@@ -42,13 +42,13 @@ import {
   type ReportedEndpoint,
 } from "./routes.ts";
 
-const RETRY_BASE_DELAY_MS = 1_000;
-const RETRY_MAX_DELAY_MS = 300_000;
-const SESSION_LOSS_RETRY_DELAY_MS = 250;
+export const RETRY_BASE_DELAY_MS = 1_000;
+export const RETRY_MAX_DELAY_MS = 300_000;
+export const SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
-const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
+export const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
 // A request lives 10 minutes; past that nobody is approving, so a forgotten device backs off.
-const APPROVAL_PENDING_FAST_RETRIES = 150;
+export const APPROVAL_PENDING_FAST_RETRIES = 150;
 // A cold server with a large database can take longer than 15 seconds to
 // answer, and that is not a reason to drop a working connection.
 const CONNECTION_ESTABLISHMENT_TIMEOUT = "15 seconds";
@@ -69,7 +69,7 @@ const FRAME_CHECK_EVERY = "100 millis";
 // before QUICK_CONNECTION_PROBE_TIMEOUT so a resume replaces a silent socket
 // instead of timing out.
 const REMOTE_SILENT_SOCKET_AFTER = "2500 millis";
-const BACKOFF_RESET_AFTER_MS = 30_000;
+export const BACKOFF_RESET_AFTER_MS = 30_000;
 const BETTER_ROUTE_CHECK_INTERVAL_MS = 60_000;
 // Each check of a dead route can wait out the full probe timeout, so a route
 // that keeps failing is checked half as often each time, until the network
@@ -156,7 +156,7 @@ export interface EnvironmentSupervisorOptions {
   }) => Effect.Effect<Option.Option<ConnectionCatalogEntry>>;
 }
 
-function retryDelayMs(failureCount: number, random: number): number {
+export function retryDelayMs(failureCount: number, random: number): number {
   const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
 }

@@ -11,6 +11,12 @@ import {
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
+import {
+  contextWindowFromError,
+  type KiloContextLimits,
+  makeKiloContextLimits,
+  promptErrorText,
+} from "./kiloContextLimits.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { M3_NATIVE_SUPPORTS_MULTIPLE_SESSIONS } from "./m3NativeAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
@@ -96,6 +102,8 @@ export interface AcpRegistryAdapterV2Options {
   >;
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
+  /** Where Kilo's learned context windows are kept; without it Kilo gets none from Ortres. */
+  readonly contextLimitsCacheDir?: string;
 }
 
 // Mistral Vibe's application rate-limit code, outside ACP.
@@ -170,6 +178,7 @@ function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterV2Options,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
   clineThinking?: (selection: ModelSelection) => string,
+  kiloLimits?: KiloContextLimits,
 ) {
   return (
     input: AcpAdapterV2RuntimeInput,
@@ -193,16 +202,29 @@ function makeAcpRegistryRuntime(
             }),
         ),
       );
+      const baseSpawn =
+        processEnvironment === undefined
+          ? resolved.spawn
+          : {
+              ...resolved.spawn,
+              env: { ...resolved.spawn.env, ...processEnvironment },
+            };
+      // Kilo learns the context windows its config leaves out, so it compacts before overflowing.
+      const kiloEnvironment =
+        kiloLimits === undefined ? {} : yield* kiloLimits.environmentFor(baseSpawn);
+      const spawn =
+        Object.keys(kiloEnvironment).length === 0
+          ? baseSpawn
+          : {
+              ...baseSpawn,
+              env: { ...baseSpawn.env, ...kiloEnvironment },
+              // Without an env of its own the child inherits the host's; keep that.
+              ...(baseSpawn.env === undefined ? { extendEnv: true } : {}),
+            };
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
-          spawn:
-            processEnvironment === undefined
-              ? resolved.spawn
-              : {
-                  ...resolved.spawn,
-                  env: { ...resolved.spawn.env, ...processEnvironment },
-                },
+          spawn,
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(
             (entry) => entry.slug,
@@ -301,6 +323,13 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       /^(?:mistral-)?vibe(?:-acp)?(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
+  const kiloLimits =
+    isKilo && options.contextLimitsCacheDir !== undefined
+      ? yield* makeKiloContextLimits({
+          cacheDir: options.contextLimitsCacheDir,
+          instanceId: options.instanceId,
+        })
+      : undefined;
   const runtimeOptions = isClaude
     ? {
         ...options,
@@ -432,7 +461,22 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       : {}),
     makeRuntime:
       options.makeRuntime ??
-      makeAcpRegistryRuntime(runtimeOptions, catalog, isCline ? readClineThinking : undefined),
+      makeAcpRegistryRuntime(
+        runtimeOptions,
+        catalog,
+        isCline ? readClineThinking : undefined,
+        kiloLimits,
+      ),
+    ...(kiloLimits === undefined
+      ? {}
+      : {
+          // A refusal naming the model's real window is kept for the next Kilo process.
+          observePromptError: (error: unknown, selection: ModelSelection | null) => {
+            const context = contextWindowFromError(promptErrorText(error));
+            if (context !== undefined && selection !== null)
+              kiloLimits.learn(selection.model, context);
+          },
+        }),
     ...(runtimeCoordinator === undefined
       ? {}
       : {
@@ -533,6 +577,7 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
         settings: { ...input.config, enabled: input.enabled },
         displayName: input.displayName,
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        contextLimitsCacheDir: (yield* ProviderHost.ProviderHost).paths.providerStatusCacheDir,
         selfInvocation,
         continuationRequests: yield* ProviderContinuationRequests.ProviderContinuationRequests,
         nativeLogging: (threadId) =>

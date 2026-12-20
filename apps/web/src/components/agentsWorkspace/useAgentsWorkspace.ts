@@ -1642,6 +1642,11 @@ export function useAgentsWorkspace(input: {
         writeState.current(dispatched);
       }
       const resolvedMode = resolveExecutionMode(agent, group);
+      if (firstTurn && group !== null) {
+        // The server gives a session its team tools only once the saved team names its thread.
+        // Unsaved, a new session (a recovery's fresh one, say) starts without team_handoff.
+        await saveNow().catch(() => undefined);
+      }
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
         input: {
@@ -1729,6 +1734,7 @@ export function useAgentsWorkspace(input: {
       hookInput.isGitRepo,
       hookInput.providers,
       markWorktreeRemoved,
+      saveNow,
       startBranchInKeptWorktree,
     ],
   );
