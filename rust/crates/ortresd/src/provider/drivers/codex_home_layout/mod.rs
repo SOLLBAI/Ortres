@@ -258,14 +258,11 @@ pub enum LinkState {
 }
 
 fn is_not_symlink_error(error: &io::Error) -> bool {
-    if error.kind() == io::ErrorKind::InvalidInput || error.raw_os_error() == Some(22) {
-        return true;
-    }
+    let not_symlink =
+        error.kind() == io::ErrorKind::InvalidInput || error.raw_os_error() == Some(22);
     #[cfg(windows)]
-    if error.raw_os_error() == Some(4390) {
-        return true;
-    }
-    false
+    let not_symlink = not_symlink || error.raw_os_error() == Some(4390);
+    not_symlink
 }
 
 struct ShadowInput<'a> {
