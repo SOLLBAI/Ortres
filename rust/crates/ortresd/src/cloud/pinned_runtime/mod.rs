@@ -10,6 +10,8 @@ pub const PINNED_RUNTIME_INSTALL_TIMEOUT_SECS: u64 = 10 * 60;
 pub const PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT_SECS: u64 = 60;
 pub const PINNED_RUNTIME_ARCHIVE_FILE: &str = "t3-runtime-archive";
 
+pub mod write_posix_launcher;
+
 #[derive(Debug, Clone)]
 pub struct PinnedRuntimePaths {
     pub version_dir: String,
