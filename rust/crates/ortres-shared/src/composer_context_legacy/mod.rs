@@ -2,6 +2,8 @@
 
 //! Port of `packages/shared/src/composerContextLegacy.ts` lines 1–307 (part 1: parsers and helpers).
 
+pub mod upgrade_legacy_context_message;
+
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
