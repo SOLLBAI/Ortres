@@ -173,6 +173,7 @@ mod net;
 mod no_copy_on_write;
 mod node_calls;
 mod older_settled;
+mod orchestration_get_native_child_work;
 #[path = "auth/payload_signer.rs"]
 mod payload_signer;
 #[path = "preview/pdf_document_navigation.rs"]
