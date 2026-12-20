@@ -3,8 +3,6 @@
 //! Declarations: trimOptionalString, isCommitSha, toIsoUtc, normalizeRefName, normalizeHost
 //! This file exists in repo but reimplemented with exact strings
 
-use regex::Regex;
-
 pub fn trim_optional_string(value: Option<&str>) -> Option<String> {
     match value {
         Some(s) => {
@@ -30,8 +28,8 @@ pub fn trim_optional_string_owned(value: String) -> Option<String> {
 
 pub fn is_commit_sha(value: &str) -> bool {
     // /^[0-9a-f]{4,40}$/i
-    let re = Regex::new(r"^[0-9a-f]{4,40}$").unwrap();
-    re.is_match(&value.to_lowercase())
+    let len = value.len();
+    (4..=40).contains(&len) && value.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 pub fn to_iso_utc(value: &str) -> String {
