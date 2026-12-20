@@ -2,7 +2,8 @@
 #![allow(private_interfaces)]
 #![allow(clippy::result_large_err, clippy::type_complexity)]
 
-pub mod shrink_png;
+pub mod frame_unanswered;
+pub mod net_error_codes;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -17,6 +18,8 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::preview::session_control::BrowserControlInterrupted;
+
+pub mod page_answer;
 
 const MAX_EVALUATION_BYTES: usize = 64_000;
 const MAX_VISIBLE_TEXT_LENGTH: usize = 20_000;
@@ -512,8 +515,8 @@ pub fn without_tree_data_payloads(tree: &str) -> String {
         .join("\n")
 }
 
-pub(crate) const SNAPSHOT_TIMEOUT_MS: u64 = 10_000;
-pub(crate) const FRAME_ANSWER_MS: u64 = 1_000;
+const SNAPSHOT_TIMEOUT_MS: u64 = 10_000;
+const FRAME_ANSWER_MS: u64 = 1_000;
 
 #[rustfmt::skip]
 const DOTTED_SCRIPT: &str = r#"(() => {

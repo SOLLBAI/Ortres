@@ -23,6 +23,8 @@ mod auth_mtls_pki;
 mod auth_policy;
 #[path = "auth/replay_markers.rs"]
 mod auth_replay_markers;
+#[path = "auth/server_secret_store.rs"]
+mod auth_server_secret_store;
 #[path = "auth/session_tokens.rs"]
 mod auth_session_tokens;
 #[path = "auth/transport_security.rs"]
@@ -76,6 +78,10 @@ mod forge {
     pub mod ssh {
         pub mod errors;
     }
+    pub mod tailscale {
+        #[allow(clippy::module_inception)]
+        pub mod tailscale;
+    }
     pub mod source_control_azure_devops {
         pub mod server_azure_dev_ops_change_request_template;
         #[path = "server_azure_dev_ops_issue_json/mod.rs"]
@@ -113,6 +119,8 @@ mod forge {
     }
     pub mod source_control_gitlab {
         pub mod server_git_lab_auth_status;
+        #[path = "server_git_lab_merge_request_json/mod.rs"]
+        pub mod server_git_lab_merge_request_json;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
@@ -120,6 +128,8 @@ mod forge {
     pub mod source_control_forgejo {
         #[path = "server_forgejo_change_request_template.rs"]
         pub mod server_forgejo_change_request_template;
+        #[path = "server_forgejo_cli/mod.rs"]
+        pub mod server_forgejo_cli;
         pub mod server_forgejo_required_checks;
         pub mod shared_icon;
     }
@@ -129,6 +139,9 @@ mod forge {
     pub mod issue_tracker_vikunja {
         pub mod server_vikunja_api;
         pub mod shared_issue_url;
+    }
+    pub mod secret_provider_onepassword {
+        pub mod shared_definition;
     }
 }
 mod git;
@@ -198,6 +211,9 @@ mod process_runner;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
+    #[path = "project_clone_tracker.rs"]
+    pub mod project_clone_tracker;
+    pub mod worktree_container;
 }
 mod project_shells;
 mod preview {
@@ -227,15 +243,22 @@ mod provider {
     pub mod codex_managed_token_protocol;
     #[path = "codex_model_catalog.rs"]
     pub mod codex_model_catalog;
+    #[path = "harness_discovery/mod.rs"]
+    pub mod harness_discovery;
     pub mod drivers {
+        pub mod claude_executable;
         pub mod claude_skill_dispatch;
         #[path = "codex_home_layout/mod.rs"]
         pub mod codex_home_layout;
     }
     #[path = "document_text.rs"]
     pub mod document_text;
+    #[path = "project_settings_override_sweep.rs"]
+    pub mod project_settings_override_sweep;
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
+    #[path = "provider_maintenance_command_coordinator.rs"]
+    pub mod provider_maintenance_command_coordinator;
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     #[path = "unavailable_provider_snapshot.rs"]
@@ -256,6 +279,7 @@ mod reset_credit_coordinator;
 #[path = "resource_monitor/resource_attribution.rs"]
 mod resource_attribution;
 mod resource_monitor {
+    #[path = "host_resources.rs"]
     pub mod host_resources;
     pub mod model;
     pub mod native_monitor_client;
@@ -309,12 +333,17 @@ mod speech {
 mod codex_usage_history;
 #[path = "vcs/git_index_stat.rs"]
 mod git_index_stat;
+#[path = "vcs/remove_empty_directory.rs"]
+mod remove_empty_directory;
 #[path = "environment/server_environment_label.rs"]
 mod server_environment_label;
 #[path = "environment/server_environment_machine.rs"]
 mod server_environment_machine;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
+mod agent_assets {
+    pub mod skill_library;
+}
 #[path = "utils/subscribe_before_snapshot.rs"]
 mod subscribe_before_snapshot;
 mod task_detail;
@@ -339,7 +368,9 @@ mod turn_item;
 mod usage_aggregator;
 mod usage_antigravity;
 mod issue {
+    pub mod issue_tracker_connections;
     pub mod issue_tracker_host_live;
+    pub mod issue_tracker_registry;
 }
 mod usage_claude;
 mod usage_codex;
@@ -357,6 +388,8 @@ mod usage_scan_cache;
 mod usage_service;
 mod usage_summary;
 mod usage_transcript;
+#[path = "vcs/vcs_automatic_fetch_interval.rs"]
+mod vcs_automatic_fetch_interval;
 mod vcs_branch;
 #[path = "vcs/vcs_project_config.rs"]
 mod vcs_project_config;
@@ -452,6 +485,7 @@ struct Prepared {
     secret: String,
     ortresd_url: String,
     vcs: Arc<vcs_branch::VcsState>,
+    lifecycle: server_lifecycle_events::ServerLifecycleEvents,
     servers: tokio::task::JoinSet<std::io::Result<()>>,
 }
 
@@ -465,17 +499,20 @@ async fn prepare() -> anyhow::Result<Prepared> {
     let ortresd_listener = TcpListener::bind("127.0.0.1:0").await?;
     let ortresd_url = internal::url(ortresd_listener.local_addr()?);
     let vcs = Arc::new(vcs_branch::VcsState::default());
+    let lifecycle = server_lifecycle_events::layer();
     let mut servers = tokio::task::JoinSet::new();
     servers.spawn(internal::serve(
         ortresd_listener,
         secret.clone(),
         vcs.clone(),
+        lifecycle.clone(),
     ));
     Ok(Prepared {
         internal_port,
         secret,
         ortresd_url,
         vcs,
+        lifecycle,
         servers,
     })
 }
@@ -587,6 +624,7 @@ async fn serve(
         marketplace: Arc::new(listen.marketplace.clone()),
         search_indexes: Arc::default(),
         vcs,
+        lifecycle: prepared.lifecycle.clone(),
     });
     let app = Router::new()
         .fallback(proxy::handle)
@@ -694,6 +732,8 @@ mod server_forgejo_pull_requests;
 mod server_git_lab_change_request_template;
 #[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
 mod server_git_lab_issue_json;
+#[path = "forge/source_control_gitlab/server_git_lab_merge_requests.rs"]
+mod server_git_lab_merge_requests;
 #[path = "forge/source_control_core/server_issue_tracker.rs"]
 mod server_issue_tracker;
 #[path = "forge/source_control_core/server_pull_request_checks.rs"]

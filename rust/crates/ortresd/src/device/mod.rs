@@ -6,3 +6,4 @@ pub mod device_hub_operations;
 pub mod device_toolchain;
 pub mod eas_project_id;
 pub mod expo_api;
+pub mod simlock_device_host;
