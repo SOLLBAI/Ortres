@@ -73,6 +73,7 @@ pub mod provider_acp_registry {
     pub mod server_mcp_transport;
     pub mod server_omp_acp;
 }
+pub mod provider_adapter_input;
 pub mod provider_core;
 pub mod provider_cursor {
     //! Ports of `packages/provider-cursor/src/server/` small files.
