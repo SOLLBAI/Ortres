@@ -78,6 +78,14 @@ mod forge {
         pub mod server_azure_dev_ops_change_request_template;
         #[path = "server_azure_dev_ops_issue_json/mod.rs"]
         pub mod server_azure_dev_ops_issue_json;
+        #[path = "server_azure_dev_ops_issue_json/to_reactions.rs"]
+        pub mod server_azure_dev_ops_issue_json_to_reactions;
+        pub mod server_azure_dev_ops_pull_requests;
+        pub mod shared_icon;
+    }
+    pub mod source_control_bitbucket {
+        pub mod server_bitbucket_pull_request_json;
+        pub mod server_bitbucket_pull_requests;
         pub mod shared_icon;
     }
     pub mod source_control_gitcafe {
@@ -276,8 +284,6 @@ mod settings_nested;
 mod settings_plain;
 #[path = "secrets/settings_secret_value.rs"]
 mod settings_secret_value;
-#[path = "forge/source_control_bitbucket/shared_icon.rs"]
-mod shared_icon;
 mod shell_snapshot_rpcs;
 mod sidecar;
 mod socket;
@@ -654,6 +660,8 @@ mod server_azure_dev_ops_diff;
 mod server_diff_file_revisions;
 #[path = "forge/secret_provider_core/server_driver.rs"]
 mod server_driver;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_request_json.rs"]
+mod server_forgejo_pull_request_json;
 #[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
 mod server_forgejo_pull_requests;
 #[path = "forge/source_control_gitlab/server_git_lab_change_request_template.rs"]
