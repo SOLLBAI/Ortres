@@ -127,6 +127,8 @@ pub mod runtime_instructions;
 pub mod semver;
 #[path = "provider_acp/server_acp_session_router/mod.rs"]
 pub mod server_acp_session_router;
+#[path = "provider_pi/server_adapter_tool_output.rs"]
+pub mod server_adapter_tool_output;
 #[path = "provider_core/server_attachment_prompt.rs"]
 pub mod server_attachment_prompt;
 #[path = "provider_pi/server_cache_compaction_extension_source.rs"]
