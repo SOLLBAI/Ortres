@@ -32,6 +32,8 @@ mod auth_utils;
 mod cloud {
     #[path = "config.rs"]
     pub mod config;
+    #[path = "environment_keys.rs"]
+    pub mod environment_keys;
     pub mod pinned_runtime;
     #[path = "relay_client_ledger.rs"]
     pub mod relay_client_ledger;
