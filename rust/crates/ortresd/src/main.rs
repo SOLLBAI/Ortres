@@ -361,6 +361,7 @@ mod workflows {
 }
 mod workspace;
 mod worktree_thread_ids;
+mod worktrees_directory;
 
 use anyhow::{Context, bail};
 use axum::Router;
