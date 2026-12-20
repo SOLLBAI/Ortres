@@ -2,8 +2,6 @@
 //! Port of apps/server/src/vcs/CheckoutCloner.ts 81 lines
 //! Declarations: CheckoutCloneError, CheckoutCloner, layer
 
-use std::path::Path;
-
 #[derive(Debug, Clone)]
 pub struct CheckoutCloneError {
     pub source: String,
@@ -109,6 +107,7 @@ pub fn layer() -> CheckoutCloner {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
