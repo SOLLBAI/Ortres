@@ -472,7 +472,7 @@ pub fn reset_at_from(text: &str, now_ms: Option<i64>) -> Option<String> {
             reset_at: Some(&timestamp),
             ..ProviderFailureInput::default()
         });
-        if failure.reset_at.is_some() {
+        if matches!(failure.reset_at, Some(Some(_))) {
             return Some(timestamp);
         }
     }

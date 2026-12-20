@@ -22,6 +22,7 @@ use fff_search::{
 };
 use futures::future::{BoxFuture, Shared};
 use futures::{FutureExt, StreamExt};
+use ortres_fs::collation::{Unsortable, check_sortable};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -273,8 +274,14 @@ pub fn is_valid_list_input(payload: &Value) -> bool {
         && payload.get("directoryPath").is_none_or(Value::is_null)
 }
 
-/// `WorkspaceEntries.list` without `directoryPath`.
-pub async fn list(indexes: &Arc<Indexes>, git: &str, home: &str, cwd: &str) -> Option<Found> {
+/// `WorkspaceEntries.list` without `directoryPath`. `Some(Err(Unsortable))` when a path may
+/// sort unlike Node's collation.
+pub async fn list(
+    indexes: &Arc<Indexes>,
+    git: &str,
+    home: &str,
+    cwd: &str,
+) -> Option<Result<Found, Unsortable>> {
     let cwd_input = js_trim(cwd).to_string();
     let home = home.to_string();
     let cwd =
@@ -907,7 +914,7 @@ impl Index {
     /// `WorkspaceSearchIndex.list`: the whole index with folder ancestors, sorted by
     /// `localeCompare`. A stable sort, like JavaScript's, so paths ICU ranks equal keep
     /// fff's order.
-    async fn list(self: &Arc<Self>) -> Option<Found> {
+    async fn list(self: &Arc<Self>) -> Option<Result<Found, Unsortable>> {
         let collator = ortres_fs::browse::COLLATOR.as_ref()?;
         let incomplete = self.initial_scan_timed_out && self.is_scanning().await;
         let page = self.search_visible(Mode::Mixed, "", PAGE_SIZE).await?;
@@ -922,10 +929,13 @@ impl Index {
                 .chain(symlinks)
                 .collect(),
         );
+        if let Err(unsortable) = check_sortable(entries.iter().map(|entry| entry.path.as_str())) {
+            return Some(Err(unsortable));
+        }
         entries.sort_by(|left, right| collator.compare(&left.path, &right.path));
         let truncated = incomplete || mapped.truncated || entries.len() > MAX_ENTRIES;
         entries.truncate(MAX_ENTRIES);
-        Some(Found { entries, truncated })
+        Some(Ok(Found { entries, truncated }))
     }
 
     async fn search_names(
@@ -1802,7 +1812,10 @@ mod tests {
         std::fs::write(root.join("_b.md"), "x").expect("write");
         let indexes = Arc::new(Indexes::default());
         let cwd = root.to_string_lossy().into_owned();
-        let listed = list(&indexes, "git", "", &cwd).await.expect("answered");
+        let listed = list(&indexes, "git", "", &cwd)
+            .await
+            .expect("answered")
+            .expect("sortable");
         let paths: Vec<(&str, Kind)> = listed
             .entries
             .iter()
@@ -1819,6 +1832,11 @@ mod tests {
             ]
         );
         assert!(!listed.truncated);
+
+        // A path icu4x may order unlike Node (here Han) leaves the whole listing to Node.
+        std::fs::write(root.join("文档.md"), "x").expect("write");
+        let indexes = Arc::new(Indexes::default());
+        assert_eq!(list(&indexes, "git", "", &cwd).await, Some(Err(Unsortable)));
     }
 
     #[tokio::test]

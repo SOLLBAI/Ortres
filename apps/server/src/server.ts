@@ -171,6 +171,8 @@ import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
+import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
+import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
 import * as OrtresdNodeRequests from "./ortresd/OrtresdNodeRequests.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -590,6 +592,20 @@ const layerReview = ReviewService.layer.pipe(
   Layer.provideMerge(layerVcsDriverRegistry),
 );
 
+const layerTaskFolders = TaskFolders.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      TaskFolderStore.layer,
+      LayoutCommandApprovals.layer,
+      ManagedPolicy.layer,
+      ProjectStore.layer,
+      ProjectionStoreV2.layer,
+      VcsProcess.layer,
+    ),
+  ),
+  Layer.provide(layerGitWorkflow),
+);
+
 const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(VcsProjectConfig.layer),
   Layer.provideMerge(layerVcsDriverRegistry),
@@ -605,11 +621,17 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(
     OrtresdNodeRequests.layerFromEnvironment.pipe(
       Layer.provide(layerGitWorkflow),
+      // The same task folders the runtime uses: layers memoize by reference.
+      Layer.provide(layerTaskFolders),
       Layer.provide(
         VcsStatusBroadcaster.layerAutoPullPolicy.pipe(Layer.provide(ProjectStore.layer)),
       ),
     ),
   ),
+  // Empty until `OrtresdCheckoutGuard.layerRegister`, next to the runtime, fills it.
+  Layer.provideMerge(OrtresdCheckoutGuard.layer),
+  // Empty until `OrtresdUsagePlan.layerRegister`, next to the runtime, fills it.
+  Layer.provideMerge(OrtresdUsagePlan.layer),
   Layer.provideMerge(
     VcsStatusBroadcaster.layerFromEnvironment.pipe(
       Layer.provide(layerGitWorkflow),
@@ -717,20 +739,6 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
       };
     });
   }),
-);
-
-const layerTaskFolders = TaskFolders.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      TaskFolderStore.layer,
-      LayoutCommandApprovals.layer,
-      ManagedPolicy.layer,
-      ProjectStore.layer,
-      ProjectionStoreV2.layer,
-      VcsProcess.layer,
-    ),
-  ),
-  Layer.provide(layerGitWorkflow),
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
@@ -864,6 +872,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
+  // Gives ortresd `assertCheckoutIdle`, which needs the runtime's ThreadManagementService.
+  OrtresdCheckoutGuard.layerRegister,
+  // Gives ortresd the usage service's cold state and the live registries' local models.
+  OrtresdUsagePlan.layerRegister,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
 )
@@ -1008,7 +1020,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(ExternalLauncher.layer),
   Layer.provideMerge(RemoteOpenTargets.layer),
   Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
-  Layer.provideMerge(ServerLifecycleEvents.layer),
+  Layer.provideMerge(ServerLifecycleEvents.layerFromEnvironment),
   // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
   // fetch interval goes in context here, before the first build captures it.
   Layer.provideMerge(VcsAutomaticFetchInterval.layer.pipe(Layer.provide(layerServerSettings))),

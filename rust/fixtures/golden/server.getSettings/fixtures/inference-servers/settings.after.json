@@ -1,0 +1,62 @@
+{
+  "projectSettingsFolded": true,
+  "idleCompaction": "onReturn",
+  "providerInstances": {
+    "linked": {
+      "driver": "opencode",
+      "inferenceServerId": "local",
+      "enabled": false
+    },
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    }
+  },
+  "inferenceServers": {
+    "local": {
+      "displayName": "Local",
+      "baseUrl": "http://127.0.0.1:59401/v1",
+      "apiKey": "••••••",
+      "enabled": true,
+      "maxConcurrency": 2,
+      "fallbackServerId": "backup",
+      "watchdog": {
+        "enabled": false
+      },
+      "thinkingLevels": [
+        "low",
+        "high"
+      ]
+    },
+    "backup": {
+      "baseUrl": "http://127.0.0.1:59402/v1",
+      "apiKey": {
+        "provider": "vault",
+        "reference": "op://Fake/backup/key"
+      },
+      "enabled": false,
+      "watchdog": {}
+    },
+    "nofile": {
+      "baseUrl": "http://127.0.0.1:59403/v1",
+      "apiKey": "••••••",
+      "enabled": false
+    },
+    "empty": {
+      "baseUrl": "http://127.0.0.1:59404/v1",
+      "apiKey": "••••••",
+      "enabled": false
+    },
+    "bare": {
+      "baseUrl": "http://127.0.0.1:59405/v1",
+      "apiKey": "",
+      "enabled": false
+    },
+    "blank": {
+      "baseUrl": "http://127.0.0.1:59406/v1",
+      "apiKey": "",
+      "enabled": false,
+      "thinkingLevels": []
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "error": {
+    "_tag": "OrchestrationV2GetThreadProjectionError",
+    "threadId": "fmissing",
+    "message": "Failed to load orchestration V2 thread fmissing",
+    "cause": {
+      "name": "OrchestratorProjectionError",
+      "message": "Failed to load orchestration projection for thread fmissing.",
+      "cause": {
+        "name": "ProjectionStoreThreadNotFoundError",
+        "message": "No orchestration projection exists for thread nosuch."
+      }
+    }
+  }
+}

@@ -24,9 +24,10 @@
 [![License](https://img.shields.io/github/license/SOLLBAI/Ortres?color=DDD7E9&labelColor=0B0A10&style=flat-square)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-user%20guide-A78BFA?labelColor=0B0A10&style=flat-square)](docs/user/install.md)
 
-**Ortres** unifies Codex, Claude Code, Cursor, OpenCode, Pi and other AI coding harnesses in a single workspace.<br>
-Run each one on the subscription you already pay for, or on models on your own hardware.<br>
-Open source, and it sends no telemetry at all.
+**Ortres** lets you build a team of AI agents from different harnesses (Codex, Claude Code, Cursor, OpenCode, Pi and more) and run them as one.<br>
+A manager agent splits the work and hands it out; members on different harnesses work in parallel and report back.<br>
+Each agent runs on the subscription you already pay for, or on models on your own hardware.<br>
+Open source, no telemetry. Ortres itself is built this way, by a team of agents from several platforms.
 
 </div>
 
@@ -77,12 +78,6 @@ A request to the team goes to its manager, who replies with what it did and how 
 [Download for Windows](https://github.com/SOLLBAI/Ortres/releases/latest) · [All releases →](https://github.com/SOLLBAI/Ortres/releases)
 
 </div>
-
-<br>
-
-> **Built by** two K23 students at [Ho Chi Minh City University of Technology and Engineering](https://hcmute.edu.vn/en) (HCMUTE).
->
-> <sub>Ortres is a fork of [T3 Code](https://github.com/pingdotgg/t3code), not affiliated with or endorsed by T3 Tools, Inc. It drops telemetry and connects Claude Code, Codex and the other harnesses on your machine automatically.</sub>
 
 <br>
 
@@ -294,6 +289,14 @@ Linked providers send their requests through Ortres, which:
 </a>
 
 </details>
+
+## Credits
+
+> **Built by** a group of students at [Ho Chi Minh City University of Technology and Engineering](https://hcmute.edu.vn/en) (HCMUTE), working with a team of AI agents.
+>
+> Agents from different platforms (Claude Code, Codex, Kilo Code, OpenCode and others) plan, write, review and ship Ortres side by side, coordinated by Ortres's own agent teams: a manager hands out the issues, members work in parallel, and the students steer and merge.
+>
+> <sub>Ortres is a fork of [T3 Code](https://github.com/pingdotgg/t3code), not affiliated with or endorsed by T3 Tools, Inc. It drops telemetry and connects Claude Code, Codex and the other harnesses on your machine automatically.</sub>
 
 ## License
 

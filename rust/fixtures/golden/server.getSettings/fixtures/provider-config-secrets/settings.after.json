@@ -1,0 +1,57 @@
+{
+  "projectSettingsFolded": true,
+  "idleCompaction": "onReturn",
+  "providerInstances": {
+    "agy": {
+      "driver": "antigravity",
+      "enabled": false,
+      "config": {
+        "authMethod": "apiKey",
+        "apiKey": "••••••",
+        "binaryPath": "/fake/agy"
+      }
+    },
+    "agyref": {
+      "driver": "antigravity",
+      "enabled": false,
+      "config": {
+        "apiKey": {
+          "provider": "vault",
+          "reference": "op://Fake/agy/key"
+        }
+      }
+    },
+    "agynofile": {
+      "driver": "antigravity",
+      "enabled": false,
+      "config": {
+        "apiKey": "••••••"
+      }
+    },
+    "agyblank": {
+      "driver": "antigravity",
+      "enabled": false,
+      "config": {
+        "apiKey": ""
+      }
+    },
+    "oc": {
+      "driver": "opencode",
+      "enabled": false,
+      "config": {
+        "serverUrl": "http://127.0.0.1:4096",
+        "serverPassword": {
+          "ref.example.test": {
+            "provider": "vault",
+            "reference": "op://Fake/oc/password"
+          },
+          "host.example.test": "••••••"
+        }
+      }
+    },
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    }
+  }
+}

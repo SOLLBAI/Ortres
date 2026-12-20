@@ -218,7 +218,7 @@ fn base64url_code(byte: u8) -> Option<u8> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use std::sync::Arc;
@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn hashes_secrets_longer_than_the_block_size() {
-        let signer = from_secret(&vec![b'k'; 100]).expect("signer");
+        let signer = from_secret(&[b'k'; 100]).expect("signer");
         assert_eq!(
             signer.sign("long key").unwrap(),
             "WQPu3v4Luj8VtlhxXkHXHxhIc5vd8Z5JfpaN9XI9zVY"

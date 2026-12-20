@@ -1,0 +1,18 @@
+{
+  "projectSettingsFolded": true,
+  "idleCompaction": "onReturn",
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    }
+  },
+  "textGenerators": {
+    "inline": {
+      "kind": "anthropic",
+      "baseUrl": "https://inline.example.test",
+      "apiKey": "••••••",
+      "enabled": false
+    }
+  }
+}

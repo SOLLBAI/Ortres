@@ -236,6 +236,7 @@ describe("DesktopSettings", () => {
           wslBackendEnabled: false,
           wslOnly: false,
           wslDistro: null,
+          experimentalOrtresd: "default",
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
     ),
@@ -390,6 +391,7 @@ describe("DesktopSettings", () => {
           wslBackendEnabled: false,
           wslOnly: false,
           wslDistro: null,
+          experimentalOrtresd: "default",
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
       { appVersion: "0.0.17-nightly.20260415.1" },
@@ -420,6 +422,7 @@ describe("DesktopSettings", () => {
           wslBackendEnabled: false,
           wslOnly: false,
           wslDistro: null,
+          experimentalOrtresd: "default",
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
       { appVersion: "0.0.17-nightly.20260415.1" },
@@ -497,6 +500,45 @@ describe("DesktopSettings", () => {
         const loaded = yield* settings.load;
         assert.equal(loaded.wslBackendEnabled, true);
         assert.equal(loaded.wslDistro, "Ubuntu-22.04");
+      }),
+    ),
+  );
+
+  it.effect("reads experimental.ortresd and keeps it through other writes", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+
+        assert.equal((yield* settings.load).experimentalOrtresd, "default");
+        for (const [document, expected] of [
+          [`{ "experimental": { "ortresd": "maybe" } }`, "default"],
+          [`{ "experimental": "on" }`, "default"],
+          [`{ "experimental": { "ortresd": "on" } }`, "on"],
+          [`{ "experimental": { "ortresd": "off" }, "wslOnly": true }`, "off"],
+        ] as const) {
+          yield* fileSystem.writeFileString(environment.desktopSettingsPath, `${document}\n`);
+          assert.equal((yield* settings.load).experimentalOrtresd, expected, document);
+        }
+
+        // Nothing sets it from the app yet, so another write must not drop the hand-set value.
+        yield* settings.setServerExposureMode("network-accessible");
+        assert.include(
+          yield* fileSystem.readFileString(environment.desktopSettingsPath),
+          `"experimental":{"ortresd":"off"}`,
+        );
+        yield* fileSystem.writeFileString(
+          environment.desktopSettingsPath,
+          `{ "experimental": { "ortresd": "default" } }\n`,
+        );
+        assert.equal((yield* settings.load).experimentalOrtresd, "default");
+        yield* settings.setServerExposureMode("network-accessible");
+        assert.notInclude(
+          yield* fileSystem.readFileString(environment.desktopSettingsPath),
+          "experimental",
+        );
       }),
     ),
   );

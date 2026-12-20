@@ -1,7 +1,15 @@
 /* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync -- Workspace state persists to localStorage and ticks on a timer outside React. */
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { squashAtomCommandFailure } from "@ortres/client-runtime/state/runtime";
 import { TEAM_WORKSPACE_STATE_MAX_LENGTH, type ServerProvider } from "@ortres/contracts";
@@ -81,7 +89,7 @@ import {
   preparedTurn,
   providerChangedForSession,
   providerSwitchSummary,
-  repliesTurnText,
+  repliesBlock,
   inboxTurn,
   failedRequestForAgent,
   interruptedMembers,
@@ -97,6 +105,7 @@ import {
   settleGroupRequest,
   standaloneTurnText,
   startGroupRequest,
+  resumeMembers,
   stoppedTaskIds,
   teamChatStopReason,
   TEAM_CANCEL_STOP_REASON,
@@ -194,6 +203,7 @@ import {
   type WorkspaceSaveScheduler,
 } from "./workspaceSave";
 import { applyTeamCancels, type TeamCancel } from "./teamCancel";
+import { isTeamHeldSinceStart, startupHoldScope, teamStartupHold } from "./teamStartupHold";
 import {
   addAgentToWorkspace,
   removeAgentsFromWorkspace,
@@ -282,6 +292,39 @@ export function useAgentsWorkspace(input: {
   // Work a reload left behind waits for the server copy and a settled Git status: dispatching
   // before either loads sends a stale queued task and starts the session outside a worktree.
   const restoredWorkReady = serverReady && hookInput.gitStatusResolved === true;
+  // Nothing a team left behind starts when the app opens: every team that exists then waits for
+  // the user's Continue all (or Continue, Resume, Retry, or a new message) before any queued task,
+  // wake, retry or hand-off goes out. See teamStartupHold.
+  const holdScope = startupHoldScope(input.environmentId, input.projectId);
+  // Re-renders when a team is let go, so heldTeamIds below is current.
+  useSyncExternalStore(teamStartupHold.subscribe, teamStartupHold.version);
+  const isTeamHeld = useCallback(
+    (groupId: string) =>
+      isTeamHeldSinceStart(teamStartupHold, holdScope, stateRef.current, groupId),
+    [holdScope],
+  );
+  /** What a held team's settled runs would have started (hand-offs, report-backs, take-overs). */
+  const heldFollowUps = useRef(new Map<string, Array<() => void>>());
+  const [heldFollowUpCounts, setHeldFollowUpCounts] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
+  const countHeldFollowUps = useCallback(() => {
+    setHeldFollowUpCounts(
+      new Map([...heldFollowUps.current].map(([groupId, runs]) => [groupId, runs.length])),
+    );
+  }, []);
+  /** Runs `run` now, or once the user lets a held team go. */
+  const holdFollowUp = useCallback(
+    (groupId: string, run: () => void) => {
+      if (!isTeamHeld(groupId)) {
+        run();
+        return;
+      }
+      heldFollowUps.current.set(groupId, [...(heldFollowUps.current.get(groupId) ?? []), run]);
+      countHeldFollowUps();
+    },
+    [countHeldFollowUps, isTeamHeld],
+  );
   /** Conversations whose server history has messages older than the page the browser holds. */
   const [olderConversations, setOlderConversations] = useState<ReadonlySet<string>>(new Set());
   const olderConversationsRef = useRef(olderConversations);
@@ -430,6 +473,10 @@ export function useAgentsWorkspace(input: {
     reportFailure: false,
   });
   const interruptThreadTurnRef = useRef(interruptThreadTurn);
+  // The latest queue dispatch, for callbacks declared before it (a member's Resume).
+  const dispatchQueueRef = useRef<(groupId: string) => void>(() => undefined);
+  // The latest release of a team held since the app started (see teamStartupHold).
+  const releaseTeamRef = useRef<(groupId: string) => void>(() => undefined);
   // The latest settle, for runs a manager's cancel ends from inside a settle.
   const settleGroupSessionRequestRef = useRef<
     (requestId: string, outcome: { succeeded: boolean; text: string; status?: string }) => void
@@ -615,6 +662,8 @@ export function useAgentsWorkspace(input: {
           refName: branch as never,
           startPoint: startPoint as never,
           switchRef: true,
+          // The last task's build output (cargo's target can reach gigabytes) is not this task's.
+          clearCaches: true,
         },
       });
       if (created._tag !== "Success") return forget();
@@ -1058,6 +1107,13 @@ export function useAgentsWorkspace(input: {
     if (next === current) return next;
     stateRef.current = next;
     writeState.current(next);
+    // A resumed member takes the next queued task now, not at the team's next event. Resume is
+    // the user letting the team work, so a team held since the app started is let go too.
+    const before = current.agents.find((candidate) => candidate.id === id);
+    if (patch.pausedByUser === false && before?.pausedByUser === true && before.groupId !== null) {
+      releaseTeamRef.current(before.groupId);
+      dispatchQueueRef.current(before.groupId);
+    }
     return next;
   }, []);
 
@@ -1164,19 +1220,24 @@ export function useAgentsWorkspace(input: {
     });
   }, []);
 
-  const groupAgents = useCallback((ids: ReadonlyArray<string>, name: string, color: string) => {
-    const group: WorkspaceGroup = { id: newId(), name, color, collapsed: false };
-    writeState.current((current) =>
-      enforceTeamManagers({
-        ...current,
-        groups: [...current.groups, group],
-        agents: current.agents.map((agent) =>
-          ids.includes(agent.id) ? { ...agent, groupId: group.id } : agent,
-        ),
-        updatedAt: nowIso(),
-      }),
-    );
-  }, []);
+  const groupAgents = useCallback(
+    (ids: ReadonlyArray<string>, name: string, color: string) => {
+      const group: WorkspaceGroup = { id: newId(), name, color, collapsed: false };
+      // A team made in this app session has nothing left from before to hold.
+      teamStartupHold.release(holdScope, group.id);
+      writeState.current((current) =>
+        enforceTeamManagers({
+          ...current,
+          groups: [...current.groups, group],
+          agents: current.agents.map((agent) =>
+            ids.includes(agent.id) ? { ...agent, groupId: group.id } : agent,
+          ),
+          updatedAt: nowIso(),
+        }),
+      );
+    },
+    [holdScope],
+  );
 
   /**
    * Soft-deletes the team; its members stay attached until the undo window ends. With
@@ -1327,6 +1388,8 @@ export function useAgentsWorkspace(input: {
       /** The message itself; the team context is added in front when the session needs it. */
       text: string;
       heading: string | undefined;
+      /** Replies that came in since the agent's last turn (repliesBlock), read before the message. */
+      replies?: string;
       at: string;
       /** Sent exactly as written, without the team context (a `/compact` command). */
       raw?: boolean;
@@ -1501,7 +1564,7 @@ export function useAgentsWorkspace(input: {
       let turnText: string;
       let rosterKey: string | undefined;
       if (input.raw === true) {
-        turnText = input.text;
+        turnText = input.replies ? `${input.replies}\n\n${input.text}` : input.text;
       } else if (group === null) {
         turnText = standaloneTurnText({
           agent,
@@ -1509,6 +1572,7 @@ export function useAgentsWorkspace(input: {
           firstTurn,
           heading: input.heading,
           carryover: input.carryover,
+          replies: input.replies,
         });
       } else {
         const turn = sessionTurnText({
@@ -1537,6 +1601,7 @@ export function useAgentsWorkspace(input: {
           movedToSharedFolder,
           carryover: input.carryover,
           reintroduce: input.reintroduce,
+          replies: input.replies,
         });
         turnText = turn.text;
         rosterKey = turn.rosterKey;
@@ -1800,8 +1865,7 @@ export function useAgentsWorkspace(input: {
         threadId,
         firstTurn,
         turnMessageId,
-        text: repliesTurnText(
-          agent.pendingReplies,
+        text:
           handedOutBy === undefined
             ? input.text
             : handoffTurnText(
@@ -1812,7 +1876,8 @@ export function useAgentsWorkspace(input: {
                   .filter((member) => member.id !== handedOutBy.id)
                   .map((member) => member.name),
               ),
-        ),
+        // The replies come first; the message keeps its own label after them.
+        replies: repliesBlock(agent.pendingReplies),
         // Say who is talking: a member's session must not take a hand-off for the user's words.
         heading: turnHeading({ fromName: handedOutBy?.name, hidden: input.hidden === true }),
         at,
@@ -1863,13 +1928,16 @@ export function useAgentsWorkspace(input: {
       );
       if (failed === undefined) return false;
       if (failedRequestForAgent(current, failed.agentId)?.id !== failed.id) return false;
-      return sendGroupRequest({
+      const sent = sendGroupRequest({
         groupId: failed.groupId,
         agentId: failed.agentId,
         text: failed.text,
         hidden: true,
         retriesRequestId: failed.id,
       });
+      // Retry is the user letting the team work again.
+      releaseTeamRef.current(failed.groupId);
+      return sent;
     },
     [sendGroupRequest],
   );
@@ -2030,12 +2098,15 @@ export function useAgentsWorkspace(input: {
       const delayMs = replyDelaySeconds(group) * 1000;
       if (delayMs <= 0) {
         void sendGroupRequest(input);
+        // The user's own message lets a team held since the app started work again.
+        releaseTeamRef.current(input.groupId);
         return;
       }
       const next = queueBatchedMessage(current, { ...input, id: newId(), at: nowIso() });
       stateRef.current = next;
       writeState.current(next);
       scheduleGroupBatch(input.groupId, input.agentId, delayMs);
+      releaseTeamRef.current(input.groupId);
     },
     [scheduleGroupBatch, sendGroupRequest],
   );
@@ -2079,6 +2150,8 @@ export function useAgentsWorkspace(input: {
       for (const batch of pendingBatches(stateRef.current)) {
         if (batch.groupId === groupId) flushGroupBatch(batch.groupId, batch.agentId);
       }
+      // Send now is the user's own message going out.
+      releaseTeamRef.current(groupId);
     },
     [flushGroupBatch],
   );
@@ -2131,7 +2204,8 @@ export function useAgentsWorkspace(input: {
     const timers = batchTimers.current;
     for (const batch of pendingBatches(stateRef.current)) {
       const group = stateRef.current.groups.find((candidate) => candidate.id === batch.groupId);
-      if (group === undefined) continue;
+      // A team held since the app started sends them when the user lets it go.
+      if (group === undefined || isTeamHeld(batch.groupId)) continue;
       const deadline = batchDeadline(batch.lastAt, replyDelaySeconds(group));
       scheduleGroupBatch(batch.groupId, batch.agentId, deadline - Date.now());
     }
@@ -2139,7 +2213,7 @@ export function useAgentsWorkspace(input: {
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
     };
-  }, [restoredWorkReady, scheduleGroupBatch]);
+  }, [isTeamHeld, restoredWorkReady, scheduleGroupBatch]);
 
   /** What changes an asker's turn: whether members work in worktrees, so it merges their branches. */
   const inboxOptions = useCallback(
@@ -2178,6 +2252,8 @@ export function useAgentsWorkspace(input: {
    */
   const wakeAsker = useCallback(
     (turn: InboxTurn) => {
+      // A team held since the app started wakes no one; letting it go reads every inbox again.
+      if (isTeamHeld(turn.groupId)) return;
       const key = batchKey(turn.groupId, turn.agentId);
       const group = stateRef.current.groups.find((candidate) => candidate.id === turn.groupId);
       const delayMs = group === undefined ? 0 : managerWakeDelaySeconds(group) * 1000;
@@ -2212,7 +2288,7 @@ export function useAgentsWorkspace(input: {
       );
       setPendingManagerWakes(wakeTimers.current.size);
     },
-    [inboxOptions, sendGroupRequest],
+    [inboxOptions, isTeamHeld, sendGroupRequest],
   );
 
   useEffect(() => {
@@ -2233,6 +2309,8 @@ export function useAgentsWorkspace(input: {
       const group = current.groups.find((candidate) => candidate.id === groupId);
       const managerId = group?.deputyId;
       if (group === undefined || managerId == null || isGroupDeleted(group)) return;
+      // Queued work waits while the team is held since the app started.
+      if (isTeamHeld(groupId)) return;
       const picks = queueDispatch(current, {
         groupId,
         managerId,
@@ -2256,7 +2334,7 @@ export function useAgentsWorkspace(input: {
         });
       }
     },
-    [sendHandoff],
+    [isTeamHeld, sendHandoff],
   );
 
   /**
@@ -2287,22 +2365,63 @@ export function useAgentsWorkspace(input: {
     [dispatchQueue],
   );
 
-  // Tasks left in a queue by a reload go out to whoever is free, once the server copy and the
-  // Git status have loaded, so they come from the server state and can start in a worktree.
-  // Hand-offs a closed app left queued with no session are failed first, so they do not keep
-  // those members busy.
+  // Once the server copy and Git status load, hand-offs a closed app left with no session fail.
+  // Nothing else starts: a team held since the app started (teamStartupHold) waits for the
+  // user. Only a team already let go this session (its runtime came back) carries on.
   useEffect(() => {
     if (!restoredWorkReady) return;
     const current = stateRef.current;
     const cleared = failStrandedHandoffs(current, { at: nowIso(), newId });
     if (cleared !== current) writeState.current(cleared);
     for (const group of stateRef.current.groups) {
+      if (isTeamHeld(group.id)) continue;
       dispatchQueue(group.id);
       if (group.deputyId == null || isGroupDeleted(group)) continue;
       const missed = inboxTurn(stateRef.current, group.deputyId, group.id, inboxOptions(group.id));
       if (missed !== null) wakeAsker(missed);
     }
-  }, [dispatchQueue, inboxOptions, restoredWorkReady, wakeAsker]);
+  }, [dispatchQueue, inboxOptions, isTeamHeld, restoredWorkReady, wakeAsker]);
+
+  /**
+   * Lets a team held since the app started work again: what its runs' ends held back goes out,
+   * free members take queued tasks, agents with unread replies are woken, and messages left
+   * waiting go out when their wait ends.
+   */
+  const releaseTeam = useCallback(
+    (groupId: string) => {
+      if (!isTeamHeld(groupId)) return;
+      teamStartupHold.release(holdScope, groupId);
+      const followUps = heldFollowUps.current.get(groupId) ?? [];
+      heldFollowUps.current.delete(groupId);
+      if (followUps.length > 0) countHeldFollowUps();
+      for (const run of followUps) run();
+      dispatchQueue(groupId);
+      const group = stateRef.current.groups.find((candidate) => candidate.id === groupId);
+      for (const agent of stateRef.current.agents) {
+        if (agent.groupId !== groupId) continue;
+        const missed = inboxTurn(stateRef.current, agent.id, groupId, inboxOptions(groupId));
+        if (missed !== null) wakeAsker(missed);
+      }
+      if (group === undefined) return;
+      for (const batch of pendingBatches(stateRef.current)) {
+        if (batch.groupId !== groupId) continue;
+        const deadline = batchDeadline(batch.lastAt, replyDelaySeconds(group));
+        scheduleGroupBatch(batch.groupId, batch.agentId, deadline - Date.now());
+      }
+    },
+    [
+      countHeldFollowUps,
+      dispatchQueue,
+      holdScope,
+      inboxOptions,
+      isTeamHeld,
+      scheduleGroupBatch,
+      wakeAsker,
+    ],
+  );
+  useEffect(() => {
+    releaseTeamRef.current = releaseTeam;
+  }, [releaseTeam]);
 
   /**
    * Posts a harness session's answer to its group request. Tasks the deputy hands out in that
@@ -2394,6 +2513,10 @@ export function useAgentsWorkspace(input: {
       const stoppedGroup = current.groups.find((group) => group.id === running?.groupId);
       // A new session for the same work carries on in the worktree the stopped run was using.
       const stoppedWorktree = recoveryWorktree(outcome, hookInput.workspaceRoot);
+      // A team held since the app started starts nothing from a run's end (a run that ended
+      // while the app was closed settles here when it opens): what the end would start waits for
+      // the user to let the team go.
+      const heldTeam = running !== undefined && isTeamHeld(running.groupId);
       // The session was compacting after it grew too long: continue on it, or on a new session
       // when the compaction failed.
       if (
@@ -2402,15 +2525,18 @@ export function useAgentsWorkspace(input: {
         stoppedAgent !== undefined &&
         stoppedGroup !== undefined
       ) {
-        void resumeGroupRequest(
-          requestId,
-          outcome.succeeded ? { kind: "continue" } : { kind: "fresh" },
-          {
-            status: outcome.succeeded ? COMPACTED_STATUS : (outcome.status ?? "failed"),
-            text: running.stoppedWork ?? "",
-            worktree: stoppedWorktree,
-          },
-        );
+        const stoppedWork = running.stoppedWork ?? "";
+        holdFollowUp(running.groupId, () => {
+          void resumeGroupRequest(
+            requestId,
+            outcome.succeeded ? { kind: "continue" } : { kind: "fresh" },
+            {
+              status: outcome.succeeded ? COMPACTED_STATUS : (outcome.status ?? "failed"),
+              text: stoppedWork,
+              worktree: stoppedWorktree,
+            },
+          );
+        });
         return;
       }
       // Stopped by the user with Stop all: the run waits for Continue or Dismiss instead of
@@ -2446,7 +2572,9 @@ export function useAgentsWorkspace(input: {
         stoppedAgent !== undefined &&
         stoppedGroup !== undefined
       ) {
-        if (waitsForContinue(outcome.status, outcome.failure)) {
+        // Held since the app started: the run waits for Continue like an interrupted one,
+        // instead of being retried or moved to a backup model by itself.
+        if (waitsForContinue(outcome.status, outcome.failure) || heldTeam) {
           const held = holdInterruptedRequest(current, {
             requestId,
             status: outcome.status,
@@ -2497,7 +2625,8 @@ export function useAgentsWorkspace(input: {
           reason !== null &&
           (shouldNudgeUnfinished(stoppedGroup, running) ||
             (reason === "cut off" && shouldNudgeCutOff(stoppedGroup, running)));
-        if (shouldNudge) {
+        // Held since the app started: its answer stands; the user's Continue all goes on.
+        if (shouldNudge && !heldTeam) {
           void resumeGroupRequest(
             requestId,
             { kind: "continue" },
@@ -2628,12 +2757,14 @@ export function useAgentsWorkspace(input: {
         if (known.has(task.id) || task.assignedBy !== request.agentId || task.queue !== undefined) {
           continue;
         }
-        void sendHandoff({
-          groupId: request.groupId,
-          agentId: task.agentId,
-          text: task.title,
-          handoff: { fromAgentId: request.agentId, taskId: task.id },
-          depth: task.depth ?? 1,
+        holdFollowUp(request.groupId, () => {
+          void sendHandoff({
+            groupId: request.groupId,
+            agentId: task.agentId,
+            text: task.title,
+            handoff: { fromAgentId: request.agentId, taskId: task.id },
+            depth: task.depth ?? 1,
+          });
         });
       }
       // A member that just finished, and any the manager just queued for, take the next tasks;
@@ -2664,8 +2795,11 @@ export function useAgentsWorkspace(input: {
         !isAgentBusy(stateRef.current, request.agentId)
       ) {
         deferredTurns.current.delete(heldKey);
-        void sendGroupRequest({ ...held, hidden: true, takeover: true });
-      } else if (request.stopRequested !== true) {
+        holdFollowUp(request.groupId, () => {
+          void sendGroupRequest({ ...held, hidden: true, takeover: true });
+        });
+      } else if (request.stopRequested !== true && !isTeamHeld(request.groupId)) {
+        // A held team's inboxes are read again when the user lets it go.
         const missed = inboxTurn(
           stateRef.current,
           request.agentId,
@@ -2717,14 +2851,18 @@ export function useAgentsWorkspace(input: {
         deferredTurns.current.set(key, [...(deferredTurns.current.get(key) ?? []), takeover]);
         return;
       }
-      void sendGroupRequest({ ...takeover, hidden: true, takeover: true });
+      holdFollowUp(request.groupId, () => {
+        void sendGroupRequest({ ...takeover, hidden: true, takeover: true });
+      });
     },
     [
       dispatchQueue,
+      holdFollowUp,
       hookInput.canCompact,
       hookInput.environmentId,
       hookInput.workspaceRoot,
       inboxOptions,
+      isTeamHeld,
       refreshFromServer,
       keepMemberWorktree,
       releaseGroupRequest,
@@ -2737,6 +2875,9 @@ export function useAgentsWorkspace(input: {
   useEffect(() => {
     settleGroupSessionRequestRef.current = settleGroupSessionRequest;
   }, [settleGroupSessionRequest]);
+  useEffect(() => {
+    dispatchQueueRef.current = dispatchQueue;
+  }, [dispatchQueue]);
 
   const retireOrphanedGroupRequest = useCallback(
     (requestId: string) => {
@@ -2889,14 +3030,16 @@ export function useAgentsWorkspace(input: {
   );
 
   /**
-   * Stop all in the team chat: every running request, and every member session that still runs
-   * without one (its start was lost from this view), so nothing keeps working that Stop missed.
+   * Stop all: stops every running request and member session, and holds the team as when the
+   * app opens, until the user continues, resumes, retries or writes in the chat. No member is
+   * paused, so idle members are free again once the team is let go.
    */
   const stopTeam = useCallback(
     (groupId: string) => {
       const current = stateRef.current;
       const group = current.groups.find((candidate) => candidate.id === groupId);
       if (group === undefined) return;
+      teamStartupHold.hold(holdScope, groupId);
       const running = workingMembers(current, group);
       const covered = new Set(running.map((member) => member.agent.id));
       // Stop all holds each run for Continue; one member's Stop ends its run as stopped.
@@ -2915,7 +3058,7 @@ export function useAgentsWorkspace(input: {
         });
       }
     },
-    [hookInput.environmentId, stopGroupRequest],
+    [holdScope, hookInput.environmentId, stopGroupRequest],
   );
 
   /** Ends an interrupted member's request as stopped, without continuing it. */
@@ -2956,6 +3099,18 @@ export function useAgentsWorkspace(input: {
         latest.set(request.agentId, requestId);
       }
       for (const requestId of closed) dismissInterrupted(requestId);
+      // Continue is the user letting the team work again.
+      const groupIds = new Set(
+        (stateRef.current.groupRequests ?? [])
+          .filter((request) => latest.has(request.agentId) && requestIds.includes(request.id))
+          .map((request) => request.groupId),
+      );
+      // Continue after Stop all resumes the members it continues.
+      const resumed = resumeMembers(stateRef.current, new Set(latest.keys()));
+      if (resumed !== stateRef.current) {
+        stateRef.current = resumed;
+        writeState.current(resumed);
+      }
       for (const requestId of latest.values()) {
         const held = (stateRef.current.groupRequests ?? []).find(
           (candidate) => candidate.id === requestId,
@@ -2967,8 +3122,26 @@ export function useAgentsWorkspace(input: {
           { status: held.status, text: held.workSoFar, worktree: held.worktree, byUser: true },
         );
       }
+      for (const groupId of groupIds) releaseTeam(groupId);
     },
-    [dismissInterrupted, resumeGroupRequest],
+    [dismissInterrupted, releaseTeam, resumeGroupRequest],
+  );
+
+  /**
+   * Lets a team held since the app started work again and
+   * continues every member whose run waits for Continue.
+   */
+  const continueTeam = useCallback(
+    (groupId: string) => {
+      const group = stateRef.current.groups.find((candidate) => candidate.id === groupId);
+      if (group === undefined) return;
+      const held = interruptedMembers(stateRef.current, group).flatMap(
+        (member) => member.requestIds,
+      );
+      if (held.length > 0) continueInterrupted(held);
+      releaseTeam(groupId);
+    },
+    [continueInterrupted, releaseTeam],
   );
 
   const addTeam = useCallback(
@@ -2982,6 +3155,8 @@ export function useAgentsWorkspace(input: {
       const current = stateRef.current;
       const next = addTeamToState(current, group, joining, input.leaderId);
       if (next === current) return;
+      // A team made in this app session has nothing left from before to hold.
+      teamStartupHold.release(holdScope, group.id);
       stateRef.current = next;
       writeState.current(next);
       setSelectedIds(new Set(memberIds));
@@ -2989,7 +3164,7 @@ export function useAgentsWorkspace(input: {
       // Saved now, like a new agent: a team created on the way out must not outrun the debounce.
       if (serverReady) void saveNow();
     },
-    [saveNow, serverReady],
+    [holdScope, saveNow, serverReady],
   );
 
   /**
@@ -3135,9 +3310,20 @@ export function useAgentsWorkspace(input: {
     [input.environmentId, input.projectId, moveTeamWorkspaceTeam, refreshFromServer, saveNow],
   );
 
+  /** Teams held since the app started; their work waits for Continue all. */
+  const heldTeamIds: ReadonlySet<string> = new Set(
+    state.groups
+      .filter((group) => isTeamHeldSinceStart(teamStartupHold, holdScope, state, group.id))
+      .map((group) => group.id),
+  );
+
   return {
     state,
     moveTeamToProject,
+    heldTeamIds,
+    /** Per team: what its runs' ends held back while it was held since the app started. */
+    heldFollowUpCounts,
+    continueTeam,
     /** The browser copy has loaded; before that `state` is an empty placeholder. */
     localReady: initialLoad !== null,
     /** A manager wake is scheduled, so the team runtime must stay mounted. */

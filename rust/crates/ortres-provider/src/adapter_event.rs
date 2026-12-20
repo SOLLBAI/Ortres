@@ -13,7 +13,8 @@ pub enum OrchestrationV2ProviderFailureClass {
 }
 
 /// `OrchestrationV2ProviderFailure`. `code` and `retryable` are always written (as `null`
-/// when `None`); `reset_at` is left out when `None`.
+/// when `None`); `reset_at` is left out when `None` and written as `null` when `Some(None)`
+/// (`resetAt: null`, which a usage-limited Claude turn without a known reset carries).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrchestrationV2ProviderFailure {
@@ -21,8 +22,21 @@ pub struct OrchestrationV2ProviderFailure {
     pub message: String,
     pub code: Option<String>,
     pub retryable: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reset_at: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present"
+    )]
+    pub reset_at: Option<Option<String>>,
+}
+
+/// A field that is present (possibly `null`) deserializes as `Some`; a missing one is `None`
+/// through `#[serde(default)]`.
+fn deserialize_present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 /// `OrchestrationV2ProviderRetry`. Both counts are always written (`null` when `None`).

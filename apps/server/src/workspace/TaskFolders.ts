@@ -148,6 +148,10 @@ export class TaskFolders extends Context.Service<
       input: VcsCreateWorktreeInput,
       options: { readonly projectCommands: ProjectCommandsNow },
     ) => Effect.Effect<VcsCreateWorktreeResult | null, TaskFolderError>;
+    /** Whether `createForProjectFolder` would make a task folder for `input`; it writes nothing. */
+    readonly createsForProjectFolder: (
+      input: VcsCreateWorktreeInput,
+    ) => Effect.Effect<boolean, TaskFolderError>;
     /**
      * Gives a tracked Git folder its worktree in a thread's task folder, on the thread's branch.
      * `startFromOrigin` defaults to the project's setting for new worktrees.
@@ -185,6 +189,8 @@ export class TaskFolders extends Context.Service<
       readonly force: boolean;
       readonly projectCommands: ProjectCommandsNow;
     }) => Effect.Effect<boolean, TaskFolderError>;
+    /** Whether `removeIfTaskFolder` would remove a task folder for `path`; it writes nothing. */
+    readonly isTaskFolderPath: (path: string) => Effect.Effect<boolean, TaskFolderError>;
     /** Renames the branch in every checkout to one name free in all of them. */
     readonly renameBranch: (input: {
       readonly root: string;
@@ -1376,10 +1382,10 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const createForProjectFolder: TaskFolders["Service"]["createForProjectFolder"] = Effect.fn(
-    "TaskFolders.createForProjectFolder",
-  )(function* (input, { projectCommands }) {
-    if (input.path !== null || input.newRefName === undefined) return null;
+  /** The plan `createForProjectFolder` follows; null when the request stays a single worktree. */
+  const planForProjectFolder = Effect.fnUntraced(function* (input: VcsCreateWorktreeInput) {
+    const newRefName = input.newRefName;
+    if (input.path !== null || newRefName === undefined) return null;
     const project = yield* projects
       .findActiveByWorkspaceRoot(input.cwd)
       .pipe(Effect.mapError(fail("plan", "Could not read the project")));
@@ -1387,9 +1393,24 @@ const make = Effect.gen(function* () {
     const { projectId } = project.value;
     const taskPlan = yield* plan({ projectId });
     if (taskPlan === null) return null;
+    return { projectId, taskPlan, newRefName };
+  });
+
+  const createsForProjectFolder: TaskFolders["Service"]["createsForProjectFolder"] = Effect.fn(
+    "TaskFolders.createsForProjectFolder",
+  )(function* (input) {
+    return (yield* planForProjectFolder(input)) !== null;
+  });
+
+  const createForProjectFolder: TaskFolders["Service"]["createForProjectFolder"] = Effect.fn(
+    "TaskFolders.createForProjectFolder",
+  )(function* (input, { projectCommands }) {
+    const planned = yield* planForProjectFolder(input);
+    if (planned === null) return null;
+    const { projectId, taskPlan, newRefName } = planned;
     const { taskFolder, branch } = yield* create({
       plan: taskPlan,
-      branch: input.newRefName,
+      branch: newRefName,
       projectStart: { refName: input.refName, baseRefName: input.baseRefName ?? input.refName },
       baseBranch: input.baseRefName ?? input.refName,
       startFromOrigin: yield* startsFromOrigin("create", projectId),
@@ -1525,13 +1546,27 @@ const make = Effect.gen(function* () {
     return yield* removeLocked(taskFolder, input);
   });
 
+  /** The task folder `target` is the root or the project folder of. */
+  const taskFolderAt = Effect.fnUntraced(function* (target: string) {
+    const taskFolder = yield* store.findContaining(target);
+    const resolved = path.resolve(target);
+    return taskFolder !== null &&
+      (resolved === taskFolder.root || resolved === taskFolder.projectPath)
+      ? taskFolder
+      : null;
+  });
+
+  const isTaskFolderPath: TaskFolders["Service"]["isTaskFolderPath"] = Effect.fn(
+    "TaskFolders.isTaskFolderPath",
+  )(function* (target) {
+    return (yield* taskFolderAt(target)) !== null;
+  });
+
   const removeIfTaskFolder: TaskFolders["Service"]["removeIfTaskFolder"] = Effect.fn(
     "TaskFolders.removeIfTaskFolder",
   )(function* (input) {
-    const taskFolder = yield* store.findContaining(input.path);
-    const target = path.resolve(input.path);
-    if (taskFolder === null || (target !== taskFolder.root && target !== taskFolder.projectPath))
-      return false;
+    const taskFolder = yield* taskFolderAt(input.path);
+    if (taskFolder === null) return false;
     const { kept } = yield* removeLocked(taskFolder, {
       force: input.force,
       forget: true,
@@ -1718,10 +1753,12 @@ const make = Effect.gen(function* () {
     plan,
     create,
     createForProjectFolder,
+    createsForProjectFolder,
     addRepository,
     find: store.findContaining,
     remove,
     removeIfTaskFolder,
+    isTaskFolderPath,
     renameBranch,
     restore,
     layoutCommands,

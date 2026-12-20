@@ -1,0 +1,293 @@
+[
+  {
+    "options": { "limit": 7 },
+    "result": {
+      "items": [
+        {
+          "position": 0,
+          "visibility": "inherited",
+          "sourceThreadId": "ts",
+          "sourceItemId": "item-ts-1",
+          "item": {
+            "id": "item-ts-1",
+            "threadId": "ts",
+            "runId": "run-s1",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:01:00.000Z",
+            "completedAt": "2026-01-01T00:01:00.000Z",
+            "updatedAt": "2026-01-01T00:01:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": [
+              {
+                "type": "image",
+                "id": "att-ts-1",
+                "name": "shot.png",
+                "mimeType": "image/png",
+                "sizeBytes": 10
+              }
+            ]
+          }
+        },
+        {
+          "position": 2,
+          "visibility": "inherited",
+          "sourceThreadId": "ts",
+          "sourceItemId": "item-ts-3",
+          "item": {
+            "id": "item-ts-3",
+            "threadId": "ts",
+            "runId": "run-s1",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 3,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:03:00.000Z",
+            "completedAt": "2026-01-01T00:03:00.000Z",
+            "updatedAt": "2026-01-01T00:03:00.000Z",
+            "type": "assistant_message",
+            "messageId": "msg:2",
+            "text": "answer",
+            "streaming": false
+          }
+        },
+        {
+          "position": 3,
+          "visibility": "inherited",
+          "sourceThreadId": "ts",
+          "sourceItemId": "item-ts-4",
+          "item": {
+            "id": "item-ts-4",
+            "threadId": "ts",
+            "runId": "run-s2",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 4,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:04:00.000Z",
+            "completedAt": "2026-01-01T00:04:00.000Z",
+            "updatedAt": "2026-01-01T00:04:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": []
+          }
+        },
+        {
+          "position": 4,
+          "visibility": "inherited",
+          "sourceThreadId": "ts",
+          "sourceItemId": "item-ts-5",
+          "item": {
+            "id": "item-ts-5",
+            "threadId": "ts",
+            "runId": "run-s2",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 5,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:05:00.000Z",
+            "completedAt": "2026-01-01T00:05:00.000Z",
+            "updatedAt": "2026-01-01T00:05:00.000Z",
+            "type": "assistant_message",
+            "messageId": "msg:2",
+            "text": "answer",
+            "streaming": false
+          }
+        },
+        {
+          "position": 6,
+          "visibility": "inherited",
+          "sourceThreadId": "tf1",
+          "sourceItemId": "item-tf1-1",
+          "item": {
+            "id": "item-tf1-1",
+            "threadId": "tf1",
+            "runId": "run-f1a",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:01:00.000Z",
+            "completedAt": "2026-01-01T00:01:00.000Z",
+            "updatedAt": "2026-01-01T00:01:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": [
+              {
+                "type": "file",
+                "id": "att-tf1-1",
+                "name": "notes.txt",
+                "mimeType": "text/plain",
+                "sizeBytes": 5,
+                "source": { "_tag": "pasted-text" }
+              }
+            ]
+          }
+        },
+        {
+          "position": 8,
+          "visibility": "inherited",
+          "sourceThreadId": "tf1",
+          "sourceItemId": "item-tf1-3",
+          "item": {
+            "id": "item-tf1-3",
+            "threadId": "tf1",
+            "runId": "run-f1a",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 3,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:03:00.000Z",
+            "completedAt": "2026-01-01T00:03:00.000Z",
+            "updatedAt": "2026-01-01T00:03:00.000Z",
+            "type": "assistant_message",
+            "messageId": "msg:2",
+            "text": "answer",
+            "streaming": false
+          }
+        },
+        {
+          "position": 10,
+          "visibility": "local",
+          "sourceThreadId": "tf2",
+          "sourceItemId": "item-tf2-1",
+          "item": {
+            "id": "item-tf2-1",
+            "threadId": "tf2",
+            "runId": "run-f2a",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:01:00.000Z",
+            "completedAt": "2026-01-01T00:01:00.000Z",
+            "updatedAt": "2026-01-01T00:01:00.000Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "msg:1",
+            "inputIntent": "turn_start",
+            "text": "hello",
+            "attachments": [
+              {
+                "type": "image",
+                "id": "att-tf2-1",
+                "name": "shot.png",
+                "mimeType": "image/png",
+                "sizeBytes": 10
+              }
+            ]
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": true,
+      "hasEarlier": false
+    }
+  },
+  {
+    "options": { "limit": 7, "afterPosition": 10 },
+    "result": {
+      "items": [
+        {
+          "position": 11,
+          "visibility": "local",
+          "sourceThreadId": "tf2",
+          "sourceItemId": "item-tf2-2",
+          "item": {
+            "id": "item-tf2-2",
+            "threadId": "tf2",
+            "runId": "run-f2a",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 2,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:02:00.000Z",
+            "completedAt": "2026-01-01T00:02:00.000Z",
+            "updatedAt": "2026-01-01T00:02:00.000Z",
+            "type": "proposed_plan",
+            "planId": "plan:1",
+            "markdown": "# Plan",
+            "streaming": false
+          }
+        },
+        {
+          "position": 12,
+          "visibility": "local",
+          "sourceThreadId": "tf2",
+          "sourceItemId": "item-tf2-3",
+          "item": {
+            "id": "item-tf2-3",
+            "threadId": "tf2",
+            "runId": "run-f2a",
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 3,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-01-01T00:03:00.000Z",
+            "completedAt": "2026-01-01T00:03:00.000Z",
+            "updatedAt": "2026-01-01T00:03:00.000Z",
+            "type": "assistant_message",
+            "messageId": "msg:2",
+            "text": "answer",
+            "streaming": false
+          }
+        }
+      ],
+      "totalItems": 13,
+      "hasMore": false,
+      "hasEarlier": true
+    }
+  }
+]

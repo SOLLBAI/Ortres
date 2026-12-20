@@ -98,7 +98,8 @@ pub fn parse_remote_names(stdout: &str) -> Vec<String> {
     names
 }
 
-fn parse_remote_ref_with_remote_names(ref_name: &str, names: &[String]) -> Option<String> {
+/// `parseRemoteRefWithRemoteNames(...)?.branchName`.
+pub fn parse_remote_ref_with_remote_names(ref_name: &str, names: &[String]) -> Option<String> {
     let trimmed = trim_ascii(ref_name);
     if trimmed.is_empty() {
         return None;

@@ -1,0 +1,32 @@
+{
+  "projectSettingsFolded": true,
+  "easDeviceHosts": [
+    {
+      "kind": "eas",
+      "id": "expo",
+      "label": "Expo",
+      "accessToken": "••••••",
+      "maxSessionMinutes": 30,
+      "idleMinutes": 10,
+      "maxConcurrentSessions": 2
+    }
+  ],
+  "simlockDeviceHosts": [
+    {
+      "kind": "simlock",
+      "id": "sim",
+      "label": "Sim",
+      "gatewayUrl": "https://gateway.example.test",
+      "agentToken": "••••••",
+      "maxLeases": 2,
+      "maxLeaseMinutes": 60
+    }
+  ],
+  "idleCompaction": "onReturn",
+  "providerInstances": {
+    "codex": {
+      "driver": "codex",
+      "enabled": true
+    }
+  }
+}

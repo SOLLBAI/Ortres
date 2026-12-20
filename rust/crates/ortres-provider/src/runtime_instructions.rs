@@ -1,0 +1,264 @@
+//! Instructions Ortres adds to every harness's system prompt:
+//! `buildRuntimeInstructions` and `buildWorkspaceInstructions`
+//! (packages/provider-core/src/server/runtimeInstructions.ts) and the T3 orchestration and device
+//! texts of packages/provider-core/src/server/orchestrationInstructions.ts.
+
+use ortres_shared::js_text::{is_js_space, js_trim};
+
+/// `PULL_REQUEST_LINKING_INSTRUCTIONS` (runtimeInstructions.ts).
+pub const PULL_REQUEST_LINKING_INSTRUCTIONS: &str = r####"<pull_request_linking>
+Link each PR you create, take over, or push to: link_pull_request, or link_pull_requests for several, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background. Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Finish any needed branch update and push first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Links and watches persist across pushes. For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, call unwatch_pull_request on any PR you watch. When pull_request_* tools are listed, use them, not gh or cafe, to read, list, open, edit, review, reply on, close, or merge PRs, and ci_logs and ci_rerun for their checks. pull_request_create links for you.
+If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
+</pull_request_linking>"####;
+
+/// `T3_CODE_ORCHESTRATION_SECTIONS` (orchestrationInstructions.ts).
+pub const T3_CODE_ORCHESTRATION_SECTIONS: [&str; 3] = [
+    r####"## Ortres orchestration
+
+Ordinary coding tasks need no T3 tools.
+
+- Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude `Agent`, `run_in_background:false`; Codex `spawn_agent`, then wait). Use `delegate_task` for another provider's model, user-asked settings, a separate checkout (`isolation:"worktree"`), or `delegate_task` by name. A native type on another provider's model counts too. Background agent: `delegate_task`, never a background `Agent`. Workflow only when asked.
+- Call `orchestrator_capabilities` once per thread, before the first `delegate_task`. Again only after an error or a user-named provider change. Settings go in `target.options`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in `task`.
+- Every new delegate review or re-check is a new `delegate_task` (brief, findings, objections), never a `t3_thread_send`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, `task_cancel` the extras. Start no replacement.
+- Follow a running delegate's `next`. Don't poll it (`task_status`, `sleep`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with `task_cancel`, never `t3_thread_interrupt` on a `childThreadId`.
+- As a subagent or child, do the work yourself. Start no subagents unless your task says to."####,
+    r####"- `t3_thread_launch` and `create_threads` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set `workspaceStrategy`. Honor a requested base. Otherwise independent work uses the default branch as `remote/branch` with `startFromOrigin:true`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No `workspaceStrategy`: project root, not your worktree.
+- Given a thread id, `t3_thread_read` it before you answer about it. Asked to settle a thread, this one too: `t3_thread_organize`.
+- Another machine: `t3_environment_links` lists linked ones. Pass its `environmentId` and that machine's `threadId` to T3 tools.
+- Unlinked ("delegate this to my vps"): `t3_environment_link` with a `hint` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
+- In your reply, mention a thread by its `link`, verbatim, never a plain title or bare id.
+- A login, token, PIN, pairing code or sudo password only the user can give: call `request_secret`, not a chat ask or a handoff. Not for access you have. Sudo: if `sudo -n <cmd>` needs a password, use `delivery: "file"` and run `sudo -S -p '' <cmd> < "$file"`; the password takes stdin, so give other input as a file argument. Asked only to schedule: `schedule_task` without running its prompt.
+- T3 tools may load late. Try the name once before you call it absent."####,
+    r####"### Visuals and preview
+
+- Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to `html_preview`, then `html_render`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a `.png` file and its path, never `html_render`.
+- Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it."####,
+];
+
+/// The text of `deviceToolInstructions(loadTools)` before and after `loadTools`.
+const DEVICE_TOOL_INSTRUCTIONS_HEAD: &str = r####"## Ortres devices
+
+When a task needs an iOS Simulator or Android Emulator, on this machine or on an SSH device host such as a remote Mac, use the device tools so the user can watch it in the Device panel."####;
+const DEVICE_TOOL_INSTRUCTIONS_TAIL: &str = r####"
+1. Call `device_list` unless you already have the device's `hostId` and `id`.
+2. Call `device_open` with both. It returns an `agent-device` command bound to that device; if you lose it, call `device_open` again. Run that command for every app launch or relaunch, deep link, tap, text entry, alert, setting, screenshot and recording; its snapshots, screenshots and input need `open <app>` first, and `help <command>` lists the options.
+3. Call `device_screenshot` to look at the screen.
+
+Never do those with `xcrun simctl`, `idb`, `adb`, ssh, or scripts that wrap them. ssh, simctl and adb stay fine for builds, installs, code sync, Metro, port forwards, logs, the project's test runners, and what agent-device cannot do, such as `simctl addmedia` or `simctl keychain add-root-cert`. These rules override memory notes, docs and delegated tasks that say otherwise; drive a device over ssh only when the user explicitly asks. If a device tool or the command it returned fails, quote its error and follow its advice once, but never reuse or close another session; if it still fails, tell the user and stop, unless they explicitly asked you to drive it over ssh. If the platform you need is unavailable, say so. When you delegate device work, pass the `hostId` and device `id` and tell the child to use `device_open`; never write ssh or simctl steps for the device into its task."####;
+
+/// `T3_CODE_DEVICE_TOOLS`.
+const T3_CODE_DEVICE_TOOLS: [&str; 4] = [
+    "device_list",
+    "device_open",
+    "device_screenshot",
+    "device_close",
+];
+
+/// `T3_CODE_ORCHESTRATION_INSTRUCTIONS`: the sections, after a blank line.
+pub fn t3_code_orchestration_instructions() -> String {
+    format!("\n\n{}\n", T3_CODE_ORCHESTRATION_SECTIONS.join("\n\n"))
+}
+
+/// `T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH`: the device guidance with the ToolSearch
+/// line Claude Code needs to load deferred MCP tools.
+pub fn t3_code_device_tool_instructions_with_tool_search() -> String {
+    let tools = T3_CODE_DEVICE_TOOLS
+        .iter()
+        .map(|tool| format!("mcp__t3-code__{tool}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{DEVICE_TOOL_INSTRUCTIONS_HEAD} Load them with ToolSearch `select:{tools}`.{DEVICE_TOOL_INSTRUCTIONS_TAIL}"
+    )
+}
+
+pub use crate::provider_adapter_input::{
+    ProviderAdapterV2RuntimeWorkspace as RuntimeWorkspace,
+    ProviderAdapterV2RuntimeWorkspaceFolder as WorkspaceFolder,
+};
+
+/// The `cwd` and `workspace` of a `ProviderAdapterV2RuntimePolicy`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RuntimePolicyFolders<'a> {
+    pub cwd: Option<&'a str>,
+    pub workspace: Option<&'a RuntimeWorkspace>,
+}
+
+/// `buildRuntimeInstructions`' input.
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeInstructionsInput<'a> {
+    pub harness: &'a str,
+    pub model: Option<&'a str>,
+    pub model_name: Option<&'a str>,
+    pub reasoning_effort: Option<&'a str>,
+    /// `false` when the session's system prompt already carries the linking instructions.
+    pub pull_request_linking: Option<bool>,
+    pub runtime_policy: Option<RuntimePolicyFolders<'a>>,
+}
+
+/// Replaces each run of JavaScript `\s` characters with one space.
+fn collapse_spaces(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut in_space = false;
+    for c in value.chars() {
+        if is_js_space(c) {
+            if !in_space {
+                out.push(' ');
+            }
+            in_space = true;
+        } else {
+            out.push(c);
+            in_space = false;
+        }
+    }
+    out
+}
+
+/// `toSingleLine`.
+fn to_single_line(value: &str) -> String {
+    js_trim(&collapse_spaces(value)).to_owned()
+}
+
+/// `buildRuntimeInstructions`.
+pub fn build_runtime_instructions(runtime: &RuntimeInstructionsInput<'_>) -> String {
+    let harness = to_single_line(runtime.harness);
+    let model = to_single_line(runtime.model.unwrap_or(""));
+    let model_name = to_single_line(runtime.model_name.unwrap_or(""));
+    let effort = to_single_line(runtime.reasoning_effort.unwrap_or(""));
+    let model_label = if !model_name.is_empty() && model_name != model {
+        format!("{model_name} (model slug: {model})")
+    } else {
+        model.clone()
+    };
+    let model_info = if !model.is_empty() && model != "auto" && model != "default" {
+        format!(", as {model_label}")
+    } else {
+        String::new()
+    };
+    let effort_info = if effort.is_empty() {
+        String::new()
+    } else {
+        format!(" with {effort} reasoning effort")
+    };
+    let runtime_info = format!(
+        "<runtime_info>In case you're asked: you are running in Ortres through the {harness} harness{model_info}{effort_info}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in Ortres's files viewer.</runtime_info>"
+    );
+    let workspace = runtime
+        .runtime_policy
+        .map(build_workspace_instructions)
+        .unwrap_or_default();
+    let linked = if runtime.pull_request_linking == Some(false) {
+        runtime_info
+    } else {
+        format!("{runtime_info}\n\n{PULL_REQUEST_LINKING_INSTRUCTIONS}")
+    };
+    if workspace.is_empty() {
+        linked
+    } else {
+        format!("{linked}\n\n{workspace}")
+    }
+}
+
+/// Codex truncates context entries over 4,000 bytes, and this block is sent as its own entry.
+const WORKSPACE_INSTRUCTIONS_MAX_BYTES: i64 = 3_600;
+const FOLDER_NAME_MAX_LENGTH: usize = 64;
+
+/// `/[\p{Cc}\p{Zl}\p{Zp}]/u`: control characters and Unicode line and paragraph separators.
+fn is_line_breaking(c: char) -> bool {
+    c.is_control() || c == '\u{2028}' || c == '\u{2029}'
+}
+
+/// `folderLabel`.
+fn folder_label(name: &str) -> String {
+    let replaced: String = name
+        .chars()
+        .map(|c| {
+            if is_line_breaking(c) || matches!(c, '<' | '>' | '`') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let label: Vec<char> = js_trim(&collapse_spaces(&replaced)).chars().collect();
+    if label.is_empty() {
+        return "folder".to_owned();
+    }
+    if label.len() > FOLDER_NAME_MAX_LENGTH {
+        let mut short: String = label.iter().take(FOLDER_NAME_MAX_LENGTH - 1).collect();
+        short.push('\u{2026}');
+        return short;
+    }
+    label.into_iter().collect()
+}
+
+/// `folderPath`.
+fn folder_path(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| match c {
+            '<' => '\u{2039}',
+            '>' => '\u{203a}',
+            c if is_line_breaking(c) => '?',
+            c => c,
+        })
+        .collect()
+}
+
+/// `buildWorkspaceInstructions`: empty for a single-folder thread.
+pub fn build_workspace_instructions(policy: RuntimePolicyFolders<'_>) -> String {
+    let Some(workspace) = policy
+        .workspace
+        .filter(|workspace| !workspace.folders.is_empty())
+    else {
+        return String::new();
+    };
+    let mut head = vec![
+        "<workspace_folders>".to_owned(),
+        "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately.".to_owned(),
+    ];
+    if let Some(cwd) = policy.cwd {
+        head.push(format!("- Your working directory: {}", folder_path(cwd)));
+    }
+    let tail = ["</workspace_folders>".to_owned()];
+    let entries: Vec<String> = workspace
+        .folders
+        .iter()
+        .map(|folder| {
+            format!(
+                "- {} ({}): {}",
+                folder_label(&folder.name),
+                if folder.is_git_repository {
+                    "Git repository"
+                } else {
+                    "folder"
+                },
+                folder_path(&folder.path)
+            )
+        })
+        .collect();
+    let frame = head
+        .iter()
+        .chain(&tail)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    // Reserve room for the line that counts folders left out.
+    let mut budget = WORKSPACE_INSTRUCTIONS_MAX_BYTES - frame.len() as i64 - 32;
+    let mut shown: Vec<String> = Vec::new();
+    for entry in &entries {
+        budget -= entry.len() as i64 + 1;
+        if budget < 0 {
+            break;
+        }
+        shown.push(entry.clone());
+    }
+    let hidden = entries.len() - shown.len();
+    let mut lines = head;
+    lines.extend(shown);
+    if hidden > 0 {
+        lines.push(format!("- Not listed: {hidden} more"));
+    }
+    lines.extend(tail);
+    lines.join("\n")
+}

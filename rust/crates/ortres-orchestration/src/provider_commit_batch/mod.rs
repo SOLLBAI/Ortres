@@ -1012,7 +1012,7 @@ pub fn make(
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -1795,7 +1795,7 @@ mod tests {
                             tap_pulled.succeed(());
                         }
                     })
-                    .map(|value| Ok::<Value, BoxError>(value)),
+                    .map(Ok::<Value, BoxError>),
             );
             consumers.push(spawn_consume(
                 &recorder.coordinator,
@@ -1902,7 +1902,7 @@ mod tests {
                         tap_pulled.succeed(());
                     }
                 })
-                .map(|value| Ok::<Value, BoxError>(value)),
+                .map(Ok::<Value, BoxError>),
         );
         let slow = spawn_consume(
             &recorder.coordinator,
@@ -2019,7 +2019,7 @@ mod tests {
                         tap_pulled.succeed(());
                     }
                 })
-                .map(|value| Ok::<Value, BoxError>(value)),
+                .map(Ok::<Value, BoxError>),
         );
         let slow_process_output = recorder.process.clone();
         let slow_process: ProcessFn = Arc::new(move |raw: Value| {
@@ -2092,7 +2092,7 @@ mod tests {
                         tap_pulled.succeed(());
                     }
                 })
-                .map(|value| Ok::<Value, BoxError>(value)),
+                .map(Ok::<Value, BoxError>),
         );
         let consumer = spawn_consume(
             &recorder.coordinator,
@@ -2156,7 +2156,7 @@ mod tests {
                     .inspect(move |_| {
                         tap_arrivals.fetch_add(1, Ordering::SeqCst);
                     })
-                    .map(|value| Ok::<Value, BoxError>(value)),
+                    .map(Ok::<Value, BoxError>),
             );
             consumers.push(spawn_consume(
                 &recorder.coordinator,
@@ -2215,7 +2215,7 @@ mod tests {
                                 tap_pulled.succeed(());
                             }
                         })
-                        .map(|value| Ok::<Value, BoxError>(value)),
+                        .map(Ok::<Value, BoxError>),
                 ),
                 never_stream(),
             ));
@@ -2334,7 +2334,7 @@ mod tests {
                             tap_pulled.succeed(());
                         }
                     })
-                    .map(|value| Ok::<Value, BoxError>(value)),
+                    .map(Ok::<Value, BoxError>),
             );
             consumers.push(spawn_consume(
                 &recorder.coordinator,
@@ -2381,15 +2381,14 @@ mod tests {
     #[test]
     fn enabled_returns_true_when_missing_and_parses_valid_and_errors_on_invalid() {
         // Missing env var -> default true
-        assert_eq!(parse_enabled_env(None).unwrap(), true);
+        assert!(parse_enabled_env(None).unwrap());
 
         // Valid true values
         for valid_true in [
             "true", "TRUE", "True", "1", "yes", "YES", "y", "Y", "on", "ON", "t", "T",
         ] {
-            assert_eq!(
+            assert!(
                 parse_enabled_env(Some(valid_true)).unwrap(),
-                true,
                 "expected true for '{}'",
                 valid_true
             );
@@ -2399,9 +2398,8 @@ mod tests {
         for valid_false in [
             "false", "FALSE", "False", "0", "no", "NO", "n", "N", "off", "OFF", "f", "F",
         ] {
-            assert_eq!(
-                parse_enabled_env(Some(valid_false)).unwrap(),
-                false,
+            assert!(
+                !parse_enabled_env(Some(valid_false)).unwrap(),
                 "expected false for '{}'",
                 valid_false
             );

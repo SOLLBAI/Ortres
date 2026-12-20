@@ -1,0 +1,852 @@
+[
+  {
+    "schema": "provider_session",
+    "name": "provider_session_min",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_full",
+    "payload": "{\"id\":\" ps:1 \",\"driver\":\" claude \",\"providerInstanceId\":\"claude_work\",\"status\":\"error\",\"cwd\":\" /repo \",\"model\":\" opus \",\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true,\"canForkWhileSourceRunning\":true,\"extra\":1},\"turns\":{\"supportsNativeGoals\":true,\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\",\"supportsNativeResume\":false,\"activeSteeringInterruptsTools\":true,\"activeSteeringAcceptsAttachments\":false,\"activeSteeringDuringCompaction\":true},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false,\"supportsBackgroundWait\":true,\"readsMcpServerInstructions\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":4000},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"},\"runtimePolicy\":{\"enforcement\":\"native\"}},\"extensionStatuses\":[{\"key\":\" k \",\"text\":\" Loading plugins \"},{\"key\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"text\":\"t\"}],\"startupPhase\":\" plugins \",\"startupPhaseThreadId\":\" thread:1 \",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:01.000Z\",\"lastError\":\" boom \"}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null,\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_keys_out_of_order",
+    "payload": "{\"lastError\":\" boom \",\"updatedAt\":\"2026-01-01T00:00:01.000Z\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"startupPhaseThreadId\":\" thread:1 \",\"startupPhase\":\" plugins \",\"extensionStatuses\":[{\"key\":\" k \",\"text\":\" Loading plugins \"},{\"key\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"text\":\"t\"}],\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true,\"canForkWhileSourceRunning\":true,\"extra\":1},\"turns\":{\"supportsNativeGoals\":true,\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\",\"supportsNativeResume\":false,\"activeSteeringInterruptsTools\":true,\"activeSteeringAcceptsAttachments\":false,\"activeSteeringDuringCompaction\":true},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false,\"supportsBackgroundWait\":true,\"readsMcpServerInstructions\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":4000},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"},\"runtimePolicy\":{\"enforcement\":\"native\"}},\"model\":\" opus \",\"cwd\":\" /repo \",\"status\":\"error\",\"providerInstanceId\":\"claude_work\",\"driver\":\" claude \",\"id\":\" ps:1 \"}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_dates_non_canonical",
+    "payload": "{\"id\":\" ps:1 \",\"driver\":\" claude \",\"providerInstanceId\":\"claude_work\",\"status\":\"error\",\"cwd\":\" /repo \",\"model\":\" opus \",\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true,\"canForkWhileSourceRunning\":true,\"extra\":1},\"turns\":{\"supportsNativeGoals\":true,\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\",\"supportsNativeResume\":false,\"activeSteeringInterruptsTools\":true,\"activeSteeringAcceptsAttachments\":false,\"activeSteeringDuringCompaction\":true},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false,\"supportsBackgroundWait\":true,\"readsMcpServerInstructions\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":4000},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"},\"runtimePolicy\":{\"enforcement\":\"native\"}},\"extensionStatuses\":[{\"key\":\" k \",\"text\":\" Loading plugins \"},{\"key\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"text\":\"t\"}],\"startupPhase\":\" plugins \",\"startupPhaseThreadId\":\" thread:1 \",\"createdAt\":\"2026-01-01T00:00:00Z\",\"updatedAt\":\"2026-01-01T03:00:01.25+03:00\",\"lastError\":\" boom \"}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_bad_status",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"busy\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_blank_cwd",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"  \",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_capabilities_missing",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_capability_missing",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_bad_quality",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"ok\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_bad_enforcement",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"},\"runtimePolicy\":{\"enforcement\":\"none\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_extension_key_empty",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null,\"extensionStatuses\":[{\"key\":\"\",\"text\":\"t\"}]}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_extension_key_long",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null,\"extensionStatuses\":[{\"key\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"text\":\"t\"}]}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_extension_text_long",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null,\"extensionStatuses\":[{\"key\":\"k\",\"text\":\"ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\"}]}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_extensions_too_many",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null,\"extensionStatuses\":[{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"},{\"key\":\"k\",\"text\":\"t\"}]}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_extensions_null",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null,\"extensionStatuses\":null}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_startup_phase_long",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null,\"startupPhase\":\"ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\"}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_last_error_missing",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_created_invalid",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"x\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_extension_text_padded",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null,\"extensionStatuses\":[{\"key\":\" \",\"text\":\"  tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt  \"}]}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_extension_key_astral",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null,\"extensionStatuses\":[{\"key\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\",\"text\":\"t\"}]}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_extension_key_astral_long",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null,\"extensionStatuses\":[{\"key\":\"a😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\",\"text\":\"t\"}]}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_extensions_max",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null,\"extensionStatuses\":[{\"key\":\"k0\",\"text\":\"t\"},{\"key\":\"k1\",\"text\":\"t\"},{\"key\":\"k2\",\"text\":\"t\"},{\"key\":\"k3\",\"text\":\"t\"},{\"key\":\"k4\",\"text\":\"t\"},{\"key\":\"k5\",\"text\":\"t\"},{\"key\":\"k6\",\"text\":\"t\"},{\"key\":\"k7\",\"text\":\"t\"},{\"key\":\"k8\",\"text\":\"t\"},{\"key\":\"k9\",\"text\":\"t\"},{\"key\":\"k10\",\"text\":\"t\"},{\"key\":\"k11\",\"text\":\"t\"},{\"key\":\"k12\",\"text\":\"t\"},{\"key\":\"k13\",\"text\":\"t\"},{\"key\":\"k14\",\"text\":\"t\"},{\"key\":\"k15\",\"text\":\"t\"},{\"key\":\"k16\",\"text\":\"t\"},{\"key\":\"k17\",\"text\":\"t\"},{\"key\":\"k18\",\"text\":\"t\"},{\"key\":\"k19\",\"text\":\"t\"},{\"key\":\"k20\",\"text\":\"t\"},{\"key\":\"k21\",\"text\":\"t\"},{\"key\":\"k22\",\"text\":\"t\"},{\"key\":\"k23\",\"text\":\"t\"},{\"key\":\"k24\",\"text\":\"t\"},{\"key\":\"k25\",\"text\":\"t\"},{\"key\":\"k26\",\"text\":\"t\"},{\"key\":\"k27\",\"text\":\"t\"},{\"key\":\"k28\",\"text\":\"t\"},{\"key\":\"k29\",\"text\":\"t\"},{\"key\":\"k30\",\"text\":\"t\"},{\"key\":\"k31\",\"text\":\"t\"}]}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_startup_phase_padded",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":null},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null,\"startupPhase\":\" pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp \"}"
+  },
+  {
+    "schema": "provider_session",
+    "name": "provider_session_max_handoff_zero",
+    "payload": "{\"id\":\"ps:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"status\":\"ready\",\"cwd\":\"/repo\",\"model\":null,\"capabilities\":{\"sessions\":{\"supportsMultipleProviderThreadsPerSession\":true,\"supportsModelSwitchInSession\":false,\"supportsProviderSwitchingViaHandoff\":true,\"supportsRuntimeModeSwitchInSession\":false,\"pendingRequestsSurviveRestart\":true},\"threads\":{\"canCreateEmptyThread\":true,\"canReadThreadSnapshot\":true,\"canRollbackThread\":false,\"canForkThread\":true,\"canForkFromTurn\":false,\"canForkFromSubagentThread\":true,\"exposesNativeThreadId\":true},\"turns\":{\"exposesNativeTurnId\":true,\"emitsTurnStarted\":true,\"emitsTurnCompleted\":true,\"supportsInterrupt\":true,\"supportsActiveSteering\":false,\"supportsSteeringByInterruptRestart\":true,\"supportsQueuedMessages\":true,\"terminalStatusQuality\":\"strong\"},\"streaming\":{\"streamsAssistantText\":true,\"streamsReasoning\":true,\"streamsToolOutput\":false,\"streamsPlanText\":true,\"emitsMessageCompleted\":true},\"tools\":{\"exposesToolItemIds\":true,\"emitsToolStarted\":true,\"emitsToolCompleted\":true,\"emitsToolOutput\":false,\"supportsMcpTools\":true,\"supportsDynamicToolCallbacks\":false},\"approvals\":{\"supportsCommandApproval\":true,\"supportsFileReadApproval\":false,\"supportsFileChangeApproval\":true,\"supportsApplyPatchApproval\":false,\"approvalsHaveNativeRequestIds\":true,\"approvalCallbacksAreLiveOnly\":true,\"approvalsCanOriginateFromSubagents\":false},\"planning\":{\"emitsPlanUpdated\":true,\"emitsTodoList\":true,\"emitsProposedPlan\":false,\"supportsStructuredQuestions\":true,\"planDeltasHaveItemIds\":false},\"subagents\":{\"supportsSubagents\":true,\"exposesSubagentThreadIds\":true,\"emitsSubagentLifecycle\":false,\"canWaitForSubagents\":true,\"canCloseSubagents\":false,\"canForkSubagentThread\":false},\"context\":{\"acceptsSystemContext\":true,\"acceptsDeveloperContext\":false,\"acceptsSyntheticUserContext\":true,\"canGenerateSummaries\":true,\"canConsumeHandoffSummaries\":true,\"supportsDeltaHandoff\":false,\"supportsFullThreadHandoff\":true,\"maxRecommendedHandoffChars\":0},\"checkpointing\":{\"appCanCheckpointFilesystem\":true,\"supportsNestedCheckpointScopes\":true,\"providerCanRollbackConversation\":false,\"providerRollbackReturnsSnapshot\":false,\"providerCanReadConversationSnapshot\":true},\"identity\":{\"nativeThreadIds\":\"strong\",\"nativeTurnIds\":\"weak\",\"nativeItemIds\":\"none\",\"nativeRequestIds\":\"strong\"}},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"lastError\":null}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_min",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_full",
+    "payload": "{\"id\":\" pt:1 \",\"driver\":\"claude\",\"providerInstanceId\":\" claude \",\"providerSessionId\":\" ps:1 \",\"appThreadId\":\"thread:1\",\"ownerNodeId\":\"node:1\",\"nativeThreadRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"nativeConversationHeadRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"status\":\"active\",\"firstRunOrdinal\":1,\"lastRunOrdinal\":3,\"handoffIds\":[\" h:1 \",\"h:2\"],\"forkedFrom\":{\"providerThreadId\":\" pt:0 \",\"providerTurnId\":\"pturn:0\",\"checkpointId\":\"cp:0\",\"x\":1},\"pendingBackgroundTasks\":[{\"command\":\" npm run dev \",\"itemId\":\" item:1 \",\"sourceThreadId\":\"thread:1\",\"taskId\":\" t1 \",\"description\":\" Dev server \",\"parentTaskId\":\"t0\",\"nativeItemId\":\"n1\",\"runId\":\"run:1\",\"awaited\":true,\"kind\":\"command\"},{\"kind\":\"subagent\",\"taskId\":\"t2\",\"providerInstanceId\":\" claude \",\"childThreadId\":\" thread:2 \"},{\"taskId\":\"t3\",\"kind\":\"monitor\"},{\"taskId\":\"t4\",\"kind\":\"background_task\",\"providerInstanceId\":\"ignored\"}],\"contextUsage\":{\"usedTokens\":10,\"totalProcessedTokens\":20,\"maxTokens\":200000,\"inputTokens\":1,\"cachedInputTokens\":2,\"outputTokens\":3,\"reasoningOutputTokens\":4,\"lastUsedTokens\":5,\"lastInputTokens\":6,\"lastCachedInputTokens\":7,\"lastOutputTokens\":8,\"lastReasoningOutputTokens\":9,\"toolUses\":10,\"durationMs\":11,\"compactsAutomatically\":true,\"autoCompactThreshold\":12,\"cost\":{\"amount\":0.25,\"currency\":\" USD \"}},\"nativeMetadata\":{\"cursorStoreCwd\":\" /c \",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"title\":\" T \",\"updatedAt\":null,\"itemIdentityVersion\":2,\"forkHeadMessageId\":\" m \",\"claudeAttachmentBudget\":{\"bytesUsed\":1,\"pagesUsed\":0,\"x\":1}},\"goal\":{\"objective\":\" Ship \",\"status\":\"active\",\"tokensUsed\":1,\"tokenBudget\":null,\"timeUsedSeconds\":2,\"checks\":3,\"lastCheck\":\" ok \"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:01.000Z\"}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_keys_out_of_order",
+    "payload": "{\"updatedAt\":\"2026-01-01T00:00:01.000Z\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"goal\":{\"objective\":\" Ship \",\"status\":\"active\",\"tokensUsed\":1,\"tokenBudget\":null,\"timeUsedSeconds\":2,\"checks\":3,\"lastCheck\":\" ok \"},\"nativeMetadata\":{\"cursorStoreCwd\":\" /c \",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"title\":\" T \",\"updatedAt\":null,\"itemIdentityVersion\":2,\"forkHeadMessageId\":\" m \",\"claudeAttachmentBudget\":{\"bytesUsed\":1,\"pagesUsed\":0,\"x\":1}},\"contextUsage\":{\"usedTokens\":10,\"totalProcessedTokens\":20,\"maxTokens\":200000,\"inputTokens\":1,\"cachedInputTokens\":2,\"outputTokens\":3,\"reasoningOutputTokens\":4,\"lastUsedTokens\":5,\"lastInputTokens\":6,\"lastCachedInputTokens\":7,\"lastOutputTokens\":8,\"lastReasoningOutputTokens\":9,\"toolUses\":10,\"durationMs\":11,\"compactsAutomatically\":true,\"autoCompactThreshold\":12,\"cost\":{\"amount\":0.25,\"currency\":\" USD \"}},\"pendingBackgroundTasks\":[{\"command\":\" npm run dev \",\"itemId\":\" item:1 \",\"sourceThreadId\":\"thread:1\",\"taskId\":\" t1 \",\"description\":\" Dev server \",\"parentTaskId\":\"t0\",\"nativeItemId\":\"n1\",\"runId\":\"run:1\",\"awaited\":true,\"kind\":\"command\"},{\"kind\":\"subagent\",\"taskId\":\"t2\",\"providerInstanceId\":\" claude \",\"childThreadId\":\" thread:2 \"},{\"taskId\":\"t3\",\"kind\":\"monitor\"},{\"taskId\":\"t4\",\"kind\":\"background_task\",\"providerInstanceId\":\"ignored\"}],\"forkedFrom\":{\"providerThreadId\":\" pt:0 \",\"providerTurnId\":\"pturn:0\",\"checkpointId\":\"cp:0\",\"x\":1},\"handoffIds\":[\" h:1 \",\"h:2\"],\"lastRunOrdinal\":3,\"firstRunOrdinal\":1,\"status\":\"active\",\"nativeConversationHeadRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"nativeThreadRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"ownerNodeId\":\"node:1\",\"appThreadId\":\"thread:1\",\"providerSessionId\":\" ps:1 \",\"providerInstanceId\":\" claude \",\"driver\":\"claude\",\"id\":\" pt:1 \"}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_dates_non_canonical",
+    "payload": "{\"id\":\" pt:1 \",\"driver\":\"claude\",\"providerInstanceId\":\" claude \",\"providerSessionId\":\" ps:1 \",\"appThreadId\":\"thread:1\",\"ownerNodeId\":\"node:1\",\"nativeThreadRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"nativeConversationHeadRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"status\":\"active\",\"firstRunOrdinal\":1,\"lastRunOrdinal\":3,\"handoffIds\":[\" h:1 \",\"h:2\"],\"forkedFrom\":{\"providerThreadId\":\" pt:0 \",\"providerTurnId\":\"pturn:0\",\"checkpointId\":\"cp:0\",\"x\":1},\"pendingBackgroundTasks\":[{\"command\":\" npm run dev \",\"itemId\":\" item:1 \",\"sourceThreadId\":\"thread:1\",\"taskId\":\" t1 \",\"description\":\" Dev server \",\"parentTaskId\":\"t0\",\"nativeItemId\":\"n1\",\"runId\":\"run:1\",\"awaited\":true,\"kind\":\"command\"},{\"kind\":\"subagent\",\"taskId\":\"t2\",\"providerInstanceId\":\" claude \",\"childThreadId\":\" thread:2 \"},{\"taskId\":\"t3\",\"kind\":\"monitor\"},{\"taskId\":\"t4\",\"kind\":\"background_task\",\"providerInstanceId\":\"ignored\"}],\"contextUsage\":{\"usedTokens\":10,\"totalProcessedTokens\":20,\"maxTokens\":200000,\"inputTokens\":1,\"cachedInputTokens\":2,\"outputTokens\":3,\"reasoningOutputTokens\":4,\"lastUsedTokens\":5,\"lastInputTokens\":6,\"lastCachedInputTokens\":7,\"lastOutputTokens\":8,\"lastReasoningOutputTokens\":9,\"toolUses\":10,\"durationMs\":11,\"compactsAutomatically\":true,\"autoCompactThreshold\":12,\"cost\":{\"amount\":0.25,\"currency\":\" USD \"}},\"nativeMetadata\":{\"cursorStoreCwd\":\" /c \",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"title\":\" T \",\"updatedAt\":null,\"itemIdentityVersion\":2,\"forkHeadMessageId\":\" m \",\"claudeAttachmentBudget\":{\"bytesUsed\":1,\"pagesUsed\":0,\"x\":1}},\"goal\":{\"objective\":\" Ship \",\"status\":\"active\",\"tokensUsed\":1,\"tokenBudget\":null,\"timeUsedSeconds\":2,\"checks\":3,\"lastCheck\":\" ok \"},\"createdAt\":\"2026-01-01T00:00:00Z\",\"updatedAt\":\"2025-12-31T23:00:01-01:00\"}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_bad_status",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"open\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_handoff_ids_missing",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_first_ordinal_zero",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":0,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_bad_forked_from",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":{\"providerTurnId\":\"x\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_bad_pending_task",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"pendingBackgroundTasks\":[{\"kind\":\"command\"}]}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_pending_known_kind_bad_field",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"pendingBackgroundTasks\":[{\"kind\":\"subagent\",\"taskId\":\"t\",\"childThreadId\":\" \"}]}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_bad_context_usage",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"contextUsage\":{\"usedTokens\":-1}}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_bad_cost_currency",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"contextUsage\":{\"usedTokens\":1,\"cost\":{\"amount\":1,\"currency\":\"ccccccccccccccccccccccccccccccccc\"}}}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_bad_identity_version",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"nativeMetadata\":{\"itemIdentityVersion\":1}}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_bad_goal",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"goal\":{\"objective\":\"x\",\"status\":\"done\"}}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_pending_null",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"pendingBackgroundTasks\":null}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_defaults_explicit_null",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"contextUsage\":null,\"nativeMetadata\":null,\"goal\":null,\"pendingBackgroundTasks\":[]}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_pending_unknown_kind",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"pendingBackgroundTasks\":[{\"kind\":\"future\",\"taskId\":\" t \",\"description\":\" d \",\"parentTaskId\":\"p\",\"command\":\"c\"},{\"taskId\":\"t2\",\"itemId\":\"i\"}]}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_pending_unknown_kind_bad_field",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"pendingBackgroundTasks\":[{\"kind\":\"future\",\"taskId\":\"t\",\"command\":1}]}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_native_metadata_empty",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"nativeMetadata\":{}}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_native_metadata_identity_float",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"nativeMetadata\":{\"itemIdentityVersion\":2}}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_context_usage_cost_number",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"contextUsage\":{\"usedTokens\":0,\"cost\":{\"amount\":-1.5,\"currency\":\"EUR\"}}}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_context_usage_max_zero",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"contextUsage\":{\"usedTokens\":0,\"maxTokens\":0}}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_goal_min",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"goal\":{\"objective\":\"o\",\"status\":\"complete\"}}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_cost_raw_tiny",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"contextUsage\":{\"usedTokens\":0,\"cost\":{\"amount\":1e-7,\"currency\":\"USD\"}}}"
+  },
+  {
+    "schema": "provider_thread",
+    "name": "provider_thread_cost_raw_integral",
+    "payload": "{\"id\":\"pt:1\",\"driver\":\"codex\",\"providerInstanceId\":\"codex\",\"providerSessionId\":null,\"appThreadId\":null,\"ownerNodeId\":null,\"nativeThreadRef\":null,\"nativeConversationHeadRef\":null,\"status\":\"not_loaded\",\"firstRunOrdinal\":null,\"lastRunOrdinal\":null,\"handoffIds\":[],\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"contextUsage\":{\"usedTokens\":0,\"cost\":{\"amount\":2.0,\"currency\":\"USD\"}}}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_min",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_full",
+    "payload": "{\"id\":\" pturn:1 \",\"providerThreadId\":\"pt:1\",\"nodeId\":\" node:1 \",\"runAttemptId\":\"attempt:1\",\"nativeTurnRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"nativeThreadRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"ordinal\":4,\"status\":\"interrupted\",\"startedAt\":\"2026-01-01T00:00:00.000Z\",\"completedAt\":\"2026-01-01T00:00:01.000Z\",\"tokenUsage\":{\"usedTokens\":10,\"maxTokens\":null,\"inputTokens\":1,\"cachedInputTokens\":2,\"outputTokens\":3,\"reasoningOutputTokens\":4,\"promptCacheTtlMs\":300000,\"autoCompactThreshold\":5,\"promptCacheExpiresAt\":\"later\",\"updatedAt\":\"not a date\"},\"turnTokenUsage\":{\"outputTokens\":2,\"inputTokens\":1,\"usageStatus\":\"complete\",\"usageScope\":\"main_agent\",\"cachedInputTokens\":0,\"cacheCreationTokens\":1,\"reasoningTokens\":2,\"hasSubagents\":true,\"models\":[\" opus \",\"haiku\"],\"localCommand\":false,\"otherUsage\":{\"inputTokens\":5,\"outputTokens\":6}},\"model\":\" opus \",\"promptDropped\":true}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_keys_out_of_order",
+    "payload": "{\"promptDropped\":true,\"model\":\" opus \",\"turnTokenUsage\":{\"outputTokens\":2,\"inputTokens\":1,\"usageStatus\":\"complete\",\"usageScope\":\"main_agent\",\"cachedInputTokens\":0,\"cacheCreationTokens\":1,\"reasoningTokens\":2,\"hasSubagents\":true,\"models\":[\" opus \",\"haiku\"],\"localCommand\":false,\"otherUsage\":{\"inputTokens\":5,\"outputTokens\":6}},\"tokenUsage\":{\"usedTokens\":10,\"maxTokens\":null,\"inputTokens\":1,\"cachedInputTokens\":2,\"outputTokens\":3,\"reasoningOutputTokens\":4,\"promptCacheTtlMs\":300000,\"autoCompactThreshold\":5,\"promptCacheExpiresAt\":\"later\",\"updatedAt\":\"not a date\"},\"completedAt\":\"2026-01-01T00:00:01.000Z\",\"startedAt\":\"2026-01-01T00:00:00.000Z\",\"status\":\"interrupted\",\"ordinal\":4,\"nativeThreadRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"nativeTurnRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"runAttemptId\":\"attempt:1\",\"nodeId\":\" node:1 \",\"providerThreadId\":\"pt:1\",\"id\":\" pturn:1 \"}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_dates_non_canonical",
+    "payload": "{\"id\":\" pturn:1 \",\"providerThreadId\":\"pt:1\",\"nodeId\":\" node:1 \",\"runAttemptId\":\"attempt:1\",\"nativeTurnRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"nativeThreadRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"ordinal\":4,\"status\":\"interrupted\",\"startedAt\":\"2026-01-01T00:00:00Z\",\"completedAt\":\"2026-01-01T00:30:01+00:30\",\"tokenUsage\":{\"usedTokens\":10,\"maxTokens\":null,\"inputTokens\":1,\"cachedInputTokens\":2,\"outputTokens\":3,\"reasoningOutputTokens\":4,\"promptCacheTtlMs\":300000,\"autoCompactThreshold\":5,\"promptCacheExpiresAt\":\"later\",\"updatedAt\":\"not a date\"},\"turnTokenUsage\":{\"outputTokens\":2,\"inputTokens\":1,\"usageStatus\":\"complete\",\"usageScope\":\"main_agent\",\"cachedInputTokens\":0,\"cacheCreationTokens\":1,\"reasoningTokens\":2,\"hasSubagents\":true,\"models\":[\" opus \",\"haiku\"],\"localCommand\":false,\"otherUsage\":{\"inputTokens\":5,\"outputTokens\":6}},\"model\":\" opus \",\"promptDropped\":true}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_bad_status",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"waiting\",\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_ordinal_zero",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":0,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_node_null",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":null,\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_native_thread_null",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"nativeThreadRef\":null}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_prompt_dropped_false",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"promptDropped\":false}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_token_usage_no_updated",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"tokenUsage\":{\"usedTokens\":1}}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_turn_usage_complete_no_input",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"turnTokenUsage\":{\"usageScope\":\"main_agent\",\"hasSubagents\":false,\"usageStatus\":\"complete\",\"outputTokens\":1}}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_turn_usage_bad_scope",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"turnTokenUsage\":{\"usageScope\":\"all\",\"hasSubagents\":false,\"usageStatus\":\"partial\"}}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_turn_usage_bad_status",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"turnTokenUsage\":{\"usageScope\":\"main_agent\",\"hasSubagents\":false,\"usageStatus\":\"done\"}}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_blank_model",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"model\":\" \"}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_turn_usage_partial",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"turnTokenUsage\":{\"usageStatus\":\"partial\",\"hasSubagents\":false,\"usageScope\":\"main_agent\",\"outputTokens\":3}}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_turn_usage_unavailable",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"turnTokenUsage\":{\"usageScope\":\"main_agent\",\"hasSubagents\":true,\"usageStatus\":\"unavailable\"}}"
+  },
+  {
+    "schema": "provider_turn",
+    "name": "provider_turn_token_usage_max_number",
+    "payload": "{\"id\":\"pturn:1\",\"providerThreadId\":\"pt:1\",\"nodeId\":\"node:1\",\"runAttemptId\":null,\"nativeTurnRef\":null,\"ordinal\":1,\"status\":\"pending\",\"startedAt\":null,\"completedAt\":null,\"tokenUsage\":{\"usedTokens\":0,\"maxTokens\":7,\"updatedAt\":\"\"}}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_min",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"command\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_full",
+    "payload": "{\"id\":\" req:1 \",\"nodeId\":\"node:1\",\"providerTurnId\":\" pturn:1 \",\"nativeRequestRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"kind\":\"user_input\",\"status\":\"resolved\",\"responseCapability\":{\"supportsFeedback\":true,\"providerSessionId\":\" ps:1 \",\"type\":\"live\",\"x\":1},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":\"2026-01-01T00:00:01.000Z\",\"decision\":\"acceptForSession\",\"feedback\":\" why \",\"answers\":{\"1\":null,\"q2\":[\"a\",1.5],\"q1\":{\"2\":true,\"z\":1}}}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"command\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null,\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_keys_out_of_order",
+    "payload": "{\"answers\":{\"1\":null,\"q2\":[\"a\",1.5],\"q1\":{\"2\":true,\"z\":1}},\"feedback\":\" why \",\"decision\":\"acceptForSession\",\"resolvedAt\":\"2026-01-01T00:00:01.000Z\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"responseCapability\":{\"supportsFeedback\":true,\"providerSessionId\":\" ps:1 \",\"type\":\"live\",\"x\":1},\"status\":\"resolved\",\"kind\":\"user_input\",\"nativeRequestRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"providerTurnId\":\" pturn:1 \",\"nodeId\":\"node:1\",\"id\":\" req:1 \"}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_dates_non_canonical",
+    "payload": "{\"id\":\" req:1 \",\"nodeId\":\"node:1\",\"providerTurnId\":\" pturn:1 \",\"nativeRequestRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"kind\":\"user_input\",\"status\":\"resolved\",\"responseCapability\":{\"supportsFeedback\":true,\"providerSessionId\":\" ps:1 \",\"type\":\"live\",\"x\":1},\"createdAt\":\"2026-01-01T00:00:00Z\",\"resolvedAt\":\"2026-01-01T00:00:01.000001Z\",\"decision\":\"acceptForSession\",\"feedback\":\" why \",\"answers\":{\"1\":null,\"q2\":[\"a\",1.5],\"q1\":{\"2\":true,\"z\":1}}}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_bad_kind",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"exec\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_bad_status",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"command\",\"status\":\"open\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_bad_capability",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"command\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"live\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_capability_missing",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"command\",\"status\":\"pending\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_bad_decision",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"command\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null,\"decision\":\"maybe\"}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_answers_array",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"command\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null,\"answers\":[1]}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_not_resumable_no_reason",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"command\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"not_resumable\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_kind_file-read",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"file-read\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_kind_file-change",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"file-change\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_kind_mcp-elicitation",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"mcp-elicitation\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_kind_permission",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"permission\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_kind_dynamic_tool_call",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"dynamic_tool_call\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_kind_auth_refresh",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"auth_refresh\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_not_resumable",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"command\",\"status\":\"pending\",\"responseCapability\":{\"reason\":\"\",\"type\":\"not_resumable\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_live_min",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"command\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"live\",\"providerSessionId\":\"ps:1\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null}"
+  },
+  {
+    "schema": "runtime_request",
+    "name": "runtime_request_answers_raw_bigint",
+    "payload": "{\"id\":\"req:1\",\"nodeId\":\"node:1\",\"providerTurnId\":null,\"nativeRequestRef\":null,\"kind\":\"command\",\"status\":\"pending\",\"responseCapability\":{\"type\":\"message\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"resolvedAt\":null,\"answers\":{\"a\":12345678901234567890}}"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_min",
+    "payload": "{\"id\":\"scope:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentScopeId\":null,\"providerThreadId\":null,\"kind\":\"root_run\",\"ordinalWithinParent\":0,\"advancesAppRunCount\":true,\"cwd\":\"/repo\",\"createdAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_full",
+    "payload": "{\"id\":\" scope:2 \",\"threadId\":\"thread:1\",\"runId\":\" run:1 \",\"nodeId\":\"node:1\",\"parentScopeId\":\"scope:1\",\"providerThreadId\":\"pt:1\",\"kind\":\"manual\",\"ordinalWithinParent\":3,\"advancesAppRunCount\":false,\"cwd\":\" /repo/sub \",\"label\":\" sub \",\"repositoryPath\":\" sub \",\"createdAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"scope:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentScopeId\":null,\"providerThreadId\":null,\"kind\":\"root_run\",\"ordinalWithinParent\":0,\"advancesAppRunCount\":true,\"cwd\":\"/repo\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_keys_out_of_order",
+    "payload": "{\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"repositoryPath\":\" sub \",\"label\":\" sub \",\"cwd\":\" /repo/sub \",\"advancesAppRunCount\":false,\"ordinalWithinParent\":3,\"kind\":\"manual\",\"providerThreadId\":\"pt:1\",\"parentScopeId\":\"scope:1\",\"nodeId\":\"node:1\",\"runId\":\" run:1 \",\"threadId\":\"thread:1\",\"id\":\" scope:2 \"}"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_dates_non_canonical",
+    "payload": "{\"id\":\" scope:2 \",\"threadId\":\"thread:1\",\"runId\":\" run:1 \",\"nodeId\":\"node:1\",\"parentScopeId\":\"scope:1\",\"providerThreadId\":\"pt:1\",\"kind\":\"manual\",\"ordinalWithinParent\":3,\"advancesAppRunCount\":false,\"cwd\":\" /repo/sub \",\"label\":\" sub \",\"repositoryPath\":\" sub \",\"createdAt\":\"2026-01-01T07:00:00+07:00\"}"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_bad_kind",
+    "payload": "{\"id\":\"scope:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentScopeId\":null,\"providerThreadId\":null,\"kind\":\"repository\",\"ordinalWithinParent\":0,\"advancesAppRunCount\":true,\"cwd\":\"/repo\",\"createdAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_ordinal_negative",
+    "payload": "{\"id\":\"scope:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentScopeId\":null,\"providerThreadId\":null,\"kind\":\"root_run\",\"ordinalWithinParent\":-1,\"advancesAppRunCount\":true,\"cwd\":\"/repo\",\"createdAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_advances_missing",
+    "payload": "{\"id\":\"scope:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentScopeId\":null,\"providerThreadId\":null,\"kind\":\"root_run\",\"ordinalWithinParent\":0,\"cwd\":\"/repo\",\"createdAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_blank_label",
+    "payload": "{\"id\":\"scope:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentScopeId\":null,\"providerThreadId\":null,\"kind\":\"root_run\",\"ordinalWithinParent\":0,\"advancesAppRunCount\":true,\"cwd\":\"/repo\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"label\":\" \"}"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_label_null",
+    "payload": "{\"id\":\"scope:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentScopeId\":null,\"providerThreadId\":null,\"kind\":\"root_run\",\"ordinalWithinParent\":0,\"advancesAppRunCount\":true,\"cwd\":\"/repo\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"label\":null}"
+  },
+  {
+    "schema": "checkpoint_scope",
+    "name": "checkpoint_scope_created_invalid",
+    "payload": "{\"id\":\"scope:1\",\"threadId\":\"thread:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentScopeId\":null,\"providerThreadId\":null,\"kind\":\"root_run\",\"ordinalWithinParent\":0,\"advancesAppRunCount\":true,\"cwd\":\"/repo\",\"createdAt\":\"2026-13-01T00:00:00Z\"}"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_min",
+    "payload": "{\"id\":\"cp:1\",\"threadId\":\"thread:1\",\"scopeId\":\"scope:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentCheckpointId\":null,\"ordinalWithinScope\":0,\"appRunOrdinal\":null,\"ref\":\"refs/ortres/cp1\",\"status\":\"ready\",\"files\":[],\"capturedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_full",
+    "payload": "{\"id\":\" cp:2 \",\"threadId\":\"thread:1\",\"scopeId\":\" scope:1 \",\"runId\":\"run:1\",\"nodeId\":\"node:1\",\"parentCheckpointId\":\"cp:1\",\"ordinalWithinScope\":2,\"appRunOrdinal\":1,\"ref\":\" refs/ortres/cp2 \",\"status\":\"stale\",\"files\":[{\"path\":\" a b \",\"kind\":\" modified \",\"additions\":1,\"deletions\":2,\"x\":1},{\"path\":\"c\",\"kind\":\"added\",\"additions\":0,\"deletions\":0}],\"filesTotal\":{\"count\":5,\"additions\":3,\"deletions\":4},\"capturedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"cp:1\",\"threadId\":\"thread:1\",\"scopeId\":\"scope:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentCheckpointId\":null,\"ordinalWithinScope\":0,\"appRunOrdinal\":null,\"ref\":\"refs/ortres/cp1\",\"status\":\"ready\",\"files\":[],\"capturedAt\":\"2026-01-01T00:00:00.000Z\",\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_keys_out_of_order",
+    "payload": "{\"capturedAt\":\"2026-01-01T00:00:00.000Z\",\"filesTotal\":{\"count\":5,\"additions\":3,\"deletions\":4},\"files\":[{\"path\":\" a b \",\"kind\":\" modified \",\"additions\":1,\"deletions\":2,\"x\":1},{\"path\":\"c\",\"kind\":\"added\",\"additions\":0,\"deletions\":0}],\"status\":\"stale\",\"ref\":\" refs/ortres/cp2 \",\"appRunOrdinal\":1,\"ordinalWithinScope\":2,\"parentCheckpointId\":\"cp:1\",\"nodeId\":\"node:1\",\"runId\":\"run:1\",\"scopeId\":\" scope:1 \",\"threadId\":\"thread:1\",\"id\":\" cp:2 \"}"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_dates_non_canonical",
+    "payload": "{\"id\":\" cp:2 \",\"threadId\":\"thread:1\",\"scopeId\":\" scope:1 \",\"runId\":\"run:1\",\"nodeId\":\"node:1\",\"parentCheckpointId\":\"cp:1\",\"ordinalWithinScope\":2,\"appRunOrdinal\":1,\"ref\":\" refs/ortres/cp2 \",\"status\":\"stale\",\"files\":[{\"path\":\" a b \",\"kind\":\" modified \",\"additions\":1,\"deletions\":2,\"x\":1},{\"path\":\"c\",\"kind\":\"added\",\"additions\":0,\"deletions\":0}],\"filesTotal\":{\"count\":5,\"additions\":3,\"deletions\":4},\"capturedAt\":\"2026-01-01T00:00:00.999999Z\"}"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_bad_status",
+    "payload": "{\"id\":\"cp:1\",\"threadId\":\"thread:1\",\"scopeId\":\"scope:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentCheckpointId\":null,\"ordinalWithinScope\":0,\"appRunOrdinal\":null,\"ref\":\"refs/ortres/cp1\",\"status\":\"ok\",\"files\":[],\"capturedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_files_missing",
+    "payload": "{\"id\":\"cp:1\",\"threadId\":\"thread:1\",\"scopeId\":\"scope:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentCheckpointId\":null,\"ordinalWithinScope\":0,\"appRunOrdinal\":null,\"ref\":\"refs/ortres/cp1\",\"status\":\"ready\",\"capturedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_empty_path",
+    "payload": "{\"id\":\"cp:1\",\"threadId\":\"thread:1\",\"scopeId\":\"scope:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentCheckpointId\":null,\"ordinalWithinScope\":0,\"appRunOrdinal\":null,\"ref\":\"refs/ortres/cp1\",\"status\":\"ready\",\"files\":[{\"path\":\"\",\"kind\":\"m\",\"additions\":0,\"deletions\":0}],\"capturedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_app_run_zero",
+    "payload": "{\"id\":\"cp:1\",\"threadId\":\"thread:1\",\"scopeId\":\"scope:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentCheckpointId\":null,\"ordinalWithinScope\":0,\"appRunOrdinal\":0,\"ref\":\"refs/ortres/cp1\",\"status\":\"ready\",\"files\":[],\"capturedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_blank_ref",
+    "payload": "{\"id\":\"cp:1\",\"threadId\":\"thread:1\",\"scopeId\":\"scope:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentCheckpointId\":null,\"ordinalWithinScope\":0,\"appRunOrdinal\":null,\"ref\":\" \",\"status\":\"ready\",\"files\":[],\"capturedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_bad_totals",
+    "payload": "{\"id\":\"cp:1\",\"threadId\":\"thread:1\",\"scopeId\":\"scope:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentCheckpointId\":null,\"ordinalWithinScope\":0,\"appRunOrdinal\":null,\"ref\":\"refs/ortres/cp1\",\"status\":\"ready\",\"files\":[],\"capturedAt\":\"2026-01-01T00:00:00.000Z\",\"filesTotal\":{\"count\":1,\"additions\":0}}"
+  },
+  {
+    "schema": "checkpoint",
+    "name": "checkpoint_totals_null",
+    "payload": "{\"id\":\"cp:1\",\"threadId\":\"thread:1\",\"scopeId\":\"scope:1\",\"runId\":null,\"nodeId\":\"node:1\",\"parentCheckpointId\":null,\"ordinalWithinScope\":0,\"appRunOrdinal\":null,\"ref\":\"refs/ortres/cp1\",\"status\":\"ready\",\"files\":[],\"capturedAt\":\"2026-01-01T00:00:00.000Z\",\"filesTotal\":null}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_min",
+    "payload": "{\"id\":\"h:1\",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"from\":1,\"to\":1},\"strategy\":\"manual_context\",\"status\":\"pending\",\"summaryMessageId\":null,\"summaryText\":\"\",\"createdByProviderInstanceId\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_full",
+    "payload": "{\"id\":\" h:1 \",\"transferId\":\" ct:1 \",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[\" pt:1 \"],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"to\":3,\"from\":1,\"x\":1},\"strategy\":\"fork_delta_summary\",\"status\":\"ready\",\"summaryMessageId\":\" msg:1 \",\"summaryText\":\" sum \",\"history\":{\"messages\":[{\"role\":\"assistant\",\"text\":\" t \",\"runStatus\":\" completed \",\"threadId\":\" thread:1 \",\"runId\":null,\"itemId\":\" item:1 \",\"providerThreadId\":\"pt:1\",\"status\":\" done \",\"kind\":\" k \"},{\"role\":\"user\",\"text\":\" t \",\"threadId\":\" thread:1 \",\"runId\":null,\"itemId\":\" item:1 \",\"providerThreadId\":\"pt:1\",\"status\":\" done \",\"kind\":\" k \"}],\"coverage\":\"full\",\"omittedItems\":2,\"omittedItemIds\":[\" item:9 \"]},\"delivery\":{\"nativeThreadId\":\" n \",\"status\":\"inline\",\"itemIds\":[\" item:1 \"],\"omittedItemIds\":[\"item:2\"]},\"detailInTurnItem\":true,\"createdByProviderInstanceId\":\" claude \",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:01.000Z\"}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"h:1\",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"from\":1,\"to\":1},\"strategy\":\"manual_context\",\"status\":\"pending\",\"summaryMessageId\":null,\"summaryText\":\"\",\"createdByProviderInstanceId\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_keys_out_of_order",
+    "payload": "{\"updatedAt\":\"2026-01-01T00:00:01.000Z\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"createdByProviderInstanceId\":\" claude \",\"detailInTurnItem\":true,\"delivery\":{\"nativeThreadId\":\" n \",\"status\":\"inline\",\"itemIds\":[\" item:1 \"],\"omittedItemIds\":[\"item:2\"]},\"history\":{\"messages\":[{\"role\":\"assistant\",\"text\":\" t \",\"runStatus\":\" completed \",\"threadId\":\" thread:1 \",\"runId\":null,\"itemId\":\" item:1 \",\"providerThreadId\":\"pt:1\",\"status\":\" done \",\"kind\":\" k \"},{\"role\":\"user\",\"text\":\" t \",\"threadId\":\" thread:1 \",\"runId\":null,\"itemId\":\" item:1 \",\"providerThreadId\":\"pt:1\",\"status\":\" done \",\"kind\":\" k \"}],\"coverage\":\"full\",\"omittedItems\":2,\"omittedItemIds\":[\" item:9 \"]},\"summaryText\":\" sum \",\"summaryMessageId\":\" msg:1 \",\"status\":\"ready\",\"strategy\":\"fork_delta_summary\",\"coveredRunOrdinals\":{\"to\":3,\"from\":1,\"x\":1},\"toProviderThreadId\":\"pt:2\",\"fromProviderThreadIds\":[\" pt:1 \"],\"targetRunId\":\"run:2\",\"threadId\":\"thread:1\",\"transferId\":\" ct:1 \",\"id\":\" h:1 \"}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_dates_non_canonical",
+    "payload": "{\"id\":\" h:1 \",\"transferId\":\" ct:1 \",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[\" pt:1 \"],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"to\":3,\"from\":1,\"x\":1},\"strategy\":\"fork_delta_summary\",\"status\":\"ready\",\"summaryMessageId\":\" msg:1 \",\"summaryText\":\" sum \",\"history\":{\"messages\":[{\"role\":\"assistant\",\"text\":\" t \",\"runStatus\":\" completed \",\"threadId\":\" thread:1 \",\"runId\":null,\"itemId\":\" item:1 \",\"providerThreadId\":\"pt:1\",\"status\":\" done \",\"kind\":\" k \"},{\"role\":\"user\",\"text\":\" t \",\"threadId\":\" thread:1 \",\"runId\":null,\"itemId\":\" item:1 \",\"providerThreadId\":\"pt:1\",\"status\":\" done \",\"kind\":\" k \"}],\"coverage\":\"full\",\"omittedItems\":2,\"omittedItemIds\":[\" item:9 \"]},\"delivery\":{\"nativeThreadId\":\" n \",\"status\":\"inline\",\"itemIds\":[\" item:1 \"],\"omittedItemIds\":[\"item:2\"]},\"detailInTurnItem\":true,\"createdByProviderInstanceId\":\" claude \",\"createdAt\":\"2026-01-01T00:00:00Z\",\"updatedAt\":\"2026-01-01T00:00:01.5Z\"}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_bad_strategy",
+    "payload": "{\"id\":\"h:1\",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"from\":1,\"to\":1},\"strategy\":\"magic\",\"status\":\"pending\",\"summaryMessageId\":null,\"summaryText\":\"\",\"createdByProviderInstanceId\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_bad_status",
+    "payload": "{\"id\":\"h:1\",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"from\":1,\"to\":1},\"strategy\":\"manual_context\",\"status\":\"done\",\"summaryMessageId\":null,\"summaryText\":\"\",\"createdByProviderInstanceId\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_covered_zero",
+    "payload": "{\"id\":\"h:1\",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"from\":0,\"to\":1},\"strategy\":\"manual_context\",\"status\":\"pending\",\"summaryMessageId\":null,\"summaryText\":\"\",\"createdByProviderInstanceId\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_covered_missing",
+    "payload": "{\"id\":\"h:1\",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[],\"toProviderThreadId\":\"pt:2\",\"strategy\":\"manual_context\",\"status\":\"pending\",\"summaryMessageId\":null,\"summaryText\":\"\",\"createdByProviderInstanceId\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_target_run_null",
+    "payload": "{\"id\":\"h:1\",\"threadId\":\"thread:1\",\"targetRunId\":null,\"fromProviderThreadIds\":[],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"from\":1,\"to\":1},\"strategy\":\"manual_context\",\"status\":\"pending\",\"summaryMessageId\":null,\"summaryText\":\"\",\"createdByProviderInstanceId\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_bad_history_role",
+    "payload": "{\"id\":\"h:1\",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"from\":1,\"to\":1},\"strategy\":\"manual_context\",\"status\":\"pending\",\"summaryMessageId\":null,\"summaryText\":\"\",\"createdByProviderInstanceId\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"history\":{\"messages\":[{\"role\":\"system\",\"text\":\" t \",\"runStatus\":\" completed \",\"threadId\":\" thread:1 \",\"runId\":null,\"itemId\":\" item:1 \",\"providerThreadId\":\"pt:1\",\"status\":\" done \",\"kind\":\" k \"}],\"coverage\":\"\",\"omittedItems\":0}}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_bad_delivery_status",
+    "payload": "{\"id\":\"h:1\",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"from\":1,\"to\":1},\"strategy\":\"manual_context\",\"status\":\"pending\",\"summaryMessageId\":null,\"summaryText\":\"\",\"createdByProviderInstanceId\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"delivery\":{\"nativeThreadId\":\"n\",\"status\":\"sent\",\"itemIds\":[]}}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_detail_false",
+    "payload": "{\"id\":\"h:1\",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"from\":1,\"to\":1},\"strategy\":\"manual_context\",\"status\":\"pending\",\"summaryMessageId\":null,\"summaryText\":\"\",\"createdByProviderInstanceId\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"detailInTurnItem\":false}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_transfer_null",
+    "payload": "{\"id\":\"h:1\",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"from\":1,\"to\":1},\"strategy\":\"manual_context\",\"status\":\"pending\",\"summaryMessageId\":null,\"summaryText\":\"\",\"createdByProviderInstanceId\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"transferId\":null}"
+  },
+  {
+    "schema": "context_handoff",
+    "name": "context_handoff_history_min",
+    "payload": "{\"id\":\"h:1\",\"threadId\":\"thread:1\",\"targetRunId\":\"run:2\",\"fromProviderThreadIds\":[],\"toProviderThreadId\":\"pt:2\",\"coveredRunOrdinals\":{\"from\":1,\"to\":1},\"strategy\":\"manual_context\",\"status\":\"pending\",\"summaryMessageId\":null,\"summaryText\":\"\",\"createdByProviderInstanceId\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"history\":{\"messages\":[],\"coverage\":\"\",\"omittedItems\":0}}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_min",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"pending\",\"resolution\":null,\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_full",
+    "payload": "{\"id\":\" ct:1 \",\"type\":\"subagent_result\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"providerTurnRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"threadId\":\" thread:1 \",\"runId\":\"run:1\",\"checkpointId\":\"cp:1\",\"turnItemId\":\"item:1\",\"providerThreadRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"x\":1},\"basePoint\":{\"threadId\":\"thread:0\",\"runId\":\" run:0 \"},\"sourceProviderInstanceId\":\" codex \",\"sourceTokenUsage\":{\"updatedAt\":\"u\",\"usedTokens\":5,\"maxTokens\":10},\"targetProviderInstanceId\":\"claude\",\"targetRunId\":\"run:2\",\"status\":\"consumed\",\"resolution\":{\"strategy\":\"native_fork\",\"providerThreadRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"}},\"createdBy\":\"system\",\"error\":\" e \",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:01.000Z\",\"consumedAt\":\"2026-01-01T00:00:02.000Z\"}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_extra_keys",
+    "payload": "{\"extra\":1,\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"pending\",\"resolution\":null,\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null,\"more\":{\"a\":1}}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_keys_out_of_order",
+    "payload": "{\"consumedAt\":\"2026-01-01T00:00:02.000Z\",\"updatedAt\":\"2026-01-01T00:00:01.000Z\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"error\":\" e \",\"createdBy\":\"system\",\"resolution\":{\"strategy\":\"native_fork\",\"providerThreadRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"}},\"status\":\"consumed\",\"targetRunId\":\"run:2\",\"targetProviderInstanceId\":\"claude\",\"sourceTokenUsage\":{\"updatedAt\":\"u\",\"usedTokens\":5,\"maxTokens\":10},\"sourceProviderInstanceId\":\" codex \",\"basePoint\":{\"threadId\":\"thread:0\",\"runId\":\" run:0 \"},\"sourcePoint\":{\"providerTurnRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"threadId\":\" thread:1 \",\"runId\":\"run:1\",\"checkpointId\":\"cp:1\",\"turnItemId\":\"item:1\",\"providerThreadRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"x\":1},\"targetThreadId\":\"thread:2\",\"sourceThreadId\":\"thread:1\",\"type\":\"subagent_result\",\"id\":\" ct:1 \"}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_dates_non_canonical",
+    "payload": "{\"id\":\" ct:1 \",\"type\":\"subagent_result\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"providerTurnRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"},\"threadId\":\" thread:1 \",\"runId\":\"run:1\",\"checkpointId\":\"cp:1\",\"turnItemId\":\"item:1\",\"providerThreadRef\":{\"driver\":\" codex \",\"nativeId\":\" n1 \",\"strength\":\"weak\",\"fingerprint\":\" fp \",\"ordinal\":4},\"x\":1},\"basePoint\":{\"threadId\":\"thread:0\",\"runId\":\" run:0 \"},\"sourceProviderInstanceId\":\" codex \",\"sourceTokenUsage\":{\"updatedAt\":\"u\",\"usedTokens\":5,\"maxTokens\":10},\"targetProviderInstanceId\":\"claude\",\"targetRunId\":\"run:2\",\"status\":\"consumed\",\"resolution\":{\"strategy\":\"native_fork\",\"providerThreadRef\":{\"driver\":\"codex\",\"nativeId\":\"n1\",\"strength\":\"strong\"}},\"createdBy\":\"system\",\"error\":\" e \",\"createdAt\":\"2026-01-01T00:00:00Z\",\"updatedAt\":\"2026-01-01T00:00:01.000+00:00\",\"consumedAt\":\"2026-01-01T01:00:02+01:00\"}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_not_object",
+    "payload": "[1,2]"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_json_null",
+    "payload": "null"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_not_json",
+    "payload": "{nope"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_bad_type",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"copy\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"pending\",\"resolution\":null,\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_bad_status",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"done\",\"resolution\":null,\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_bad_actor",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"pending\",\"resolution\":null,\"createdBy\":\"bot\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_source_point_missing_thread",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"runId\":\"r\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"pending\",\"resolution\":null,\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_bad_resolution",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"pending\",\"resolution\":{\"strategy\":\"native_fork\"},\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_bad_resolution_strategy",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"pending\",\"resolution\":{\"strategy\":\"magic\",\"contextHandoffId\":\"h\"},\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_consumed_missing",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"pending\",\"resolution\":null,\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_consumed_invalid",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"pending\",\"resolution\":null,\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":\"soon\"}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_resolution_portable_context",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"resolved_portable\",\"resolution\":{\"contextHandoffId\":\" h:1 \",\"strategy\":\"portable_context\"},\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_resolution_delta_context",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"resolved_portable\",\"resolution\":{\"contextHandoffId\":\" h:1 \",\"strategy\":\"delta_context\"},\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_resolution_fork_delta_context",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"resolved_portable\",\"resolution\":{\"contextHandoffId\":\" h:1 \",\"strategy\":\"fork_delta_context\"},\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_resolution_checkpoint_context",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"thread:1\"},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"resolved_portable\",\"resolution\":{\"contextHandoffId\":\" h:1 \",\"strategy\":\"checkpoint_context\"},\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null}"
+  },
+  {
+    "schema": "context_transfer",
+    "name": "context_transfer_source_point_ref_null",
+    "payload": "{\"id\":\"ct:1\",\"type\":\"fork\",\"sourceThreadId\":\"thread:1\",\"targetThreadId\":\"thread:2\",\"sourcePoint\":{\"threadId\":\"t\",\"providerThreadRef\":null},\"basePoint\":null,\"sourceProviderInstanceId\":null,\"targetProviderInstanceId\":null,\"targetRunId\":null,\"status\":\"pending\",\"resolution\":null,\"createdBy\":\"user\",\"error\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"consumedAt\":null}"
+  }
+]
