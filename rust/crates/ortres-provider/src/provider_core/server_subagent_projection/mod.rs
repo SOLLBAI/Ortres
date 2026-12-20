@@ -13,6 +13,8 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
 
+pub mod result_of_run;
+
 /// `trimmed`: trimmed non-empty text, else `None`.
 pub fn trimmed(value: Option<&str>) -> Option<&str> {
     let result = value?.trim();
@@ -513,7 +515,7 @@ pub fn delegated_task_report_runs(projection: &Value, run: &Value) -> Vec<Value>
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

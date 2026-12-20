@@ -628,6 +628,1107 @@ pub enum PreviewAdjustSuccessViewportVariant2Tag {
     #[serde(rename = "preset")]
     Preset,
 }
+///`PreviewAutomationActionEvent`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationActionEvent {
+    pub action: ::std::string::String,
+    #[serde(
+        rename = "completedAt",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub completed_at: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub error: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub id: ::std::string::String,
+    #[serde(rename = "startedAt")]
+    pub started_at: ::std::string::String,
+    pub status: PreviewAutomationActionEventStatus,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationActionEventStatus`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationActionEventStatus {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "succeeded")]
+    Succeeded,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "interrupted")]
+    Interrupted,
+}
+///`PreviewAutomationClickInput`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationClickInput {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub button: ::std::option::Option<::std::option::Option<PreviewAutomationClickInputButton>>,
+    #[serde(
+        rename = "clickCount",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub click_count: ::std::option::Option<::std::option::Option<::std::num::NonZeroU64>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub locator: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub selector: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "tabId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tab_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "timeoutMs",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout_ms: ::std::option::Option<::std::option::Option<::std::num::NonZeroU64>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub x: ::std::option::Option<::std::option::Option<::serde_json::Number>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub y: ::std::option::Option<::std::option::Option<::serde_json::Number>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///Button. Default left. Right opens the menu.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationClickInputButton {
+    #[serde(rename = "left")]
+    Left,
+    #[serde(rename = "right")]
+    Right,
+    #[serde(rename = "middle")]
+    Middle,
+}
+///`PreviewAutomationConsoleEntry`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationConsoleEntry {
+    pub level: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub source: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub text: ::std::string::String,
+    pub timestamp: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationDragInput`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationDragInput {
+    pub source: ::std::string::String,
+    #[serde(
+        rename = "tabId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tab_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub target: ::std::string::String,
+    #[serde(
+        rename = "timeoutMs",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout_ms: ::std::option::Option<::std::option::Option<::std::num::NonZeroU64>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationEvaluateInput`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationEvaluateInput {
+    #[serde(
+        rename = "awaitPromise",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub await_promise: ::std::option::Option<::std::option::Option<bool>>,
+    pub expression: PreviewAutomationEvaluateInputExpression,
+    #[serde(
+        rename = "tabId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tab_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationEvaluateInputExpression`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct PreviewAutomationEvaluateInputExpression(::std::string::String);
+impl ::std::ops::Deref for PreviewAutomationEvaluateInputExpression {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<PreviewAutomationEvaluateInputExpression> for ::std::string::String {
+    fn from(value: PreviewAutomationEvaluateInputExpression) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for PreviewAutomationEvaluateInputExpression {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 64000usize {
+            return Err("longer than 64000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PreviewAutomationEvaluateInputExpression {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for PreviewAutomationEvaluateInputExpression {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`PreviewAutomationHoverInput`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationHoverInput {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub locator: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub selector: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "tabId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tab_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "timeoutMs",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout_ms: ::std::option::Option<::std::option::Option<::std::num::NonZeroU64>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub x: ::std::option::Option<::std::option::Option<::serde_json::Number>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub y: ::std::option::Option<::std::option::Option<::serde_json::Number>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationLoadError`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationLoadError {
+    pub code: i64,
+    pub description: ::std::string::String,
+    pub url: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationNetworkEntry`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationNetworkEntry {
+    #[serde(
+        rename = "errorText",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub error_text: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub failed: bool,
+    pub method: ::std::string::String,
+    pub status: PreviewAutomationNetworkEntryStatus,
+    pub timestamp: ::std::string::String,
+    pub url: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationNetworkEntryStatus`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum PreviewAutomationNetworkEntryStatus {
+    Number(::serde_json::Number),
+    String(PreviewAutomationNetworkEntryStatusString),
+    Null,
+}
+impl ::std::convert::From<::serde_json::Number> for PreviewAutomationNetworkEntryStatus {
+    fn from(value: ::serde_json::Number) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<PreviewAutomationNetworkEntryStatusString>
+    for PreviewAutomationNetworkEntryStatus
+{
+    fn from(value: PreviewAutomationNetworkEntryStatusString) -> Self {
+        Self::String(value)
+    }
+}
+///`PreviewAutomationNetworkEntryStatusString`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationNetworkEntryStatusString {
+    Infinity,
+    #[serde(rename = "-Infinity")]
+    XInfinity,
+    NaN,
+}
+///`PreviewAutomationPressInput`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationPressInput {
+    pub key: PreviewAutomationPressInputKey,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub modifiers: ::std::option::Option<
+        ::std::option::Option<::std::vec::Vec<PreviewAutomationPressInputModifiersItem>>,
+    >,
+    #[serde(
+        rename = "tabId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tab_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationPressInputKey`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct PreviewAutomationPressInputKey(::std::string::String);
+impl ::std::ops::Deref for PreviewAutomationPressInputKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<PreviewAutomationPressInputKey> for ::std::string::String {
+    fn from(value: PreviewAutomationPressInputKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for PreviewAutomationPressInputKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PreviewAutomationPressInputKey {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for PreviewAutomationPressInputKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`PreviewAutomationPressInputModifiersItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationPressInputModifiersItem {
+    Alt,
+    Control,
+    Meta,
+    Shift,
+}
+///`PreviewAutomationScrollInput`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationScrollInput {
+    #[serde(
+        rename = "deltaX",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub delta_x: ::std::option::Option<::std::option::Option<::serde_json::Number>>,
+    #[serde(
+        rename = "deltaY",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub delta_y: ::std::option::Option<::std::option::Option<::serde_json::Number>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub locator: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub selector: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "tabId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tab_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSelectInput`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSelectInput {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub locator: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub selector: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "tabId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tab_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "timeoutMs",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout_ms: ::std::option::Option<::std::option::Option<::std::num::NonZeroU64>>,
+    ///Empty clears it.
+    pub values: ::std::vec::Vec<::std::string::String>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSelectResult`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSelectResult {
+    ///The values of the options now selected.
+    pub selected: ::std::vec::Vec<::std::string::String>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshot`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshot {
+    #[serde(rename = "accessibilityTree")]
+    pub accessibility_tree: ::serde_json::Value,
+    #[serde(rename = "actionTimeline")]
+    pub action_timeline: ::std::vec::Vec<PreviewAutomationSnapshotActionTimelineItem>,
+    #[serde(rename = "consoleEntries")]
+    pub console_entries: ::std::vec::Vec<PreviewAutomationSnapshotConsoleEntriesItem>,
+    #[serde(
+        rename = "fullScreenshot",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub full_screenshot:
+        ::std::option::Option<::std::option::Option<PreviewAutomationSnapshotFullScreenshot>>,
+    #[serde(
+        rename = "loadError",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub load_error:
+        ::std::option::Option<::std::option::Option<PreviewAutomationSnapshotLoadError>>,
+    pub loading: bool,
+    #[serde(rename = "networkEntries")]
+    pub network_entries: ::std::vec::Vec<PreviewAutomationSnapshotNetworkEntriesItem>,
+    pub screenshot: PreviewAutomationSnapshotScreenshot,
+    pub title: ::std::string::String,
+    pub url: ::std::string::String,
+    #[serde(rename = "visibleText")]
+    pub visible_text: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotActionTimelineItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotActionTimelineItem {
+    pub action: ::std::string::String,
+    #[serde(
+        rename = "completedAt",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub completed_at: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub error: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub id: ::std::string::String,
+    #[serde(rename = "startedAt")]
+    pub started_at: ::std::string::String,
+    pub status: PreviewAutomationSnapshotActionTimelineItemStatus,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotActionTimelineItemStatus`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationSnapshotActionTimelineItemStatus {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "succeeded")]
+    Succeeded,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "interrupted")]
+    Interrupted,
+}
+///`PreviewAutomationSnapshotConsoleEntriesItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotConsoleEntriesItem {
+    pub level: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub source: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub text: ::std::string::String,
+    pub timestamp: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotFullScreenshot`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotFullScreenshot {
+    pub data: ::std::string::String,
+    pub height: i64,
+    pub width: i64,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotLoadError`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotLoadError {
+    pub code: i64,
+    pub description: ::std::string::String,
+    pub url: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotMetadata`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotMetadata {
+    #[serde(rename = "accessibilityTree")]
+    pub accessibility_tree: ::serde_json::Value,
+    #[serde(rename = "actionTimeline")]
+    pub action_timeline: ::std::vec::Vec<PreviewAutomationSnapshotMetadataActionTimelineItem>,
+    #[serde(rename = "consoleEntries")]
+    pub console_entries: ::std::vec::Vec<PreviewAutomationSnapshotMetadataConsoleEntriesItem>,
+    #[serde(
+        rename = "fullScreenshot",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub full_screenshot: ::std::option::Option<
+        ::std::option::Option<PreviewAutomationSnapshotMetadataFullScreenshot>,
+    >,
+    #[serde(
+        rename = "loadError",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub load_error:
+        ::std::option::Option<::std::option::Option<PreviewAutomationSnapshotMetadataLoadError>>,
+    pub loading: bool,
+    #[serde(rename = "networkEntries")]
+    pub network_entries: ::std::vec::Vec<PreviewAutomationSnapshotMetadataNetworkEntriesItem>,
+    pub screenshot: PreviewAutomationSnapshotMetadataScreenshot,
+    pub title: ::std::string::String,
+    pub url: ::std::string::String,
+    #[serde(rename = "visibleText")]
+    pub visible_text: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotMetadataActionTimelineItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotMetadataActionTimelineItem {
+    pub action: ::std::string::String,
+    #[serde(
+        rename = "completedAt",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub completed_at: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub error: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub id: ::std::string::String,
+    #[serde(rename = "startedAt")]
+    pub started_at: ::std::string::String,
+    pub status: PreviewAutomationSnapshotMetadataActionTimelineItemStatus,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotMetadataActionTimelineItemStatus`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationSnapshotMetadataActionTimelineItemStatus {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "succeeded")]
+    Succeeded,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "interrupted")]
+    Interrupted,
+}
+///`PreviewAutomationSnapshotMetadataConsoleEntriesItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotMetadataConsoleEntriesItem {
+    pub level: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub source: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub text: ::std::string::String,
+    pub timestamp: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotMetadataFullScreenshot`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotMetadataFullScreenshot {
+    pub data: ::std::string::String,
+    pub height: i64,
+    pub width: i64,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotMetadataLoadError`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotMetadataLoadError {
+    pub code: i64,
+    pub description: ::std::string::String,
+    pub url: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotMetadataNetworkEntriesItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotMetadataNetworkEntriesItem {
+    #[serde(
+        rename = "errorText",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub error_text: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub failed: bool,
+    pub method: ::std::string::String,
+    pub status: PreviewAutomationSnapshotMetadataNetworkEntriesItemStatus,
+    pub timestamp: ::std::string::String,
+    pub url: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotMetadataNetworkEntriesItemStatus`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum PreviewAutomationSnapshotMetadataNetworkEntriesItemStatus {
+    Number(::serde_json::Number),
+    String(PreviewAutomationSnapshotMetadataNetworkEntriesItemStatusString),
+    Null,
+}
+impl ::std::convert::From<::serde_json::Number>
+    for PreviewAutomationSnapshotMetadataNetworkEntriesItemStatus
+{
+    fn from(value: ::serde_json::Number) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<PreviewAutomationSnapshotMetadataNetworkEntriesItemStatusString>
+    for PreviewAutomationSnapshotMetadataNetworkEntriesItemStatus
+{
+    fn from(value: PreviewAutomationSnapshotMetadataNetworkEntriesItemStatusString) -> Self {
+        Self::String(value)
+    }
+}
+///`PreviewAutomationSnapshotMetadataNetworkEntriesItemStatusString`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationSnapshotMetadataNetworkEntriesItemStatusString {
+    Infinity,
+    #[serde(rename = "-Infinity")]
+    XInfinity,
+    NaN,
+}
+///`PreviewAutomationSnapshotMetadataScreenshot`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotMetadataScreenshot {
+    pub height: i64,
+    pub width: i64,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotNetworkEntriesItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotNetworkEntriesItem {
+    #[serde(
+        rename = "errorText",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub error_text: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub failed: bool,
+    pub method: ::std::string::String,
+    pub status: PreviewAutomationSnapshotNetworkEntriesItemStatus,
+    pub timestamp: ::std::string::String,
+    pub url: ::std::string::String,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotNetworkEntriesItemStatus`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum PreviewAutomationSnapshotNetworkEntriesItemStatus {
+    Number(::serde_json::Number),
+    String(PreviewAutomationSnapshotNetworkEntriesItemStatusString),
+    Null,
+}
+impl ::std::convert::From<::serde_json::Number>
+    for PreviewAutomationSnapshotNetworkEntriesItemStatus
+{
+    fn from(value: ::serde_json::Number) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<PreviewAutomationSnapshotNetworkEntriesItemStatusString>
+    for PreviewAutomationSnapshotNetworkEntriesItemStatus
+{
+    fn from(value: PreviewAutomationSnapshotNetworkEntriesItemStatusString) -> Self {
+        Self::String(value)
+    }
+}
+///`PreviewAutomationSnapshotNetworkEntriesItemStatusString`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationSnapshotNetworkEntriesItemStatusString {
+    Infinity,
+    #[serde(rename = "-Infinity")]
+    XInfinity,
+    NaN,
+}
+///`PreviewAutomationSnapshotScreenshot`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationSnapshotScreenshot {
+    pub data: ::std::string::String,
+    pub height: i64,
+    #[serde(rename = "mimeType")]
+    pub mime_type: PreviewAutomationSnapshotScreenshotMimeType,
+    pub width: i64,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationSnapshotScreenshotMimeType`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationSnapshotScreenshotMimeType {
+    #[serde(rename = "image/png")]
+    ImagePng,
+}
+///`PreviewAutomationSnapshotStage`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationSnapshotStage {
+    #[serde(rename = "metrics")]
+    Metrics,
+    #[serde(rename = "frames")]
+    Frames,
+    #[serde(rename = "page state")]
+    PageState,
+    #[serde(rename = "screenshot")]
+    Screenshot,
+    #[serde(rename = "accessibility tree")]
+    AccessibilityTree,
+}
+///`PreviewAutomationTimeoutDetail`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationTimeoutDetail {
+    #[serde(rename = "pendingStages")]
+    pub pending_stages: ::std::vec::Vec<PreviewAutomationTimeoutDetailPendingStagesItem>,
+    #[serde(rename = "timeoutMs")]
+    pub timeout_ms: ::std::num::NonZeroU64,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationTimeoutDetailPendingStagesItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationTimeoutDetailPendingStagesItem {
+    #[serde(rename = "metrics")]
+    Metrics,
+    #[serde(rename = "frames")]
+    Frames,
+    #[serde(rename = "page state")]
+    PageState,
+    #[serde(rename = "screenshot")]
+    Screenshot,
+    #[serde(rename = "accessibility tree")]
+    AccessibilityTree,
+}
+///`PreviewAutomationTimeoutError`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationTimeoutError {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub cause: ::std::option::Option<::std::option::Option<::serde_json::Value>>,
+    #[serde(rename = "clientId")]
+    pub client_id: ::std::string::String,
+    #[serde(rename = "connectionId")]
+    pub connection_id: ::std::string::String,
+    #[serde(rename = "environmentId")]
+    pub environment_id: ::std::string::String,
+    pub operation: PreviewAutomationTimeoutErrorOperation,
+    #[serde(
+        rename = "pendingStages",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub pending_stages: ::std::option::Option<
+        ::std::option::Option<::std::vec::Vec<PreviewAutomationTimeoutErrorPendingStagesItem>>,
+    >,
+    #[serde(rename = "providerInstanceId")]
+    pub provider_instance_id: ::std::string::String,
+    #[serde(rename = "providerSessionId")]
+    pub provider_session_id: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub reason: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "remoteDetailKind",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub remote_detail_kind:
+        ::std::option::Option<::std::option::Option<PreviewAutomationTimeoutErrorRemoteDetailKind>>,
+    #[serde(
+        rename = "remoteMessageLength",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub remote_message_length: ::std::option::Option<::std::option::Option<i64>>,
+    #[serde(
+        rename = "remoteTag",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub remote_tag: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(rename = "requestId")]
+    pub request_id: ::std::string::String,
+    #[serde(
+        rename = "tabId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tab_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(rename = "_tag")]
+    pub tag: PreviewAutomationTimeoutErrorTag,
+    #[serde(rename = "threadId")]
+    pub thread_id: ::std::string::String,
+    #[serde(rename = "timeoutMs")]
+    pub timeout_ms: ::std::num::NonZeroU64,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationTimeoutErrorOperation`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationTimeoutErrorOperation {
+    #[serde(rename = "status")]
+    Status,
+    #[serde(rename = "open")]
+    Open,
+    #[serde(rename = "navigate")]
+    Navigate,
+    #[serde(rename = "snapshot")]
+    Snapshot,
+    #[serde(rename = "click")]
+    Click,
+    #[serde(rename = "type")]
+    Type,
+    #[serde(rename = "press")]
+    Press,
+    #[serde(rename = "scroll")]
+    Scroll,
+    #[serde(rename = "evaluate")]
+    Evaluate,
+    #[serde(rename = "waitFor")]
+    WaitFor,
+    #[serde(rename = "recordingStart")]
+    RecordingStart,
+    #[serde(rename = "recordingStop")]
+    RecordingStop,
+    #[serde(rename = "resize")]
+    Resize,
+    #[serde(rename = "setColorScheme")]
+    SetColorScheme,
+    #[serde(rename = "dialog")]
+    Dialog,
+    #[serde(rename = "close")]
+    Close,
+    #[serde(rename = "upload")]
+    Upload,
+    #[serde(rename = "hover")]
+    Hover,
+    #[serde(rename = "select")]
+    Select,
+    #[serde(rename = "drag")]
+    Drag,
+}
+///`PreviewAutomationTimeoutErrorPendingStagesItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationTimeoutErrorPendingStagesItem {
+    #[serde(rename = "metrics")]
+    Metrics,
+    #[serde(rename = "frames")]
+    Frames,
+    #[serde(rename = "page state")]
+    PageState,
+    #[serde(rename = "screenshot")]
+    Screenshot,
+    #[serde(rename = "accessibility tree")]
+    AccessibilityTree,
+}
+///`PreviewAutomationTimeoutErrorRemoteDetailKind`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationTimeoutErrorRemoteDetailKind {
+    #[serde(rename = "null")]
+    Null,
+    #[serde(rename = "array")]
+    Array,
+    #[serde(rename = "object")]
+    Object,
+    #[serde(rename = "string")]
+    String,
+    #[serde(rename = "number")]
+    Number,
+    #[serde(rename = "boolean")]
+    Boolean,
+}
+///`PreviewAutomationTimeoutErrorTag`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum PreviewAutomationTimeoutErrorTag {
+    PreviewAutomationTimeoutError,
+}
+///`PreviewAutomationTypeInput`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationTypeInput {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub clear: ::std::option::Option<::std::option::Option<bool>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub locator: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub selector: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "tabId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tab_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub text: ::std::string::String,
+    #[serde(
+        rename = "timeoutMs",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout_ms: ::std::option::Option<::std::option::Option<::std::num::NonZeroU64>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationUploadInput`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationUploadInput {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub locator: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    pub paths: ::std::vec::Vec<::std::string::String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub selector: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "tabId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tab_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "timeoutMs",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout_ms: ::std::option::Option<::std::option::Option<::std::num::NonZeroU64>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`PreviewAutomationWaitForInput`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct PreviewAutomationWaitForInput {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub locator: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub selector: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "tabId",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tab_id: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub text: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "timeoutMs",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout_ms: ::std::option::Option<::std::option::Option<::std::num::NonZeroU64>>,
+    #[serde(
+        rename = "urlIncludes",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub url_includes: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(flatten)]
+    pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
 ///`PreviewClearProfileError`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
@@ -3412,3 +4513,4 @@ pub mod error {
         }
     }
 }
+pub type BrowserRecordingFrameRate = ::serde_json::Number;

@@ -30,6 +30,8 @@ pub struct AppState {
     /// Workspace search indexes for `projects.searchEntries`.
     pub search_indexes: Arc<crate::file_search::Indexes>,
     pub vcs: Arc<crate::vcs_branch::VcsState>,
+    /// The lifecycle log `subscribeServerLifecycle` streams.
+    pub lifecycle: crate::server_lifecycle_events::ServerLifecycleEvents,
 }
 
 pub async fn handle(

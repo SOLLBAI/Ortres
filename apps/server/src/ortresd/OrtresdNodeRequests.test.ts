@@ -51,6 +51,7 @@ const makeFakeOrtresd = Effect.gen(function* () {
         "internal.vcs.refreshLocalStatus": () => Effect.die(deferral),
         "internal.vcs.refreshPullRequestStatus": () => Effect.die(deferral),
         "internal.vcs.refreshAfterCheckout": () => Effect.die(deferral),
+        "internal.lifecycle.publish": () => Effect.succeed(null),
         "internal.vcs.nodeRequests": () =>
           Stream.unwrap(
             Effect.gen(function* () {

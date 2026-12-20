@@ -1,0 +1,11 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "number",
+    "enum": [
+      30,
+      60
+    ]
+  },
+  "definitions": {}
+}
