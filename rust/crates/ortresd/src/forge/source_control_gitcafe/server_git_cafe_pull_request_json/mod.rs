@@ -454,6 +454,7 @@ pub fn to_people(people: &GitCafePeople, host: &str) -> Vec<PullRequestActor> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -513,7 +514,7 @@ mod tests {
         let pull: GitCafePull = serde_json::from_str(json).unwrap();
         assert_eq!(pull.id, "pr_one");
         assert_eq!(pull.number, 7);
-        assert_eq!(pull.draft, true);
+        assert!(pull.draft);
     }
 
     #[test]
