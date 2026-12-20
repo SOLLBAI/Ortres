@@ -271,6 +271,8 @@ mod speech {
     #[path = "platform.rs"]
     pub mod platform;
 }
+#[path = "usage/codex_usage_history.rs"]
+mod codex_usage_history;
 #[path = "vcs/git_index_stat.rs"]
 mod git_index_stat;
 #[path = "environment/stale_while_revalidate.rs"]
