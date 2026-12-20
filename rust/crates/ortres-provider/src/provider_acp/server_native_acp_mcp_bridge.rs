@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 //! Ported from `packages/provider-acp/src/server/nativeAcpMcpBridge.ts`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// `ACP_MCP_BRIDGE_PATH_ENV`.
 pub const ACP_MCP_BRIDGE_PATH_ENV: &str = "T3_ACP_MCP_BRIDGE_PATH";
@@ -66,10 +66,8 @@ pub fn acp_mcp_bridge_candidates(input: &AcpMcpBridgeCandidateInput) -> Vec<Stri
     // Development candidates: packages/provider-acp/src/server and apps/server/dist both sit below the repo root
     let mut development = Vec::new();
     let crate_dirs = vec![
-        Path::new(&input.module_directory)
-            .join("../../../../native/acp-mcp-bridge"),
-        Path::new(&input.module_directory)
-            .join("../../../native/acp-mcp-bridge"),
+        Path::new(&input.module_directory).join("../../../../native/acp-mcp-bridge"),
+        Path::new(&input.module_directory).join("../../../native/acp-mcp-bridge"),
     ];
 
     for crate_dir in &crate_dirs {
@@ -126,10 +124,7 @@ pub fn resolve_native_acp_mcp_bridge() -> Option<String> {
 
     // Generate candidates
     let platform = ortres_shared::host_process::platform().to_string();
-    let executable_path = std::env::current_exe()
-        .ok()?
-        .to_string_lossy()
-        .to_string();
+    let executable_path = std::env::current_exe().ok()?.to_string_lossy().to_string();
 
     // In a real implementation, module_directory would be determined differently
     // For now, we'll use a placeholder that makes the candidates work
@@ -160,6 +155,7 @@ pub fn resolve_native_acp_mcp_bridge() -> Option<String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -173,10 +169,7 @@ mod tests {
             acp_mcp_bridge_executable_name("darwin"),
             "t3-acp-mcp-bridge"
         );
-        assert_eq!(
-            acp_mcp_bridge_executable_name("linux"),
-            "t3-acp-mcp-bridge"
-        );
+        assert_eq!(acp_mcp_bridge_executable_name("linux"), "t3-acp-mcp-bridge");
     }
 
     #[test]

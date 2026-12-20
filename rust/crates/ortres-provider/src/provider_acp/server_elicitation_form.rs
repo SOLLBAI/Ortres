@@ -11,15 +11,23 @@ use super::server_client_policy::unknown_record;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Field {
     Text,
-    Number { integer: bool },
+    Number {
+        integer: bool,
+    },
     Boolean,
-    Choice { values: std::collections::HashSet<String> },
-    MultiChoice { values: std::collections::HashSet<String>, min_items: usize, max_items: usize },
+    Choice {
+        values: std::collections::HashSet<String>,
+    },
+    MultiChoice {
+        values: std::collections::HashSet<String>,
+        min_items: usize,
+        max_items: usize,
+    },
 }
 
 /// `Option` - option/choice type.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Option {
+pub struct ElicitationOption {
     pub label: String,
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -38,7 +46,7 @@ pub struct OrchestrationV2UserInputQuestion {
     pub id: String,
     pub header: String,
     pub question: String,
-    pub options: Vec<Option>,
+    pub options: Vec<ElicitationOption>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_custom_answer: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,8 +83,8 @@ fn text(value: &Value) -> Option<String> {
 /// `choiceOptions` - All of `entries` as options, or undefined when any entry cannot be one.
 fn choice_options(
     entries: &Value,
-    to_option: fn(&Value) -> Option<Option>,
-) -> Option<Vec<Option>> {
+    to_option: fn(&Value) -> Option<ElicitationOption>,
+) -> Option<Vec<ElicitationOption>> {
     let arr = entries.as_array()?;
     if arr.is_empty() {
         return None;
@@ -91,7 +99,7 @@ fn choice_options(
 }
 
 /// `enumOptions` - convert enum array to options with proper labels.
-fn enum_options(entries: &Value) -> Option<Vec<Option>> {
+fn enum_options(entries: &Value) -> Option<Vec<ElicitationOption>> {
     let arr = entries.as_array()?;
     if arr.is_empty() {
         return None;
@@ -115,26 +123,27 @@ fn enum_options(entries: &Value) -> Option<Vec<Option>> {
     }
 
     // Generate options
-    let mut options: Vec<Option> = trimmed_values
+    let mut options: Vec<ElicitationOption> = trimmed_values
         .iter()
         .zip(arr.iter())
-        .map(|(plain, original)| {
+        .filter_map(|(plain, original)| {
             let label = if !plain.is_empty() && counts.get(plain) == Some(&1) {
                 plain.clone()
             } else {
                 // JSON stringify the original value
                 serde_json::to_string(original).unwrap_or_else(|_| original.to_string())
             };
-            Option {
+            Some(ElicitationOption {
                 label: label.clone(),
                 description: label,
                 value: Some(original.as_str()?.to_string()),
-            }
+            })
         })
         .collect();
 
     // Check for label collisions and quote if needed
-    let unique_labels: std::collections::HashSet<&String> = options.iter().map(|o| &o.label).collect();
+    let unique_labels: std::collections::HashSet<&String> =
+        options.iter().map(|o| &o.label).collect();
     if unique_labels.len() != options.len() {
         // Collision detected - quote all values
         for option in &mut options {
@@ -149,28 +158,33 @@ fn enum_options(entries: &Value) -> Option<Vec<Option>> {
 }
 
 /// `titledOption` - Titled entries (`oneOf` on strings, `anyOf` on array items) carry a title for their `const`.
-fn titled_option(entry: &Value) -> Option<Option> {
+fn titled_option(entry: &Value) -> Option<ElicitationOption> {
     let option = unknown_record(entry)?;
-    let label = text(option.get("title")?)
-        .or_else(|| text(option.get("const")?));
-    
+    let label = option
+        .get("title")
+        .and_then(text)
+        .or_else(|| option.get("const").and_then(text));
+
     let const_value = option.get("const")?;
     if !const_value.is_string() {
         return None;
     }
 
-    let description = text(option.get("description")?)
-        .unwrap_or_else(|| label.clone()?);
+    let label = label?;
+    let description = option
+        .get("description")
+        .and_then(text)
+        .unwrap_or_else(|| label.clone());
 
-    Some(Option {
-        label: label?,
+    Some(ElicitationOption {
+        label,
         description,
         value: Some(const_value.as_str()?.to_string()),
     })
 }
 
 /// `parseField` - parse individual form field.
-fn parse_field(property: &Map<String, Value>) -> Option<(Field, Vec<Option>)> {
+fn parse_field(property: &Map<String, Value>) -> Option<(Field, Vec<ElicitationOption>)> {
     let field_type = property.get("type")?.as_str()?;
 
     match field_type {
@@ -189,15 +203,10 @@ fn parse_field(property: &Map<String, Value>) -> Option<(Field, Vec<Option>)> {
                 enum_options(enum_val?)?
             };
 
-            let values: std::collections::HashSet<String> = options
-                .iter()
-                .filter_map(|o| o.value.clone())
-                .collect();
+            let values: std::collections::HashSet<String> =
+                options.iter().filter_map(|o| o.value.clone()).collect();
 
-            Some((
-                Field::Choice { values },
-                options,
-            ))
+            Some((Field::Choice { values }, options))
         }
         "array" => {
             // String items list plain values in `enum`; titled items list `{ const, title }` in `anyOf`.
@@ -213,20 +222,18 @@ fn parse_field(property: &Map<String, Value>) -> Option<(Field, Vec<Option>)> {
             };
 
             // The schema decode already limits counts to non-negative integers.
-            let values: std::collections::HashSet<String> = options
-                .iter()
-                .filter_map(|o| o.value.clone())
-                .collect();
+            let values: std::collections::HashSet<String> =
+                options.iter().filter_map(|o| o.value.clone()).collect();
 
             let min_items = property
                 .get("minItems")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0) as usize;
-            
+
             let max_items = property
                 .get("maxItems")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(usize::MAX) as usize;
+                .map_or(usize::MAX, |v| v as usize);
 
             // Empty-only questions carry no choice worth asking.
             if max_items == 0 || min_items > max_items || min_items > values.len() {
@@ -234,18 +241,22 @@ fn parse_field(property: &Map<String, Value>) -> Option<(Field, Vec<Option>)> {
             }
 
             Some((
-                Field::MultiChoice { values, min_items, max_items },
+                Field::MultiChoice {
+                    values,
+                    min_items,
+                    max_items,
+                },
                 options,
             ))
         }
         "boolean" => {
             let options = vec![
-                Option {
+                ElicitationOption {
                     label: "true".to_string(),
                     description: "Yes".to_string(),
                     value: Some("true".to_string()),
                 },
-                Option {
+                ElicitationOption {
                     label: "false".to_string(),
                     description: "No".to_string(),
                     value: Some("false".to_string()),
@@ -262,8 +273,12 @@ fn parse_field(property: &Map<String, Value>) -> Option<(Field, Vec<Option>)> {
 }
 
 /// `optionValue` - extract option value.
-fn option_value(option: &Option) -> String {
-    option.value.as_ref().cloned().unwrap_or_else(|| option.label.clone())
+fn option_value(option: &ElicitationOption) -> String {
+    option
+        .value
+        .as_ref()
+        .cloned()
+        .unwrap_or_else(|| option.label.clone())
 }
 
 /// `typedAnswer` - extract typed answer from form.
@@ -323,13 +338,18 @@ fn typed_answer(field: &Field, answer: &Value) -> Option<ElicitationContentValue
                 None
             }
         }
-        Field::MultiChoice { values, min_items, max_items } => {
+        Field::MultiChoice {
+            values,
+            min_items,
+            max_items,
+        } => {
             let arr = answer.as_array()?;
-            
+
             let selected: Vec<String> = arr
                 .iter()
                 .filter_map(|v| v.as_str())
                 .filter(|s| values.contains(*s))
+                .map(str::to_string)
                 .collect();
 
             // `[]` is an explicit empty selection, but a selection of only unknown options is not one.
@@ -366,7 +386,7 @@ pub fn parse_elicitation_form(
         .unwrap_or_default();
 
     let mut fields: HashMap<String, Field> = HashMap::new();
-    let mut parsed_fields: Vec<(String, Map<String, Value>, Vec<Option>)> = Vec::new();
+    let mut parsed_fields: Vec<(String, Map<String, Value>, Vec<ElicitationOption>)> = Vec::new();
 
     let properties = unknown_record(schema.get("properties")?)?;
 
@@ -389,14 +409,13 @@ pub fn parse_elicitation_form(
     let mut companions: HashMap<String, String> = HashMap::new();
     for (id, field) in &fields {
         let companion_id = format!("{}__other", id);
-        if let Some(companion_field) = fields.get(&companion_id) {
-            if matches!(field, Field::Choice { .. })
-                && matches!(companion_field, Field::Text)
-                && !required.contains(id)
-                && !required.contains(&companion_id)
-            {
-                companions.insert(id.clone(), companion_id);
-            }
+        if let Some(companion_field) = fields.get(&companion_id)
+            && matches!(field, Field::Choice { .. })
+            && matches!(companion_field, Field::Text)
+            && !required.contains(id)
+            && !required.contains(&companion_id)
+        {
+            companions.insert(id.clone(), companion_id);
         }
     }
 
@@ -411,8 +430,8 @@ pub fn parse_elicitation_form(
         let field = fields.get(&id)?;
         let header = text(property.get("title")?)
             .unwrap_or_else(|| format!("Question {}", questions.len() + 1));
-        let question_text = text(property.get("description")?)
-            .unwrap_or_else(|| message.to_string());
+        let question_text =
+            text(property.get("description")?).unwrap_or_else(|| message.to_string());
 
         let allow_custom_answer = match field {
             Field::Text | Field::Number { .. } => None,
@@ -458,6 +477,7 @@ pub fn parse_elicitation_form(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -563,14 +583,14 @@ mod tests {
 
     #[test]
     fn test_option_value() {
-        let opt_with_value = Option {
+        let opt_with_value = ElicitationOption {
             label: "Label".to_string(),
             description: "Desc".to_string(),
             value: Some("val".to_string()),
         };
         assert_eq!(option_value(&opt_with_value), "val");
 
-        let opt_without_value = Option {
+        let opt_without_value = ElicitationOption {
             label: "Label".to_string(),
             description: "Desc".to_string(),
             value: None,
