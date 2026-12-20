@@ -229,6 +229,8 @@ mod provider {
     pub mod codex_managed_token_protocol;
     #[path = "codex_model_catalog.rs"]
     pub mod codex_model_catalog;
+    #[path = "harness_discovery/mod.rs"]
+    pub mod harness_discovery;
     pub mod drivers {
         pub mod claude_skill_dispatch;
         #[path = "codex_home_layout/mod.rs"]
