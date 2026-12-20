@@ -76,6 +76,10 @@ mod forge {
     pub mod ssh {
         pub mod errors;
     }
+    pub mod tailscale {
+        #[allow(clippy::module_inception)]
+        pub mod tailscale;
+    }
     pub mod source_control_azure_devops {
         pub mod server_azure_dev_ops_change_request_template;
         #[path = "server_azure_dev_ops_issue_json/mod.rs"]
@@ -113,6 +117,8 @@ mod forge {
     }
     pub mod source_control_gitlab {
         pub mod server_git_lab_auth_status;
+        #[path = "server_git_lab_merge_request_json/mod.rs"]
+        pub mod server_git_lab_merge_request_json;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
@@ -198,6 +204,9 @@ mod process_runner;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
+    #[path = "project_clone_tracker.rs"]
+    pub mod project_clone_tracker;
+    pub mod worktree_container;
 }
 mod project_shells;
 mod preview {
@@ -227,6 +236,8 @@ mod provider {
     pub mod codex_managed_token_protocol;
     #[path = "codex_model_catalog.rs"]
     pub mod codex_model_catalog;
+    #[path = "harness_discovery/mod.rs"]
+    pub mod harness_discovery;
     pub mod drivers {
         pub mod claude_skill_dispatch;
         #[path = "codex_home_layout/mod.rs"]
@@ -342,7 +353,9 @@ mod turn_item;
 mod usage_aggregator;
 mod usage_antigravity;
 mod issue {
+    pub mod issue_tracker_connections;
     pub mod issue_tracker_host_live;
+    pub mod issue_tracker_registry;
 }
 mod usage_claude;
 mod usage_codex;
@@ -381,6 +394,8 @@ mod workflows {
     #[allow(clippy::module_inception)]
     pub mod workflows;
 }
+#[path = "workspace/host_drive_path.rs"]
+mod host_drive_path;
 mod workspace;
 #[path = "workspace/workspace_paths.rs"]
 mod workspace_paths;
@@ -453,6 +468,7 @@ struct Prepared {
     secret: String,
     ortresd_url: String,
     vcs: Arc<vcs_branch::VcsState>,
+    lifecycle: server_lifecycle_events::ServerLifecycleEvents,
     servers: tokio::task::JoinSet<std::io::Result<()>>,
 }
 
@@ -466,17 +482,20 @@ async fn prepare() -> anyhow::Result<Prepared> {
     let ortresd_listener = TcpListener::bind("127.0.0.1:0").await?;
     let ortresd_url = internal::url(ortresd_listener.local_addr()?);
     let vcs = Arc::new(vcs_branch::VcsState::default());
+    let lifecycle = server_lifecycle_events::layer();
     let mut servers = tokio::task::JoinSet::new();
     servers.spawn(internal::serve(
         ortresd_listener,
         secret.clone(),
         vcs.clone(),
+        lifecycle.clone(),
     ));
     Ok(Prepared {
         internal_port,
         secret,
         ortresd_url,
         vcs,
+        lifecycle,
         servers,
     })
 }
@@ -588,6 +607,7 @@ async fn serve(
         marketplace: Arc::new(listen.marketplace.clone()),
         search_indexes: Arc::default(),
         vcs,
+        lifecycle: prepared.lifecycle.clone(),
     });
     let app = Router::new()
         .fallback(proxy::handle)
@@ -695,6 +715,8 @@ mod server_forgejo_pull_requests;
 mod server_git_lab_change_request_template;
 #[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
 mod server_git_lab_issue_json;
+#[path = "forge/source_control_gitlab/server_git_lab_merge_requests.rs"]
+mod server_git_lab_merge_requests;
 #[path = "forge/source_control_core/server_issue_tracker.rs"]
 mod server_issue_tracker;
 #[path = "forge/source_control_core/server_pull_request_checks.rs"]

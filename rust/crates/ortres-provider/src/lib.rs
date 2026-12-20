@@ -63,12 +63,16 @@ pub mod opencode_usage;
 pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
 pub mod pi_rpc;
+pub mod provider_adapter_error;
 pub mod provider_acp_registry {
+    #[path = "server_acp_registry_support/mod.rs"]
+    pub mod server_acp_registry_support;
     pub mod server_authentication_state;
     pub mod server_copilot_acp;
     #[path = "server_devin_acp.rs"]
     pub mod server_devin_acp;
     pub mod server_droid_acp;
+    pub mod server_kilo_usage;
     pub mod server_learned_model_options;
     pub mod server_mcp_transport;
     pub mod server_omp_acp;
@@ -177,10 +181,12 @@ mod provider_noname {
     pub mod server_bridge;
 }
 mod provider_opencode {
+    pub mod server_gateway;
     pub mod server_mcp_server_name;
     pub mod server_open_code_server_ledger;
     pub mod server_provider_error_message;
     pub mod server_tool_items;
     pub mod server_usage_limits;
+    pub mod server_v2_usage_limits;
     pub mod settings;
 }

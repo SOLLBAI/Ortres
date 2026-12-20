@@ -566,6 +566,16 @@
                             }
                           ]
                         },
+                        "unavailableReason": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "capabilities": {
                           "anyOf": [
                             {
@@ -1367,6 +1377,16 @@
                                     "anyOf": [
                                       {
                                         "type": "boolean"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "unavailableReason": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
                                       },
                                       {
                                         "type": "null"
