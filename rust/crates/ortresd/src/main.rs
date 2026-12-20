@@ -89,6 +89,7 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod source_control_gitcafe {
+        pub mod server_git_cafe_pull_request_json;
         pub mod shared_icon;
     }
     pub mod source_control_tanstack_source {
