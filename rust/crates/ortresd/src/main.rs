@@ -37,6 +37,8 @@ mod cloud {
     #[path = "environment_keys.rs"]
     pub mod environment_keys;
     pub mod pinned_runtime;
+    #[path = "pinned_runtime/published_archive.rs"]
+    pub mod published_archive;
     #[path = "relay_client_ledger.rs"]
     pub mod relay_client_ledger;
     #[path = "service_protocol.rs"]
