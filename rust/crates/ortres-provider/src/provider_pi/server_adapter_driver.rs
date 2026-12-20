@@ -1004,10 +1004,19 @@ mod tests {
     #[test]
     fn session_header_cwd_decisions() {
         let header = "{\"cwd\":\"/work\"}";
-        assert_eq!(session_header_names_cwd(Some(header), "/work", "/real"), "/real");
-        assert_eq!(session_header_names_cwd(Some(header), "/other", "/real"), "/other");
+        assert_eq!(
+            session_header_names_cwd(Some(header), "/work", "/real"),
+            "/real"
+        );
+        assert_eq!(
+            session_header_names_cwd(Some(header), "/other", "/real"),
+            "/other"
+        );
         assert_eq!(session_header_names_cwd(None, "/work", "/real"), "/work");
-        assert_eq!(initial_session_path(Some("/s.jsonl"), true).as_deref(), Some("/s.jsonl"));
+        assert_eq!(
+            initial_session_path(Some("/s.jsonl"), true).as_deref(),
+            Some("/s.jsonl")
+        );
         assert_eq!(initial_session_path(Some("/s.jsonl"), false), None);
         assert_eq!(initial_session_path(Some(""), true), None);
         assert_eq!(initial_session_path(None, true), None);
@@ -1021,7 +1030,13 @@ mod tests {
             settle_probe_generation: 4,
             ..TurnRoutingState::default()
         };
-        let ok = settle_probe_event(&turn, &routing, true, 0, Some(&json!({"isStreaming": false})));
+        let ok = settle_probe_event(
+            &turn,
+            &routing,
+            true,
+            0,
+            Some(&json!({"isStreaming": false})),
+        );
         assert_eq!(ok["type"], json!("t3.settle_probe"));
         assert_eq!(ok["settleProbeGeneration"], json!(4));
         assert_eq!(ok["attempt"], json!(1));
@@ -1041,8 +1056,14 @@ mod tests {
             Some("/new.jsonl")
         );
         assert!(superseded.contains("/old.jsonl"));
-        assert_eq!(adopt_live_session_file(&state, Some("/new.jsonl"), &mut superseded), None);
-        assert_eq!(adopt_live_session_file(&json!({}), Some("/old.jsonl"), &mut superseded), None);
+        assert_eq!(
+            adopt_live_session_file(&state, Some("/new.jsonl"), &mut superseded),
+            None
+        );
+        assert_eq!(
+            adopt_live_session_file(&json!({}), Some("/old.jsonl"), &mut superseded),
+            None
+        );
     }
 
     #[allow(clippy::type_complexity)]
@@ -1054,11 +1075,15 @@ mod tests {
         let session_capture = Arc::clone(&captured_session);
         FinalizeDeps {
             cancel_pending_prompts: Arc::new(|_at| Box::pin(async {})),
-            read_token_usage: Arc::new(|_turn, _at| Box::pin(async { Some(json!({"usedTokens": 42})) })),
+            read_token_usage: Arc::new(|_turn, _at| {
+                Box::pin(async { Some(json!({"usedTokens": 42})) })
+            }),
             capture_tree_refs: Arc::new(|| {
                 Box::pin(async {
                     Some(TurnTreeRefs {
-                        native_turn_ref: Some(json!({"driver": "pi", "nativeId": "leaf-1", "strength": "strong"})),
+                        native_turn_ref: Some(
+                            json!({"driver": "pi", "nativeId": "leaf-1", "strength": "strong"}),
+                        ),
                         leaf_id: Some("leaf-1".to_string()),
                         retained_native_turn_ids: vec!["leaf-1".to_string()],
                     })
@@ -1109,15 +1134,18 @@ mod tests {
         assert_eq!(captured.len(), 2, "{captured:?}");
         assert_eq!(captured[0]["type"], json!("provider_turn.updated"));
         assert_eq!(captured[0]["providerTurn"]["status"], json!("completed"));
-        assert_eq!(captured[0]["providerTurn"]["tokenUsage"]["usedTokens"], json!(42));
+        assert_eq!(
+            captured[0]["providerTurn"]["tokenUsage"]["usedTokens"],
+            json!(42)
+        );
         assert_eq!(captured[1]["type"], json!("turn.terminal"));
         assert_eq!(captured[1]["status"], json!("completed"));
         assert_eq!(captured[1]["failure"], Value::Null);
-        assert_eq!(thread_updates.lock().expect("lock")[0]["status"], json!("idle"));
         assert_eq!(
-            session_updates.lock().expect("lock")[0].0,
-            "ready"
+            thread_updates.lock().expect("lock")[0]["status"],
+            json!("idle")
         );
+        assert_eq!(session_updates.lock().expect("lock")[0].0, "ready");
         assert!(routing.unread_steers.is_empty());
     }
 
@@ -1131,7 +1159,9 @@ mod tests {
         let ids = ids();
         let mut turn = self::turn();
         let mut routing = TurnRoutingState {
-            failure: Some(json!({"message": "boom", "class": "provider_error", "retryable": false})),
+            failure: Some(
+                json!({"message": "boom", "class": "provider_error", "retryable": false}),
+            ),
             ..TurnRoutingState::default()
         };
         turn.active_provider_retry = Some(crate::server_adapter_stream::PiProviderRetryState {
@@ -1140,7 +1170,18 @@ mod tests {
             started_at: "2026-01-01T00:00:00Z".to_string(),
             item_ordinal: 5,
         });
-        finalize_turn(&emit, &ids, &deps, &mut turn, &mut routing, None, "provider-thread-1", &clock(), false).await;
+        finalize_turn(
+            &emit,
+            &ids,
+            &deps,
+            &mut turn,
+            &mut routing,
+            None,
+            "provider-thread-1",
+            &clock(),
+            false,
+        )
+        .await;
         let captured = events.lock().expect("lock").clone();
         assert_eq!(captured.len(), 3, "{captured:?}");
         assert_eq!(captured[1]["turnItem"]["status"], json!("failed"));
@@ -1168,7 +1209,16 @@ mod tests {
             },
         });
         emit_tool_item(
-            &emit, &ids, &mut turn, &mut routing, &mut tools, &event, PiToolPhase::End, &clock(), &delta, &tasks,
+            &emit,
+            &ids,
+            &mut turn,
+            &mut routing,
+            &mut tools,
+            &event,
+            PiToolPhase::End,
+            &clock(),
+            &delta,
+            &tasks,
         )
         .await;
         let captured = events.lock().expect("lock").clone();
@@ -1197,7 +1247,16 @@ mod tests {
             "result": {"content": [], "details": {"patch": "@@ diff @@"}},
         });
         emit_tool_item(
-            &emit, &ids, &mut turn, &mut routing, &mut tools, &edit, PiToolPhase::End, &clock(), &delta, &tasks,
+            &emit,
+            &ids,
+            &mut turn,
+            &mut routing,
+            &mut tools,
+            &edit,
+            PiToolPhase::End,
+            &clock(),
+            &delta,
+            &tasks,
         )
         .await;
         let read = json!({
@@ -1207,7 +1266,16 @@ mod tests {
             "result": {"content": [{"type": "text", "text": "img"}]},
         });
         emit_tool_item(
-            &emit, &ids, &mut turn, &mut routing, &mut tools, &read, PiToolPhase::End, &clock(), &delta, &tasks,
+            &emit,
+            &ids,
+            &mut turn,
+            &mut routing,
+            &mut tools,
+            &read,
+            PiToolPhase::End,
+            &clock(),
+            &delta,
+            &tasks,
         )
         .await;
         let captured = events.lock().expect("lock").clone();
@@ -1217,7 +1285,10 @@ mod tests {
         assert_eq!(captured[1]["turnItem"]["fileName"], json!("src/main.ts"));
         assert_eq!(captured[1]["turnItem"]["diffStr"], json!("@@ diff @@"));
         assert_eq!(captured[3]["turnItem"]["type"], json!("dynamic_tool"));
-        assert_eq!(captured[3]["turnItem"]["viewedImagePath"], json!("shots/screen.png"));
+        assert_eq!(
+            captured[3]["turnItem"]["viewedImagePath"],
+            json!("shots/screen.png")
+        );
     }
 
     // TS: piSubagentOutput + subagent_task_projection (lines 4427-4446, 1559-1580).
