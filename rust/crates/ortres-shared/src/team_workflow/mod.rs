@@ -672,6 +672,7 @@ pub fn plan_mermaid_workflow(source: &str, agents: &[WorkflowAgentExport]) -> Me
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use pretty_assertions::assert_eq;
 

@@ -50,6 +50,12 @@ impl RemoteBackendUrlMissingError {
     }
 }
 
+impl Default for RemoteBackendUrlMissingError {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl std::fmt::Display for RemoteBackendUrlMissingError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.message)
@@ -492,6 +498,7 @@ pub fn resolve_remote_pairing_target(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

@@ -230,7 +230,7 @@ pub fn to_pull_request(raw: &RawPullRequest) -> BitbucketPullRequest {
         mergeability: "unknown".to_string(),
         created_at: to_iso_utc(&raw.created_on),
         updated_at: to_iso_utc(&raw.updated_on),
-        closed_at: raw.closed_on.as_deref().map(|s| to_iso_utc(s)),
+        closed_at: raw.closed_on.as_deref().map(to_iso_utc),
         body: raw.description.clone().unwrap_or_default(),
         review_request_logins: reviewers.iter().map(|r| r.login.clone()).collect(),
         reviewers: reviewers.clone(),
@@ -269,6 +269,7 @@ pub fn decode_pull_request_json(raw: &str) -> Result<BitbucketPullRequest, Strin
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -378,7 +379,7 @@ mod tests {
             mapped.head_repository_name_with_owner,
             Some("owner/repo".to_string())
         );
-        assert_eq!(mapped.is_draft, true);
+        assert!(mapped.is_draft);
         assert_eq!(mapped.reviewer_ids, vec!["uuid-1"]);
     }
 

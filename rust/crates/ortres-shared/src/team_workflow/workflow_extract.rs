@@ -1,4 +1,4 @@
-﻿#![allow(dead_code)]
+#![allow(dead_code)]
 //! Port of packages/shared/src/teamWorkflow.ts lines 321-608
 //! Declarations: extractMermaidBlock, WORKFLOW_MAX_ROWS_PER_COLUMN, layoutWorkflowNodes, WorkflowIssueCode, WorkflowIssue, WorkflowLimits, DEFAULT_WORKFLOW_LIMITS, WorkflowValidationAgent, WorkflowValidationEdge, loops (Tarjan), validateWorkflow, delegationManagers
 
@@ -69,7 +69,7 @@ pub fn layout_workflow_nodes(
     for col in sorted_cols {
         level_start.insert(col, next_column);
         let count = per_level[&col];
-        next_column += (count + WORKFLOW_MAX_ROWS_PER_COLUMN - 1) / WORKFLOW_MAX_ROWS_PER_COLUMN;
+        next_column += count.div_ceil(WORKFLOW_MAX_ROWS_PER_COLUMN);
     }
     let mut rows: BTreeMap<usize, usize> = BTreeMap::new();
     let mut positions: HashMap<String, (i32, i32)> = HashMap::new();
@@ -266,13 +266,13 @@ pub fn validate_workflow(
         .collect();
     let mut reports: HashMap<String, Vec<String>> = HashMap::new();
     for agent in agents {
-        if let Some(parent) = &agent.parent_id {
-            if in_team.contains(parent) {
-                reports
-                    .entry(parent.clone())
-                    .or_default()
-                    .push(agent.id.clone());
-            }
+        if let Some(parent) = &agent.parent_id
+            && in_team.contains(parent)
+        {
+            reports
+                .entry(parent.clone())
+                .or_default()
+                .push(agent.id.clone());
         }
     }
 
@@ -334,71 +334,71 @@ pub fn validate_workflow(
         }
     }
 
-    if let Some(deputy) = deputy_id {
-        if in_team.contains(deputy) {
-            let mut neighbours: HashMap<String, Vec<String>> =
-                ids.iter().map(|id| (id.clone(), vec![])).collect();
-            for edge in &team_edges {
-                neighbours
-                    .entry(edge.source.clone())
-                    .or_default()
-                    .push(edge.target.clone());
-            }
-            for (manager_id, team) in &reports {
-                neighbours
-                    .entry(manager_id.clone())
-                    .or_default()
-                    .extend(team.clone());
-            }
-            let mut reached: HashSet<String> = HashSet::new();
-            let mut queue: Vec<String> = vec![deputy.to_string()];
-            reached.insert(deputy.to_string());
-            while let Some(current) = queue.pop() {
-                if let Some(nbrs) = neighbours.get(&current) {
-                    for target in nbrs {
-                        if !reached.contains(target) {
-                            reached.insert(target.clone());
-                            queue.push(target.clone());
-                        }
+    if let Some(deputy) = deputy_id
+        && in_team.contains(deputy)
+    {
+        let mut neighbours: HashMap<String, Vec<String>> =
+            ids.iter().map(|id| (id.clone(), vec![])).collect();
+        for edge in &team_edges {
+            neighbours
+                .entry(edge.source.clone())
+                .or_default()
+                .push(edge.target.clone());
+        }
+        for (manager_id, team) in &reports {
+            neighbours
+                .entry(manager_id.clone())
+                .or_default()
+                .extend(team.clone());
+        }
+        let mut reached: HashSet<String> = HashSet::new();
+        let mut queue: Vec<String> = vec![deputy.to_string()];
+        reached.insert(deputy.to_string());
+        while let Some(current) = queue.pop() {
+            if let Some(nbrs) = neighbours.get(&current) {
+                for target in nbrs {
+                    if !reached.contains(target) {
+                        reached.insert(target.clone());
+                        queue.push(target.clone());
                     }
                 }
             }
-            let linked: HashSet<String> = team_edges
-                .iter()
-                .flat_map(|e| vec![e.source.clone(), e.target.clone()])
-                .collect();
-            let isolated: Vec<&WorkflowValidationAgent> = agents
-                .iter()
-                .filter(|a| {
-                    a.id != deputy
-                        && !linked.contains(&a.id)
-                        && !reports.contains_key(&a.id)
-                        && a.parent_id
-                            .as_ref()
-                            .map(|p| in_team.contains(p))
-                            .unwrap_or(false)
-                            == false
-                })
-                .collect();
-            if !isolated.is_empty() {
-                issues.push(WorkflowIssue {
-                    code: WorkflowIssueCode::Isolated,
-                    agent_ids: isolated.iter().map(|a| a.id.clone()).collect(),
-                    detail: None,
-                });
-            }
-            let isolated_ids: HashSet<String> = isolated.iter().map(|a| a.id.clone()).collect();
-            let unreachable: Vec<&WorkflowValidationAgent> = agents
-                .iter()
-                .filter(|a| !reached.contains(&a.id) && !isolated_ids.contains(&a.id))
-                .collect();
-            if !unreachable.is_empty() {
-                issues.push(WorkflowIssue {
-                    code: WorkflowIssueCode::Unreachable,
-                    agent_ids: unreachable.iter().map(|a| a.id.clone()).collect(),
-                    detail: None,
-                });
-            }
+        }
+        let linked: HashSet<String> = team_edges
+            .iter()
+            .flat_map(|e| vec![e.source.clone(), e.target.clone()])
+            .collect();
+        let isolated: Vec<&WorkflowValidationAgent> = agents
+            .iter()
+            .filter(|a| {
+                a.id != deputy
+                    && !linked.contains(&a.id)
+                    && !reports.contains_key(&a.id)
+                    && !a
+                        .parent_id
+                        .as_ref()
+                        .map(|p| in_team.contains(p))
+                        .unwrap_or(false)
+            })
+            .collect();
+        if !isolated.is_empty() {
+            issues.push(WorkflowIssue {
+                code: WorkflowIssueCode::Isolated,
+                agent_ids: isolated.iter().map(|a| a.id.clone()).collect(),
+                detail: None,
+            });
+        }
+        let isolated_ids: HashSet<String> = isolated.iter().map(|a| a.id.clone()).collect();
+        let unreachable: Vec<&WorkflowValidationAgent> = agents
+            .iter()
+            .filter(|a| !reached.contains(&a.id) && !isolated_ids.contains(&a.id))
+            .collect();
+        if !unreachable.is_empty() {
+            issues.push(WorkflowIssue {
+                code: WorkflowIssueCode::Unreachable,
+                agent_ids: unreachable.iter().map(|a| a.id.clone()).collect(),
+                detail: None,
+            });
         }
     }
 
@@ -447,6 +447,7 @@ pub fn delegation_managers(links: &[WorkflowLink]) -> HashMap<String, String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

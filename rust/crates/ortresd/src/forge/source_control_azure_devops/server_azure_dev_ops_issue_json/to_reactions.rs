@@ -245,30 +245,30 @@ pub fn decode_updates_json(
             });
         };
 
-        if let Some(state) = fields.get("System.State") {
-            if let (Some(old_val), Some(new_val)) = (
+        if let Some(state) = fields.get("System.State")
+            && let (Some(old_val), Some(new_val)) = (
                 state.old_value.as_ref().and_then(|v| v.as_str()),
                 state.new_value.as_ref().and_then(|v| v.as_str()),
-            ) {
-                let (was_cat, _) = to_issue_state(old_val, closed);
-                let (now_cat, now_name) = to_issue_state(new_val, closed);
-                if was_cat == now_cat {
-                    add_event("state-changed", Some(now_name));
-                } else if now_cat == "closed" {
-                    add_event("closed", Some(now_name));
-                } else {
-                    add_event("reopened", Some(now_name));
-                }
+            )
+        {
+            let (was_cat, _) = to_issue_state(old_val, closed);
+            let (now_cat, now_name) = to_issue_state(new_val, closed);
+            if was_cat == now_cat {
+                add_event("state-changed", Some(now_name));
+            } else if now_cat == "closed" {
+                add_event("closed", Some(now_name));
+            } else {
+                add_event("reopened", Some(now_name));
             }
         }
 
-        if let Some(title) = fields.get("System.Title") {
-            if let (Some(_), Some(new_val)) = (
+        if let Some(title) = fields.get("System.Title")
+            && let (Some(_), Some(new_val)) = (
                 title.old_value.as_ref().and_then(|v| v.as_str()),
                 title.new_value.as_ref().and_then(|v| v.as_str()),
-            ) {
-                add_event("renamed", Some(new_val.trim().to_string()));
-            }
+            )
+        {
+            add_event("renamed", Some(new_val.trim().to_string()));
         }
 
         if let Some(tags) = fields.get("System.Tags") {
@@ -299,15 +299,15 @@ pub fn decode_updates_json(
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim().to_string());
             if before != after {
-                if let Some(b) = before {
-                    if !b.is_empty() {
-                        add_event("unassigned", Some(b));
-                    }
+                if let Some(b) = before
+                    && !b.is_empty()
+                {
+                    add_event("unassigned", Some(b));
                 }
-                if let Some(a) = after {
-                    if !a.is_empty() {
-                        add_event("assigned", Some(a));
-                    }
+                if let Some(a) = after
+                    && !a.is_empty()
+                {
+                    add_event("assigned", Some(a));
                 }
             }
         }
@@ -353,7 +353,7 @@ pub fn pull_request_number_of(relation: &Relation) -> Option<u64> {
     let caps = re.captures(&relation.url)?;
     let path = caps.get(1)?.as_str();
     let decoded_final = percent_decode(path);
-    let number_str = decoded_final.split('/').last()?;
+    let number_str = decoded_final.split('/').next_back()?;
     if regex::Regex::new(r"^[1-9]\d{0,9}$")
         .ok()?
         .is_match(number_str)
@@ -371,6 +371,7 @@ pub struct Relation {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
