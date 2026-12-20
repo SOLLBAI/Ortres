@@ -15,7 +15,24 @@ pub const PAIRING_APP_LINK_PARAM: &str = "pairingUrl";
 pub const PAIRING_LINK_SCHEME: &str = "t3code";
 
 pub fn app_link_protocol_regex() -> Regex {
-    Regex::new(r"^(?:ortres|t3code)(?:-[a-z]+)?:$").unwrap()
+    static REGEX: std::sync::LazyLock<Regex> =
+        std::sync::LazyLock::new(|| match Regex::new(r"^(?:ortres|t3code)(?:-[a-z]+)?:$") {
+            Ok(regex) => regex,
+            Err(_) => match Regex::new("$^") {
+                Ok(regex) => regex,
+                Err(_) => std::process::abort(),
+            },
+        });
+    REGEX.clone()
+}
+
+fn has_url_scheme(value: &str) -> bool {
+    let Some((scheme, _)) = value.split_once("://") else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-')
 }
 
 pub fn supported_remote_backend_protocols() -> HashSet<String> {
@@ -47,6 +64,12 @@ impl RemoteBackendUrlMissingError {
         Self {
             message: "Enter a backend URL.".to_string(),
         }
+    }
+}
+
+impl Default for RemoteBackendUrlMissingError {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -161,11 +184,8 @@ pub fn normalize_remote_base_url(
             RemoteBackendUrlMissingError::new(),
         ));
     }
-    let without_leading_slashes = Regex::new(r"^/+").unwrap().replace(trimmed, "").to_string();
-    let normalized_input = if Regex::new(r"^[a-zA-Z][a-zA-Z\d+-]*://")
-        .unwrap()
-        .is_match(&without_leading_slashes)
-    {
+    let without_leading_slashes = trimmed.trim_start_matches('/').to_string();
+    let normalized_input = if has_url_scheme(&without_leading_slashes) {
         without_leading_slashes
     } else {
         format!("https://{without_leading_slashes}")
@@ -492,6 +512,7 @@ pub fn resolve_remote_pairing_target(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
