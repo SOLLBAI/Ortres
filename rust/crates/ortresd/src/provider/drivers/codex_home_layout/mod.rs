@@ -3,6 +3,9 @@
 
 //! Port of `apps/server/src/provider/Drivers/CodexHomeLayout.ts` lines 1-340.
 
+#[path = "ensure_shadow_auth_is_private.rs"]
+pub mod ensure_shadow_auth_is_private;
+
 use std::fmt;
 use std::fs;
 use std::io;
