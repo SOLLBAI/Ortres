@@ -122,6 +122,8 @@ mod forge {
         pub mod server_git_lab_auth_status;
         #[path = "server_git_lab_merge_request_json/mod.rs"]
         pub mod server_git_lab_merge_request_json;
+        #[path = "server_git_lab_merge_request_json/pull_request_conversation_thread.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_conversation_thread;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
