@@ -81,7 +81,7 @@ pub fn limit_title_message(text: &str, budget: usize) -> String {
 // `isAttachmentOnlyBootstrapPrompt` (composerContextReferences.ts).
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
