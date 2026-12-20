@@ -35,4 +35,5 @@ pub mod thread_viewers;
 pub mod turn_item_position_store;
 pub mod user_facing_errors;
 pub mod workflow_agent_answers;
+pub mod workflow_agent_transcript;
 pub mod workflow_file_read;
