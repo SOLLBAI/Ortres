@@ -78,6 +78,8 @@ pub mod provider_cursor {
     //! Ports of `packages/provider-cursor/src/server/` small files.
     pub mod server_account_cache;
     pub mod server_api_key;
+    #[path = "server_auth/mod.rs"]
+    pub mod server_auth;
     pub mod server_cursor_account_reader;
     pub mod server_cursor_sdk;
     #[path = "server_sdk.rs"]
@@ -85,10 +87,13 @@ pub mod provider_cursor {
     pub mod server_skills;
     #[path = "server_transport_failure.rs"]
     pub mod server_transport_failure;
+    pub mod server_usage_limits;
 }
 pub mod provider_failure;
 pub mod provider_failure_text;
 pub mod provider_fx {
+    #[path = "server_acp_support.rs"]
+    pub mod server_acp_support;
     #[path = "server_skills.rs"]
     pub mod server_skills;
 }
@@ -156,6 +161,8 @@ pub mod xai_tool_calls;
 mod provider_noname {
     #[path = "server_api.rs"]
     pub mod server_api;
+    #[path = "server_bridge.rs"]
+    pub mod server_bridge;
 }
 mod provider_opencode {
     pub mod server_mcp_server_name;
