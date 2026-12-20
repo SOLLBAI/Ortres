@@ -674,6 +674,8 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 mod antigravity_child_work;
 #[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
 mod checkpoint_untracked_blobs;
+#[path = "forge/source_control_gitlab/server_git_lab_issue_json/decode_label_events_json.rs"]
+mod decode_label_events_json;
 mod keybindings_file;
 #[path = "workspace/layout_command_approval_writes.rs"]
 mod layout_command_approval_writes;
