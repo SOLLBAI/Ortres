@@ -194,6 +194,8 @@ mod process_runner;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
+    #[path = "project_clone_tracker.rs"]
+    pub mod project_clone_tracker;
 }
 mod project_shells;
 mod preview {
