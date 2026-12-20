@@ -129,6 +129,8 @@ pub mod semver;
 pub mod server_acp_session_router;
 #[path = "provider_pi/server_adapter_extension_ui.rs"]
 pub mod server_adapter_extension_ui;
+#[path = "provider_pi/server_adapter_session_events.rs"]
+pub mod server_adapter_session_events;
 #[path = "provider_pi/server_adapter_stream.rs"]
 pub mod server_adapter_stream;
 #[path = "provider_pi/server_adapter_tool_output.rs"]
