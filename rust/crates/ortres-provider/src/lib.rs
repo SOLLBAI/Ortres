@@ -109,6 +109,7 @@ pub mod provider_grok {
     #[path = "server_acp_support.rs"]
     pub mod server_acp_support;
     pub mod server_probe_environment;
+    pub mod server_usage_limits;
 }
 pub mod provider_muse {
     pub mod server_usage_limits;
