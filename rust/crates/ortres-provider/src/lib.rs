@@ -141,6 +141,8 @@ pub mod server_cursor_sdk_catalog;
 pub mod server_elicitation_form;
 #[path = "provider_acp_registry/server_extension_binary.rs"]
 pub mod server_extension_binary;
+#[path = "provider_pi/server_gateway.rs"]
+pub mod server_gateway;
 #[path = "provider_pi/server_gateway_extension_source.rs"]
 pub mod server_gateway_extension_source;
 #[path = "provider_core/server_handoff_budget.rs"]
@@ -151,6 +153,8 @@ pub mod server_harness_memory_limit;
 pub mod server_item_presentation;
 #[path = "provider_acp_registry/server_m3_native_acp.rs"]
 pub mod server_m3_native_acp;
+#[path = "provider_pi/server_mcp_injection.rs"]
+pub mod server_mcp_injection;
 #[path = "provider_acp/server_mcp_over_acp_bridge.rs"]
 pub mod server_mcp_over_acp_bridge;
 #[path = "provider_core/server_mcp_provider_sessions.rs"]
