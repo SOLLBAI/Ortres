@@ -11,6 +11,9 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import {
+  ServerLifecycleLegacyThreadMigrationPayload,
+  ServerLifecycleReadyPayload,
+  ServerLifecycleWelcomePayload,
   VcsBranchStatus,
   VcsRefreshStatusResult,
   VcsStatusInput,
@@ -51,6 +54,26 @@ export const NodeAnswerExit = Schema.Union([
   }),
 ]);
 export type NodeAnswerExit = typeof NodeAnswerExit.Type;
+
+/** A lifecycle event before ortresd assigns its sequence. */
+export const ServerLifecycleEventInput = Schema.Union([
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("welcome"),
+    payload: ServerLifecycleWelcomePayload,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("ready"),
+    payload: ServerLifecycleReadyPayload,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("legacyThreadMigration"),
+    payload: ServerLifecycleLegacyThreadMigrationPayload,
+  }),
+]);
+export type ServerLifecycleEventInput = typeof ServerLifecycleEventInput.Type;
 
 /**
  * Methods ortresd (rust/crates/ortresd/src/internal.rs) serves to this server
@@ -115,6 +138,10 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     success: Schema.NullOr(VcsStatusRemoteResult),
   }),
   Rpc.make("internal.vcs.refreshAfterCheckout", { payload: VcsStatusInput, success: Schema.Null }),
+  Rpc.make("internal.lifecycle.publish", {
+    payload: ServerLifecycleEventInput,
+    success: Schema.Null,
+  }),
   Rpc.make("internal.vcs.nodeRequests", { success: NodeRequest, stream: true }),
   Rpc.make("internal.vcs.answer", {
     payload: { id: Schema.Number, exit: NodeAnswerExit },
