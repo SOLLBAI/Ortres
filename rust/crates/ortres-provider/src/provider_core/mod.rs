@@ -6,6 +6,7 @@ pub mod server_driver;
 pub mod server_errors;
 pub mod server_inference_gateway;
 pub mod server_instance_environment;
+pub mod server_library_assets;
 pub mod server_mcp_scope;
 pub mod server_mcp_tool_profile;
 pub mod server_model_catalog;
