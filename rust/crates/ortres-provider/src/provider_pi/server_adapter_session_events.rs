@@ -371,21 +371,29 @@ pub type EmitFn = Arc<dyn Fn(Value) -> Pin<Box<dyn Future<Output = ()> + Send>> 
 pub type NowIsoFn = Arc<dyn Fn() -> String + Send + Sync>;
 
 /// Unit-returning async fn slice.
-pub type UnitFutureFn<A> =
-    Arc<dyn Fn(A) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+pub type UnitFutureFn<A> = Arc<dyn Fn(A) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 /// No-argument async fn slice.
 pub type UnitNoArgsFn = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 /// Live-usage reporting slice (`reportLiveUsage`).
 pub type ReportLiveUsageFn = Arc<
-    dyn Fn(&mut ActivePiTurn, &mut TurnRoutingState, &Value) -> Pin<Box<dyn Future<Output = ()> + Send>>
+    dyn Fn(
+            &mut ActivePiTurn,
+            &mut TurnRoutingState,
+            &Value,
+        ) -> Pin<Box<dyn Future<Output = ()> + Send>>
         + Send
         + Sync,
 >;
 
 /// Tool-item emission slice (`emitToolItem`).
 pub type EmitToolItemFn = Arc<
-    dyn Fn(&mut ActivePiTurn, &mut TurnRoutingState, &Value, &str) -> Pin<Box<dyn Future<Output = ()> + Send>>
+    dyn Fn(
+            &mut ActivePiTurn,
+            &mut TurnRoutingState,
+            &Value,
+            &str,
+        ) -> Pin<Box<dyn Future<Output = ()> + Send>>
         + Send
         + Sync,
 >;
