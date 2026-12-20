@@ -64,6 +64,8 @@ pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
 pub mod pi_rpc;
 pub mod provider_adapter_error;
+#[path = "provider_pi/server_rpc.rs"]
+pub mod server_rpc;
 pub mod provider_acp_registry {
     #[path = "server_acp_registry_runtime_coordinator.rs"]
     pub mod server_acp_registry_runtime_coordinator;
