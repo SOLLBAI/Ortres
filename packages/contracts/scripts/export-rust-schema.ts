@@ -5,6 +5,29 @@ import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
 
 import { WsRpcGroup } from "../src/rpc.ts";
+import { BrowserRecordingFrameRate } from "../src/preview.ts";
+import {
+  PreviewAutomationActionEvent,
+  PreviewAutomationClickInput,
+  PreviewAutomationConsoleEntry,
+  PreviewAutomationDragInput,
+  PreviewAutomationEvaluateInput,
+  PreviewAutomationHoverInput,
+  PreviewAutomationLoadError,
+  PreviewAutomationNetworkEntry,
+  PreviewAutomationPressInput,
+  PreviewAutomationScrollInput,
+  PreviewAutomationSelectInput,
+  PreviewAutomationSelectResult,
+  PreviewAutomationSnapshot,
+  PreviewAutomationSnapshotMetadata,
+  PreviewAutomationSnapshotStage,
+  PreviewAutomationTimeoutDetail,
+  PreviewAutomationTimeoutError,
+  PreviewAutomationTypeInput,
+  PreviewAutomationUploadInput,
+  PreviewAutomationWaitForInput,
+} from "../src/previewAutomation.ts";
 import { ServerProviderUsageLimits } from "../src/providerUsageLimits.ts";
 import { ServerProvider } from "../src/server.ts";
 import { ServerSettingsError } from "../src/settings.ts";
@@ -17,11 +40,37 @@ const schemaDirectory = NodePath.resolve(import.meta.dirname, "../../../rust/sch
 const rpcDirectory = NodePath.join(schemaDirectory, "rpc");
 const typesDirectory = NodePath.join(schemaDirectory, "types");
 
-/** Named contract schemas exported standalone, for Rust ports that speak in snapshots. */
-const standaloneTypes: ReadonlyArray<readonly [string, Schema.Top]> = [
-  ["ServerProvider", ServerProvider],
-  ["ServerProviderUsageLimits", ServerProviderUsageLimits],
-  ["ServerSettingsError", ServerSettingsError],
+/**
+ * Named contract schemas exported standalone, for Rust ports that speak in snapshots.
+ * The module name is the owning Rust module (`server` or `preview`); typegen routes each
+ * file to that module only, so server and preview types never mix.
+ */
+const standaloneTypes: ReadonlyArray<readonly [string, string, Schema.Top]> = [
+  ["server", "ServerProvider", ServerProvider],
+  ["server", "ServerProviderUsageLimits", ServerProviderUsageLimits],
+  ["server", "ServerSettingsError", ServerSettingsError],
+  ["preview", "BrowserRecordingFrameRate", BrowserRecordingFrameRate],
+  ["preview", "PreviewAutomationClickInput", PreviewAutomationClickInput],
+  ["preview", "PreviewAutomationConsoleEntry", PreviewAutomationConsoleEntry],
+  ["preview", "PreviewAutomationDragInput", PreviewAutomationDragInput],
+  ["preview", "PreviewAutomationEvaluateInput", PreviewAutomationEvaluateInput],
+  ["preview", "PreviewAutomationHoverInput", PreviewAutomationHoverInput],
+  ["preview", "PreviewAutomationNetworkEntry", PreviewAutomationNetworkEntry],
+  ["preview", "PreviewAutomationPressInput", PreviewAutomationPressInput],
+  ["preview", "PreviewAutomationScrollInput", PreviewAutomationScrollInput],
+  ["preview", "PreviewAutomationSelectInput", PreviewAutomationSelectInput],
+  ["preview", "PreviewAutomationSelectResult", PreviewAutomationSelectResult],
+  ["preview", "PreviewAutomationSnapshot", PreviewAutomationSnapshot],
+  ["preview", "PreviewAutomationSnapshotMetadata", PreviewAutomationSnapshotMetadata],
+  ["preview", "PreviewAutomationTypeInput", PreviewAutomationTypeInput],
+  ["preview", "PreviewAutomationUploadInput", PreviewAutomationUploadInput],
+  ["preview", "PreviewAutomationWaitForInput", PreviewAutomationWaitForInput],
+  // Nested types referenced by the schemas above; exported so typify can name them.
+  ["preview", "PreviewAutomationActionEvent", PreviewAutomationActionEvent],
+  ["preview", "PreviewAutomationLoadError", PreviewAutomationLoadError],
+  ["preview", "PreviewAutomationSnapshotStage", PreviewAutomationSnapshotStage],
+  ["preview", "PreviewAutomationTimeoutDetail", PreviewAutomationTimeoutDetail],
+  ["preview", "PreviewAutomationTimeoutError", PreviewAutomationTimeoutError],
 ];
 const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
 
@@ -55,9 +104,9 @@ const generate = (): Map<string, string> => {
     );
   }
 
-  for (const [name, schema] of standaloneTypes) {
+  for (const [module, name, schema] of standaloneTypes) {
     files.set(
-      NodePath.join(typesDirectory, `${name}.json`),
+      NodePath.join(typesDirectory, module, `${name}.json`),
       `${JSON.stringify(wire(schema), null, 2)}\n`,
     );
   }
@@ -102,5 +151,8 @@ if (process.argv.includes("--check")) {
   NodeFS.mkdirSync(rpcDirectory, { recursive: true });
   NodeFS.rmSync(typesDirectory, { recursive: true, force: true });
   NodeFS.mkdirSync(typesDirectory, { recursive: true });
-  for (const [path, content] of files) NodeFS.writeFileSync(path, content);
+  for (const [path, content] of files) {
+    NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+    NodeFS.writeFileSync(path, content);
+  }
 }
