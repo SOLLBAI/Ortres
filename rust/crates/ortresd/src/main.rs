@@ -17,6 +17,8 @@ mod attach;
 mod auth_desktop_bootstrap_token;
 #[path = "auth/dpop.rs"]
 mod auth_dpop;
+#[path = "auth/mtls_pki/mod.rs"]
+mod auth_mtls_pki;
 #[path = "auth/policy.rs"]
 mod auth_policy;
 #[path = "auth/replay_markers.rs"]
@@ -30,6 +32,9 @@ mod auth_utils;
 mod cloud {
     #[path = "config.rs"]
     pub mod config;
+    pub mod pinned_runtime;
+    #[path = "relay_client_ledger.rs"]
+    pub mod relay_client_ledger;
     #[path = "service_protocol.rs"]
     pub mod service_protocol;
     #[path = "service_selection_lock.rs"]
@@ -86,6 +91,8 @@ mod forge {
     pub mod source_control_github {
         #[path = "server_git_hub_change_request_template.rs"]
         pub mod server_git_hub_change_request_template;
+        #[path = "server_git_hub_quota.rs"]
+        pub mod server_git_hub_quota;
         pub mod shared_icon;
         pub mod shared_reference_autolinks;
     }
@@ -149,6 +156,8 @@ mod list_folders;
 mod list_refs;
 #[path = "inference/local_engine_adapters/mod.rs"]
 mod local_engine_adapters;
+#[path = "policy/managed_settings/mod.rs"]
+mod managed_settings;
 #[path = "policy/managed_updates.rs"]
 mod managed_updates;
 mod marketplace;
@@ -179,6 +188,10 @@ mod project {
 }
 mod project_shells;
 mod preview {
+    #[path = "manager/mod.rs"]
+    pub mod manager;
+    #[path = "preview_browser_host.rs"]
+    pub mod preview_browser_host;
     #[path = "server_browser_page/mod.rs"]
     pub mod server_browser_page;
     #[path = "session_control.rs"]
@@ -191,13 +204,21 @@ mod provider {
         #[path = "antigravity_client_files.rs"]
         pub mod antigravity_client_files;
     }
+    #[path = "antigravity_usage_limits.rs"]
+    pub mod antigravity_usage_limits;
+    #[path = "claude_reset_credits.rs"]
+    pub mod claude_reset_credits;
     #[path = "claude_usage_limits.rs"]
     pub mod claude_usage_limits;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
     pub mod drivers {
         pub mod claude_skill_dispatch;
+        #[path = "codex_home_layout/mod.rs"]
+        pub mod codex_home_layout;
     }
+    #[path = "document_text.rs"]
+    pub mod document_text;
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
     #[path = "provider_workspace_id.rs"]
@@ -264,8 +285,14 @@ mod speech {
     #[path = "platform.rs"]
     pub mod platform;
 }
+#[path = "usage/codex_usage_history.rs"]
+mod codex_usage_history;
 #[path = "vcs/git_index_stat.rs"]
 mod git_index_stat;
+#[path = "environment/server_environment_label.rs"]
+mod server_environment_label;
+#[path = "environment/server_environment_machine.rs"]
+mod server_environment_machine;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 #[path = "utils/subscribe_before_snapshot.rs"]
@@ -320,6 +347,8 @@ mod workflows {
     #[path = "options.rs"]
     pub mod options;
     pub mod run_references;
+    #[path = "triggers.rs"]
+    pub mod triggers;
     pub mod workflow_agents;
     #[allow(clippy::module_inception)]
     pub mod workflows;
@@ -654,6 +683,7 @@ mod text_generation {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod attach_serve_tests {
     use super::*;
     use axum::http::HeaderMap;
