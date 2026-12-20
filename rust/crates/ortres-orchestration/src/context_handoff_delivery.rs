@@ -238,15 +238,15 @@ pub fn deliver_context_handoffs(
         input.already_delivered_item_ids.into_iter().collect();
     let mut messages: Vec<Message> = Vec::new();
     for handoff in &pending {
-        if let Some(hist) = &handoff.history {
-            if let Some(msgs) = &hist.messages {
-                for msg in msgs {
-                    if seen.contains(&msg.item_id) {
-                        continue;
-                    }
-                    seen.insert(msg.item_id.clone());
-                    messages.push(msg.clone());
+        if let Some(hist) = &handoff.history
+            && let Some(msgs) = &hist.messages
+        {
+            for msg in msgs {
+                if seen.contains(&msg.item_id) {
+                    continue;
                 }
+                seen.insert(msg.item_id.clone());
+                messages.push(msg.clone());
             }
         }
     }
@@ -306,16 +306,16 @@ pub fn deliver_context_handoffs(
 
     // Check for pending delivery with same native thread when inject would be used
     // Simplified: if any pending has delivery nativeThreadId == native_thread_id && status pending, return uncertain error
-    if let Some(native_id) = &native_thread_id {
-        if pending.iter().any(|h| {
+    if let Some(native_id) = &native_thread_id
+        && pending.iter().any(|h| {
             if let Some(delivery) = &h.delivery {
                 delivery.native_thread_id == *native_id && delivery.status == "pending"
             } else {
                 false
             }
-        }) {
-            return Err(ContextHandoffDeliveryUncertainError);
-        }
+        })
+    {
+        return Err(ContextHandoffDeliveryUncertainError);
     }
 
     if input.defer_inline {
@@ -332,6 +332,7 @@ pub fn deliver_context_handoffs(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
