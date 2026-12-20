@@ -231,6 +231,18 @@ export const hiddenOutsideTeams = (): boolean => {
   );
 };
 
+/**
+ * `hiddenFromOutsideClients`, and hidden from a team member: a team hands work to its members
+ * through the team chat, so a member never starts child agents of its own.
+ */
+export const hiddenOutsideThreadsAndFromTeamMembers = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    scope === undefined || (scope.thread !== undefined && !scope.capabilities.has("team-member"))
+  );
+};
+
 /** `McpSchema.EnabledWhen` for tools a team member must not use: its team goes through the team chat. */
 export const hiddenFromTeamMembers = (): boolean => {
   const fiber = Fiber.getCurrent();
