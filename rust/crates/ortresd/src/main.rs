@@ -214,11 +214,15 @@ mod project {
     #[path = "project_clone_tracker.rs"]
     pub mod project_clone_tracker;
     pub mod worktree_container;
+    #[path = "worktree_setup_tracker.rs"]
+    pub mod worktree_setup_tracker;
 }
 mod project_shells;
 mod preview {
     #[path = "manager/mod.rs"]
     pub mod manager;
+    #[path = "preview_browser/mod.rs"]
+    pub mod preview_browser;
     #[path = "preview_browser_host.rs"]
     pub mod preview_browser_host;
     #[path = "server_browser_page/mod.rs"]
@@ -398,6 +402,8 @@ mod vcs_write;
 mod webhook_deliveries;
 #[path = "scheduled_tasks/webhook_template.rs"]
 mod webhook_template;
+#[path = "process/windows_tcp_listeners.rs"]
+mod windows_tcp_listeners;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
 mod workflow_run;
