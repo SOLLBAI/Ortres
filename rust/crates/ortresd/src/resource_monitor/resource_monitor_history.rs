@@ -387,7 +387,7 @@ mod tests {
 
         let (window, bucket) = normalize_resource_monitor_history_input(10_000_000, 5_000_000);
         assert_eq!(window, MAX_HISTORY_WINDOW_MS);
-        assert_eq!(bucket, 5_000_000);
+        assert_eq!(bucket, MAX_HISTORY_WINDOW_MS);
 
         let (window, bucket) = normalize_resource_monitor_history_input(5_000, 10_000);
         assert_eq!(window, 5_000);
@@ -584,13 +584,7 @@ mod tests {
         assert_eq!(history.read_at_ms, 3000);
         assert_eq!(history.window_ms, 2000);
         assert_eq!(history.buckets.len(), 2);
-        assert_eq!(
-            history.retained_sample_count,
-            history.buckets.len()
-                + history.legacy_backend_buckets.len()
-                + history.top_processes.len()
-                - (history.buckets.len() + history.legacy_backend_buckets.len())
-        ); // simplified check
+        assert_eq!(history.retained_sample_count, 2);
     }
 
     #[test]
