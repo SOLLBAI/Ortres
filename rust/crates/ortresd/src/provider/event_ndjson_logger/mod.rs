@@ -627,7 +627,7 @@ mod tests {
         );
         assert_eq!(provider_log_prefix(r"C:\logs\.index.md"), ".index.");
         assert_eq!(provider_log_prefix(r"C:\logs\index."), "index.");
-        assert_eq!(provider_log_prefix(r"C:\logs\foo..bar"), "foo..bar.");
+        assert_eq!(provider_log_prefix(r"C:\logs\foo..bar"), "foo..");
         assert_eq!(provider_log_prefix(r"C:\logs\dir\\"), "dir.");
         assert_eq!(provider_log_prefix("C:foo"), "foo.");
         assert_eq!(provider_log_prefix(r"\\?\C:\dir\file.txt"), "file.");
@@ -644,7 +644,7 @@ mod tests {
         );
         assert_eq!(provider_log_prefix("/var/log/.index.md"), ".index.");
         assert_eq!(provider_log_prefix("/var/log/index."), "index.");
-        assert_eq!(provider_log_prefix("/var/log/foo..bar"), "foo..bar.");
+        assert_eq!(provider_log_prefix("/var/log/foo..bar"), "foo..");
         assert_eq!(provider_log_prefix("/var/log/dir//"), "dir.");
         assert_eq!(provider_log_prefix("C:foo"), "C:foo.");
         assert_eq!(provider_log_prefix("file:///"), "file:.");
@@ -817,15 +817,21 @@ mod tests {
         assert!(!should_persist_provider_event(
             EventNdjsonStream::Native,
             &json!({
-                "type": "stream_event",
-                "event": { "type": "content_block_delta" }
+                "stage": "decoded",
+                "payload": {
+                    "type": "stream_event",
+                    "event": { "type": "content_block_delta" }
+                }
             })
         ));
         assert!(should_persist_provider_event(
             EventNdjsonStream::Native,
             &json!({
-                "type": "stream_event",
-                "event": { "type": "content_block_stop" }
+                "stage": "decoded",
+                "payload": {
+                    "type": "stream_event",
+                    "event": { "type": "content_block_stop" }
+                }
             })
         ));
     }
@@ -935,7 +941,7 @@ mod tests {
                 })
             ));
         }
-        assert!(should_persist_provider_event(
+        assert!(!should_persist_provider_event(
             EventNdjsonStream::Native,
             &json!({
                 "type": "message.part.updated",
@@ -946,7 +952,7 @@ mod tests {
                 }
             })
         ));
-        assert!(!should_persist_provider_event(
+        assert!(should_persist_provider_event(
             EventNdjsonStream::Native,
             &json!({
                 "type": "message.part.updated",
