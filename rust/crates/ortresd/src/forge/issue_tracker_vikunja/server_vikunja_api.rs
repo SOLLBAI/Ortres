@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::forge::issue_tracker_vikunja::shared_issue_url::{
     VIKUNJA_KIND, normalize_vikunja_base_url,
 };
-use crate::forge::source_control_core::server_issue_tracker::IssueTrackerError;
+use crate::server_issue_tracker::{IssueTrackerError, IssueTrackerErrorReason, IssueTrackerKind};
 
 pub const KIND: &str = VIKUNJA_KIND;
 
@@ -102,11 +102,11 @@ pub struct VikunjaCredentials {
     pub base_url: String,
 }
 
-fn fail(operation: &str, reason: &str, detail: &str) -> IssueTrackerError {
+fn fail(operation: &str, reason: IssueTrackerErrorReason, detail: &str) -> IssueTrackerError {
     IssueTrackerError {
-        tracker: KIND.to_string(),
+        tracker: IssueTrackerKind(KIND.to_string()),
         operation: operation.to_string(),
-        reason: reason.to_string(),
+        reason,
         detail: detail.to_string(),
         retry_at: None,
         cause: None,
@@ -119,12 +119,11 @@ fn parse_total_pages(headers: &std::collections::HashMap<String, String>) -> usi
         .map(|s| s.as_str())
         .unwrap_or("1");
     let trimmed = raw.trim();
-    if trimmed.chars().all(|c| c.is_ascii_digit()) {
-        if let Ok(n) = trimmed.parse::<usize>() {
-            if n >= 1 {
-                return n;
-            }
-        }
+    if trimmed.chars().all(|c| c.is_ascii_digit())
+        && let Ok(n) = trimmed.parse::<usize>()
+        && n >= 1
+    {
+        return n;
     }
     1
 }
@@ -146,10 +145,10 @@ fn urlencoding_encode(input: &str) -> String {
 fn parse_retry_after(value: Option<&str>, now_ms: i64) -> Option<i64> {
     let v = value?.trim();
     if v.chars().all(|c| c.is_ascii_digit()) {
-        if let Ok(secs) = v.parse::<i64>() {
-            if secs > 0 {
-                return Some(now_ms + secs * 1000);
-            }
+        if let Ok(secs) = v.parse::<i64>()
+            && secs > 0
+        {
+            return Some(now_ms + secs * 1000);
         }
         return None;
     }
@@ -164,16 +163,15 @@ pub struct VikunjaApiClient {
 
 impl VikunjaApiClient {
     pub fn new(base_url: String, token: String) -> Result<Self, IssueTrackerError> {
-        let normalized = normalize_vikunja_base_url(&base_url);
-        if normalized.is_none() {
+        let Some(normalized) = normalize_vikunja_base_url(&base_url) else {
             return Err(fail(
                 "config",
-                "failed",
+                IssueTrackerErrorReason::Failed,
                 "Enter a valid Vikunja server URL (for example https://vikunja.example.com).",
             ));
-        }
+        };
         Ok(Self {
-            base_url: normalized.unwrap(),
+            base_url: normalized,
             token,
         })
     }
@@ -215,9 +213,9 @@ impl VikunjaApiClient {
             req = req.json(&b);
         }
         let resp = req.send().await.map_err(|e| IssueTrackerError {
-            tracker: KIND.to_string(),
+            tracker: IssueTrackerKind(KIND.to_string()),
             operation: path.to_string(),
-            reason: "failed".to_string(),
+            reason: IssueTrackerErrorReason::Failed,
             detail: format!("Could not reach Vikunja at {}.", self.base_url),
             retry_at: None,
             cause: Some(e.to_string()),
@@ -238,18 +236,22 @@ impl VikunjaApiClient {
         if status == 401 || status == 403 {
             return Err(fail(
                 path,
-                "unauthenticated",
+                IssueTrackerErrorReason::Unauthenticated,
                 "Vikunja rejected the API token.",
             ));
         }
         if status == 404 {
-            return Err(fail(path, "not-found", "Vikunja returned 404 Not Found."));
+            return Err(fail(
+                path,
+                IssueTrackerErrorReason::NotFound,
+                "Vikunja returned 404 Not Found.",
+            ));
         }
         if status == 429 {
             return Err(IssueTrackerError {
-                tracker: KIND.to_string(),
+                tracker: IssueTrackerKind(KIND.to_string()),
                 operation: path.to_string(),
-                reason: "rate-limited".to_string(),
+                reason: IssueTrackerErrorReason::RateLimited,
                 detail: "Vikunja's rate limit was reached.".to_string(),
                 retry_at: None,
                 cause: None,
@@ -257,16 +259,15 @@ impl VikunjaApiClient {
         }
         if !(200..300).contains(&status) {
             // Try parse message
-            if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                if let Some(msg) = v.get("message").and_then(|m| m.as_str()) {
-                    if !msg.trim().is_empty() {
-                        return Err(fail(path, "failed", msg.trim()));
-                    }
-                }
+            if let Ok(v) = serde_json::from_str::<Value>(&text)
+                && let Some(msg) = v.get("message").and_then(|m| m.as_str())
+                && !msg.trim().is_empty()
+            {
+                return Err(fail(path, IssueTrackerErrorReason::Failed, msg.trim()));
             }
             return Err(fail(
                 path,
-                "failed",
+                IssueTrackerErrorReason::Failed,
                 &format!("Vikunja returned HTTP {status}."),
             ));
         }
@@ -277,9 +278,9 @@ impl VikunjaApiClient {
             text
         };
         let data: Value = serde_json::from_str(&json_text).map_err(|e| IssueTrackerError {
-            tracker: KIND.to_string(),
+            tracker: IssueTrackerKind(KIND.to_string()),
             operation: path.to_string(),
-            reason: "failed".to_string(),
+            reason: IssueTrackerErrorReason::Failed,
             detail: "Vikunja returned an unexpected response shape.".to_string(),
             retry_at: None,
             cause: Some(e.to_string()),
@@ -292,7 +293,7 @@ impl VikunjaApiClient {
         let mut page = 1usize;
         let max_pages = 10usize;
         while page <= max_pages {
-            let query = vec![
+            let query = [
                 ("page".to_string(), page.to_string()),
                 ("per_page".to_string(), "50".to_string()),
                 ("is_archived".to_string(), "false".to_string()),
@@ -331,7 +332,7 @@ impl VikunjaApiClient {
         let max_pages = 5usize;
         let mut truncated = false;
         while page <= max_pages {
-            let query = vec![
+            let query = [
                 ("page".to_string(), page.to_string()),
                 ("per_page".to_string(), "50".to_string()),
             ];
