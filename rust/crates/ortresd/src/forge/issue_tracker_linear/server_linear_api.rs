@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::forge::issue_tracker_linear::shared_issue_url::LINEAR_KIND;
-use crate::forge::source_control_core::server_issue_tracker::IssueTrackerError;
+use crate::server_issue_tracker::{IssueTrackerError, IssueTrackerErrorReason, IssueTrackerKind};
 
 pub const KIND: &str = LINEAR_KIND;
 pub const DEFAULT_API_URL: &str = "https://api.linear.app/graphql";
@@ -173,9 +173,9 @@ fn to_tracker_error(
                 .map(|s| s.as_str());
             let retry_at = reset_at_from_header(reset, now).map(|v| v as f64);
             IssueTrackerError {
-                tracker: KIND.to_string(),
+                tracker: IssueTrackerKind(KIND.to_string()),
                 operation: operation.to_string(),
-                reason: "rate-limited".to_string(),
+                reason: IssueTrackerErrorReason::RateLimited,
                 detail: "Linear's rate limit was reached.".to_string(),
                 retry_at,
                 cause: None,
@@ -185,18 +185,18 @@ fn to_tracker_error(
             if *status == 401 || *status == 403 || has_code(errors, "AUTHENTICATION_ERROR") =>
         {
             IssueTrackerError {
-                tracker: KIND.to_string(),
+                tracker: IssueTrackerKind(KIND.to_string()),
                 operation: operation.to_string(),
-                reason: "unauthenticated".to_string(),
+                reason: IssueTrackerErrorReason::Unauthenticated,
                 detail: "Linear rejected the API key.".to_string(),
                 retry_at: None,
                 cause: None,
             }
         }
         GraphQLClientErrorReason::ResponseError { errors, .. } => IssueTrackerError {
-            tracker: KIND.to_string(),
+            tracker: IssueTrackerKind(KIND.to_string()),
             operation: operation.to_string(),
-            reason: "failed".to_string(),
+            reason: IssueTrackerErrorReason::Failed,
             detail: errors
                 .first()
                 .map(|e| e.message.trim().to_string())
@@ -206,9 +206,9 @@ fn to_tracker_error(
             cause: None,
         },
         GraphQLClientErrorReason::TransportError { status: None, .. } => IssueTrackerError {
-            tracker: KIND.to_string(),
+            tracker: IssueTrackerKind(KIND.to_string()),
             operation: operation.to_string(),
-            reason: "failed".to_string(),
+            reason: IssueTrackerErrorReason::Failed,
             detail: "Linear could not be reached.".to_string(),
             retry_at: None,
             cause: None,
@@ -216,17 +216,17 @@ fn to_tracker_error(
         GraphQLClientErrorReason::TransportError {
             status: Some(s), ..
         } => IssueTrackerError {
-            tracker: KIND.to_string(),
+            tracker: IssueTrackerKind(KIND.to_string()),
             operation: operation.to_string(),
-            reason: "failed".to_string(),
+            reason: IssueTrackerErrorReason::Failed,
             detail: format!("Linear returned HTTP {s} with an unexpected body."),
             retry_at: None,
             cause: None,
         },
         GraphQLClientErrorReason::Other(msg) => IssueTrackerError {
-            tracker: KIND.to_string(),
+            tracker: IssueTrackerKind(KIND.to_string()),
             operation: operation.to_string(),
-            reason: "failed".to_string(),
+            reason: IssueTrackerErrorReason::Failed,
             detail: msg.clone(),
             retry_at: None,
             cause: None,
@@ -250,10 +250,10 @@ pub struct LinearPageInfo {
 
 fn decode_template_data(raw: &str) -> LinearTemplateData {
     // Linear sends templateData as JSON string, and has sent object
-    if let Ok(Value::String(s)) = serde_json::from_str::<Value>(raw) {
-        if let Ok(data) = serde_json::from_str::<LinearTemplateData>(&s) {
-            return data;
-        }
+    if let Ok(Value::String(s)) = serde_json::from_str::<Value>(raw)
+        && let Ok(data) = serde_json::from_str::<LinearTemplateData>(&s)
+    {
+        return data;
     }
     serde_json::from_str::<LinearTemplateData>(raw).unwrap_or_default()
 }
@@ -289,9 +289,9 @@ impl LinearApiClient {
             .send()
             .await
             .map_err(|e| IssueTrackerError {
-                tracker: KIND.to_string(),
+                tracker: IssueTrackerKind(KIND.to_string()),
                 operation: "graphql".to_string(),
-                reason: "failed".to_string(),
+                reason: IssueTrackerErrorReason::Failed,
                 detail: format!("Could not reach Linear at {}: {e}", self.api_url),
                 retry_at: None,
                 cause: Some(e.to_string()),
@@ -300,14 +300,14 @@ impl LinearApiClient {
         let text = resp.text().await.unwrap_or_default();
         if status >= 400 {
             return Err(IssueTrackerError {
-                tracker: KIND.to_string(),
+                tracker: IssueTrackerKind(KIND.to_string()),
                 operation: "graphql".to_string(),
                 reason: if status == 429 {
-                    "rate-limited".to_string()
+                    IssueTrackerErrorReason::RateLimited
                 } else if status == 401 || status == 403 {
-                    "unauthenticated".to_string()
+                    IssueTrackerErrorReason::Unauthenticated
                 } else {
-                    "failed".to_string()
+                    IssueTrackerErrorReason::Failed
                 },
                 detail: format!("Linear returned HTTP {status}: {text}"),
                 retry_at: None,
@@ -315,9 +315,9 @@ impl LinearApiClient {
             });
         }
         serde_json::from_str(&text).map_err(|e| IssueTrackerError {
-            tracker: KIND.to_string(),
+            tracker: IssueTrackerKind(KIND.to_string()),
             operation: "graphql".to_string(),
-            reason: "failed".to_string(),
+            reason: IssueTrackerErrorReason::Failed,
             detail: "Linear returned an unexpected body.".to_string(),
             retry_at: None,
             cause: Some(e.to_string()),
@@ -326,6 +326,7 @@ impl LinearApiClient {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -391,7 +392,7 @@ mod tests {
             .collect(),
         };
         let mapped = to_tracker_error("listIssues", &rate_err, now);
-        assert_eq!(mapped.reason, "rate-limited");
+        assert_eq!(mapped.reason.as_str(), "rate-limited");
         assert_eq!(mapped.detail, "Linear's rate limit was reached.");
         assert!(mapped.retry_at.is_some());
 
@@ -401,7 +402,7 @@ mod tests {
             headers: Default::default(),
         };
         let mapped2 = to_tracker_error("viewer", &auth_err, now);
-        assert_eq!(mapped2.reason, "unauthenticated");
+        assert_eq!(mapped2.reason.as_str(), "unauthenticated");
     }
 
     #[test]
