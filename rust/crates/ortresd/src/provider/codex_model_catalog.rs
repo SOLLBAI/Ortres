@@ -140,13 +140,15 @@ pub fn codex_update_required_models(
         Some(v) => trim_v_prefix(v),
         None => return vec![],
     };
-    if version_raw.trim().is_empty() || catalog.is_none() {
+    let Some(catalog) = catalog else {
+        return vec![];
+    };
+    if version_raw.trim().is_empty() {
         return vec![];
     }
     if parse_semver(&version_raw).is_none() {
         return vec![];
     }
-    let catalog = catalog.unwrap();
     let discovered: std::collections::HashSet<String> = draft
         .models
         .iter()
@@ -163,7 +165,7 @@ pub fn codex_update_required_models(
             continue;
         }
         let adapter_val = entry.adapter.as_ref();
-        let decoded = adapter_val.and_then(|v| decode_codex_model_adapter(v));
+        let decoded = adapter_val.and_then(decode_codex_model_adapter);
         let min_version = match decoded.and_then(|a| a.codex).and_then(|c| c.min_version) {
             Some(v) => v,
             None => continue,
@@ -207,6 +209,7 @@ pub fn apply_codex_model_catalog(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

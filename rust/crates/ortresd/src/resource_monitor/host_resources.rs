@@ -21,11 +21,12 @@ pub fn parse_cpu_list(list: &str) -> Option<HashSet<usize>> {
     if list.trim().is_empty() {
         return None;
     }
+    // /^(\d+)(?:-(\d+))?$/
+    let re = Regex::new(r"^(\d+)(?:-(\d+))?$").ok()?;
     for range in list.split(',') {
         let trimmed = range.trim();
-        // /^(\d+)(?:-(\d+))?$/
-        let re = Regex::new(r"^(\d+)(?:-(\d+))?$").unwrap();
-        if let Some(caps) = re.captures(trimmed) {
+        {
+            let caps = re.captures(trimmed)?;
             let start: usize = caps[1].parse().ok()?;
             let end: usize = caps
                 .get(2)
@@ -37,8 +38,6 @@ pub fn parse_cpu_list(list: &str) -> Option<HashSet<usize>> {
             for cpu in start..=end {
                 cpus.insert(cpu);
             }
-        } else {
-            return None;
         }
     }
     Some(cpus)
@@ -116,12 +115,11 @@ fn read_cpu_from_os_cpus(times_list: &[(u64, u64, u64, u64, u64)]) -> CpuSample 
 pub fn cgroup_number(text: &str, pattern: &str) -> Option<u64> {
     let re = Regex::new(pattern).ok()?;
     for line in text.lines() {
-        if let Some(caps) = re.captures(line) {
-            if let Some(m) = caps.get(1) {
-                if let Ok(v) = m.as_str().parse() {
-                    return Some(v);
-                }
-            }
+        if let Some(caps) = re.captures(line)
+            && let Some(m) = caps.get(1)
+            && let Ok(v) = m.as_str().parse()
+        {
+            return Some(v);
         }
     }
     // also try whole text as single match (for patterns with ^ $)
@@ -135,6 +133,7 @@ pub struct HostResources {
 }
 
 impl HostResources {
+    #[allow(clippy::too_many_arguments)]
     pub async fn sample(
         cgroup_path: Option<String>,
         cpu_max_content: Option<String>,
@@ -156,7 +155,7 @@ impl HostResources {
             .map(|p| format!("/sys/fs/cgroup{}", p.trim_end_matches('/')));
         let cpu_max = cgroup
             .as_ref()
-            .and_then(|_| cpu_max_content.as_deref())
+            .and(cpu_max_content.as_deref())
             .and_then(|content| {
                 let trimmed = content.trim();
                 // /^(\d+) (\d+)$/
@@ -206,11 +205,11 @@ impl HostResources {
         let usage = previous_usage;
         let elapsed_micros = 200_000u64;
 
-        let total_delta = 0u64; // single sample, delta 0, so hostUtilization None
-        let idle_delta = 0u64;
+        let _total_delta = 0u64; // single sample, delta 0, so hostUtilization None
+        let _idle_delta = 0u64;
 
         let mut cpu_count = cpu.count;
-        let mut cpu_utilization: Option<f64> = None;
+        let cpu_utilization: Option<f64> = None;
 
         if let Some((quota, period)) = cpu_max {
             let capacity = (quota as f64 / period as f64).min(cpu.count as f64);
@@ -219,34 +218,30 @@ impl HostResources {
             let _ = (usage, elapsed_micros);
             // hostIdle etc - without delta, utilization stays None - this matches fallback behavior when delta missing
             // For tests with provided sequences, the full logic will be in integration layer
-            cpu_utilization = None;
             let _ = capacity;
-        } else {
-            cpu_utilization = None;
         }
 
         let mut total_memory_bytes = os_totalmem;
         let mut available_memory_bytes = os_freemem;
 
         // linux meminfo parsing
-        if platform == "linux" {
-            if let Some(info) = meminfo.as_deref() {
-                // linuxMemAvailableBytes from availableMemory TS port - simple parse MemAvailable
-                for line in info.lines() {
-                    if line.starts_with("MemAvailable:") {
-                        if let Some(kb_str) = line.split_whitespace().nth(1) {
-                            if let Ok(kb) = kb_str.parse::<u64>() {
-                                available_memory_bytes = kb * 1024;
-                            }
-                        }
-                    }
+        if platform == "linux"
+            && let Some(info) = meminfo.as_deref()
+        {
+            // linuxMemAvailableBytes from availableMemory TS port - simple parse MemAvailable
+            for line in info.lines() {
+                if line.starts_with("MemAvailable:")
+                    && let Some(kb_str) = line.split_whitespace().nth(1)
+                    && let Ok(kb) = kb_str.parse::<u64>()
+                {
+                    available_memory_bytes = kb * 1024;
                 }
             }
         }
 
         let memory_max = cgroup
             .as_ref()
-            .and_then(|_| cgroup_memory_max.as_deref())
+            .and(cgroup_memory_max.as_deref())
             .and_then(|t| cgroup_number(t, r"^(\d+)$"));
 
         let memory_current = if memory_max.is_none() {
@@ -274,13 +269,14 @@ impl HostResources {
                 .as_millis(),
             cpu_utilization,
             cpu_count,
-            available_memory_bytes: total_memory_bytes.min(available_memory_bytes.max(0)),
+            available_memory_bytes: total_memory_bytes.min(available_memory_bytes),
             total_memory_bytes,
         }
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
