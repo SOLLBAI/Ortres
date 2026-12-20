@@ -1182,6 +1182,7 @@ pub fn append_cursor_invoked_skills(prompt: &str, skills: &[(String, String)]) -
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use serde_json::json;
     use tempfile::TempDir;
 
     use super::*;
@@ -1540,5 +1541,38 @@ mod tests {
             assert!(!has_cursor_skill_mention(text), "text={text}");
             assert_eq!(rewrite_cursor_skill_mentions(text, &names), text);
         }
+    }
+
+    #[test]
+    fn frontmatter_and_mention_helpers_match_typescript() {
+        assert_eq!(parse_frontmatter_boolean(&json!(" yes ")), Some(true));
+        assert_eq!(parse_frontmatter_boolean(&json!(0)), Some(false));
+        assert_eq!(parse_frontmatter_boolean(&json!(2)), None);
+        assert_eq!(parse_skill_frontmatter("---\nname: [unclosed\n---\n"), None);
+        let metadata = parse_skill_frontmatter(
+            "---\ndescription: ' hi '\ndisable-model-invocation: true\nmetadata:\n  surfaces: CLI, ide\n---\n",
+        )
+        .expect("frontmatter");
+        assert_eq!(metadata.description.as_deref(), Some("hi"));
+        assert_eq!(metadata.user_invocation_only, Some(true));
+        assert!(metadata.cli_visible);
+        let hidden = parse_skill_frontmatter("---\nmetadata:\n  surfaces:\n    - ide\n---\n")
+            .expect("frontmatter");
+        assert!(!hidden.cli_visible);
+        let slash = cursor_slash_skill_names("/review and /a:b then /bad,");
+        assert!(slash.contains("review"));
+        assert!(slash.contains("a:b"));
+        assert!(!slash.contains("bad"));
+        assert_eq!(
+            append_cursor_invoked_skills(
+                "prompt",
+                &[(
+                    "review".to_owned(),
+                    "---\ndescription: x\n---\n\nDo the review.\n".to_owned()
+                )]
+            ),
+            "prompt\n\nThe user invoked these skills. Follow their instructions:\n\n<skill name=\"review\">\nDo the review.\n</skill>"
+        );
+        assert_eq!(append_cursor_invoked_skills("prompt", &[]), "prompt");
     }
 }
