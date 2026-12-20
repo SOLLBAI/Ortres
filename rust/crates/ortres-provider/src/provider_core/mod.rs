@@ -9,6 +9,7 @@ pub mod server_inference_gateway;
 pub mod server_instance_environment;
 pub mod server_library_assets;
 pub mod server_mcp_scope;
+pub mod server_maintenance_resolver;
 pub mod server_mcp_tool_profile;
 pub mod server_model_catalog;
 pub mod server_provider_adapter;
