@@ -175,6 +175,8 @@ pub mod server_opencode_acp;
 pub mod server_rpc;
 #[path = "provider_acp/server_session_config.rs"]
 pub mod server_session_config;
+#[path = "provider_pi/server_status.rs"]
+pub mod server_status;
 #[path = "provider_acp/server_text_flush_interval.rs"]
 pub mod server_text_flush_interval;
 #[path = "provider_acp_registry/settings.rs"]
