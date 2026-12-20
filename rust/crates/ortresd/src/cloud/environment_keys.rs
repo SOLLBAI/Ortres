@@ -78,7 +78,11 @@ impl std::fmt::Display for SecretStoreError {
             Self::Decode(e) => write!(f, "Failed to decode {}.", e.resource),
             Self::Encode(e) => write!(f, "Failed to encode {}.", e.resource),
             Self::ConcurrentRead(e) => {
-                write!(f, "Failed to read {} after concurrent creation.", e.resource)
+                write!(
+                    f,
+                    "Failed to read {} after concurrent creation.",
+                    e.resource
+                )
             }
             Self::Persist(e) => write!(f, "Failed to persist {}.", e.resource),
             Self::Read(r) => write!(f, "Failed to read {r}."),
@@ -268,15 +272,17 @@ pub fn persist_environment_key_pair(
     secrets: &dyn SecretStore,
     key_pair: &EnvironmentKeyPair,
 ) -> Result<EnvironmentKeyPair, SecretStoreError> {
-    let encoded = encode_environment_key_pair(key_pair)
-        .map_err(|e| key_pair_encode_error(&e.to_string()))?;
+    let encoded =
+        encode_environment_key_pair(key_pair).map_err(|e| key_pair_encode_error(&e.to_string()))?;
     let bytes = string_to_bytes(&encoded);
     match secrets.create(CLOUD_LINK_KEY_PAIR, bytes) {
         Ok(()) => Ok(key_pair.clone()),
-        Err(err) if is_secret_already_exists_error(&err) => match read_environment_key_pair(secrets)? {
-            Some(existing) => Ok(existing),
-            None => Err(key_pair_concurrent_read_error()),
-        },
+        Err(err) if is_secret_already_exists_error(&err) => {
+            match read_environment_key_pair(secrets)? {
+                Some(existing) => Ok(existing),
+                None => Err(key_pair_concurrent_read_error()),
+            }
+        }
         Err(err) => Err(err),
     }
 }
@@ -312,9 +318,7 @@ fn generate_ed25519_pem_pair() -> EnvironmentKeyPair {
         private_key: format!(
             "-----BEGIN PRIVATE KEY-----\n{private_b64}\n-----END PRIVATE KEY-----"
         ),
-        public_key: format!(
-            "-----BEGIN PUBLIC KEY-----\n{public_b64}\n-----END PUBLIC KEY-----"
-        ),
+        public_key: format!("-----BEGIN PUBLIC KEY-----\n{public_b64}\n-----END PUBLIC KEY-----"),
     }
 }
 
@@ -324,8 +328,16 @@ fn base64_encode(input: &[u8]) -> String {
     let mut i = 0;
     while i < input.len() {
         let b0 = input[i] as u32;
-        let b1 = if i + 1 < input.len() { input[i + 1] as u32 } else { 0 };
-        let b2 = if i + 2 < input.len() { input[i + 2] as u32 } else { 0 };
+        let b1 = if i + 1 < input.len() {
+            input[i + 1] as u32
+        } else {
+            0
+        };
+        let b2 = if i + 2 < input.len() {
+            input[i + 2] as u32
+        } else {
+            0
+        };
         let triple = (b0 << 16) | (b1 << 8) | b2;
         out.push(TABLE[((triple >> 18) & 63) as usize] as char);
         out.push(TABLE[((triple >> 12) & 63) as usize] as char);
@@ -449,15 +461,12 @@ impl EnvironmentSigningKey {
 
     #[allow(clippy::result_large_err)]
     pub fn sign(&self, typ: &str, payload: &serde_json::Value) -> Result<String, RelayJwtError> {
-        let parsed = self.parsed_private.get_or_try_init(|| {
-            let guard = self
-                .private_key_pem
-                .lock()
-                .map_err(|_| RelayJwtError {
-                    operation: "sign".to_owned(),
-                    typ: Some(typ.to_owned()),
-                    cause: "lock poisoned".to_owned(),
-                })?;
+        let load = || {
+            let guard = self.private_key_pem.lock().map_err(|_| RelayJwtError {
+                operation: "sign".to_owned(),
+                typ: Some(typ.to_owned()),
+                cause: "lock poisoned".to_owned(),
+            })?;
             let pem = guard
                 .as_ref()
                 .ok_or_else(|| RelayJwtError {
@@ -472,9 +481,17 @@ impl EnvironmentSigningKey {
                 typ: Some(typ.to_owned()),
                 cause: e.cause,
             })
-        })?;
+        };
+        let parsed = match self.parsed_private.get() {
+            Some(parsed) => parsed.clone(),
+            None => {
+                let parsed = load()?;
+                let _ = self.parsed_private.set(parsed.clone());
+                parsed
+            }
+        };
 
-        sign_relay_jwt(parsed, typ, payload)
+        sign_relay_jwt(&parsed, typ, payload)
     }
 }
 
@@ -493,9 +510,10 @@ mod tests {
     }
     impl SecretStore for ConcurrentStore {
         fn get(&self, name: &str) -> Result<Option<Vec<u8>>, SecretStoreError> {
-            let attempted = self.attempted.lock().map_err(|_| {
-                SecretStoreError::Other("lock poisoned".to_owned())
-            })?;
+            let attempted = self
+                .attempted
+                .lock()
+                .map_err(|_| SecretStoreError::Other("lock poisoned".to_owned()))?;
             if name == CLOUD_LINK_KEY_PAIR && *attempted {
                 return Ok(Some(
                     br#"{"privateKey":"winner-private","publicKey":"winner-public"}"#.to_vec(),
