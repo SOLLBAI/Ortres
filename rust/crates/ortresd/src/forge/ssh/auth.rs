@@ -157,11 +157,11 @@ pub fn ensure_ssh_askpass_helpers(directory: &str, platform: &str) -> io::Result
             std::fs::write(&file.path, &file.contents)?;
         }
         #[cfg(unix)]
-        if let Some(mode) = file.mode {
-            if platform != "win32" {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&file.path, std::fs::Permissions::from_mode(mode))?;
-            }
+        if let Some(mode) = file.mode
+            && platform != "win32"
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file.path, std::fs::Permissions::from_mode(mode))?;
         }
         #[cfg(not(unix))]
         let _ = file.mode;
