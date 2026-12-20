@@ -11,9 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-#[path = "../provider_core/server_usage_limits.rs"]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod core_usage_limits;
+use crate::provider_core::server_usage_limits as core_usage_limits;
 
 use core_usage_limits::{
     MakeUnavailableUsageLimitsInput, MakeUsageLimitsInput, ServerProviderUsageLimits,
