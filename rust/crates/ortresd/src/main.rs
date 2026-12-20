@@ -247,6 +247,8 @@ mod provider {
     pub mod claude_usage_limits;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
+    #[path = "codex_auth_callback_page.rs"]
+    pub mod codex_auth_callback_page;
     #[path = "codex_model_catalog.rs"]
     pub mod codex_model_catalog;
     #[path = "harness_discovery/mod.rs"]
