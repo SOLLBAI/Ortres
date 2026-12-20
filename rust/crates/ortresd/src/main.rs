@@ -9,6 +9,8 @@ mod antigravity_callback;
 mod antigravity_cli_release;
 #[path = "provider/acp/antigravity_profile_paths.rs"]
 mod antigravity_profile_paths;
+#[path = "provider/antigravity_auth_support/mod.rs"]
+mod antigravity_auth_support;
 #[path = "provider/drivers/antigravity_skills/mod.rs"]
 mod antigravity_skills;
 mod assets;
