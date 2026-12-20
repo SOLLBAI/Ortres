@@ -15,6 +15,7 @@ const SEARCH_ENTRIES: &str = "projects.searchEntries";
 const GET_METADATA: &str = "filesystem.getMetadata";
 const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
+const GET_THREAD_INFERENCE_STOP: &str = "server.getThreadInferenceStop";
 const GET_INFERENCE_USAGE: &str = "server.getInferenceUsage";
 const GET_USAGE_SUMMARY: &str = "server.getUsageSummary";
 const REFRESH_USAGE_RATES: &str = "server.refreshUsageRates";
@@ -193,6 +194,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             .and_then(Value::as_str)
                             .is_some_and(|id| !id.is_empty() && is_untrimmed(id))
                     }),
+                    Some(GET_THREAD_INFERENCE_STOP) => payload
+                        .is_some_and(crate::server_get_thread_inference_stop::is_valid_input),
                     _ => false,
                 }
         }
@@ -441,6 +444,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | LIST_ENTRIES
             | SEARCH_ENTRIES
             | GET_THREAD_INFERENCE_REQUEST
+            | GET_THREAD_INFERENCE_STOP
             | GET_INFERENCE_USAGE
             | GET_USAGE_SUMMARY
             | REFRESH_USAGE_RATES
@@ -1559,6 +1563,15 @@ pub fn router(
                     latest_for_thread(connection, &thread_id)
                 })
                 .await
+            }
+            .boxed()
+        })
+        .unary(GET_THREAD_INFERENCE_STOP, move |payload, _| {
+            let scopes = inference_scopes.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                // Forwarded until Rust records stops: a fresh local instance would always answer null.
+                Err(hand_back_because(HandBack::Unsupported))
             }
             .boxed()
         })
