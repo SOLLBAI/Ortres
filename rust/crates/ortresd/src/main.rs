@@ -211,11 +211,11 @@ mod process_runner;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
-    #[path = "worktree_setup_tracker.rs"]
-    pub mod worktree_setup_tracker;
     #[path = "project_clone_tracker.rs"]
     pub mod project_clone_tracker;
     pub mod worktree_container;
+    #[path = "worktree_setup_tracker.rs"]
+    pub mod worktree_setup_tracker;
 }
 mod project_shells;
 mod preview {
