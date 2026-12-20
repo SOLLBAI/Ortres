@@ -5,6 +5,8 @@
 use std::net::IpAddr;
 use std::path::Path;
 
+pub mod issue_mtls_client_certificate;
+
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
