@@ -336,6 +336,9 @@ mod turn_diff_repositories;
 mod turn_item;
 mod usage_aggregator;
 mod usage_antigravity;
+mod issue {
+    pub mod issue_tracker_host_live;
+}
 mod usage_claude;
 mod usage_codex;
 mod usage_codex_history;
