@@ -99,6 +99,8 @@ mod forge {
     }
     pub mod source_control_gitcafe {
         pub mod server_git_cafe_pull_request_json;
+        #[path = "server_git_cafe_pull_request_json/repository_on_host.rs"]
+        pub mod server_git_cafe_pull_request_json_repository_on_host;
         pub mod shared_icon;
     }
     pub mod source_control_tanstack_source {
