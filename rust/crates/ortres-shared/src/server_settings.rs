@@ -1,4 +1,4 @@
-﻿#![allow(dead_code)]
+#![allow(dead_code)]
 //! Port of packages/shared/src/serverSettings.ts lines 1-300
 //! Declarations: isModelSelectionProviderEnabled, TEXT_GENERATION_FALLBACK_DRIVERS, fallbackTextGenerationModelSelection, isConcreteLocalModel, localTextGenerationModelSelection, REASONING_OPTION_IDS, withLowReasoningOption, sameSelection, isImplicitTextGenerationSelection, defaultTextGenerationModel, isTextGenerationTargetUsable, resolveSourceControlWriterModelSelection, etc for 1-300
 

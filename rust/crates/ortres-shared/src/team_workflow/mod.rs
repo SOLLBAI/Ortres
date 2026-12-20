@@ -4,10 +4,9 @@
 //! parser and workflow planner).
 //!
 //! Lines 321–597 (`extractMermaidBlock`, `layoutWorkflowNodes`, `validateWorkflow`,
-//! `delegationManagers`) live in part 2 (#2121); and are now in workflow_extract.rs.
+//! `delegationManagers`) live in part 2 (#2121) and are now in workflow_extract.rs.
 
 pub mod workflow_extract;
-
 pub use workflow_extract::{
     DEFAULT_WORKFLOW_LIMITS, WORKFLOW_MAX_ROWS_PER_COLUMN, WorkflowIssue, WorkflowIssueCode,
     WorkflowLimits, WorkflowLink as WorkflowExtractLink, delegation_managers,
@@ -672,7 +671,6 @@ pub fn plan_mermaid_workflow(source: &str, agents: &[WorkflowAgentExport]) -> Me
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use pretty_assertions::assert_eq;
 

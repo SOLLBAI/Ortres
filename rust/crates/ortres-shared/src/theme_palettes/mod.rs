@@ -1,4 +1,4 @@
-﻿#![allow(dead_code)]
+#![allow(dead_code)]
 
 //! Port of `packages/shared/src/themePalettes.ts` lines 1–927 (full file split across submodules).
 //! mod.rs holds lines 1-372 (T3 chat theme), grove_theme.rs holds 373-777 (GROVE/OCEAN/EMBER), iris theme and builtins hold remainder.

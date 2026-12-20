@@ -1,4 +1,4 @@
-﻿#![allow(dead_code)]
+#![allow(dead_code)]
 //! Port of packages/shared/src/orchestrationV2BoundedSnapshot.ts 50 lines
 //! Declarations: isLocalTimelineRow, omitLocalVisibleTurnItems, restoreLocalVisibleTurnItems, boundedSnapshotProjection
 

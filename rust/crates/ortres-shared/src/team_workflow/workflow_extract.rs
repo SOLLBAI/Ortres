@@ -9,7 +9,9 @@ use regex::Regex;
 pub const WORKFLOW_MAX_ROWS_PER_COLUMN: usize = 4;
 
 pub fn extract_mermaid_block(text: &str) -> Option<String> {
-    let re = Regex::new(r"(?is)```mermaid\s*\n([\s\S]*?)```").unwrap();
+    static MERMAID_BLOCK: std::sync::LazyLock<Option<Regex>> =
+        std::sync::LazyLock::new(|| Regex::new(r"(?is)```mermaid\s*\n([\s\S]*?)```").ok());
+    let re = MERMAID_BLOCK.as_ref()?;
     let blocks: Vec<String> = re
         .captures_iter(text)
         .filter_map(|cap| cap.get(1).map(|m| m.as_str().trim().to_string()))
@@ -149,6 +151,7 @@ fn loops_tarjan(ids: &[String], edges: &[WorkflowValidationEdge]) -> Vec<Vec<Str
     let mut on_stack: HashSet<String> = HashSet::new();
     let mut groups: Vec<Vec<String>> = Vec::new();
 
+    #[allow(clippy::too_many_arguments)]
     fn strong_connect(
         id: &str,
         next: &HashMap<String, Vec<String>>,
@@ -189,8 +192,7 @@ fn loops_tarjan(ids: &[String], edges: &[WorkflowValidationEdge]) -> Vec<Vec<Str
         }
         if low.get(id) == index.get(id) {
             let mut group: Vec<String> = Vec::new();
-            loop {
-                let member = stack.pop().unwrap();
+            while let Some(member) = stack.pop() {
                 on_stack.remove(&member);
                 let is_id = member == id;
                 group.push(member);
@@ -280,12 +282,8 @@ pub fn validate_workflow(
         let mut depth = 0usize;
         let mut seen: HashSet<String> = HashSet::new();
         let mut current = id.to_string();
-        loop {
-            if let Some(dep) = deputy_id {
-                if current == dep {
-                    break;
-                }
-            } else {
+        while let Some(dep) = deputy_id {
+            if current == dep {
                 break;
             }
             let parent = match parent_of.get(&current) {
@@ -536,6 +534,6 @@ mod tests {
         assert_eq!(managers.get("B"), Some(&"A".to_string()));
         assert_eq!(managers.get("C"), Some(&"B".to_string()));
         // C -> A would make A indirect manager of C, so should be ignored
-        assert!(managers.get("A").is_none());
+        assert!(!managers.contains_key("A"));
     }
 }
