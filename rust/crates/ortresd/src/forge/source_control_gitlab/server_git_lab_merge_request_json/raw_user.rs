@@ -42,16 +42,19 @@ mod tests {
         assert_eq!(user.id, Some(7));
         assert_eq!(user.username, "ada");
         assert_eq!(user.name, Some(Some("Ada Lovelace".to_string())));
-        assert_eq!(user.avatar_url, Some(Some("https://example.test/a.png".to_string())));
+        assert_eq!(
+            user.avatar_url,
+            Some(Some("https://example.test/a.png".to_string()))
+        );
 
-        let minimal: RawUser =
-            serde_json::from_str(r#"{"username":"ada"}"#).expect("decodes");
+        let minimal: RawUser = serde_json::from_str(r#"{"username":"ada"}"#).expect("decodes");
         assert_eq!(minimal.id, None);
         assert_eq!(minimal.name, None);
         assert_eq!(minimal.avatar_url, None);
 
         let nulls: RawUser =
-            serde_json::from_str(r#"{"username":"ada","name":null,"avatar_url":null}"#).expect("decodes");
+            serde_json::from_str(r#"{"username":"ada","name":null,"avatar_url":null}"#)
+                .expect("decodes");
         assert_eq!(nulls.name, Some(None));
         assert_eq!(nulls.avatar_url, Some(None));
 
