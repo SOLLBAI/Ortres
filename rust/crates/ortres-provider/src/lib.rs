@@ -85,9 +85,9 @@ pub mod provider_cursor {
     pub mod server_api_key;
     #[path = "server_auth/mod.rs"]
     pub mod server_auth;
-    pub mod server_cursor_account_reader;
     #[path = "server_credential_store.rs"]
     pub mod server_credential_store;
+    pub mod server_cursor_account_reader;
     pub mod server_cursor_sdk;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
