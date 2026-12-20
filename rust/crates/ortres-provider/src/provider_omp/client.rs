@@ -115,6 +115,7 @@ pub fn omp_client() -> ProviderClientDefinition {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::json;
