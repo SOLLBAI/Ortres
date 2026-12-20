@@ -23,6 +23,8 @@ mod auth_mtls_pki;
 mod auth_policy;
 #[path = "auth/replay_markers.rs"]
 mod auth_replay_markers;
+#[path = "auth/server_secret_store.rs"]
+mod auth_server_secret_store;
 #[path = "auth/session_tokens.rs"]
 mod auth_session_tokens;
 #[path = "auth/transport_security.rs"]
@@ -126,6 +128,8 @@ mod forge {
     pub mod source_control_forgejo {
         #[path = "server_forgejo_change_request_template.rs"]
         pub mod server_forgejo_change_request_template;
+        #[path = "server_forgejo_cli/mod.rs"]
+        pub mod server_forgejo_cli;
         pub mod server_forgejo_required_checks;
         pub mod shared_icon;
     }
@@ -135,6 +139,9 @@ mod forge {
     pub mod issue_tracker_vikunja {
         pub mod server_vikunja_api;
         pub mod shared_issue_url;
+    }
+    pub mod secret_provider_onepassword {
+        pub mod shared_definition;
     }
 }
 mod git;
@@ -192,6 +199,7 @@ mod net;
 mod no_copy_on_write;
 mod node_calls;
 mod older_settled;
+mod orchestration_get_native_child_work;
 #[path = "auth/payload_signer.rs"]
 mod payload_signer;
 #[path = "preview/pdf_document_navigation.rs"]
@@ -207,11 +215,15 @@ mod project {
     #[path = "project_clone_tracker.rs"]
     pub mod project_clone_tracker;
     pub mod worktree_container;
+    #[path = "worktree_setup_tracker.rs"]
+    pub mod worktree_setup_tracker;
 }
 mod project_shells;
 mod preview {
     #[path = "manager/mod.rs"]
     pub mod manager;
+    #[path = "preview_browser/mod.rs"]
+    pub mod preview_browser;
     #[path = "preview_browser_host.rs"]
     pub mod preview_browser_host;
     #[path = "server_browser_page/mod.rs"]
@@ -326,6 +338,8 @@ mod speech {
 mod codex_usage_history;
 #[path = "vcs/git_index_stat.rs"]
 mod git_index_stat;
+#[path = "vcs/remove_empty_directory.rs"]
+mod remove_empty_directory;
 #[path = "environment/server_environment_label.rs"]
 mod server_environment_label;
 #[path = "environment/server_environment_machine.rs"]
@@ -379,6 +393,8 @@ mod usage_scan_cache;
 mod usage_service;
 mod usage_summary;
 mod usage_transcript;
+#[path = "vcs/vcs_automatic_fetch_interval.rs"]
+mod vcs_automatic_fetch_interval;
 mod vcs_branch;
 #[path = "vcs/vcs_project_config.rs"]
 mod vcs_project_config;
@@ -388,6 +404,8 @@ mod watch_directory_replacements;
 mod webhook_deliveries;
 #[path = "scheduled_tasks/webhook_template.rs"]
 mod webhook_template;
+#[path = "process/windows_tcp_listeners.rs"]
+mod windows_tcp_listeners;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
 mod workflow_run;

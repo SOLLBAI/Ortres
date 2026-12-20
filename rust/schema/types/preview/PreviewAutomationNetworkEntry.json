@@ -1,0 +1,57 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string"
+      },
+      "method": {
+        "type": "string"
+      },
+      "status": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string",
+            "enum": [
+              "Infinity",
+              "-Infinity",
+              "NaN"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "failed": {
+        "type": "boolean"
+      },
+      "errorText": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "timestamp": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "url",
+      "method",
+      "status",
+      "failed",
+      "timestamp"
+    ],
+    "additionalProperties": true
+  },
+  "definitions": {}
+}
