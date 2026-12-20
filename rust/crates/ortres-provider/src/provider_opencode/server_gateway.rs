@@ -187,6 +187,7 @@ pub fn open_code_gateway_status_note(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

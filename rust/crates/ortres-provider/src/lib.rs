@@ -186,6 +186,3 @@ mod provider_opencode {
     pub mod server_v2_usage_limits;
     pub mod settings;
 }
-
-#[path = "provider_pi/server_cache_compaction_extension_source.rs"]
-pub mod server_cache_compaction_extension_source;
