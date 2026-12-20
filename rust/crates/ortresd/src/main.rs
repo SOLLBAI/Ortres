@@ -335,6 +335,8 @@ mod speech {
     #[path = "platform.rs"]
     pub mod platform;
 }
+#[path = "vcs/checkout_cloner.rs"]
+mod checkout_cloner;
 #[path = "usage/codex_usage_history.rs"]
 mod codex_usage_history;
 #[path = "vcs/git_index_stat.rs"]
