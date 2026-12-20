@@ -78,7 +78,7 @@ pub fn oauth_callback_url(value: &str, redirect_uri: &str, state: &str) -> Resul
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

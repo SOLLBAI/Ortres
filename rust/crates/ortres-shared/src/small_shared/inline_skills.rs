@@ -181,7 +181,7 @@ pub fn match_inline_skills<'a, Skill: AsRef<InlineSkill>>(
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
