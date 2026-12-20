@@ -149,11 +149,11 @@ pub fn hunk_range(start: &str, count: Option<&str>) -> Option<LineRange> {
     })
 }
 
-struct ParsedHunkHeader<'a> {
-    old_start: &'a str,
-    old_count: Option<&'a str>,
-    new_start: &'a str,
-    new_count: Option<&'a str>,
+pub(crate) struct ParsedHunkHeader<'a> {
+    pub(crate) old_start: &'a str,
+    pub(crate) old_count: Option<&'a str>,
+    pub(crate) new_start: &'a str,
+    pub(crate) new_count: Option<&'a str>,
 }
 
 fn consume_digits(value: &str, start: usize) -> usize {
@@ -165,7 +165,7 @@ fn consume_digits(value: &str, start: usize) -> usize {
     index
 }
 
-fn parse_hunk_header(line: &str) -> Option<ParsedHunkHeader<'_>> {
+pub(crate) fn parse_hunk_header(line: &str) -> Option<ParsedHunkHeader<'_>> {
     let rest = line.strip_prefix("@@ -")?;
     let old_end = consume_digits(rest, 0);
     if old_end == 0 {
