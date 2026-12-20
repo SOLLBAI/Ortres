@@ -331,6 +331,8 @@ mod speech {
 mod codex_usage_history;
 #[path = "vcs/git_index_stat.rs"]
 mod git_index_stat;
+#[path = "vcs/remove_empty_directory.rs"]
+mod remove_empty_directory;
 #[path = "environment/server_environment_label.rs"]
 mod server_environment_label;
 #[path = "environment/server_environment_machine.rs"]
@@ -384,6 +386,8 @@ mod usage_scan_cache;
 mod usage_service;
 mod usage_summary;
 mod usage_transcript;
+#[path = "vcs/vcs_automatic_fetch_interval.rs"]
+mod vcs_automatic_fetch_interval;
 mod vcs_branch;
 #[path = "vcs/vcs_project_config.rs"]
 mod vcs_project_config;
