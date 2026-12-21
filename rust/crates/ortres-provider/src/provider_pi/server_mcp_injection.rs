@@ -298,8 +298,9 @@ fn pi_t3_mcp_extension_dest_path(cache_dir: &str) -> String {
 }
 
 fn materialize_source(dest: &str, source: &str) -> io::Result<String> {
-    let existing = std::fs::read_to_string(dest).unwrap_or_default();
-    if existing != source {
+    // A missing file is stale even when its read-default would equal an empty source.
+    let existing = std::fs::read_to_string(dest).ok();
+    if existing.as_deref() != Some(source) {
         std::fs::write(dest, source)?;
     }
     Ok(dest.to_string())
@@ -331,8 +332,8 @@ fn unique_staging_dir(parent: &str) -> io::Result<String> {
 pub fn materialize_pi_t3_mcp_extension(cache_dir: &str) -> io::Result<String> {
     std::fs::create_dir_all(cache_dir)?;
     let dest = pi_t3_mcp_extension_dest_path(cache_dir);
-    let existing = std::fs::read_to_string(&dest).unwrap_or_default();
-    if existing != PI_T3_MCP_EXTENSION_SOURCE {
+    let existing = std::fs::read_to_string(&dest).ok();
+    if existing.as_deref() != Some(PI_T3_MCP_EXTENSION_SOURCE) {
         // Concurrent pi launches read this file: stage it in a per-call directory
         // and rename so readers and other writers never see a partial file.
         let staging_dir = unique_staging_dir(cache_dir)?;
