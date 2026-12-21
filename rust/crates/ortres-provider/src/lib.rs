@@ -43,6 +43,7 @@ pub mod claude_turn_usage;
 pub mod claude_workflow;
 pub mod cli_args;
 pub mod codex_approvals;
+pub mod codex_developer_instructions;
 pub mod codex_failure;
 pub mod codex_items;
 pub mod codex_jsonrpc;
@@ -91,6 +92,8 @@ pub mod provider_cursor {
     #[path = "server_credential_store.rs"]
     pub mod server_credential_store;
     pub mod server_cursor_account_reader;
+    #[path = "server_cursor_agent_sdk/mod.rs"]
+    pub mod server_cursor_agent_sdk;
     pub mod server_cursor_sdk;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
@@ -235,6 +238,9 @@ mod provider_opencode {
     pub mod server_provider_error_message;
     pub mod server_tool_items;
     pub mod server_usage_limits;
+    #[path = "server_v2_open_code2_client.rs"]
+    pub mod server_v2_open_code2_client;
     pub mod server_v2_usage_limits;
+    pub mod server_version_probe;
     pub mod settings;
 }
