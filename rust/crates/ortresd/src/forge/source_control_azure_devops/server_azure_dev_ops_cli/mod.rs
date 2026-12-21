@@ -16,7 +16,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+
+type EffectFuture<A, E> = Pin<Box<dyn Future<Output = Result<A, E>> + Send>>;
+type EffectThunk<A, E> = Arc<dyn Fn() -> EffectFuture<A, E> + Send + Sync>;
 
 /// `Context.Tag` equivalent: a typed service key.
 pub struct ContextTag<S> {
@@ -46,7 +48,7 @@ impl<S> Clone for ContextTag<S> {
 /// `Effect<A, E, R>`: a lazy computation. `R` is the context channel (kept
 /// for parity with the TS service signatures; Rust values are captured).
 pub struct Effect<A, E, R = ()> {
-    run: Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<A, E>> + Send>> + Send + Sync>,
+    run: EffectThunk<A, E>,
     _marker: PhantomData<fn() -> R>,
 }
 
@@ -91,7 +93,7 @@ impl<A: Clone, E: Clone, R> Clone for Effect<A, E, R> {
 
 /// `Layer<A, E, ROut, RIn>`: scoped construction of a service.
 pub struct Layer<A, E, RIn = ()> {
-    build: Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<A, E>> + Send>> + Send + Sync>,
+    build: EffectThunk<A, E>,
     _marker: PhantomData<fn() -> RIn>,
 }
 
