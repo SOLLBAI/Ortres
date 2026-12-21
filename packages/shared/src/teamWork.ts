@@ -1,24 +1,37 @@
 /**
- * Off for now: the check refused real work (two tasks that both mention #695 counted as
- * one) and a team may want several members on one task to pick the best result. Every duplicate
- * refusal, in the server and the browser, goes through sameTeamWork, so this one switch turns
- * them all off. Set it to true to bring the check back.
+ * The board card a task names to take part in (`card #5`), or null when it names none. Written
+ * apart from issue numbers (`#565`), which say nothing about who does the work.
  */
-export const TEAM_DUPLICATE_WORK_CHECK = false;
+export function cardReference(text: string): number | null {
+  const found = /(?:^|[^\w])card\s*#(\d{1,6})\b/i.exec(text)?.[1];
+  return found === undefined ? null : Number(found);
+}
+
+/** The card a task is on: its number on the board, or the card its text names. */
+export function taskCardNumber(task: {
+  readonly title: string;
+  readonly card?: number;
+}): number | null {
+  return task.card ?? cardReference(task.title);
+}
 
 /**
- * Whether two team tasks are the same work, so a second member is not handed what one already
- * runs. Same text (ignoring case and spacing), or the same issue number named first in both: one
- * issue handed to five members in a row was one task.
+ * Whether new work is on the card an existing task is on, so a second member is not handed a card
+ * one already holds. Only an explicit `card #N` counts: tasks that look alike (five members each
+ * building a UI, two fixes naming the same issue) are separate cards and never refused.
  */
+export function sameCardWork(
+  existing: { readonly title: string; readonly card?: number },
+  work: string,
+): boolean {
+  const card = cardReference(work);
+  return card !== null && card === taskCardNumber(existing);
+}
+
+/** Whether two pieces of new work name the same card. */
 export function sameTeamWork(left: string, right: string): boolean {
-  if (!TEAM_DUPLICATE_WORK_CHECK) return false;
-  const a = normalizeTeamWork(left);
-  const b = normalizeTeamWork(right);
-  if (a === "" || b === "") return false;
-  if (a === b) return true;
-  const issue = primaryIssueReference(left);
-  return issue !== null && issue === primaryIssueReference(right);
+  const card = cardReference(left);
+  return card !== null && card === cardReference(right);
 }
 
 /** The first issue number a task names (`#565`), or null when it names none. */

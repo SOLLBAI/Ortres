@@ -60,6 +60,17 @@ describe("team board cards", () => {
     expect(cardsOf(state)).toEqual({ t1: [1, undefined], t2: [1, undefined] });
   });
 
+  it("puts work that names a card of its team on that card, and ignores a card that is not there", () => {
+    const state = withTaskCards(
+      board([
+        task("t1", "a"),
+        task("t2", "b", { title: "Review card #1: the login fix" }),
+        task("t3", "b", { title: "card #9 does not exist" }),
+      ]),
+    );
+    expect(cardsOf(state)).toEqual({ t1: [1, undefined], t2: [1, undefined], t3: [2, undefined] });
+  });
+
   it("makes work handed on a child card, and a shared hand-out a parent card", () => {
     const batch = { key: "req:0", title: "Build five UI variants" };
     const state = withTaskCards(

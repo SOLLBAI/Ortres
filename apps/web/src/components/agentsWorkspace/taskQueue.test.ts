@@ -1,4 +1,3 @@
-import { TEAM_DUPLICATE_WORK_CHECK } from "@ortres/shared/teamWork";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -296,46 +295,44 @@ describe("cancel messages and stale leftovers", () => {
     expect(result.notes.join("\n")).toContain("team_queue_remove");
   });
 
-  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)(
-    "drops a waiting entry whose work a member already finished, with a note",
-    () => {
-      // The manager queued "issue-565-retry", then Fast took the same work by hand-off instead and
-      // finished it. The waiting entry is now a leftover.
-      const { state } = queue(base(), [
-        add("issue-565-retry", { task: "Fix issue #565" }),
-        add("other", { task: "Write the changelog" }),
-      ]);
-      const manual = applyQueueOps(
-        {
-          ...state,
-          tasks: [
-            ...state.tasks,
-            {
-              id: "manual-565",
-              agentId: "fast",
-              title: "Fix issue #565",
-              status: "completed" as const,
-              progress: 100,
-              startedAt: AT,
-              finishedAt: AT,
-              result: "done",
-              assignedBy: "lead",
-            },
-          ],
-        },
-        {
-          groupId: "team",
-          managerId: "lead",
-          ops: [{ kind: "reorder", key: "other" }],
-          at: AT,
-          newId: ids(),
-          depth: 1,
-        },
-      );
-      expect(queuedTasks(manual.tasks, "team").map((task) => task.queue?.key)).toEqual(["other"]);
-      expect(manual.notes.join("\n")).toContain("Dropped issue-565-retry");
-    },
-  );
+  it("drops a waiting entry whose work a member already finished, with a note", () => {
+    // The manager queued "issue-565-retry", then Fast took the same work by hand-off instead and
+    // finished it. The waiting entry is now a leftover.
+    const { state } = queue(base(), [
+      add("issue-565-retry", { task: "card #5: Fix issue #565" }),
+      add("other", { task: "Write the changelog" }),
+    ]);
+    const manual = applyQueueOps(
+      {
+        ...state,
+        tasks: [
+          ...state.tasks,
+          {
+            id: "manual-565",
+            agentId: "fast",
+            title: "Fix issue #565",
+            card: 5,
+            status: "completed" as const,
+            progress: 100,
+            startedAt: AT,
+            finishedAt: AT,
+            result: "done",
+            assignedBy: "lead",
+          },
+        ],
+      },
+      {
+        groupId: "team",
+        managerId: "lead",
+        ops: [{ kind: "reorder", key: "other" }],
+        at: AT,
+        newId: ids(),
+        depth: 1,
+      },
+    );
+    expect(queuedTasks(manual.tasks, "team").map((task) => task.queue?.key)).toEqual(["other"]);
+    expect(manual.notes.join("\n")).toContain("Dropped issue-565-retry");
+  });
 
   it("still lets the manager remove its own wrongly queued entries by hand", () => {
     const { state } = queue(base(), [add("wrong"), add("right")]);
@@ -737,7 +734,7 @@ describe("when replies to queued tasks wake the manager", () => {
 });
 
 describe("one member per task", () => {
-  const issue = "Fix GitHub issue #565: Timeline minimap shows every prompt";
+  const issue = "card #5: Fix GitHub issue #565: Timeline minimap shows every prompt";
   /** The manager handed the issue to Fast, which is working on it now. */
   function fastOnIssue() {
     const newId = ids();
@@ -761,18 +758,18 @@ describe("one member per task", () => {
     return { state: work(handed, "fast", task.id, newId).started, newId };
   }
 
-  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)(
-    "does not queue work a member already does, nor the same work twice",
-    () => {
-      const { state, newId } = fastOnIssue();
-      const running = queue(state, [add("issue-565-retry", { task: issue, to: ["Fast"] })], newId);
-      expect(running.notes.join(" ")).toContain("@Fast is already working on issue-565-retry");
-      expect(queuedTasks(running.state.tasks, "team")).toHaveLength(0);
-      const twice = queue(base(), [add("a", { task: "Write A" }), add("b", { task: "write a" })]);
-      expect(twice.notes.join(" ")).toContain("b is the same work as a");
-      expect(queuedTasks(twice.state.tasks, "team").map((task) => task.queue?.key)).toEqual(["a"]);
-    },
-  );
+  it("does not queue work a member already does, nor the same work twice", () => {
+    const { state, newId } = fastOnIssue();
+    const running = queue(state, [add("issue-565-retry", { task: issue, to: ["Fast"] })], newId);
+    expect(running.notes.join(" ")).toContain("@Fast is already working on issue-565-retry");
+    expect(queuedTasks(running.state.tasks, "team")).toHaveLength(0);
+    const twice = queue(base(), [
+      add("a", { task: "card #7: Write A" }),
+      add("b", { task: "Card #7 write a" }),
+    ]);
+    expect(twice.notes.join(" ")).toContain("b is the same work as a");
+    expect(queuedTasks(twice.state.tasks, "team").map((task) => task.queue?.key)).toEqual(["a"]);
+  });
 
   /** Fast's run on the issue, stopped by the user and held for Continue. */
   function fastStopped() {
@@ -846,71 +843,65 @@ describe("one member per task", () => {
     expect(text).not.toContain("out of quota");
   });
 
-  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)(
-    "keeps queued work a member is already doing from going to a second member",
-    () => {
-      const { state } = fastOnIssue();
-      // Queued before Fast took the same issue directly.
-      const queued = {
-        ...state,
-        tasks: [
-          ...state.tasks,
-          {
-            id: "q-1",
-            agentId: "lead",
-            title: `Continue issue #565`,
-            status: "queued" as const,
-            progress: 0,
-            startedAt: AT,
-            finishedAt: null,
-            result: "",
-            assignedBy: "lead",
-            depth: 1,
-            queue: { groupId: "team", key: "issue-565-retry" },
-          },
-        ],
-      };
-      expect(queueDispatch(queued, { groupId: "team", managerId: "lead" })).toEqual([]);
-      expect(queueSummary(queued, { groupId: "team", managerId: "lead" })).toContain(
-        "issue-565-retry (@Fast is already doing this work",
-      );
-    },
-  );
+  it("keeps queued work a member is already doing from going to a second member", () => {
+    const { state } = fastOnIssue();
+    // Queued before Fast took the same issue directly.
+    const queued = {
+      ...state,
+      tasks: [
+        ...state.tasks,
+        {
+          id: "q-1",
+          agentId: "lead",
+          title: `Continue card #5`,
+          status: "queued" as const,
+          progress: 0,
+          startedAt: AT,
+          finishedAt: null,
+          result: "",
+          assignedBy: "lead",
+          depth: 1,
+          queue: { groupId: "team", key: "issue-565-retry" },
+        },
+      ],
+    };
+    expect(queueDispatch(queued, { groupId: "team", managerId: "lead" })).toEqual([]);
+    expect(queueSummary(queued, { groupId: "team", managerId: "lead" })).toContain(
+      "issue-565-retry (@Fast is already doing this work",
+    );
+  });
 
-  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)(
-    "refuses a hand-off of work another member runs, and the same work twice in one reply",
-    () => {
-      const { state, newId } = fastOnIssue();
-      const asked = startGroupRequest(state, {
-        groupId: "team",
-        agentId: "lead",
-        text: "replies came in",
-        requestId: "req-lead-2",
-        at: AT,
-        threadId: "t-lead",
-        statusWake: true,
-      });
-      const settled = settleGroupRequest(asked, {
-        requestId: "req-lead-2",
-        succeeded: true,
-        text: "Slow takes #565 too.",
-        handoffs: [{ to: "Slow", task: `${issue}. Branch fix/issue-565.` }],
-        at: AT,
-        newId,
-      });
-      expect(settled.tasks.filter((task) => task.agentId === "slow")).toHaveLength(0);
-      const log = settled.messages.team ?? [];
-      expect(
-        log.some((message) =>
-          workspaceMessageText(message.text).includes("@Fast is already working on"),
-        ),
-      ).toBe(true);
-      // Only a turn that wrote nothing stays out of the chat: this reply is posted.
-      expect(log.find((message) => message.text === "Slow takes #565 too.")?.visibility).toBe(
-        "group",
-      );
-    },
-  );
+  it("refuses a hand-off of work another member runs, and the same work twice in one reply", () => {
+    const { state, newId } = fastOnIssue();
+    const asked = startGroupRequest(state, {
+      groupId: "team",
+      agentId: "lead",
+      text: "replies came in",
+      requestId: "req-lead-2",
+      at: AT,
+      threadId: "t-lead",
+      statusWake: true,
+    });
+    const settled = settleGroupRequest(asked, {
+      requestId: "req-lead-2",
+      succeeded: true,
+      text: "Slow takes #565 too.",
+      handoffs: [{ to: "Slow", task: `${issue}. Branch fix/issue-565.` }],
+      at: AT,
+      newId,
+    });
+    expect(settled.tasks.filter((task) => task.agentId === "slow")).toHaveLength(0);
+    const log = settled.messages.team ?? [];
+    expect(
+      log.some((message) =>
+        workspaceMessageText(message.text).includes("@Fast is already working on"),
+      ),
+    ).toBe(true);
+    // Only a turn that wrote nothing stays out of the chat: this reply is posted.
+    expect(log.find((message) => message.text === "Slow takes #565 too.")?.visibility).toBe(
+      "group",
+    );
+  });
 
   it("posts a wake that hands out work or asks the user something", () => {
     const { state, newId } = fastOnIssue();

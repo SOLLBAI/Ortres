@@ -1,3 +1,5 @@
+import { cardReference } from "@ortres/shared/teamWork";
+
 import type { AgentsWorkspaceState, TeamCard, WorkspaceTask } from "./types";
 
 /** The team a task belongs to: its member's, or the queue's while nobody has taken it. */
@@ -16,7 +18,7 @@ function taskGroupId(
  * the board shows one card with a new assignee. A task handed on from another (`parentTaskId`)
  * is a child of that task's card; tasks handed out together with a shared brief (`cardBatch`)
  * are children of one parent card for the brief, such as five members each building a variant
- * of one UI. Idempotent: a state whose tasks all have cards comes back unchanged.
+ * of one UI. Work that names a card of its team (`card #5`) goes on that card. Idempotent: a state whose tasks all have cards comes back unchanged.
  */
 export function withTaskCards<
   S extends Pick<AgentsWorkspaceState, "agents" | "groups" | "tasks" | "cards">,
@@ -33,6 +35,13 @@ export function withTaskCards<
   for (const task of state.tasks) {
     const groupId = taskGroupId(state, task);
     if (groupId !== null) seen(groupId, task.card);
+  }
+  // The cards each team has, so work naming one joins it and a typo makes no new number.
+  const existing = new Set<string>();
+  for (const card of state.cards ?? []) existing.add(`${card.groupId}:${card.number}`);
+  for (const task of state.tasks) {
+    const groupId = taskGroupId(state, task);
+    if (groupId !== null && task.card !== undefined) existing.add(`${groupId}:${task.card}`);
   }
   const next = (groupId: string) => {
     const number = (last.get(groupId) ?? 0) + 1;
@@ -73,7 +82,12 @@ export function withTaskCards<
       }
       cardParent = card.number;
     }
-    const card = cardOf(task.supersedes) ?? next(groupId);
+    const named = cardReference(task.title);
+    const card =
+      cardOf(task.supersedes) ??
+      (named !== null && existing.has(`${groupId}:${named}`) ? named : undefined) ??
+      next(groupId);
+    existing.add(`${groupId}:${card}`);
     const result: WorkspaceTask = {
       ...task,
       card,
