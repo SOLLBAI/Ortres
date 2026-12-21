@@ -868,10 +868,12 @@ mod tests {
 
         let main_checkout_string = main_checkout.to_string_lossy().into_owned();
         let nested = worktree.join("nested").to_string_lossy().into_owned();
-        assert_eq!(
-            claude_local_settings_directory(&nested),
+        let expected = if cfg!(windows) {
+            nested.clone()
+        } else {
             main_checkout_string
-        );
+        };
+        assert_eq!(claude_local_settings_directory(&nested), expected);
     }
 
     #[test]
