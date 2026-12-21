@@ -4089,6 +4089,7 @@
   "0f0836572a384fa6": "Your workflow change was undone",
   "961e31db2024de6d": "Stopped before it started.",
   "64af93f58805fd5d": "Stopped. The session did not answer the stop: {reason}",
+  "c103ed18946a4f6a": "Could not update {name}'s sessions",
   "75f3c6ce546a01a1": "Loop with no limit: {who}. Add a cap on one link, e.g. |failure max 3|, or it could repeat forever.",
   "25c380c71040926c": "{depth} levels below the manager (suggested ≤ {limit}): {who}. Group levels into sub-teams with their own lead.",
   "3bd5d036d4659fd0": "{who} manages {reports} agents directly (suggested ≤ {limit}). Split them under a few leads.",

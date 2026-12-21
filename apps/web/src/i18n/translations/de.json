@@ -4091,6 +4091,7 @@
   "0f0836572a384fa6": "Deine Workflow-Änderung wurde rückgängig gemacht",
   "961e31db2024de6d": "Gestoppt, bevor es angefangen hat.",
   "64af93f58805fd5d": "Angehalten. Die Sitzung hat den Stopp nicht beantwortet: {reason}",
+  "c103ed18946a4f6a": "Die Sitzungen von {name} konnten nicht aktualisiert werden",
   "75f3c6ce546a01a1": "Schleife ohne Begrenzung: {who}. Fügen Sie eine Obergrenze für einen Link hinzu, z. B. |Fehler max. 3|, sonst könnte es sich ewig wiederholen.",
   "25c380c71040926c": "{depth} Ebenen unter dem Manager (empfohlen ≤ {limit}): {who}. Gruppieren Sie Ebenen in Unterteams mit eigenem Leiter.",
   "3bd5d036d4659fd0": "{who} verwaltet {reports} Agenten direkt (empfohlen ≤ {limit}). Teilen Sie sie auf einige Leads auf.",

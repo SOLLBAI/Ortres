@@ -112,6 +112,7 @@ import { teamAccessState } from "./executionMode";
 import { boardCards } from "./taskCards";
 import { withoutLeadingMention } from "./teamChatMentions";
 import { AgentSessionPane, type AgentSessionView } from "./AgentSessionPane";
+import { useSyncAgentProfile } from "./useSyncAgentProfile";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
 type MiddleTab = "chat" | "workflow" | "tasks";
@@ -743,6 +744,7 @@ function AgentsWorkspaceLayout({
     );
     setAgentDetails({ agentId, tab });
   };
+  const syncAgentProfile = useSyncAgentProfile(project.environmentId);
   const openEditAgent = (agentId: string) => openAgentDetails(agentId, "settings");
   const detailsAgent =
     agentDetails === null
@@ -1751,6 +1753,7 @@ function AgentsWorkspaceLayout({
             onUpdate={(patch) => {
               if (readOnly) return;
               workspace.updateAgent(agentDetails.agentId, patch);
+              if (detailsAgent !== null) void syncAgentProfile(detailsAgent, patch);
             }}
             onClose={() => setAgentDetails(null)}
             providers={providers}

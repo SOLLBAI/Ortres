@@ -4089,6 +4089,7 @@
   "0f0836572a384fa6": "Din ändring av arbetsflödet ångrades",
   "961e31db2024de6d": "Slutade innan det började.",
   "64af93f58805fd5d": "Slutade. Sessionen svarade inte på stoppet: {reason}",
+  "c103ed18946a4f6a": "Det gick inte att uppdatera sessionerna för {name}",
   "75f3c6ce546a01a1": "Slinga utan begränsning: {who}. Lägg till ett tak på en länk, t.ex. |failure max 3|, annars kan det upprepas för alltid.",
   "25c380c71040926c": "{depth} nivåer under chefen (föreslagna ≤ {limit}): {who}. Gruppera nivåer i underteam med egen ledning.",
   "3bd5d036d4659fd0": "{who} hanterar {reports} agenter direkt (föreslagna ≤ {limit}). Dela dem under några ledningar.",

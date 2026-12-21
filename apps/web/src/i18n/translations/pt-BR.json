@@ -4089,6 +4089,7 @@
   "0f0836572a384fa6": "Sua alteração no fluxo de trabalho foi desfeita",
   "961e31db2024de6d": "Parou antes de começar.",
   "64af93f58805fd5d": "Parou. A sessão não respondeu a parada: {reason}",
+  "c103ed18946a4f6a": "Não foi possível atualizar as sessões de {name}",
   "75f3c6ce546a01a1": "Loop sem limite: {who}. Adicione um limite em um link, por ex. |falha no máximo 3|, ou pode repetir-se para sempre.",
   "25c380c71040926c": "{depth} níveis abaixo do gerente (sugerido ≤ {limit}): {who}. Agrupe os níveis em subequipes com sua própria liderança.",
   "3bd5d036d4659fd0": "{who} gerencia {reports} agentes diretamente (sugerido ≤ {limit}). Divida-os em alguns leads.",

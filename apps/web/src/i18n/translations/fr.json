@@ -4089,6 +4089,7 @@
   "0f0836572a384fa6": "Votre modification du flux de travail a été annulée",
   "961e31db2024de6d": "Arrêté avant de démarrer.",
   "64af93f58805fd5d": "Arrêté. La session n'a pas répondu à l'arrêt : {reason}",
+  "c103ed18946a4f6a": "Impossible de mettre à jour les sessions de {name}",
   "75f3c6ce546a01a1": "Boucle sans limite : {who}. Ajoutez un majuscule sur un lien, par ex. |échec max 3|, ou cela pourrait se répéter éternellement.",
   "25c380c71040926c": "{depth} niveaux inférieurs au manager (suggéré ≤ {limit}) : {who}. Regroupez les niveaux en sous-équipes avec leur propre responsable.",
   "3bd5d036d4659fd0": "{who} gère directement {reports} agents (suggéré ≤ {limit}). Répartissez-les sous quelques pistes.",

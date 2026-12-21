@@ -21,7 +21,7 @@ import { toastManager } from "../ui/toast";
 import { ConnectedWorkflowThreadPane } from "../workflows/WorkflowThreadPane";
 import { agentProfileChangedSince } from "../chat/agentProfiles.logic";
 import { useAgentProfiles } from "../chat/useAgentProfiles";
-import { workspaceAgentProfileFields } from "./agentProfileLink";
+import { linkedAgentProfile, workspaceAgentProfileFields } from "./agentProfileLink";
 import { sessionTitleFromMessage } from "./agentSessions";
 import { resolveExecutionMode, runtimeModeForExecutionMode } from "./executionMode";
 import { ProjectPickerMenu } from "./ProjectPickerMenu";
@@ -159,6 +159,10 @@ function NewAgentSession({
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
+  // Every folder offered here is on the server that holds the agent's profile.
+  const profiles = useAgentProfiles(
+    (projects[0]?.project.environmentId ?? null) as EnvironmentId | null,
+  );
   const chosen =
     projects.find((candidate) => candidate.key === projectKey) ??
     projects.find((candidate) => candidate.key === defaultProjectKey) ??
@@ -172,8 +176,9 @@ function NewAgentSession({
     if (message.length === 0 || busy || chosen === undefined) return;
     const environmentId = chosen.project.environmentId as EnvironmentId;
     setBusy(true);
-    // A session carries the agent through its profile, so an agent without one gets it now.
-    let profileId = agent.profileId;
+    // A session carries the agent through its profile, so an agent without one, or whose profile
+    // was deleted, gets one now.
+    let profileId = profiles === null ? agent.profileId : linkedAgentProfile(agent, profiles)?.id;
     if (profileId === undefined) {
       const created = await createProfile({
         environmentId,

@@ -4089,6 +4089,7 @@
   "0f0836572a384fa6": "Se deshizo tu cambio en el flujo de trabajo",
   "961e31db2024de6d": "Se detuvo antes de comenzar.",
   "64af93f58805fd5d": "Interrumpido. La sesión no respondió a la parada: {reason}",
+  "c103ed18946a4f6a": "No se pudieron actualizar las sesiones de {name}",
   "75f3c6ce546a01a1": "Bucle sin límite: {who}. Agregue un límite en un enlace, p. |fallo máximo 3|, o podría repetirse para siempre.",
   "25c380c71040926c": "{depth} niveles por debajo del gestor (sugerido ≤ {limit}): {who}. Agrupe los niveles en subequipos con su propio liderazgo.",
   "3bd5d036d4659fd0": "{who} gestiona {reports} agentes directamente (sugerido ≤ {limit}). Divídalos en algunas pistas.",

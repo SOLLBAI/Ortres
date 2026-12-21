@@ -35,7 +35,8 @@ export function AgentSessionList({
   const gt = useGT();
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
-  const nowMs = Date.parse(useNowMinute());
+  // The minute clock is UTC without a zone mark; read it as UTC.
+  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
   if (sessions.length === 0) return null;
   const shown = expanded ? sessions : sessions.slice(0, SHOWN_SESSIONS);
   const hidden = sessions.length - shown.length;
