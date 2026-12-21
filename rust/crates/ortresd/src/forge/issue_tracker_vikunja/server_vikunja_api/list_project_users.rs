@@ -8,8 +8,6 @@
 //! (`server_vikunja_api.rs`, #2078) holds the shared types/client and already
 //! carries `listLabels`; this part adds the remaining service methods on top.
 
-use std::collections::HashMap;
-
 use serde_json::{Value, json};
 
 use crate::forge::issue_tracker_vikunja::server_vikunja_api::{
@@ -30,14 +28,14 @@ pub struct ListTasksInput {
 }
 
 /// `ListTasks` result.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct ListTasksResult {
     pub tasks: Vec<VikunjaTask>,
     pub total_pages: usize,
 }
 
 /// `ListLabels` result.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct ListLabelsResult {
     pub labels: Vec<VikunjaLabel>,
     pub truncated: bool,
@@ -295,8 +293,9 @@ pub fn layer(base_url: String, token: String) -> Result<VikunjaApiClient, IssueT
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
-    use crate::forge::issue_tracker_vikunja::server_vikunja_api::parse_total_pages;
 
     #[test]
     fn layer_builds_a_validated_client() {
