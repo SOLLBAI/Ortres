@@ -35,6 +35,14 @@ Ordinary coding tasks need no T3 tools.
 - Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it."####,
 ];
 
+/// `T3_CODE_BROWSER_TOOL_INSTRUCTIONS` (orchestrationInstructions.ts).
+pub const T3_CODE_BROWSER_TOOL_INSTRUCTIONS: &str = r####"
+
+## Ortres browser
+
+When browser work was asked, `preview_*` is the browser you share with the user: `preview_status` first, then `preview_open` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or `preview_open` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
+"####;
+
 /// The text of `deviceToolInstructions(loadTools)` before and after `loadTools`.
 const DEVICE_TOOL_INSTRUCTIONS_HEAD: &str = r####"## Ortres devices
 
@@ -59,6 +67,15 @@ pub fn t3_code_orchestration_instructions() -> String {
     format!("\n\n{}\n", T3_CODE_ORCHESTRATION_SECTIONS.join("\n\n"))
 }
 
+fn device_tool_instructions(load_tools: &str) -> String {
+    format!("{DEVICE_TOOL_INSTRUCTIONS_HEAD}{load_tools}{DEVICE_TOOL_INSTRUCTIONS_TAIL}")
+}
+
+/// `T3_CODE_DEVICE_TOOL_INSTRUCTIONS`: device guidance without Claude Code's ToolSearch line.
+pub fn t3_code_device_tool_instructions() -> String {
+    device_tool_instructions("")
+}
+
 /// `T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH`: the device guidance with the ToolSearch
 /// line Claude Code needs to load deferred MCP tools.
 pub fn t3_code_device_tool_instructions_with_tool_search() -> String {
@@ -67,9 +84,7 @@ pub fn t3_code_device_tool_instructions_with_tool_search() -> String {
         .map(|tool| format!("mcp__t3-code__{tool}"))
         .collect::<Vec<_>>()
         .join(",");
-    format!(
-        "{DEVICE_TOOL_INSTRUCTIONS_HEAD} Load them with ToolSearch `select:{tools}`.{DEVICE_TOOL_INSTRUCTIONS_TAIL}"
-    )
+    device_tool_instructions(&format!(" Load them with ToolSearch `select:{tools}`."))
 }
 
 pub use crate::provider_adapter_input::{
