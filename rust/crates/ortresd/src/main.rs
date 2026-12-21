@@ -215,6 +215,8 @@ mod project {
     pub mod git_clone_progress;
     #[path = "project_clone_tracker.rs"]
     pub mod project_clone_tracker;
+    #[path = "t3_project_file_loader.rs"]
+    pub mod t3_project_file_loader;
     pub mod worktree_container;
     #[path = "worktree_setup_tracker.rs"]
     pub mod worktree_setup_tracker;
