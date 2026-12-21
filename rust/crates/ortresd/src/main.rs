@@ -163,9 +163,9 @@ mod forge {
         pub mod server_git_lab_merge_request_json_pull_request_conversation_thread;
         #[path = "server_git_lab_merge_request_json/pull_request_label.rs"]
         pub mod server_git_lab_merge_request_json_pull_request_label;
-        pub mod shared_definition;
         #[path = "server_git_lab_merge_request_json/raw_user.rs"]
         pub mod server_git_lab_merge_request_json_raw_user;
+        pub mod shared_definition;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
