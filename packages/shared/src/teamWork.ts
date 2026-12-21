@@ -148,3 +148,41 @@ export function findTeamMessageByRef<M extends { readonly id: string }>(
   const found = messages.filter((message) => teamMessageRef(message.id) === wanted);
   return found.length === 1 ? found[0]! : null;
 }
+
+// `@name: what to do` at the start of a line; `@all:` is a mention, never a task.
+const SEND_TASK_LINE = /^[ \t]*[-*]?[ \t]*@([^:@\n]{1,80}?):[ \t]*(\S.*)$/;
+
+/**
+ * The tasks in a team_send message: one per `@name: what to do` line. The other lines are a brief
+ * every task shares, so a manager writes it once instead of once per member. Each task is its own
+ * line first (its headline and issue number), then the brief.
+ */
+export function teamSendTasks(message: string): {
+  readonly brief: string;
+  readonly tasks: ReadonlyArray<{ readonly to: string; readonly task: string }>;
+} {
+  const lines: Array<{ readonly to: string; readonly line: string }> = [];
+  const rest: string[] = [];
+  let fence = false;
+  for (const line of message.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    const match = fence ? null : SEND_TASK_LINE.exec(line);
+    const to = match?.[1]?.trim() ?? "";
+    if (match === null || to === "" || to.toLowerCase() === "all") {
+      rest.push(line);
+      continue;
+    }
+    lines.push({ to, line: match[2]!.trim() });
+  }
+  const brief = rest
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return {
+    brief,
+    tasks: lines.map(({ to, line }) => ({
+      to,
+      task: brief === "" ? line : `${line}\n\n${brief}`,
+    })),
+  };
+}

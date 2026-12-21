@@ -465,6 +465,22 @@ describe("team MCP tools", () => {
     }),
   );
 
+  it.effect("team_send hands out @name: lines like team_handoff, with the same checks", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const sent = yield* harness.call("team_send", {
+        message: "Report the PR link.\n@Worker: fix the CSV export",
+      });
+      expect(sent.message).toContain("Worker");
+      expect(sent.message).toContain("as a task");
+      const error = (yield* harness.call("team_send", {
+        message: "Go.\n@Worker: fix the export\n@Worker: fix the login",
+      })) as unknown as { readonly code: string; readonly message: string };
+      expect(error).toMatchObject({ code: "invalid_request" });
+      expect(error.message).toContain("one task per member");
+    }),
+  );
+
   const takenByWorker = (): TeamDocument => ({
     ...doc(),
     tasks: [

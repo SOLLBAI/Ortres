@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { findTeamMessageByRef, isCancelOnlyTask } from "@ortres/shared/teamWork";
+import { findTeamMessageByRef, isCancelOnlyTask, teamSendTasks } from "@ortres/shared/teamWork";
 
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
@@ -434,23 +434,28 @@ const issueMixUpRefusal = Effect.fn("team.issueMixUpRefusal")(function* (
   return null;
 });
 
-const handoff = Effect.fn("team.handoff")(function* (input: {
-  readonly tasks: ReadonlyArray<{ readonly to: string; readonly task: string }>;
-}) {
+/**
+ * Why tasks handed out with `tool` would not go out, or null when they would: the checks
+ * team_handoff and the `@name:` lines of team_send share.
+ */
+const handoffCheck = Effect.fn("team.handoffCheck")(function* (
+  tool: string,
+  tasks: ReadonlyArray<{ readonly to: string; readonly task: string }>,
+) {
   const refusal = yield* Effect.gen(function* () {
     const caller = yield* readCaller();
     if (caller.caller === undefined) {
-      return "team_handoff does nothing outside a team chat, and no tasks were queued.";
+      return `${tool} does nothing outside a team chat, and no tasks were queued.`;
     }
     const store = yield* TeamWorkspaceService.TeamWorkspaceService;
     const result = yield* store.get({ projectId: caller.caller.projectId });
     const doc = parseTeamDocument(result.state);
     if (doc === null) {
-      return "This project has no team workspace, so team_handoff did nothing.";
+      return `This project has no team workspace, so ${tool} did nothing.`;
     }
     const member = memberForThread(doc, caller.caller.id);
     if (member === null) {
-      return "This session is not a member of a team, so team_handoff did nothing.";
+      return `This session is not a member of a team, so ${tool} did nothing.`;
     }
     return (
       handoffRefusal(doc, member.group, member.agent.id, caller.caller.id) ??
@@ -458,18 +463,22 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
         doc,
         member.group,
         member.agent.id,
-        input.tasks.map((entry) => entry.to),
+        tasks.map((entry) => entry.to),
       ) ??
-      handoffDuplicateRefusal(doc, member.group, member.agent.id, input.tasks)
+      handoffDuplicateRefusal(doc, member.group, member.agent.id, tasks)
     );
   }).pipe(
-    Effect.orElseSucceed(
-      () => "team_handoff did nothing because the team workspace could not be read.",
-    ),
+    Effect.orElseSucceed(() => `${tool} did nothing because the team workspace could not be read.`),
   );
+  if (refusal !== null) return refusal;
+  return yield* issueMixUpRefusal(tasks).pipe(Effect.orElseSucceed(() => null));
+});
+
+const handoff = Effect.fn("team.handoff")(function* (input: {
+  readonly tasks: ReadonlyArray<{ readonly to: string; readonly task: string }>;
+}) {
+  const refusal = yield* handoffCheck("team_handoff", input.tasks);
   if (refusal !== null) return yield* invalid(refusal);
-  const mixUp = yield* issueMixUpRefusal(input.tasks).pipe(Effect.orElseSucceed(() => null));
-  if (mixUp !== null) return yield* invalid(mixUp);
   return {
     message: `Sent to ${input.tasks.map((entry) => entry.to).join(", ")}; they are working on it now. Each reply comes back to you when its task is done. End your turn unless you have something else for the user.`,
   };
@@ -506,6 +515,15 @@ const send = Effect.fn("team.send")(function* (input: {
     ),
   );
   if (refusal !== null) return yield* invalid(refusal);
+  // `@name: what to do` lines hand out work like team_handoff, with the rest as a shared brief.
+  const { tasks } = teamSendTasks(input.message);
+  if (tasks.length > 0) {
+    const taskRefusal = yield* handoffCheck("team_send", tasks);
+    if (taskRefusal !== null) return yield* invalid(taskRefusal);
+    return {
+      message: `Posted when your turn ends; ${tasks.map((entry) => entry.to).join(", ")} each get their line as a task, with the rest of the message as its brief, and report back to you when done. End your turn unless you have something else for the user.`,
+    };
+  }
   return {
     message:
       "Posted to the team chat when your turn ends; every member you mentioned and may reach is told. End your turn unless you have more to do.",

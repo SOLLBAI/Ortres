@@ -3,7 +3,7 @@ import { decodeOptions, msg } from "gt-react";
 import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@ortres/contracts";
 
 import { membersLinkedInWorkflow } from "@ortres/shared/teamPlanning";
-import { findTeamMessageByRef, teamMessageRef } from "@ortres/shared/teamWork";
+import { findTeamMessageByRef, teamMessageRef, teamSendTasks } from "@ortres/shared/teamWork";
 import {
   memberHasWorkOut,
   memberHeldAfterFailure,
@@ -2220,10 +2220,14 @@ export function settleGroupRequest(
             above.has(member.id) || mayHandTo(group, request.agentId, member.id, state.edges),
         );
   const depth = (request.depth ?? 0) + 1;
+  // team_send's `@name: what to do` lines hand out work like team_handoff calls, each with the
+  // message's other lines as a shared brief written once.
+  const handoffs: ReadonlyArray<TeamHandoff> = [
+    ...(input.handoffs ?? []),
+    ...(input.sends ?? []).flatMap((send) => teamSendTasks(send.message).tasks),
+  ];
   const asked =
-    input.succeeded && group !== undefined
-      ? taskAssignments(input.text, others, input.handoffs)
-      : [];
+    input.succeeded && group !== undefined ? taskAssignments(input.text, others, handoffs) : [];
   // A direct hand-off is one task per member: it reports back when that one is done. The manager
   // hands out the rest itself as members report back, or queues them (team_queue_add).
   const firstFor = new Set<string>();
@@ -2245,9 +2249,7 @@ export function settleGroupRequest(
   const reachableIds = new Set(reachable.map((member) => member.id));
   // A hand-off line that cannot be sent sends nothing; say so instead of letting a claim stand.
   const unknown =
-    input.succeeded && group !== undefined
-      ? unknownTaskNames(input.text, others, input.handoffs)
-      : [];
+    input.succeeded && group !== undefined ? unknownTaskNames(input.text, others, handoffs) : [];
   const unlinked = [
     ...new Set(
       wanted
@@ -2554,10 +2556,13 @@ export function settleGroupRequest(
   const told = new Map<string, { readonly messageIds: string[]; readonly texts: string[] }>();
   const notLinkedIds = new Set<string>();
   for (const post of sendPosts) {
+    // Its `@name:` lines are hand-offs, told as tasks; only the rest of it mentions anyone.
+    const { brief, tasks: lines } = teamSendTasks(post.text);
+    const said = lines.length > 0 ? brief : post.text;
     const targets = new Set(
-      isManager && MENTION_ALL.test(post.text)
+      isManager && MENTION_ALL.test(said)
         ? others.map((member) => member.id)
-        : mentionedMemberIds(post.text, others),
+        : mentionedMemberIds(said, others),
     );
     if (post.recipientId != null) targets.add(post.recipientId);
     for (const id of targets) {
@@ -3150,7 +3155,7 @@ function teamRules(input: {
     "Team rules:",
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
     chain,
-    `- ${reach} Hand off with one team_handoff call listing everything you hand out now in \`tasks\`, so the members start at the same time: \`to\` is their name as in the roster, \`task\` is everything they need. One task at a time per member: never two tasks for one member in a call, and nothing for a member still working on one; each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
+    `- ${reach} Hand off with one team_send call listing everything you hand out now, so the members start at the same time: write what the tasks share once (context, rules, how to report), then one \`@name: what to do\` line per task, with the name as in the roster; each member gets its line with the shared part. (team_handoff, with the whole of each task in \`tasks\`, still works.) One task at a time per member: never two tasks for one member in a call, and nothing for a member still working on one; each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
     ...(input.isDeputy
       ? [
           "- When there are more tasks than one per member, or a task waits for another, choose: keep the rest and hand each out yourself with team_handoff, one task, only after that member reports back, or queue them with the team_queue_add tool, one task each, never several bundled into one. In the queue, whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
