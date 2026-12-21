@@ -258,7 +258,9 @@ fn attachment_id_extension_suffix(extension: Option<&str>) -> String {
     let normalized = extension.trim_start_matches('.').to_lowercase();
     if !normalized.is_empty()
         && normalized.len() <= 10
-        && normalized.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && normalized
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
     {
         format!("-{normalized}")
     } else {
@@ -455,9 +457,10 @@ fn resolve_attachment_path_by_id(attachments_dir: &str, attachment_id: &str) -> 
         };
     }
     for extension in ATTACHMENT_FILENAME_EXTENSIONS {
-        let Some(maybe_path) =
-            resolve_attachment_relative_path(attachments_dir, &format!("{normalized_id}{extension}"))
-        else {
+        let Some(maybe_path) = resolve_attachment_relative_path(
+            attachments_dir,
+            &format!("{normalized_id}{extension}"),
+        ) else {
             continue;
         };
         if Path::new(&maybe_path).exists() {
@@ -551,7 +554,9 @@ where
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous = last_sweep.get(attachments_dir).copied();
-        if previous.is_none_or(|prev| now_ms.saturating_sub(prev) >= PENDING_ATTACHMENT_SWEEP_INTERVAL_MS) {
+        if previous
+            .is_none_or(|prev| now_ms.saturating_sub(prev) >= PENDING_ATTACHMENT_SWEEP_INTERVAL_MS)
+        {
             last_sweep.insert(attachments_dir.to_string(), now_ms);
             drop(last_sweep);
             let deleted = sweep_stale_pending_attachments(attachments_dir, now_ms);
@@ -570,11 +575,12 @@ where
     } else {
         input.name.clone()
     };
-    let attachment_id = create_pending_attachment_id(if attachment_type == AttachmentUploadType::File {
-        Some(&attachment_file_extension(&name))
-    } else {
-        None
-    });
+    let attachment_id =
+        create_pending_attachment_id(if attachment_type == AttachmentUploadType::File {
+            Some(&attachment_file_extension(&name))
+        } else {
+            None
+        });
     let expires_at = now_ms + ATTACHMENT_UPLOAD_URL_TTL_MS;
     let encoded_payload = base64url_encode(
         encode_attachment_upload_claims(&AttachmentUploadClaims {
@@ -589,9 +595,12 @@ where
         })
         .as_bytes(),
     );
-    let signature = signer.sign(&encoded_payload).map_err(|cause| AttachmentUploadSigningKeyError {
-        cause: cause.to_string(),
-    })?;
+    let signature =
+        signer
+            .sign(&encoded_payload)
+            .map_err(|cause| AttachmentUploadSigningKeyError {
+                cause: cause.to_string(),
+            })?;
     Ok(AttachmentCreateUploadUrlResult {
         attachment_id: attachment_id.clone(),
         relative_url: format!("{ATTACHMENT_UPLOAD_ROUTE_PREFIX}/{encoded_payload}.{signature}"),
@@ -679,7 +688,8 @@ pub async fn store_attachment_upload(
         };
     };
 
-    let result = store_attachment_upload_inner(claims, body, &final_path, &part_path, documents).await;
+    let result =
+        store_attachment_upload_inner(claims, body, &final_path, &part_path, documents).await;
     let _ = tokio::fs::remove_file(&part_path).await;
     result
 }
@@ -704,10 +714,7 @@ async fn store_attachment_upload_inner(
         if received != claims.size_bytes {
             return Ok(StoreAttachmentUploadResult::Failed {
                 status: 400,
-                detail: format!(
-                    "Body was {received} bytes, expected {}.",
-                    claims.size_bytes
-                ),
+                detail: format!("Body was {received} bytes, expected {}.", claims.size_bytes),
             });
         }
         // Publishing without replacement keeps an upload and its cached text immutable.
@@ -821,7 +828,8 @@ pub async fn delete_pending_attachment(attachment_id: &str, attachments_dir: &st
     {
         return;
     }
-    let Some(attachment_path) = resolve_attachment_path_by_id(attachments_dir, attachment_id) else {
+    let Some(attachment_path) = resolve_attachment_path_by_id(attachments_dir, attachment_id)
+    else {
         return;
     };
     let _ = tokio::fs::remove_file(&attachment_path).await;
@@ -895,11 +903,23 @@ mod tests {
         .expect("issued");
         let claims = claims_from(&issued, &signer, 1_000_000);
         assert_eq!(
-            store_attachment_upload(&claims, AttachmentUploadBody::Bytes(bytes.clone()), &attachments_dir, &documents).await,
+            store_attachment_upload(
+                &claims,
+                AttachmentUploadBody::Bytes(bytes.clone()),
+                &attachments_dir,
+                &documents
+            )
+            .await,
             StoreAttachmentUploadResult::Ok
         );
         assert_eq!(
-            store_attachment_upload(&claims, AttachmentUploadBody::Bytes(bytes.clone()), &attachments_dir, &documents).await,
+            store_attachment_upload(
+                &claims,
+                AttachmentUploadBody::Bytes(bytes.clone()),
+                &attachments_dir,
+                &documents
+            )
+            .await,
             StoreAttachmentUploadResult::Ok
         );
         let path = format!("{attachments_dir}/{}.ipynb", issued.attachment_id);
@@ -911,7 +931,13 @@ mod tests {
         .to_string()
         .into_bytes();
         assert_eq!(
-            store_attachment_upload(&claims, AttachmentUploadBody::Bytes(replacement), &attachments_dir, &documents).await,
+            store_attachment_upload(
+                &claims,
+                AttachmentUploadBody::Bytes(replacement),
+                &attachments_dir,
+                &documents
+            )
+            .await,
             StoreAttachmentUploadResult::Failed {
                 status: 409,
                 detail: "Attachment already uploaded.".to_string(),
@@ -925,11 +951,23 @@ mod tests {
     fn rejects_tampered_and_malformed_upload_tokens() {
         let (_directory, attachments_dir) = dir();
         let signer = test_signer();
-        let issued = issue_attachment_upload_url(&image_input(), &attachments_dir, 1_000_000, &signer).expect("issued");
+        let issued =
+            issue_attachment_upload_url(&image_input(), &attachments_dir, 1_000_000, &signer)
+                .expect("issued");
         let token = token_of(&issued);
         let (payload, signature) = token.split_once('.').expect("token");
-        assert!(validate_attachment_upload_token(&format!("{payload}x.{signature}"), &signer, 1_000_000).is_none());
-        assert!(validate_attachment_upload_token(&format!("{token}.extra"), &signer, 1_000_000).is_none());
+        assert!(
+            validate_attachment_upload_token(
+                &format!("{payload}x.{signature}"),
+                &signer,
+                1_000_000
+            )
+            .is_none()
+        );
+        assert!(
+            validate_attachment_upload_token(&format!("{token}.extra"), &signer, 1_000_000)
+                .is_none()
+        );
         assert!(validate_attachment_upload_token("garbage", &signer, 1_000_000).is_none());
     }
 
@@ -938,7 +976,9 @@ mod tests {
     fn accepts_legacy_tokens_without_a_type() {
         let (_directory, attachments_dir) = dir();
         let signer = test_signer();
-        let issued = issue_attachment_upload_url(&image_input(), &attachments_dir, 1_000_000, &signer).expect("issued");
+        let issued =
+            issue_attachment_upload_url(&image_input(), &attachments_dir, 1_000_000, &signer)
+                .expect("issued");
         let legacy = AttachmentUploadClaims {
             version: 1,
             kind: "attachment-upload".to_string(),
@@ -959,10 +999,15 @@ mod tests {
             "sizeBytes": 6,
             "expiresAt": issued.expires_at,
         });
-        let encoded = base64url_encode(serde_json::to_string(&legacy_json).expect("json").as_bytes());
+        let encoded = base64url_encode(
+            serde_json::to_string(&legacy_json)
+                .expect("json")
+                .as_bytes(),
+        );
         let signature = signer.sign(&encoded).expect("sign");
-        let claims = validate_attachment_upload_token(&format!("{encoded}.{signature}"), &signer, 1_000_000)
-            .expect("legacy claims");
+        let claims =
+            validate_attachment_upload_token(&format!("{encoded}.{signature}"), &signer, 1_000_000)
+                .expect("legacy claims");
         assert_eq!(claims.r#type, AttachmentUploadType::Image);
         assert_eq!(claims.attachment_id, issued.attachment_id);
     }
@@ -973,17 +1018,31 @@ mod tests {
         let (_directory, attachments_dir) = dir();
         let signer = test_signer();
         let documents = crate::provider::document_text::make();
-        let issued = issue_attachment_upload_url(&image_input(), &attachments_dir, 1_000_000, &signer).expect("issued");
+        let issued =
+            issue_attachment_upload_url(&image_input(), &attachments_dir, 1_000_000, &signer)
+                .expect("issued");
         let claims = claims_from(&issued, &signer, 1_000_000);
         assert_eq!(
-            store_attachment_upload(&claims, AttachmentUploadBody::Bytes(vec![1, 2, 3]), &attachments_dir, &documents).await,
+            store_attachment_upload(
+                &claims,
+                AttachmentUploadBody::Bytes(vec![1, 2, 3]),
+                &attachments_dir,
+                &documents
+            )
+            .await,
             StoreAttachmentUploadResult::Failed {
                 status: 400,
                 detail: "Body was 3 bytes, expected 6.".to_string(),
             }
         );
         assert_eq!(
-            store_attachment_upload(&claims, AttachmentUploadBody::Bytes(vec![0; 6]), &attachments_dir, &documents).await,
+            store_attachment_upload(
+                &claims,
+                AttachmentUploadBody::Bytes(vec![0; 6]),
+                &attachments_dir,
+                &documents
+            )
+            .await,
             StoreAttachmentUploadResult::Ok
         );
         assert!(Path::new(&format!("{attachments_dir}/{}.png", issued.attachment_id)).exists());
@@ -1025,14 +1084,21 @@ mod tests {
             .await,
             StoreAttachmentUploadResult::Ok
         );
-        assert!(issued.attachment_id.ends_with("-pdf"), "{}", issued.attachment_id);
+        assert!(
+            issued.attachment_id.ends_with("-pdf"),
+            "{}",
+            issued.attachment_id
+        );
         assert_eq!(
-            std::fs::read(format!("{attachments_dir}/{}.pdf", issued.attachment_id)).expect("stored"),
+            std::fs::read(format!("{attachments_dir}/{}.pdf", issued.attachment_id))
+                .expect("stored"),
             vec![1, 2, 3, 4, 5, 6]
         );
         delete_pending_attachment(&issued.attachment_id, &attachments_dir).await;
         assert_eq!(
-            std::fs::read_dir(&attachments_dir).expect("readdir").count(),
+            std::fs::read_dir(&attachments_dir)
+                .expect("readdir")
+                .count(),
             0
         );
     }
@@ -1059,19 +1125,32 @@ mod tests {
             .expect("issued");
             let claims = claims_from(&issued, &signer, 1_000_000);
             assert_eq!(claims.name, format!("{name}.svg"));
-            assert!(issued.attachment_id.ends_with("-svg"), "{}", issued.attachment_id);
+            assert!(
+                issued.attachment_id.ends_with("-svg"),
+                "{}",
+                issued.attachment_id
+            );
             assert_eq!(
-                store_attachment_upload(&claims, AttachmentUploadBody::Bytes(bytes.clone()), &attachments_dir, &documents).await,
+                store_attachment_upload(
+                    &claims,
+                    AttachmentUploadBody::Bytes(bytes.clone()),
+                    &attachments_dir,
+                    &documents
+                )
+                .await,
                 StoreAttachmentUploadResult::Ok
             );
             assert_eq!(
-                std::fs::read(format!("{attachments_dir}/{}.svg", issued.attachment_id)).expect("stored"),
+                std::fs::read(format!("{attachments_dir}/{}.svg", issued.attachment_id))
+                    .expect("stored"),
                 bytes
             );
             delete_pending_attachment(&issued.attachment_id, &attachments_dir).await;
         }
         assert_eq!(
-            std::fs::read_dir(&attachments_dir).expect("readdir").count(),
+            std::fs::read_dir(&attachments_dir)
+                .expect("readdir")
+                .count(),
             0
         );
     }
@@ -1082,7 +1161,9 @@ mod tests {
         let (_directory, attachments_dir) = dir();
         let signer = test_signer();
         let documents = crate::provider::document_text::make();
-        let issued = issue_attachment_upload_url(&image_input(), &attachments_dir, 1_000_000, &signer).expect("issued");
+        let issued =
+            issue_attachment_upload_url(&image_input(), &attachments_dir, 1_000_000, &signer)
+                .expect("issued");
         let claims = claims_from(&issued, &signer, 1_000_000);
         assert_eq!(
             store_attachment_upload(
@@ -1098,7 +1179,9 @@ mod tests {
             }
         );
         assert_eq!(
-            std::fs::read_dir(&attachments_dir).expect("readdir").count(),
+            std::fs::read_dir(&attachments_dir)
+                .expect("readdir")
+                .count(),
             0
         );
     }
