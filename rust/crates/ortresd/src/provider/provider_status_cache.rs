@@ -15,7 +15,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use ortres_types::server::ServerProvider;
+use ortres_types::server::{ServerProvider, ServerProviderInference, ServerProviderModelsItem};
 use serde_json::Value;
 
 /// `decodeProviderStatusCache` (`Schema.decodeUnknownEffect(fromJsonString(ServerProviderSchema))`).
@@ -36,10 +36,7 @@ fn model_is_default(model: &Value) -> bool {
 }
 
 /// `mergeProviderModels` (lines 18–33).
-pub fn merge_provider_models(
-    fallback_models: &[Value],
-    cached_models: &[Value],
-) -> Vec<Value> {
+pub fn merge_provider_models(fallback_models: &[Value], cached_models: &[Value]) -> Vec<Value> {
     let fallback_slugs: std::collections::HashSet<&str> = fallback_models
         .iter()
         .filter_map(|model| model_slug(model))
@@ -85,12 +82,8 @@ pub const BUILT_IN_DRIVER_ORDER: [&str; 10] = [
 ];
 
 pub fn local_rank(provider: &ServerProvider) -> i64 {
-    // `inference` is an Option<Option<String>> on the generated type; only "local" ranks first.
-    let inference = provider
-        .inference
-        .as_ref()
-        .and_then(|inner| inner.as_deref());
-    if inference == Some("local") {
+    // `inference` is the generated enum; only Local ranks first.
+    if matches!(provider.inference, Some(ServerProviderInference::Local)) {
         0
     } else {
         1
@@ -111,13 +104,14 @@ pub fn order_provider_snapshots(providers: &[ServerProvider]) -> Vec<ServerProvi
     ordered.sort_by(|left, right| {
         (local_rank(left) - local_rank(right))
             .cmp(&0)
-            .then_with(|| {
-                (driver_rank(&left.driver) - driver_rank(&right.driver)).cmp(&0)
-            })
+            .then_with(|| (driver_rank(&left.driver) - driver_rank(&right.driver)).cmp(&0))
             .then_with(|| locale_compare(&left.driver, &right.driver))
             .then_with(|| {
                 locale_compare(
-                    left.display_name.as_ref().and_then(|name| name.as_deref()).unwrap_or(""),
+                    left.display_name
+                        .as_ref()
+                        .and_then(|name| name.as_deref())
+                        .unwrap_or(""),
                     right
                         .display_name
                         .as_ref()
@@ -132,11 +126,7 @@ pub fn order_provider_snapshots(providers: &[ServerProvider]) -> Vec<ServerProvi
 
 fn locale_compare(left: &str, right: &str) -> std::cmp::Ordering {
     // JS localeCompare default (code-unit order for the ASCII driver/id space here).
-    match left.cmp(right) {
-        std::cmp::Ordering::Less => std::cmp::Ordering::Less,
-        std::cmp::Ordering::Equal => std::cmp::Ordering::Equal,
-        std::cmp::Ordering::Greater => std::cmp::Ordering::Greater,
-    }
+    left.cmp(right)
 }
 
 pub fn is_cached_provider_correlated(
@@ -148,10 +138,7 @@ pub fn is_cached_provider_correlated(
 }
 
 fn provider_version(provider: &ServerProvider) -> Option<&str> {
-    provider
-        .version
-        .as_ref()
-        .and_then(|version| version.as_deref())
+    provider.version.as_deref()
 }
 
 /// `hydrateCachedProvider` (lines 75–118).
@@ -162,9 +149,7 @@ pub fn hydrate_cached_provider(
     if !is_cached_provider_correlated(&cached_provider, &fallback_provider) {
         return fallback_provider;
     }
-    if !fallback_provider.enabled
-        || cached_provider.enabled != fallback_provider.enabled
-    {
+    if !fallback_provider.enabled || cached_provider.enabled != fallback_provider.enabled {
         return fallback_provider;
     }
 
@@ -182,15 +167,19 @@ pub fn hydrate_cached_provider(
 
     let cached_models = model_values(&cached_provider.models);
     let fallback_models = model_values(&fallback_provider.models);
-    let merged_models = if version_changed {
+    let merged_models: Vec<ServerProviderModelsItem> = if version_changed {
         fallback_provider.models.clone()
     } else {
-        Some(merge_provider_models(&fallback_models, &cached_models))
+        let merged = merge_provider_models(&fallback_models, &cached_models);
+        merged
+            .iter()
+            .filter_map(|value| serde_json::from_value(value.clone()).ok())
+            .collect()
     };
 
     let mut hydrated = fallback_provider.clone();
-    hydrated.models = merged_models.unwrap_or_default();
-    hydrated.installed = cached_provider.installed.clone();
+    hydrated.models = merged_models;
+    hydrated.installed = cached_provider.installed;
     hydrated.version = if version_changed {
         fallback_provider.version.clone()
     } else {
@@ -206,8 +195,11 @@ pub fn hydrate_cached_provider(
     hydrated
 }
 
-fn model_values(models: &Option<Vec<serde_json::Value>>) -> Vec<serde_json::Value> {
-    models.clone().unwrap_or_default()
+fn model_values(models: &[ServerProviderModelsItem]) -> Vec<serde_json::Value> {
+    models
+        .iter()
+        .filter_map(|model| serde_json::to_value(model).ok())
+        .collect()
 }
 
 /// `resolveProviderStatusCachePath` (lines 121–129).
@@ -289,7 +281,7 @@ mod tests {
     use super::*;
 
     fn provider(driver: &str, instance_id: &str) -> ServerProvider {
-        let mut value = serde_json::json!({
+        let value = serde_json::json!({
             "instanceId": instance_id,
             "driver": driver,
             "enabled": true,
@@ -316,26 +308,61 @@ mod tests {
     }
 
     fn with_models(mut provider: ServerProvider, models: Vec<Value>) -> ServerProvider {
-        provider.models = Some(models);
+        provider.models = models
+            .iter()
+            .map(|value| {
+                serde_json::from_value::<ServerProviderModelsItem>(value.clone())
+                    .expect("model item")
+            })
+            .collect();
         provider
+    }
+
+    fn model_slugs(provider: &ServerProvider) -> Vec<String> {
+        provider
+            .models
+            .iter()
+            .filter_map(|model| {
+                serde_json::to_value(model).ok().and_then(|value| {
+                    value
+                        .get("slug")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+            })
+            .collect()
     }
 
     // TS: "orders local instances first, then harnesses that can run local models"
     #[test]
     fn orders_local_instances_first_then_driver_order() {
         let mut local = provider("claudeAgent", "claude_local");
-        local.inference = Some(Some("local".to_string()));
+        local.inference = Some(ServerProviderInference::Local);
         let ordered = order_provider_snapshots(&[
             provider("codex", "codex"),
             provider("opencode", "opencode"),
             local,
             provider("pi", "pi"),
         ]);
-        let ids: Vec<&str> = ordered.iter().map(|entry| entry.instance_id.as_str()).collect();
+        let ids: Vec<&str> = ordered
+            .iter()
+            .map(|entry| entry.instance_id.as_str())
+            .collect();
         assert_eq!(ids, ["claude_local", "pi", "opencode", "codex"]);
         assert_eq!(
             BUILT_IN_DRIVER_ORDER,
-            ["pi", "omp", "opencode", "codex", "claudeAgent", "cursor", "grok", "antigravity", "fx", "kiro"]
+            [
+                "pi",
+                "omp",
+                "opencode",
+                "codex",
+                "claudeAgent",
+                "cursor",
+                "grok",
+                "antigravity",
+                "fx",
+                "kiro"
+            ]
         );
         assert_eq!(driver_rank("pi"), 0);
         assert_eq!(driver_rank("unknown-driver"), 10);
@@ -353,12 +380,15 @@ mod tests {
         let mut cached = cached;
         cached.checked_at = "2026-04-10T12:00:00.000Z".to_string();
         cached.message = Some(Some("Cached message".to_string()));
-        cached.skills = Some(vec![serde_json::json!({
-            "name": "github:gh-fix-ci",
-            "path": "/tmp/skills/gh-fix-ci/SKILL.md",
-            "enabled": true,
-            "displayName": "CI Debug",
-        })]);
+        cached.skills = Some(Some(vec![
+            serde_json::from_value(serde_json::json!({
+                "name": "github:gh-fix-ci",
+                "path": "/tmp/skills/gh-fix-ci/SKILL.md",
+                "enabled": true,
+                "displayName": "CI Debug",
+            }))
+            .expect("skill item"),
+        ]));
 
         let fallback = with_models(
             provider("codex", "codex"),
@@ -366,14 +396,21 @@ mod tests {
         );
         let hydrated = hydrate_cached_provider(cached, fallback);
         assert_eq!(hydrated.checked_at, "2026-04-10T12:00:00.000Z");
-        assert_eq!(hydrated.message.as_ref().and_then(|message| message.as_deref()), Some("Cached message"));
-        let slugs: Vec<&str> = model_values(&hydrated.models)
-            .iter()
-            .filter_map(|entry| entry.get("slug").and_then(Value::as_str))
-            .collect();
-        assert_eq!(slugs, ["gpt-5", "gpt-5-mini"]);
         assert_eq!(
-            hydrated.skills.as_ref().and_then(|skills| skills.first()).and_then(|skill| skill.get("name")).and_then(Value::as_str),
+            hydrated
+                .message
+                .as_ref()
+                .and_then(|message| message.as_deref()),
+            Some("Cached message")
+        );
+        assert_eq!(model_slugs(&hydrated), ["gpt-5", "gpt-5-mini"]);
+        assert_eq!(
+            hydrated
+                .skills
+                .as_ref()
+                .and_then(|skills| skills.as_ref())
+                .and_then(|skills| skills.first())
+                .map(|skill| skill.name.as_str()),
             Some("github:gh-fix-ci")
         );
     }
@@ -383,18 +420,17 @@ mod tests {
     fn hydrate_drops_cached_custom_models() {
         let cached = with_models(
             provider("codex", "codex"),
-            vec![model("custom-cached", true, false), model("gpt-5-mini", false, false)],
+            vec![
+                model("custom-cached", true, false),
+                model("gpt-5-mini", false, false),
+            ],
         );
         let fallback = with_models(
             provider("codex", "codex"),
             vec![model("settings-custom", true, false)],
         );
         let hydrated = hydrate_cached_provider(cached, fallback);
-        let slugs: Vec<&str> = model_values(&hydrated.models)
-            .iter()
-            .filter_map(|entry| entry.get("slug").and_then(Value::as_str))
-            .collect();
-        assert_eq!(slugs, ["settings-custom", "gpt-5-mini"]);
+        assert_eq!(model_slugs(&hydrated), ["settings-custom", "gpt-5-mini"]);
     }
 
     // TS: "ignores stale cached enabled state when the provider is now disabled"
@@ -422,19 +458,15 @@ mod tests {
             provider("codex", "codex"),
             vec![model("old-model", false, false)],
         );
-        cached.version = Some(Some("0.9.0".to_string()));
+        cached.version = Some("0.9.0".to_string());
         let mut fallback = with_models(
             provider("codex", "codex"),
             vec![model("new-model", false, false)],
         );
-        fallback.version = Some(Some("1.0.0".to_string()));
+        fallback.version = Some("1.0.0".to_string());
         let hydrated = hydrate_cached_provider(cached, fallback);
-        let slugs: Vec<&str> = model_values(&hydrated.models)
-            .iter()
-            .filter_map(|entry| entry.get("slug").and_then(Value::as_str))
-            .collect();
-        assert_eq!(slugs, ["new-model"]);
-        assert_eq!(hydrated.version, Some(Some("1.0.0".to_string())));
+        assert_eq!(model_slugs(&hydrated), ["new-model"]);
+        assert_eq!(hydrated.version.as_deref(), Some("1.0.0"));
     }
 
     // TS: "does not add a second default model from the cache"
@@ -477,10 +509,8 @@ mod tests {
     #[tokio::test]
     async fn cache_path_read_write_round_trips() {
         let directory = tempfile::tempdir().expect("tempdir");
-        let path = resolve_provider_status_cache_path(
-            &directory.path().to_string_lossy(),
-            "codex-1",
-        );
+        let path =
+            resolve_provider_status_cache_path(&directory.path().to_string_lossy(), "codex-1");
         assert!(path.ends_with("codex-1.json"), "{path}");
 
         let exists: ExistsFn = Arc::new(|candidate| {
@@ -490,10 +520,16 @@ mod tests {
         let read: ReadFileStringFn = Arc::new(|candidate| {
             Box::pin(async move { std::fs::read_to_string(candidate).map_err(|e| e.to_string()) })
         });
-        assert_eq!(read_provider_status_cache(&exists, &read, &path).await, None);
+        assert!(
+            read_provider_status_cache(&exists, &read, &path)
+                .await
+                .is_none()
+        );
 
         let stored = provider("codex", "codex-1");
-        write_provider_status_cache(&path, &stored).await.expect("write");
+        write_provider_status_cache(&path, &stored)
+            .await
+            .expect("write");
         let body = std::fs::read_to_string(&path).expect("body");
         assert!(body.ends_with('\n'));
         assert!(!body.contains("updateState"), "{body}");
@@ -504,8 +540,16 @@ mod tests {
         assert_eq!(loaded.driver, "codex");
 
         std::fs::write(&path, "not json").expect("corrupt");
-        assert_eq!(read_provider_status_cache(&exists, &read, &path).await, None);
+        assert!(
+            read_provider_status_cache(&exists, &read, &path)
+                .await
+                .is_none()
+        );
         std::fs::write(&path, "  ").expect("blank");
-        assert_eq!(read_provider_status_cache(&exists, &read, &path).await, None);
+        assert!(
+            read_provider_status_cache(&exists, &read, &path)
+                .await
+                .is_none()
+        );
     }
 }
