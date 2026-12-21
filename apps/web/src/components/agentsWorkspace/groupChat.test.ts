@@ -32,7 +32,6 @@ import {
   taskHeadline,
   undispatchedHandoffs,
   undispatchedRefused,
-  TEAM_SILENT_STOP_REASON,
   teamChatStopReason,
   WORK_AFTER_HANDOFF_STOP_REASON,
   workspaceMessageText,
@@ -827,6 +826,8 @@ describe("sessionTurnOutcome", () => {
       silent: false,
       queueOps: [],
       cancels: [],
+      returns: [],
+      sends: [],
     });
   });
 
@@ -856,6 +857,8 @@ describe("sessionTurnOutcome", () => {
       silent: false,
       queueOps: [],
       cancels: [],
+      returns: [],
+      sends: [],
     });
   });
 
@@ -1065,6 +1068,8 @@ describe("sessionTurnOutcome", () => {
       silent: false,
       queueOps: [],
       cancels: [],
+      returns: [],
+      sends: [],
     });
   });
 
@@ -1104,56 +1109,11 @@ describe("sessionTurnOutcome", () => {
     });
   });
 
-  it("notes a run that called team_silent, unless the server refused the call", () => {
-    const silentCall = (status: string, runId = "run-1") => ({
-      runId,
-      type: "dynamic_tool",
-      status,
-      toolName: "t3-code_team_silent",
-      input: {},
-    });
-    const outcome = (turnItems: NonNullable<SessionTurnView["turnItems"]>) =>
-      sessionTurnOutcome(
-        { runs: [run("completed")], messages: [reply("Waiting on @2.")], turnItems },
-        "turn-msg-1",
-      );
-    expect(outcome([silentCall("completed")])).toMatchObject({ silent: true });
-    expect(outcome([silentCall("failed")])).toMatchObject({ silent: false });
-    expect(outcome([silentCall("completed", "run-0")])).toMatchObject({ silent: false });
-  });
-
-  it("ends a run at its first team_silent call, while the server still holds the answer", () => {
-    const silentCall = (status: string) => ({
-      runId: "run-1",
-      type: "dynamic_tool",
-      status,
-      toolName: "t3-code_team_silent",
-      input: {},
-    });
-    const view = (calls: ReadonlyArray<ReturnType<typeof silentCall>>) => ({
-      runs: [run("running")],
-      messages: [reply("Nothing needs the user yet.")],
-      turnItems: calls,
-    });
-    const ended = {
-      kind: "answered",
-      text: "Nothing needs the user yet.",
-      handoffs: [],
-      refusedHandoffs: [],
-      silent: true,
-      queueOps: [],
-      cancels: [],
-      stopRun: true,
-      stopReason: TEAM_SILENT_STOP_REASON,
-    };
-    // From a real run: the harness asked the model again after each call, and it wrote the same
-    // note and called team_silent again 1-5 minutes later, on every wake.
-    expect(sessionTurnOutcome(view([silentCall("inProgress")]), "turn-msg-1")).toEqual(ended);
-    expect(sessionTurnOutcome(view([silentCall("completed")]), "turn-msg-1")).toEqual(ended);
-    // A call the server refused does not end the turn.
-    expect(sessionTurnOutcome(view([silentCall("failed")]), "turn-msg-1")).toEqual({
-      kind: "pending",
-    });
+  it("keeps a run that wrote nothing out of the team chat", () => {
+    const outcome = (text: string) =>
+      sessionTurnOutcome({ runs: [run("completed")], messages: [reply(text)] }, "turn-msg-1");
+    expect(outcome("   ")).toMatchObject({ silent: true });
+    expect(outcome("Waiting on @2.")).toMatchObject({ silent: false });
   });
 
   it("ends a run that keeps working after handing out tasks, sending the first batch", () => {
@@ -1200,33 +1160,11 @@ describe("sessionTurnOutcome", () => {
       silent: false,
       queueOps: [],
       cancels: [],
+      returns: [],
+      sends: [],
       stopRun: true,
       stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
     });
-  });
-
-  it("waits for in-flight team_handoff calls when team_silent is called in the same turn", () => {
-    const view = {
-      runs: [run("running")],
-      messages: [reply("Handing out silently.")],
-      turnItems: [
-        {
-          runId: "run-1",
-          type: "dynamic_tool",
-          status: "inProgress",
-          toolName: "t3-code_team_handoff",
-          input: { to: "Kilo Code 1", task: "Fix #214" },
-        },
-        {
-          runId: "run-1",
-          type: "dynamic_tool",
-          status: "completed",
-          toolName: "t3-code_team_silent",
-          input: {},
-        },
-      ],
-    };
-    expect(sessionTurnOutcome(view, "turn-msg-1")).toEqual({ kind: "pending" });
   });
 
   it("hands out a completed team_handoff call before the turn ends, exactly once", () => {
@@ -1335,9 +1273,6 @@ describe("sessionTurnOutcome", () => {
   });
 
   it("gives an app-sent interrupt a reason, while the user's Stop sends none", () => {
-    expect(teamChatStopReason({ stopRun: true, stopReason: TEAM_SILENT_STOP_REASON })).toBe(
-      TEAM_SILENT_STOP_REASON,
-    );
     expect(teamChatStopReason({ stopRun: true, stopReason: WORK_AFTER_HANDOFF_STOP_REASON })).toBe(
       WORK_AFTER_HANDOFF_STOP_REASON,
     );
