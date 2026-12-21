@@ -170,13 +170,12 @@ pub fn pi_tool_output(result: &Value, tool_name: &str) -> Option<Value> {
         .unwrap_or(false);
     let is_mcp_result =
         tool_name.starts_with("mcp__") && has_server && has_tool && structured_content_is_array;
-    if is_mcp_result
-        && let Some(inner) = structured
+    if is_mcp_result {
+        // `structured = recordField(structured, "structuredContent")` — absent inner field clears it.
+        structured = structured
             .as_ref()
             .and_then(|value| pi_record_field(value, "structuredContent"))
-            .cloned()
-    {
-        structured = Some(inner);
+            .cloned();
     }
     if let Some(Value::String(text)) = &structured
         && *text == content_text(&Value::Array(content.clone()))
