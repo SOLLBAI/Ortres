@@ -181,7 +181,7 @@ mod tests {
         let workspace_root = directory.path().to_string_lossy().into_owned();
         std::fs::write(
             directory.path().join(T3_PROJECT_FILE_NAME),
-            r#"{"scripts":{"test":{"command":"echo ok"}}}"#,
+            r#"{"scripts":[{"name":"test","command":"echo ok"}]}"#,
         )
         .expect("write project file");
 
