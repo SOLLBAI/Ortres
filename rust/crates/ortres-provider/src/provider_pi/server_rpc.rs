@@ -507,6 +507,8 @@ pub async fn make_pi_rpc_connection(
     #[cfg(unix)]
     if platform != "win32" {
         use std::os::unix::process::CommandExt;
+        // `tokio::process::Command::process_group` is inherent in tokio;
+        // the std `CommandExt` trait import is not needed (and warns).
         command.process_group(0);
     }
     let mut child = command

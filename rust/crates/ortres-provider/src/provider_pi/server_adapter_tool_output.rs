@@ -177,6 +177,10 @@ pub fn pi_tool_output(result: &Value, tool_name: &str) -> Option<Value> {
             .cloned()
     {
         structured = Some(inner);
+    if is_mcp_result {
+        // `structured = recordField(structured, "structuredContent")` — absent inner field clears it.
+        structured = structured
+            .cloned();
     }
     if let Some(Value::String(text)) = &structured
         && *text == content_text(&Value::Array(content.clone()))
@@ -343,15 +347,23 @@ mod tests {
     }
 
     #[test]
-    fn identical_structured_text_collapses_to_text() {
+    fn mcp_nested_content_without_structured_content_keeps_envelope() {
         let result = json!({
             "content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}],
             "structuredContent": {"content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}]},
             "details": {"server": "t3-code", "tool": "preview_snapshot"},
         });
+        // MCP results unwrap only structuredContent, so the missing inner field clears structured
+        // and the content envelope is kept instead of collapsing to text.
         assert_eq!(
             pi_tool_output(&result, "mcp__t3-code__preview_snapshot"),
             Some(json!("firstsecond"))
+            Some(json!({
+                "content": [
+                    {"type": "text", "text": "first"},
+                    {"type": "text", "text": "second"}
+                ]
+            }))
         );
     }
 

@@ -983,14 +983,17 @@ mod tests {
     fn pi_question_shapes() {
         let select = json!({"options": ["a", "", "b"]});
         let question = pi_question("q1", "select", "Pick one", &select);
-        assert_eq!(question["header"], json!("Pick one"));
+        // No detail: header defaults to "Question", question is the title (shown once).
+        assert_eq!(question["header"], json!("Question"));
         assert_eq!(question["question"], json!("Pick one"));
         assert_eq!(question["options"][0]["value"], json!("a"));
         assert_eq!(question["options"][1]["label"], json!("Empty value"));
 
         let editor = json!({"message": "Edit it", "prefill": "draft"});
         let question = pi_question("q2", "editor", "", &editor);
-        assert_eq!(question["header"], json!("Edit it"));
+        // Detail exists, but blank title makes the header fall back to "Question".
+        assert_eq!(question["header"], json!("Question"));
+        assert_eq!(question["question"], json!("Edit it"));
         assert_eq!(question["initialAnswer"], json!("draft"));
         assert_eq!(question["options"], json!([]));
 

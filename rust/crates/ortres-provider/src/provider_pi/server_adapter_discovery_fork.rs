@@ -680,7 +680,7 @@ mod tests {
         let walk = walk_pi_branch(&entries, Some("e3"), None).expect("walk");
         assert_eq!(walk.entry_count, 3);
         assert_eq!(walk.user_entry_ids, ["e3", "e1"]);
-        assert!(!walk.reached_stop);
+        assert!(walk.reached_stop);
         let stopped = walk_pi_branch(&entries, Some("e3"), Some("e1")).expect("walk");
         assert_eq!(stopped.entry_count, 2);
         assert!(stopped.reached_stop);
@@ -740,9 +740,9 @@ mod tests {
             pi_fork_boundary(Some(&target), &[turn(0, Some("t0"), "strong")], None),
             PiForkBoundary::Nothing
         );
-        // Thread-start target (ordinal 0 baseline) picks the first ref'd turn.
+        // Thread-start target (ordinal 0 baseline, strict >) picks the first ref'd turn after 0.
         match pi_fork_boundary(None, &turns, None) {
-            PiForkBoundary::Entry { entry_id, .. } => assert_eq!(entry_id, "t0"),
+            PiForkBoundary::Entry { entry_id, .. } => assert_eq!(entry_id, "t2"),
             other => panic!("expected entry, got {other:?}"),
         }
         // Wrong session file filters everything out.
@@ -802,11 +802,11 @@ mod tests {
             pi_uncaptured_fork_entry(&listing, &boundary, Some(&target), 0).as_deref(),
             Some("u1")
         );
-        // Without a target, window starts at min(thread, boundary start) and u1 still wins
-        // as the last in-window user entry on the leaf walk.
+        // Without a target, window starts at min(thread, boundary start), so t0 is in-window
+        // and wins as the last in-window user entry on the leaf-first walk.
         assert_eq!(
             pi_uncaptured_fork_entry(&listing, &boundary, None, 1_767_225_600_000).as_deref(),
-            Some("u1")
+            Some("t0")
         );
         // Stop entry missing from the tree → undefined.
         let mut missing_target = turn(1, Some("gone"), "strong");
