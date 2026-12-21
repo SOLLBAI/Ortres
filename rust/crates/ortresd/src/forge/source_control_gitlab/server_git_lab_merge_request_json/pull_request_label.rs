@@ -148,7 +148,11 @@ pub struct PullRequestMergeCapabilities {
     pub squash: bool,
     pub rebase: bool,
     /// Optional so servers that predate it still decode; absent means not allowed.
-    #[serde(rename = "fast-forward", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "fast-forward",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub fast_forward: Option<bool>,
 }
 
@@ -286,12 +290,24 @@ pub struct PullRequestReviewThread {
     #[serde(rename = "isOutdated")]
     pub is_outdated: bool,
     pub comments: Vec<PullRequestThreadComment>,
-    #[serde(rename = "commentCount", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "commentCount",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub comment_count: Option<i64>,
-    #[serde(rename = "nextCommentsCursor", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "nextCommentsCursor",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub next_comments_cursor: Option<String>,
     /// Can only narrow repository-wide resolve permission. Absent when unreported.
-    #[serde(rename = "canResolve", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "canResolve",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub can_resolve: Option<bool>,
 }
 
@@ -309,11 +325,23 @@ pub struct PullRequestOverviewThread {
     #[serde(rename = "isOutdated")]
     pub is_outdated: bool,
     pub comments: Vec<PullRequestThreadComment>,
-    #[serde(rename = "commentCount", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "commentCount",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub comment_count: Option<i64>,
-    #[serde(rename = "nextCommentsCursor", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "nextCommentsCursor",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub next_comments_cursor: Option<String>,
-    #[serde(rename = "canResolve", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "canResolve",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub can_resolve: Option<bool>,
 }
 
@@ -383,7 +411,10 @@ mod tests {
         assert_eq!(PullRequestState::from_str("draft"), None);
         for (value, decision) in [
             ("approved", PullRequestReviewDecision::Approved),
-            ("changes-requested", PullRequestReviewDecision::ChangesRequested),
+            (
+                "changes-requested",
+                PullRequestReviewDecision::ChangesRequested,
+            ),
             ("review-required", PullRequestReviewDecision::ReviewRequired),
         ] {
             assert_eq!(PullRequestReviewDecision::from_str(value), Some(decision));
@@ -419,10 +450,9 @@ mod tests {
 
     #[test]
     fn label_merge_capabilities_and_reactions_decode() {
-        let label: PullRequestLabel = serde_json::from_str(
-            r#"{"name":"bug","color":"#f00","description":null}"#,
-        )
-        .expect("label");
+        let label: PullRequestLabel =
+            serde_json::from_str(r##"{"name":"bug","color":"#f00","description":null}"##)
+                .expect("label");
         assert_eq!(label.name, "bug");
         assert_eq!(label.description, Some(None));
         let bare: PullRequestLabel =
@@ -452,17 +482,19 @@ mod tests {
     #[test]
     fn reference_candidate_decodes() {
         let candidate: PullRequestReferenceCandidate = serde_json::from_str(
-            r#"{"reference":"#42","kind":"change-request","number":42,"title":"Ship it","state":"open"}"#,
+            r##"{"reference":"#42","kind":"change-request","number":42,"title":"Ship it","state":"open"}"##,
         )
         .expect("candidate");
         assert_eq!(candidate.reference, "#42");
         assert_eq!(candidate.kind, "change-request");
         assert_eq!(candidate.number, 42);
         assert_eq!(candidate.state, "open");
-        assert!(serde_json::from_str::<PullRequestReferenceCandidate>(
-            r#"{"reference":"#42","kind":"change-request","title":"x","state":"open"}"#
-        )
-        .is_err());
+        assert!(
+            serde_json::from_str::<PullRequestReferenceCandidate>(
+                r##"{"reference":"#42","kind":"change-request","title":"x","state":"open"}"##
+            )
+            .is_err()
+        );
     }
 
     #[test]
