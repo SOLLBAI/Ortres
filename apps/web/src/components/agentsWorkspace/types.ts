@@ -142,6 +142,8 @@ export interface WorkspaceGroup {
   readonly managerInvolvement?: ManagerInvolvement;
   /** Each member's session works in its own git worktree, removed when its part is done. */
   readonly memberWorktrees?: boolean;
+  /** The last card number given out on this team's board (see taskCards). */
+  readonly cardCount?: number;
   /** Each task handed to a member starts a new session, so context does not pile up. */
   readonly newSessionPerTask?: boolean;
   /** Times a stopped member is told to continue in its own session first (see managerPackage). */
@@ -204,6 +206,15 @@ export interface WorkspaceTask {
   readonly worktree?: boolean;
   /** The project to-do/backlog item this team task belongs to. */
   readonly parentTodoId?: string;
+  /**
+   * The task's card number on the team's board (`#N`), stable for good: a retry or take-over keeps
+   * it (see taskCards).
+   */
+  readonly card?: number;
+  /** The card this one is part of: the task it was handed on from, or a shared hand-out. */
+  readonly cardParent?: number;
+  /** Set on tasks handed out together with a shared brief, which gets a parent card of its own. */
+  readonly cardBatch?: { readonly key: string; readonly title: string };
   /** Set on a task the manager queued (taskQueue); `agentId` is the manager until it is taken. */
   readonly queue?: {
     readonly groupId: string;
@@ -387,6 +398,16 @@ export interface WorkspaceTombstones {
   readonly proposals?: ReadonlyArray<string>;
 }
 
+/** A parent card on a team's board that is no task itself, such as a shared hand-out brief. */
+export interface TeamCard {
+  readonly number: number;
+  readonly groupId: string;
+  readonly title: string;
+  /** The cardBatch key of the tasks under it. */
+  readonly key: string;
+  readonly parent?: number;
+}
+
 export interface AgentsWorkspaceState {
   readonly version: 1;
   readonly projectId: string;
@@ -394,6 +415,8 @@ export interface AgentsWorkspaceState {
   readonly edges: ReadonlyArray<WorkspaceEdge>;
   readonly groups: ReadonlyArray<WorkspaceGroup>;
   readonly tasks: ReadonlyArray<WorkspaceTask>;
+  /** Board cards that are not a task of their own: the shared brief of a hand-out (taskCards). */
+  readonly cards?: ReadonlyArray<TeamCard>;
   /** A manager's task plans and workflows waiting for the user's approval. */
   readonly proposals?: ReadonlyArray<WorkspaceProposal>;
   readonly tombstones?: WorkspaceTombstones;

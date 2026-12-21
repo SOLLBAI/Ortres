@@ -206,6 +206,7 @@ import {
 } from "./workspaceSave";
 import { applyTeamCancels, type TeamCancel } from "./teamCancel";
 import type { TeamSend } from "./teamSend";
+import { withTaskCards } from "./taskCards";
 import { isTeamHeldSinceStart, startupHoldScope, teamStartupHold } from "./teamStartupHold";
 import {
   addAgentToWorkspace,
@@ -275,7 +276,8 @@ export function useAgentsWorkspace(input: {
    */
   const writeState = useRef(
     (update: AgentsWorkspaceState | ((current: AgentsWorkspaceState) => AgentsWorkspaceState)) => {
-      const next = typeof update === "function" ? update(stateRef.current) : update;
+      // Every new task gets its board card here, wherever in the team chat it was made.
+      const next = withTaskCards(typeof update === "function" ? update(stateRef.current) : update);
       stateRef.current = next;
       setRenderedState(next);
     },
