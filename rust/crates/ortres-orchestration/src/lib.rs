@@ -1,6 +1,6 @@
 pub mod adapters_claude_task_output_tail;
-pub mod attachment_claims;
 pub mod assistant_streaming;
+pub mod attachment_claims;
 pub mod checkpoint_restore_safety;
 pub mod command_policy;
 pub mod command_receipt_store;

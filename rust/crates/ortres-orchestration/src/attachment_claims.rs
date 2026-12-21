@@ -48,8 +48,7 @@ pub fn plan_attachment_claim(input: PlanClaimInput<'_>) -> AttachmentPathResolut
     let Some(uuid) = parse_attachment_uuid(input.attachment_id) else {
         return AttachmentPathResolution::Err("invalid attachment id".to_string());
     };
-    let Some(requested_segment) =
-        parse_thread_segment_from_attachment_id(input.attachment_id)
+    let Some(requested_segment) = parse_thread_segment_from_attachment_id(input.attachment_id)
     else {
         return AttachmentPathResolution::Err("invalid attachment id".to_string());
     };
@@ -57,15 +56,11 @@ pub fn plan_attachment_claim(input: PlanClaimInput<'_>) -> AttachmentPathResolut
         return AttachmentPathResolution::Err("invalid thread id".to_string());
     }
     if requested_segment != PENDING_ATTACHMENT_THREAD_SEGMENT {
-        return AttachmentPathResolution::Err(
-            "attachment must be a pending upload".to_string(),
-        );
+        return AttachmentPathResolution::Err("attachment must be a pending upload".to_string());
     }
-    let Some(current_path) = resolve_attachment_path_by_id_local(
-        input.attachments_dir,
-        input.attachment_id,
-        &uuid,
-    ) else {
+    let Some(current_path) =
+        resolve_attachment_path_by_id_local(input.attachments_dir, input.attachment_id, &uuid)
+    else {
         return AttachmentPathResolution::Err(
             "attachment not found (removed or expired)".to_string(),
         );
@@ -73,17 +68,13 @@ pub fn plan_attachment_claim(input: PlanClaimInput<'_>) -> AttachmentPathResolut
     let _ = uuid;
     let file_extension = parse_attachment_file_extension(input.attachment_id);
     let Some(final_id) = create_attachment_id(input.thread_id, file_extension.as_deref()) else {
-        return AttachmentPathResolution::Err(
-            "failed to create attachment id".to_string(),
-        );
+        return AttachmentPathResolution::Err("failed to create attachment id".to_string());
     };
     let extension = path_extension(&current_path);
     let Some(expected_final_path) =
         resolve_attachment_relative_path(input.attachments_dir, &format!("{final_id}{extension}"))
     else {
-        return AttachmentPathResolution::Err(
-            "failed to resolve attachment path".to_string(),
-        );
+        return AttachmentPathResolution::Err("failed to resolve attachment path".to_string());
     };
     AttachmentPathResolution::Ok(AttachmentClaimPlan {
         current_path,
@@ -92,7 +83,10 @@ pub fn plan_attachment_claim(input: PlanClaimInput<'_>) -> AttachmentPathResolut
     })
 }
 
-pub fn resolve_attachment_path(attachments_dir: &str, attachment: &ChatAttachment) -> Option<String> {
+pub fn resolve_attachment_path(
+    attachments_dir: &str,
+    attachment: &ChatAttachment,
+) -> Option<String> {
     let relative_path = attachment_relative_path_local(attachment)?;
     resolve_attachment_relative_path(attachments_dir, &relative_path)
 }
@@ -210,7 +204,12 @@ fn attachment_relative_path_local(attachment: &ChatAttachment) -> Option<String>
 
 fn infer_image_extension_local(mime_type: &str, file_name: Option<&str>) -> String {
     // Mirrors image.ts inferImageExtension.
-    let base = mime_type.split(';').next().unwrap_or("").trim().to_lowercase();
+    let base = mime_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
     let from_name = file_name
         .and_then(|name| name.rsplit('.').next())
         .filter(|extension| !extension.is_empty() && !extension.contains('/'));
@@ -333,32 +332,24 @@ fn normalize_posix_path(path: &str) -> String {
     }
 }
 
-fn resolve_attachment_relative_path(
-    attachments_dir: &str,
-    relative_path: &str,
-) -> Option<String> {
+fn resolve_attachment_relative_path(attachments_dir: &str, relative_path: &str) -> Option<String> {
     let normalized_relative_path = normalize_attachment_relative_path_local(relative_path)?;
     let attachments_root = resolve_node_path(attachments_dir);
-    let file_path = normalize_components(std::path::Path::new(&attachments_root).join(&normalized_relative_path));
-    let file_path_string = file_path.to_string_lossy().into_owned();
-    if file_path_string != attachments_root
-        && file_path_string.starts_with(&format!("{attachments_root}/"))
-    {
-        Some(file_path_string)
+    let file_path = normalize_components(&attachments_root.join(&normalized_relative_path));
+    if file_path != attachments_root && file_path.starts_with(&attachments_root) {
+        Some(file_path.to_string_lossy().into_owned())
     } else {
         None
     }
 }
 
-fn resolve_node_path(input: &str) -> String {
+fn resolve_node_path(input: &str) -> std::path::PathBuf {
     let path = std::path::Path::new(input);
     if path.is_absolute() {
-        normalize_components(path).to_string_lossy().into_owned()
+        normalize_components(path)
     } else {
         let base = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         normalize_components(&base.join(path))
-            .to_string_lossy()
-            .into_owned()
     }
 }
 
@@ -378,11 +369,10 @@ fn normalize_components(path: &std::path::Path) -> std::path::PathBuf {
 }
 
 fn path_extension(path: &str) -> String {
-    let file_name = path.rsplit('/').next().unwrap_or(path);
-    match file_name.rfind('.') {
-        Some(at) if at > 0 => file_name[at..].to_string(),
-        _ => String::new(),
-    }
+    std::path::Path::new(path)
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default()
 }
 
 /// `AttachmentClaimError` (`Schema.TaggedError`, lines 20–26).
@@ -453,7 +443,10 @@ pub fn get_provider_attachment_limit_error(attachments: &[ChatAttachment]) -> Op
         ));
     }
     // MAX_ATTACHMENT_BYTES_PER_MESSAGE = 25 * 1024 * 1024
-    let total: i64 = attachments.iter().map(|attachment| attachment.size_bytes).sum();
+    let total: i64 = attachments
+        .iter()
+        .map(|attachment| attachment.size_bytes)
+        .sum();
     if total > 25 * 1024 * 1024 {
         return Some(format!(
             "Attachments total {total} bytes (maximum 26214400 bytes per message)."
@@ -483,31 +476,33 @@ pub fn validate_attachment_limits(
 
 /// `attachmentIsPendingUpload` (lines 40–42).
 pub fn attachment_is_pending_upload(attachment: &ChatAttachment) -> bool {
-    crate::attachment_store::maybe_parse_thread_segment_from_attachment_id(&attachment.id)
-        .as_deref()
+    parse_thread_segment_from_attachment_id(&attachment.id).as_deref()
         == Some(PENDING_ATTACHMENT_THREAD_SEGMENT)
 }
 
 /// Filesystem slice (`FileSystem` subset).
+pub type ClaimStatFn =
+    Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<i64, String>> + Send>> + Send + Sync>;
+pub type ClaimCopyFileFn = Arc<
+    dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
+        + Send
+        + Sync,
+>;
+pub type ClaimRemoveFn =
+    Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>;
+pub type ClaimExistsFn =
+    Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
+
 pub struct ClaimFsDeps {
-    pub stat: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<i64, String>> + Send>> + Send + Sync,
-    >,
-    pub copy_file: Arc<
-        dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub remove: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync,
-    >,
-    pub exists: Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>,
+    pub stat: ClaimStatFn,
+    pub copy_file: ClaimCopyFileFn,
+    pub remove: ClaimRemoveFn,
+    pub exists: ClaimExistsFn,
 }
 
 /// Document extraction slice (`DocumentText.ensure`).
-pub type EnsureExtractedFn = Arc<
-    dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync,
->;
+pub type EnsureExtractedFn =
+    Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync>;
 
 /// `releaseClaimedAttachments` (lines 45–64): sequential, uninterruptible, errors ignored.
 pub async fn release_claimed_attachments(deps: &ClaimFsDeps, claimed_paths: &[String]) {
@@ -521,6 +516,7 @@ pub async fn release_claimed_attachments(deps: &ClaimFsDeps, claimed_paths: &[St
 }
 
 /// `claimPendingAttachments` (lines 67–172).
+#[allow(clippy::too_many_arguments)]
 pub async fn claim_pending_attachments(
     config: &ServerConfigLike,
     fs: &ClaimFsDeps,
@@ -529,8 +525,10 @@ pub async fn claim_pending_attachments(
     attachments: &[ChatAttachment],
 ) -> Result<ClaimedAttachments, AttachmentClaimError> {
     validate_attachment_limits(attachments)?;
-    let unique: std::collections::HashSet<&str> =
-        attachments.iter().map(|attachment| attachment.id.as_str()).collect();
+    let unique: std::collections::HashSet<&str> = attachments
+        .iter()
+        .map(|attachment| attachment.id.as_str())
+        .collect();
     if unique.len() != attachments.len() {
         return Err(AttachmentClaimError::new(
             "Duplicate attachment ids are not allowed.",
@@ -565,15 +563,17 @@ pub async fn claim_pending_attachments(
                     )));
                 }
             };
-            let size = (fs.stat)(claim.current_path.clone()).await.map_err(|cause| {
-                AttachmentClaimError::with_cause(
-                    format!(
-                        "Attachment '{}' cannot be sent: attachment not found.",
-                        attachment.name
-                    ),
-                    cause,
-                )
-            })?;
+            let size = (fs.stat)(claim.current_path.clone())
+                .await
+                .map_err(|cause| {
+                    AttachmentClaimError::with_cause(
+                        format!(
+                            "Attachment '{}' cannot be sent: attachment not found.",
+                            attachment.name
+                        ),
+                        cause,
+                    )
+                })?;
             if size != attachment.size_bytes {
                 return Err(AttachmentClaimError::new(format!(
                     "Attachment '{}' cannot be sent: stored size does not match.",
@@ -613,7 +613,8 @@ pub async fn claim_pending_attachments(
             claimed_paths.push(claim.final_path.clone());
             let sidecar = format!("{}.txt", claim.current_path);
             if (fs.exists)(&sidecar).await {
-                let sidecar_copy = (fs.copy_file)(sidecar, format!("{}.txt", claim.final_path)).await;
+                let sidecar_copy =
+                    (fs.copy_file)(sidecar, format!("{}.txt", claim.final_path)).await;
                 if sidecar_copy.is_ok() {
                     claimed_paths.push(format!("{}.txt", claim.final_path));
                 } else {
@@ -667,13 +668,32 @@ mod tests {
         "pending-00000000-0000-4000-8000-0000000000aa-txt".to_string()
     }
 
-    fn config() -> ServerConfigLike {
-        ServerConfigLike {
-            attachments_dir: "/attachments".to_string(),
-            ..Default::default()
-        }
+    fn test_config(label: &str) -> (ServerConfigLike, std::path::PathBuf) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ortres-attachment-claims-{label}-{}-{}",
+            std::process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        (
+            ServerConfigLike {
+                attachments_dir: dir.to_string_lossy().into_owned(),
+            },
+            dir,
+        )
     }
 
+    fn pending_path(config: &ServerConfigLike) -> String {
+        std::path::Path::new(&config.attachments_dir)
+            .join(format!("{}.txt", pending_id()))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn fs_deps(
         sizes: std::collections::HashMap<String, i64>,
         copied: Arc<Mutex<Vec<(String, String)>>>,
@@ -683,7 +703,12 @@ mod tests {
         ClaimFsDeps {
             stat: Arc::new(move |path| {
                 let sizes = sizes.clone();
-                Box::pin(async move { sizes.get(&path).copied().ok_or_else(|| "NotFound".to_string()) })
+                Box::pin(async move {
+                    sizes
+                        .get(&path)
+                        .copied()
+                        .ok_or_else(|| "NotFound".to_string())
+                })
             }),
             copy_file: Arc::new(move |from, to| {
                 let copied = Arc::clone(&copied);
@@ -701,7 +726,8 @@ mod tests {
             }),
             exists: Arc::new(move |path| {
                 let existing_sidecars = existing_sidecars.clone();
-                Box::pin(async move { existing_sidecars.contains(path) })
+                let path = path.to_string();
+                Box::pin(async move { existing_sidecars.contains(&path) })
             }),
         }
     }
@@ -713,7 +739,9 @@ mod tests {
             .map(|index| attachment(&format!("id-{index}"), "file", "a.txt", 1))
             .collect();
         assert_eq!(
-            validate_attachment_limits(&many).expect_err("too many").message,
+            validate_attachment_limits(&many)
+                .expect_err("too many")
+                .message,
             "Too many attachments: got 11 (maximum 10 per message)."
         );
         let total: Vec<ChatAttachment> = vec![
@@ -721,12 +749,16 @@ mod tests {
             attachment("b", "file", "b.bin", 6 * 1024 * 1024),
         ];
         assert_eq!(
-            validate_attachment_limits(&total).expect_err("total").message,
+            validate_attachment_limits(&total)
+                .expect_err("total")
+                .message,
             "Attachments total 27262976 bytes (maximum 26214400 bytes per message)."
         );
         let image = vec![attachment("img", "image", "big.png", 11 * 1024 * 1024)];
         assert_eq!(
-            validate_attachment_limits(&image).expect_err("image").message,
+            validate_attachment_limits(&image)
+                .expect_err("image")
+                .message,
             "Attachment 'big.png' is too large: got 11534336 bytes (maximum 10485760 bytes for an image)."
         );
         assert!(validate_attachment_limits(&[attachment("a", "file", "a.txt", 3)]).is_ok());
@@ -735,7 +767,12 @@ mod tests {
 
     #[test]
     fn pending_detection_uses_thread_segment() {
-        assert!(attachment_is_pending_upload(&attachment(&pending_id(), "file", "a.txt", 1)));
+        assert!(attachment_is_pending_upload(&attachment(
+            &pending_id(),
+            "file",
+            "a.txt",
+            1
+        )));
         assert!(!attachment_is_pending_upload(&attachment(
             "thread-1-00000000-0000-4000-8000-0000000000aa-txt",
             "file",
@@ -746,22 +783,21 @@ mod tests {
 
     #[tokio::test]
     async fn claim_copies_pending_and_extracts_missing_sidecar() {
+        let (config, dir) = test_config("copies");
+        let pending = pending_path(&config);
+        std::fs::write(&pending, b"abc").expect("write pending upload");
         let copied: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
         let removed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let fs = fs_deps(
-            std::collections::HashMap::from([(
-                format!("/attachments/{}", pending_id()),
-                3,
-            )]),
+            std::collections::HashMap::from([(pending, 3)]),
             copied.clone(),
             removed.clone(),
             std::collections::HashSet::new(),
         );
-        let ensure: EnsureExtractedFn = Arc::new(|path| {
-            Box::pin(async move { Some(format!("{path}.txt")) })
-        });
+        let ensure: EnsureExtractedFn =
+            Arc::new(|path| Box::pin(async move { Some(format!("{path}.txt")) }));
         let claimed = claim_pending_attachments(
-            &config(),
+            &config,
             &fs,
             &ensure,
             "thread-1",
@@ -774,29 +810,48 @@ mod tests {
         assert!(normalized.id.starts_with("thread-1-"), "{}", normalized.id);
         assert!(normalized.mime_type == "text/plain");
         assert_eq!(copied.lock().expect("lock").len(), 1);
-        assert!(claimed.claimed_paths.iter().any(|path| path.ends_with(".txt")), "{:?}", claimed.claimed_paths);
+        assert!(
+            claimed
+                .claimed_paths
+                .iter()
+                .any(|path| path.ends_with(".txt")),
+            "{:?}",
+            claimed.claimed_paths
+        );
         // Non-pending attachments pass through untouched.
         let plain = claim_pending_attachments(
-            &config(),
+            &config,
             &fs,
             &ensure,
             "thread-1",
-            &[attachment("thread-1-00000000-0000-4000-8000-0000000000aa-txt", "file", "a.txt", 3)],
+            &[attachment(
+                "thread-1-00000000-0000-4000-8000-0000000000aa-txt",
+                "file",
+                "a.txt",
+                3,
+            )],
         )
         .await
         .expect("plain");
         assert!(plain.claimed_paths.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
     async fn claim_rejects_duplicates_size_mismatch_and_missing() {
+        let (config, dir) = test_config("rejects");
         let copied: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
         let removed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let ensure: EnsureExtractedFn = Arc::new(|_| Box::pin(async { None }));
         // Duplicates.
-        let fs = fs_deps(std::collections::HashMap::new(), copied.clone(), removed.clone(), std::collections::HashSet::new());
+        let fs = fs_deps(
+            std::collections::HashMap::new(),
+            copied.clone(),
+            removed.clone(),
+            std::collections::HashSet::new(),
+        );
         let error = claim_pending_attachments(
-            &config(),
+            &config,
             &fs,
             &ensure,
             "thread-1",
@@ -809,9 +864,9 @@ mod tests {
         .expect_err("duplicate");
         assert_eq!(error.message, "Duplicate attachment ids are not allowed.");
 
-        // Missing file.
+        // Missing file on disk.
         let error = claim_pending_attachments(
-            &config(),
+            &config,
             &fs,
             &ensure,
             "thread-1",
@@ -819,17 +874,37 @@ mod tests {
         )
         .await
         .expect_err("missing");
-        assert_eq!(error.message, "Attachment 'a.txt' cannot be sent: attachment not found.");
+        assert_eq!(
+            error.message,
+            "Attachment 'a.txt' cannot be sent: attachment not found (removed or expired)."
+        );
+
+        // Staged file disappears before stat.
+        let pending = pending_path(&config);
+        std::fs::write(&pending, b"abc").expect("write pending upload");
+        let error = claim_pending_attachments(
+            &config,
+            &fs,
+            &ensure,
+            "thread-1",
+            &[attachment(&pending_id(), "file", "a.txt", 3)],
+        )
+        .await
+        .expect_err("stat");
+        assert_eq!(
+            error.message,
+            "Attachment 'a.txt' cannot be sent: attachment not found."
+        );
 
         // Size mismatch.
         let fs = fs_deps(
-            std::collections::HashMap::from([(format!("/attachments/{}", pending_id()), 99)]),
+            std::collections::HashMap::from([(pending, 99)]),
             copied.clone(),
             removed.clone(),
             std::collections::HashSet::new(),
         );
         let error = claim_pending_attachments(
-            &config(),
+            &config,
             &fs,
             &ensure,
             "thread-1",
@@ -837,7 +912,11 @@ mod tests {
         )
         .await
         .expect_err("size");
-        assert_eq!(error.message, "Attachment 'a.txt' cannot be sent: stored size does not match.");
+        assert_eq!(
+            error.message,
+            "Attachment 'a.txt' cannot be sent: stored size does not match."
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
