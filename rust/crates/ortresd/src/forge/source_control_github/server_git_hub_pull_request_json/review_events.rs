@@ -31,7 +31,7 @@ pub fn review_event(verdict: &str) -> Option<&'static str> {
 }
 
 /// `PullRequestReviewPosition`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum PullRequestReviewPosition {
     #[serde(rename = "added")]
@@ -546,7 +546,7 @@ pub fn to_review_decision_with_reviews(
         .unwrap_or(&[])
         .iter()
         .filter(|review| !review.is_minimized)
-        .map(|review| review.state.unwrap_or("").trim().to_uppercase())
+        .map(|review| review.state.as_deref().unwrap_or("").trim().to_uppercase())
         .collect();
     if states.contains("CHANGES_REQUESTED") {
         return Some("changes-requested".to_string());
@@ -567,7 +567,7 @@ pub fn to_review_decision(value: Option<&str>) -> Option<PullRequestReviewDecisi
 }
 
 /// `LabelFields`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LabelFields {
     pub name: Option<String>,
     pub color: Option<String>,
@@ -611,7 +611,7 @@ pub fn has_team_review_request(raw: Option<&[ReviewRequestFields]>) -> bool {
 }
 
 /// `CheckFields`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckFields {
     pub status: Option<String>,
     pub conclusion: Option<String>,
@@ -619,7 +619,7 @@ pub struct CheckFields {
 }
 
 pub fn to_check_status(raw: &CheckFields) -> PullRequestCheckStatus {
-    let status = raw.status.map(|s| s.trim().to_uppercase());
+    let status = raw.status.as_deref().map(|s| s.trim().to_uppercase());
     if let Some(status) = &status
         && status != "COMPLETED"
         && !status.is_empty()
@@ -628,7 +628,8 @@ pub fn to_check_status(raw: &CheckFields) -> PullRequestCheckStatus {
     }
     match raw
         .conclusion
-        .or(raw.state)
+        .as_deref()
+        .or(raw.state.as_deref())
         .unwrap_or("")
         .trim()
         .to_uppercase()
@@ -810,26 +811,31 @@ mod tests {
             is_minimized: false,
         }];
         assert_eq!(
-            to_review_decision_with_reviews(Some("APPROVED"), &requested).as_deref(),
+            to_review_decision_with_reviews(Some("APPROVED"), Some(requested.as_slice()))
+                .as_deref(),
             Some("approved")
         );
         assert_eq!(
-            to_review_decision_with_reviews(None, &approved).as_deref(),
+            to_review_decision_with_reviews(None, Some(approved.as_slice())).as_deref(),
             Some("approved")
         );
         assert_eq!(
-            to_review_decision_with_reviews(None, &requested).as_deref(),
+            to_review_decision_with_reviews(None, Some(requested.as_slice())).as_deref(),
             Some("changes-requested")
         );
         assert_eq!(
-            to_review_decision_with_reviews(Some("REVIEW_REQUIRED"), &approved).as_deref(),
+            to_review_decision_with_reviews(Some("REVIEW_REQUIRED"), Some(approved.as_slice()))
+                .as_deref(),
             Some("review-required")
         );
         let hidden = vec![LatestReviewFields {
             state: Some("APPROVED".to_string()),
             is_minimized: true,
         }];
-        assert_eq!(to_review_decision_with_reviews(None, &hidden), None);
+        assert_eq!(
+            to_review_decision_with_reviews(None, Some(hidden.as_slice())),
+            None
+        );
         assert_eq!(to_review_decision_with_reviews(None, None), None);
     }
 
