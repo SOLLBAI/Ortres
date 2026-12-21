@@ -270,6 +270,8 @@ mod provider {
     }
     #[path = "document_text.rs"]
     pub mod document_text;
+    #[path = "event_ndjson_logger/mod.rs"]
+    pub mod event_ndjson_logger;
     #[path = "project_settings_override_sweep.rs"]
     pub mod project_settings_override_sweep;
     #[path = "provider_compatibility.rs"]
