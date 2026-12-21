@@ -48,11 +48,7 @@ impl ForgejoCli {
         self.execute(ForgejoExecuteInput {
             command: Some("fj".to_owned()),
             cwd: self.home.clone(),
-            args: vec![
-                "--host".to_owned(),
-                login.url.clone(),
-                "whoami".to_owned(),
-            ],
+            args: vec!["--host".to_owned(), login.url.clone(), "whoami".to_owned()],
             ..Default::default()
         })
         .await?;
@@ -90,16 +86,12 @@ impl ForgejoCli {
             .iter()
             .find(|item| trim_trailing_slashes(&item.url) == trim_trailing_slashes(base_url));
         let Some(login) = login else {
-            return Err(ForgejoCliError::new(
-                "fj",
-                cwd,
-                "fj has no credentials for this server.",
-            )
-            .with_reason("authentication"));
+            return Err(
+                ForgejoCliError::new("fj", cwd, "fj has no credentials for this server.")
+                    .with_reason("authentication"),
+            );
         };
-        let token = self
-            .authenticate_fj(cwd, login, now_ms, auth_lock)
-            .await?;
+        let token = self.authenticate_fj(cwd, login, now_ms, auth_lock).await?;
         let current_user = self
             .request_fj(
                 cwd,
@@ -110,15 +102,16 @@ impl ForgejoCli {
                 None,
             )
             .await?;
-        let user: Result<String, ()> = serde_json::from_str::<serde_json::Value>(&current_user.stdout)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("login")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned)
-            })
-            .ok_or(());
+        let user: Result<String, ()> =
+            serde_json::from_str::<serde_json::Value>(&current_user.stdout)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("login")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
+                .ok_or(());
         match user {
             Ok(login) if !login.trim().is_empty() => Ok(login),
             _ => Err(ForgejoCliError::new(
@@ -188,8 +181,12 @@ impl ForgejoCli {
                 })
                 .await
                 .map_err(|cause| {
-                    ForgejoCliError::new("gt", cwd, "Could not resolve the Forgejo repository remote.")
-                        .with_cause(serde_json::to_string(&cause).unwrap_or_default())
+                    ForgejoCliError::new(
+                        "gt",
+                        cwd,
+                        "Could not resolve the Forgejo repository remote.",
+                    )
+                    .with_cause(serde_json::to_string(&cause).unwrap_or_default())
                 })?;
             if host.is_some() {
                 let host_lower = host.unwrap().to_lowercase();
@@ -231,7 +228,11 @@ impl ForgejoCli {
         {
             remote = Some(ForgejoRemote {
                 host: host_value.to_lowercase(),
-                hostname: host_value.split(':').next().unwrap_or(host_value).to_string(),
+                hostname: host_value
+                    .split(':')
+                    .next()
+                    .unwrap_or(host_value)
+                    .to_string(),
                 ssh: false,
                 path: remote.map(|r| r.path).unwrap_or_default(),
             });
@@ -255,9 +256,8 @@ impl ForgejoCli {
             .list_logins(cwd, "fj", scheme_remote_url_owned.as_deref())
             .await?;
         let requested_host = host.or(context_requested_host);
-        let match_host_only = host_only
-            || (host.is_some()
-                && remote.as_ref().is_none_or(|r| r.path.is_empty()));
+        let match_host_only =
+            host_only || (host.is_some() && remote.as_ref().is_none_or(|r| r.path.is_empty()));
         let select_login = |logins: &[ForgejoLogin]| -> Option<ForgejoLogin> {
             match &remote {
                 Some(remote) => match_forgejo_login(
@@ -369,12 +369,7 @@ impl ForgejoCli {
             .or_else(|| remote.as_ref().map(|r| r.path.clone()))
             .unwrap_or_default();
         let base_path = parse_url(&login.url)
-            .map(|parsed| {
-                parsed
-                    .pathname
-                    .trim_matches('/')
-                    .to_string()
-            })
+            .map(|parsed| parsed.pathname.trim_matches('/').to_string())
             .unwrap_or_default();
         let relative_path = if !base_path.is_empty()
             && path.split('/').count() > 2
@@ -389,9 +384,7 @@ impl ForgejoCli {
             .unwrap_or(&strip_pulls_segment(&relative_path))
             .to_string();
         if command == "fj" && !repository_path.contains('/') {
-            let user = self
-                .get_account(cwd, &login.url, auth_lock, now_ms)
-                .await?;
+            let user = self.get_account(cwd, &login.url, auth_lock, now_ms).await?;
             login.user = user;
         }
         let repository = if repository_path.contains('/') {
@@ -464,9 +457,9 @@ impl ForgejoCli {
         body: Option<&serde_json::Value>,
         auth_lock: &Arc<tokio::sync::Mutex<()>>,
         now_ms: u128,
-    ) -> Result<crate::server_source_control_host::SourceControlProcessOutput, ForgejoCliError> {
-        let host_only = path.trim_start_matches('/') == "user"
-            && method.is_none_or(|m| m == "GET");
+    ) -> Result<crate::server_source_control_host::SourceControlProcessOutput, ForgejoCliError>
+    {
+        let host_only = path.trim_start_matches('/') == "user" && method.is_none_or(|m| m == "GET");
         let repository = self
             .resolve_target(
                 cwd,
@@ -483,12 +476,10 @@ impl ForgejoCli {
             .await?;
         let stdin = match body {
             None => None,
-            Some(value) => Some(
-                super::encode_api_body(value).map_err(|cause| {
-                    ForgejoCliError::new("gt", cwd, "Could not encode the Forgejo request body.")
-                        .with_cause(cause)
-                })?,
-            ),
+            Some(value) => Some(super::encode_api_body(value).map_err(|cause| {
+                ForgejoCliError::new("gt", cwd, "Could not encode the Forgejo request body.")
+                    .with_cause(cause)
+            })?),
         };
         let mut api_path = path.trim_start_matches('/').to_string();
         if let Some(input_repository) = repository_input
@@ -535,7 +526,14 @@ impl ForgejoCli {
                 .with_reason("authentication"));
             };
             return self
-                .request_fj(cwd, &repository.base_url, &token, &api_path, method, stdin.as_deref())
+                .request_fj(
+                    cwd,
+                    &repository.base_url,
+                    &token,
+                    &api_path,
+                    method,
+                    stdin.as_deref(),
+                )
                 .await;
         }
         let mut args: Vec<String> = vec![
@@ -575,7 +573,8 @@ impl ForgejoCli {
         if status_value == 0 || status_value >= 400 {
             let body_text = result.stdout.trim().to_string();
             let detail = if status_value == 401 || status_value == 403 {
-                "Forgejo denied access. Check this server's `gt auth` credentials and permissions.".to_string()
+                "Forgejo denied access. Check this server's `gt auth` credentials and permissions."
+                    .to_string()
             } else if status_value == 404 {
                 "Forgejo repository or pull request was not found.".to_string()
             } else if status_value == 429 {
@@ -700,8 +699,18 @@ fn encode_uri_component(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*'
-            | b'\'' | b'(' | b')' => out.push(byte as char),
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -716,20 +725,27 @@ mod tests {
     #[test]
     fn fetch_lines_parse_promisor_suffixes() {
         assert_eq!(
-            parse_fetch_line("origin https://git.example.com/a/b.git (fetch) [blob:none]").as_deref(),
+            parse_fetch_line("origin https://git.example.com/a/b.git (fetch) [blob:none]")
+                .as_deref(),
             Some("https://git.example.com/a/b.git")
         );
         assert_eq!(
             parse_fetch_line("origin https://git.example.com/a/b.git (fetch)").as_deref(),
             Some("https://git.example.com/a/b.git")
         );
-        assert_eq!(parse_fetch_line("origin ssh://git@git.example.com/a/b (fetch)"), None);
+        assert_eq!(
+            parse_fetch_line("origin ssh://git@git.example.com/a/b (fetch)"),
+            None
+        );
         assert_eq!(parse_fetch_line("garbage line"), None);
     }
 
     #[test]
     fn pulls_segments_and_owner_repo_checks() {
-        assert_eq!(strip_pulls_segment("owner/repo/pulls/42/files?x=1"), "owner/repo");
+        assert_eq!(
+            strip_pulls_segment("owner/repo/pulls/42/files?x=1"),
+            "owner/repo"
+        );
         assert_eq!(strip_pulls_segment("owner/repo"), "owner/repo");
         assert_eq!(strip_pulls_segment("owner/pulls/abc"), "owner/pulls/abc");
         assert!(is_owner_repo("owner/repo"));
@@ -748,9 +764,18 @@ mod tests {
 
     #[test]
     fn trailing_slash_trimming_matches_the_ts_replace() {
-        assert_eq!(trim_trailing_slashes("https://git.example.com/"), "https://git.example.com");
-        assert_eq!(trim_trailing_slashes("https://git.example.com///"), "https://git.example.com");
-        assert_eq!(trim_trailing_slashes("https://git.example.com"), "https://git.example.com");
+        assert_eq!(
+            trim_trailing_slashes("https://git.example.com/"),
+            "https://git.example.com"
+        );
+        assert_eq!(
+            trim_trailing_slashes("https://git.example.com///"),
+            "https://git.example.com"
+        );
+        assert_eq!(
+            trim_trailing_slashes("https://git.example.com"),
+            "https://git.example.com"
+        );
     }
 
     #[test]
