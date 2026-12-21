@@ -132,6 +132,16 @@ pub mod runtime_instructions;
 pub mod semver;
 #[path = "provider_acp/server_acp_session_router/mod.rs"]
 pub mod server_acp_session_router;
+#[path = "provider_pi/server_adapter_discovery_fork.rs"]
+pub mod server_adapter_discovery_fork;
+#[path = "provider_pi/server_adapter_extension_ui.rs"]
+pub mod server_adapter_extension_ui;
+#[path = "provider_pi/server_adapter_prompt_resolution.rs"]
+pub mod server_adapter_prompt_resolution;
+#[path = "provider_pi/server_adapter_session_events.rs"]
+pub mod server_adapter_session_events;
+#[path = "provider_pi/server_adapter_stream.rs"]
+pub mod server_adapter_stream;
 #[path = "provider_pi/server_adapter_tool_output.rs"]
 pub mod server_adapter_tool_output;
 #[path = "provider_core/server_attachment_prompt.rs"]
