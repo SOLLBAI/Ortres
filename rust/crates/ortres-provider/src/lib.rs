@@ -199,6 +199,8 @@ mod provider_opencode {
     pub mod server_provider_error_message;
     pub mod server_tool_items;
     pub mod server_usage_limits;
+    #[path = "server_v2_open_code2_client.rs"]
+    pub mod server_v2_open_code2_client;
     pub mod server_v2_usage_limits;
     pub mod server_version_probe;
     pub mod settings;
