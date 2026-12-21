@@ -28,7 +28,7 @@ const titles = (name: string) =>
     .all()
     .map((item) => item.element().querySelector("p")?.textContent);
 
-it("shows the deputy's tasks as a board, filters them and folds answers", async () => {
+it("shows the deputy's tasks as a board, with card actions in a menu, and folds answers", async () => {
   const deputy = createAgent({ name: "1" });
   const two = createAgent({ name: "2" });
   const three = createAgent({ name: "3" });
@@ -91,17 +91,20 @@ it("shows the deputy's tasks as a board, filters them and folds answers", async 
     .toBeVisible();
   await expect.element(page.getByText("The user's own request")).not.toBeInTheDocument();
 
-  await userEvent.click(screen.getByRole("button", { name: "Send this task to 3" }));
+  // The board has no filter tabs: the columns are the filter.
+  expect(screen.container.querySelector('[role="tab"]')).toBeNull();
+  // A To do card keeps its buttons in its menu.
+  await expect
+    .element(screen.getByRole("button", { name: "Send this task to 3" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Actions for Greet the user in Vietnamese" }),
+  );
+  await userEvent.click(page.getByRole("menuitem", { name: "Send this task to 3" }));
   expect(onSendTask).toHaveBeenCalledWith(expect.objectContaining({ id: "t3" }));
 
   await userEvent.click(screen.getByRole("button", { name: "Show answer" }));
   await expect.element(page.getByRole("button", { name: "Show less" })).toBeVisible();
-
-  // A filter keeps only the columns it has cards for.
-  await userEvent.click(screen.getByRole("tab", { name: /Finished/ }));
-  await expect.element(page.getByRole("region", { name: "To do" })).not.toBeInTheDocument();
-  await expect.element(page.getByRole("region", { name: "Done" })).toBeVisible();
-  await userEvent.click(screen.getByRole("tab", { name: /All/ }));
 
   await userEvent.click(screen.getByRole("button", { name: /@2/ }));
   await expect.element(page.getByText("Greet the user in Vietnamese")).not.toBeInTheDocument();
@@ -167,8 +170,10 @@ it("gives each card a palette status dot: grey with no name in To do, pulsing wi
   expect(running.className).toContain("motion-safe:animate-status-pulse");
   expect(getComputedStyle(running).animationName).toBe("status-pulse");
   expect(card("Build the board").querySelector("[data-assignee]")?.textContent).toContain(
-    "@Builder",
+    "Builder",
   );
+  // The name is followed by what they are doing, in the running color; no timer.
+  expect(card("Build the board").textContent).toContain("working");
   // The issue number leads the title.
   expect(card("Build the board").querySelector("p")?.textContent).toBe("#3749Build the board");
 
@@ -253,7 +258,7 @@ it("shows the newest Done cards first and the rest on request", async () => {
   expect(titles("Done")).toHaveLength(done.length);
 });
 
-it("counts a held stopped run as Stopped, not Active, and puts it under Needs you", async () => {
+it("puts a held stopped run under Needs you, not Working", async () => {
   const deputy = createAgent({ name: "1" });
   const two = createAgent({ name: "2" });
   const three = createAgent({ name: "3" });
@@ -290,25 +295,11 @@ it("counts a held stopped run as Stopped, not Active, and puts it under Needs yo
     </div>,
   );
 
-  // Only the two live runs count as Active; the held ones wait under Needs you.
-  await expect.element(page.getByRole("tab", { name: /All 5/ })).toBeVisible();
-  await expect.element(page.getByRole("tab", { name: /Queue 0/ })).toBeVisible();
-  await expect.element(page.getByRole("tab", { name: /Active 2/ })).toBeVisible();
-  await expect.element(page.getByRole("tab", { name: /Stopped 2/ })).toBeVisible();
-  await expect.element(page.getByRole("tab", { name: /Finished 1/ })).toBeVisible();
+  // Only the two live runs are Working; the held ones wait under Needs you.
+  await expect.element(screen.getByText("Held one")).toBeVisible();
   expect([...titles("Needs you")].sort()).toEqual(["Held one", "Held two"]);
   expect(titles("Working")).toEqual(["Live one", "Live two"]);
-
-  await userEvent.click(screen.getByRole("tab", { name: /Stopped/ }));
-  await expect.element(page.getByText("Held one")).toBeVisible();
-  await expect.element(page.getByText("Held two")).toBeVisible();
-  await expect.element(page.getByText("Live one")).not.toBeInTheDocument();
-  await expect.element(page.getByText("Done one")).not.toBeInTheDocument();
-
-  await userEvent.click(screen.getByRole("tab", { name: /Active/ }));
-  await expect.element(page.getByText("Live one")).toBeVisible();
-  await expect.element(page.getByText("Held one")).not.toBeInTheDocument();
-  await expect.element(page.getByRole("region", { name: "Needs you" })).not.toBeInTheDocument();
+  expect(titles("Done")).toEqual(["Done one"]);
 });
 
 it("maps held running tasks to stopped for display and activity", () => {
@@ -333,7 +324,7 @@ it("maps held running tasks to stopped for display and activity", () => {
   expect(isActiveTask(done, new Set(["done"]))).toBe(false);
 });
 
-it("counts only running tasks as Active, not a run stopped for Continue", async () => {
+it("puts a run stopped for Continue under Needs you with what it did so far", async () => {
   const deputy = createAgent({ name: "1" });
   const two = createAgent({ name: "2" });
   const base = {
@@ -364,20 +355,13 @@ it("counts only running tasks as Active, not a run stopped for Continue", async 
     </div>,
   );
 
-  await expect.element(screen.getByRole("tab", { name: "Active 1" })).toBeVisible();
-  await expect.element(screen.getByRole("tab", { name: "Stopped 1" })).toBeVisible();
-  await expect.element(screen.getByRole("region", { name: "Needs you" })).toBeVisible();
-  await userEvent.click(screen.getByRole("tab", { name: /Stopped/ }));
   await expect.element(screen.getByText("Stopped work waiting for Continue")).toBeVisible();
-  await expect.element(screen.getByText("Still running work")).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("tab", { name: /Active/ }));
-  await expect.element(screen.getByText("Still running work")).toBeVisible();
-  await expect
-    .element(screen.getByText("Stopped work waiting for Continue"))
-    .not.toBeInTheDocument();
+  expect(titles("Working")).toEqual(["Still running work"]);
+  expect(titles("Needs you")).toEqual(["Stopped work waiting for Continue"]);
+  await expect.element(screen.getByRole("button", { name: "Show work so far" })).toBeVisible();
 });
 
-it("shows the Finished tab in full and lists ended work newest first", async () => {
+it("lists ended work newest first", async () => {
   const deputy = createAgent({ name: "1" });
   const two = createAgent({ name: "2" });
   const finished = (
@@ -416,24 +400,9 @@ it("shows the Finished tab in full and lists ended work newest first", async () 
     </div>,
   );
 
-  await expect.element(page.getByRole("tab", { name: /Finished/ })).toBeVisible();
-  const tab = screen.getByRole("tab", { name: /Finished/ });
-  const label = tab.element().querySelector("span");
-  // A cut label reports a wider scroll box than its visible box.
-  expect(label!.scrollWidth).toBeLessThanOrEqual(label!.clientWidth);
-
-  await userEvent.click(tab);
+  await expect.element(screen.getByText("Done newer")).toBeVisible();
   expect(titles("Done")).toEqual(["Done newer", "Done older"]);
-  expect(titles("Needs you")).toEqual(["Failed newer", "Failed older"]);
-
-  // Stopped work has its own tab and is not part of the Finished filter.
-  await expect.element(page.getByRole("tab", { name: /Stopped 2/ })).toBeVisible();
-  await userEvent.click(screen.getByRole("tab", { name: /Stopped/ }));
-  expect(titles("Needs you")).toEqual(["Stopped newer", "Stopped older"]);
-  expect(titles("Done")).toEqual([]);
-
-  // Under All, Needs you holds stopped and failed work, newest first.
-  await userEvent.click(screen.getByRole("tab", { name: /All/ }));
+  // Needs you holds stopped and failed work, newest first.
   expect(titles("Needs you")).toEqual([
     "Failed newer",
     "Stopped newer",
@@ -442,7 +411,7 @@ it("shows the Finished tab in full and lists ended work newest first", async () 
   ]);
 });
 
-it("has a Queue tab that lists waiting work in dispatch order and lets the user edit it", async () => {
+it("lists waiting work in To do in dispatch order and lets the user add and edit cards", async () => {
   const deputy = createAgent({ name: "1" });
   const two = createAgent({ name: "2" });
   const three = createAgent({ name: "3" });
@@ -491,14 +460,17 @@ it("has a Queue tab that lists waiting work in dispatch order and lets the user 
     </div>,
   );
 
-  await userEvent.click(screen.getByRole("tab", { name: /Queue/ }));
   await expect.element(screen.getByText("Fix the login bug")).toBeVisible();
-  await expect.element(screen.getByText("Write the API")).toBeVisible();
-  await expect.element(screen.getByText("Working now")).not.toBeInTheDocument();
+  // Urgent work goes out first.
+  expect(titles("To do")).toEqual(["Fix the login bug", "Write the API"]);
+  expect(titles("Working")).toEqual(["Working now"]);
 
-  await userEvent.click(screen.getByRole("button", { name: "Make hot urgent" }));
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Fix the login bug" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Make hot urgent" }));
   expect(onQueueOps).toHaveBeenCalledWith([{ kind: "edit", key: "hot", urgent: false }]);
 
+  await expect.element(screen.getByLabelText("Queue task")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Add card" }));
   await userEvent.type(screen.getByLabelText("Queue task"), "Ship the release notes");
   await userEvent.click(screen.getByRole("button", { name: "Add" }));
   expect(onQueueOps).toHaveBeenCalledWith([
@@ -510,29 +482,40 @@ it("has a Queue tab that lists waiting work in dispatch order and lets the user 
   ]);
 });
 
-it("sends a queued task to the member it is for, not the first in the list", async () => {
+it("lists the member a card is for first under Send now, then idle members", async () => {
   const deputy = createAgent({ name: "1" });
-  const first = createAgent({ name: "A" });
-  const target = createAgent({ name: "B" });
+  const busy = createAgent({ name: "A", status: "running" });
+  const idle = createAgent({ name: "B" });
+  const target = createAgent({ name: "C", status: "running" });
   const onQueueOps = vi.fn();
+  const queued = (
+    id: string,
+    title: string,
+    queue: NonNullable<WorkspaceTask["queue"]>,
+  ): WorkspaceTask => ({
+    id,
+    agentId: deputy.id,
+    title,
+    status: "queued",
+    progress: 0,
+    startedAt: AT,
+    finishedAt: null,
+    result: "",
+    assignedBy: deputy.id,
+    queue,
+  });
   await using screen = await render(
     <div className="flex h-[640px] w-[1200px] flex-col">
       <TeamTasksPanel
         tasks={[
-          {
-            id: "q1",
-            agentId: deputy.id,
-            title: "Review the payment flow",
-            status: "queued",
-            progress: 0,
-            startedAt: AT,
-            finishedAt: null,
-            result: "",
-            assignedBy: deputy.id,
-            queue: { groupId: "team-a", key: "pay", pool: [target.id] },
-          },
+          queued("q1", "Review the payment flow", {
+            groupId: "team-a",
+            key: "pay",
+            pool: [target.id],
+          }),
+          queued("q2", "Write the API", { groupId: "team-a", key: "api", manual: true }),
         ]}
-        members={[first, target]}
+        members={[busy, idle, target]}
         deputyName="1"
         managerId={deputy.id}
         onSendTask={vi.fn()}
@@ -541,53 +524,24 @@ it("sends a queued task to the member it is for, not the first in the list", asy
     </div>,
   );
 
-  await userEvent.click(screen.getByRole("tab", { name: /Queue/ }));
+  // Who may take each card, the manual one included.
+  const todo = screen.container.querySelector('section[data-column="todo"]')?.textContent ?? "";
+  expect(todo).toContain("For @C");
+  expect(todo).toContain("Manual");
+  expect(todo).not.toContain("Any member");
 
-  expect((screen.getByLabelText("Send pay now to").element() as HTMLSelectElement).value).toBe(
-    target.id,
+  await userEvent.click(
+    screen.getByRole("button", { name: "Actions for Review the payment flow" }),
   );
-  await userEvent.click(screen.getByRole("button", { name: "Send pay now" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Send pay now to" }));
+  await expect.element(page.getByRole("menuitem", { name: "@C" })).toBeVisible();
+  const order = page
+    .getByRole("menuitem")
+    .all()
+    .flatMap((item) => item.element().textContent?.match(/@\w+$/)?.[0] ?? []);
+  expect(order).toEqual(["@C", "@B", "@A"]);
+  await userEvent.click(page.getByRole("menuitem", { name: "@C" }));
   expect(onQueueOps).toHaveBeenCalledWith([{ kind: "send", key: "pay", to: target.name }]);
-});
-
-it("defaults an open task's Send now to the first idle member", async () => {
-  const deputy = createAgent({ name: "1" });
-  const idle = createAgent({ name: "A" });
-  const busy = createAgent({ name: "B", status: "running" });
-  const onQueueOps = vi.fn();
-  await using screen = await render(
-    <div className="flex h-[640px] w-[1200px] flex-col">
-      <TeamTasksPanel
-        tasks={[
-          {
-            id: "q1",
-            agentId: deputy.id,
-            title: "Write the API",
-            status: "queued",
-            progress: 0,
-            startedAt: AT,
-            finishedAt: null,
-            result: "",
-            assignedBy: deputy.id,
-            queue: { groupId: "team-a", key: "api" },
-          },
-        ]}
-        members={[busy, idle]}
-        deputyName="1"
-        managerId={deputy.id}
-        onSendTask={vi.fn()}
-        onQueueOps={onQueueOps}
-      />
-    </div>,
-  );
-
-  await userEvent.click(screen.getByRole("tab", { name: /Queue/ }));
-
-  expect((screen.getByLabelText("Send api now to").element() as HTMLSelectElement).value).toBe(
-    idle.id,
-  );
-  await userEvent.click(screen.getByRole("button", { name: "Send api now" }));
-  expect(onQueueOps).toHaveBeenCalledWith([{ kind: "send", key: "api", to: idle.name }]);
 });
 
 it("offers Mark done for running and stopped tasks when writable", async () => {
@@ -625,12 +579,14 @@ it("offers Mark done for running and stopped tasks when writable", async () => {
     </div>,
   );
 
+  // Needs you keeps its actions on the card; a working card has them in its menu.
   const buttons = screen.getByRole("button", { name: "Mark task as done" }).all();
-  expect(buttons).toHaveLength(2);
+  expect(buttons).toHaveLength(1);
   await userEvent.click(buttons[0]!);
-  expect(onCompleteTask).toHaveBeenCalledWith(running);
-  await userEvent.click(buttons[1]!);
   expect(onCompleteTask).toHaveBeenCalledWith(stopped);
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Running review" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Mark task as done" }));
+  expect(onCompleteTask).toHaveBeenCalledWith(running);
 
   await using readOnlyScreen = await render(
     <div className="flex h-[640px] w-[1200px] flex-col">
@@ -645,6 +601,7 @@ it("offers Mark done for running and stopped tasks when writable", async () => {
     </div>,
   );
   expect(readOnlyScreen.getByRole("button", { name: "Mark task as done" }).all()).toHaveLength(0);
+  expect(readOnlyScreen.getByRole("button", { name: /^Actions for/ }).all()).toHaveLength(0);
 });
 
 it("puts a card where the team chat moved it, once, with its number and parent", async () => {
@@ -711,9 +668,11 @@ it("puts a card where the team chat moved it, once, with its number and parent",
     .toBeVisible();
   const checking = screen.container.querySelector('section[data-column="checking"]');
   const text = checking?.textContent ?? "";
-  expect(text).toContain("#2Fix the login");
-  expect(text).toContain("@Reviewer");
-  expect(titles("Checking")).toEqual(["↳ #1 Login polish"]);
+  expect(text).toContain("↳ #1 Login polish");
+  expect(text).toContain("Reviewer");
+  expect(text).toContain("reviewing");
+  expect(text).toContain("Done by @Dev");
+  expect(titles("Checking")).toEqual(["Fix the login"]);
   expect(titles("Done")).toEqual([]);
   await expect.element(page.getByText("#2", { exact: true })).toBeVisible();
 });
