@@ -922,7 +922,7 @@ mod tests {
             auth_prefix_bytes(),
             ANTIGRAVITY_AUTH_STDOUT_PREFIX.as_bytes()
         );
-        assert_eq!(max_browser_helper_line_length(), 16_384 + 53 + 2);
+        assert_eq!(max_browser_helper_line_length(), 16_384 + 56 + 2);
         assert_eq!(
             decode_url("https://example.test/x").expect("url"),
             "https://example.test/x"
