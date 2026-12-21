@@ -55,7 +55,7 @@ fn main() -> Result<ExitCode> {
         }
         entries.sort();
         let module_name = module_file(module);
-        let standalone = (module == &"server").then(|| rust.join("schema/types"));
+        let _standalone = (module == &"server").then(|| rust.join("schema/types"));
         // Standalone schemas live under `schema/types/<module>/` and generate
         // into that module only, so server and preview types never mix.
         let standalone = matches!(*module, "server" | "preview")
@@ -581,6 +581,7 @@ fn rustfmt(text: &str) -> Result<String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use serde_json::json;

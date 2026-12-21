@@ -52,6 +52,7 @@ pub trait ManagedServerProvider: Send + Sync {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use std::sync::{Arc, Mutex};
 
@@ -123,7 +124,7 @@ mod tests {
             ..FakeProvider::default()
         };
         assert_eq!(fake.is_awaiting_first_check().await, None);
-        assert_eq!(fake.refresh_usage().await, None);
+        assert!(fake.refresh_usage().await.is_none());
     }
 
     #[tokio::test]

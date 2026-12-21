@@ -18,10 +18,12 @@ pub struct ProviderMaintenanceCommandAction {
 }
 
 /// An owned future resolving the latest version (`lookupLatestVersion`'s effect).
+/// `(current, latest)` comparison, by sign like the TS number return.
+pub type CompareVersions = Box<dyn Fn(&str, &str) -> i64 + Send + Sync>;
+
 pub type LookupLatestVersion = Pin<Box<dyn Future<Output = Option<String>> + Send>>;
 
 /// `ProviderMaintenanceCapabilities`.
-#[derive(Clone)]
 pub struct ProviderMaintenanceCapabilities {
     /// `ProviderDriverKind`; the kind is a bare slug in Rust ports (no generated type).
     pub provider: String,
@@ -36,7 +38,7 @@ pub struct ProviderMaintenanceCapabilities {
     /// Separates installer release channels that share an update command.
     pub latest_version_cache_key: Option<String>,
     /// `(current, latest)` version comparison, by sign like the TS number return.
-    pub compare_versions: Option<Box<dyn Fn(&str, &str) -> i64 + Send + Sync>>,
+    pub compare_versions: Option<CompareVersions>,
     /// Resolved executable path for advisories when no update command is proven.
     pub install_path: Option<String>,
     /// Displayed for manual updates; never executed by Ortres.
@@ -67,6 +69,7 @@ impl std::fmt::Debug for ProviderMaintenanceCapabilities {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use std::collections::HashMap;
 
