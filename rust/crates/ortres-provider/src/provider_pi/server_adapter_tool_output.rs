@@ -170,16 +170,11 @@ pub fn pi_tool_output(result: &Value, tool_name: &str) -> Option<Value> {
         .unwrap_or(false);
     let is_mcp_result =
         tool_name.starts_with("mcp__") && has_server && has_tool && structured_content_is_array;
-    if is_mcp_result
-        && let Some(inner) = structured
-            .as_ref()
-            .and_then(|value| pi_record_field(value, "structuredContent"))
-            .cloned()
-    {
-        structured = Some(inner);
     if is_mcp_result {
         // `structured = recordField(structured, "structuredContent")` — absent inner field clears it.
         structured = structured
+            .as_ref()
+            .and_then(|value| pi_record_field(value, "structuredContent"))
             .cloned();
     }
     if let Some(Value::String(text)) = &structured
@@ -357,7 +352,6 @@ mod tests {
         // and the content envelope is kept instead of collapsing to text.
         assert_eq!(
             pi_tool_output(&result, "mcp__t3-code__preview_snapshot"),
-            Some(json!("firstsecond"))
             Some(json!({
                 "content": [
                     {"type": "text", "text": "first"},
@@ -366,7 +360,6 @@ mod tests {
             }))
         );
     }
-
     // TS: "bounds structured values" (adapter.test.ts lines 3704-3758).
     #[test]
     fn bounds_structured_values() {
