@@ -225,7 +225,10 @@ impl AzureDevOpsCommandFailedError {
         message("execute", self.detail())
     }
 
-    pub fn from_vcs_error(context: AzureDevOpsCommandContext, cause: &VcsError) -> AzureDevOpsCliError {
+    pub fn from_vcs_error(
+        context: AzureDevOpsCommandContext,
+        cause: &VcsError,
+    ) -> AzureDevOpsCliError {
         if cause.tag.as_deref() == Some("VcsProcessSpawnError")
             && cause.spawn_not_found == Some(true)
             && cause.spawn_path.as_deref() != Some(context.cwd.as_str())
@@ -236,13 +239,19 @@ impl AzureDevOpsCommandFailedError {
         if cause.tag.as_deref() == Some("VcsProcessExitError") {
             match cause.failure_kind.as_deref() {
                 Some("authentication") => {
-                    return AzureDevOpsCliError::Authentication(AzureDevOpsCliAuthenticationError { context });
+                    return AzureDevOpsCliError::Authentication(
+                        AzureDevOpsCliAuthenticationError { context },
+                    );
                 }
                 Some("rate-limited") => {
-                    return AzureDevOpsCliError::RateLimit(AzureDevOpsCliRateLimitError { context });
+                    return AzureDevOpsCliError::RateLimit(AzureDevOpsCliRateLimitError {
+                        context,
+                    });
                 }
                 Some("not-found") => {
-                    return AzureDevOpsCliError::NotFound(AzureDevOpsPullRequestNotFoundError { context });
+                    return AzureDevOpsCliError::NotFound(AzureDevOpsPullRequestNotFoundError {
+                        context,
+                    });
                 }
                 _ => {}
             }
@@ -256,7 +265,11 @@ impl AzureDevOpsCommandFailedError {
 pub struct VcsError {
     #[serde(rename = "_tag", default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
-    #[serde(rename = "failureKind", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "failureKind",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub failure_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawn_not_found: Option<bool>,
@@ -509,9 +522,21 @@ mod tests {
         }
 
         for (kind, expected_tag, expected_detail) in [
-            ("authentication", "AzureDevOpsCliAuthenticationError", "Azure DevOps CLI is not authenticated. Run `az devops login` and retry."),
-            ("rate-limited", "AzureDevOpsCliRateLimitError", "Azure DevOps API rate limit exceeded."),
-            ("not-found", "AzureDevOpsPullRequestNotFoundError", "Pull request not found. Check the PR number or URL and try again."),
+            (
+                "authentication",
+                "AzureDevOpsCliAuthenticationError",
+                "Azure DevOps CLI is not authenticated. Run `az devops login` and retry.",
+            ),
+            (
+                "rate-limited",
+                "AzureDevOpsCliRateLimitError",
+                "Azure DevOps API rate limit exceeded.",
+            ),
+            (
+                "not-found",
+                "AzureDevOpsPullRequestNotFoundError",
+                "Pull request not found. Check the PR number or URL and try again.",
+            ),
         ] {
             let error = AzureDevOpsCommandFailedError::from_vcs_error(
                 command_context(),
@@ -539,10 +564,14 @@ mod tests {
             output_length: 12,
             cause: None,
         };
-        let list = AzureDevOpsCliError::PullRequestListDecode(AzureDevOpsPullRequestListDecodeError {
-            context: context.clone(),
-        });
-        assert_eq!(list.detail(), "Azure DevOps CLI returned invalid PR list JSON.");
+        let list =
+            AzureDevOpsCliError::PullRequestListDecode(AzureDevOpsPullRequestListDecodeError {
+                context: context.clone(),
+            });
+        assert_eq!(
+            list.detail(),
+            "Azure DevOps CLI returned invalid PR list JSON."
+        );
         assert_eq!(
             list.message(),
             "Azure DevOps CLI failed in listPullRequests: Azure DevOps CLI returned invalid PR list JSON."
@@ -559,10 +588,15 @@ mod tests {
                 operation: operation.to_string(),
                 context: context.clone(),
             });
-            assert_eq!(repo.detail(), "Azure DevOps CLI returned invalid repository JSON.");
+            assert_eq!(
+                repo.detail(),
+                "Azure DevOps CLI returned invalid repository JSON."
+            );
             assert_eq!(
                 repo.message(),
-                format!("Azure DevOps CLI failed in {operation}: Azure DevOps CLI returned invalid repository JSON.")
+                format!(
+                    "Azure DevOps CLI failed in {operation}: Azure DevOps CLI returned invalid repository JSON."
+                )
             );
         }
     }

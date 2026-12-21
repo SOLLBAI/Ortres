@@ -89,13 +89,13 @@ mod forge {
     }
     pub mod source_control_azure_devops {
         pub mod server_azure_dev_ops_change_request_template;
+        #[path = "server_azure_dev_ops_cli/mod.rs"]
+        pub mod server_azure_dev_ops_cli;
         #[path = "server_azure_dev_ops_issue_json/mod.rs"]
         pub mod server_azure_dev_ops_issue_json;
         #[path = "server_azure_dev_ops_issue_json/to_reactions.rs"]
         pub mod server_azure_dev_ops_issue_json_to_reactions;
         pub mod server_azure_dev_ops_pull_requests;
-        #[path = "server_azure_dev_ops_cli/mod.rs"]
-        pub mod server_azure_dev_ops_cli;
         pub mod shared_icon;
     }
     pub mod source_control_bitbucket {
