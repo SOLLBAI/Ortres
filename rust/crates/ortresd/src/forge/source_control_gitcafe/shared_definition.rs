@@ -56,7 +56,9 @@ pub fn parse_pull_request_url(value: &str) -> Option<ChangeRequestLink> {
 pub fn canonicalize_pull_request_url(value: &str) -> String {
     match parse_pull_request_url(value) {
         None => value.to_string(),
-        Some(link) => Definition::new().change_request_url(&link.host, &link.repository, link.number, None),
+        Some(link) => {
+            Definition::new().change_request_url(&link.host, &link.repository, link.number, None)
+        }
     }
 }
 
@@ -179,9 +181,16 @@ impl Definition {
     }
 
     pub fn change_request_actions(&self) -> HashSet<&'static str> {
-        ["ready", "draft", "close", "reopen", "merge", "update-branch"]
-            .into_iter()
-            .collect()
+        [
+            "ready",
+            "draft",
+            "close",
+            "reopen",
+            "merge",
+            "update-branch",
+        ]
+        .into_iter()
+        .collect()
     }
 
     pub fn checkout_command(&self, number: u64) -> String {
@@ -193,8 +202,7 @@ impl Definition {
         let words: Vec<&str> = input.split_whitespace().collect();
         words.windows(3).any(|window| {
             window[0].eq_ignore_ascii_case("cafe")
-                && (window[1].eq_ignore_ascii_case("pr")
-                    || window[1].eq_ignore_ascii_case("stack"))
+                && (window[1].eq_ignore_ascii_case("pr") || window[1].eq_ignore_ascii_case("stack"))
                 && (window[2].eq_ignore_ascii_case("merge")
                     || window[2].eq_ignore_ascii_case("close"))
         })
@@ -308,9 +316,7 @@ fn web_origin(host: &str, remote_url: Option<&str>) -> String {
 
 fn parse_change_request_path(parsed: &ParsedUrl) -> Option<ChangeRequestLink> {
     let segments: Vec<&str> = parsed.path.split('/').filter(|s| !s.is_empty()).collect();
-    if segments.len() < 4
-        || (segments[2] != "pull" && segments[2] != "pulls")
-    {
+    if segments.len() < 4 || (segments[2] != "pull" && segments[2] != "pulls") {
         return None;
     }
     let number: u64 = segments[3].parse().ok()?;
@@ -322,7 +328,12 @@ fn parse_change_request_path(parsed: &ParsedUrl) -> Option<ChangeRequestLink> {
         host: parsed.host.clone(),
         repository: repository_display.to_lowercase(),
         number,
-        repository_url: format!("{}://{}/{}", parsed.protocol.trim_end_matches(':'), parsed.host, repository_display),
+        repository_url: format!(
+            "{}://{}/{}",
+            parsed.protocol.trim_end_matches(':'),
+            parsed.host,
+            repository_display
+        ),
     })
 }
 
@@ -341,7 +352,12 @@ fn parse_commit_path(parsed: &ParsedUrl) -> Option<CommitLink> {
         host: parsed.host.clone(),
         repository: repository_display.to_lowercase(),
         commit: commit.to_string(),
-        repository_url: format!("{}://{}/{}", parsed.protocol.trim_end_matches(':'), parsed.host, repository_display),
+        repository_url: format!(
+            "{}://{}/{}",
+            parsed.protocol.trim_end_matches(':'),
+            parsed.host,
+            repository_display
+        ),
     })
 }
 
@@ -360,10 +376,7 @@ fn repository_url_from_page_path(parsed: &ParsedUrl) -> Option<String> {
     ))
 }
 
-fn is_change_request_in_project_repository(
-    identity_key: &str,
-    link: &ChangeRequestLink,
-) -> bool {
+fn is_change_request_in_project_repository(identity_key: &str, link: &ChangeRequestLink) -> bool {
     let Some((host, repository)) = identity_key.split_once('/') else {
         return false;
     };
@@ -383,8 +396,7 @@ mod tests {
         for host in ["git.cafe", "staging.git.cafe"] {
             for repository in ["web", "pull", "pulls"] {
                 for route in ["pull", "pulls"] {
-                    let url =
-                        format!("https://{host}/Acme/{repository}/{route}/42/files?w=1#diff");
+                    let url = format!("https://{host}/Acme/{repository}/{route}/42/files?w=1#diff");
                     let link = parse_pull_request_url(&url).expect("link");
                     assert_eq!(link.host, host);
                     assert_eq!(link.repository, format!("acme/{repository}"));
@@ -427,7 +439,9 @@ mod tests {
         let definition = Definition::new();
         for path in ["pull", "pulls"] {
             let link = definition
-                .parse_change_request_url(&format!("https://git.cafe/PingDotGG/T3Code/{path}/23897"))
+                .parse_change_request_url(&format!(
+                    "https://git.cafe/PingDotGG/T3Code/{path}/23897"
+                ))
                 .expect("link");
             assert_eq!(link.host, "git.cafe");
             assert_eq!(link.repository, "pingdotgg/t3code");
@@ -502,7 +516,10 @@ mod tests {
         assert!(helper.is_change_request_close_command("cafe stack close 7"));
         assert!(!helper.is_change_request_close_command("cafe pr checkout 7"));
         assert_eq!(helper.change_request_actions().len(), 6);
-        assert_eq!(helper.new_repository_owner(Some("acme")).as_deref(), Some("acme"));
+        assert_eq!(
+            helper.new_repository_owner(Some("acme")).as_deref(),
+            Some("acme")
+        );
         let (title, description) = settings_token_annotation();
         assert_eq!(title, "Token");
         assert!(description.contains("CAFE_TOKEN"));
