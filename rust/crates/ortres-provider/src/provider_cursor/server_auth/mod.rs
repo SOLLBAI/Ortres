@@ -1207,10 +1207,18 @@ mod tests {
         }
 
         async fn wait(&self) {
-            while !self.done.load(Ordering::SeqCst) {
-                let notified = self.notify.notified();
+            loop {
                 if self.done.load(Ordering::SeqCst) {
-                    break;
+                    return;
+                }
+                let notified = self.notify.notified();
+                tokio::pin!(notified);
+                // Register interest before rechecking: `notify_waiters` only
+                // wakes already-registered waiters, so awaiting an unpolled
+                // Notified after resolve() would park forever (lost wakeup).
+                notified.as_mut().enable();
+                if self.done.load(Ordering::SeqCst) {
+                    return;
                 }
                 notified.await;
             }
