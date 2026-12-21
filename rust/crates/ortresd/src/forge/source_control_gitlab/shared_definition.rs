@@ -365,8 +365,8 @@ fn gitlab_route_segments(path: &str) -> Option<(Vec<&str>, usize, &str)> {
     if route_at < 2 {
         return None;
     }
-    let route = segments.get(route_at + 1)?;
-    let id = segments.get(route_at + 2)?;
+    segments.get(route_at + 1)?;
+    let id = *segments.get(route_at + 2)?;
     // The second segment after `-/` must be the id itself (or a trailing segment must not exist
     // before the id position): route is exactly segments[route_at+1], id at route_at+2.
     Some((segments, route_at, id))
