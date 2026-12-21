@@ -8,11 +8,17 @@ import { render } from "../../../test/render";
 import { AgentsConversationList, type ConversationRow } from "./AgentsConversationList";
 import type { TeamSession } from "./workspaceChat";
 
-const waitingShells = vi.hoisted(() => ({ ids: [] as string[] }));
+const waitingShells = vi.hoisted(() => ({ ids: [] as string[], profile: [] as object[] }));
 vi.mock("~/state/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/entities")>()),
-  useQuietThreadShells: () =>
-    waitingShells.ids.map((id) => ({ id, hasPendingApprovals: true, hasPendingUserInput: false })),
+  useQuietThreadShells: () => [
+    ...waitingShells.ids.map((id) => ({
+      id,
+      hasPendingApprovals: true,
+      hasPendingUserInput: false,
+    })),
+    ...waitingShells.profile,
+  ],
 }));
 
 function dismissMenus() {
@@ -512,40 +518,65 @@ it("explains teams and offers both ways to start when there are no agents", asyn
   await expect.element(screen.getByRole("button", { name: "Create one agent" })).toBeVisible();
 });
 
-it("folds a lone agent's session under its row and opens its menu from the ⋯ button", async () => {
-  using _menus = dismissMenus();
-  const onOpenSession = vi.fn();
-  await using screen = await render(
-    <AgentsConversationList
-      rows={[
-        agentRow({
-          key: "agent:fox",
-          id: "fox",
-          name: "Fox Agent",
-          sessions: [session({ agentId: "fox", name: "Fox Agent", threadId: "thread-fox" })],
-        }),
-      ]}
-      selectedKey={null}
-      onSelect={() => {}}
-      onNewAgent={() => {}}
-      onNewTeam={() => {}}
-      onOpenSession={onOpenSession}
-      onPauseSession={() => {}}
-      onResumeSession={() => {}}
-      onEditAgent={() => {}}
-      onRemoveFromTeam={() => {}}
-    />,
-  );
+it("lists a lone agent's work sessions under its row, and starts a new one from +", async () => {
+  waitingShells.profile = [
+    {
+      id: "thread-login",
+      environmentId: "environment-1",
+      projectId: "project-1",
+      title: "Review the login flow",
+      agentProfileId: "profile-fox",
+      archivedAt: null,
+      deletedAt: null,
+      tags: [],
+      lineage: { relationshipToParent: null },
+      latestUserMessageAt: startedAt,
+      updatedAt: startedAt,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      runtime: null,
+    },
+  ];
+  const onOpenAgentSession = vi.fn();
+  const onNewAgentSession = vi.fn();
+  try {
+    await using screen = await render(
+      <AgentsConversationList
+        rows={[
+          agentRow({
+            key: "agent:fox",
+            id: "fox",
+            name: "Fox Agent",
+            profileId: "profile-fox",
+            sessions: [session({ agentId: "fox", name: "Fox Agent", threadId: "thread-fox" })],
+          }),
+        ]}
+        selectedKey={null}
+        onSelect={() => {}}
+        onNewAgent={() => {}}
+        onNewTeam={() => {}}
+        onOpenSession={() => {}}
+        onPauseSession={() => {}}
+        onResumeSession={() => {}}
+        projectTitle={() => "web"}
+        onOpenAgentSession={onOpenAgentSession}
+        onNewAgentSession={onNewAgentSession}
+      />,
+    );
 
-  expect(screen.container.textContent).not.toContain("API login");
-  await userEvent.click(screen.getByRole("button", { name: "Show Fox Agent's sessions" }));
-  expect(screen.container.textContent).toContain("API login");
+    // The row is the agent's main chat, so its own session is not listed again under it.
+    expect(screen.container.textContent).not.toContain("API login");
+    await userEvent.click(screen.getByText("Review the login flow"));
+    expect(onOpenAgentSession.mock.calls[0]?.[1]).toMatchObject({ id: "thread-login" });
 
-  await userEvent.click(screen.getByRole("button", { name: "Actions for Fox Agent's session" }));
-  await expect.element(page.getByRole("menuitem", { name: /Edit agent/ })).toBeVisible();
-  expect(page.getByRole("menuitem", { name: /Remove from team/ }).query()).toBeNull();
-  await userEvent.click(page.getByRole("menuitem", { name: /View session/ }));
-  expect(onOpenSession).toHaveBeenCalledWith("fox");
+    await userEvent.click(screen.getByRole("button", { name: "Hide Fox Agent's sessions" }));
+    expect(screen.container.textContent).not.toContain("Review the login flow");
+
+    await userEvent.click(screen.getByRole("button", { name: "New session with Fox Agent" }));
+    expect(onNewAgentSession).toHaveBeenCalledWith(expect.objectContaining({ id: "fox" }));
+  } finally {
+    waitingShells.profile = [];
+  }
 });
 
 it("marks a team whose member waits on the user, and filters to it", async () => {

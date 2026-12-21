@@ -159,8 +159,10 @@ export function AgentsConversationList({
   const [toggledSessions, setToggledSessions] = useState<ReadonlySet<string>>(
     () => toggledSessionsMemory,
   );
+  // A lone agent's row is its main chat, so only its work sessions nest under it.
+  const loneAgent = (row: ConversationRow) => row.kind === "agent" && row.groupId === null;
   const sessionsHidden = (row: ConversationRow) =>
-    toggledSessions.has(sessionsToggleKey(row)) === (row.kind === "group");
+    toggledSessions.has(sessionsToggleKey(row)) === (row.kind === "group" || loneAgent(row));
   const [now, setNow] = useState(() => Date.now());
   const [deletedOpen, setDeletedOpen] = useState(false);
 
@@ -195,7 +197,9 @@ export function AgentsConversationList({
       ? agentSessionThreads(threadShells, row.profileId)
       : [];
   const hasSessions = (row: ConversationRow) =>
-    (row.sessions !== undefined && row.sessions.length > 0) || agentSessionsOf(row).length > 0;
+    loneAgent(row)
+      ? agentSessionsOf(row).length > 0
+      : row.sessions !== undefined && row.sessions.length > 0;
   const canStartSession = (row: ConversationRow) =>
     !readOnly &&
     onNewAgentSession !== undefined &&
@@ -587,7 +591,7 @@ export function AgentsConversationList({
                       </Button>
                     </div>
                   ) : null}
-                  {row.sessions === undefined || sessionsHidden(row) ? null : (
+                  {row.sessions === undefined || loneAgent(row) || sessionsHidden(row) ? null : (
                     <TeamSessionsBox
                       sessions={row.sessions}
                       teamName={row.name}
