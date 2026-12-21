@@ -10,7 +10,6 @@
 //! methods over them with the same operation strings and error mapping.
 
 use rusqlite::params;
-use serde_json::{Value, json};
 
 use super::{
     AuthPairingLinkRawDbRow, AuthPairingLinkRecord, ConsumeAuthPairingLinkInput,
@@ -39,7 +38,7 @@ fn decode_row(
                 pairing_link_id: Some(pairing_link_id),
                 thread_id: None,
             }),
-        ))
+        )) as AuthPairingLinkRepositoryError
     })
 }
 
@@ -63,10 +62,7 @@ pub fn get_active_by_id(
                 serde_json::json!({ "message": cause.to_string() }),
             )
         })?;
-    decode_optional_row(
-        "AuthPairingLinkRepository.getActiveById:decodeRow",
-        row,
-    )
+    decode_optional_row("AuthPairingLinkRepository.getActiveById:decodeRow", row)
 }
 
 /// `findPendingConnect`.
@@ -184,21 +180,19 @@ pub fn create(
     repository: &super::AuthPairingLinkRepository<'_>,
     input: &CreateAuthPairingLinkInput,
 ) -> Result<(), AuthPairingLinkRepositoryError> {
-    repository
-        .create_pairing_link_row(input)
-        .map_err(|cause| {
-            to_persistence_sql_or_decode_error(
-                "AuthPairingLinkRepository.create:query",
-                "AuthPairingLinkRepository.create:encodeRequest",
-                Some(PersistenceErrorCorrelation {
-                    session_id: None,
-                    current_session_id: None,
-                    pairing_link_id: Some(input.id.clone()),
-                    thread_id: None,
-                }),
-                serde_json::json!({ "message": cause.to_string() }),
-            )
-        })
+    repository.create_pairing_link_row(input).map_err(|cause| {
+        to_persistence_sql_or_decode_error(
+            "AuthPairingLinkRepository.create:query",
+            "AuthPairingLinkRepository.create:encodeRequest",
+            Some(PersistenceErrorCorrelation {
+                session_id: None,
+                current_session_id: None,
+                pairing_link_id: Some(input.id.clone()),
+                thread_id: None,
+            }),
+            serde_json::json!({ "message": cause.to_string() }),
+        )
+    })
 }
 
 /// `consumeAvailable` (lines 537–561).
@@ -218,11 +212,9 @@ pub fn consume_available(
         })?;
     match row {
         None => Ok(None),
-        Some(row) => decode_row(
-            "AuthPairingLinkRepository.consumeAvailable:decodeRow",
-            row,
-        )
-        .map(Some),
+        Some(row) => {
+            decode_row("AuthPairingLinkRepository.consumeAvailable:decodeRow", row).map(Some)
+        }
     }
 }
 
@@ -251,21 +243,19 @@ pub fn revoke(
     repository: &super::AuthPairingLinkRepository<'_>,
     input: &RevokeAuthPairingLinkInput,
 ) -> Result<bool, AuthPairingLinkRepositoryError> {
-    let rows = repository
-        .revoke_pairing_link_row(input)
-        .map_err(|cause| {
-            to_persistence_sql_or_decode_error(
-                "AuthPairingLinkRepository.revoke:query",
-                "AuthPairingLinkRepository.revoke:decodeRows",
-                Some(PersistenceErrorCorrelation {
-                    session_id: None,
-                    current_session_id: None,
-                    pairing_link_id: Some(input.id.clone()),
-                    thread_id: None,
-                }),
-                serde_json::json!({ "message": cause.to_string() }),
-            )
-        })?;
+    let rows = repository.revoke_pairing_link_row(input).map_err(|cause| {
+        to_persistence_sql_or_decode_error(
+            "AuthPairingLinkRepository.revoke:query",
+            "AuthPairingLinkRepository.revoke:decodeRows",
+            Some(PersistenceErrorCorrelation {
+                session_id: None,
+                current_session_id: None,
+                pairing_link_id: Some(input.id.clone()),
+                thread_id: None,
+            }),
+            serde_json::json!({ "message": cause.to_string() }),
+        )
+    })?;
     Ok(!rows.is_empty())
 }
 
@@ -286,11 +276,9 @@ pub fn get_by_credential(
         })?;
     match row {
         None => Ok(None),
-        Some(row) => decode_row(
-            "AuthPairingLinkRepository.getByCredential:decodeRow",
-            row,
-        )
-        .map(Some),
+        Some(row) => {
+            decode_row("AuthPairingLinkRepository.getByCredential:decodeRow", row).map(Some)
+        }
     }
 }
 
@@ -380,9 +368,10 @@ impl AuthPairingLinkService<'_> {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use super::super::make as make_repository;
     use super::*;
-    use crate::auth_pairing_links::make;
     use rusqlite::Connection;
+    use serde_json::json;
 
     fn connection() -> Connection {
         let connection = Connection::open_in_memory().unwrap();
@@ -433,9 +422,11 @@ mod tests {
     #[test]
     fn create_get_active_and_by_credential_round_trip() {
         let connection = connection();
-        let repository = make(&connection);
+        let repository = make_repository(&connection);
         let service = layer(&repository);
-        service.create(&create_input("link-1", "secret-1")).expect("create");
+        service
+            .create(&create_input("link-1", "secret-1"))
+            .expect("create");
 
         let active = service
             .get_active_by_id(&GetActiveAuthPairingLinkByIdInput {
@@ -475,10 +466,14 @@ mod tests {
     #[test]
     fn consume_list_and_revoke_round_trip() {
         let connection = connection();
-        let repository = make(&connection);
-        let service = make(&repository);
-        service.create(&create_input("link-1", "secret-1")).expect("create");
-        service.create(&create_input("link-2", "secret-2")).expect("create");
+        let repository = make_repository(&connection);
+        let service = layer(&repository);
+        service
+            .create(&create_input("link-1", "secret-1"))
+            .expect("create");
+        service
+            .create(&create_input("link-2", "secret-2"))
+            .expect("create");
 
         let listed = service
             .list_active(&ListActiveAuthPairingLinksInput {
@@ -515,30 +510,36 @@ mod tests {
             None
         );
 
-        assert!(service
-            .revoke(&RevokeAuthPairingLinkInput {
-                id: "link-2".to_string(),
-                revoked_at: "2026-01-01T15:00:00.000Z".to_string(),
-            })
-            .expect("revoke"));
-        assert!(!service
-            .revoke(&RevokeAuthPairingLinkInput {
-                id: "link-2".to_string(),
-                revoked_at: "2026-01-01T16:00:00.000Z".to_string(),
-            })
-            .expect("revoke again"));
+        assert!(
+            service
+                .revoke(&RevokeAuthPairingLinkInput {
+                    id: "link-2".to_string(),
+                    revoked_at: "2026-01-01T15:00:00.000Z".to_string(),
+                })
+                .expect("revoke")
+        );
+        assert!(
+            !service
+                .revoke(&RevokeAuthPairingLinkInput {
+                    id: "link-2".to_string(),
+                    revoked_at: "2026-01-01T16:00:00.000Z".to_string(),
+                })
+                .expect("revoke again")
+        );
     }
 
     #[test]
     fn revoke_unspent_by_proof_key_scopes_to_bound_links() {
         let connection = connection();
-        let repository = make(&connection);
-        let service = make(&repository);
+        let repository = make_repository(&connection);
+        let service = layer(&repository);
         let mut bound = create_input("link-bound", "secret-bound");
         bound.proof_key_thumbprint = Some("thumb-1".to_string());
         let mut kept = create_input("link-kept", "secret-kept");
         kept.proof_key_thumbprint = Some("thumb-keep".to_string());
-        service.create(&create_input("link-unbound", "secret-unbound")).expect("create");
+        service
+            .create(&create_input("link-unbound", "secret-unbound"))
+            .expect("create");
         service.create(&bound).expect("create");
         service.create(&kept).expect("create");
 
@@ -558,8 +559,8 @@ mod tests {
     #[test]
     fn pending_connect_round_trips_through_record_client() {
         let connection = connection();
-        let repository = make(&connection);
-        let service = make(&repository);
+        let repository = make_repository(&connection);
+        let service = layer(&repository);
         let mut pending = create_input("link-pending", "secret-pending");
         pending.proof_key_thumbprint = Some("thumb-9".to_string());
         pending.requires_connect_approval = Some(true);
@@ -574,18 +575,22 @@ mod tests {
             .expect("record");
         assert_eq!(found.id, "link-pending");
 
-        assert!(service
-            .record_connect_request_client(&RecordConnectRequestClientInput {
-                id: "link-pending".to_string(),
-                client: json!({ "name": "phone" }),
-            })
-            .expect("record"));
+        assert!(
+            service
+                .record_connect_request_client(&RecordConnectRequestClientInput {
+                    id: "link-pending".to_string(),
+                    client: json!({ "name": "phone" }),
+                })
+                .expect("record")
+        );
         // Second record finds requested_client_json already set.
-        assert!(!service
-            .record_connect_request_client(&RecordConnectRequestClientInput {
-                id: "link-pending".to_string(),
-                client: json!({ "name": "phone" }),
-            })
-            .expect("record again"));
+        assert!(
+            !service
+                .record_connect_request_client(&RecordConnectRequestClientInput {
+                    id: "link-pending".to_string(),
+                    client: json!({ "name": "phone" }),
+                })
+                .expect("record again")
+        );
     }
 }
