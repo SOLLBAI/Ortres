@@ -472,7 +472,7 @@ pub fn to_pull_request(raw: &RawPullRequest) -> Option<AzureDevOpsPullRequest> {
         .and_then(|v| v.as_deref())
         .unwrap_or(&[])
         .iter()
-        .filter_map(to_actor)
+        .filter_map(|reviewer| to_actor(Some(reviewer)))
         .collect();
     let closed_at = trimmed(flat(&raw.closed_date));
     let repository = raw.repository.as_ref().and_then(|r| r.as_ref());
@@ -488,18 +488,21 @@ pub fn to_pull_request(raw: &RawPullRequest) -> Option<AzureDevOpsPullRequest> {
         .and_then(|l| l.web.as_ref())
         .and_then(|w| w.as_ref())
         .and_then(|w| w.href.as_deref());
-    let url = trimmed(Some(azure_dev_ops_pull_request_web_url(
-        &PullRequestWebUrlInput {
+    let url = trimmed(Some(
+        azure_dev_ops_pull_request_web_url(&PullRequestWebUrlInput {
             pull_request_id: raw.pull_request_id,
-            web_link: web_href,
-            repository_web_url: repository.and_then(|r| flat(&r.web_url)),
-            rest_api_url: flat(&raw.url),
-            project_name,
-            repository_name,
-        },
-    )))?;
-    let head_branch = trimmed(Some(normalize_ref_name(&raw.source_ref_name)))?;
-    let base_branch = trimmed(Some(normalize_ref_name(&raw.target_ref_name)))?;
+            web_link: web_href.map(str::to_string),
+            repository_web_url: repository
+                .and_then(|r| flat(&r.web_url))
+                .map(str::to_string),
+            rest_api_url: flat(&raw.url).map(str::to_string),
+            project_name: project_name.map(str::to_string),
+            repository_name: repository_name.map(str::to_string),
+        })
+        .as_str(),
+    ))?;
+    let head_branch = trimmed(Some(normalize_ref_name(&raw.source_ref_name).as_str()))?;
+    let base_branch = trimmed(Some(normalize_ref_name(&raw.target_ref_name).as_str()))?;
     Some(AzureDevOpsPullRequest {
         number: raw.pull_request_id,
         title: raw.title.clone(),
