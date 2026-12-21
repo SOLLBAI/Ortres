@@ -190,7 +190,9 @@ fn repair_colon_scalars(frontmatter: &str) -> String {
 fn split_key_prefix(line: &str) -> Option<(String, &str)> {
     let bytes = line.as_bytes();
     let mut i = 0;
-    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-') {
+    while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-')
+    {
         i += 1;
     }
     if i == 0 || i >= bytes.len() || bytes[i] != b':' {
@@ -208,7 +210,9 @@ fn split_key_prefix(line: &str) -> Option<(String, &str)> {
 
 fn contains_colon_space(scalar: &str) -> bool {
     let bytes = scalar.as_bytes();
-    bytes.windows(2).any(|w| w[0] == b':' && (w[1] == b' ' || w[1] == b'\t'))
+    bytes
+        .windows(2)
+        .any(|w| w[0] == b':' && (w[1] == b' ' || w[1] == b'\t'))
 }
 
 fn starts_with_flow_indicator(scalar: &str) -> bool {
@@ -378,7 +382,11 @@ fn is_sequence_entry(content: &str) -> bool {
 }
 
 fn strip_prefix_spaces(line: &str, count: usize) -> &str {
-    let at = line.char_indices().nth(count).map(|(i, _)| i).unwrap_or(line.len());
+    let at = line
+        .char_indices()
+        .nth(count)
+        .map(|(i, _)| i)
+        .unwrap_or(line.len());
     &line[at..]
 }
 
@@ -426,7 +434,11 @@ fn strip_yaml_comment(value: &str) -> &str {
         match bytes[i] {
             b'\'' if !in_double => in_single = !in_single,
             b'"' if !in_single => in_double = !in_double,
-            b'#' if !in_single && !in_double && i > 0 && (bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') => {
+            b'#' if !in_single
+                && !in_double
+                && i > 0
+                && (bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') =>
+            {
                 return &value[..i];
             }
             _ => {}
@@ -460,7 +472,11 @@ fn parse_yaml_scalar(text: &str) -> Result<YamlValue, ()> {
     }
     if let Ok(n) = trimmed.parse::<f64>() {
         // YAML 1.2 numbers: plain integers/floats only (no leading-zero rules needed here).
-        if trimmed.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '-' || c == '+') {
+        if trimmed
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_digit() || c == '-' || c == '+')
+        {
             return Ok(YamlValue::Number(n));
         }
     }
@@ -592,7 +608,10 @@ fn split_flow_items(inner: &str) -> Result<Vec<String>, ()> {
 }
 
 /// A caller-supplied environment is a plain object, without Windows' case-insensitive keys.
-pub fn windows_environment_value(environment: &HashMap<String, String>, name: &str) -> Option<String> {
+pub fn windows_environment_value(
+    environment: &HashMap<String, String>,
+    name: &str,
+) -> Option<String> {
     let key = name.to_lowercase();
     environment
         .iter()
@@ -691,14 +710,16 @@ pub fn find_plugin_repository_root(cwd: &str) -> Option<String> {
     if !js_trim(&git_file).starts_with("gitdir:") {
         return Some(root);
     }
-    let git_directory = resolve_path(&root_path.join(js_trim(js_trim(&git_file).strip_prefix("gitdir:")?).trim()));
+    let git_directory =
+        resolve_path(&root_path.join(js_trim(js_trim(&git_file).strip_prefix("gitdir:")?).trim()));
     let common_file = std::fs::read_to_string(git_directory.join("commondir")).unwrap_or_default();
     let worktree_file = std::fs::read_to_string(git_directory.join("gitdir")).unwrap_or_default();
     if js_trim(&common_file).is_empty() || js_trim(&worktree_file).is_empty() {
         return Some(root);
     }
     let common_directory = resolve_path(&git_directory.join(js_trim(&common_file)));
-    let backlink_path = std::fs::canonicalize(resolve_path(&git_directory.join(js_trim(&worktree_file)))).ok();
+    let backlink_path =
+        std::fs::canonicalize(resolve_path(&git_directory.join(js_trim(&worktree_file)))).ok();
     let worktree_git_path = std::fs::canonicalize(root_path.join(".git")).ok();
     if git_directory.parent() != Some(common_directory.join("worktrees").as_path())
         || backlink_path.is_none()
@@ -707,7 +728,10 @@ pub fn find_plugin_repository_root(cwd: &str) -> Option<String> {
         return Some(root);
     }
     // Claude shares plugin install records across linked worktrees, using their common repository.
-    if common_directory.file_name().is_some_and(|name| name == ".git") {
+    if common_directory
+        .file_name()
+        .is_some_and(|name| name == ".git")
+    {
         common_directory
             .parent()
             .map(|parent| parent.to_string_lossy().into_owned())
@@ -1003,7 +1027,10 @@ mod tests {
                 user_invocable: None,
             }
         );
-        assert_eq!(parse_skill_frontmatter("# Just a heading\n"), SkillFrontmatter::Missing);
+        assert_eq!(
+            parse_skill_frontmatter("# Just a heading\n"),
+            SkillFrontmatter::Missing
+        );
     }
 
     // TS: "recovers colon-bearing descriptions with invocation metadata intact"
@@ -1083,10 +1110,22 @@ mod tests {
 
     #[test]
     fn boolean_parser_covers_numbers_and_non_strings() {
-        assert_eq!(parse_frontmatter_boolean(Some(&YamlValue::Bool(true))), Some(true));
-        assert_eq!(parse_frontmatter_boolean(Some(&YamlValue::Number(1.0))), Some(true));
-        assert_eq!(parse_frontmatter_boolean(Some(&YamlValue::Number(0.0))), Some(false));
-        assert_eq!(parse_frontmatter_boolean(Some(&YamlValue::Number(2.0))), None);
+        assert_eq!(
+            parse_frontmatter_boolean(Some(&YamlValue::Bool(true))),
+            Some(true)
+        );
+        assert_eq!(
+            parse_frontmatter_boolean(Some(&YamlValue::Number(1.0))),
+            Some(true)
+        );
+        assert_eq!(
+            parse_frontmatter_boolean(Some(&YamlValue::Number(0.0))),
+            Some(false)
+        );
+        assert_eq!(
+            parse_frontmatter_boolean(Some(&YamlValue::Number(2.0))),
+            None
+        );
         assert_eq!(
             parse_frontmatter_boolean(Some(&YamlValue::String(" TRUE ".to_string()))),
             Some(true)
@@ -1142,22 +1181,32 @@ mod tests {
     fn skill_override_values_map_like_claude() {
         assert_eq!(
             parse_skill_override(SkillOverrideValue::Off),
-            SkillOverride { enabled: false, user_invocation_only: false }
+            SkillOverride {
+                enabled: false,
+                user_invocation_only: false
+            }
         );
         assert_eq!(
             parse_skill_override(SkillOverrideValue::UserInvocableOnly),
-            SkillOverride { enabled: true, user_invocation_only: true }
+            SkillOverride {
+                enabled: true,
+                user_invocation_only: true
+            }
         );
         assert_eq!(
             parse_skill_override(SkillOverrideValue::On),
-            SkillOverride { enabled: true, user_invocation_only: false }
+            SkillOverride {
+                enabled: true,
+                user_invocation_only: false
+            }
         );
         assert_eq!(SkillOverrideValue::from_str("bogus"), None);
     }
 
     #[test]
     fn invalid_override_value_drops_the_whole_file() {
-        let contents = r#"{"skillOverrides": {"a": "on", "b": "bogus"}, "enabledPlugins": {"p@x": true}}"#;
+        let contents =
+            r#"{"skillOverrides": {"a": "on", "b": "bogus"}, "enabledPlugins": {"p@x": true}}"#;
         assert_eq!(decode_skill_settings(contents), None);
         let valid = r#"{"skillOverrides": {"a": "off"}, "enabledPlugins": {"p@x": true}, "syncClaudeAiPlugins": false}"#;
         let decoded = decode_skill_settings(valid).expect("decoded");
