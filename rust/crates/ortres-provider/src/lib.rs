@@ -64,6 +64,8 @@ pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
 pub mod pi_rpc;
 pub mod provider_adapter_error;
+#[path = "provider_pi/server_rpc.rs"]
+pub mod server_rpc;
 pub mod provider_acp_registry {
     #[path = "server_acp_registry_runtime_coordinator.rs"]
     pub mod server_acp_registry_runtime_coordinator;
@@ -91,6 +93,8 @@ pub mod provider_cursor {
     #[path = "server_credential_store.rs"]
     pub mod server_credential_store;
     pub mod server_cursor_account_reader;
+    #[path = "server_cursor_agent_sdk/mod.rs"]
+    pub mod server_cursor_agent_sdk;
     pub mod server_cursor_sdk;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
@@ -220,5 +224,6 @@ mod provider_opencode {
     pub mod server_tool_items;
     pub mod server_usage_limits;
     pub mod server_v2_usage_limits;
+    pub mod server_version_probe;
     pub mod settings;
 }

@@ -215,6 +215,8 @@ mod project {
     pub mod git_clone_progress;
     #[path = "project_clone_tracker.rs"]
     pub mod project_clone_tracker;
+    #[path = "t3_project_file_loader.rs"]
+    pub mod t3_project_file_loader;
     pub mod worktree_container;
     #[path = "worktree_setup_tracker.rs"]
     pub mod worktree_setup_tracker;
@@ -350,6 +352,7 @@ mod server_environment_machine;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 mod agent_assets {
+    pub mod agent_assets_scanner;
     pub mod skill_library;
 }
 #[path = "utils/subscribe_before_snapshot.rs"]
@@ -736,6 +739,8 @@ mod server_azure_dev_ops_diff;
 mod server_diff_file_revisions;
 #[path = "forge/secret_provider_core/server_driver.rs"]
 mod server_driver;
+#[path = "forge/source_control_forgejo/server_forgejo_issue_json.rs"]
+mod server_forgejo_issue_json;
 #[path = "forge/source_control_forgejo/server_forgejo_pull_request_json.rs"]
 mod server_forgejo_pull_request_json;
 #[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
