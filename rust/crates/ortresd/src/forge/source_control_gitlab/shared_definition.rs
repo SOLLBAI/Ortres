@@ -112,7 +112,11 @@ impl Definition {
         web_url: Option<&str>,
     ) -> String {
         if let Some(web_url) = web_url.filter(|u| !u.is_empty()) {
-            return format!("{}/-/merge_requests/{}", web_url.trim_end_matches('/'), number);
+            return format!(
+                "{}/-/merge_requests/{}",
+                web_url.trim_end_matches('/'),
+                number
+            );
         }
         format!(
             "{}/{}/-/merge_requests/{}",
@@ -142,7 +146,11 @@ impl Definition {
         web_url: Option<&str>,
     ) -> Option<String> {
         if let Some(web_url) = web_url.filter(|u| !u.is_empty()) {
-            return Some(format!("{}/-/commit/{}", web_url.trim_end_matches('/'), commit));
+            return Some(format!(
+                "{}/-/commit/{}",
+                web_url.trim_end_matches('/'),
+                commit
+            ));
         }
         Some(format!(
             "{}/{}/-/commit/{}",
@@ -231,7 +239,9 @@ impl Definition {
         let mut words = input.split_whitespace();
         if words.next().is_some_and(|w| w.eq_ignore_ascii_case("glab"))
             && words.next().is_some_and(|w| w.eq_ignore_ascii_case("mr"))
-            && words.next().is_some_and(|w| w.eq_ignore_ascii_case("checkout"))
+            && words
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case("checkout"))
         {
             let rest = words.collect::<Vec<_>>().join(" ");
             let trimmed = rest.trim();
@@ -376,7 +386,12 @@ fn parse_change_request_path(parsed: &ParsedUrl) -> Option<ChangeRequestLink> {
         host: parsed.hostname.to_lowercase(),
         repository: repository_display.to_lowercase(),
         number,
-        repository_url: format!("{}://{}/{}", parsed.protocol.trim_end_matches(':'), parsed.host, repository_display),
+        repository_url: format!(
+            "{}://{}/{}",
+            parsed.protocol.trim_end_matches(':'),
+            parsed.host,
+            repository_display
+        ),
     })
 }
 
@@ -413,7 +428,12 @@ fn parse_commit_path(parsed: &ParsedUrl) -> Option<CommitLink> {
         host: parsed.host.clone(),
         repository: repository_display.to_lowercase(),
         commit: commit.to_string(),
-        repository_url: format!("{}://{}/{}", parsed.protocol.trim_end_matches(':'), parsed.host, repository_display),
+        repository_url: format!(
+            "{}://{}/{}",
+            parsed.protocol.trim_end_matches(':'),
+            parsed.host,
+            repository_display
+        ),
     })
 }
 
@@ -466,10 +486,7 @@ fn parse_change_request_path_reference(path: &str) -> bool {
             .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
 }
 
-fn is_change_request_in_project_repository(
-    identity_key: &str,
-    link: &ChangeRequestLink,
-) -> bool {
+fn is_change_request_in_project_repository(identity_key: &str, link: &ChangeRequestLink) -> bool {
     let Some((host, repository)) = identity_key.split_once('/') else {
         return false;
     };
@@ -481,8 +498,18 @@ fn encode_uri_component(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*'
-            | b'\'' | b'(' | b')' => out.push(byte as char),
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -499,12 +526,17 @@ mod tests {
     fn reads_merge_requests_on_any_host() {
         let definition = Definition::new();
         let link = definition
-            .parse_change_request_url("https://gitlab.com/t3tools/platform/t3code/-/merge_requests/42")
+            .parse_change_request_url(
+                "https://gitlab.com/t3tools/platform/t3code/-/merge_requests/42",
+            )
             .expect("link");
         assert_eq!(link.host, "gitlab.com");
         assert_eq!(link.repository, "t3tools/platform/t3code");
         assert_eq!(link.number, 42);
-        assert_eq!(link.repository_url, "https://gitlab.com/t3tools/platform/t3code");
+        assert_eq!(
+            link.repository_url,
+            "https://gitlab.com/t3tools/platform/t3code"
+        );
         let other = definition
             .parse_change_request_url("https://code.acme.test/team/project/-/merge_requests/9")
             .expect("link");
@@ -631,20 +663,35 @@ mod tests {
     #[test]
     fn recognises_glab_cli_commands() {
         let definition = Definition::new();
-        for command in ["glab mr merge 7 --yes", "glab mr accept 7 --yes", "glab mr close 7"] {
-            assert!(definition.is_change_request_close_command(command), "{command}");
+        for command in [
+            "glab mr merge 7 --yes",
+            "glab mr accept 7 --yes",
+            "glab mr close 7",
+        ] {
+            assert!(
+                definition.is_change_request_close_command(command),
+                "{command}"
+            );
         }
         assert!(!definition.is_change_request_close_command("glab mr view 7"));
         for command in ["glab mr create --fill --yes", "glab mr new --fill --yes"] {
-            assert!(definition.is_change_request_create_command(command), "{command}");
+            assert!(
+                definition.is_change_request_create_command(command),
+                "{command}"
+            );
         }
         assert!(!definition.is_change_request_create_command("glab mr view 7"));
         assert_eq!(definition.checkout_command(7), "glab mr checkout 7");
         assert_eq!(
-            definition.checkout_command_argument("glab mr checkout 7").as_deref(),
+            definition
+                .checkout_command_argument("glab mr checkout 7")
+                .as_deref(),
             Some("7")
         );
-        assert_eq!(definition.checkout_command_argument("gh pr checkout 7"), None);
+        assert_eq!(
+            definition.checkout_command_argument("gh pr checkout 7"),
+            None
+        );
     }
 
     // TS: "keeps an HTTP port in the base URL and drops an SSH one" +
@@ -680,7 +727,10 @@ mod tests {
         let helper = Definition::new();
         assert_eq!(helper.publish_host(), "gitlab.com");
         assert_eq!(helper.change_request_actions().len(), 10);
-        assert_eq!(helper.change_request_head_ref(7), "refs/merge-requests/7/head");
+        assert_eq!(
+            helper.change_request_head_ref(7),
+            "refs/merge-requests/7/head"
+        );
         let issue = helper
             .parse_issue_url("https://gitlab.com/g/p/-/issues/12")
             .expect("issue");
