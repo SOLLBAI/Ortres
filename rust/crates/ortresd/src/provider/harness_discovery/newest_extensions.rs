@@ -16,7 +16,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use super::{ExtensionManifest, ExtensionRoot, HarnessCatalogueEntry, parse_extension_manifest, CATALOGUE};
+use super::{
+    CATALOGUE, ExtensionManifest, ExtensionRoot, HarnessCatalogueEntry, parse_extension_manifest,
+};
 
 /// `HarnessInstall` (kind/host/path/version fields this part writes).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +37,8 @@ pub fn newest_extensions(manifests: &[ExtensionManifest]) -> Vec<ExtensionManife
         match position {
             None => seen.push(manifest.clone()),
             Some(index) => {
-                if compare_versions(manifest.version.as_deref(), seen[index].version.as_deref()) > 0 {
+                if compare_versions(manifest.version.as_deref(), seen[index].version.as_deref()) > 0
+                {
                     seen[index] = manifest.clone();
                 }
             }
@@ -58,10 +61,7 @@ pub fn compare_versions(left: Option<&str>, right: Option<&str>) -> i64 {
     let parse = |value: &str| -> Vec<i64> {
         value
             .split(['.', '-'])
-            .map(|part| match parse_js_int(part) {
-                Some(number) => number,
-                None => i64::MIN,
-            })
+            .map(|part| parse_js_int(part).unwrap_or(i64::MIN))
             .collect()
     };
     let a = parse(left);
@@ -86,8 +86,9 @@ fn parse_js_int(part: &str) -> Option<i64> {
     // Number.parseInt(part, 10): leading integer prefix, NaN for none.
     let mut digits = String::new();
     let mut chars = part.chars().peekable();
-    if matches!(chars.peek(), Some('-') | Some('+')) {
-        digits.push(chars.next().expect("sign"));
+    if let Some(sign @ ('-' | '+')) = chars.peek() {
+        digits.push(*sign);
+        chars.next();
     }
     let start = digits.len();
     for character in chars {
@@ -157,12 +158,37 @@ pub type ReadFileStringFn = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync,
 >;
 
+/// Path-exists probe slice.
+pub type FileExistsFn = dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>>;
+
+/// Node resolution slice.
+pub type ResolveNodeFn = dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>;
+
+/// Owned file-exists probe slice.
+pub type FileExistsArcFn =
+    Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
+
+/// Directory-read slice.
+pub type ReadDirectoryFn = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Command-paths resolution slice.
+pub type ResolveCommandPathsFn = dyn Fn(&str) -> Pin<Box<dyn Future<Output = Vec<String>> + Send>>;
+
+/// Path-join slice.
+pub type JoinPathFn = dyn Fn(&[&str]) -> String;
+
 /// `readManifest` (lines 380–388): empty/unreadable → None.
 pub async fn read_manifest(
     read_file: &ReadFileStringFn,
     package_json_path: &str,
 ) -> Option<ExtensionManifest> {
-    let raw = read_file(package_json_path.to_string()).await.unwrap_or_default();
+    let raw = read_file(package_json_path.to_string())
+        .await
+        .unwrap_or_default();
     if raw.is_empty() {
         None
     } else {
@@ -185,7 +211,7 @@ fn dirname_of(path: &str) -> &str {
 /// `shimScriptTarget` (lines 391–403): npm's Windows shim launches a JS file.
 pub async fn shim_script_target(
     read_file: &ReadFileStringFn,
-    file_exists: &dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>>,
+    file_exists: &FileExistsFn,
     shim_path: &str,
 ) -> Option<String> {
     let raw = read_file(shim_path.to_string()).await.unwrap_or_default();
@@ -222,8 +248,8 @@ pub struct AcpLaunch {
 /// `acpLaunch` (lines 405–421): ACP must spawn the runtime without a shell on win32 shims.
 pub async fn acp_launch(
     read_file: &ReadFileStringFn,
-    file_exists: &dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>>,
-    resolve_node: &dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>,
+    file_exists: &FileExistsFn,
+    resolve_node: &ResolveNodeFn,
     executable_path: &str,
     acp_args: &[String],
     platform: &str,
@@ -255,13 +281,9 @@ fn path_extension(path: &str) -> String {
 
 /// Filesystem slice for extension scanning.
 pub struct ScanExtensionsDeps {
-    pub read_directory: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>>
-            + Send
-            + Sync,
-    >,
+    pub read_directory: ReadDirectoryFn,
     pub read_file: ReadFileStringFn,
-    pub file_exists: Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>,
+    pub file_exists: FileExistsArcFn,
 }
 
 /// `scanExtensions` (lines 423–488).
@@ -276,7 +298,10 @@ pub async fn scan_extensions(
     for root in roots {
         if let Ok(entries) = (deps.read_directory)(root.root.clone()).await {
             for entry in entries {
-                folders.push((join_path(&[&root.root, &entry]), root.host.clone()));
+                folders.push((
+                    join_path(&[root.root.as_str(), entry.as_str()]),
+                    root.host.to_string(),
+                ));
             }
         }
     }
@@ -319,7 +344,13 @@ pub async fn scan_extensions(
                 vec![
                     join_path(&[folder, "bin", &format!("{binary}.exe")]),
                     join_path(&[folder, "bin", &format!("{binary}.cmd")]),
-                    join_path(&[folder, "dist", "node_modules", ".bin", &format!("{binary}.cmd")]),
+                    join_path(&[
+                        folder,
+                        "dist",
+                        "node_modules",
+                        ".bin",
+                        &format!("{binary}.cmd"),
+                    ]),
                 ]
             } else {
                 vec![
@@ -349,9 +380,7 @@ pub async fn scan_extensions(
 /// `scanPath` (lines 490–516).
 pub async fn scan_path(
     found: &mut HashMap<String, Vec<HarnessInstall>>,
-    resolve_command_paths: &dyn Fn(
-        &str,
-    ) -> Pin<Box<dyn Future<Output = Vec<String>> + Send>>,
+    resolve_command_paths: &ResolveCommandPathsFn,
 ) {
     for entry in CATALOGUE {
         for command in entry.commands {
@@ -382,9 +411,7 @@ pub fn basename(path: &str) -> String {
  * bun, scoop, pipx/uv and a tool's own `~/.<tool>/bin`. Checked only for a harness that PATH did
  * not find, so a user whose shell PATH differs from the app's still gets an Enable button.
  */
-pub fn user_bin_candidates(
-    input: UserBinCandidatesInput<'_>,
-) -> Vec<String> {
+pub fn user_bin_candidates(input: UserBinCandidatesInput<'_>) -> Vec<String> {
     let app_data = input
         .environment
         .get("APPDATA")
@@ -395,7 +422,11 @@ pub fn user_bin_candidates(
         .get("npm_config_prefix")
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
-    let tool_home = input.harness_id.split('-').next().unwrap_or(input.harness_id);
+    let tool_home = input
+        .harness_id
+        .split('-')
+        .next()
+        .unwrap_or(input.harness_id);
     let join = |parts: &[&str]| (input.join)(parts);
     let mut folders: Vec<String> = Vec::new();
     if input.platform == "win32" {
@@ -442,15 +473,13 @@ pub struct UserBinCandidatesInput<'a> {
     pub home: &'a str,
     pub platform: &'a str,
     pub environment: &'a std::collections::HashMap<String, String>,
-    pub join: &'a dyn Fn(&[&str]) -> String,
+    pub join: &'a JoinPathFn,
     pub harness_id: &'a str,
     pub commands: &'a [&'a str],
 }
 
 /// `scanUserBins` (lines 560–588).
-pub async fn scan_user_bins(
-    input: ScanUserBinsInput<'_>,
-) -> Result<(), String> {
+pub async fn scan_user_bins(input: ScanUserBinsInput<'_>) -> Result<(), String> {
     for entry in CATALOGUE {
         let installs = input.found.get(entry.id);
         let has_cli = installs.is_some_and(|installs| {
@@ -491,16 +520,16 @@ pub struct ScanUserBinsInput<'a> {
     pub home: &'a str,
     pub platform: &'a str,
     pub environment: &'a std::collections::HashMap<String, String>,
-    pub join: &'a dyn Fn(&[&str]) -> String,
+    pub join: &'a JoinPathFn,
     pub found: &'a mut HashMap<String, Vec<HarnessInstall>>,
-    pub file_exists: &'a dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>>,
+    pub file_exists: &'a FileExistsFn,
 }
 
 /// `scanConfigHomes` (lines 590–617).
 pub async fn scan_config_homes(
     home: &str,
     found: &mut HashMap<String, Vec<HarnessInstall>>,
-    file_exists: &dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>>,
+    file_exists: &FileExistsFn,
 ) {
     for entry in CATALOGUE {
         for relative in entry.config_homes {
@@ -525,7 +554,7 @@ pub async fn scan_config_homes(
 pub fn desktop_binary_candidates(
     platform: &str,
     environment: &std::collections::HashMap<String, String>,
-    join: &dyn Fn(&[&str]) -> String,
+    join: &JoinPathFn,
 ) -> Vec<(String, String, String)> {
     let mut candidates: Vec<(String, String, String)> = Vec::new();
     if platform == "win32" {
@@ -554,12 +583,7 @@ pub fn desktop_binary_candidates(
             candidates.push((
                 "opencode".to_string(),
                 "OpenCode desktop".to_string(),
-                join(&[
-                    &program_files,
-                    "OpenCode",
-                    "resources",
-                    "opencode-cli.exe",
-                ]),
+                join(&[&program_files, "OpenCode", "resources", "opencode-cli.exe"]),
             ));
         }
     }
@@ -574,6 +598,7 @@ mod tests {
     fn manifest(id: &str, version: Option<&str>) -> ExtensionManifest {
         ExtensionManifest {
             id: id.to_string(),
+            name: id.rsplit('.').next().unwrap_or(id).to_string(),
             version: version.map(str::to_string),
         }
     }
@@ -627,7 +652,11 @@ mod tests {
         }
         assert_eq!(found["codex"].len(), MAX_INSTALLS);
         add_install(&mut found, "codex", install("/bin/0"));
-        assert_eq!(found["codex"].len(), MAX_INSTALLS, "duplicate kind+path ignored");
+        assert_eq!(
+            found["codex"].len(),
+            MAX_INSTALLS,
+            "duplicate kind+path ignored"
+        );
         add_install(
             &mut found,
             "codex",
@@ -638,7 +667,11 @@ mod tests {
                 version: None,
             },
         );
-        assert_eq!(found["codex"].len(), MAX_INSTALLS, "cap applies per harness regardless of kind");
+        assert_eq!(
+            found["codex"].len(),
+            MAX_INSTALLS,
+            "cap applies per harness regardless of kind"
+        );
     }
 
     #[test]
@@ -659,8 +692,14 @@ mod tests {
         assert!(linux.contains(&"/usr/local/bin/claude".to_string()));
 
         let win_env: std::collections::HashMap<String, String> = std::collections::HashMap::from([
-            ("APPDATA".to_string(), r"C:\Users\u\AppData\Roaming".to_string()),
-            ("npm_config_prefix".to_string(), r"C:\npm-prefix".to_string()),
+            (
+                "APPDATA".to_string(),
+                r"C:\Users\u\AppData\Roaming".to_string(),
+            ),
+            (
+                "npm_config_prefix".to_string(),
+                r"C:\npm-prefix".to_string(),
+            ),
         ]);
         let win = user_bin_candidates(UserBinCandidatesInput {
             home: "/home/u",
@@ -679,14 +718,21 @@ mod tests {
     fn desktop_candidates_and_shim_target_parsing() {
         let join = |parts: &[&str]| parts.join("\\");
         let env: std::collections::HashMap<String, String> = std::collections::HashMap::from([
-            ("LOCALAPPDATA".to_string(), r"C:\Users\u\AppData\Local".to_string()),
+            (
+                "LOCALAPPDATA".to_string(),
+                r"C:\Users\u\AppData\Local".to_string(),
+            ),
             ("ProgramFiles".to_string(), r"C:\Program Files".to_string()),
         ]);
         let candidates = desktop_binary_candidates("win32", &env, &join);
         assert_eq!(candidates.len(), 2);
         assert_eq!(candidates[0].0, "opencode");
         assert_eq!(candidates[0].1, "OpenCode desktop");
-        assert!(candidates[0].2.ends_with("opencode-cli.exe"), "{}", candidates[0].2);
+        assert!(
+            candidates[0].2.ends_with("opencode-cli.exe"),
+            "{}",
+            candidates[0].2
+        );
         assert!(desktop_binary_candidates("linux", &env, &join).is_empty());
 
         assert_eq!(
