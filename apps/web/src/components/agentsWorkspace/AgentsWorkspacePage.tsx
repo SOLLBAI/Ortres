@@ -113,6 +113,11 @@ import { boardCards } from "./taskCards";
 import { withoutLeadingMention } from "./teamChatMentions";
 import { AgentSessionPane, type AgentSessionView } from "./AgentSessionPane";
 import { useSyncAgentProfile } from "./useSyncAgentProfile";
+import { ThreadChipOpenContext } from "../threadChipOpen";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentThreadShells } from "~/state/threads";
+import { scopeThreadRef } from "@ortres/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@ortres/contracts";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
 type MiddleTab = "chat" | "workflow" | "tasks";
@@ -714,6 +719,24 @@ function AgentsWorkspaceLayout({
     setAgentSessionView(view);
     setMobilePane("chat");
   };
+  // A session the agent started and linked in its chat opens here, beside the chat.
+  const openAgentSessionChip =
+    agent === null || agent.profileId === undefined
+      ? null
+      : (ref: { readonly environmentId: string; readonly threadId: string }) => {
+          const shell = appAtomRegistry.get(
+            environmentThreadShells.quietThreadShellAtom(
+              scopeThreadRef(ref.environmentId as EnvironmentId, ref.threadId as ThreadId),
+            ),
+          );
+          if (shell === null || shell.agentProfileId !== agent.profileId) return false;
+          openAgentSessionView(agent.id, {
+            kind: "thread",
+            environmentId: shell.environmentId,
+            threadId: shell.id,
+          });
+          return true;
+        };
   // A new session runs on the server that holds the agent's profile: this project's.
   const sessionProjects = projectChoices.filter(
     (choice) => choice.project.environmentId === project.environmentId,
@@ -1450,7 +1473,7 @@ function AgentsWorkspaceLayout({
               )}
 
               {viewedSession === null && middleTab === "chat" ? (
-                <>
+                <ThreadChipOpenContext value={openAgentSessionChip}>
                   <TeamChat
                     key={selectedKey ?? "chat"}
                     draftKey={selectedKey ?? "chat"}
@@ -1600,7 +1623,7 @@ function AgentsWorkspaceLayout({
                         : undefined
                     }
                   />
-                </>
+                </ThreadChipOpenContext>
               ) : null}
 
               {viewedSession === null && middleTab === "workflow" ? (

@@ -3059,20 +3059,44 @@ export function standaloneTurnText(input: {
   readonly carryover?: string | undefined;
   /** Replies that came in since its last turn (repliesBlock), read before the message. */
   readonly replies?: string | undefined;
-}): string {
+  /** What the session last learned about starting work sessions (`WorkspaceAgent.sessionRosterKey`). */
+  readonly previousGuideKey?: string | undefined;
+}): { readonly text: string; readonly guideKey: string | undefined } {
   const heading = input.heading ?? "Message from the user";
   const message = labelledMessage(heading, input.text, input.replies);
-  if (!input.firstTurn) return message;
   const { agent } = input;
+  const guideKey = agentSessionGuideKey(agent);
+  // The guide goes out once per session and again when the agent's profile changes.
+  const guide =
+    guideKey !== undefined && (input.firstTurn || input.previousGuideKey !== guideKey)
+      ? agentSessionGuide(agent.profileId!)
+      : "";
+  if (!input.firstTurn) {
+    return { text: guide === "" ? message : `${guide}\n\n${message}`, guideKey };
+  }
   const lines = [
     `You are @${agent.name}${agent.role ? `, ${agent.role}` : ""}.`,
     "The user writes to you from your chat. Reply with the answer they should see there.",
     memberDescription(agent) === "" ? "" : `Your part: ${memberDescription(agent)}`,
     (agent.instructions ?? "").trim() === "" ? "" : `Your instructions:\n${agent.instructions}`,
+    guide,
     input.carryover === undefined ? "" : input.carryover,
     message,
   ];
-  return lines.filter((line) => line.length > 0).join("\n\n");
+  return { text: lines.filter((line) => line.length > 0).join("\n\n"), guideKey };
+}
+
+function agentSessionGuideKey(agent: Pick<WorkspaceAgent, "profileId">): string | undefined {
+  return agent.profileId === undefined ? undefined : `profile:${agent.profileId}`;
+}
+
+/** How a lone agent starts a work session as itself; each session is listed under it in the app. */
+export function agentSessionGuide(profileId: string): string {
+  return [
+    "Work sessions: this chat is for talking with the user. For a task that changes or studies a project, start a work session as yourself instead of doing it here:",
+    `call \`t3_thread_launch\` with \`agentProfile: "${profileId}"\`, a short \`title\`, and the full task in \`message\`. Omit \`projectId\` for this chat's project; for another, take its id from \`t3_project_list\`.`,
+    "Then reply with one line saying what you started, with the session's `link`. Answer questions and small requests here without a session.",
+  ].join(" ");
 }
 
 export function sessionTurnText(input: {
