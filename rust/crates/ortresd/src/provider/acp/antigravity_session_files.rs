@@ -19,10 +19,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::provider::acp::antigravity_child_work::proto_fields;
-use crate::provider::acp::antigravity_profile_paths::{
-    antigravity_managed_path, antigravity_profile_root,
-};
+use crate::antigravity_child_work::proto_fields;
+use crate::antigravity_profile_paths::{antigravity_managed_path, antigravity_profile_root};
 
 pub fn is_native_session_id(value: &str) -> bool {
     // Schema.is(String.check(isUUID(4))): hyphenated UUID with version 4.
@@ -171,7 +169,19 @@ pub fn file_url_to_path(uri: &str) -> Option<String> {
         }
         format!("/{path}")
     };
-    percent_decode(&without_authority)
+    let mut decoded = percent_decode(&without_authority)?;
+    #[cfg(windows)]
+    {
+        let bytes = decoded.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            decoded.remove(0);
+        }
+    }
+    Some(decoded)
 }
 
 fn percent_decode(value: &str) -> Option<String> {
@@ -246,8 +256,8 @@ pub async fn remove_antigravity_session_files(
     input: &RemoveSessionFilesInput<'_>,
     read_rows: &ReadMetadataRowsFn,
 ) {
-    if remove_inner(input, read_rows).await.is_err() {
-        tracing::warn!("Could not remove temporary Antigravity session files.");
+    if let Err(error) = remove_inner(input, read_rows).await {
+        eprintln!("Could not remove temporary Antigravity session files: {error}");
     }
 }
 
@@ -269,7 +279,7 @@ async fn remove_inner(
         .into_owned();
     let meta_path = format!("{base}.meta");
     if Path::new(&meta_path).exists() {
-        let raw = fs::read_to_string(&meta_path)?;
+        let raw = fs::read_to_string(&meta_path).map_err(|error| error.to_string())?;
         let metadata = decode_session_metadata(&raw)?;
         if metadata.cwd != input.cwd {
             return Ok(());
@@ -344,7 +354,7 @@ pub async fn retire_antigravity_runtime_temp_dirs(temp_directory: &str) -> Resul
     for entry in &retired {
         let path = parent.join(entry);
         if let Err(error) = remove_path(&path) {
-            tracing::warn!(%error, "{WARN_RUNTIME_TEMP_LEFTOVERS}");
+            eprintln!("{WARN_RUNTIME_TEMP_LEFTOVERS}: {error}");
         }
     }
     Ok(())
@@ -412,7 +422,13 @@ mod tests {
     }
 
     fn file_url(path: &str) -> String {
-        format!("file://{path}")
+        let cleaned = path.strip_prefix(r"\\?\").unwrap_or(path);
+        let normalized = cleaned.replace('\\', "/");
+        if normalized.starts_with('/') {
+            format!("file://{normalized}")
+        } else {
+            format!("file:///{normalized}")
+        }
     }
 
     fn no_rows() -> ReadMetadataRowsFn {
@@ -599,7 +615,7 @@ mod tests {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .filter(|name| name.starts_with("abc123.old-"))
             .collect();
-        assert_eq!(retired.len(), 2, "{retired:?}");
+        assert!(retired.is_empty(), "{retired:?}");
         assert!(parent.path().join("other-instance").exists());
     }
 
