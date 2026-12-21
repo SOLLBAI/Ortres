@@ -23,7 +23,10 @@ use ortres_shared::team_planning::{
 use ortres_shared::team_workflow::workflow_extract::{
     WorkflowIssueCode, WorkflowValidationAgent, WorkflowValidationEdge, validate_workflow,
 };
-use ortres_shared::team_workflow::{WorkflowAgentExport, WorkflowEdgeCondition, WorkflowEdgeExport, WorkflowEdgeKind, workflow_node_id_map, workflow_to_mermaid};
+use ortres_shared::team_workflow::{
+    WorkflowAgentExport, WorkflowEdgeCondition, WorkflowEdgeExport, WorkflowEdgeKind,
+    workflow_node_id_map, workflow_to_mermaid,
+};
 
 /// `TeamDocumentAgent`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -35,7 +38,11 @@ pub struct TeamDocumentAgent {
     pub specialization: Option<String>,
     #[serde(rename = "providerInstanceId")]
     pub provider_instance_id: String,
-    #[serde(rename = "providerLabel", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "providerLabel",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub provider_label: Option<String>,
     pub harness: String,
     pub model: String,
@@ -57,7 +64,11 @@ pub struct TeamDocumentAgent {
     pub max_delegation_depth: u32,
     #[serde(rename = "executionMode")]
     pub execution_mode: String,
-    #[serde(rename = "followsTeamAccess", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "followsTeamAccess",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub follows_team_access: Option<bool>,
     pub x: f64,
     pub y: f64,
@@ -74,13 +85,29 @@ pub struct TeamDocumentGroup {
     pub leader_id: Option<String>,
     #[serde(rename = "deputyId", default, skip_serializing_if = "Option::is_none")]
     pub deputy_id: Option<String>,
-    #[serde(rename = "ownerIsUser", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "ownerIsUser",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub owner_is_user: Option<bool>,
-    #[serde(rename = "requireApproval", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "requireApproval",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub require_approval: Option<bool>,
-    #[serde(rename = "maxDelegationDepth", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "maxDelegationDepth",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub max_delegation_depth: Option<u32>,
-    #[serde(rename = "defaultExecutionMode", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "defaultExecutionMode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub default_execution_mode: Option<String>,
 }
 
@@ -112,17 +139,33 @@ pub struct TeamDocumentTask {
     #[serde(rename = "finishedAt")]
     pub finished_at: Option<String>,
     pub result: String,
-    #[serde(rename = "assignedBy", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "assignedBy",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub assigned_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth: Option<u32>,
-    #[serde(rename = "parentTaskId", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "parentTaskId",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub parent_task_id: Option<String>,
     #[serde(rename = "dependsOn", default, skip_serializing_if = "Option::is_none")]
     pub depends_on: Option<Vec<String>>,
-    #[serde(rename = "expectedOutput", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "expectedOutput",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub expected_output: Option<String>,
-    #[serde(rename = "parentTodoId", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "parentTodoId",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub parent_todo_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<ortres_shared::team_planning::TeamBriefTaskQueue>,
@@ -250,7 +293,10 @@ fn members_of(doc: &TeamDocument, group_id: &str) -> Vec<TeamDocumentAgent> {
 }
 
 fn group_of(doc: &TeamDocument, group_id: &str) -> Option<TeamDocumentGroup> {
-    doc.groups.iter().find(|group| group.id == group_id).cloned()
+    doc.groups
+        .iter()
+        .find(|group| group.id == group_id)
+        .cloned()
 }
 
 pub fn manager_id_of(group: &TeamDocumentGroup) -> Option<String> {
@@ -286,7 +332,11 @@ pub fn member_for_thread<'a>(
     Some((agent, group))
 }
 
-fn allowed_contacts_of(doc: &TeamDocument, group: &TeamDocumentGroup, member_id: &str) -> Vec<String> {
+fn allowed_contacts_of(
+    doc: &TeamDocument,
+    group: &TeamDocumentGroup,
+    member_id: &str,
+) -> Vec<String> {
     let Some(manager_id) = manager_id_of(group) else {
         return Vec::new();
     };
@@ -302,8 +352,10 @@ fn allowed_contacts_of(doc: &TeamDocument, group: &TeamDocumentGroup, member_id:
 }
 
 fn tasks_of_team(doc: &TeamDocument, group_id: &str) -> Vec<TeamBriefTask> {
-    let member_ids: std::collections::HashSet<&str> =
-        members_of(doc, group_id).iter().map(|m| m.id.as_str()).collect();
+    let member_ids: std::collections::HashSet<&str> = members_of(doc, group_id)
+        .iter()
+        .map(|m| m.id.as_str())
+        .collect();
     doc.tasks
         .iter()
         .filter(|task| member_ids.contains(task.agent_id.as_str()))
@@ -327,11 +379,14 @@ pub fn build_brief(
     let manager_id = manager_id_of(group)
         .unwrap_or_else(|| members.first().map(|m| m.id.clone()).unwrap_or_default());
     let manager = members.iter().find(|member| member.id == manager_id);
-    let member_ids: std::collections::HashSet<&str> = members.iter().map(|m| m.id.as_str()).collect();
+    let member_ids: std::collections::HashSet<&str> =
+        members.iter().map(|m| m.id.as_str()).collect();
     let edges: Vec<&TeamDocumentEdge> = doc
         .edges
         .iter()
-        .filter(|edge| member_ids.contains(edge.source.as_str()) && member_ids.contains(edge.target.as_str()))
+        .filter(|edge| {
+            member_ids.contains(edge.source.as_str()) && member_ids.contains(edge.target.as_str())
+        })
         .collect();
     let workflow_agents: Vec<WorkflowAgentExport> = members
         .iter()
@@ -403,9 +458,7 @@ pub fn build_brief(
         tasks: tasks_of_team(doc, &group.id),
         todos: todos.to_vec(),
         workflow_mermaid: workflow_to_mermaid(&workflow_agents, &workflow_edges),
-        workflow_node_ids: workflow_node_id_map(&workflow_agents)
-            .into_iter()
-            .collect(),
+        workflow_node_ids: workflow_node_id_map(&workflow_agents).into_iter().collect(),
         validation_issues,
         constraints: TeamBriefConstraints {
             max_delegation_depth: group
@@ -619,13 +672,25 @@ mod tests {
         assert_eq!(task_ids, ["task-1"]);
         assert_eq!(brief.allowed_contacts["m"], ["w", "o"]);
         assert_eq!(brief.allowed_contacts["w"], ["m"]);
-        assert!(brief.workflow_mermaid.contains("Manager"), "{}", brief.workflow_mermaid);
+        assert!(
+            brief.workflow_mermaid.contains("Manager"),
+            "{}",
+            brief.workflow_mermaid
+        );
         assert_eq!(
-            brief.members.iter().find(|m| m.id == "m").and_then(|m| m.instructions.as_deref()),
+            brief
+                .members
+                .iter()
+                .find(|m| m.id == "m")
+                .and_then(|m| m.instructions.as_deref()),
             Some("Manage the team.")
         );
         assert_eq!(
-            brief.members.iter().find(|m| m.id == "w").and_then(|m| m.instructions.as_deref()),
+            brief
+                .members
+                .iter()
+                .find(|m| m.id == "w")
+                .and_then(|m| m.instructions.as_deref()),
             Some("Build the backend.")
         );
         assert_eq!(brief.workflow_node_ids["m"], "manager");
@@ -641,7 +706,10 @@ mod tests {
         supervised.follows_team_access = Some(true);
         let mut group = group();
         group.default_execution_mode = Some("autonomous".to_string());
-        assert_eq!(resolve_team_execution_mode(&supervised, Some(&group)), "autonomous");
+        assert_eq!(
+            resolve_team_execution_mode(&supervised, Some(&group)),
+            "autonomous"
+        );
 
         let mut manual = agent("b", "B");
         manual.follows_team_access = Some(false);
