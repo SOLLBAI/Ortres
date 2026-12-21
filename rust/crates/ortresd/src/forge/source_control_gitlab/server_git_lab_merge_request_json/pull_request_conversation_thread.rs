@@ -163,12 +163,24 @@ pub struct PullRequestReviewThread {
     #[serde(rename = "isOutdated")]
     pub is_outdated: bool,
     pub comments: Vec<PullRequestThreadComment>,
-    #[serde(rename = "commentCount", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "commentCount",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub comment_count: Option<i64>,
-    #[serde(rename = "nextCommentsCursor", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "nextCommentsCursor",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub next_comments_cursor: Option<String>,
     /// Can only narrow repository-wide resolve permission. Absent when unreported.
-    #[serde(rename = "canResolve", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "canResolve",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub can_resolve: Option<bool>,
 }
 
@@ -186,11 +198,23 @@ pub struct PullRequestOverviewThread {
     #[serde(rename = "isOutdated")]
     pub is_outdated: bool,
     pub comments: Vec<PullRequestThreadComment>,
-    #[serde(rename = "commentCount", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "commentCount",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub comment_count: Option<i64>,
-    #[serde(rename = "nextCommentsCursor", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "nextCommentsCursor",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub next_comments_cursor: Option<String>,
-    #[serde(rename = "canResolve", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "canResolve",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub can_resolve: Option<bool>,
 }
 
@@ -295,7 +319,10 @@ mod tests {
 
         let conversation: PullRequestConversationThread =
             PullRequestConversationThread::Review(thread);
-        assert!(matches!(conversation, PullRequestConversationThread::Review(_)));
+        assert!(matches!(
+            conversation,
+            PullRequestConversationThread::Review(_)
+        ));
     }
 
     #[test]
