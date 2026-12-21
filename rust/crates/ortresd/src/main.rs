@@ -143,6 +143,8 @@ mod forge {
         pub mod server_git_lab_merge_request_json_effect_result;
         #[path = "server_git_lab_merge_request_json/raw_user.rs"]
         pub mod server_git_lab_merge_request_json_raw_user;
+        #[path = "server_git_lab_merge_request_json/pull_request_actor.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_actor;
         #[path = "server_git_lab_merge_request_json/pull_request_checks_state.rs"]
         pub mod server_git_lab_merge_request_json_pull_request_checks_state;
         #[path = "server_git_lab_merge_request_json/pull_request_label.rs"]
@@ -245,6 +247,8 @@ mod preview_agent_activity;
 mod process_runner;
 #[path = "preview/server_browser_contexts.rs"]
 mod server_browser_contexts;
+#[path = "process/spawn_worker/mod.rs"]
+mod spawn_worker;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
