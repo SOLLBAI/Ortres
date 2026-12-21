@@ -99,6 +99,8 @@ mod forge {
         pub mod server_azure_dev_ops_issue_json;
         #[path = "server_azure_dev_ops_issue_json/to_reactions.rs"]
         pub mod server_azure_dev_ops_issue_json_to_reactions;
+        #[path = "server_azure_dev_ops_pull_request_json/mod.rs"]
+        pub mod server_azure_dev_ops_pull_request_json;
         pub mod server_azure_dev_ops_pull_requests;
         pub mod shared_icon;
     }
