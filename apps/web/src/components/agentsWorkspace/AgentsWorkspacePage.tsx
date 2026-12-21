@@ -1576,8 +1576,10 @@ function AgentsWorkspaceLayout({
                       teamId={activeGroup?.id ?? null}
                       stoppedTaskIds={stoppedTaskIds(workspace.state)}
                       tasks={conversationTasks}
+                      cards={activeGroup === null ? undefined : boardCards(state, activeGroup.id)}
                       members={members}
                       deputyName={leader?.name ?? null}
+                      environmentId={project.environmentId}
                       onSendTask={sendTeamTask}
                       onCompleteTask={
                         readOnly ? undefined : (task) => workspace.completeTeamTask(task.id)
