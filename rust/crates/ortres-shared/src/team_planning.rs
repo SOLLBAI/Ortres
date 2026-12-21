@@ -64,6 +64,17 @@ pub enum TeamEdgeKind {
     Result,
 }
 
+impl TeamEdgeKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Delegation => "delegation",
+            Self::Dependency => "dependency",
+            Self::Communication => "communication",
+            Self::Result => "result",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TeamBriefEdge {
     pub id: String,
