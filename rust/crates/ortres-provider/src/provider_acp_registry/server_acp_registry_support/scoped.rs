@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::{Component, Path};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -917,21 +918,21 @@ pub async fn assert_executable_in_root(
 }
 
 fn relative_path(from: &str, to: &str) -> String {
-    let from_parts: Vec<&str> = from.split('/').filter(|part| !part.is_empty()).collect();
-    let to_parts: Vec<&str> = to.split('/').filter(|part| !part.is_empty()).collect();
+    let from_components: Vec<Component<'_>> = Path::new(from).components().collect();
+    let to_components: Vec<Component<'_>> = Path::new(to).components().collect();
     let mut common = 0;
-    while common < from_parts.len()
-        && common < to_parts.len()
-        && from_parts[common] == to_parts[common]
+    while common < from_components.len()
+        && common < to_components.len()
+        && from_components[common] == to_components[common]
     {
         common += 1;
     }
     let mut parts: Vec<String> = Vec::new();
-    for _ in common..from_parts.len() {
+    for _ in common..from_components.len() {
         parts.push("..".to_string());
     }
-    for part in &to_parts[common..] {
-        parts.push((*part).to_string());
+    for component in &to_components[common..] {
+        parts.push(component.as_os_str().to_string_lossy().into_owned());
     }
     parts.join("/")
 }
