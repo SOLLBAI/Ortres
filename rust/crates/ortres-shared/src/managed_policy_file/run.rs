@@ -10,7 +10,7 @@
 //! `ManagedPolicyDocument`, `RegistryValue`/`RegistryKey`, policy tables, paths)
 //! are modelled locally below with exact JSON field names.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -534,16 +534,20 @@ pub struct SourcedPolicy {
     pub document: Value,
 }
 
+pub type ReadMachineKeyFn = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Option<RegistryKey>, String>> + Send>>
+        + Send
+        + Sync,
+>;
+pub type FileExistsFn = Arc<dyn Fn(&str) -> Result<bool, String> + Send + Sync>;
+pub type ReadFileFn = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+
 /// `readPlatformPolicy` dependencies (registry reader + spawner).
 pub struct PlatformPolicyDeps {
     pub spawn: SpawnFn,
-    pub read_machine_key: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Option<RegistryKey>, String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub file_exists: Arc<dyn Fn(&str) -> Result<bool, String> + Send + Sync>,
-    pub read_file: Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>,
+    pub read_machine_key: ReadMachineKeyFn,
+    pub file_exists: FileExistsFn,
+    pub read_file: ReadFileFn,
 }
 
 /// Read the policy a configuration profile or Group Policy set; absent means no such policy.
