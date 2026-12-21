@@ -1,0 +1,102 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "_tag": {
+        "type": "string",
+        "enum": [
+          "ServerSettingsError"
+        ]
+      },
+      "settingsPath": {
+        "type": "string"
+      },
+      "operation": {
+        "type": "string",
+        "enum": [
+          "normalize",
+          "check-exists",
+          "create-provider-instance",
+          "read-file",
+          "read-provider-history",
+          "read-project-settings",
+          "read-secret",
+          "remove-secret",
+          "remove-stale-secret",
+          "write-secret",
+          "write-secret-provider",
+          "write-file",
+          "prepare-directory",
+          "write-managed-setting",
+          "use-disallowed-provider"
+        ]
+      },
+      "providerInstanceId": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "environmentVariable": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "managedSetting": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "managedBy": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "providerLabel": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "cause": {
+        "anyOf": [
+          {},
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "_tag",
+      "settingsPath",
+      "operation"
+    ],
+    "additionalProperties": true
+  },
+  "definitions": {}
+}

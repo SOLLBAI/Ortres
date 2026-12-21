@@ -5,6 +5,8 @@
 use std::net::IpAddr;
 use std::path::Path;
 
+pub mod sign_x509_certificate;
+
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -363,7 +365,7 @@ fn parse_ipv6_bytes(ip: &str) -> Vec<u8> {
     out
 }
 
-fn encode_san_extension(sans: &[String]) -> Vec<u8> {
+pub(crate) fn encode_san_extension(sans: &[String]) -> Vec<u8> {
     let general_names: Vec<Vec<u8>> = sans
         .iter()
         .map(|raw_entry| {

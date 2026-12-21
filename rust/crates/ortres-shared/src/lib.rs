@@ -1,4 +1,5 @@
 pub mod agent_awareness;
+pub mod agent_scope;
 pub mod app_image_runtime_env;
 pub mod app_links;
 pub mod array;
@@ -46,8 +47,10 @@ pub mod keybinding_matching;
 pub mod keyed_coalescing_worker;
 pub mod keyed_lock;
 pub mod logging;
+pub mod managed_policy_file;
 pub mod markdown_frontmatter;
 pub mod markdown_github_alerts;
+pub mod markdown_list_indentation;
 pub mod markdown_ordered_list_numbers;
 pub mod markdown_windows_paths;
 pub mod mcp_response_payloads;
@@ -81,6 +84,8 @@ pub mod remote;
 pub mod search_ranking;
 pub mod semver;
 pub mod server_settings;
+#[path = "server_settings/pick_override_keys.rs"]
+pub mod server_settings_pick_override_keys;
 pub mod shell;
 pub mod small_shared;
 pub mod string;
