@@ -15,10 +15,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::forge::secret_provider_core::server_driver::{
-    SecretProviderDriver, define_secret_provider_driver,
-};
-use crate::forge::secret_provider_onepassword::shared_definition::definition;
+use crate::forge::secret_provider_onepassword::shared_definition::definition as one_password_definition;
+use crate::server_driver::{SecretProviderDriver, define_secret_provider_driver};
 
 pub const ONE_PASSWORD_BINARY: &str = "op";
 // Bounds a read long enough to reach for a fingerprint reader, short enough not to wedge a rebuild.
@@ -26,7 +24,16 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// `ChildProcessSpawner.spawnAndCollect` equivalent: stdout + exit code.
 pub type SpawnFn = Arc<
-    dyn Fn(String, Vec<String>) -> Pin<Box<dyn Future<Output = Result<SpawnOutput, SpawnError>> + Send>>
+    dyn Fn(
+            String,
+            Vec<String>,
+        ) -> Pin<Box<dyn Future<Output = Result<SpawnOutput, SpawnError>> + Send>>
+        + Send
+        + Sync,
+>;
+
+type DriverRead = Arc<
+    dyn Fn(&Value, &[String]) -> Pin<Box<dyn Future<Output = Vec<Option<String>>> + Send>>
         + Send
         + Sync,
 >;
@@ -53,10 +60,7 @@ impl SpawnError {
 }
 
 /// `--cache=false` skips the `op daemon`, which hangs on prompts a background server cannot show.
-pub async fn run_one_password(
-    spawn: &SpawnFn,
-    args: &[&str],
-) -> Result<SpawnOutput, SpawnError> {
+pub async fn run_one_password(spawn: &SpawnFn, args: &[&str]) -> Result<SpawnOutput, SpawnError> {
     let mut full_args = vec!["--cache=false".to_string()];
     full_args.extend(args.iter().map(|arg| (*arg).to_string()));
     spawn("op".to_string(), full_args).await
@@ -71,18 +75,23 @@ pub fn non_empty(value: &str) -> Option<String> {
     }
 }
 
-pub async fn read_one(
-    spawn: &SpawnFn,
-    account: &str,
-    reference: &str,
-) -> Option<String> {
-    match run_one_password(spawn, &["read", &format!("--account={account}"), "--no-newline", reference]).await {
+pub async fn read_one(spawn: &SpawnFn, account: &str, reference: &str) -> Option<String> {
+    match run_one_password(
+        spawn,
+        &[
+            "read",
+            &format!("--account={account}"),
+            "--no-newline",
+            reference,
+        ],
+    )
+    .await
+    {
         Ok(result) if result.code == 0 => non_empty(&result.stdout),
         Ok(result) => {
-            tracing::warn!(
-                exit_code = result.code,
-                stage = "read",
-                "Could not read secret from 1Password"
+            eprintln!(
+                "Could not read secret from 1Password (stage=read, exit_code={})",
+                result.code
             );
             None
         }
@@ -91,9 +100,8 @@ pub async fn read_one(
 }
 
 /// Filesystem slice for the inject template file.
-pub type TempFileFn = Arc<
-    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync,
->;
+pub type TempFileFn =
+    Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>;
 
 /// One `op inject` costs one unlock for every reference in the template. `op` ignores piped stdin
 /// from Node, so the template goes through a temp file. A random separator after every reference
@@ -114,7 +122,12 @@ pub async fn read_together(
     write_template(template).await.ok()?;
     let result = run_one_password(
         spawn,
-        &["inject", &format!("--account={account}"), "-i", template_path],
+        &[
+            "inject",
+            &format!("--account={account}"),
+            "-i",
+            template_path,
+        ],
     )
     .await
     .ok()?;
@@ -124,11 +137,10 @@ pub async fn read_together(
         || values.len() != references.len()
         || trailing.is_none_or(|trailing| !trailing.trim().is_empty())
     {
-        tracing::warn!(
-            exit_code = result.code,
-            references = references.len(),
-            stage = "inject",
-            "Could not batch-read secrets from 1Password"
+        eprintln!(
+            "Could not batch-read secrets from 1Password (stage=inject, exit_code={}, references={})",
+            result.code,
+            references.len()
         );
         return None;
     }
@@ -141,15 +153,14 @@ pub async fn read_together(
 }
 
 /// `recover`: logs the failure tag and yields `None`.
-pub async fn recover<F, Fut, A>(stage: &str, effect: Fut) -> Option<A>
+pub async fn recover<Fut, A>(stage: &str, effect: Fut) -> Option<A>
 where
-    F: Future<Output = Result<A, SpawnError>>,
     Fut: Future<Output = Result<A, SpawnError>>,
 {
     match effect.await {
         Ok(value) => Some(value),
         Err(error) => {
-            tracing::warn!(stage, tag = %error.tag, "Could not run 1Password");
+            eprintln!("Could not run 1Password (stage={stage}, tag={})", error.tag);
             None
         }
     }
@@ -167,8 +178,8 @@ pub async fn read_with_driver(
 ) -> Vec<Option<String>> {
     let mut values: Vec<Option<String>> = references.iter().map(|_| None).collect();
     let work = async {
-        if references.len() > 1 {
-            let together = read_together(
+        if references.len() > 1
+            && let Some(together) = read_together(
                 spawn,
                 account,
                 references,
@@ -176,11 +187,9 @@ pub async fn read_with_driver(
                 &separator_uuid,
                 &template_path,
             )
-            .await;
-            match together {
-                Some(together) => return together,
-                None => {}
-            }
+            .await
+        {
+            return together;
         }
         for (index, reference) in references.iter().enumerate() {
             values[index] = read_one(spawn, account, reference).await;
@@ -190,9 +199,9 @@ pub async fn read_with_driver(
     match tokio::time::timeout(timeout, work).await {
         Ok(values) => values,
         Err(_) => {
-            tracing::warn!(
-                references = references.len(),
-                "1Password did not answer in time"
+            eprintln!(
+                "1Password did not answer in time (references={})",
+                references.len()
             );
             references.iter().map(|_| None).collect()
         }
@@ -206,34 +215,43 @@ pub fn driver(
     next_uuid: Arc<dyn Fn() -> String + Send + Sync>,
     template_path: String,
 ) -> SecretProviderDriver {
-    let definition = definition();
-    let kind = definition.kind.clone();
-    let read = Arc::new(
-        move |config: &Value, references: &[String]| {
-            let spawn = Arc::clone(&spawn);
-            let write_template = Arc::clone(&write_template);
-            let next_uuid = Arc::clone(&next_uuid);
-            let template_path = template_path.clone();
-            let account = config
-                .get("account")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let references: Vec<String> = references.to_vec();
-            Box::pin(async move {
-                read_with_driver(
-                    &spawn,
-                    &account,
-                    &references,
-                    write_template,
-                    next_uuid(),
-                    template_path,
-                    READ_TIMEOUT,
-                )
-                .await
-            })
+    let shared_definition = &*one_password_definition;
+    let definition = crate::server_driver::SecretProviderDefinition {
+        kind: shared_definition.kind.clone(),
+        label: shared_definition.label.clone(),
+        config_schema: {
+            let validate = Arc::clone(&shared_definition.config_schema);
+            Arc::new(move |value: &Value| (validate)(value).map(|_| value.clone()))
         },
-    );
+        is_reference: Arc::clone(&shared_definition.is_reference),
+        reference_placeholder: shared_definition.reference_placeholder.clone(),
+        invalid_reference_message: shared_definition.invalid_reference_message.clone(),
+    };
+    let kind = definition.kind.clone();
+    let read: DriverRead = Arc::new(move |config: &Value, references: &[String]| {
+        let spawn = Arc::clone(&spawn);
+        let write_template = Arc::clone(&write_template);
+        let next_uuid = Arc::clone(&next_uuid);
+        let template_path = template_path.clone();
+        let account = config
+            .get("account")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let references: Vec<String> = references.to_vec();
+        Box::pin(async move {
+            read_with_driver(
+                &spawn,
+                &account,
+                &references,
+                write_template,
+                next_uuid(),
+                template_path,
+                READ_TIMEOUT,
+            )
+            .await
+        })
+    });
     define_secret_provider_driver(kind, definition, read)
 }
 
@@ -251,9 +269,10 @@ mod tests {
     {
         let invocations: Invocations = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&invocations);
+        let answer = Arc::new(answer);
         let spawn: SpawnFn = Arc::new(move |_command, args| {
             let recorded = Arc::clone(&recorded);
-            let answer = answer.clone();
+            let answer = Arc::clone(&answer);
             Box::pin(async move {
                 recorded.lock().expect("lock").push(args.clone());
                 answer(&args)
@@ -301,7 +320,8 @@ mod tests {
         });
         let (write_template, _written) = template_writer();
         let driver = build_driver(spawn, write_template);
-        let values = (driver.read)(&config(), &["op://Private/OpenAI/credential".to_string()]).await;
+        let values =
+            (driver.read)(&config(), &["op://Private/OpenAI/credential".to_string()]).await;
         assert_eq!(values, [Some("sk-live".to_string())]);
         assert_eq!(
             invocations.lock().expect("lock").as_slice(),
@@ -326,7 +346,8 @@ mod tests {
         });
         let (write_template, _written) = template_writer();
         let driver = build_driver(spawn, write_template);
-        let values = (driver.read)(&config(), &["op://Private/OpenAI/credential".to_string()]).await;
+        let values =
+            (driver.read)(&config(), &["op://Private/OpenAI/credential".to_string()]).await;
         assert_eq!(values, [None]);
     }
 
@@ -340,17 +361,17 @@ mod tests {
         .into_iter()
         .collect();
         let written = Arc::new(Mutex::new(String::new()));
-        let written_clone = Arc::clone(&written);
+        let written_for_template = Arc::clone(&written);
         let write_template: TempFileFn = Arc::new(move |contents| {
-            let written_clone = Arc::clone(&written_clone);
+            let written_for_template = Arc::clone(&written_for_template);
             Box::pin(async move {
-                *written_clone.lock().expect("lock") = contents;
+                *written_for_template.lock().expect("lock") = contents;
                 Ok(())
             })
         });
         let (spawn, invocations) = recording_spawn(move |args| {
             assert!(args.contains(&"inject".to_string()));
-            let template = written_clone.lock().expect("lock").clone();
+            let template = written.lock().expect("lock").clone();
             let mut output = String::new();
             let mut rest = template.as_str();
             while let Some(start) = rest.find("{{ ") {
@@ -380,22 +401,25 @@ mod tests {
             ],
         )
         .await;
-        assert_eq!(values, [Some("sk-a".to_string()), Some(" sk-b\n".to_string())]);
+        assert_eq!(
+            values,
+            [Some("sk-a".to_string()), Some(" sk-b\n".to_string())]
+        );
         let invocations = invocations.lock().expect("lock");
         assert_eq!(invocations.len(), 1);
-        assert_eq!(invocations[0][..3], ["--cache=false", "inject", "--account=my.1password.com"]);
+        assert_eq!(
+            invocations[0][..3],
+            ["--cache=false", "inject", "--account=my.1password.com"]
+        );
     }
 
     // TS: "falls back to one read at a time when the batch fails"
     #[tokio::test]
     async fn falls_back_to_single_reads_when_batch_fails() {
         let (spawn, invocations) = recording_spawn(|args| {
-            if args.contains(&"inject".to_string()) {
-                Ok(SpawnOutput {
-                    stdout: String::new(),
-                    code: 1,
-                })
-            } else if args.last().map(String::as_str) == Some("op://Private/Gone/key") {
+            if args.contains(&"inject".to_string())
+                || args.last().map(String::as_str) == Some("op://Private/Gone/key")
+            {
                 Ok(SpawnOutput {
                     stdout: String::new(),
                     code: 1,
