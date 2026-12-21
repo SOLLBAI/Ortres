@@ -276,8 +276,12 @@ pub fn walk_pi_branch(
     let mut visited: HashSet<String> = HashSet::new();
     let mut user_entry_ids: Vec<String> = Vec::new();
     let mut current: Option<String> = leaf_id.map(str::to_string);
+    // `while (current !== null && current !== stopAt)`: with no stop, walking
+    // off the root (current = null) does NOT count as reached.
+    let mut reached_stop = stop_at.is_some() && current.as_deref() == stop_at;
     while let Some(id) = current.clone() {
         if Some(id.as_str()) == stop_at {
+            reached_stop = true;
             break;
         }
         let Some(entry) = entries.get(&id) else {
@@ -295,7 +299,7 @@ pub fn walk_pi_branch(
     Some(PiBranchWalk {
         entry_count: visited.len(),
         user_entry_ids,
-        reached_stop: current.as_deref() == stop_at,
+        reached_stop,
     })
 }
 
@@ -409,14 +413,15 @@ pub fn pi_uncaptured_fork_entry(
     if !walk.reached_stop {
         return None;
     }
-    let mut earliest: Option<String> = None;
+    // Walk order is leaf-first (reverse chronological); the first in-window
+    // user entry is the earliest boundary candidate.
     for id in &walk.user_entry_ids {
         let timestamp = listing.entries.get(id)?.timestamp?;
         if timestamp >= from && timestamp <= to {
-            earliest = Some(id.clone());
+            return Some(id.clone());
         }
     }
-    earliest
+    None
 }
 
 /// `piForkEntry` (lines 4347–4370): entry boundaries resolve directly;
@@ -740,9 +745,9 @@ mod tests {
             pi_fork_boundary(Some(&target), &[turn(0, Some("t0"), "strong")], None),
             PiForkBoundary::Nothing
         );
-        // Thread-start target (ordinal 0 baseline) picks the first ref'd turn.
+        // Thread-start target (ordinal 0 baseline, strict >) picks the first ref'd turn after 0.
         match pi_fork_boundary(None, &turns, None) {
-            PiForkBoundary::Entry { entry_id, .. } => assert_eq!(entry_id, "t0"),
+            PiForkBoundary::Entry { entry_id, .. } => assert_eq!(entry_id, "t2"),
             other => panic!("expected entry, got {other:?}"),
         }
         // Wrong session file filters everything out.
