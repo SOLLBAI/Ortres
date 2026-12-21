@@ -444,10 +444,16 @@ impl OpenCodeRuntimeProbeState {
         if let Ok(found) = &result {
             let mut last = self.last_success.lock().await;
             *last = Some(found.clone());
-            if found.generation == "v2" {
-                let mut cached = self.cached.lock().await;
-                *cached = Some(found.clone());
-            }
+            drop(last);
+            // Capacity-1 cache: every successful probe replaces the single
+            // slot. Only a v2 entry is kept (TTL infinity); a v1 result
+            // evicts any prior v2 entry so the next `get` re-probes.
+            let mut cached = self.cached.lock().await;
+            *cached = if found.generation == "v2" {
+                Some(found.clone())
+            } else {
+                None
+            };
         }
         result
     }
@@ -481,10 +487,14 @@ impl OpenCodeRuntimeProbeState {
     pub async fn record(&self, probed_value: ProbedOpenCode) {
         let mut last = self.last_success.lock().await;
         *last = Some(probed_value.clone());
-        if probed_value.generation == "v2" {
-            let mut cached = self.cached.lock().await;
-            *cached = Some(probed_value);
-        }
+        drop(last);
+        // `Cache.set` also replaces the single slot (same eviction rule).
+        let mut cached = self.cached.lock().await;
+        *cached = if probed_value.generation == "v2" {
+            Some(probed_value)
+        } else {
+            None
+        };
     }
 }
 
