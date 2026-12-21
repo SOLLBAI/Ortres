@@ -57,7 +57,6 @@ it("settles a continued request again when its next run stops too", async () => 
     agentNames: new Map([["member", "Member"]]),
     onSettle,
     onClaim: async () => true,
-    onEarlyHandoffs: vi.fn(),
     onStartQueued: vi.fn(),
     onCancelQueued: vi.fn(),
   };

@@ -346,8 +346,6 @@ export interface WorkspaceGroupRequest {
   readonly stopRequested?: boolean;
   /** The stop came from Stop all: the run waits for Continue instead of ending as stopped. */
   readonly teamStop?: boolean;
-  /** team_handoff tool items already dispatched early, by item key (see dispatchEarlyHandoffs). */
-  readonly dispatchedHandoffs?: ReadonlyArray<string>;
   /** The manager ended this run with team_cancel; it settles without waiting for Continue. */
   readonly cancelledBy?: { readonly agentId: string; readonly reason: string };
   /** This turn took over a stopped member's work and should hand it on, not do it. */

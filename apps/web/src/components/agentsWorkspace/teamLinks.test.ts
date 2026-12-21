@@ -687,15 +687,12 @@ describe("talking along workflow links", () => {
     expect(withoutTaskBlocks(reply)).toBe("Giao tiếp cho 3.");
   });
 
-  it("hands out the tasks of team_handoff tool calls, with or without a tasks block", () => {
+  it("hands out the @name: lines of team_send, with or without a tasks block", () => {
     const settled = settleGroupRequest(running("lead"), {
       requestId: "req",
       succeeded: true,
       text: "Asked 2.\n\n```tasks\n@3: test it\n```",
-      handoffs: [
-        { to: "@2", task: "Write it\n\n- keep the schema" },
-        { to: "Nobody", task: "lost" },
-      ],
+      sends: [{ message: "@2: Write it\n\n- keep the schema" }, { message: "@Nobody: lost" }],
       at: AT,
       newId: ids(),
     });
@@ -717,10 +714,10 @@ describe("talking along workflow links", () => {
       requestId: "req",
       succeeded: true,
       text: "Asked 2 and 3.",
-      handoffs: [
-        { to: "2", task: "Issue #203" },
-        { to: "3", task: "Issue #205" },
-        { to: "2", task: "Issue #204" },
+      sends: [
+        { message: "@2: Issue #203" },
+        { message: "@3: Issue #205" },
+        { message: "@2: Issue #204" },
       ],
       at: AT,
       newId: ids(),
@@ -976,9 +973,9 @@ describe("take-over turns", () => {
       view([
         {
           type: "dynamic_tool",
-          toolName: "mcp__t3-code__team_handoff",
+          toolName: "mcp__t3-code__team_send",
           status: "completed",
-          input: { tasks: [{ to: "3", task: "finish it" }] },
+          input: { message: "@3: finish it" },
         },
       ]),
       "msg-1",
@@ -986,7 +983,7 @@ describe("take-over turns", () => {
     );
     expect(outcome.kind).toBe("answered");
     if (outcome.kind !== "answered") return;
-    expect(outcome.handoffs).toHaveLength(1);
+    expect(outcome.sends).toHaveLength(1);
     expect(outcome.overstepped).toBeUndefined();
   });
 

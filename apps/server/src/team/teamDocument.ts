@@ -906,7 +906,7 @@ export function queueKeyCheck(
   }
   return {
     refusal: null,
-    warning: `${target.name}'s last run failed on the model it still runs, so the queue gives it nothing until the user changes its model, and "${key}" waits until then. If the user says the problem is fixed without a model change, use team_handoff instead.`,
+    warning: `${target.name}'s last run failed on the model it still runs, so the queue gives it nothing until the user changes its model, and "${key}" waits until then. If the user says the problem is fixed without a model change, hand it to them with team_send instead.`,
   };
 }
 
@@ -1016,7 +1016,7 @@ export function handoffTargetRefusal(
       targets.findIndex((other) => handoffName(other) === handoffName(target)) === index,
   );
   if (twice.length > 0) {
-    return `Not sent: one task per member at a time, but this call gives ${twice.join(", ")} more than one. Nothing was handed out. Call team_handoff again with a single task for each member, and hand out the next one when it reports back (or queue the rest with team_queue_add).`;
+    return `Not sent: one task per member at a time, but this call gives ${twice.join(", ")} more than one. Nothing was handed out. Send again with a single task for each member, and hand out the next one when it reports back (or queue the rest with team_queue_add).`;
   }
   const paused = targets.filter((target) => {
     const agent = doc.agents.find(

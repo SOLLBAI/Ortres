@@ -8,53 +8,16 @@ import * as TaskService from "../../../tasks/TaskService.ts";
 import * as TeamWorkspaceService from "../../../team/TeamWorkspaceService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
-const TaskWorktree = Schema.Boolean.annotate({
-  description:
-    "Where the member works, in a git project: false in the project folder, for work that changes no files, such as a review, a question or research; true in a git worktree of its own, for code changes on a branch of their own or work that must check out another branch. Left out, a member gets a worktree of its own so code changes never run in the project folder; the manager follows the team's setting.",
-});
+const TASK_WORKTREE =
+  "Where the member works, in a git project: false in the project folder, for work that changes no files, such as a review, a question or research; true in a git worktree of its own, for code changes on a branch of their own or work that must check out another branch. Left out, a member gets a worktree of its own so code changes never run in the project folder; the manager follows the team's setting.";
+const TaskWorktree = Schema.Boolean.annotate({ description: TASK_WORKTREE });
 
-// The team chat runs in the web app, which reads these calls from the caller's thread when its
-// turn ends and sends each task to that member's session. The call itself only records the task.
-const TeamHandoffTool = Tool.make("team_handoff", {
-  description:
-    "In an agent team chat, hand tasks to other members, one task per member at a time, all in one call. Never name a member twice, or one still working on a task; such a call is refused: an accepted task is sent right away and the members work at the same time. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Give each piece of work to one member; that is the normal case. Give the same work to several members only when the user asks for it, or when independent results really help (a hard problem where you will compare attempts and keep the best, or a second independent review of a risky change), and say in your reply why. Never hand the same check to several members to wait for or watch something; ask one member, or wait for the reply. Outside a team chat it does nothing.",
-  parameters: Schema.Struct({
-    tasks: Schema.Array(
-      Schema.Struct({
-        to: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
-          description: "The member's name, exactly as in the team roster.",
-        }),
-        task: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)).annotate({
-          description:
-            "One task: the goal, the details, and what done looks like. They see only this. To name an issue with its title, write `#N: 'exact title from the tracker'`: the team checks that pair against the tracker and refuses the whole call if the title is another issue's. Elsewhere, such as a commit or PR template, write the number without quotes right after it.",
-        }),
-        worktree: Schema.optional(TaskWorktree),
-      }),
-    ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
-  }),
-  success: Schema.Struct({ message: Schema.String }),
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies: [
-    McpInvocationContext.McpInvocationContext,
-    ThreadManagementService.ThreadManagementService,
-    TeamWorkspaceService.TeamWorkspaceService,
-    IssueService.IssueService,
-  ],
-})
-  .annotate(Tool.Title, "Hand a task to a team member")
-  // It changes nothing on disk, so read-only sandboxes and plan mode may use it.
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, false)
-  .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
-
-// Like team_handoff, the call only records the message; the web team chat posts it when the
-// caller's turn ends, and routes it to the members it @mentions.
+// The team chat runs in the web app: the call only records the message, and the web team chat
+// posts it when the caller's turn ends, routes it to the members it @mentions, and sends the tasks
+// it hands out to each member's session.
 const TeamSendTool = Tool.make("team_send", {
   description:
-    "In an agent team chat, post a message to the team chat, like a person in a group chat. Write @name (exactly as in the roster) for each member who should get it; each one mentioned is told, a free one right away and a busy one with its next turn. You may mention only members linked to you in the team's workflow (the manager may mention anyone, or @all for every member). Set `reply` to the id of the message you answer (shown as `#m…` in front of messages you receive) to quote it; leave it out for a new message. Send results, questions and blockers with it; no greetings or acknowledgements. Only what you send with it reaches the team chat, except the answer to a task handed to you: when you send nothing about it, your last message goes to whoever asked. Outside a team chat it does nothing.",
+    "In an agent team chat, post a message to the team chat, like a person in a group chat. Write @name (exactly as in the roster) for each member who should get it; each one mentioned is told, a free one right away and a busy one with its next turn. You may mention only members linked to you in the team's workflow (the manager may mention anyone, or @all for every member). Set `reply` to the id of the message you answer (shown as `#m…` in front of messages you receive) to quote it; leave it out for a new message. Send results, questions and blockers with it; no greetings or acknowledgements. Only what you send with it reaches the team chat, except the answer to a task handed to you: when you send nothing about it, your last message goes to whoever asked. It is also how work is handed out: a line `@name: what to do` gives that member a task, with the rest of the message as the brief they share, and `tasks` hands out board cards by number. One task per member at a time: never name a member twice, or one still working on a task; such a call is refused. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Give each piece of work to one member; that is the normal case. Give the same work to several members only when the user asks for it, or when independent results really help (a hard problem where you will compare attempts and keep the best, or a second independent review of a risky change), and say why. Never hand the same check to several members to wait for or watch something. Outside a team chat it does nothing.",
   parameters: Schema.Struct({
     message: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)).annotate({
       description: "The message. @name each member who should get it.",
@@ -80,6 +43,11 @@ const TeamSendTool = Tool.make("team_send", {
           description:
             "Board cards to hand out with this message, one member per card. Each member gets the card's own text (and the work so far, if someone stopped or returned it) with your message, and the card moves to Working. Refused if a card is not on the board or someone else holds it.",
         }),
+    ),
+    worktree: Schema.optional(
+      Schema.Boolean.annotate({
+        description: `For every task this message hands out. ${TASK_WORKTREE} Work that needs both kinds goes in two team_send calls.`,
+      }),
     ),
   }),
   success: Schema.Struct({ message: Schema.String }),
@@ -502,7 +470,6 @@ export const TeamWorkflowApplyTool = Tool.make("t3_team_workflow_apply", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
 export const TeamToolkit = Toolkit.make(
-  TeamHandoffTool,
   TeamSendTool,
   TeamCancelTool,
   TeamTaskReturnTool,

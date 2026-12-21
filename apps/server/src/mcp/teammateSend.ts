@@ -24,7 +24,7 @@ export const teammateSendRefusal = Effect.fn("mcp.teammateSendRefusal")(
       (agent) => agent.threadId === threadId && agent.groupId === member.group.id,
     );
     if (teammate === undefined || teammate.id === member.agent.id) return null;
-    return `Not sent: ${teammate.name} is on your team, and teammates reach each other through the team chat. Hand it work with team_handoff (along the team's workflow links), or put what it should know in your answer: that goes back through the team chat when your turn ends.`;
+    return `Not sent: ${teammate.name} is on your team, and teammates reach each other through the team chat. Hand it work with team_send (along the team's workflow links), or put what it should know in your answer: that goes back through the team chat when your turn ends.`;
   },
   Effect.orElseSucceed(() => null),
 );

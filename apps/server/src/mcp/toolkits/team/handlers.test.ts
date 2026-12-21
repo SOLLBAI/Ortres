@@ -394,29 +394,16 @@ describe("team MCP tools", () => {
     }),
   );
 
-  it.effect("team_handoff refuses a non-member thread instead of claiming it queued", () =>
+  it.effect("team_send refuses @name: lines from a non-member thread", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const error = (yield* harness.call(
-        "team_handoff",
-        { tasks: [{ to: "Worker", task: "Do the work." }] },
+        "team_send",
+        { message: "@Worker: do the work." },
         ThreadId.make("outsider"),
       )) as unknown as { readonly code: string; readonly message: string };
       expect(error).toMatchObject({ code: "invalid_request" });
-      expect(error.message).toContain("not a member of a team");
       expect(error.message).toContain("did nothing");
-    }),
-  );
-
-  it.effect("team_handoff tells the manager the task went out now", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const result = yield* harness.call("team_handoff", {
-        tasks: [{ to: "Worker", task: "Do the work." }],
-      });
-      expect(result.message).toContain("Sent to Worker; they are working on it now.");
-      expect(result.message).toContain("End your turn");
-      expect(result.message).not.toContain("when your turn ends");
     }),
   );
 
@@ -465,7 +452,7 @@ describe("team MCP tools", () => {
     }),
   );
 
-  it.effect("team_send hands out @name: lines like team_handoff, with the same checks", () =>
+  it.effect("team_send hands out @name: lines, one task per member", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const sent = yield* harness.call("team_send", {

@@ -437,8 +437,8 @@ const issueMixUpRefusal = Effect.fn("team.issueMixUpRefusal")(function* (
 });
 
 /**
- * Why tasks handed out with `tool` would not go out, or null when they would: the checks
- * team_handoff and the `@name:` lines of team_send share.
+ * Why tasks handed out with `tool` would not go out, or null when they would: the checks the
+ * `@name:` lines and board cards of team_send share.
  */
 const handoffCheck = Effect.fn("team.handoffCheck")(function* (
   tool: string,
@@ -474,16 +474,6 @@ const handoffCheck = Effect.fn("team.handoffCheck")(function* (
   );
   if (refusal !== null) return refusal;
   return yield* issueMixUpRefusal(tasks).pipe(Effect.orElseSucceed(() => null));
-});
-
-const handoff = Effect.fn("team.handoff")(function* (input: {
-  readonly tasks: ReadonlyArray<{ readonly to: string; readonly task: string }>;
-}) {
-  const refusal = yield* handoffCheck("team_handoff", input.tasks);
-  if (refusal !== null) return yield* invalid(refusal);
-  return {
-    message: `Sent to ${input.tasks.map((entry) => entry.to).join(", ")}; they are working on it now. Each reply comes back to you when its task is done. End your turn unless you have something else for the user.`,
-  };
 });
 
 const send = Effect.fn("team.send")(function* (input: {
@@ -526,7 +516,7 @@ const send = Effect.fn("team.send")(function* (input: {
     ),
   );
   if (refusal !== null) return yield* invalid(refusal);
-  // `@name: what to do` lines hand out work like team_handoff, with the rest as a shared brief.
+  // `@name: what to do` lines hand out work, with the rest of the message as a shared brief.
   // Board cards by number go out like `@name: card #N` lines, the message as their brief.
   const tasks = [
     ...teamSendTasks(input.message).tasks,
@@ -600,7 +590,6 @@ const cancel = Effect.fn("team.cancel")(function* (input: {
 });
 
 const handlers = {
-  team_handoff: McpToolAccess.actsAsCaller(handoff),
   team_send: McpToolAccess.actsAsCaller(send),
   team_cancel: McpToolAccess.actsAsCaller(cancel),
   team_task_return: McpToolAccess.actsAsCaller(taskReturn),
