@@ -128,11 +128,19 @@ mod shared {
     pub struct GitHubPullRequestDetail {
         #[serde(flatten)]
         pub list_item: GitHubPullRequestListItem,
-        #[serde(rename = "isCrossRepository", default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            rename = "isCrossRepository",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
         pub is_cross_repository: Option<bool>,
         #[serde(rename = "headRepositoryOwner")]
         pub head_repository_owner: Option<String>,
-        #[serde(rename = "headRepositoryNameWithOwner", default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            rename = "headRepositoryNameWithOwner",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
         pub head_repository_name_with_owner: Option<Option<String>>,
         #[serde(rename = "headSha", default, skip_serializing_if = "Option::is_none")]
         pub head_sha: Option<Option<String>>,
@@ -143,10 +151,18 @@ mod shared {
         pub merged_at: Option<String>,
         #[serde(rename = "closedAt")]
         pub closed_at: Option<String>,
-        pub checks: Vec<super::super::PullRequestCheck>,
-        #[serde(rename = "autoMergeEnabled", default, skip_serializing_if = "Option::is_none")]
+        pub checks: Vec<super::PullRequestCheck>,
+        #[serde(
+            rename = "autoMergeEnabled",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
         pub auto_merge_enabled: Option<bool>,
-        #[serde(rename = "autoMergeMethod", default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            rename = "autoMergeMethod",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
         pub auto_merge_method: Option<PullRequestMergeMethod>,
     }
 
@@ -253,7 +269,7 @@ mod shared {
             .unwrap_or(&[])
             .iter()
             .filter(|review| !review.is_minimized)
-            .map(|review| review.state.unwrap_or("").trim().to_uppercase())
+            .map(|review| review.state.as_deref().unwrap_or("").trim().to_uppercase())
             .collect();
         if states.contains("CHANGES_REQUESTED") {
             return Some("changes-requested".to_string());
@@ -311,7 +327,9 @@ mod shared {
         name: Option<&str>,
         email: Option<&str>,
     ) -> Option<PullRequestActor> {
-        let login = trimmed(login).or_else(|| trimmed(name)).or_else(|| trimmed(email))?;
+        let login = trimmed(login)
+            .or_else(|| trimmed(name))
+            .or_else(|| trimmed(email))?;
         Some(PullRequestActor {
             login,
             name: trimmed(name),
@@ -323,9 +341,10 @@ mod shared {
 
 pub use shared::{
     ActorFields, CheckFields, GitHubPullRequestDetail, GitHubPullRequestListItem, LabelFields,
-    LatestReviewFields, PullRequestActor, PullRequestCheckStatus, ReviewRequestFields, has_team_review_request,
-    to_actor, to_check_status, to_commit_actor, to_labels, to_mergeability, to_merge_method,
-    to_review_decision_with_reviews, to_review_request_logins, to_state,
+    LatestReviewFields, PullRequestActor, PullRequestCheckStatus, ReviewRequestFields,
+    has_team_review_request, to_actor, to_check_status, to_commit_actor, to_labels,
+    to_merge_method, to_mergeability, to_review_decision_with_reviews, to_review_request_logins,
+    to_state,
 };
 
 /// GitHub's sentinel for timestamps not reached yet.
@@ -439,13 +458,18 @@ pub fn to_check_entries(raw: Option<&[RichCheckFields]>) -> Vec<CheckEntry> {
         }
         note(&lineage_of(run), run.run_number);
         note(
-            &format!("{} {}", lineage_of(run), trimmed(check.name.as_deref()).unwrap_or_default()),
+            &format!(
+                "{} {}",
+                lineage_of(run),
+                trimmed(check.name.as_deref()).unwrap_or_default()
+            ),
             run.run_number,
         );
     }
     raw.iter()
         .filter_map(|check| {
-            let name = trimmed(check.name.as_deref()).or_else(|| trimmed(check.context.as_deref()))?;
+            let name =
+                trimmed(check.name.as_deref()).or_else(|| trimmed(check.context.as_deref()))?;
             let status = to_check_status(&check.base);
             let run = check.workflow_run.as_ref();
             if status == "cancelled"
@@ -457,7 +481,10 @@ pub fn to_check_entries(raw: Option<&[RichCheckFields]>) -> Vec<CheckEntry> {
                 } else {
                     lineage_of(run)
                 };
-                let newest = newest_run_number.get(&replaced_by).copied().unwrap_or(run.run_number);
+                let newest = newest_run_number
+                    .get(&replaced_by)
+                    .copied()
+                    .unwrap_or(run.run_number);
                 if run.run_number < newest {
                     return None;
                 }
@@ -612,8 +639,8 @@ pub fn to_comments(
         .iter()
         .zip(review_states.iter())
         .filter_map(|(review, (state, submitted_at))| {
-            let submitted = trimmed(*submitted_at)?;
-            let review_state = trimmed(*state);
+            let submitted = trimmed(submitted_at.as_deref())?;
+            let review_state = trimmed(state.as_deref());
             if review.is_minimized {
                 return None;
             }
@@ -696,7 +723,6 @@ pub struct ListItemFields {
 
 pub fn to_list_item(raw: &ListItemFields) -> GitHubPullRequestListItem {
     GitHubPullRequestListItem {
-        stack: None,
         number: raw.number,
         title: raw.title.clone(),
         url: raw.url.clone(),
@@ -750,7 +776,10 @@ pub fn to_detail(raw: &DetailFields) -> GitHubPullRequestDetail {
         merged_at: trimmed(raw.base.merged_at.as_deref()),
         closed_at: trimmed(raw.closed_at.as_deref()),
         checks: to_checks(raw.base.status_check_rollup.as_deref()),
-        auto_merge_enabled: raw.auto_merge_request.as_ref().map(|_| raw.auto_merge_request.is_some()),
+        auto_merge_enabled: raw
+            .auto_merge_request
+            .as_ref()
+            .map(|_| raw.auto_merge_request.is_some()),
         auto_merge_method,
     }
 }
@@ -769,7 +798,11 @@ pub fn decode_unknown_list(json: &str) -> Result<Vec<Value>, String> {
 mod tests {
     use super::*;
 
-    fn check(name: Option<&str>, status: Option<&str>, conclusion: Option<&str>) -> RichCheckFields {
+    fn check(
+        name: Option<&str>,
+        status: Option<&str>,
+        conclusion: Option<&str>,
+    ) -> RichCheckFields {
         RichCheckFields {
             name: name.map(str::to_string),
             context: name.map(str::to_string),
@@ -786,7 +819,10 @@ mod tests {
 
     #[test]
     fn timestamps_treat_the_unset_sentinel_as_missing() {
-        assert_eq!(real_timestamp(Some("2026-01-01T00:00:00Z")).as_deref(), Some("2026-01-01T00:00:00Z"));
+        assert_eq!(
+            real_timestamp(Some("2026-01-01T00:00:00Z")).as_deref(),
+            Some("2026-01-01T00:00:00Z")
+        );
         assert_eq!(real_timestamp(Some("0001-01-01T00:00:00Z")), None);
         assert_eq!(real_timestamp(Some("  ")), None);
         assert_eq!(real_timestamp(None), None);
@@ -895,8 +931,14 @@ mod tests {
             },
         ];
         let states = vec![
-            (Some("COMMENTED".to_string()), Some("2026-01-01T02:00:00Z".to_string())),
-            (Some("APPROVED".to_string()), Some("2026-01-01T03:00:00Z".to_string())),
+            (
+                Some("COMMENTED".to_string()),
+                Some("2026-01-01T02:00:00Z".to_string()),
+            ),
+            (
+                Some("APPROVED".to_string()),
+                Some("2026-01-01T03:00:00Z".to_string()),
+            ),
         ];
         let mapped = to_comments(&comments, &reviews, &states);
         assert_eq!(mapped.len(), 1);
