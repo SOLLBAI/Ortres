@@ -131,6 +131,8 @@ mod forge {
         pub mod server_git_lab_merge_request_json;
         #[path = "server_git_lab_merge_request_json/effect_result.rs"]
         pub mod server_git_lab_merge_request_json_effect_result;
+        #[path = "server_git_lab_merge_request_json/pull_request_checks_state.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_checks_state;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
