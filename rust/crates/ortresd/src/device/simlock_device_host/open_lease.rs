@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::type_complexity)]
 
 //! Port of `apps/server/src/device/SimlockDeviceHost.ts` lines 458–711 (part 2 of 5).
 //!
@@ -19,9 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use super::{
-    Catalog, Lease, OPEN_TIMEOUT, decode_session_record, parse_catalog_id,
-};
+use super::{Lease, OPEN_TIMEOUT, decode_session_record, parse_catalog_id};
 
 /// `HostDevice`/`DeviceHostSummary`/`DeviceOpenContext` shapes this part reads/writes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,7 +34,11 @@ pub struct HostDevice {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DeviceOpenContext {
-    #[serde(rename = "workspaceRoot", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "workspaceRoot",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub workspace_root: Option<String>,
 }
 
@@ -101,7 +103,12 @@ pub struct AgentDeviceEndpoint {
 
 /// CLI slice (`agentDevice(pending, args, opts)`).
 pub type AgentDeviceCliFn = Arc<
-    dyn Fn(String, Vec<String>, Option<String>, Option<std::time::Duration>) -> Pin<Box<dyn Future<Output = Result<String, CliRunError>> + Send>>
+    dyn Fn(
+            String,
+            Vec<String>,
+            Option<String>,
+            Option<std::time::Duration>,
+        ) -> Pin<Box<dyn Future<Output = Result<String, CliRunError>> + Send>>
         + Send
         + Sync,
 >;
@@ -130,18 +137,27 @@ impl CliRunError {
 /// Filesystem/config slices for opening leases.
 pub struct OpenLeaseFsDeps {
     pub write_agent_device_config: Arc<
-        dyn Fn(String, &dyn std::fmt::Display) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
+        dyn Fn(
+                String,
+                &dyn std::fmt::Display,
+            ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
             + Send
             + Sync,
     >,
     pub read_file_string: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync,
+        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
+            + Send
+            + Sync,
     >,
     pub read_file: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, String>> + Send>> + Send + Sync,
+        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, String>> + Send>>
+            + Send
+            + Sync,
     >,
     pub remove: Arc<
-        dyn Fn(String, bool) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync,
+        dyn Fn(String, bool) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
+            + Send
+            + Sync,
     >,
     pub real_path: Arc<
         dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync,
@@ -191,12 +207,10 @@ pub struct OpenLeaseDeps {
     pub random_suffix: Arc<dyn Fn() -> String + Send + Sync>,
     pub stops: Arc<std::sync::atomic::AtomicI64>,
     pub leases: Arc<Mutex<HashMap<String, Lease>>>,
-    pub keep_alive_start: Arc<
-        dyn Fn(Lease) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync,
-    >,
-    pub reserve_slot: Arc<
-        dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync,
-    >,
+    pub keep_alive_start:
+        Arc<dyn Fn(Lease) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>,
+    pub reserve_slot:
+        Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>,
     pub release_slot: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -232,7 +246,9 @@ pub async fn open_lease(
     let session = format!("t3-{suffix}");
     let dir = join_path(&[&deps.host_dir, &suffix]);
     let config_path = join_path(&[&dir, "agent-device.json"]);
-    let agent_token = (deps.current_token)().await.map_err(OpenLeaseError::Unavailable)?;
+    let agent_token = (deps.current_token)()
+        .await
+        .map_err(OpenLeaseError::Unavailable)?;
 
     // agent-device ties installs to the directory that opened the session.
     let install_directory = match context.and_then(|context| context.workspace_root.as_deref()) {
@@ -260,7 +276,7 @@ pub async fn open_lease(
             None,
         )
         .await
-        .map_err(|error| map_cli_error(deps, error, context.as_ref()))?;
+        .map_err(|error| map_cli_error(deps, error, context))?;
         (deps.agent_device)(
             pending.session.clone(),
             vec![
@@ -274,12 +290,8 @@ pub async fn open_lease(
             Some(OPEN_TIMEOUT),
         )
         .await
-        .map_err(|error| map_cli_error(deps, error, context.as_ref()))?;
-        let record_path = join_path(&[
-            &dir,
-            "remote-connections",
-            &format!("{session}.json"),
-        ]);
+        .map_err(|error| map_cli_error(deps, error, context))?;
+        let record_path = join_path(&[&dir, "remote-connections", &format!("{session}.json")]);
         let raw = (deps.fs.read_file_string)(record_path)
             .await
             .map_err(|cause| {
@@ -316,10 +328,11 @@ pub async fn open_lease(
         }
         deps.leases
             .lock()
-            .expect("leases lock")
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(opened.lease_id.clone(), opened.clone());
+        let lease_id = opened.lease_id.clone();
         (deps.keep_alive_start)(opened).await;
-        Ok::<String, OpenLeaseError>(opened.lease_id.clone())
+        Ok::<String, OpenLeaseError>(lease_id)
     };
     match run.await {
         Ok(lease_id) => Ok(lease_id),
@@ -528,8 +541,18 @@ fn encode_uri_component(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*'
-            | b'\'' | b'(' | b')' => out.push(byte as char),
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -574,8 +597,14 @@ mod tests {
             &HashMap::new(),
         )
         .expect("stream");
-        assert_eq!(stream.url, "https://gw.example.test/v1/leases/lease-1/stream");
-        assert_eq!(stream.headers.get("authorization").map(String::as_str), Some("Bearer tok"));
+        assert_eq!(
+            stream.url,
+            "https://gw.example.test/v1/leases/lease-1/stream"
+        );
+        assert_eq!(
+            stream.headers.get("authorization").map(String::as_str),
+            Some("Bearer tok")
+        );
         assert!(stream.protocols.is_empty());
 
         let input = upstream_connection(
@@ -592,10 +621,18 @@ mod tests {
             None
         );
         assert_eq!(
-            upstream_connection(&leases, "https://gw", "/vendor/serve-sim/devices/ghost/stream", &HashMap::new()),
+            upstream_connection(
+                &leases,
+                "https://gw",
+                "/vendor/serve-sim/devices/ghost/stream",
+                &HashMap::new()
+            ),
             None
         );
-        assert_eq!(lease_for(&leases, "lease-1").expect("lease").lease_id, "lease-1");
+        assert_eq!(
+            lease_for(&leases, "lease-1").expect("lease").lease_id,
+            "lease-1"
+        );
         assert_eq!(lease_for(&leases, "ghost"), None);
     }
 
@@ -615,9 +652,7 @@ mod tests {
                     Box::pin(async move { Ok(path) })
                 }),
             }),
-            agent_device: Arc::new(|_, _, _, _| {
-                Box::pin(async { Ok(String::new()) })
-            }),
+            agent_device: Arc::new(|_, _, _, _| Box::pin(async { Ok(String::new()) })),
             current_token: Arc::new(|| Box::pin(async { Ok("tok".to_string()) })),
             random_suffix: Arc::new(|| "abc123".to_string()),
             stops: Arc::new(std::sync::atomic::AtomicI64::new(0)),
@@ -634,7 +669,9 @@ mod tests {
             booted: false,
             physical: false,
         };
-        let error = open_lease(&deps, &device, None).await.expect_err("rejected");
+        let error = open_lease(&deps, &device, None)
+            .await
+            .expect_err("rejected");
         assert!(matches!(error, OpenLeaseError::Boot(_)));
         let OpenLeaseError::Boot(boot) = error else {
             panic!("expected boot error");
@@ -669,7 +706,9 @@ mod tests {
                     })
                 }),
                 read_file_string: Arc::new(|path| {
-                    Box::pin(async move { std::fs::read_to_string(path).map_err(|e| e.to_string()) })
+                    Box::pin(
+                        async move { std::fs::read_to_string(path).map_err(|e| e.to_string()) },
+                    )
                 }),
                 read_file: Arc::new(|path| {
                     Box::pin(async move { std::fs::read(path).map_err(|e| e.to_string()) })
@@ -699,8 +738,8 @@ mod tests {
                 Box::pin(async move {
                     recorded.lock().expect("lock").push(args.clone());
                     if args.first().map(String::as_str) == Some("open") {
-                        let connections = std::path::Path::new(&host_dir_str)
-                            .join("abc123/remote-connections");
+                        let connections =
+                            std::path::Path::new(&host_dir_str).join("abc123/remote-connections");
                         std::fs::create_dir_all(&connections).expect("mkdir");
                         std::fs::write(
                             connections.join("t3-abc123.json"),
@@ -734,7 +773,10 @@ mod tests {
         assert_eq!(calls[0][0], "connect");
         assert_eq!(calls[1][0], "open");
         assert_eq!(host_command_refusal().1, 127);
-        assert_eq!(SIMPLE_HOST_COMMANDS_REFUSAL, "Simlock devices cannot run host commands.");
+        assert_eq!(
+            SIMPLE_HOST_COMMANDS_REFUSAL,
+            "Simlock devices cannot run host commands."
+        );
         let _ = operation_error("screenshot", "boom");
     }
 }
