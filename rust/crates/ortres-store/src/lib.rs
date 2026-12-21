@@ -1,5 +1,8 @@
 pub mod attachment_segment;
+pub mod auth_connect_devices;
+pub mod auth_pairing_links;
 pub mod background_task_goal;
+pub mod database_maintenance;
 pub mod errors;
 pub mod initialize_v2_database;
 pub mod issue_tracker_bindings;
@@ -12,7 +15,9 @@ pub mod projection_payloads;
 pub mod projection_provider_payloads;
 pub mod projection_run_payloads;
 pub mod provider_thread_payload;
+pub mod pull_request_files_viewed;
 pub mod pull_request_links;
+pub mod pull_request_review_guides;
 pub mod pull_request_snapshot;
 pub mod pull_request_watch;
 pub mod reconcile_v2_preview_migration;

@@ -8,11 +8,12 @@ license.workspace = true
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 futures = "0.3"
+getrandom = "0.3"
 hex = "0.4"
 hmac = "0.12"
 icu_collator = "2.4"
 icu_locale_core = "2"
-indexmap = "2"
+indexmap = { version = "2", features = ["serde"] }
 jiff.workspace = true
 regex = "1"
 fff-search = { version = "=0.11.0", default-features = false, features = ["ripgrep"] }
@@ -33,7 +34,9 @@ subtle = "2.6"
 tempfile = "3.11"
 tokio = { version = "1", default-features = false, features = ["rt","rt-multi-thread","net","macros","sync","time","process","io-util","signal"] }
 tokio-tungstenite = "0.27"
+tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = "0.1.11"

@@ -3,12 +3,16 @@ mod active_threads;
 #[path = "project/agent_session_json.rs"]
 mod agent_session_json;
 mod agent_sessions;
+#[path = "provider/antigravity_auth_support/mod.rs"]
+mod antigravity_auth_support;
 #[path = "provider/antigravity_callback.rs"]
 mod antigravity_callback;
 #[path = "provider/antigravity_cli_release.rs"]
 mod antigravity_cli_release;
 #[path = "provider/acp/antigravity_profile_paths.rs"]
 mod antigravity_profile_paths;
+#[path = "provider/acp/antigravity_session_files.rs"]
+mod antigravity_session_files;
 #[path = "provider/drivers/antigravity_skills/mod.rs"]
 mod antigravity_skills;
 mod assets;
@@ -17,10 +21,14 @@ mod attach;
 mod auth_desktop_bootstrap_token;
 #[path = "auth/dpop.rs"]
 mod auth_dpop;
+#[path = "auth/mtls_pki/mod.rs"]
+mod auth_mtls_pki;
 #[path = "auth/policy.rs"]
 mod auth_policy;
 #[path = "auth/replay_markers.rs"]
 mod auth_replay_markers;
+#[path = "auth/server_secret_store.rs"]
+mod auth_server_secret_store;
 #[path = "auth/session_tokens.rs"]
 mod auth_session_tokens;
 #[path = "auth/transport_security.rs"]
@@ -30,6 +38,13 @@ mod auth_utils;
 mod cloud {
     #[path = "config.rs"]
     pub mod config;
+    #[path = "environment_keys.rs"]
+    pub mod environment_keys;
+    pub mod pinned_runtime;
+    #[path = "pinned_runtime/published_archive.rs"]
+    pub mod published_archive;
+    #[path = "relay_client_ledger.rs"]
+    pub mod relay_client_ledger;
     #[path = "service_protocol.rs"]
     pub mod service_protocol;
     #[path = "service_selection_lock.rs"]
@@ -60,45 +75,126 @@ mod diff_contents;
 mod file_search;
 mod forge {
     pub mod source_control_core {
+        #[path = "server_discovery/mod.rs"]
+        pub mod server_discovery;
         pub mod server_driver;
+        pub mod server_issue_tracker_host;
         pub mod server_merge_message;
+        pub mod server_source_control_rate_limit;
+        pub mod shared_definition;
     }
     pub mod ssh {
+        pub mod auth;
+        #[path = "command/mod.rs"]
+        pub mod command;
         pub mod errors;
     }
+    pub mod tailscale {
+        #[path = "tailscale/dialed_host_port.rs"]
+        pub mod dialed_host_port;
+        #[path = "tailscale/read_tailscale_status.rs"]
+        pub mod read_tailscale_status;
+        #[allow(clippy::module_inception)]
+        pub mod tailscale;
+    }
+    pub mod source_control_azure_devops {
+        pub mod server_azure_dev_ops_change_request_template;
+        #[path = "server_azure_dev_ops_cli/mod.rs"]
+        pub mod server_azure_dev_ops_cli;
+        #[path = "server_azure_dev_ops_issue_json/mod.rs"]
+        pub mod server_azure_dev_ops_issue_json;
+        #[path = "server_azure_dev_ops_issue_json/to_reactions.rs"]
+        pub mod server_azure_dev_ops_issue_json_to_reactions;
+        #[path = "server_azure_dev_ops_pull_request_json/mod.rs"]
+        pub mod server_azure_dev_ops_pull_request_json;
+        pub mod server_azure_dev_ops_pull_requests;
+        pub mod shared_definition;
+        pub mod shared_icon;
+    }
+    pub mod source_control_bitbucket {
+        pub mod server_bitbucket_pull_request_json;
+        pub mod server_bitbucket_pull_requests;
+        pub mod shared_definition;
+        pub mod shared_icon;
+    }
     pub mod source_control_gitcafe {
+        pub mod server_git_cafe_pull_request_json;
+        #[path = "server_git_cafe_pull_request_json/repository_on_host.rs"]
+        pub mod server_git_cafe_pull_request_json_repository_on_host;
+        pub mod shared_definition;
         pub mod shared_icon;
     }
     pub mod source_control_tanstack_source {
         #[path = "server_tan_stack_source_listing.rs"]
         pub mod server_tan_stack_source_listing;
-        pub mod shared_icon;
-    }
-    pub mod source_control_azure_devops {
-        pub mod server_azure_dev_ops_change_request_template;
+        pub mod shared_definition;
         pub mod shared_icon;
     }
     pub mod source_control_github {
+        #[path = "server_git_hub_change_request_template.rs"]
+        pub mod server_git_hub_change_request_template;
+        #[path = "server_git_hub_quota.rs"]
+        pub mod server_git_hub_quota;
+        pub mod shared_definition;
         pub mod shared_icon;
         pub mod shared_reference_autolinks;
     }
     pub mod issue_tracker_linear {
+        pub mod server_linear_api;
+        #[path = "server_linear_issue_tracker/mod.rs"]
+        pub mod server_linear_issue_tracker;
         pub mod shared_issue_url;
     }
     pub mod source_control_gitlab {
+        pub mod server_git_lab_auth_status;
+        #[path = "server_git_lab_cli/mod.rs"]
+        pub mod server_git_lab_cli;
+        #[path = "server_git_lab_merge_request_json/mod.rs"]
+        pub mod server_git_lab_merge_request_json;
+        #[path = "server_git_lab_merge_request_json/decode_json_result.rs"]
+        pub mod server_git_lab_merge_request_json_decode_json_result;
+        #[path = "server_git_lab_merge_request_json/effect_result.rs"]
+        pub mod server_git_lab_merge_request_json_effect_result;
+        #[path = "server_git_lab_merge_request_json/pull_request_actor.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_actor;
+        #[path = "server_git_lab_merge_request_json/pull_request_checks_state.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_checks_state;
+        #[path = "server_git_lab_merge_request_json/pull_request_conversation_thread.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_conversation_thread;
+        #[path = "server_git_lab_merge_request_json/pull_request_label.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_label;
+        #[path = "server_git_lab_merge_request_json/raw_user.rs"]
+        pub mod server_git_lab_merge_request_json_raw_user;
+        pub mod shared_definition;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
     }
     pub mod source_control_forgejo {
+        #[path = "server_forgejo_change_request_template.rs"]
+        pub mod server_forgejo_change_request_template;
+        #[path = "server_forgejo_cli/mod.rs"]
+        pub mod server_forgejo_cli;
         pub mod server_forgejo_required_checks;
+        pub mod shared_definition;
         pub mod shared_icon;
     }
     pub mod source_control_cursor_origin {
+        pub mod shared_definition;
         pub mod shared_icon;
     }
     pub mod issue_tracker_vikunja {
+        #[path = "server_vikunja_api/list_project_users.rs"]
+        pub mod list_project_users;
+        pub mod server_vikunja_api;
         pub mod shared_issue_url;
+    }
+    pub mod secret_provider_definitions {
+        pub mod registry;
+    }
+    pub mod secret_provider_onepassword {
+        pub mod server_driver;
+        pub mod shared_definition;
     }
 }
 mod git;
@@ -139,6 +235,8 @@ mod list_folders;
 mod list_refs;
 #[path = "inference/local_engine_adapters/mod.rs"]
 mod local_engine_adapters;
+#[path = "policy/managed_settings/mod.rs"]
+mod managed_settings;
 #[path = "policy/managed_updates.rs"]
 mod managed_updates;
 mod marketplace;
@@ -146,6 +244,8 @@ mod mcp_apps {
     #[path = "mcp_app_snapshot.rs"]
     pub mod mcp_app_snapshot;
 }
+#[path = "process/external_launcher/mod.rs"]
+mod external_launcher;
 #[path = "mcp/toolkits/attachment/input.rs"]
 mod mcp_attachment_input;
 mod mcp_tools;
@@ -153,7 +253,11 @@ mod methods;
 mod net;
 mod no_copy_on_write;
 mod node_calls;
+#[path = "process/non_blocking_spawner.rs"]
+mod non_blocking_spawner;
 mod older_settled;
+mod orchestration_get_native_child_work;
+mod orchestration_get_worktree_thread_ids;
 #[path = "auth/payload_signer.rs"]
 mod payload_signer;
 #[path = "preview/pdf_document_navigation.rs"]
@@ -163,12 +267,31 @@ mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
 mod process_runner;
+#[path = "preview/server_browser_contexts.rs"]
+mod server_browser_contexts;
+#[path = "process/spawn_worker/mod.rs"]
+mod spawn_worker;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
+    #[path = "project_clone_tracker.rs"]
+    pub mod project_clone_tracker;
+    #[path = "t3_project_file_loader.rs"]
+    pub mod t3_project_file_loader;
+    pub mod worktree_container;
+    #[path = "worktree_setup_tracker.rs"]
+    pub mod worktree_setup_tracker;
 }
 mod project_shells;
 mod preview {
+    #[path = "manager/mod.rs"]
+    pub mod manager;
+    #[path = "preview_browser/mod.rs"]
+    pub mod preview_browser;
+    #[path = "preview_browser_host.rs"]
+    pub mod preview_browser_host;
+    #[path = "server_browser_page/mod.rs"]
+    pub mod server_browser_page;
     #[path = "session_control.rs"]
     pub mod session_control;
 }
@@ -179,24 +302,57 @@ mod provider {
         #[path = "antigravity_client_files.rs"]
         pub mod antigravity_client_files;
     }
+    #[path = "antigravity_usage_limits.rs"]
+    pub mod antigravity_usage_limits;
+    #[path = "claude_reset_credits.rs"]
+    pub mod claude_reset_credits;
     #[path = "claude_usage_limits.rs"]
     pub mod claude_usage_limits;
+    #[path = "codex_auth_callback_page.rs"]
+    pub mod codex_auth_callback_page;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
+    #[path = "codex_model_catalog.rs"]
+    pub mod codex_model_catalog;
+    #[path = "harness_discovery/mod.rs"]
+    pub mod harness_discovery;
     pub mod drivers {
+        pub mod claude_executable;
+        pub mod claude_home;
         pub mod claude_skill_dispatch;
+        #[path = "claude_skills/mod.rs"]
+        pub mod claude_skills;
+        #[path = "codex_home_layout/mod.rs"]
+        pub mod codex_home_layout;
+        pub mod antigravity_usage_reader {
+            pub mod usage_candidates;
+        }
     }
+    #[path = "document_text.rs"]
+    pub mod document_text;
+    #[path = "event_ndjson_logger/mod.rs"]
+    pub mod event_ndjson_logger;
+    #[path = "project_settings_override_sweep.rs"]
+    pub mod project_settings_override_sweep;
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
+    #[path = "provider_maintenance_command_coordinator.rs"]
+    pub mod provider_maintenance_command_coordinator;
+    #[path = "provider_status_cache.rs"]
+    pub mod provider_status_cache;
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     #[path = "unavailable_provider_snapshot.rs"]
     pub mod unavailable_provider_snapshot;
+    #[path = "user_input_attachments.rs"]
+    pub mod user_input_attachments;
 }
 mod proxy;
 mod pull_request {
     #[path = "pull_request_review_guide_normalize.rs"]
     pub mod pull_request_review_guide_normalize;
+    #[path = "pull_request_review_position.rs"]
+    pub mod pull_request_review_position;
 }
 #[path = "pull_request/pull_request_viewed_files.rs"]
 mod pull_request_viewed_files;
@@ -206,9 +362,14 @@ mod reset_credit_coordinator;
 #[path = "resource_monitor/resource_attribution.rs"]
 mod resource_attribution;
 mod resource_monitor {
+    #[path = "desktop_host_channel/mod.rs"]
+    pub mod desktop_host_channel;
+    #[path = "host_resources.rs"]
+    pub mod host_resources;
     pub mod model;
     pub mod native_monitor_client;
     pub mod resource_monitor_binary;
+    pub mod resource_monitor_history;
 }
 mod review_commits;
 mod rpc_initial_items;
@@ -218,16 +379,40 @@ mod scheduled_tasks;
 mod scheduling {
     #[path = "due_hint.rs"]
     pub mod due_hint;
+    #[path = "scheduler.rs"]
+    pub mod scheduler;
 }
 mod server_activation;
 #[path = "forge/source_control_azure_devops/server_azure_cli_launcher.rs"]
 mod server_azure_cli_launcher;
+#[path = "forge/source_control_azure_devops/server_azure_dev_ops_blob_zip.rs"]
+mod server_azure_dev_ops_blob_zip;
+mod server_get_thread_inference_stop;
+#[path = "forge/source_control_github/server_git_hub_auth_status.rs"]
+mod server_git_hub_auth_status;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
 mod server_git_hub_pull_request_api;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json.rs"]
+mod server_git_hub_pull_request_json;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/list_item_fields.rs"]
+mod server_git_hub_pull_request_json_list_item_fields;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_check.rs"]
+mod server_git_hub_pull_request_json_pull_request_check;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_comment.rs"]
+mod server_git_hub_pull_request_json_pull_request_comment;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_label.rs"]
+mod server_git_hub_pull_request_json_pull_request_label;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/review_events.rs"]
+mod server_git_hub_pull_request_json_review_events;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/unset_timestamp.rs"]
+mod server_git_hub_pull_request_json_unset_timestamp;
 mod server_lifecycle_events;
 #[path = "forge/source_control_core/server_pull_request_utils.rs"]
 mod server_pull_request_utils;
+mod server_refresh_usage_rates;
 mod server_settings;
+#[path = "forge/source_control_core/server_source_control_host.rs"]
+mod server_source_control_host;
 #[path = "forge/source_control_core/server_source_control_provider.rs"]
 mod server_source_control_provider;
 mod settings_models;
@@ -235,8 +420,6 @@ mod settings_nested;
 mod settings_plain;
 #[path = "secrets/settings_secret_value.rs"]
 mod settings_secret_value;
-#[path = "forge/source_control_bitbucket/shared_icon.rs"]
-mod shared_icon;
 mod shell_snapshot_rpcs;
 mod sidecar;
 mod socket;
@@ -244,16 +427,32 @@ mod speech {
     #[path = "platform.rs"]
     pub mod platform;
 }
+#[path = "vcs/checkout_cloner.rs"]
+mod checkout_cloner;
+#[path = "usage/codex_usage_history.rs"]
+mod codex_usage_history;
 #[path = "vcs/git_index_stat.rs"]
 mod git_index_stat;
+#[path = "vcs/remove_empty_directory.rs"]
+mod remove_empty_directory;
+#[path = "environment/server_environment_label.rs"]
+mod server_environment_label;
+#[path = "environment/server_environment_machine.rs"]
+mod server_environment_machine;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
+mod agent_assets {
+    pub mod agent_assets_scanner;
+    pub mod skill_library;
+}
 #[path = "utils/subscribe_before_snapshot.rs"]
 mod subscribe_before_snapshot;
 mod task_detail;
 mod task_folder;
 #[path = "tasks/task_rollup.rs"]
 mod task_rollup;
+#[path = "team/team_document/mod.rs"]
+mod team_document;
 #[path = "team/team_move.rs"]
 mod team_move;
 mod team_workspace;
@@ -271,6 +470,11 @@ mod turn_diff_repositories;
 mod turn_item;
 mod usage_aggregator;
 mod usage_antigravity;
+mod issue {
+    pub mod issue_tracker_connections;
+    pub mod issue_tracker_host_live;
+    pub mod issue_tracker_registry;
+}
 mod usage_claude;
 mod usage_codex;
 mod usage_codex_history;
@@ -282,17 +486,24 @@ mod usage_opencode;
 mod usage_pi;
 mod usage_pricing;
 mod usage_records;
+#[path = "usage/usage_scan_cache/mod.rs"]
+mod usage_scan_cache;
 mod usage_service;
 mod usage_summary;
 mod usage_transcript;
+#[path = "vcs/vcs_automatic_fetch_interval.rs"]
+mod vcs_automatic_fetch_interval;
 mod vcs_branch;
 #[path = "vcs/vcs_project_config.rs"]
 mod vcs_project_config;
 mod vcs_status;
 mod vcs_write;
+mod watch_directory_replacements;
 mod webhook_deliveries;
 #[path = "scheduled_tasks/webhook_template.rs"]
 mod webhook_template;
+#[path = "process/windows_tcp_listeners.rs"]
+mod windows_tcp_listeners;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
 mod workflow_run;
@@ -300,12 +511,21 @@ mod workflows {
     #[path = "options.rs"]
     pub mod options;
     pub mod run_references;
+    #[path = "triggers.rs"]
+    pub mod triggers;
     pub mod workflow_agents;
     #[allow(clippy::module_inception)]
     pub mod workflows;
 }
+#[path = "workspace/host_drive_path.rs"]
+mod host_drive_path;
+#[path = "workspace/known_workspaces.rs"]
+mod known_workspaces;
 mod workspace;
+#[path = "workspace/workspace_paths.rs"]
+mod workspace_paths;
 mod worktree_thread_ids;
+mod worktrees_directory;
 
 use anyhow::{Context, bail};
 use axum::Router;
@@ -373,6 +593,7 @@ struct Prepared {
     secret: String,
     ortresd_url: String,
     vcs: Arc<vcs_branch::VcsState>,
+    lifecycle: server_lifecycle_events::ServerLifecycleEvents,
     servers: tokio::task::JoinSet<std::io::Result<()>>,
 }
 
@@ -386,17 +607,20 @@ async fn prepare() -> anyhow::Result<Prepared> {
     let ortresd_listener = TcpListener::bind("127.0.0.1:0").await?;
     let ortresd_url = internal::url(ortresd_listener.local_addr()?);
     let vcs = Arc::new(vcs_branch::VcsState::default());
+    let lifecycle = server_lifecycle_events::layer();
     let mut servers = tokio::task::JoinSet::new();
     servers.spawn(internal::serve(
         ortresd_listener,
         secret.clone(),
         vcs.clone(),
+        lifecycle.clone(),
     ));
     Ok(Prepared {
         internal_port,
         secret,
         ortresd_url,
         vcs,
+        lifecycle,
         servers,
     })
 }
@@ -508,6 +732,7 @@ async fn serve(
         marketplace: Arc::new(listen.marketplace.clone()),
         search_indexes: Arc::default(),
         vcs,
+        lifecycle: prepared.lifecycle.clone(),
     });
     let app = Router::new()
         .fallback(proxy::handle)
@@ -589,28 +814,64 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
         Self(*stream.remote_addr())
     }
 }
+#[path = "provider/acp/antigravity_child_work/mod.rs"]
+mod antigravity_child_work;
 #[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
 mod checkpoint_untracked_blobs;
+#[path = "forge/source_control_gitlab/server_git_lab_issue_json/decode_label_events_json.rs"]
+mod decode_label_events_json;
 mod keybindings_file;
+#[path = "workspace/layout_command_approval_writes.rs"]
+mod layout_command_approval_writes;
 #[path = "workspace/layout_command_approvals.rs"]
 mod layout_command_approvals;
 mod milestones;
 #[path = "terminal/output_protocol.rs"]
 mod output_protocol;
+#[path = "forge/source_control_azure_devops/server_azure_dev_ops_diff.rs"]
+mod server_azure_dev_ops_diff;
 #[path = "forge/source_control_core/server_diff_file_revisions.rs"]
 mod server_diff_file_revisions;
+#[path = "forge/secret_provider_core/server_driver.rs"]
+mod server_driver;
+#[path = "forge/source_control_forgejo/server_forgejo_issue_json.rs"]
+mod server_forgejo_issue_json;
+#[path = "forge/source_control_forgejo/server_forgejo_pull_request_json.rs"]
+mod server_forgejo_pull_request_json;
 #[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
 mod server_forgejo_pull_requests;
+#[path = "forge/source_control_gitlab/server_git_lab_change_request_template.rs"]
+mod server_git_lab_change_request_template;
 #[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
 mod server_git_lab_issue_json;
+#[path = "forge/source_control_gitlab/server_git_lab_merge_requests.rs"]
+mod server_git_lab_merge_requests;
+#[path = "forge/source_control_core/server_issue_tracker.rs"]
+mod server_issue_tracker;
+#[path = "forge/source_control_core/server_pull_request_checks.rs"]
+mod server_pull_request_checks;
+#[path = "forge/source_control_core/server_pull_request_provider/mod.rs"]
+mod server_pull_request_provider;
+#[path = "forge/source_control_tanstack_source/server_tan_stack_source_auth_status.rs"]
+mod server_tan_stack_source_auth_status;
+#[path = "service_launcher/mod.rs"]
+mod service_launcher;
+#[path = "forge/secret_provider_core/shared_definition.rs"]
+mod shared_definition;
 #[path = "triage/triage_prompt.rs"]
 mod triage_prompt;
+#[path = "scheduled_tasks/webhook_filter.rs"]
+mod webhook_filter;
+mod zip_archive;
 mod text_generation {
+    #[path = "text_generation_presets.rs"]
+    pub mod text_generation_presets;
     #[path = "text_generator_drivers.rs"]
     pub mod text_generator_drivers;
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod attach_serve_tests {
     use super::*;
     use axum::http::HeaderMap;

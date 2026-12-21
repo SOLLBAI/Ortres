@@ -6,8 +6,10 @@ license.workspace = true
 
 [dependencies]
 futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "http2", "rustls-tls-manual-roots"] }
 ortres-paths = { path = "../ortres-paths" }
 ortres-shared = { path = "../ortres-shared" }
+ortres-types = { path = "../ortres-types" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2.0"

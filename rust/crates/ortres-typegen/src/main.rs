@@ -55,7 +55,13 @@ fn main() -> Result<ExitCode> {
         }
         entries.sort();
         let module_name = module_file(module);
-        let generated = generate(&rust, &entries).with_context(|| module.to_string())?;
+        let _standalone = (module == &"server").then(|| rust.join("schema/types"));
+        // Standalone schemas live under `schema/types/<module>/` and generate
+        // into that module only, so server and preview types never mix.
+        let standalone = matches!(*module, "server" | "preview")
+            .then(|| rust.join(format!("schema/types/{module_name}")));
+        let generated =
+            generate(&rust, &entries, standalone.as_deref()).with_context(|| module.to_string())?;
         files.push((out.join(format!("{module_name}.rs")), generated.code));
         parts.extend(
             generated.generated.into_iter().map(|(method, part, name)| {
@@ -241,7 +247,7 @@ fn read_method(rust: &Path, method: &str) -> Result<(MethodTypes, BTreeMap<Strin
 
 /// The module for `methods`. A method typify cannot build is tried alone first and
 /// left out, so one unsupported schema does not stop the rest.
-fn generate(rust: &Path, methods: &[(String, bool)]) -> Result<Module> {
+fn generate(rust: &Path, methods: &[(String, bool)], standalone: Option<&Path>) -> Result<Module> {
     let mut definitions: BTreeMap<String, Value> = BTreeMap::new();
     let mut accepted = Vec::new();
     let mut skipped = Vec::new();
@@ -268,10 +274,47 @@ fn generate(rust: &Path, methods: &[(String, bool)]) -> Result<Module> {
             Err(error) => skipped.push((method.clone(), format!("{error:#}"))),
         }
     }
-    let types: Vec<(String, Value)> = accepted
+    let mut types: Vec<(String, Value)> = accepted
         .iter()
         .flat_map(|found| found.types.iter().cloned())
         .collect();
+    // Standalone named schemas (`schema/types/<Name>.json`): each file stem is the type name.
+    // Standalone named schemas (`schema/types/<module>/<Name>.json`): each file stem is the type name.
+    if let Some(dir) = standalone
+        && dir.exists()
+    {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+            .with_context(|| format!("standalone types in {}", dir.display()))?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let name = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .with_context(|| format!("standalone type file {}", path.display()))?
+                .to_string();
+            let text = std::fs::read_to_string(&path)?;
+            let mut document: Value =
+                serde_json::from_str(&text.replace("#/$defs/", "#/definitions/"))?;
+            any_of_to_one_of(&mut document);
+            if let Some(defs) = document["definitions"].as_object() {
+                for (definition_name, definition_schema) in defs {
+                    match definitions.get(definition_name) {
+                        Some(known) if known != definition_schema => bail!(
+                            "standalone type {name}: definition {definition_name} differs from an earlier one"
+                        ),
+                        _ => {
+                            definitions.insert(definition_name.clone(), definition_schema.clone());
+                        }
+                    }
+                }
+            }
+            types.push((name, document["schema"].clone()));
+        }
+    }
     let mut file = syn::parse2::<syn::File>(
         try_typify(&definitions, &types).context("the accepted methods together")?,
     )?;
@@ -538,6 +581,7 @@ fn rustfmt(text: &str) -> Result<String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use serde_json::json;

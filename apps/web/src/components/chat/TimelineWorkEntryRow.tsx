@@ -7,6 +7,7 @@ import {
   hasQuestionAnswer,
 } from "@ortres/client-runtime/work-log/user-input";
 import {
+  ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
   ThreadId,
@@ -35,6 +36,7 @@ import {
 } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
+import { MissingFolderActions } from "./MissingFolderActions";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
@@ -385,6 +387,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <p className="ms-7 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
             {failureItem.failure.message}
           </p>
+        ) : null}
+        {failureItem.failure.code === ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE &&
+        ctx.missingFolderProject !== null ? (
+          <MissingFolderActions project={ctx.missingFolderProject} />
         ) : null}
         {retryRunId !== null && onRetryWorkspacePreparation ? (
           <div className="ms-7 pb-1">

@@ -28,7 +28,6 @@ import * as DateTime from "effect/DateTime";
 import * as McpProviderSessions from "@ortres/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { McpAttachmentInput } from "./attachment/input.ts";
@@ -427,15 +426,21 @@ const teamScope: McpInvocationContext.McpInvocationScope = {
 it.effect("records a team hand-off for the team chat to send", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    teamState = JSON.stringify({
+      agents: [
+        { id: "m", name: "Manager", groupId: "team-1", threadId },
+        { id: "w2", name: "Kilo Code 2", groupId: "team-1" },
+        { id: "w3", name: "Kilo Code 3", groupId: "team-1" },
+      ],
+      edges: [],
+      groups: [{ id: "team-1", name: "Team", leaderId: "m" }],
+      tasks: [],
+      updatedAt: "2026-12-05T00:00:00.000Z",
+    });
     const result = yield* server
       .callTool({
-        name: "team_handoff",
-        arguments: {
-          tasks: [
-            { to: "Kilo Code 2", task: "Write it" },
-            { to: "Kilo Code 3", task: "Test it" },
-          ],
-        },
+        name: "team_send",
+        arguments: { message: "Ship it.\n@Kilo Code 2: write it\n@Kilo Code 3: test it" },
       })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
@@ -447,21 +452,13 @@ it.effect("records a team hand-off for the team chat to send", () =>
     });
 
     const invalid = yield* server
-      .callTool({ name: "team_handoff", arguments: { tasks: [{ to: "Kilo Code 2", task: "" }] } })
+      .callTool({ name: "team_send", arguments: { message: "" } })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
         Effect.provideService(McpSchema.McpServerClient, client),
         Effect.flip,
       );
     expect(invalid).toMatchObject({ _tag: "InvalidParams" });
-
-    const silent = yield* server
-      .callTool({ name: "team_silent", arguments: {} })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
-    expect(silent.isError).not.toBe(true);
 
     // Past the team's hand-off limit the team chat sends nothing, so the tool says so now.
     teamState = JSON.stringify({
@@ -476,29 +473,14 @@ it.effect("records a team hand-off for the team chat to send", () =>
       updatedAt: "2026-12-05T00:00:00.000Z",
     });
     const refused = yield* server
-      .callTool({ name: "team_handoff", arguments: { tasks: [{ to: "Kilo Code 2", task: "Go" }] } })
+      .callTool({ name: "team_send", arguments: { message: "@Kilo Code 2: go" } })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(refused.isError).toBe(true);
     expect(JSON.stringify(refused.content)).toContain("Not sent");
-
-    // In a team member's session team_silent holds its answer, so the harness gives the model no
-    // next step before the team chat ends the turn; a session nobody watches gets it later.
-    const held = yield* server
-      .callTool({ name: "team_silent", arguments: {} })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
-        Effect.provideService(McpSchema.McpServerClient, client),
-        Effect.forkChild,
-      );
-    yield* TestClock.adjust("29 seconds");
-    expect(held.pollUnsafe()).toBeUndefined();
-    yield* TestClock.adjust("1 second");
-    const answered = yield* Fiber.join(held);
     teamState = null;
-    expect(answered.isError).not.toBe(true);
   }).pipe(
     Effect.provide(
       McpHttpServer.layerTeamToolkit.pipe(

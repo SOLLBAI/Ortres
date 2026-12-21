@@ -251,6 +251,8 @@ export const ProjectMutation = Schema.Union([
     commandId: CommandId,
     projectId: ProjectId,
     ...ProjectUpdatePayload.fields,
+    // Recreates a missing folder (an empty one) instead of refusing it.
+    createWorkspaceRootIfMissing: Schema.optional(Schema.Boolean),
     // Applied to the list as the server has it, so two clients' edits do not undo each other.
     trackFolders: Schema.optional(ProjectAddedFolders),
     untrackFolders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),

@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { isCancelOnlyTask } from "@ortres/shared/teamWork";
+import { findTeamMessageByRef, isCancelOnlyTask, teamSendTasks } from "@ortres/shared/teamWork";
 
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
@@ -18,6 +18,8 @@ import {
   handoffDuplicateRefusal,
   handoffRefusal,
   cancelRefusal,
+  missingCardRefusal,
+  returnRefusal,
   handoffTargetRefusal,
   managerIdOf,
   memberForThread,
@@ -434,23 +436,28 @@ const issueMixUpRefusal = Effect.fn("team.issueMixUpRefusal")(function* (
   return null;
 });
 
-const handoff = Effect.fn("team.handoff")(function* (input: {
-  readonly tasks: ReadonlyArray<{ readonly to: string; readonly task: string }>;
-}) {
+/**
+ * Why tasks handed out with `tool` would not go out, or null when they would: the checks the
+ * `@name:` lines and board cards of team_send share.
+ */
+const handoffCheck = Effect.fn("team.handoffCheck")(function* (
+  tool: string,
+  tasks: ReadonlyArray<{ readonly to: string; readonly task: string }>,
+) {
   const refusal = yield* Effect.gen(function* () {
     const caller = yield* readCaller();
     if (caller.caller === undefined) {
-      return "team_handoff does nothing outside a team chat, and no tasks were queued.";
+      return `${tool} does nothing outside a team chat, and no tasks were queued.`;
     }
     const store = yield* TeamWorkspaceService.TeamWorkspaceService;
     const result = yield* store.get({ projectId: caller.caller.projectId });
     const doc = parseTeamDocument(result.state);
     if (doc === null) {
-      return "This project has no team workspace, so team_handoff did nothing.";
+      return `This project has no team workspace, so ${tool} did nothing.`;
     }
     const member = memberForThread(doc, caller.caller.id);
     if (member === null) {
-      return "This session is not a member of a team, so team_handoff did nothing.";
+      return `This session is not a member of a team, so ${tool} did nothing.`;
     }
     return (
       handoffRefusal(doc, member.group, member.agent.id, caller.caller.id) ??
@@ -458,42 +465,100 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
         doc,
         member.group,
         member.agent.id,
-        input.tasks.map((entry) => entry.to),
+        tasks.map((entry) => entry.to),
       ) ??
-      handoffDuplicateRefusal(doc, member.group, member.agent.id, input.tasks)
+      handoffDuplicateRefusal(doc, member.group, member.agent.id, tasks)
     );
   }).pipe(
-    Effect.orElseSucceed(
-      () => "team_handoff did nothing because the team workspace could not be read.",
-    ),
+    Effect.orElseSucceed(() => `${tool} did nothing because the team workspace could not be read.`),
   );
-  if (refusal !== null) return yield* invalid(refusal);
-  const mixUp = yield* issueMixUpRefusal(input.tasks).pipe(Effect.orElseSucceed(() => null));
-  if (mixUp !== null) return yield* invalid(mixUp);
-  return {
-    message: `Sent to ${input.tasks.map((entry) => entry.to).join(", ")}; they are working on it now. Each reply comes back to you when its task is done. End your turn unless you have something else for the user.`,
-  };
+  if (refusal !== null) return refusal;
+  return yield* issueMixUpRefusal(tasks).pipe(Effect.orElseSucceed(() => null));
 });
 
-/**
- * How long team_silent holds its answer in a team member's session: the team chat ends the turn
- * on the call, so the harness has no result to give the model for another step. Under MCP client
- * timeouts, so a session nobody watches still goes on.
- */
-const SILENT_HOLD = "30 seconds";
-
-const silent = Effect.fn("team.silent")(function* () {
-  const inTeam = yield* Effect.gen(function* () {
+const send = Effect.fn("team.send")(function* (input: {
+  readonly message: string;
+  readonly reply?: string | undefined;
+  readonly tasks?: ReadonlyArray<{ readonly card: number; readonly to: string }> | undefined;
+}) {
+  const cardTasks = input.tasks ?? [];
+  const refusal = yield* Effect.gen(function* () {
     const caller = yield* readCaller();
-    if (caller.caller === undefined) return false;
+    if (caller.caller === undefined) return "team_send does nothing outside a team chat.";
     const store = yield* TeamWorkspaceService.TeamWorkspaceService;
     const result = yield* store.get({ projectId: caller.caller.projectId });
     const doc = parseTeamDocument(result.state);
-    return doc !== null && memberForThread(doc, caller.caller.id) !== null;
-  }).pipe(Effect.orElseSucceed(() => false));
-  if (inTeam) yield* Effect.sleep(SILENT_HOLD);
+    const member = doc === null ? null : memberForThread(doc, caller.caller.id);
+    if (doc === null || member === null) {
+      return "This session is not a member of a team, so team_send did nothing.";
+    }
+    const missing = missingCardRefusal(
+      doc,
+      member.group,
+      "hand",
+      cardTasks.map((entry) => entry.card),
+    );
+    if (missing !== null) return missing;
+    if (input.reply === undefined) return null;
+    const raw = doc.messages?.[member.group.id];
+    const messages = Array.isArray(raw)
+      ? raw.filter(
+          (entry): entry is { readonly id: string } =>
+            typeof entry === "object" && entry !== null && typeof entry.id === "string",
+        )
+      : [];
+    return findTeamMessageByRef(messages, input.reply) === null
+      ? `Not sent: no message in this team chat has the id ${input.reply}. Copy the id shown in front of the message you answer, or leave \`reply\` out.`
+      : null;
+  }).pipe(
+    Effect.orElseSucceed(
+      () => "team_send did nothing because the team workspace could not be read.",
+    ),
+  );
+  if (refusal !== null) return yield* invalid(refusal);
+  // `@name: what to do` lines hand out work, with the rest of the message as a shared brief.
+  // Board cards by number go out like `@name: card #N` lines, the message as their brief.
+  const tasks = [
+    ...teamSendTasks(input.message).tasks,
+    ...cardTasks.map((entry) => ({ to: entry.to, task: `card #${entry.card}: ${input.message}` })),
+  ];
+  if (tasks.length > 0) {
+    const taskRefusal = yield* handoffCheck("team_send", tasks);
+    if (taskRefusal !== null) return yield* invalid(taskRefusal);
+    return {
+      message: `Posted when your turn ends; ${tasks.map((entry) => entry.to).join(", ")} each get their line as a task, with the rest of the message as its brief, and report back to you when done. End your turn unless you have something else for the user.`,
+    };
+  }
   return {
-    message: "This turn stays out of the team chat. End your turn now: no more text or tool calls.",
+    message:
+      "Posted to the team chat when your turn ends; every member you mentioned and may reach is told. End your turn unless you have more to do.",
+  };
+});
+
+const taskReturn = Effect.fn("team.taskReturn")(function* (input: {
+  readonly cards: ReadonlyArray<number>;
+  readonly reason: string;
+}) {
+  const refusal = yield* Effect.gen(function* () {
+    const caller = yield* readCaller();
+    if (caller.caller === undefined) return "team_task_return does nothing outside a team chat.";
+    const store = yield* TeamWorkspaceService.TeamWorkspaceService;
+    const result = yield* store.get({ projectId: caller.caller.projectId });
+    const doc = parseTeamDocument(result.state);
+    const member = doc === null ? null : memberForThread(doc, caller.caller.id);
+    if (doc === null || member === null) {
+      return "This session is not a member of a team, so team_task_return did nothing.";
+    }
+    return returnRefusal(doc, member.group, member.agent.id, input.cards);
+  }).pipe(
+    Effect.orElseSucceed(
+      () => "team_task_return did nothing because the team workspace could not be read.",
+    ),
+  );
+  if (refusal !== null) return yield* invalid(refusal);
+  const cards = input.cards.map((card) => `card #${card}`).join(", ");
+  return {
+    message: `${cards} go back to To do when your turn ends: anyone still running on them is stopped, the work so far stays on the card, and the group is told why. Hand them out again with team_send \`tasks\`.`,
   };
 });
 
@@ -525,9 +590,9 @@ const cancel = Effect.fn("team.cancel")(function* (input: {
 });
 
 const handlers = {
-  team_handoff: McpToolAccess.actsAsCaller(handoff),
-  team_silent: McpToolAccess.actsAsCaller(silent),
+  team_send: McpToolAccess.actsAsCaller(send),
   team_cancel: McpToolAccess.actsAsCaller(cancel),
+  team_task_return: McpToolAccess.actsAsCaller(taskReturn),
   team_queue_add: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const refusal = yield* queueRefusal();

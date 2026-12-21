@@ -8,29 +8,47 @@ import * as TaskService from "../../../tasks/TaskService.ts";
 import * as TeamWorkspaceService from "../../../team/TeamWorkspaceService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
-const TaskWorktree = Schema.Boolean.annotate({
-  description:
-    "Where the member works, in a git project: false in the project folder, for work that changes no files, such as a review, a question or research; true in a git worktree of its own, for code changes on a branch of their own or work that must check out another branch. Left out, a member gets a worktree of its own so code changes never run in the project folder; the manager follows the team's setting.",
-});
+const TASK_WORKTREE =
+  "Where the member works, in a git project: false in the project folder, for work that changes no files, such as a review, a question or research; true in a git worktree of its own, for code changes on a branch of their own or work that must check out another branch. Left out, a member gets a worktree of its own so code changes never run in the project folder; the manager follows the team's setting.";
+const TaskWorktree = Schema.Boolean.annotate({ description: TASK_WORKTREE });
 
-// The team chat runs in the web app, which reads these calls from the caller's thread when its
-// turn ends and sends each task to that member's session. The call itself only records the task.
-const TeamHandoffTool = Tool.make("team_handoff", {
+// The team chat runs in the web app: the call only records the message, and the web team chat
+// posts it when the caller's turn ends, routes it to the members it @mentions, and sends the tasks
+// it hands out to each member's session.
+const TeamSendTool = Tool.make("team_send", {
   description:
-    "In an agent team chat, hand tasks to other members, one task per member at a time, all in one call. Never name a member twice, or one still working on a task; such a call is refused: an accepted task is sent right away and the members work at the same time. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Give each piece of work to one member; that is the normal case. Give the same work to several members only when the user asks for it, or when independent results really help (a hard problem where you will compare attempts and keep the best, or a second independent review of a risky change), and say in your reply why. Never hand the same check to several members to wait for or watch something; ask one member, or wait for the reply. Outside a team chat it does nothing.",
+    "In an agent team chat, post a message to the team chat, like a person in a group chat. Write @name (exactly as in the roster) for each member who should get it; each one mentioned is told, a free one right away and a busy one with its next turn. You may mention only members linked to you in the team's workflow (the manager may mention anyone, or @all for every member). Set `reply` to the id of the message you answer (shown as `#m…` in front of messages you receive) to quote it; leave it out for a new message. Send results, questions and blockers with it; no greetings or acknowledgements. Only what you send with it reaches the team chat, except the answer to a task handed to you: when you send nothing about it, your last message goes to whoever asked. It is also how work is handed out: a line `@name: what to do` gives that member a task, with the rest of the message as the brief they share, and `tasks` hands out board cards by number. One task per member at a time: never name a member twice, or one still working on a task; such a call is refused. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Give each piece of work to one member; that is the normal case. Give the same work to several members only when the user asks for it, or when independent results really help (a hard problem where you will compare attempts and keep the best, or a second independent review of a risky change), and say why. Never hand the same check to several members to wait for or watch something. Outside a team chat it does nothing.",
   parameters: Schema.Struct({
-    tasks: Schema.Array(
-      Schema.Struct({
-        to: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
-          description: "The member's name, exactly as in the team roster.",
-        }),
-        task: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)).annotate({
-          description:
-            "One task: the goal, the details, and what done looks like. They see only this. To name an issue with its title, write `#N: 'exact title from the tracker'`: the team checks that pair against the tracker and refuses the whole call if the title is another issue's. Elsewhere, such as a commit or PR template, write the number without quotes right after it.",
-        }),
-        worktree: Schema.optional(TaskWorktree),
+    message: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)).annotate({
+      description: "The message. @name each member who should get it.",
+    }),
+    reply: Schema.optional(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40)).annotate({
+        description: "The id of the message this answers, such as `m4f2a9c`.",
       }),
-    ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+    ),
+    tasks: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          card: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999_999 })).annotate({
+            description: "The card's number on the team board (card #N).",
+          }),
+          to: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
+            description: "The member who takes it, exactly as in the team roster.",
+          }),
+        }),
+      )
+        .check(Schema.isMinLength(1), Schema.isMaxLength(20))
+        .annotate({
+          description:
+            "Board cards to hand out with this message, one member per card. Each member gets the card's own text (and the work so far, if someone stopped or returned it) with your message, and the card moves to Working. Refused if a card is not on the board or someone else holds it.",
+        }),
+    ),
+    worktree: Schema.optional(
+      Schema.Boolean.annotate({
+        description: `For every task this message hands out. ${TASK_WORKTREE} Work that needs both kinds goes in two team_send calls.`,
+      }),
+    ),
   }),
   success: Schema.Struct({ message: Schema.String }),
   failure: OrchestratorMcpFailure,
@@ -39,10 +57,9 @@ const TeamHandoffTool = Tool.make("team_handoff", {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     TeamWorkspaceService.TeamWorkspaceService,
-    IssueService.IssueService,
   ],
 })
-  .annotate(Tool.Title, "Hand a task to a team member")
+  .annotate(Tool.Title, "Send a message to the team chat")
   // It changes nothing on disk, so read-only sandboxes and plan mode may use it.
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
@@ -50,10 +67,19 @@ const TeamHandoffTool = Tool.make("team_handoff", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
-const TeamSilentTool = Tool.make("team_silent", {
+const TeamTaskReturnTool = Tool.make("team_task_return", {
   description:
-    "In an agent team chat, keep this turn out of the chat. Without this call, your reply is posted to the team chat; with it, nothing you write this turn reaches the chat and the user will not see it (it stays only in your session). Call it only when nothing you write needs the user, such as when you only read replies or handed out more work. Never call it when you ask the user something, need their decision, or report a result, blocker or plan they should read. Call it last: your turn ends when you call it. Your team_handoff calls are still sent. Outside a team chat it does nothing.",
-  // No `parameters`: Tool.EmptyParams serializes to the `type: "object"` schema MCP clients expect.
+    "Team manager only: take board cards back from the members holding them, so they can go to someone else: for a member that is stuck, keeps failing, or is wrong for the work. A member still running on the card is stopped when your turn ends; the work so far is kept on the card; the card goes back to To do with nobody on it and waits for you. Hand it out again with team_send `tasks`. The group sees your reason. Outside a team chat it does nothing.",
+  parameters: Schema.Struct({
+    cards: Schema.Array(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999_999 })).annotate({
+        description: "A card's number on the team board (card #N).",
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+    reason: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)).annotate({
+      description: "Why, in one sentence; the group sees it.",
+    }),
+  }),
   success: Schema.Struct({ message: Schema.String }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -63,7 +89,8 @@ const TeamSilentTool = Tool.make("team_silent", {
     TeamWorkspaceService.TeamWorkspaceService,
   ],
 })
-  .annotate(Tool.Title, "Keep this turn out of the team chat")
+  .annotate(Tool.Title, "Return team cards to To do")
+  // It changes nothing on disk itself; the team chat stops the runs and moves the cards.
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
@@ -113,7 +140,7 @@ const QueueTo = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
 ).annotate({
   description:
-    "Who takes it, by roster name exactly as in the roster. Left out or empty: the first member that is free takes it, whoever that is. One name: only that member takes it; if it is busy now, the task waits in the queue and goes to it as soon as it finishes its current task. Several names: the first of them that is free. Set it whenever you want a particular member, for example one a hand-off just refused because it was still working.",
+    'Who the queue gives it to by itself, by roster name exactly as in the roster. Left out or empty: nobody; the card waits in To do until you hand it out (team_send `tasks: [{ card: N, to: name }]`, team_queue_send) or the user does. `["any"]`: the first member that is free takes it. One name: only that member takes it, as soon as it is free. Several names: the first of them that is free.',
 });
 const QueueExclude = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
@@ -139,7 +166,7 @@ const QueueResult = Schema.Struct({ message: Schema.String });
 
 const TeamQueueAddTool = Tool.make("team_queue_add", {
   description:
-    "Team manager only: put tasks in the team's queue. Whenever a member is free, the team chat gives it the next task it may take: urgent ones first, then in order, once the tasks it waits for are done. Who may take a task is set by `to`: without it, any free member takes it; with a member's name, it waits for that member and is sent to it when it finishes its current work. The member's reply comes back to you. Use it for several tasks, or to line up work for a member that is busy; for one task to a free member now, use team_handoff.",
+    "Team manager only: put the team's work on its board, in To do, one card per piece of work, each with everything a member needs. This is where team work starts: plan the cards first, then hand each out: by key with team_queue_send, or with team_send `tasks: [{ card: N, to: name }]` once your queue summary shows its number. Without `to`, a card waits for you to hand it out. With `to`, the queue hands it out by itself whenever a matching member is free: urgent ones first, then in order, once the cards it waits for are done. The member's reply comes back to you.",
   parameters: Schema.Struct({
     tasks: Schema.Array(
       Schema.Struct({
@@ -170,7 +197,7 @@ const TeamQueueAddTool = Tool.make("team_queue_add", {
 
 const TeamQueueEditTool = Tool.make("team_queue_edit", {
   description:
-    "Team manager only: change a task still waiting in the team's queue. Fields left out stay as they are; `to: []` lets any member take it. A task a member already took cannot be changed.",
+    'Team manager only: change a card still waiting in To do. Fields left out stay as they are; `to: []` makes it wait for you to hand it out, `to: ["any"]` lets any free member take it. A card a member already took cannot be changed.',
   parameters: Schema.Struct({
     key: QueueKey,
     task: Schema.optional(QueueTaskText),
@@ -443,9 +470,9 @@ export const TeamWorkflowApplyTool = Tool.make("t3_team_workflow_apply", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
 export const TeamToolkit = Toolkit.make(
-  TeamHandoffTool,
-  TeamSilentTool,
+  TeamSendTool,
   TeamCancelTool,
+  TeamTaskReturnTool,
   TeamQueueAddTool,
   TeamQueueEditTool,
   TeamQueueRemoveTool,

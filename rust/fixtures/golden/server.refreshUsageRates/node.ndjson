@@ -1,0 +1,5 @@
+{"name":"cached","pricing":{"status":"cached","source":"local-cache","fetchedAt":"2026-07-25T17:20:00.000Z","knownModels":3}}
+{"name":"missing-file","pricing":{"status":"unavailable","source":"local-cache","fetchedAt":null,"knownModels":0}}
+{"name":"empty-document","pricing":{"status":"unavailable","source":"local-cache","fetchedAt":null,"knownModels":0}}
+{"name":"incomplete-entries","pricing":{"status":"cached","source":"local-cache","fetchedAt":"2026-07-25T17:20:00.000Z","knownModels":1}}
+{"name":"cached-once","pricing":{"status":"cached","source":"local-cache","fetchedAt":"2026-07-25T17:20:00.000Z","knownModels":1},"pricingAfter":{"status":"cached","source":"local-cache","fetchedAt":"2026-07-25T17:20:00.000Z","knownModels":1}}

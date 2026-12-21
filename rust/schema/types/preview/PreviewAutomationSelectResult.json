@@ -1,0 +1,20 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "selected": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The values of the options now selected."
+      }
+    },
+    "required": [
+      "selected"
+    ],
+    "additionalProperties": true
+  },
+  "definitions": {}
+}

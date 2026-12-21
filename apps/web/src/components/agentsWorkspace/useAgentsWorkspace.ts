@@ -75,7 +75,6 @@ import {
 } from "./teamDeletionWorktrees";
 import {
   completeTeamTask as completeTeamTaskInState,
-  dispatchEarlyHandoffs as dispatchEarlyHandoffsToState,
   finalizeGroupRequests,
   freeMemberNames,
   chainAbove,
@@ -95,12 +94,15 @@ import {
   interruptedMembers,
   isAgentBusy,
   mergeDeferredTurns,
+  mentionTurns,
+  nextStepMembers,
   reportBackTurn,
   resumableTask,
   retireOrphanedRequest,
   stoppedWorkTakenBy,
   takeoverTurnText,
   turnHeading,
+  sendHandsOutWork,
   sessionTurnText,
   settleGroupRequest,
   standaloneTurnText,
@@ -110,10 +112,8 @@ import {
   teamChatStopReason,
   TEAM_CANCEL_STOP_REASON,
   type DeferredTurn,
-  type HandoffCall,
   type InboxOptions,
   type InboxTurn,
-  type TeamHandoff,
 } from "./groupChat";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
@@ -154,6 +154,7 @@ import {
   COMPACTED_STATUS,
   continueTurnText,
   holdInterruptedRequest,
+  joinUnfinishedReply,
   recoveryStep,
   resumeStoppedRequest,
   shouldNudgeCutOff,
@@ -203,6 +204,9 @@ import {
   type WorkspaceSaveScheduler,
 } from "./workspaceSave";
 import { applyTeamCancels, type TeamCancel } from "./teamCancel";
+import { TEAM_CARD_RETURNED_REASON, returnTeamCards, type TeamReturn } from "./teamReturn";
+import type { TeamSend } from "./teamSend";
+import { withTaskCards } from "./taskCards";
 import { isTeamHeldSinceStart, startupHoldScope, teamStartupHold } from "./teamStartupHold";
 import {
   addAgentToWorkspace,
@@ -272,7 +276,8 @@ export function useAgentsWorkspace(input: {
    */
   const writeState = useRef(
     (update: AgentsWorkspaceState | ((current: AgentsWorkspaceState) => AgentsWorkspaceState)) => {
-      const next = typeof update === "function" ? update(stateRef.current) : update;
+      // Every new task gets its board card here, wherever in the team chat it was made.
+      const next = withTaskCards(typeof update === "function" ? update(stateRef.current) : update);
       stateRef.current = next;
       setRenderedState(next);
     },
@@ -1642,6 +1647,11 @@ export function useAgentsWorkspace(input: {
         writeState.current(dispatched);
       }
       const resolvedMode = resolveExecutionMode(agent, group);
+      if (firstTurn && group !== null) {
+        // The server gives a session its team tools only once the saved team names its thread.
+        // Unsaved, a new session (a recovery's fresh one, say) starts without the team tools.
+        await saveNow().catch(() => undefined);
+      }
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
         input: {
@@ -1729,6 +1739,7 @@ export function useAgentsWorkspace(input: {
       hookInput.isGitRepo,
       hookInput.providers,
       markWorktreeRemoved,
+      saveNow,
       startBranchInKeptWorktree,
     ],
   );
@@ -1854,6 +1865,10 @@ export function useAgentsWorkspace(input: {
         ? (next.agents.find((candidate) => candidate.id === agent.id) ?? agent)
         : agent;
 
+      // The chat message this turn answers, shown to the agent by its short id.
+      const openingMessageId = (next.groupRequests ?? []).find(
+        (candidate) => candidate.id === requestId,
+      )?.messageId;
       const handedOutBy =
         input.handoff === undefined
           ? undefined
@@ -1875,11 +1890,22 @@ export function useAgentsWorkspace(input: {
                 chainAbove(next, input.handoff?.taskId)
                   .filter((member) => member.id !== handedOutBy.id)
                   .map((member) => member.name),
+                openingMessageId,
+                nextStepMembers(next, agent.id, [
+                  handedOutBy.id,
+                  ...chainAbove(next, input.handoff?.taskId).map((member) => member.id),
+                ]).map((member) => member.name),
               ),
         // The replies come first; the message keeps its own label after them.
         replies: repliesBlock(agent.pendingReplies),
         // Say who is talking: a member's session must not take a hand-off for the user's words.
-        heading: turnHeading({ fromName: handedOutBy?.name, hidden: input.hidden === true }),
+        heading: turnHeading({
+          fromName: handedOutBy?.name,
+          hidden: input.hidden === true,
+          ...(input.hidden === true || openingMessageId === undefined
+            ? {}
+            : { messageId: openingMessageId }),
+        }),
         at,
         ...(carryover === undefined ? {} : { carryover }),
       });
@@ -2439,16 +2465,16 @@ export function useAgentsWorkspace(input: {
         status?: string;
         /** The turn this outcome is for; an outcome for an earlier turn is ignored. */
         turnMessageId?: string;
-        /** The team_handoff tool calls of the run. */
-        handoffs?: ReadonlyArray<TeamHandoff>;
-        /** team_handoff calls the server refused. */
-        refusedHandoffs?: ReadonlyArray<TeamHandoff>;
-        /** The run called team_silent. */
+        /** The run wrote nothing, so its turn stays out of the team chat. */
         silent?: boolean;
         /** The run's team_queue_* calls. */
         queueOps?: ReadonlyArray<QueueOp>;
         /** The run's team_cancel calls. */
         cancels?: ReadonlyArray<TeamCancel>;
+        /** The run's team_task_return calls. */
+        returns?: ReadonlyArray<TeamReturn>;
+        /** The run's team_send messages. */
+        sends?: ReadonlyArray<TeamSend>;
         /** A take-over turn edited files or committed instead of handing the work on. */
         overstepped?: boolean;
         /** The run is looping: settle it, then stop it in its session. */
@@ -2616,11 +2642,14 @@ export function useAgentsWorkspace(input: {
         stoppedGroup !== undefined &&
         outcome.stopRun !== true &&
         outcome.silent !== true &&
-        (outcome.handoffs ?? []).length === 0 &&
-        (running.dispatchedHandoffs ?? []).length === 0 &&
+        !(outcome.sends ?? []).some((send) => sendHandsOutWork(send)) &&
         (outcome.queueOps ?? []).length === 0
       ) {
-        const reason = unfinishedReason({ task: running.text, reply: outcome.text });
+        // Its team_send messages are part of the answer ("pushed", the PR link).
+        const reason = unfinishedReason({
+          task: running.text,
+          reply: [outcome.text, ...(outcome.sends ?? []).map((send) => send.message)].join("\n\n"),
+        });
         const shouldNudge =
           reason !== null &&
           (shouldNudgeUnfinished(stoppedGroup, running) ||
@@ -2637,16 +2666,28 @@ export function useAgentsWorkspace(input: {
       }
       // The manager's team_cancel calls end those members' runs now that its turn is over. They
       // apply first, so work it cancels and queues again in one reply is not refused as running.
-      const cancelled =
-        outcome.succeeded && running !== undefined && (outcome.cancels ?? []).length > 0
-          ? applyTeamCancels(current, {
+      // team_task_return takes cards back first; members still running on them stop like cancels.
+      const returned =
+        outcome.succeeded && running !== undefined && (outcome.returns ?? []).length > 0
+          ? returnTeamCards(current, {
               groupId: running.groupId,
-              managerId: running.agentId,
-              cancels: outcome.cancels ?? [],
+              returns: outcome.returns ?? [],
+              by: current.agents.find((agent) => agent.id === running.agentId)?.name ?? "",
               at: nowIso(),
               newId,
             })
-          : { state: current, stop: [], held: [] };
+          : { state: current, cancels: [] };
+      const allCancels = [...(outcome.cancels ?? []), ...returned.cancels];
+      const cancelled =
+        outcome.succeeded && running !== undefined && allCancels.length > 0
+          ? applyTeamCancels(returned.state, {
+              groupId: running.groupId,
+              managerId: running.agentId,
+              cancels: allCancels,
+              at: nowIso(),
+              newId,
+            })
+          : { state: returned.state, stop: [], held: [] };
       const staleRunningIds =
         existing === undefined
           ? []
@@ -2664,14 +2705,15 @@ export function useAgentsWorkspace(input: {
         requestId,
         succeeded: outcome.succeeded,
         ...(revive ? { revive: true } : {}),
-        text: outcome.text,
+        // A reply held while the member was told to push carries the report; send both.
+        text:
+          outcome.succeeded && running?.unfinishedReply !== undefined
+            ? joinUnfinishedReply(running.unfinishedReply, outcome.text)
+            : outcome.text,
         ...(outcome.workSoFar === undefined ? {} : { workSoFar: outcome.workSoFar }),
         ...(outcome.status === undefined ? {} : { status: outcome.status }),
-        ...(outcome.handoffs === undefined ? {} : { handoffs: outcome.handoffs }),
-        ...(outcome.refusedHandoffs === undefined
-          ? {}
-          : { refusedHandoffs: outcome.refusedHandoffs }),
         ...(outcome.silent === true ? { silent: true } : {}),
+        ...(outcome.sends === undefined ? {} : { sends: outcome.sends }),
         ...(outcome.queueOps === undefined ? {} : { queueOps: outcome.queueOps }),
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.failure === undefined ? {} : { failure: outcome.failure }),
@@ -2783,6 +2825,14 @@ export function useAgentsWorkspace(input: {
         })
       ) {
         wakeAsker(report);
+      }
+      // Members the reply or its team_send messages @mentioned: a free one acts on it now.
+      for (const mention of mentionTurns(
+        stateRef.current,
+        requestId,
+        inboxOptions(request.groupId),
+      )) {
+        wakeAsker(mention);
       }
       // Whatever reached this agent while it was busy is read once its run ends, in one turn: a
       // take-over held for it, with the replies waiting for it (see repliesTurnText). Not when
@@ -2923,48 +2973,59 @@ export function useAgentsWorkspace(input: {
   );
 
   /**
-   * Sends team_handoff calls whose tool items completed while the caller's turn is still going.
-   * The request records their keys, so the turn-end settle only sends what is left.
+   * The user's Return on a board card: takes the card back to To do (see returnTeamCards). A
+   * member still running on it stops like a manager's team_cancel, keeping its work so far.
    */
-  const dispatchEarlyHandoffs = useCallback(
-    (
-      requestId: string,
-      calls: {
-        readonly accepted: ReadonlyArray<HandoffCall>;
-        readonly refused: ReadonlyArray<HandoffCall>;
-      },
-    ) => {
+  const returnTeamCard = useCallback(
+    (taskId: string) => {
       const current = stateRef.current;
-      const next = dispatchEarlyHandoffsToState(current, {
-        requestId,
-        accepted: calls.accepted,
-        refused: calls.refused,
-        at: nowIso(),
+      const task = current.tasks.find((candidate) => candidate.id === taskId);
+      const groupId = current.agents.find((agent) => agent.id === task?.agentId)?.groupId;
+      const group = current.groups.find((candidate) => candidate.id === groupId);
+      if (task?.card === undefined || group === undefined) return;
+      const at = nowIso();
+      const returned = returnTeamCards(current, {
+        groupId: group.id,
+        returns: [{ cards: [task.card], reason: "" }],
+        by: null,
+        at,
         newId,
       });
-      if (next.state === current) return;
-      stateRef.current = next.state;
-      writeState.current(next.state);
-      const request = (next.state.groupRequests ?? []).find(
-        (candidate) => candidate.id === requestId,
-      );
-      if (request === undefined) return;
-      void Promise.all(
-        next.tasks.map((task) =>
-          sendHandoff({
-            groupId: request.groupId,
-            agentId: task.agentId,
-            text: task.title,
-            handoff: { fromAgentId: request.agentId, taskId: task.id },
-            depth: task.depth ?? 1,
-          }),
-        ),
-      ).then(() => {
-        // Persist the members' running requests now, so the server's busy check sees them.
-        if (serverReady) void saveNow();
-      });
+      if (returned.state === current) return;
+      const managerId = group.deputyId;
+      const cancelled =
+        returned.cancels.length > 0 && managerId != null
+          ? applyTeamCancels(returned.state, {
+              groupId: group.id,
+              managerId,
+              cancels: returned.cancels.map((cancel) => ({
+                ...cancel,
+                reason: TEAM_CARD_RETURNED_REASON,
+              })),
+              at,
+              newId,
+            })
+          : { state: returned.state, stop: [], held: [] };
+      stateRef.current = cancelled.state;
+      writeState.current(cancelled.state);
+      for (const target of cancelled.stop) {
+        if (target.threadId === undefined) continue;
+        void interruptThreadTurnRef.current({
+          environmentId: hookInput.environmentId as never,
+          input: { threadId: target.threadId as never, reason: TEAM_CANCEL_STOP_REASON },
+        });
+      }
+      for (const target of cancelled.held) {
+        const work = target.interrupted;
+        if (work === undefined) continue;
+        settleGroupSessionRequestRef.current(target.id, {
+          succeeded: false,
+          text: work.workSoFar,
+          status: work.status,
+        });
+      }
     },
-    [saveNow, sendHandoff, serverReady],
+    [hookInput.environmentId],
   );
 
   /**
@@ -3374,7 +3435,7 @@ export function useAgentsWorkspace(input: {
     retireOrphanedGroupRequest,
     isDeliveringRequest,
     completeTeamTask,
-    dispatchEarlyHandoffs,
+    returnTeamCard,
     startQueuedTurn,
     cancelQueuedTurn,
     stopGroupRequest,

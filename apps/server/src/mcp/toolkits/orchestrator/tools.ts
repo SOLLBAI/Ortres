@@ -98,7 +98,7 @@ const DelegateTaskTool = Tool.make("delegate_task", {
   .annotate(Tool.Title, "Delegate a child task")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideThreadsAndFromTeamMembers);
 
 const TaskStatusTool = Tool.make("task_status", {
   description:
@@ -113,7 +113,7 @@ const TaskStatusTool = Tool.make("task_status", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideThreadsAndFromTeamMembers);
 
 const TaskCancelTool = Tool.make("task_cancel", {
   description:
@@ -126,7 +126,7 @@ const TaskCancelTool = Tool.make("task_cancel", {
 })
   .annotate(Tool.Title, "Cancel delegated task")
   .annotate(Tool.Destructive, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideThreadsAndFromTeamMembers);
 
 const WorkflowStopTool = Tool.make("t3_workflow_stop", {
   description:
@@ -233,7 +233,7 @@ const CreateThreadsTool = Tool.make("create_threads", {
   .annotate(Tool.Title, "Create Ortres threads")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideThreadsAndFromTeamMembers);
 
 const ThreadListTool = Tool.make("t3_thread_list", {
   description:

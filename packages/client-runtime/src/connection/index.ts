@@ -17,6 +17,15 @@ export * as EnvironmentRegistry from "./registry.ts";
 // Flat so consumers' inferred types can name them.
 export { EnvironmentNotRegisteredError, PlatformEnvironmentRemovalError } from "./registry.ts";
 export * as EnvironmentSupervisor from "./supervisor.ts";
+export {
+  APPROVAL_PENDING_FAST_RETRIES,
+  APPROVAL_PENDING_RETRY_DELAY_MS,
+  BACKOFF_RESET_AFTER_MS,
+  RETRY_BASE_DELAY_MS,
+  RETRY_MAX_DELAY_MS,
+  SESSION_LOSS_RETRY_DELAY_MS,
+  retryDelayMs,
+} from "./supervisor.ts";
 export * as Wakeups from "./wakeups.ts";
 
 export { orchestrationProtocolCompatibilityError } from "./compatibility.ts";

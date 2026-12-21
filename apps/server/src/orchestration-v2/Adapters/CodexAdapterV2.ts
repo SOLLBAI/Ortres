@@ -1708,7 +1708,19 @@ const CODEX_T3_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
 // Holds T3 tools Codex must call directly, never from Code Mode. Calls arrive as
 // `t3-code-direct.<tool>`; t3McpToolPresentation.ts must keep resolving that form.
 const CODEX_T3_DIRECT_MCP_SERVER = "t3-code-direct";
-const CODEX_DIRECT_ONLY_T3_TOOLS = ["t3_thread_wait", "delegate_task"];
+// The team tools go there too: Codex otherwise hides MCP tools behind tool search and Code Mode,
+// so a team's manager never saw team_send and fell back to a ```tasks block.
+const CODEX_DIRECT_ONLY_T3_TOOLS = [
+  "t3_thread_wait",
+  "delegate_task",
+  "team_send",
+  "team_cancel",
+  "team_task_return",
+  "team_queue_add",
+  "team_queue_edit",
+  "team_queue_remove",
+  "team_queue_send",
+];
 
 /** Names of the stdio MCP servers in a `config/read` config, the ones Codex starts per thread. */
 function codexStdioMcpServerNames(mcpServers: unknown): ReadonlyArray<string> {

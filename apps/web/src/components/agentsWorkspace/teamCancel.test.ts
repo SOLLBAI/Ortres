@@ -62,10 +62,7 @@ function bothWorking() {
     requestId: "req-lead",
     succeeded: true,
     text: "Handed out.",
-    handoffs: [
-      { to: "Kilo 1", task: "Fix issue 565" },
-      { to: "Kilo 2", task: "Docs for issue 565" },
-    ],
+    sends: [{ message: "@Kilo 1: Fix issue 565" }, { message: "@Kilo 2: Docs for issue 565" }],
     at: AT,
     newId,
   });

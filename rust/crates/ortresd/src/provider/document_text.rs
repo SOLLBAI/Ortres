@@ -1,0 +1,665 @@
+#![allow(dead_code)]
+
+//! Port of `apps/server/src/provider/DocumentText.ts`.
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use ortres_shared::host_process;
+use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::Semaphore;
+
+pub static EXTENSIONS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+    HashSet::from([
+        "docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub", "ipynb",
+    ])
+});
+
+const MAX_INPUT_BYTES: u64 = 16 * 1024 * 1024;
+const EXTRACT_TIMEOUT_MS: u64 = 15_000;
+const MAX_OUTPUT_BUFFER: usize = 4 * 1024 * 1024 + 1024;
+const MAX_FAILED_ENTRIES: usize = 1024;
+const FAILED_RETRY_MS: u64 = 1_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentTextError {
+    pub operation: String,
+    pub path: String,
+    pub extension: String,
+    pub cause: String,
+}
+
+impl DocumentTextError {
+    pub fn message(&self) -> String {
+        format!(
+            "Failed to {} {} document text.",
+            self.operation, self.extension
+        )
+    }
+}
+
+impl std::fmt::Display for DocumentTextError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message())
+    }
+}
+
+impl std::error::Error for DocumentTextError {}
+
+fn last_extension(path: &str) -> Option<String> {
+    let last = path.split('.').next_back()?;
+    if last.is_empty() {
+        return None;
+    }
+    Some(last.to_lowercase())
+}
+
+pub async fn resolve_extracted_text_path(path: &str) -> Option<String> {
+    let extension = last_extension(path)?;
+    if !EXTENSIONS.contains(extension.as_str()) {
+        return None;
+    }
+    let sidecar = format!("{path}.txt");
+    if std::path::Path::new(&sidecar).exists() {
+        Some(sidecar)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RunInput {
+    executable: String,
+    args: Vec<String>,
+    environment: BTreeMap<String, String>,
+    timeout_ms: u64,
+    max_buffer: usize,
+}
+
+#[derive(Debug, Clone)]
+struct RunError {
+    code: Option<i32>,
+    message: String,
+}
+
+type RunFuture = Pin<Box<dyn Future<Output = Result<String, RunError>> + Send>>;
+type Runner = Box<dyn Fn(RunInput) -> RunFuture + Send + Sync>;
+type NowFn = Box<dyn Fn() -> u64 + Send + Sync>;
+
+struct FailedState {
+    until: HashMap<String, f64>,
+    order: VecDeque<String>,
+}
+
+impl FailedState {
+    fn new() -> Self {
+        Self {
+            until: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn record(&mut self, path: &str, until_ms: f64) {
+        if !self.until.contains_key(path) {
+            while self.until.len() >= MAX_FAILED_ENTRIES {
+                let Some(oldest) = self.order.pop_front() else {
+                    break;
+                };
+                self.until.remove(&oldest);
+            }
+            self.order.push_back(path.to_owned());
+        }
+        self.until.insert(path.to_owned(), until_ms);
+    }
+
+    fn blocked_until(&self, path: &str) -> Option<f64> {
+        self.until.get(path).copied()
+    }
+}
+
+struct Inner {
+    executable: String,
+    is_executable: bool,
+    entry: String,
+    environment: BTreeMap<String, String>,
+    runner: Runner,
+    now_ms: NowFn,
+    // A large DOCX worker peaks near 270 MiB RSS, so two slots bound parser memory near 540 MiB.
+    lock: Arc<Semaphore>,
+    failed: Mutex<FailedState>,
+    // A cancelled extraction can still be publishing while its retry runs in the other slot.
+    attempt: AtomicU64,
+    extracting: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+}
+
+#[derive(Clone)]
+pub struct DocumentText {
+    inner: Arc<Inner>,
+}
+
+async fn run_real(input: RunInput) -> Result<String, RunError> {
+    let mut command = tokio::process::Command::new(&input.executable);
+    command
+        .args(&input.args)
+        .env_clear()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    for (key, value) in &input.environment {
+        command.env(key, value);
+    }
+    let child = command.spawn().map_err(|error| RunError {
+        code: None,
+        message: error.to_string(),
+    })?;
+    let output = match tokio::time::timeout(
+        Duration::from_millis(input.timeout_ms),
+        child.wait_with_output(),
+    )
+    .await
+    {
+        Ok(Ok(output)) => output,
+        Ok(Err(error)) => {
+            return Err(RunError {
+                code: None,
+                message: error.to_string(),
+            });
+        }
+        Err(_) => {
+            return Err(RunError {
+                code: None,
+                message: String::new(),
+            });
+        }
+    };
+    if output.stdout.len() > input.max_buffer {
+        return Err(RunError {
+            code: None,
+            message: String::new(),
+        });
+    }
+    if !output.status.success() {
+        return Err(RunError {
+            code: output.status.code(),
+            message: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn system_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn environment_map(environment: host_process::Environment) -> BTreeMap<String, String> {
+    environment
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .collect()
+}
+
+fn document_text_error(path: &str, extension: &str, cause: String) -> DocumentTextError {
+    DocumentTextError {
+        operation: "extract".to_owned(),
+        path: path.to_owned(),
+        extension: extension.to_owned(),
+        cause,
+    }
+}
+
+impl DocumentText {
+    async fn extract(&self, path: &str) -> Result<Option<String>, DocumentTextError> {
+        let inner = Arc::clone(&self.inner);
+        {
+            let Ok(_permit) = inner.lock.acquire().await else {
+                return Ok(None);
+            };
+            let extension = last_extension(path).unwrap_or_default();
+            let sidecar = format!("{path}.txt");
+            if std::path::Path::new(&sidecar).exists() {
+                return Ok(Some(sidecar));
+            }
+            let now = (inner.now_ms)();
+            if let Ok(failed) = inner.failed.lock()
+                && let Some(until) = failed.blocked_until(path)
+                && until > now as f64
+            {
+                return Ok(None);
+            }
+            let info = tokio::fs::metadata(path)
+                .await
+                .map_err(|cause| document_text_error(path, &extension, cause.to_string()))?;
+            if info.len() > MAX_INPUT_BYTES {
+                return Ok(None);
+            }
+            let mut args: Vec<String> = Vec::new();
+            if !inner.is_executable {
+                args.push(inner.entry.clone());
+            }
+            args.push("__document-text".to_owned());
+            args.push(path.to_owned());
+            args.push(format!(".{extension}"));
+            let mut environment = inner.environment.clone();
+            environment.insert("ELECTRON_RUN_AS_NODE".to_owned(), "1".to_owned());
+            let node_options = environment.get("NODE_OPTIONS").cloned().unwrap_or_default();
+            environment.insert(
+                "NODE_OPTIONS".to_owned(),
+                format!("{node_options} --max-old-space-size=192"),
+            );
+            let content = match (inner.runner)(RunInput {
+                executable: inner.executable.clone(),
+                args,
+                environment,
+                timeout_ms: EXTRACT_TIMEOUT_MS,
+                max_buffer: MAX_OUTPUT_BUFFER,
+            })
+            .await
+            {
+                Ok(content) => content,
+                Err(error) => {
+                    if let Ok(mut failed) = inner.failed.lock() {
+                        let until = if error.code == Some(2) {
+                            f64::INFINITY
+                        } else {
+                            ((inner.now_ms)() + FAILED_RETRY_MS) as f64
+                        };
+                        failed.record(path, until);
+                    }
+                    eprintln!("Document text extraction failed.");
+                    return Err(document_text_error(path, &extension, error.message));
+                }
+            };
+            let attempt = inner.attempt.fetch_add(1, Ordering::SeqCst);
+            let pending = format!("{sidecar}.{attempt}.part");
+            let write_result = async {
+                tokio::fs::write(&pending, content.as_bytes()).await?;
+                tokio::fs::rename(&pending, &sidecar).await?;
+                Ok::<(), std::io::Error>(())
+            }
+            .await;
+            let _ = tokio::fs::remove_file(&pending).await;
+            match write_result {
+                Ok(()) => Ok(Some(sidecar)),
+                Err(cause) => Err(document_text_error(path, &extension, cause.to_string())),
+            }
+        }
+    }
+
+    pub async fn ensure(&self, path: &str) -> Option<String> {
+        let extension = last_extension(path)?;
+        if !EXTENSIONS.contains(extension.as_str()) {
+            return None;
+        }
+        let sidecar = format!("{path}.txt");
+        if std::path::Path::new(&sidecar).exists() {
+            return Some(sidecar);
+        }
+        let path_lock = {
+            let Ok(mut extracting) = self.inner.extracting.lock() else {
+                return None;
+            };
+            Arc::clone(
+                extracting
+                    .entry(path.to_owned())
+                    .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
+            )
+        };
+        let _guard = path_lock.lock().await;
+        if std::path::Path::new(&sidecar).exists() {
+            return Some(sidecar);
+        }
+        self.extract(path).await.ok().flatten()
+    }
+}
+
+fn make_with(
+    executable: String,
+    is_executable: bool,
+    entry: String,
+    environment: BTreeMap<String, String>,
+    runner: Runner,
+    now_ms: NowFn,
+) -> DocumentText {
+    DocumentText {
+        inner: Arc::new(Inner {
+            executable,
+            is_executable,
+            entry,
+            environment,
+            runner,
+            now_ms,
+            lock: Arc::new(Semaphore::new(2)),
+            failed: Mutex::new(FailedState::new()),
+            attempt: AtomicU64::new(0),
+            extracting: Mutex::new(HashMap::new()),
+        }),
+    }
+}
+
+pub fn make() -> DocumentText {
+    let executable = host_process::executable_path();
+    make_with(
+        executable.clone(),
+        host_process::is_executable(),
+        executable,
+        environment_map(host_process::environment()),
+        Box::new(|input| Box::pin(run_real(input))),
+        Box::new(system_now_ms),
+    )
+}
+
+pub fn layer() -> DocumentText {
+    make()
+}
+
+/// A `DocumentText` whose worker always fails, as it does for corrupt documents.
+#[cfg(test)]
+pub(crate) fn make_failing() -> DocumentText {
+    make_with(
+        String::new(),
+        true,
+        String::new(),
+        BTreeMap::new(),
+        Box::new(|_| {
+            Box::pin(async {
+                Err(RunError {
+                    code: Some(1),
+                    message: "invalid document".to_owned(),
+                })
+            })
+        }),
+        Box::new(system_now_ms),
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    fn now_at(clock: Arc<Mutex<u64>>) -> NowFn {
+        Box::new(move || *clock.lock().expect("clock"))
+    }
+
+    fn fake_runner(
+        responses: Vec<Result<String, RunError>>,
+        calls: Arc<Mutex<Vec<RunInput>>>,
+        counter: Arc<AtomicUsize>,
+    ) -> Runner {
+        Box::new(move |input| {
+            calls.lock().expect("calls").push(input);
+            let index = counter.fetch_add(1, Ordering::SeqCst);
+            let response = responses
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| responses.last().cloned().unwrap_or(Ok(String::new())));
+            Box::pin(async move { response })
+        })
+    }
+
+    #[test]
+    fn document_text_error_message_uses_operation_and_extension() {
+        let error = DocumentTextError {
+            operation: "extract".to_owned(),
+            path: "report.docx".to_owned(),
+            extension: "docx".to_owned(),
+            cause: "boom".to_owned(),
+        };
+        assert_eq!(error.message(), "Failed to extract docx document text.");
+        assert_eq!(error.to_string(), "Failed to extract docx document text.");
+    }
+
+    #[tokio::test]
+    async fn resolve_extracted_text_path_checks_extension_and_sidecar() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("Report.DOCX");
+        let path_text = path.to_string_lossy().into_owned();
+        assert_eq!(resolve_extracted_text_path(&path_text).await, None);
+        std::fs::write(format!("{path_text}.txt"), "text").expect("sidecar");
+        assert_eq!(
+            resolve_extracted_text_path(&path_text).await,
+            Some(format!("{path_text}.txt"))
+        );
+
+        let unsupported = directory.path().join("notes.md");
+        let unsupported_text = unsupported.to_string_lossy().into_owned();
+        std::fs::write(format!("{unsupported_text}.txt"), "text").expect("sidecar");
+        assert_eq!(resolve_extracted_text_path(&unsupported_text).await, None);
+        assert_eq!(resolve_extracted_text_path("noextension").await, None);
+    }
+
+    #[tokio::test]
+    async fn ensure_skips_unsupported_extensions_and_existing_sidecars() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let counter = Arc::new(AtomicUsize::new(0));
+        let clock = Arc::new(Mutex::new(1_000u64));
+        let document = make_with(
+            "bin".to_owned(),
+            true,
+            "bin".to_owned(),
+            BTreeMap::new(),
+            fake_runner(vec![Ok("text".to_owned())], Arc::clone(&calls), counter),
+            now_at(clock),
+        );
+        assert_eq!(document.ensure("notes.md").await, None);
+        assert_eq!(document.ensure("noextension").await, None);
+
+        let path = directory.path().join("cached.docx");
+        let path_text = path.to_string_lossy().into_owned();
+        std::fs::write(format!("{path_text}.txt"), "cached text").expect("sidecar");
+        assert_eq!(
+            document.ensure(&path_text).await,
+            Some(format!("{path_text}.txt"))
+        );
+        assert!(calls.lock().expect("calls").is_empty());
+    }
+
+    #[tokio::test]
+    async fn ensure_extracts_writes_sidecar_cleans_part_and_builds_child_env() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("report.docx");
+        let path_text = path.to_string_lossy().into_owned();
+        std::fs::write(&path, "binary").expect("input");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let counter = Arc::new(AtomicUsize::new(0));
+        let clock = Arc::new(Mutex::new(1_000u64));
+        let mut base_env = BTreeMap::new();
+        base_env.insert("NODE_OPTIONS".to_owned(), "--trace-warnings".to_owned());
+        base_env.insert("KEEP_ME".to_owned(), "yes".to_owned());
+        let document = make_with(
+            "ortresd".to_owned(),
+            true,
+            "bin.mjs".to_owned(),
+            base_env,
+            fake_runner(
+                vec![Ok("extracted text".to_owned())],
+                Arc::clone(&calls),
+                counter,
+            ),
+            now_at(clock),
+        );
+        let result = document.ensure(&path_text).await;
+        assert_eq!(result, Some(format!("{path_text}.txt")));
+        assert_eq!(
+            std::fs::read_to_string(format!("{path_text}.txt")).expect("sidecar"),
+            "extracted text"
+        );
+        let entries: Vec<String> = std::fs::read_dir(directory.path())
+            .expect("readdir")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".part"))
+            .collect();
+        assert!(entries.is_empty());
+        let calls = calls.lock().expect("calls");
+        assert_eq!(calls.len(), 1);
+        let input = &calls[0];
+        assert_eq!(input.executable, "ortresd");
+        assert_eq!(
+            input.args,
+            vec![
+                "__document-text".to_owned(),
+                path_text.clone(),
+                ".docx".to_owned()
+            ]
+        );
+        assert_eq!(
+            input
+                .environment
+                .get("ELECTRON_RUN_AS_NODE")
+                .map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            input.environment.get("NODE_OPTIONS").map(String::as_str),
+            Some("--trace-warnings --max-old-space-size=192")
+        );
+        assert_eq!(
+            input.environment.get("KEEP_ME").map(String::as_str),
+            Some("yes")
+        );
+        assert_eq!(input.timeout_ms, 15_000);
+        assert_eq!(input.max_buffer, 4 * 1024 * 1024 + 1024);
+    }
+
+    #[tokio::test]
+    async fn non_executable_runs_entry_before_the_document_text_command() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("slides.pptx");
+        let path_text = path.to_string_lossy().into_owned();
+        std::fs::write(&path, "binary").expect("input");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let counter = Arc::new(AtomicUsize::new(0));
+        let clock = Arc::new(Mutex::new(1_000u64));
+        let document = make_with(
+            "node".to_owned(),
+            false,
+            "bin.ts".to_owned(),
+            BTreeMap::new(),
+            fake_runner(vec![Ok("slides".to_owned())], Arc::clone(&calls), counter),
+            now_at(clock),
+        );
+        assert_eq!(
+            document.ensure(&path_text).await,
+            Some(format!("{path_text}.txt"))
+        );
+        let calls = calls.lock().expect("calls");
+        assert_eq!(calls[0].executable, "node");
+        assert_eq!(
+            calls[0].args,
+            vec![
+                "bin.ts".to_owned(),
+                "__document-text".to_owned(),
+                path_text.clone(),
+                ".pptx".to_owned()
+            ]
+        );
+        assert_eq!(
+            calls[0].environment.get("NODE_OPTIONS").map(String::as_str),
+            Some(" --max-old-space-size=192")
+        );
+    }
+
+    #[tokio::test]
+    async fn skips_files_larger_than_sixteen_mebibytes_without_spawning() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("huge.docx");
+        let path_text = path.to_string_lossy().into_owned();
+        let file = std::fs::File::create(&path).expect("create");
+        file.set_len(16 * 1024 * 1024 + 1).expect("sparse");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let counter = Arc::new(AtomicUsize::new(0));
+        let clock = Arc::new(Mutex::new(1_000u64));
+        let document = make_with(
+            "ortresd".to_owned(),
+            true,
+            "bin.mjs".to_owned(),
+            BTreeMap::new(),
+            fake_runner(vec![Ok("unused".to_owned())], Arc::clone(&calls), counter),
+            now_at(clock),
+        );
+        assert_eq!(document.ensure(&path_text).await, None);
+        assert!(calls.lock().expect("calls").is_empty());
+    }
+
+    #[tokio::test]
+    async fn retries_failed_extractions_after_one_second_and_logs_warning() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("report.docx");
+        let path_text = path.to_string_lossy().into_owned();
+        std::fs::write(&path, "binary").expect("input");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let counter = Arc::new(AtomicUsize::new(0));
+        let clock = Arc::new(Mutex::new(10_000u64));
+        let document = make_with(
+            "ortresd".to_owned(),
+            true,
+            "bin.mjs".to_owned(),
+            BTreeMap::new(),
+            fake_runner(
+                vec![
+                    Err(RunError {
+                        code: Some(1),
+                        message: "failed".to_owned(),
+                    }),
+                    Ok("second try".to_owned()),
+                ],
+                Arc::clone(&calls),
+                counter,
+            ),
+            now_at(Arc::clone(&clock)),
+        );
+        assert_eq!(document.ensure(&path_text).await, None);
+        *clock.lock().expect("clock") = 10_999;
+        assert_eq!(document.ensure(&path_text).await, None);
+        assert_eq!(calls.lock().expect("calls").len(), 1);
+        *clock.lock().expect("clock") = 11_001;
+        assert_eq!(
+            document.ensure(&path_text).await,
+            Some(format!("{path_text}.txt"))
+        );
+        assert_eq!(calls.lock().expect("calls").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn exit_code_two_blocks_retries_forever() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("locked.xlsx");
+        let path_text = path.to_string_lossy().into_owned();
+        std::fs::write(&path, "binary").expect("input");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let counter = Arc::new(AtomicUsize::new(0));
+        let clock = Arc::new(Mutex::new(1_000u64));
+        let document = make_with(
+            "ortresd".to_owned(),
+            true,
+            "bin.mjs".to_owned(),
+            BTreeMap::new(),
+            fake_runner(
+                vec![Err(RunError {
+                    code: Some(2),
+                    message: "permanent".to_owned(),
+                })],
+                Arc::clone(&calls),
+                counter,
+            ),
+            now_at(Arc::clone(&clock)),
+        );
+        assert_eq!(document.ensure(&path_text).await, None);
+        *clock.lock().expect("clock") = u64::MAX / 2;
+        assert_eq!(document.ensure(&path_text).await, None);
+        assert_eq!(calls.lock().expect("calls").len(), 1);
+    }
+}
