@@ -468,7 +468,7 @@ function taskLines(text: string): ReadonlyArray<{ readonly name: string; readonl
   });
 }
 
-/** A task an agent handed out by calling the team_handoff tool of the app's MCP server. */
+/** A task an agent handed out: a team_send `@name:` line or board card, or a ```tasks line. */
 export interface TeamHandoff {
   readonly to: string;
   readonly task: string;
@@ -1062,13 +1062,13 @@ export function teamStatusLines(
   return [
     free.length === 0
       ? "Free now: nobody."
-      : `Free now: ${free.map((name) => `@${name}`).join(", ")}. If there is work worth handing out, give a free member its next task (team_handoff, or team_queue_add with \`to\`). A member left free is fine when nothing needs it.`,
+      : `Free now: ${free.map((name) => `@${name}`).join(", ")}. If there is work worth handing out, give a free member its next task (team_send, or team_queue_add with \`to\`). A member left free is fine when nothing needs it.`,
     failed.length === 0
       ? ""
       : `Their last run stopped on an error (they are free again and can take work): ${failed.join("; ")}.`,
     held.length === 0
       ? ""
-      : `Their last run failed on the model they still run, so the queue gives them nothing until the user changes their model; leave them in the \`to\` lists, since the queue reaches them again by itself after that change. team_handoff still reaches them now, so use it only if the user says the problem is fixed: ${held.join("; ")}.`,
+      : `Their last run failed on the model they still run, so the queue gives them nothing until the user changes their model; leave them in the \`to\` lists, since the queue reaches them again by itself after that change. A team_send hand-off still reaches them now, so use it only if the user says the problem is fixed: ${held.join("; ")}.`,
     paused.length === 0 ? "" : `Paused by the user (do not hand them work): ${paused.join(", ")}.`,
   ].filter((line) => line !== "");
 }
@@ -1106,7 +1106,7 @@ export function takeoverTurnText(input: {
     `Its task:\n${input.task}`,
     `What @${input.stoppedName} did so far:\n${input.workSoFar.trim() || "(nothing yet)"}`,
     free,
-    "Hand the rest to a free member with the team_handoff tool (or a ```tasks block), or queue it with team_queue_add, saying what is already done so they continue from there. Do not edit files, run commands, commit or push yourself on this turn. If no one can take it, tell the user in one short message.",
+    "Hand the rest to a free member with team_send (or a ```tasks block), or queue it with team_queue_add, saying what is already done so they continue from there. Do not edit files, run commands, commit or push yourself on this turn. If no one can take it, tell the user in one short message.",
   ].join("\n\n");
 }
 
@@ -1420,7 +1420,7 @@ export interface SessionTurnView {
     readonly text: string;
     readonly streaming: boolean;
   }>;
-  /** Tool calls are read for the team_handoff calls of the run. */
+  /** Tool calls are read for the team calls of the run (team_send, team_queue_*, ...). */
   readonly turnItems?: ReadonlyArray<{
     /** Stable id of the provider item, so a hand-off is dispatched exactly once. */
     readonly id?: string;
@@ -1444,9 +1444,6 @@ export type SessionTurnOutcome =
   | {
       readonly kind: "answered";
       readonly text: string;
-      readonly handoffs: ReadonlyArray<TeamHandoff>;
-      /** Hand-offs the server refused (the team's limit, a busy member): none of them went out. */
-      readonly refusedHandoffs: ReadonlyArray<TeamHandoff>;
       /** It wrote nothing: the turn stays out of the team chat. */
       readonly silent: boolean;
       /** Its team_queue_* calls, in order. */
@@ -1690,10 +1687,6 @@ export function teamChatStopReason(outcome: {
   return outcome.stopRun === true ? (outcome.stopReason ?? RECOVERY_STOP_REASON) : undefined;
 }
 
-// Harnesses name MCP tools differently: "t3-code.team_handoff", "mcp__t3-code__team_handoff",
-// and Kilo's "t3-code_team_handoff".
-const HANDOFF_TOOL = /(?:^|\.|__|t3-code_)team_handoff$/i;
-
 const QUEUE_TOOL_NAME = /(?:^|\.|__|t3-code_)team_queue_(?:add|edit|remove|send)$/i;
 const TOOL_ITEMS = new Set([
   "dynamic_tool",
@@ -1710,8 +1703,7 @@ function hasPendingTeamTools(view: SessionTurnView, runId: string): boolean {
       item.type === "dynamic_tool" &&
       item.status !== "completed" &&
       item.status !== "failed" &&
-      (HANDOFF_TOOL.test(item.toolName ?? "") ||
-        QUEUE_TOOL_NAME.test(item.toolName ?? "") ||
+      (QUEUE_TOOL_NAME.test(item.toolName ?? "") ||
         SEND_TOOL.test(item.toolName ?? "") ||
         CANCEL_TOOL.test(item.toolName ?? "") ||
         RETURN_TOOL.test(item.toolName ?? "")),
@@ -1719,10 +1711,9 @@ function hasPendingTeamTools(view: SessionTurnView, runId: string): boolean {
 }
 
 /**
- * Whether the run kept working after handing out tasks: another tool call after an accepted
- * team_handoff, other than handing out to another member, queueing the rest, cancelling, or
- * posting to the chat. Its tasks are already sent, so a manager that goes on re-reading and handing out
- * again can be stopped without losing them.
+ * Whether the run kept working after a team_send that hands out work: another non-team tool call.
+ * Its tasks go out when the run settles, so a manager re-reading and handing out the same issues
+ * again (seen four times in 16 minutes) can be stopped without losing them.
  */
 function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
   let handedOut = false;
@@ -1731,7 +1722,6 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
     const name = item.toolName ?? "";
     if (
       handedOut &&
-      !HANDOFF_TOOL.test(name) &&
       !QUEUE_TOOL_NAME.test(name) &&
       !SEND_TOOL.test(name) &&
       !CANCEL_TOOL.test(name) &&
@@ -1739,9 +1729,21 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
     ) {
       return true;
     }
-    if (item.type === "dynamic_tool" && HANDOFF_TOOL.test(name)) handedOut = true;
+    if (item.type === "dynamic_tool" && SEND_TOOL.test(name) && sendHandsOutWork(item.input)) {
+      handedOut = true;
+    }
   }
   return false;
+}
+
+/** Whether a team_send call's input hands out work: board cards, or `@name: what to do` lines. */
+export function sendHandsOutWork(input: unknown): boolean {
+  const { message, tasks } = (input ?? {}) as {
+    readonly message?: unknown;
+    readonly tasks?: unknown;
+  };
+  if (Array.isArray(tasks) && tasks.length > 0) return true;
+  return typeof message === "string" && teamSendTasks(message).tasks.length > 0;
 }
 
 /** Git commands that change a branch or the remote; a take-over turn must not run these. */
@@ -1786,143 +1788,6 @@ export function latestSessionStep(view: {
   return { label: label.replace(/\s+/g, " "), count };
 }
 
-// From another run: a manager handed out five issues, then read all six again and handed them
-// out again, four times in 16 minutes; the first batch had already gone out, the rest was refused.
-
-const asHandoff = (value: unknown): ReadonlyArray<TeamHandoff> => {
-  const entry = value as {
-    readonly to?: unknown;
-    readonly task?: unknown;
-    readonly worktree?: unknown;
-  } | null;
-  return typeof entry?.to === "string" && typeof entry.task === "string"
-    ? [
-        {
-          to: entry.to,
-          task: entry.task,
-          ...(typeof entry.worktree === "boolean" ? { worktree: entry.worktree } : {}),
-        },
-      ]
-    : [];
-};
-
-/** One team_handoff call of a run, with the item key that tells it apart from the others. */
-export interface HandoffCall {
-  readonly key: string;
-  readonly status: string | undefined;
-  readonly handoffs: ReadonlyArray<TeamHandoff>;
-  /** Why the server refused the call, from its "Not sent: …" answer. */
-  readonly reason?: string;
-}
-
-/**
- * One note per refusal reason, naming who did not get the hand-off and, when the server said,
- * why. A refusal without a reason keeps the plain note.
- */
-function refusedHandoffNotes(
-  from: string,
-  refused: ReadonlyArray<TeamHandoff>,
-): ReadonlyArray<string> {
-  const byReason = new Map<string, Set<string>>();
-  for (const handoff of refused) {
-    const names = byReason.get(handoff.reason ?? "") ?? new Set<string>();
-    names.add(`@${handoff.to.trim().replace(/^@/, "")}`);
-    byReason.set(handoff.reason ?? "", names);
-  }
-  return [...byReason].map(([reason, names]) =>
-    reason === ""
-      ? msg(
-          "Not handed out: the team refused @{from}'s hand-off to {names}, so they did not get it.",
-          { from, names: [...names].join(", ") },
-        )
-      : msg("Not handed out: the team refused @{from}'s hand-off to {names}. {reason}", {
-          from,
-          names: [...names].join(", "),
-          reason,
-        }),
-  );
-}
-
-/** The first sentence of a refusal, without its "Not sent:" prefix and the advice after it. */
-export function handoffRefusalReason(output: unknown): string | undefined {
-  const refusal = (output as { readonly refusal?: unknown } | null | undefined)?.refusal;
-  if (typeof refusal !== "string") return undefined;
-  const body = refusal.replace(/^Not sent:\s*/u, "");
-  const reason = body.split(/\s+Nothing was handed out\b/u)[0]?.trim() ?? "";
-  return reason === "" ? undefined : reason;
-}
-
-/** A refused call's hand-offs, each carrying the call's reason. */
-function refusedWithReason(call: HandoffCall): ReadonlyArray<TeamHandoff> {
-  const reason = call.reason;
-  return reason === undefined
-    ? call.handoffs
-    : call.handoffs.map((handoff) => ({ ...handoff, reason }));
-}
-
-function handoffCallsForRun(view: SessionTurnView, runId: string): ReadonlyArray<HandoffCall> {
-  return (view.turnItems ?? []).flatMap((item) => {
-    if (item.runId !== runId || item.type !== "dynamic_tool") return [];
-    if (!HANDOFF_TOOL.test(item.toolName ?? "")) return [];
-    const input = item.input as { readonly tasks?: unknown } | null;
-    const handoffs = Array.isArray(input?.tasks)
-      ? input.tasks.flatMap(asHandoff)
-      : asHandoff(input);
-    if (handoffs.length === 0) return [];
-    // Older projections have no item id; the ordinal still tells one call from the next.
-    const key =
-      item.id ?? `${runId}:${item.ordinal ?? 0}:${handoffs.map((next) => next.to).join(",")}`;
-    const reason = item.status === "failed" ? handoffRefusalReason(item.output) : undefined;
-    return [{ key, status: item.status, handoffs, ...(reason === undefined ? {} : { reason }) }];
-  });
-}
-
-/** Every team_handoff call of the run that answers `turnMessageId`, completed or not. */
-export function handoffCalls(
-  view: SessionTurnView,
-  turnMessageId: string,
-): ReadonlyArray<HandoffCall> {
-  const run = answeringRun(view, turnMessageId);
-  return run === undefined ? [] : handoffCallsForRun(view, run.id);
-}
-
-/** The accepted hand-offs of a call list that have not been sent yet. */
-export function undispatchedHandoffs(
-  calls: ReadonlyArray<HandoffCall>,
-  dispatched: ReadonlySet<string>,
-): ReadonlyArray<TeamHandoff> {
-  return calls
-    .filter((call) => call.status !== "failed" && !dispatched.has(call.key))
-    .flatMap((call) => call.handoffs);
-}
-
-/** The refused hand-offs of a call list whose notice has not been posted yet. */
-export function undispatchedRefused(
-  calls: ReadonlyArray<HandoffCall>,
-  dispatched: ReadonlySet<string>,
-): ReadonlyArray<TeamHandoff> {
-  return calls
-    .filter((call) => call.status === "failed" && !dispatched.has(call.key))
-    .flatMap(refusedWithReason);
-}
-
-/**
- * The tasks a run handed out with team_handoff, in order: each call's `tasks`, or the single
- * `to`/`task` of a session that still has the older tool. A call the server refused is skipped.
- */
-function runHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHandoff> {
-  return handoffCallsForRun(view, runId)
-    .filter((call) => call.status !== "failed")
-    .flatMap((call) => call.handoffs);
-}
-
-/** The tasks of the run's team_handoff calls that the server refused. */
-function runRefusedHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHandoff> {
-  return handoffCallsForRun(view, runId)
-    .filter((call) => call.status === "failed")
-    .flatMap(refusedWithReason);
-}
-
 // A fenced block the team acts on: hand-offs (tasks) and workflows (mermaid).
 const ACTION_BLOCK = /```(?:tasks?|mermaid)[^\n`]*\n[\s\S]*?```/gi;
 
@@ -1964,8 +1829,6 @@ export function sessionTurnOutcome(
   const replies = view.messages.filter(
     (message) => message.runId === run.id && message.role === "assistant",
   );
-  const handoffs = runHandoffs(view, run.id);
-  const refusedHandoffs = runRefusedHandoffs(view, run.id);
   const queueOps = runQueueOps(view, run.id);
   const cancels = runCancels(view, run.id);
   const returns = runReturns(view, run.id);
@@ -1973,7 +1836,7 @@ export function sessionTurnOutcome(
   // A take-over turn that hands nothing on and edits or commits is doing the work itself.
   const overstepped =
     options.takeover === true &&
-    handoffs.length === 0 &&
+    !sends.some((send) => sendHandsOutWork(send)) &&
     queueOps.length === 0 &&
     takeoverWorkedItself(view, run.id)
       ? ({ overstepped: true } as const)
@@ -1988,8 +1851,6 @@ export function sessionTurnOutcome(
     return {
       kind: "answered",
       text,
-      handoffs,
-      refusedHandoffs,
       silent: text.trim() === "",
       queueOps,
       cancels,
@@ -2006,8 +1867,6 @@ export function sessionTurnOutcome(
     return {
       kind: "answered",
       text,
-      handoffs,
-      refusedHandoffs,
       // Only team_send posts to the team chat: a turn that writes nothing stays out of it.
       silent: text.trim() === "",
       queueOps,
@@ -2170,10 +2029,6 @@ export function settleGroupRequest(
     readonly status?: string;
     readonly at: string;
     readonly newId: () => string;
-    /** The team_handoff tool calls of the run, handed out like the lines of a tasks block. */
-    readonly handoffs?: ReadonlyArray<TeamHandoff>;
-    /** team_handoff calls the server refused; the chat says so, since nothing went out. */
-    readonly refusedHandoffs?: ReadonlyArray<TeamHandoff>;
     /** The run wrote nothing: its turn stays in its session and goes to no one. */
     readonly silent?: boolean;
     /** The run's team_send messages, posted to the team chat and routed to whom they mention. */
@@ -2217,7 +2072,7 @@ export function settleGroupRequest(
     group !== undefined &&
     !isGroupDeleted(group) &&
     deputyAppliesWorkflows(request.agentId, group);
-  // Work is handed out with the team_handoff tool or a ```tasks block, along the workflow
+  // Work is handed out with team_send or a ```tasks block, along the workflow
   // (mayHandTo) or up the chain of the task being worked on, to raise a problem (chainAbove).
   const others =
     group === undefined
@@ -2234,13 +2089,14 @@ export function settleGroupRequest(
             above.has(member.id) || mayHandTo(group, request.agentId, member.id, state.edges),
         );
   const depth = (request.depth ?? 0) + 1;
-  // team_send's `@name: what to do` lines hand out work like team_handoff calls, each with the
-  // message's other lines as a shared brief written once.
+  // team_send's `@name: what to do` lines hand out work, each with the message's other lines as
+  // a shared brief written once.
   const handoffs: ReadonlyArray<TeamHandoff> = [
-    ...(input.handoffs ?? []),
     // Several lines under one brief are one piece of work: the brief gets a parent card.
     ...(input.sends ?? []).flatMap((send, index) => {
-      const { brief, tasks } = teamSendTasks(send.message);
+      const where = send.worktree === undefined ? {} : { worktree: send.worktree };
+      const { brief, tasks: lines } = teamSendTasks(send.message);
+      const tasks = lines.map((task) => ({ ...task, ...where }));
       if (tasks.length < 2) return tasks;
       const title =
         brief
@@ -2254,6 +2110,7 @@ export function settleGroupRequest(
       (send.tasks ?? []).map((entry) => ({
         to: entry.to,
         task: `card #${entry.card}: ${send.message}`,
+        ...(send.worktree === undefined ? {} : { worktree: send.worktree }),
       })),
     ),
   ];
@@ -2390,10 +2247,6 @@ export function settleGroupRequest(
           ),
         ];
   const notSent: ReadonlyArray<WorkspaceMessage> = [
-    ...refusedHandoffNotes(
-      sender?.name ?? "",
-      (input.refusedHandoffs ?? []).filter((handoff) => !wasQueued(handoff)),
-    ).map(note),
     ...(unknown.length === 0
       ? []
       : [
@@ -2889,166 +2742,6 @@ export function settleGroupRequest(
   };
 }
 
-/**
- * Hands out team_handoff calls as soon as their tool items complete, without waiting for the
- * caller's turn to end. Updates the request's dispatched keys so the turn-end settle skips them,
- * and returns the tasks the caller must start with `sendGroupRequest`.
- */
-export function dispatchEarlyHandoffs(
-  state: AgentsWorkspaceState,
-  input: {
-    readonly requestId: string;
-    readonly accepted: ReadonlyArray<HandoffCall>;
-    readonly refused: ReadonlyArray<HandoffCall>;
-    readonly at: string;
-    readonly newId: () => string;
-  },
-): { readonly state: AgentsWorkspaceState; readonly tasks: ReadonlyArray<WorkspaceTask> } {
-  const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
-  if (request === undefined || request.status !== "running") return { state, tasks: [] };
-  const sent = new Set(request.dispatchedHandoffs ?? []);
-  const accepted = input.accepted.filter(
-    (call) => call.status === "completed" && !sent.has(call.key),
-  );
-  const refused = input.refused.filter((call) => call.status === "failed" && !sent.has(call.key));
-  if (accepted.length === 0 && refused.length === 0) return { state, tasks: [] };
-  const group = state.groups.find((candidate) => candidate.id === request.groupId);
-  if (group === undefined || isGroupDeleted(group)) return { state, tasks: [] };
-  const others = state.agents.filter(
-    (member) => member.groupId === group.id && member.id !== request.agentId,
-  );
-  const above = new Set(chainAbove(state, request.handoffTaskId).map((member) => member.id));
-  const reachable = others.filter(
-    (member) => above.has(member.id) || mayHandTo(group, request.agentId, member.id, state.edges),
-  );
-  const reachableIds = new Set(reachable.map((member) => member.id));
-  const handoffs = accepted.flatMap((call) => call.handoffs);
-  // One task per member per turn, as at the turn's end: the next hand-off waits for its reply.
-  const asked = taskAssignments("", others, handoffs);
-  const firstFor = new Set<string>();
-  const wanted = asked.filter((assignment) => {
-    if (firstFor.has(assignment.agentId)) return false;
-    firstFor.add(assignment.agentId);
-    return true;
-  });
-  const nameOf = (agentId: string) => others.find((member) => member.id === agentId)!.name;
-  const doubled = [
-    ...new Set(asked.filter((a) => !wanted.includes(a)).map((a) => nameOf(a.agentId))),
-  ];
-  const unknown = unknownTaskNames("", others, handoffs);
-  const unlinked = [
-    ...new Set(wanted.filter((a) => !reachableIds.has(a.agentId)).map((a) => nameOf(a.agentId))),
-  ];
-  const busy = wanted.filter(
-    (a) => reachableIds.has(a.agentId) && isWorkingMember(state, a.agentId),
-  );
-  const depth = (request.depth ?? 0) + 1;
-  const limit = managerSettings(group).handoffLimit;
-  const tooDeep = wanted.length > 0 && depth > limit;
-  const sender = state.agents.find((candidate) => candidate.id === request.agentId);
-  const note = (text: string): WorkspaceMessage => ({
-    id: input.newId(),
-    role: "system",
-    text,
-    at: input.at,
-    visibility: "group",
-  });
-  const notes: ReadonlyArray<WorkspaceMessage> = [
-    ...refusedHandoffNotes(sender?.name ?? "", refused.flatMap(refusedWithReason)).map(note),
-    ...(unknown.length === 0
-      ? []
-      : [
-          note(
-            msg("Not handed out: no team member is named {names}.", {
-              names: unknown.map((name) => `@${name}`).join(", "),
-            }),
-          ),
-        ]),
-    ...(unlinked.length === 0 || tooDeep
-      ? []
-      : [
-          note(
-            msg("Not handed out: @{from} is not linked to {names} in the team workflow.", {
-              from: sender?.name ?? "",
-              names: unlinked.map((name) => `@${name}`).join(", "),
-            }),
-          ),
-        ]),
-    ...(doubled.length === 0
-      ? []
-      : [
-          note(
-            msg(
-              "Not handed out: {names} already got a task in this reply. Hand out one task per member; queue the rest, or hand them out as members report back.",
-              { names: doubled.map((name) => `@${name}`).join(", ") },
-            ),
-          ),
-        ]),
-    ...busy.map((assignment) =>
-      note(
-        msg(
-          "Not handed out: @{name} is still working on {task}. Wait for its answer, then hand it out again, or queue the work with team_queue_add.",
-          { name: nameOf(assignment.agentId), task: currentWorkText(state, assignment.agentId) },
-        ),
-      ),
-    ),
-    ...(tooDeep
-      ? [
-          note(
-            msg(
-              "Stopped handing out: this request already went through {count} hand-offs. Reply in the chat to continue.",
-              { count: limit },
-            ),
-          ),
-        ]
-      : []),
-  ];
-  const handedOut: ReadonlyArray<WorkspaceTask> = tooDeep
-    ? []
-    : wanted
-        .filter((a) => reachableIds.has(a.agentId) && !busy.includes(a))
-        .map((assignment) => ({
-          id: input.newId(),
-          agentId: assignment.agentId,
-          title: assignment.title,
-          status: "queued" as const,
-          progress: 0,
-          startedAt: input.at,
-          finishedAt: null,
-          result: "",
-          assignedBy: request.agentId,
-          depth,
-          ...(assignment.worktree === undefined ? {} : { worktree: assignment.worktree }),
-          ...(request.handoffTaskId === undefined ? {} : { parentTaskId: request.handoffTaskId }),
-        }));
-  const { taken: takenFromPool, assigned } = takePoolCards(state, handedOut, request.groupId);
-  const linked = linkToTakeover(state.tasks, request.agentId, assigned);
-  return {
-    state: {
-      ...state,
-      tasks: [...state.tasks.filter((task) => !takenFromPool.has(task.id)), ...linked],
-      messages: {
-        ...state.messages,
-        [request.groupId]: [...(state.messages[request.groupId] ?? []), ...notes],
-      },
-      groupRequests: (state.groupRequests ?? []).map((candidate) =>
-        candidate.id === request.id
-          ? {
-              ...candidate,
-              dispatchedHandoffs: [
-                ...sent,
-                ...accepted.map((call) => call.key),
-                ...refused.map((call) => call.key),
-              ],
-            }
-          : candidate,
-      ),
-      updatedAt: input.at,
-    },
-    tasks: linked,
-  };
-}
-
 /** Whether this agent is the deputy of a user-led team whose mode lets it apply workflows. */
 function deputyAppliesWorkflows(agentId: string, group: WorkspaceGroup): boolean {
   return (
@@ -3220,10 +2913,10 @@ function teamRules(input: {
     "Team rules:",
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
     chain,
-    `- ${reach} Hand off with one team_send call listing everything you hand out now, so the members start at the same time: write what the tasks share once (context, rules, how to report), then one \`@name: what to do\` line per task, with the name as in the roster; each member gets its line with the shared part. (team_handoff, with the whole of each task in \`tasks\`, still works.) One task at a time per member: never two tasks for one member in a call, and nothing for a member still working on one; each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
+    `- ${reach} Hand off with one team_send call listing everything you hand out now, so the members start at the same time: write what the tasks share once (context, rules, how to report), then one \`@name: what to do\` line per task, with the name as in the roster; each member gets its line with the shared part. One task at a time per member: never two tasks for one member in a call, and nothing for a member still working on one; each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
     ...(input.isDeputy
       ? [
-          "- When there are more tasks than one per member, or a task waits for another, choose: keep the rest and hand each out yourself with team_handoff, one task, only after that member reports back, or queue them with the team_queue_add tool, one task each, never several bundled into one. In the queue, whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
+          "- When there are more tasks than one per member, or a task waits for another, choose: keep the rest and hand each out yourself with team_send, one task, only after that member reports back, or queue them with the team_queue_add tool, one task each, never several bundled into one. In the queue, whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
         ]
       : []),
     ...(input.isDeputy
@@ -3233,7 +2926,7 @@ function teamRules(input: {
       : []),
     ...(input.isDeputy && input.gitProject
       ? [
-          "- Say where each task you hand out or queue runs with `worktree`: `false` for work that changes no files, such as a review, a question or research, so the member works in the project folder; `true` for code changes on a branch of their own, such as work that ends in a pull request, or work that must check out another branch. Left out, the team's setting decides.",
+          "- Say where each task you hand out or queue runs with `worktree`: `false` for work that changes no files, such as a review, a question or research, so the member works in the project folder; `true` for code changes on a branch of their own, such as work that ends in a pull request, or work that must check out another branch. Left out, the team's setting decides. On team_send it covers every task of that call, so send each kind of work in its own call.",
         ]
       : []),
     `- ${

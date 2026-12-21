@@ -250,6 +250,9 @@ export function resumeStoppedRequest(
         ? { compaction: "done" as const }
         : {}),
     ...(step.kind === "fresh" ? { freshSession: true } : {}),
+    ...(input.status === UNFINISHED_STATUS.notPushed && (input.workSoFar ?? "").trim() !== ""
+      ? { unfinishedReply: joinUnfinishedReply(request.unfinishedReply, input.workSoFar ?? "") }
+      : {}),
     ...(step.kind === "switch"
       ? { triedModels: [...tried, modelKey(step.instanceId, step.model)] }
       : {}),
@@ -593,12 +596,22 @@ const NEXT_STEP_ONLY =
 const NEXT_STEP_MAX_LENGTH = 400;
 const ASKS_TO_PUSH = /\bpush\b|đẩy lên/i;
 const SAYS_PUSHED = /\bpush(?:ed|ing)?\b|đã đẩy/i;
+// A reply that had nothing new to push: CI re-run, already green, no changes to commit.
+const NOTHING_TO_PUSH =
+  /\bno (?:new )?(?:changes|commits?)\b|\bnothing (?:new )?to (?:commit|push)\b|\bhead (?:is )?unchanged\b|\bre-?ran\b|\brerun\b|\balready (?:green|up to date|in sync)\b|không có thay đổi/i;
+
+/** A reply held while its member was told to finish, put before the reply that finished it. */
+export function joinUnfinishedReply(held: string | undefined, reply: string): string {
+  const parts = [held, reply].map((part) => part?.trim() ?? "").filter((part) => part !== "");
+  return parts.join("\n\n");
+}
 
 /**
  * Why a member's answer to its task looks unfinished, or null when it looks done:
  * - `cut off`: the reply is empty, ends inside tool-call markup the harness never ran, or only says
  *   what the member will do next. Unstable providers end turns like this.
- * - `not pushed`: the task asks for a push and the reply never mentions pushing.
+ * - `not pushed`: the task asks for a push and the reply never mentions pushing, nor that there was
+ *   nothing new to push.
  */
 export function unfinishedReason(input: {
   readonly task: string;
@@ -612,7 +625,9 @@ export function unfinishedReason(input: {
   ) {
     return UNFINISHED_STATUS.cutOff;
   }
-  if (ASKS_TO_PUSH.test(input.task) && !SAYS_PUSHED.test(reply)) return UNFINISHED_STATUS.notPushed;
+  if (ASKS_TO_PUSH.test(input.task) && !SAYS_PUSHED.test(reply) && !NOTHING_TO_PUSH.test(reply)) {
+    return UNFINISHED_STATUS.notPushed;
+  }
   return null;
 }
 

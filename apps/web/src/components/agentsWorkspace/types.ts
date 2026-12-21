@@ -346,8 +346,6 @@ export interface WorkspaceGroupRequest {
   readonly stopRequested?: boolean;
   /** The stop came from Stop all: the run waits for Continue instead of ending as stopped. */
   readonly teamStop?: boolean;
-  /** team_handoff tool items already dispatched early, by item key (see dispatchEarlyHandoffs). */
-  readonly dispatchedHandoffs?: ReadonlyArray<string>;
   /** The manager ended this run with team_cancel; it settles without waiting for Continue. */
   readonly cancelledBy?: { readonly agentId: string; readonly reason: string };
   /** This turn took over a stopped member's work and should hand it on, not do it. */
@@ -365,6 +363,11 @@ export interface WorkspaceGroupRequest {
   readonly compaction?: "running" | "done";
   /** The stopped run's work so far, kept while the session compacts. */
   readonly stoppedWork?: string;
+  /**
+   * A finished reply the member was told to complete (it did not say it pushed). Its report goes
+   * to the team with the reply that follows, which often only says "already pushed".
+   */
+  readonly unfinishedReply?: string;
   /** It moved to a new session on the same model after its old one could not go on. */
   readonly freshSession?: boolean;
   /** The run was interrupted (the app closed mid-run) and waits for the user to press Continue. */

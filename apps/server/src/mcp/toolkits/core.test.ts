@@ -426,15 +426,21 @@ const teamScope: McpInvocationContext.McpInvocationScope = {
 it.effect("records a team hand-off for the team chat to send", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    teamState = JSON.stringify({
+      agents: [
+        { id: "m", name: "Manager", groupId: "team-1", threadId },
+        { id: "w2", name: "Kilo Code 2", groupId: "team-1" },
+        { id: "w3", name: "Kilo Code 3", groupId: "team-1" },
+      ],
+      edges: [],
+      groups: [{ id: "team-1", name: "Team", leaderId: "m" }],
+      tasks: [],
+      updatedAt: "2026-12-05T00:00:00.000Z",
+    });
     const result = yield* server
       .callTool({
-        name: "team_handoff",
-        arguments: {
-          tasks: [
-            { to: "Kilo Code 2", task: "Write it" },
-            { to: "Kilo Code 3", task: "Test it" },
-          ],
-        },
+        name: "team_send",
+        arguments: { message: "Ship it.\n@Kilo Code 2: write it\n@Kilo Code 3: test it" },
       })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
@@ -446,7 +452,7 @@ it.effect("records a team hand-off for the team chat to send", () =>
     });
 
     const invalid = yield* server
-      .callTool({ name: "team_handoff", arguments: { tasks: [{ to: "Kilo Code 2", task: "" }] } })
+      .callTool({ name: "team_send", arguments: { message: "" } })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
         Effect.provideService(McpSchema.McpServerClient, client),
@@ -467,7 +473,7 @@ it.effect("records a team hand-off for the team chat to send", () =>
       updatedAt: "2026-12-05T00:00:00.000Z",
     });
     const refused = yield* server
-      .callTool({ name: "team_handoff", arguments: { tasks: [{ to: "Kilo Code 2", task: "Go" }] } })
+      .callTool({ name: "team_send", arguments: { message: "@Kilo Code 2: go" } })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
         Effect.provideService(McpSchema.McpServerClient, client),

@@ -113,7 +113,7 @@ fn fail(operation: &str, reason: IssueTrackerErrorReason, detail: &str) -> Issue
     }
 }
 
-fn parse_total_pages(headers: &std::collections::HashMap<String, String>) -> usize {
+pub(crate) fn parse_total_pages(headers: &std::collections::HashMap<String, String>) -> usize {
     let raw = headers
         .get("x-pagination-total-pages")
         .map(|s| s.as_str())

@@ -5,10 +5,8 @@ import { memberHasWorkOut } from "@ortres/shared/teamWork";
 
 import {
   completeTeamTask,
-  dispatchEarlyHandoffs,
   failedRequestForAgent,
   finalizeGroupRequests,
-  handoffCalls,
   inboxTurn,
   isAgentBusy,
   isGroupVisibleMessage,
@@ -30,13 +28,10 @@ import {
   startGroupRequest,
   taskAssignments,
   taskHeadline,
-  undispatchedHandoffs,
-  undispatchedRefused,
   teamChatStopReason,
   WORK_AFTER_HANDOFF_STOP_REASON,
   workspaceMessageText,
   type SessionTurnView,
-  handoffRefusalReason,
 } from "./groupChat";
 import { deputyInstructions } from "./deputyPolicy";
 import { shownAgentStatus } from "./heldRuns";
@@ -839,8 +834,6 @@ describe("sessionTurnOutcome", () => {
     expect(outcome).toEqual({
       kind: "answered",
       text: "How can I help?",
-      handoffs: [],
-      refusedHandoffs: [],
       silent: false,
       queueOps: [],
       cancels: [],
@@ -870,8 +863,6 @@ describe("sessionTurnOutcome", () => {
         "```tasks\n@QA: test branch #168\n```",
         "```mermaid\nflowchart LR\n  a -->|delegates| b\n```",
       ].join("\n\n"),
-      handoffs: [],
-      refusedHandoffs: [],
       silent: false,
       queueOps: [],
       cancels: [],
@@ -1040,93 +1031,6 @@ describe("sessionTurnOutcome", () => {
     expect(brief).not.toContain("You are @Solo,");
   });
 
-  it("reads the run's team_handoff tool calls, whatever the harness calls the tool", () => {
-    const tool = (toolName: string, input: unknown, runId = "run-1", status = "completed") => ({
-      runId,
-      type: "dynamic_tool",
-      status,
-      toolName,
-      input,
-    });
-    const outcome = sessionTurnOutcome(
-      {
-        runs: [run("completed")],
-        messages: [reply("Asked both.")],
-        turnItems: [
-          tool("t3-code.team_handoff", { to: "Kilo Code 3", task: "Write it\n\n1. Schema" }),
-          tool("mcp__t3-code__team_handoff", { to: "@4", task: "Review it" }),
-          // Kilo joins the server and tool names with one underscore; one call lists several tasks.
-          tool("t3-code_team_handoff", {
-            tasks: [
-              { to: "Kilo Code 8", task: "Fix it" },
-              { to: "Kilo Code 7", task: "Check it" },
-              { to: "", task: "" },
-            ],
-          }),
-          // Another run's call, a refused call, a malformed one and another tool are skipped.
-          tool("t3-code.team_handoff", { to: "5", task: "old" }, "run-0"),
-          tool("t3-code.team_handoff", { to: "5", task: "bad" }, "run-1", "failed"),
-          tool("t3-code.team_handoff", { to: 5 }),
-          tool("t3-code.not_team_handoff", { to: "5", task: "no" }),
-        ],
-      },
-      "turn-msg-1",
-    );
-    expect(outcome).toEqual({
-      kind: "answered",
-      text: "Asked both.",
-      handoffs: [
-        { to: "Kilo Code 3", task: "Write it\n\n1. Schema" },
-        { to: "@4", task: "Review it" },
-        { to: "Kilo Code 8", task: "Fix it" },
-        { to: "Kilo Code 7", task: "Check it" },
-        { to: "", task: "" },
-      ],
-      refusedHandoffs: [{ to: "5", task: "bad" }],
-      silent: false,
-      queueOps: [],
-      cancels: [],
-      returns: [],
-      sends: [],
-    });
-  });
-
-  it("keeps the server's reason with a refused hand-off", () => {
-    const refusal =
-      'Not sent: Kilo Code 9 is already working on "Fix #582". Nothing was handed out. One member per task.';
-    expect(handoffRefusalReason({ isError: true, refusal })).toBe(
-      'Kilo Code 9 is already working on "Fix #582".',
-    );
-    expect(handoffRefusalReason({ isError: true })).toBeUndefined();
-    expect(handoffRefusalReason(undefined)).toBeUndefined();
-    const outcome = sessionTurnOutcome(
-      {
-        runs: [run("completed")],
-        messages: [reply("Tried.")],
-        turnItems: [
-          {
-            runId: "run-1",
-            type: "dynamic_tool",
-            status: "failed",
-            toolName: "t3-code_team_handoff",
-            input: { tasks: [{ to: "Kilo code 10", task: "Fix #582" }] },
-            output: { isError: true, refusal },
-          },
-        ],
-      },
-      "turn-msg-1",
-    );
-    expect(outcome).toMatchObject({
-      refusedHandoffs: [
-        {
-          to: "Kilo code 10",
-          task: "Fix #582",
-          reason: 'Kilo Code 9 is already working on "Fix #582".',
-        },
-      ],
-    });
-  });
-
   it("keeps a run that wrote nothing out of the team chat", () => {
     const outcome = (text: string) =>
       sessionTurnOutcome({ runs: [run("completed")], messages: [reply(text)] }, "turn-msg-1");
@@ -1142,9 +1046,7 @@ describe("sessionTurnOutcome", () => {
       toolName,
       input,
     });
-    const handoff = tool("t3-code_team_handoff", {
-      tasks: [{ to: "Kilo Code 1", task: "Fix #212" }],
-    });
+    const handoff = tool("t3-code_team_send", { message: "@Kilo Code 1: Fix #212" });
     const view = (items: ReadonlyArray<ReturnType<typeof tool>>) => ({
       runs: [run("running")],
       messages: [reply("Handing out the issues.")],
@@ -1157,137 +1059,27 @@ describe("sessionTurnOutcome", () => {
         "turn-msg-1",
       ),
     ).toEqual({ kind: "pending" });
-    // Consecutive team_handoff calls in one turn (one per member) must not stop the turn.
+    // Consecutive team_send calls in one turn must not stop the turn.
     expect(
       sessionTurnOutcome(
-        view([
-          handoff,
-          tool("t3-code_team_handoff", { tasks: [{ to: "Kilo Code 2", task: "Fix #213" }] }),
-        ]),
+        view([handoff, tool("t3-code_team_send", { message: "@Kilo Code 2: Fix #213" })]),
         "turn-msg-1",
       ),
     ).toEqual({ kind: "pending" });
-    // Re-reading after it means the run is looping; its tasks were sent as the call completed.
+    // Re-reading after it means the run is looping; its tasks go out as the run settles.
     expect(
       sessionTurnOutcome(view([handoff, tool("t3-code_t3_team_context")]), "turn-msg-1"),
     ).toEqual({
       kind: "answered",
       text: "Handing out the issues.",
-      handoffs: [{ to: "Kilo Code 1", task: "Fix #212" }],
-      refusedHandoffs: [],
       silent: false,
       queueOps: [],
       cancels: [],
       returns: [],
-      sends: [],
+      sends: [{ message: "@Kilo Code 1: Fix #212" }],
       stopRun: true,
       stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
     });
-  });
-
-  it("hands out a completed team_handoff call before the turn ends, exactly once", () => {
-    const worker = (id: string, name: string) =>
-      ({ ...agent(), id, name, status: "idle", currentTask: "No active task" }) as WorkspaceAgent;
-    const call = (
-      id: string,
-      to: string,
-      task: string,
-      status = "completed",
-    ): NonNullable<SessionTurnView["turnItems"]>[number] => ({
-      id,
-      runId: "run-1",
-      type: "dynamic_tool",
-      status,
-      toolName: "t3-code_team_handoff",
-      input: { to, task },
-    });
-    const view = (items: NonNullable<SessionTurnView["turnItems"]>) => ({
-      runs: [run("running")],
-      messages: [reply("Handing out the work.")],
-      turnItems: items,
-    });
-    const people = [
-      agent(),
-      worker("w1", "Kilo Code 1"),
-      worker("w2", "Kilo Code 2"),
-    ] as ReadonlyArray<WorkspaceAgent>;
-    const started = { ...startedState(), agents: people } as AgentsWorkspaceState;
-    let nextId = 0;
-    const newId = () => `early-${(nextId += 1)}`;
-    const calls = handoffCalls(
-      view([
-        call("item-1", "Kilo Code 1", "Fix #212"),
-        // Not complete yet: it is sent only once its tool item reports completed.
-        call("item-2", "Kilo Code 2", "Review #213", "running"),
-        // Refused by the server: its notice goes out now, and nothing starts.
-        call("item-3", "Kilo Code 3", "No such member", "failed"),
-      ]),
-      "turn-msg-1",
-    );
-
-    const early = dispatchEarlyHandoffs(started, {
-      requestId: "req-1",
-      accepted: calls,
-      refused: calls,
-      at: LATER,
-      newId,
-    });
-    const assigned = early.state.tasks.filter((task) => task.assignedBy === "backend");
-    expect(assigned.map((task) => [task.agentId, task.title, task.status])).toEqual([
-      ["w1", "Fix #212", "queued"],
-    ]);
-    expect(early.tasks).toHaveLength(1);
-    expect(
-      early.state.messages.team?.some((message) => message.text.includes("@Kilo Code 3")),
-    ).toBe(true);
-    expect(early.state.groupRequests?.[0]?.dispatchedHandoffs).toEqual(["item-1", "item-3"]);
-
-    // The same completed call is not handed out a second time.
-    expect(
-      dispatchEarlyHandoffs(early.state, {
-        requestId: "req-1",
-        accepted: calls,
-        refused: calls,
-        at: LATER,
-        newId,
-      }),
-    ).toEqual({ state: early.state, tasks: [] });
-
-    // Its item completes later, in the same turn: it goes out then.
-    const laterCalls = handoffCalls(
-      view([
-        call("item-1", "Kilo Code 1", "Fix #212"),
-        call("item-2", "Kilo Code 2", "Review #213"),
-        call("item-3", "Kilo Code 3", "No such member", "failed"),
-      ]),
-      "turn-msg-1",
-    );
-    const second = dispatchEarlyHandoffs(early.state, {
-      requestId: "req-1",
-      accepted: laterCalls,
-      refused: laterCalls,
-      at: LATER,
-      newId,
-    });
-    expect(second.tasks.map((task) => [task.agentId, task.title])).toEqual([["w2", "Review #213"]]);
-
-    // At the turn's end nothing is left: no second task, and no "still working" refusal.
-    const dispatched = new Set(second.state.groupRequests?.[0]?.dispatchedHandoffs ?? []);
-    expect(undispatchedHandoffs(laterCalls, dispatched)).toEqual([]);
-    expect(undispatchedRefused(laterCalls, dispatched)).toEqual([]);
-    const settled = settleGroupRequest(second.state, {
-      requestId: "req-1",
-      succeeded: true,
-      text: "Both have it.",
-      handoffs: undispatchedHandoffs(laterCalls, dispatched),
-      refusedHandoffs: undispatchedRefused(laterCalls, dispatched),
-      at: LATER,
-      newId,
-    });
-    expect(settled.tasks.filter((task) => task.assignedBy === "backend")).toHaveLength(2);
-    expect(
-      settled.messages.team?.some((message) => message.text.includes("is still working")),
-    ).toBe(false);
   });
 
   it("gives an app-sent interrupt a reason, while the user's Stop sends none", () => {
@@ -1969,46 +1761,15 @@ describe("where team members work", () => {
       ...startedState(),
       agents: [agent(), worker("w1", "Kilo Code 1"), worker("w2", "Kilo Code 2")],
     } as AgentsWorkspaceState;
-    const view: SessionTurnView = {
-      runs: [{ id: "run-1", userMessageId: "turn-msg-1", status: "running" }],
-      messages: [{ runId: "run-1", role: "assistant", text: "Handing out.", streaming: true }],
-      turnItems: [
-        {
-          id: "item-1",
-          runId: "run-1",
-          type: "dynamic_tool",
-          status: "completed",
-          toolName: "t3-code_team_handoff",
-          input: {
-            tasks: [
-              { to: "Kilo Code 1", task: "Review PR #213", worktree: false },
-              { to: "Kilo Code 2", task: "Fix #212 in a pull request", worktree: true },
-            ],
-          },
-        },
-      ],
-    };
-    const calls = handoffCalls(view, "turn-msg-1");
     let nextId = 0;
-    const early = dispatchEarlyHandoffs(started, {
-      requestId: "req-1",
-      accepted: calls,
-      refused: calls,
-      at: LATER,
-      newId: () => `task-${(nextId += 1)}`,
-    });
-    expect(early.tasks.map((task) => [task.agentId, task.worktree])).toEqual([
-      ["w1", false],
-      ["w2", true],
-    ]);
-    // A hand-off at the turn's end keeps it too, and one without it leaves it to the team.
+    // team_send's `worktree` covers the tasks of that call; one without it leaves it to the team.
     const settled = settleGroupRequest(startedStateWith(started.agents), {
       requestId: "req-1",
       succeeded: true,
       text: "Handed out.",
-      handoffs: [
-        { to: "Kilo Code 1", task: "Review PR #213", worktree: false },
-        { to: "Kilo Code 2", task: "Answer the question" },
+      sends: [
+        { message: "@Kilo Code 1: Review PR #213", worktree: false },
+        { message: "@Kilo Code 2: Answer the question" },
       ],
       at: LATER,
       newId: () => `task-${(nextId += 1)}`,

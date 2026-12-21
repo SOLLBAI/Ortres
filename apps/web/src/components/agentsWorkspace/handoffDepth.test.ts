@@ -64,7 +64,7 @@ function round(
     requestId: `lead-${n}`,
     succeeded: true,
     text: `Handed out task ${n}.`,
-    handoffs: [{ to: "Dev", task: `Task ${n}` }],
+    sends: [{ message: `@Dev: Task ${n}` }],
     at: AT,
     newId,
   });
@@ -102,28 +102,5 @@ describe("hand-off depth", () => {
     expect(devTasks.every((task) => task.depth === 1)).toBe(true);
     const notes = (state.messages.team ?? []).filter((message) => message.role === "system");
     expect(notes).toEqual([]);
-  });
-
-  it("says in the chat when the server refused a hand-off", () => {
-    const leadTurn = startGroupRequest(teamState(), {
-      groupId: "team",
-      agentId: "lead",
-      text: "go",
-      requestId: "lead-r",
-      at: AT,
-      threadId: "t-lead",
-    });
-    const settled = settleGroupRequest(leadTurn, {
-      requestId: "lead-r",
-      succeeded: true,
-      text: "Handed out the next task.",
-      refusedHandoffs: [{ to: "@Dev", task: "Task 1" }],
-      at: AT,
-      newId,
-    });
-    expect(settled.tasks.filter((task) => task.agentId === "dev")).toEqual([]);
-    const note = (settled.messages.team ?? []).find((message) => message.role === "system");
-    expect(note?.text).toContain("Not handed out");
-    expect(note?.text).toContain("@Dev");
   });
 });
