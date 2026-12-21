@@ -71,7 +71,9 @@ fn attachment_file_extension(file_name: &str) -> String {
     if extension == ".part"
         || extension.len() < 2
         || extension.len() > 11
-        || !extension[1..].bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        || !extension[1..]
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
     {
         return ".bin".to_string();
     }
@@ -307,8 +309,14 @@ mod tests {
         .await
         .expect("answers");
         let answer = answers["q"].as_str().expect("answer text");
-        assert!(answer.contains(&format!("text extracted to: {}", quote_reference(&format!("{path}.txt")))));
-        assert_eq!(std::fs::read_to_string(&path).expect("original kept"), notebook);
+        assert!(answer.contains(&format!(
+            "text extracted to: {}",
+            quote_reference(&format!("{path}.txt"))
+        )));
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("original kept"),
+            notebook
+        );
     }
 
     // Port of TS case "preserves corrupt documents, PDFs and unknown binaries without an extracted path".
@@ -358,8 +366,11 @@ mod tests {
         let documents = crate::provider::document_text::make();
         let mut by_question = BTreeMap::new();
         by_question.insert("q".to_string(), vec![file]);
-        let expected_reference =
-            format!("Attached file {}: {}", quote_reference("spec \"final\".txt"), quote_reference(&path));
+        let expected_reference = format!(
+            "Attached file {}: {}",
+            quote_reference("spec \"final\".txt"),
+            quote_reference(&path)
+        );
 
         let answers = append_user_input_attachment_paths(
             BTreeMap::from([("q".to_string(), json!("Read this"))]),
@@ -382,10 +393,7 @@ mod tests {
         )
         .await
         .expect("answers");
-        assert_eq!(
-            answers["q"],
-            json!(["chips", expected_reference])
-        );
+        assert_eq!(answers["q"], json!(["chips", expected_reference]));
 
         let answers = append_user_input_attachment_paths(
             BTreeMap::from([("q".to_string(), json!(""))]),
@@ -455,7 +463,10 @@ mod tests {
 
     #[test]
     fn quote_reference_is_json_string_encoding() {
-        assert_eq!(quote_reference("spec \"final\".txt"), "\"spec \\\"final\\\".txt\"");
+        assert_eq!(
+            quote_reference("spec \"final\".txt"),
+            "\"spec \\\"final\\\".txt\""
+        );
         assert_eq!(quote_reference("/tmp/a.txt"), "\"/tmp/a.txt\"");
     }
 }
