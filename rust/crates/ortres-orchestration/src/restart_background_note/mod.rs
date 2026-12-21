@@ -597,12 +597,12 @@ fn parse_iso_millis(iso: &str) -> Option<u64> {
         0
     };
     let days = days_from_civil(year, month, day)?;
-    Some((days as u64).checked_mul(86_400_000)?.checked_add(
+    (days as u64).checked_mul(86_400_000)?.checked_add(
         (hour as u64) * 3_600_000
             + (minute as u64) * 60_000
             + (second as u64) * 1000
             + millis as u64,
-    )?)
+    )
 }
 
 fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
@@ -692,6 +692,10 @@ pub fn is_restart_note_source_for_turns(
     })
 }
 
+fn is_awaited_work(work: &Work) -> bool {
+    work.awaited || (work.kind != WorkKind::Shell && work.kind != WorkKind::Monitor)
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
@@ -733,7 +737,7 @@ mod tests {
                 awaited: false,
             }
         );
-        assert_eq!(is_awaited_work(&own_shell_work), true);
+        assert!(is_awaited_work(&own_shell_work));
 
         let mut long = task("command", "shell-1");
         long.description = Some("d".repeat(400));
@@ -779,8 +783,13 @@ mod tests {
             &cancelled_turn_item_work(&codex_command, None).expect("work")
         ));
         let awaited_command = TurnItem::CommandExecution {
+            id: "item-2".to_string(),
+            run_id: None,
+            provider_thread_id: None,
+            title: None,
+            input: "sleep 180".to_string(),
+            monitor: false,
             completion_wake: Some("always".to_string()),
-            ..codex_command.clone()
         };
         assert!(is_awaited_work(
             &cancelled_turn_item_work(&awaited_command, None).expect("work")
@@ -914,15 +923,15 @@ mod tests {
         };
 
         assert_eq!(
-            pending(&[spawning.clone()], claude_thread),
+            pending(std::slice::from_ref(&spawning), claude_thread),
             vec![stopped.clone()]
         );
         assert_eq!(
-            pending(&[spawning.clone()], codex_thread),
+            pending(std::slice::from_ref(&spawning), codex_thread),
             Vec::<Subagent>::new()
         );
         assert_eq!(
-            stopped_delegated_tasks_note(&[stopped.clone()])
+            stopped_delegated_tasks_note(std::slice::from_ref(&stopped))
                 .split('\n')
                 .nth(1),
             Some("- Build A (task stopped)")
@@ -1020,8 +1029,4 @@ mod tests {
         };
         assert!(!is_restart_note_source_for_turns(&failed, &turns));
     }
-}
-
-fn is_awaited_work(work: &Work) -> bool {
-    work.awaited || (work.kind != WorkKind::Shell && work.kind != WorkKind::Monitor)
 }
