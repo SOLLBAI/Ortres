@@ -53,7 +53,11 @@ pub fn resolved_web_url(web_url: Option<&str>) -> Option<ParsedUrl> {
 pub struct ChangeRequestHostIdentity {
     #[serde(rename = "canonicalKey")]
     pub canonical_key: String,
-    #[serde(rename = "displayName", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "displayName",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub display_name: Option<String>,
     #[serde(rename = "webUrl", default, skip_serializing_if = "Option::is_none")]
     pub web_url: Option<String>,
@@ -72,7 +76,10 @@ pub fn change_request_host(identity: &ChangeRequestHostIdentity) -> String {
     if let Some(web) = resolved_web_url(identity.web_url.as_deref()) {
         return web.host.to_lowercase();
     }
-    if let Some(remote_url) = identity.locator.as_ref().and_then(|l| l.remote_url.as_deref())
+    if let Some(remote_url) = identity
+        .locator
+        .as_ref()
+        .and_then(|l| l.remote_url.as_deref())
         && let Some(remote) = parse_url(remote_url)
         && (remote.protocol == "http:" || remote.protocol == "https:")
     {
@@ -226,7 +233,12 @@ impl Definition {
             authority: parsed.host.to_lowercase(),
             repository,
             number,
-            repository_url: format!("{}://{}/{}", parsed.protocol.trim_end_matches(':'), parsed.host, repository_display),
+            repository_url: format!(
+                "{}://{}/{}",
+                parsed.protocol.trim_end_matches(':'),
+                parsed.host,
+                repository_display
+            ),
         })
     }
 
@@ -290,7 +302,12 @@ impl Definition {
                 .collect::<Vec<_>>()
                 .join("/"),
             commit: commit.to_string(),
-            repository_url: format!("{}://{}/{}", parsed.protocol.trim_end_matches(':'), parsed.host, repository_display),
+            repository_url: format!(
+                "{}://{}/{}",
+                parsed.protocol.trim_end_matches(':'),
+                parsed.host,
+                repository_display
+            ),
         })
     }
 
@@ -358,9 +375,9 @@ impl Definition {
         let mut words = input.split_whitespace();
         if words.next().is_some_and(|w| w.eq_ignore_ascii_case("gt"))
             && words.next().is_some_and(|w| w.eq_ignore_ascii_case("pr"))
-            && words.next().is_some_and(|w| {
-                w.eq_ignore_ascii_case("checkout") || w.eq_ignore_ascii_case("co")
-            })
+            && words
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case("checkout") || w.eq_ignore_ascii_case("co"))
         {
             let rest = words.collect::<Vec<_>>().join(" ");
             let trimmed = rest.trim();
@@ -386,7 +403,12 @@ impl Definition {
         change_request_head_ref(number)
     }
 
-    pub fn recognize_remote(&self, remote_url: &str, host: &str, hostname: &str) -> Option<RecognizedRemote> {
+    pub fn recognize_remote(
+        &self,
+        remote_url: &str,
+        host: &str,
+        hostname: &str,
+    ) -> Option<RecognizedRemote> {
         if !is_forgejo_host(hostname) {
             return None;
         }
@@ -523,10 +545,12 @@ fn repository_url_from_page_path(parsed: &ParsedUrl) -> Option<String> {
     // Find the first src/{branch,tag,commit}/<x> with at least 2 repo segments before it.
     for index in 2..segments.len() {
         if segments[index] == "src"
-            && segments.get(index + 1).is_some_and(|view| {
-                *view == "branch" || *view == "tag" || *view == "commit"
-            })
-            && segments.get(index + 2).is_some_and(|segment| !segment.is_empty())
+            && segments
+                .get(index + 1)
+                .is_some_and(|view| *view == "branch" || *view == "tag" || *view == "commit")
+            && segments
+                .get(index + 2)
+                .is_some_and(|segment| !segment.is_empty())
         {
             let repository_display = segments[..index].join("/");
             return Some(format!(
@@ -548,7 +572,11 @@ fn is_change_request_reference(url: &str) -> bool {
     if parsed.protocol != "http:" && parsed.protocol != "https:" {
         return false;
     }
-    let segments: Vec<&str> = parsed.pathname.split('/').filter(|s| !s.is_empty()).collect();
+    let segments: Vec<&str> = parsed
+        .pathname
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
     if segments.len() < 4 {
         return false;
     }
@@ -574,10 +602,7 @@ fn is_change_request_authority_of_project(
         || identity_host.eq_ignore_ascii_case(&link.host)
 }
 
-fn is_change_request_in_project_repository(
-    identity_key: &str,
-    link: &ChangeRequestLink,
-) -> bool {
+fn is_change_request_in_project_repository(identity_key: &str, link: &ChangeRequestLink) -> bool {
     let Some((host, repository)) = identity_key.split_once('/') else {
         return false;
     };
@@ -618,7 +643,11 @@ mod tests {
         }
     }
 
-    fn on_host(definition: &Definition, project: &ChangeRequestHostIdentity, link: &ChangeRequestLink) -> bool {
+    fn on_host(
+        definition: &Definition,
+        project: &ChangeRequestHostIdentity,
+        link: &ChangeRequestLink,
+    ) -> bool {
         definition.is_change_request_in_repository(project, link)
             || definition.can_read_change_request_on_host(project, link)
     }
@@ -634,7 +663,10 @@ mod tests {
         assert_eq!(link.authority, "git.example.test:3000");
         assert_eq!(link.repository, "team/repo");
         assert_eq!(link.number, 42);
-        assert_eq!(link.repository_url, "http://git.example.test:3000/Team/Repo");
+        assert_eq!(
+            link.repository_url,
+            "http://git.example.test:3000/Team/Repo"
+        );
         let other = definition
             .parse_change_request_url("https://github.internal/team/repo/pulls/7")
             .expect("link");
@@ -660,12 +692,27 @@ mod tests {
     fn keeps_the_matching_web_origin() {
         let definition = Definition::new();
         for (remote_url, origin) in [
-            ("http://forge.example:3000/git/owner/repo.git", "http://forge.example:3000"),
-            ("git@forge.example:git/owner/repo.git", "https://forge.example"),
-            ("http://other.example:3000/git/owner/repo.git", "https://forge.example"),
+            (
+                "http://forge.example:3000/git/owner/repo.git",
+                "http://forge.example:3000",
+            ),
+            (
+                "git@forge.example:git/owner/repo.git",
+                "https://forge.example",
+            ),
+            (
+                "http://other.example:3000/git/owner/repo.git",
+                "https://forge.example",
+            ),
         ] {
             assert_eq!(
-                definition.change_request_url("forge.example", "git/owner/repo", 42, Some(remote_url), None),
+                definition.change_request_url(
+                    "forge.example",
+                    "git/owner/repo",
+                    42,
+                    Some(remote_url),
+                    None
+                ),
                 format!("{origin}/git/owner/repo/pulls/42"),
                 "{remote_url}"
             );
@@ -728,7 +775,11 @@ mod tests {
             "http://forge.example:4000/other/team/repo/pulls/42",
         ] {
             assert!(
-                !on_host(&definition, &aliased, &definition.parse_change_request_url(url).expect("link")),
+                !on_host(
+                    &definition,
+                    &aliased,
+                    &definition.parse_change_request_url(url).expect("link")
+                ),
                 "{url}"
             );
         }
@@ -740,19 +791,28 @@ mod tests {
         let definition = Definition::new();
         assert_eq!(
             definition
-                .repository_url_from_page("https://codeberg.org/forgejo/forgejo/src/branch/forgejo/README.md", true)
+                .repository_url_from_page(
+                    "https://codeberg.org/forgejo/forgejo/src/branch/forgejo/README.md",
+                    true
+                )
                 .as_deref(),
             Some("https://codeberg.org/forgejo/forgejo")
         );
         assert_eq!(
             definition
-                .repository_url_from_page("http://git.example.test:3000/git/team/repo/src/tag/v1.0", true)
+                .repository_url_from_page(
+                    "http://git.example.test:3000/git/team/repo/src/tag/v1.0",
+                    true
+                )
                 .as_deref(),
             Some("http://git.example.test:3000/git/team/repo")
         );
         assert_eq!(
             definition
-                .repository_url_from_page("https://codeberg.org/forgejo/forgejo/src/commit/abc123", true)
+                .repository_url_from_page(
+                    "https://codeberg.org/forgejo/forgejo/src/commit/abc123",
+                    true
+                )
                 .as_deref(),
             Some("https://codeberg.org/forgejo/forgejo")
         );
@@ -784,7 +844,11 @@ mod tests {
             .expect("ssh");
         assert_eq!(ssh.base_url, "https://forgejo.example.test");
         assert_eq!(
-            definition.recognize_remote("https://git.example.test/team/repo", "git.example.test", "git.example.test"),
+            definition.recognize_remote(
+                "https://git.example.test/team/repo",
+                "git.example.test",
+                "git.example.test"
+            ),
             None
         );
     }
@@ -793,8 +857,16 @@ mod tests {
     #[test]
     fn cli_commands_are_recognised() {
         let definition = Definition::new();
-        for command in ["gt pr merge 7", "gt pr close 7", "fj pr merge 7", "fj pr close 7"] {
-            assert!(definition.is_change_request_close_command(command), "{command}");
+        for command in [
+            "gt pr merge 7",
+            "gt pr close 7",
+            "fj pr merge 7",
+            "fj pr close 7",
+        ] {
+            assert!(
+                definition.is_change_request_close_command(command),
+                "{command}"
+            );
         }
         assert!(!definition.is_change_request_close_command("gt pr checkout 7"));
         for command in ["gt pr checkout 7", "gt pr co 7"] {
@@ -843,8 +915,14 @@ mod tests {
         assert!(definition.hard_line_breaks);
         let helper = Definition::new();
         assert_eq!(helper.publish_host(None), "your server");
-        assert_eq!(helper.publish_host(Some("forge.example:3000")), "forge.example:3000");
-        assert_eq!(helper.new_repository_owner(Some("acme")).as_deref(), Some("acme"));
+        assert_eq!(
+            helper.publish_host(Some("forge.example:3000")),
+            "forge.example:3000"
+        );
+        assert_eq!(
+            helper.new_repository_owner(Some("acme")).as_deref(),
+            Some("acme")
+        );
         assert!(helper.review_summary_required("request-changes"));
         assert!(!helper.review_summary_required("approve"));
         assert_eq!(helper.change_request_actions().len(), 4);
