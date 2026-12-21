@@ -30,8 +30,8 @@ pub fn parse_generic_cli_version(output: &str) -> Option<String> {
     let bytes = output.as_bytes();
     let mut index = 0usize;
     while index < bytes.len() {
-        let at_boundary = index == 0
-            || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
+        let at_boundary =
+            index == 0 || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
         if at_boundary {
             let mut start = index;
             if matches!(bytes.get(start), Some(b'v' | b'V')) {
