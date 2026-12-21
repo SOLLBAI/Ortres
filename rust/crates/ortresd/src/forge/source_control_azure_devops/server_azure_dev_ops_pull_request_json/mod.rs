@@ -523,7 +523,7 @@ pub fn to_pull_request(raw: &RawPullRequest) -> Option<AzureDevOpsPullRequest> {
         reviewers,
         labels: to_labels(raw.labels.as_ref().and_then(|v| v.as_deref())),
         location: to_location(raw),
-        auto_merge_enabled: raw.auto_complete_set_by.is_some_and(|v| v.is_some()),
+        auto_merge_enabled: flat_identity(&raw.auto_complete_set_by).is_some(),
         auto_merge_method,
     })
 }
