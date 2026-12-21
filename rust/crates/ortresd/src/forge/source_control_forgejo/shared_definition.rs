@@ -219,19 +219,20 @@ impl Definition {
             .split('/')
             .filter(|s| !s.is_empty())
             .collect();
-        if segments.len() < 4 || segments[segments.len() - 2] != "pulls" {
-            return None;
-        }
-        let number: u64 = segments[segments.len() - 1].parse().ok()?;
+        // CHANGE_REQUEST_PATH is greedy: the last `pulls/{number}` with two or more segments before it.
+        let pulls_at = (2..segments.len().saturating_sub(1)).rev().find(|&index| {
+            segments[index] == "pulls" && segments[index + 1].chars().all(|c| c.is_ascii_digit())
+        })?;
+        let number: u64 = segments[pulls_at + 1].parse().ok()?;
         if number == 0 || number > 9_007_199_254_740_991 {
             return None;
         }
-        let repository = segments[..segments.len() - 2]
+        let repository = segments[..pulls_at]
             .iter()
             .map(|s| s.to_lowercase())
             .collect::<Vec<_>>()
             .join("/");
-        let repository_display = segments[..segments.len() - 2].join("/");
+        let repository_display = segments[..pulls_at].join("/");
         Some(ChangeRequestLink {
             host: parsed.hostname.to_lowercase(),
             authority: parsed.host.to_lowercase(),
@@ -331,19 +332,11 @@ impl Definition {
         }
         let repository_url = repository_url_from_page_path(&parsed);
         // Elsewhere the same path is a GitLab project nested under groups named `src` and `branch`.
-        match repository_url {
-            None => None,
-            Some(url) => Some(url),
+        if repository_url.is_none() || known {
+            repository_url
+        } else {
+            Some(parsed.href)
         }
-        .or_else(|| if known { None } else { Some(parsed.href) })
-        .filter(|_| known || repository_url_from_page_path(&parsed).is_some())
-        .or_else(|| {
-            if known {
-                None
-            } else {
-                Some(parsed.href.clone())
-            }
-        })
     }
 
     pub fn change_request_actions(&self) -> HashSet<&'static str> {
@@ -542,7 +535,7 @@ fn remote_web_origin(host: &str, remote_url: Option<&str>) -> String {
     if let Some(remote_url) = remote_url
         && let Some(parsed) = parse_url(remote_url)
         && (parsed.protocol == "http:" || parsed.protocol == "https:")
-        && parsed.host.eq_ignore_ascii_case(host)
+        && (parsed.hostname.eq_ignore_ascii_case(host) || parsed.host.eq_ignore_ascii_case(host))
     {
         return parsed.origin;
     }
@@ -843,7 +836,7 @@ mod tests {
         for host in ["codeberg.org", "forgejo.example.test", "gitea.example.test"] {
             let remote_url = format!("http://{host}:3000/team/repo.git");
             let recognized = definition
-                .recognize_remote(&remote_url, &host.to_string(), host)
+                .recognize_remote(&remote_url, host, host)
                 .expect("recognized");
             assert_eq!(recognized.kind, "forgejo");
             assert_eq!(recognized.name, "Forgejo");
