@@ -154,6 +154,7 @@ import {
   COMPACTED_STATUS,
   continueTurnText,
   holdInterruptedRequest,
+  joinUnfinishedReply,
   recoveryStep,
   resumeStoppedRequest,
   shouldNudgeCutOff,
@@ -2670,7 +2671,11 @@ export function useAgentsWorkspace(input: {
         requestId,
         succeeded: outcome.succeeded,
         ...(revive ? { revive: true } : {}),
-        text: outcome.text,
+        // A reply held while the member was told to push carries the report; send both.
+        text:
+          outcome.succeeded && running?.unfinishedReply !== undefined
+            ? joinUnfinishedReply(running.unfinishedReply, outcome.text)
+            : outcome.text,
         ...(outcome.workSoFar === undefined ? {} : { workSoFar: outcome.workSoFar }),
         ...(outcome.status === undefined ? {} : { status: outcome.status }),
         ...(outcome.handoffs === undefined ? {} : { handoffs: outcome.handoffs }),

@@ -339,6 +339,11 @@ export interface WorkspaceGroupRequest {
   readonly compaction?: "running" | "done";
   /** The stopped run's work so far, kept while the session compacts. */
   readonly stoppedWork?: string;
+  /**
+   * A finished reply the member was told to complete (it did not say it pushed). Its report goes
+   * to the team with the reply that follows, which often only says "already pushed".
+   */
+  readonly unfinishedReply?: string;
   /** It moved to a new session on the same model after its old one could not go on. */
   readonly freshSession?: boolean;
   /** The run was interrupted (the app closed mid-run) and waits for the user to press Continue. */
