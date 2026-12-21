@@ -109,6 +109,7 @@ import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import { type AgentStatus, type AgentsWorkspaceState, type WorkspaceAgent } from "./types";
 import type { WorkspaceTask } from "./types";
 import { teamAccessState } from "./executionMode";
+import { boardCards } from "./taskCards";
 import { withoutLeadingMention } from "./teamChatMentions";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
@@ -1401,6 +1402,7 @@ function AgentsWorkspaceLayout({
                     key={selectedKey ?? "chat"}
                     draftKey={selectedKey ?? "chat"}
                     members={chatMembers}
+                    cards={activeGroup === null ? undefined : boardCards(state, activeGroup.id)}
                     leader={chatLeader}
                     messages={conversationMessages}
                     hasOlder={

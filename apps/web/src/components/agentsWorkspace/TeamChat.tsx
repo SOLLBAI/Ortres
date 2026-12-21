@@ -7,7 +7,7 @@ import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@ortres/client-runtime/providerSkills";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -57,10 +57,14 @@ import { activeMention, insertMentionAt, mentionCandidates, routeMention } from 
 import { agentHarnessLabel } from "./agentModelLabels";
 import {
   handoffsBeforeAnswer,
+  cardMentionNumber,
+  linkCardMentions,
   linkMemberMentions,
   memberMentionId,
   splitMemberMentions,
 } from "./teamChatMentions";
+import { CARD_STAGE_LABEL, type BoardCard } from "./taskCards";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 function formatTime(value: string): string {
   const date = new Date(value);
@@ -114,6 +118,7 @@ function fitComposerHeight(input: HTMLTextAreaElement): void {
 
 export function TeamChat({
   members,
+  cards,
   leader,
   messages,
   onSendMessage,
@@ -144,6 +149,8 @@ export function TeamChat({
   teamAccess,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
+  /** The team's board cards, so a `card #N` in a message shows where that card stands. */
+  cards?: ReadonlyMap<number, BoardCard> | undefined;
   leader: WorkspaceAgent | null;
   messages: ReadonlyArray<WorkspaceMessage>;
   onSendMessage: (text: string, preferredAgentId?: string) => void;
@@ -235,6 +242,7 @@ export function TeamChat({
     | undefined;
 }) {
   const gt = useGT();
+  const translate = useMessages();
   const [draft, setDraft] = useState(() => composerDraft(draftKey));
   /** The member the mention picker chose, so two members with the same name still route apart. */
   const [pickedMentionId, setPickedMentionId] = useState<string | null>(null);
@@ -293,6 +301,29 @@ export function TeamChat({
   );
   // A member's @name shows as a tag, which opens that member.
   const renderMention = (reference: ChatMarkdownContextReference) => {
+    const cardNumber = cardMentionNumber(reference);
+    const card = cardNumber === null ? undefined : cards?.get(cardNumber);
+    if (cardNumber !== null) {
+      if (card === undefined) return reference.label;
+      // A card named in the chat shows where it stands on the board, which it opens.
+      return (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-1.5 font-medium hover:bg-muted"
+                onClick={onOpenTasks}
+              />
+            }
+          >
+            {`#${card.number}`}
+            <span className="text-muted-foreground">{translate(CARD_STAGE_LABEL[card.stage])}</span>
+          </TooltipTrigger>
+          <TooltipPopup side="top">{card.title}</TooltipPopup>
+        </Tooltip>
+      );
+    }
     const member = byId.get(memberMentionId(reference) ?? "");
     if (member === undefined) return reference.label;
     return (
@@ -671,9 +702,12 @@ export function TeamChat({
                       <div className="mt-0.5 min-w-0 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
                         {/* Answers come from real sessions in markdown; render them like the chat page. */}
                         <ChatMarkdown
-                          text={linkMemberMentions(
-                            withoutTaskBlocks(workspaceMessageText(message.text)),
-                            members,
+                          text={linkCardMentions(
+                            linkMemberMentions(
+                              withoutTaskBlocks(workspaceMessageText(message.text)),
+                              members,
+                            ),
+                            new Set(cards?.keys() ?? []),
                           )}
                           renderContextReference={renderMention}
                           cwd={gitCwd}

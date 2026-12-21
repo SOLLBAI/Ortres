@@ -67,6 +67,39 @@ export function linkMemberMentions(text: string, members: ReadonlyArray<Member>)
     .join("");
 }
 
+/** The context kind a board card's `card #N` is linked as, so the chat shows it as a chip. */
+const CARD_MENTION_KIND = "team-card";
+
+/**
+ * Links each `card #N` naming a card on the team's board, outside code, so the chat shows the
+ * card and where it stands; a number with no card stays plain text.
+ */
+export function linkCardMentions(text: string, cards: ReadonlySet<number>): string {
+  if (cards.size === 0 || !/card\s*#\d/i.test(text)) return text;
+  return text
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/u)
+    .map((part, index) =>
+      index % 2 === 1
+        ? part
+        : part.replace(
+            /(^|[^\w[])(card\s*#(\d{1,6}))\b/giu,
+            (whole, before: string, label: string, n: string) =>
+              cards.has(Number(n))
+                ? `${before}[${label}](${formatComposerContextHref(CARD_MENTION_KIND, n as never)})`
+                : whole,
+          ),
+    )
+    .join("");
+}
+
+/** The card a linked `card #N` points at, from its context reference. */
+export function cardMentionNumber(reference: {
+  readonly kind: string;
+  readonly contextId: string;
+}): number | null {
+  return reference.kind === CARD_MENTION_KIND ? Number(reference.contextId) : null;
+}
+
 /** The member a linked @mention points at, from its context reference. */
 export function memberMentionId(reference: {
   readonly kind: string;

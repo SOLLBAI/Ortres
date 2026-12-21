@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { settleGroupRequest, startGroupRequest } from "./groupChat";
-import { withTaskCards } from "./taskCards";
+import { boardCards, withTaskCards } from "./taskCards";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceTask } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
@@ -127,5 +127,68 @@ describe("team board cards", () => {
     // The user's request to the manager is card #1; the brief is #2.
     expect(settled.tasks.find((t) => t.agentId === "lead")?.card).toBe(1);
     expect(settled.cards?.[0]?.title).toBe("Each builds one landing page variant.");
+  });
+});
+
+describe("the board follows the team chat", () => {
+  const stages = (tasks: ReadonlyArray<WorkspaceTask>) =>
+    [...boardCards(withTaskCards(board(tasks)), "team").values()].map((card) => [
+      card.number,
+      card.stage,
+      card.reviewerId,
+    ]);
+
+  it("moves a card to Checking when its finished work goes to a reviewer, and back", () => {
+    const fix = task("fix", "a", { status: "completed", assignedBy: "lead" });
+    const review = task("review", "b", {
+      title: "Review card #1",
+      status: "running",
+      assignedBy: "a",
+    });
+    expect(stages([fix, review])).toEqual([[1, "checking", "b"]]);
+    // Approved: the review ends without handing it back.
+    expect(stages([fix, { ...review, status: "completed" }])).toEqual([[1, "done", undefined]]);
+    // Sent back: the reviewer hands the card to whoever did it.
+    const again = task("again", "a", {
+      title: "card #1: handle empty rows",
+      status: "running",
+      assignedBy: "b",
+    });
+    expect(stages([fix, { ...review, status: "completed" }, again])).toEqual([
+      [1, "working", undefined],
+    ]);
+  });
+
+  it("puts waiting work in To do and a stopped run in Needs you", () => {
+    expect(
+      stages([
+        task("q", "lead", { queue: { groupId: "team", key: "next" } }),
+        task("s", "a", { status: "stopped" }),
+        task("r", "b", { status: "running" }),
+      ]),
+    ).toEqual([
+      [1, "todo", undefined],
+      [2, "needs-you", undefined],
+      [3, "working", undefined],
+    ]);
+  });
+
+  it("puts a shared brief where its least finished child is", () => {
+    const batch = { key: "req:0", title: "Five UI variants" };
+    const cards = boardCards(
+      withTaskCards(
+        board([
+          task("v1", "a", { cardBatch: batch, status: "completed" }),
+          task("v2", "b", { cardBatch: batch, status: "running" }),
+        ]),
+      ),
+      "team",
+    );
+    expect(cards.get(1)).toMatchObject({
+      title: "Five UI variants",
+      stage: "working",
+      children: [2, 3],
+    });
+    expect(cards.get(2)).toMatchObject({ stage: "done", parent: 1 });
   });
 });
