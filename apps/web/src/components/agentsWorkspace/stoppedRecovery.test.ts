@@ -7,6 +7,7 @@ import {
   continueTurnText,
   failureKey,
   holdInterruptedRequest,
+  joinUnfinishedReply,
   recoveryStep,
   releaseBackupModel,
   resumeStoppedRequest,
@@ -295,6 +296,47 @@ describe("a member that finished its turn with the task unfinished", () => {
       }),
     ).toBeNull();
     expect(unfinishedReason({ task: "Review PR #12.", reply: "Looks good, two nits." })).toBeNull();
+  });
+
+  it("does not ask to push when the reply says there was nothing new to push", () => {
+    expect(
+      unfinishedReason({
+        task,
+        reply: "Reran only the failed Ubuntu check; head unchanged at `9e8fb33`, CI now 3/3 green.",
+      }),
+    ).toBeNull();
+    expect(
+      unfinishedReason({ task, reply: "No new changes to commit; the branch is clean." }),
+    ).toBeNull();
+  });
+
+  it("keeps the reply it held back and sends it with the one that finished the push", () => {
+    const continued = resumeStoppedRequest(stateWith({}), {
+      requestId: "req",
+      step: { kind: "continue" },
+      status: "not pushed",
+      at: AT,
+      turnMessageId: "turn-2",
+      threadId: undefined,
+      workSoFar: "Root cause: rustfmt drift. CI 3/3 green.",
+      newId: ids(),
+    })!;
+    expect(continued.request.unfinishedReply).toBe("Root cause: rustfmt drift. CI 3/3 green.");
+    expect(
+      joinUnfinishedReply(continued.request.unfinishedReply, "Pushed `fix/x` at `30e81ed`."),
+    ).toBe("Root cause: rustfmt drift. CI 3/3 green.\n\nPushed `fix/x` at `30e81ed`.");
+
+    const failed = resumeStoppedRequest(stateWith({}), {
+      requestId: "req",
+      step: { kind: "continue" },
+      status: "failed",
+      at: AT,
+      turnMessageId: "turn-2",
+      threadId: undefined,
+      workSoFar: "half done",
+      newId: ids(),
+    })!;
+    expect(failed.request.unfinishedReply).toBeUndefined();
   });
 
   it("nudges handed-out tasks as often as the team's continue setting, not after a switch or a stop", () => {
