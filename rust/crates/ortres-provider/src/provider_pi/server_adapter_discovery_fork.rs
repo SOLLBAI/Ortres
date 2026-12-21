@@ -295,6 +295,7 @@ pub fn walk_pi_branch(
     Some(PiBranchWalk {
         entry_count: visited.len(),
         user_entry_ids,
+        // TS: `reachedStop: current === stopAt` (both null counts as reached).
         reached_stop: current.as_deref() == stop_at,
     })
 }
@@ -409,6 +410,8 @@ pub fn pi_uncaptured_fork_entry(
     if !walk.reached_stop {
         return None;
     }
+    // TS loop assigns `earliest` on every in-window entry (leaf-first walk),
+    // so the last in-window user entry wins.
     let mut earliest: Option<String> = None;
     for id in &walk.user_entry_ids {
         let timestamp = listing.entries.get(id)?.timestamp?;
