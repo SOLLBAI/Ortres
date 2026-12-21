@@ -223,6 +223,11 @@ export interface WorkspaceTask {
     readonly key: string;
     /** Members who may take it; absent means any member. */
     readonly pool?: ReadonlyArray<string>;
+    /**
+     * Waits in the pool until someone hands it out (`card #N`, team_queue_send or the user): the
+     * queue never gives it to a free member by itself.
+     */
+    readonly manual?: boolean;
     /** Members who may not take it, even when the pool is open. */
     readonly exclude?: ReadonlyArray<string>;
     /** Keys of queued tasks that must be done first. */

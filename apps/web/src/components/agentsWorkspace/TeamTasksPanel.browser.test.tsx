@@ -717,3 +717,16 @@ it("puts a card where the team chat moved it, once, with its number and parent",
   expect(titles("Done")).toEqual([]);
   await expect.element(page.getByText("#2", { exact: true })).toBeVisible();
 });
+
+it("shows an empty team's board with its five columns and how cards get on it", async () => {
+  const lead = createAgent({ name: "Lead" });
+  await using screen = await render(
+    <div className="flex h-[640px] w-[1200px] flex-col">
+      <TeamTasksPanel tasks={[]} members={[lead]} deputyName="Lead" onSendTask={vi.fn()} />
+    </div>,
+  );
+  await expect
+    .element(page.getByText("No cards yet. @Lead puts work in To do, then hands it to a member."))
+    .toBeVisible();
+  expect(screen.container.querySelectorAll("section[data-column]")).toHaveLength(5);
+});
