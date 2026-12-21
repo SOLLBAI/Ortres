@@ -301,6 +301,8 @@ mod provider {
         pub mod claude_executable;
         pub mod claude_home;
         pub mod claude_skill_dispatch;
+        #[path = "claude_skills/mod.rs"]
+        pub mod claude_skills;
         #[path = "codex_home_layout/mod.rs"]
         pub mod codex_home_layout;
     }
