@@ -359,6 +359,8 @@ mod server_git_hub_pull_request_api;
 mod server_git_hub_pull_request_json;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_check.rs"]
 mod server_git_hub_pull_request_json_pull_request_check;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_comment.rs"]
+mod server_git_hub_pull_request_json_pull_request_comment;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_label.rs"]
 mod server_git_hub_pull_request_json_pull_request_label;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json/unset_timestamp.rs"]
