@@ -117,7 +117,9 @@ pub fn decode_trajectory_ownership(blob: &[u8]) -> Option<TrajectoryOwnership> {
 
 /// SQLite metadata-row reader injected (`DatabaseSync` equivalent).
 pub type ReadMetadataRowsFn = Arc<
-    dyn Fn(String, usize) -> Pin<Box<dyn Future<Output = Option<Vec<Vec<u8>>>> + Send>> + Send + Sync,
+    dyn Fn(String, usize) -> Pin<Box<dyn Future<Output = Option<Vec<Vec<u8>>>> + Send>>
+        + Send
+        + Sync,
 >;
 
 /// `readDatabaseWorkspacePaths` (lines 57–103): DB-resident workspace paths.
@@ -133,8 +135,7 @@ pub async fn read_database_workspace_paths(
         format!("{session_id}.db"),
     ]
     .to_vec();
-    let (database_path, _) =
-        antigravity_managed_path(&profile_root, &segments, "file").await?;
+    let (database_path, _) = antigravity_managed_path(&profile_root, &segments, "file").await?;
     let rows = read_rows(database_path, MAX_METADATA_BLOB_BYTES).await?;
     if rows.len() != 1 {
         return None;
@@ -208,9 +209,7 @@ pub fn path_key(target: &str) -> String {
 fn resolve_path(target: &str) -> String {
     let path = Path::new(target);
     if path.is_absolute() {
-        normalize_components(path)
-            .to_string_lossy()
-            .into_owned()
+        normalize_components(path).to_string_lossy().into_owned()
     } else {
         let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         normalize_components(&base.join(path))
@@ -301,7 +300,8 @@ async fn remove_inner(
     Ok(())
 }
 
-const WARN_RUNTIME_TEMP_LEFTOVERS: &str = "Could not remove leftover Antigravity runtime temp files.";
+const WARN_RUNTIME_TEMP_LEFTOVERS: &str =
+    "Could not remove leftover Antigravity runtime temp files.";
 
 /**
  * Sweep only private runtimes before launch; Windows does not protect live extracted data files from deletion.
@@ -352,12 +352,7 @@ pub async fn retire_antigravity_runtime_temp_dirs(temp_directory: &str) -> Resul
 
 fn make_temp_directory(parent: &Path, prefix: &str) -> Result<PathBuf, String> {
     for attempt in 0..100 {
-        let candidate = parent.join(format!(
-            "{}{}-{}",
-            prefix,
-            std::process::id(),
-            attempt
-        ));
+        let candidate = parent.join(format!("{}{}-{}", prefix, std::process::id(), attempt));
         match fs::create_dir(&candidate) {
             Ok(()) => return Ok(candidate),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -467,10 +462,8 @@ mod tests {
             .expect("realpath")
             .to_string_lossy()
             .into_owned();
-        let blob = encode_trajectory_metadata(
-            Some(SESSION_ID),
-            &[&file_url(&real_cwd), &file_url(&cwd)],
-        );
+        let blob =
+            encode_trajectory_metadata(Some(SESSION_ID), &[&file_url(&real_cwd), &file_url(&cwd)]);
         remove_antigravity_session_files(
             &RemoveSessionFilesInput {
                 profile_directory: &profile_str,
@@ -481,15 +474,21 @@ mod tests {
         )
         .await;
         assert!(!db_exists(&profile_str, SESSION_ID));
-        assert!(!Path::new(&profile_str)
-            .join(format!("antigravity-acp/conversations/{SESSION_ID}.db-wal"))
-            .exists());
-        assert!(!Path::new(&profile_str)
-            .join(format!("antigravity-acp/brain/{SESSION_ID}"))
-            .exists());
-        assert!(Path::new(&profile_str)
-            .join("antigravity-acp/conversations")
-            .exists());
+        assert!(
+            !Path::new(&profile_str)
+                .join(format!("antigravity-acp/conversations/{SESSION_ID}.db-wal"))
+                .exists()
+        );
+        assert!(
+            !Path::new(&profile_str)
+                .join(format!("antigravity-acp/brain/{SESSION_ID}"))
+                .exists()
+        );
+        assert!(
+            Path::new(&profile_str)
+                .join("antigravity-acp/conversations")
+                .exists()
+        );
     }
 
     // TS: "keeps a 1.5+ session DB whose metadata belongs to a different workspace"
@@ -608,18 +607,23 @@ mod tests {
     fn session_id_and_trajectory_decoding() {
         assert!(is_native_session_id(SESSION_ID));
         assert!(!is_native_session_id("not-a-uuid"));
-        assert!(!is_native_session_id("047c62f6-607b-11db-bfbe-f83b67e9e8b1"), "version 1 rejected");
-        assert!(!is_native_session_id("047c62f6-607b-44db-0fbe-f83b67e9e8b1"), "variant rejected");
-
-        let blob = encode_trajectory_metadata(
-            Some(SESSION_ID),
-            &["file:///ws/a", "file:///ws/b"],
+        assert!(
+            !is_native_session_id("047c62f6-607b-11db-bfbe-f83b67e9e8b1"),
+            "version 1 rejected"
         );
+        assert!(
+            !is_native_session_id("047c62f6-607b-44db-0fbe-f83b67e9e8b1"),
+            "variant rejected"
+        );
+
+        let blob = encode_trajectory_metadata(Some(SESSION_ID), &["file:///ws/a", "file:///ws/b"]);
         let ownership = decode_trajectory_ownership(&blob).expect("ownership");
         assert_eq!(ownership.session_id.as_deref(), Some(SESSION_ID));
         assert_eq!(ownership.workspace_uris.len(), 4, "nested + flat URIs");
         assert_eq!(
-            decode_session_metadata(r#"{"cwd":"/ws"}"#).expect("meta").cwd,
+            decode_session_metadata(r#"{"cwd":"/ws"}"#)
+                .expect("meta")
+                .cwd,
             "/ws"
         );
         assert!(decode_trajectory_ownership(&[0xff; 10]).is_none());
