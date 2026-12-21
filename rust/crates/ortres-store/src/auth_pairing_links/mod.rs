@@ -265,6 +265,8 @@ pub fn to_persistence_sql_or_decode_error(
     }
 }
 
+pub mod get_active_by_id;
+
 fn sqlite_value_to_json(value: rusqlite::types::Value) -> Value {
     match value {
         rusqlite::types::Value::Null => Value::Null,
@@ -365,6 +367,10 @@ pub fn make(connection: &Connection) -> AuthPairingLinkRepository<'_> {
 }
 
 impl<'a> AuthPairingLinkRepository<'a> {
+    pub(crate) fn connection(&self) -> &Connection {
+        self.connection
+    }
+
     /// `createPairingLinkRow`.
     pub(super) fn create_pairing_link_row(
         &self,

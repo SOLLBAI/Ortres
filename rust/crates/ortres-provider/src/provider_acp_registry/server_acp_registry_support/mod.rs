@@ -16,6 +16,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+pub mod package_command_candidates;
+pub mod validate_archive_entries;
+
 /// `ACP_REGISTRY_URL` (line 63).
 pub const ACP_REGISTRY_URL: &str =
     "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";

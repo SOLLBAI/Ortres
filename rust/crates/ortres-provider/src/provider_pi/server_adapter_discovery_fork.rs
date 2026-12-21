@@ -812,11 +812,11 @@ mod tests {
             pi_uncaptured_fork_entry(&listing, &boundary, Some(&target), 0).as_deref(),
             Some("u1")
         );
-        // Without a target, window starts at min(thread, boundary start) and u1 still wins
-        // as the last in-window user entry on the leaf walk.
+        // Without a target, window starts at min(thread, boundary start), so t0 is in-window
+        // and wins as the last in-window user entry on the leaf-first walk.
         assert_eq!(
             pi_uncaptured_fork_entry(&listing, &boundary, None, 1_767_225_600_000).as_deref(),
-            Some("u1")
+            Some("t0")
         );
         // Stop entry missing from the tree → undefined.
         let mut missing_target = turn(1, Some("gone"), "strong");
