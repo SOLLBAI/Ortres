@@ -944,7 +944,7 @@ mod tests {
         assert_eq!(decode_bounded_agent_id("codex").expect("id"), "codex");
         assert!(decode_bounded_agent_id("-bad").is_err());
         assert!(decode_bounded_agent_id("").is_err());
-        assert!(is_platform_target_name("linux-x64"));
+        assert!(is_platform_target_name("linux-x86_64"));
         assert!(is_platform_target_name("windows-aarch64"));
         assert!(!is_platform_target_name("darwin-arm64"));
         assert_eq!(UNPACKING_AGENT_IDS, ["antigravity-acp"]);
@@ -955,8 +955,8 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let installs = directory.path().join("installs");
         let agent_root = installs.join("codex");
-        std::fs::create_dir_all(agent_root.join("1.0.0/linux-x64")).expect("mkdir");
-        std::fs::write(agent_root.join("1.0.0/linux-x64/codex"), "exe").expect("exe");
+        std::fs::create_dir_all(agent_root.join("1.0.0/linux-x86_64")).expect("mkdir");
+        std::fs::write(agent_root.join("1.0.0/linux-x86_64/codex"), "exe").expect("exe");
 
         let deps = UninstallDeps {
             read_directory: Arc::new(|dir| {
@@ -1005,7 +1005,7 @@ mod tests {
             .await
             .expect("uninstall");
         assert!(!kept.removed);
-        assert!(agent_root.join("1.0.0/linux-x64/codex").exists());
+        assert!(agent_root.join("1.0.0/linux-x86_64/codex").exists());
 
         // Unreferenced: platform dirs removed.
         let empty = ProviderSettingsSnapshot::default();
