@@ -34,6 +34,7 @@ const GET_THREAD_FAMILY: &str = "orchestration.getThreadFamily";
 const GET_ARCHIVED_SHELL_SNAPSHOT: &str = "orchestration.getArchivedShellSnapshot";
 const GET_OLDER_SETTLED_THREADS: &str = "orchestration.getOlderSettledThreads";
 const GET_NATIVE_CHILD_WORK: &str = "orchestration.getNativeChildWork";
+const GET_WORKTREE_THREAD_IDS: &str = "orchestration.getWorktreeThreadIds";
 const LIST_REFS: &str = "vcs.listRefs";
 const REVIEW_BRANCH_COMMITS: &str = "review.getBranchCommits";
 const GET_DIFF_FILE_CONTENTS: &str = "review.getDiffFileContents";
@@ -118,6 +119,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     }),
                     Some(GET_NATIVE_CHILD_WORK) => payload.is_some_and(|payload| {
                         crate::orchestration_get_native_child_work::is_valid_input(payload)
+                    }),
+                    Some(GET_WORKTREE_THREAD_IDS) => payload.is_some_and(|payload| {
+                        crate::orchestration_get_worktree_thread_ids::is_valid_input(payload)
                     }),
                     Some(SEARCH_THREADS) => payload.is_some_and(|payload| {
                         crate::thread_search_rpcs::parse_search_threads(payload).is_some()
@@ -461,6 +465,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | GET_ARCHIVED_SHELL_SNAPSHOT
             | GET_OLDER_SETTLED_THREADS
             | GET_NATIVE_CHILD_WORK
+            | GET_WORKTREE_THREAD_IDS
             | GET_TURN_DIFF
             | GET_FULL_THREAD_DIFF
             | GET_WORKFLOW_SCRIPT
@@ -768,6 +773,8 @@ pub fn router(
     let older_db = db.clone();
     let native_child_scopes = scopes.clone();
     let native_child_db = db.clone();
+    let worktree_thread_scopes = scopes.clone();
+    let worktree_thread_db = db.clone();
     let turn_diff_scopes = scopes.clone();
     let turn_diff_db = db.clone();
     let turn_diff_git = git.clone();
@@ -1225,6 +1232,25 @@ pub fn router(
                 };
                 read_store(db, move |connection| {
                     crate::orchestration_get_native_child_work::answer(connection, &thread_id)
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(GET_WORKTREE_THREAD_IDS, move |payload, _| {
+            let scopes = worktree_thread_scopes.clone();
+            let db = worktree_thread_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let Some(worktree_path) = payload
+                    .get("worktreePath")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                else {
+                    return Err(gate());
+                };
+                read_store(db, move |connection| {
+                    crate::orchestration_get_worktree_thread_ids::answer(connection, &worktree_path)
                 })
                 .await
             }
@@ -1997,11 +2023,23 @@ mod tests {
             &request(GET_NATIVE_CHILD_WORK, json!({})),
             &session
         ));
+        assert!(is_local(
+            &request(GET_WORKTREE_THREAD_IDS, json!({ "worktreePath": "C:\\wt" })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(
+                GET_WORKTREE_THREAD_IDS,
+                json!({ "worktreePath": " C:\\wt" })
+            ),
+            &session
+        ));
         for tag in [
             GET_THREAD_FAMILY,
             GET_ARCHIVED_SHELL_SNAPSHOT,
             GET_OLDER_SETTLED_THREADS,
             GET_NATIVE_CHILD_WORK,
+            GET_WORKTREE_THREAD_IDS,
         ] {
             assert!(may_hand_back(tag));
             assert!(crate::rpc_scopes::required_scope(tag).is_some(), "{tag}");
