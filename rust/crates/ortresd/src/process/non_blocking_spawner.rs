@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err)]
 
 //! Port of `apps/server/src/process/NonBlockingSpawner.ts` (178 lines).
 //!
@@ -8,7 +8,7 @@
 //! and `envTrampoline` (#2113) ports. The Effect `ChildProcessSpawner` is
 //! modelled over injected spawn/access slices; Effects become futures.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -16,8 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use ortres_shared::env_trampoline::{env_trampoline, supports_env_chdir};
-use ortres_shared::small_shared::env_trampoline::SeparatorPosition;
+use ortres_shared::env_trampoline::env_trampoline;
 
 // libuv's _PATH_DEFPATH, searched when the child environment has no PATH.
 pub const DEFAULT_PATH: &str = "/usr/bin:/bin";
@@ -47,8 +46,8 @@ pub const X_OK: u32 = 1;
 
 /// Global check scheduler (directory tails + global slot waiters).
 pub struct CheckScheduler {
-    directory_tails: Arc<Mutex<HashMap<String, Arc<tokio::sync::OnceCell<Option<ErrnoError>>>>>>,
-    waiting: Arc<Mutex<Vec<Arc<tokio::sync::OnceCell<()>>>>>,
+    directory_tails: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    waiting: Arc<Mutex<Vec<Arc<tokio::sync::Notify>>>>,
     running: Arc<std::sync::atomic::AtomicI64>,
 }
 
@@ -69,39 +68,41 @@ impl CheckScheduler {
 
     async fn access(&self, access_fn: &AccessFn, path: &str, mode: u32) -> Option<ErrnoError> {
         // Slot handoff: a waiter takes over the slot, so the count only drops when nobody waits.
-        let waiter_cell = loop {
-            let running = self.running.load(std::sync::atomic::Ordering::SeqCst);
-            if running < CHECK_LIMIT as i64
-                && self
-                    .running
-                    .compare_exchange(
-                        running,
-                        running + 1,
-                        std::sync::atomic::Ordering::SeqCst,
-                        std::sync::atomic::Ordering::SeqCst,
-                    )
-                    .is_ok()
-            {
-                break None;
-            }
-            let cell = Arc::new(tokio::sync::OnceCell::new());
-            self.waiting.lock().expect("waiting lock").push(Arc::clone(&cell));
-            break Some(cell);
+        let running = self.running.load(std::sync::atomic::Ordering::SeqCst);
+        let waiter = if running < CHECK_LIMIT as i64
+            && self
+                .running
+                .compare_exchange(
+                    running,
+                    running + 1,
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                )
+                .is_ok()
+        {
+            None
+        } else {
+            let notify = Arc::new(tokio::sync::Notify::new());
+            self.waiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(Arc::clone(&notify));
+            Some(notify)
         };
-        if let Some(waiter) = &waiter_cell {
-            let _ = waiter.get().await;
+        if let Some(waiter) = &waiter {
+            waiter.notified().await;
         }
         let release = |scheduler: &CheckScheduler| {
             // A waiter takes over the slot.
-            let next = scheduler.waiting.lock().expect("waiting lock").first().cloned();
+            let mut waiting = scheduler
+                .waiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let next = waiting.first().cloned();
             match next {
                 Some(next) => {
-                    scheduler
-                        .waiting
-                        .lock()
-                        .expect("waiting lock")
-                        .retain(|entry| !Arc::ptr_eq(entry, &next));
-                    let _ = next.set(());
+                    waiting.retain(|entry| !Arc::ptr_eq(entry, &next));
+                    next.notify_one();
                 }
                 None => {
                     scheduler
@@ -123,40 +124,32 @@ impl CheckScheduler {
         path: &str,
         mode: u32,
     ) -> Option<ErrnoError> {
-        let cell = {
-            let mut tails = self.directory_tails.lock().expect("tails lock");
+        let tail = {
+            let mut tails = self
+                .directory_tails
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             tails
                 .entry(directory.to_string())
-                .or_insert_with(|| Arc::new(tokio::sync::OnceCell::new()))
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
                 .clone()
         };
-        if cell.get().is_none() {
-            let scheduler = self;
-            let access_fn = Arc::clone(access_fn);
-            let path = path.to_string();
-            let outcome = scheduler.access(&access_fn, &path, mode).await;
-            let _ = cell.set(outcome.clone());
-            // Cleanup registered before the caller can await (the TS `void result.then`).
-            let mut tails = self.directory_tails.lock().expect("tails lock");
-            if tails.get(directory).is_some_and(|tail| Arc::ptr_eq(tail, &cell)) {
-                tails.remove(directory);
-            }
-            return outcome;
+        let outcome = {
+            let _guard = tail.lock().await;
+            self.access(access_fn, path, mode).await
+        };
+        let mut tails = self
+            .directory_tails
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if Arc::strong_count(&tail) == 2
+            && tails
+                .get(directory)
+                .is_some_and(|current| Arc::ptr_eq(current, &tail))
+        {
+            tails.remove(directory);
         }
-        // Chain behind the in-flight check for this directory.
-        loop {
-            let current = {
-                let tails = self.directory_tails.lock().expect("tails lock");
-                tails.get(directory).cloned()
-            };
-            let Some(current) = current else {
-                return self.check(access_fn, directory, path, mode).await;
-            };
-            if current.get().is_some() {
-                return self.check(access_fn, directory, path, mode).await;
-            }
-            let _ = current.get().await;
-        }
+        outcome
     }
 }
 
@@ -192,7 +185,14 @@ pub fn child_path(
 
 /// `spawnFailure` (lines 64–80): the PlatformError Effect's Node spawner reports.
 pub fn spawn_failure(command: &StandardCommand, code: &str) -> PlatformError {
-    let display = command_line_display(std::iter::once(command.command.as_str()).chain(command.args.iter().map(String::as_str)));
+    let display = command_line_display(
+        std::iter::once(command.command.as_str()).chain(
+            command
+                .args
+                .iter()
+                .map(|arg| arg.strip_prefix('\u{1}').unwrap_or(arg.as_str())),
+        ),
+    );
     let syscall = format!("spawn {}", command.command);
     let (tag, errno) = if code == "ENOENT" {
         ("NotFound", -2)
@@ -337,7 +337,11 @@ impl StandardCommand {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Standard(StandardCommand),
-    PipeTo { left: Box<Command>, right: Box<Command>, options: CommandOptions },
+    PipeTo {
+        left: Box<Command>,
+        right: Box<Command>,
+        options: CommandOptions,
+    },
 }
 
 pub fn command_line_display<'a>(parts: impl Iterator<Item = &'a str>) -> String {
@@ -345,9 +349,10 @@ pub fn command_line_display<'a>(parts: impl Iterator<Item = &'a str>) -> String 
     parts
         .map(|part| {
             if part.is_empty()
-                || part
-                    .chars()
-                    .any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':' | '=' | '@' | '+' | ',')))
+                || part.chars().any(|c| {
+                    !(c.is_ascii_alphanumeric()
+                        || matches!(c, '_' | '-' | '.' | '/' | ':' | '=' | '@' | '+' | ','))
+                })
             {
                 format!("'{}'", part.replace('\'', "'\\''"))
             } else {
@@ -398,7 +403,9 @@ pub async fn find_executable(
     let mut denied = false;
     for candidate in &candidates {
         let directory = dirname_or_root(candidate);
-        let error = scheduler.check(access_fn, &directory, candidate, X_OK).await;
+        let error = scheduler
+            .check(access_fn, &directory, candidate, X_OK)
+            .await;
         match error {
             None => return Ok(()),
             Some(error) if error.code == "ENOENT" || error.code == "EACCES" => {
@@ -434,7 +441,6 @@ pub struct NonBlockingSpawner {
     active: bool,
     scheduler: Arc<CheckScheduler>,
     access: AccessFn,
-    trampoline_separator: SeparatorPosition,
 }
 
 impl NonBlockingSpawner {
@@ -451,7 +457,6 @@ impl NonBlockingSpawner {
             active,
             scheduler: Arc::new(CheckScheduler::new()),
             access,
-            trampoline_separator: SeparatorPosition::default(),
         }
     }
 
@@ -491,14 +496,13 @@ impl NonBlockingSpawner {
         } else {
             command.clone()
         };
-        let cwd = command.options.cwd.clone().map(|given| resolve_lexical(&given));
-        let trampoline = env_trampoline(
-            &effective.command,
-            &effective.args,
-            cwd.as_deref(),
-            self.trampoline_separator,
-        );
-        let Some(trampoline) = trampoline else {
+        let cwd = command
+            .options
+            .cwd
+            .clone()
+            .map(|given| resolve_lexical(&given));
+        let trampoline = env_trampoline(&effective.command, &effective.args, cwd.as_deref());
+        let Some((trampoline_command, trampoline_args)) = trampoline else {
             return Ok(command.clone());
         };
         if let (Some(given_cwd), Some(resolved_cwd)) =
@@ -512,10 +516,13 @@ impl NonBlockingSpawner {
                 return Err(cwd_failure(given_cwd, &error));
             }
         }
+        let mut options = effective.options.clone();
+        options.cwd = None;
+        options.shell = None;
         let checked = StandardCommand::new(
             effective.command.clone(),
             effective.args.clone(),
-            effective.options.clone(),
+            options.clone(),
         );
         find_executable(
             &self.scheduler,
@@ -525,7 +532,11 @@ impl NonBlockingSpawner {
             std::env::var("PATH").ok().as_deref(),
         )
         .await?;
-        Ok(StandardCommand::new(trampoline.command, trampoline.args, effective.options.clone()))
+        Ok(StandardCommand::new(
+            trampoline_command,
+            trampoline_args,
+            options,
+        ))
     }
 
     async fn prepare(&self, command: &Command) -> Result<Command, PlatformError> {
@@ -533,9 +544,13 @@ impl NonBlockingSpawner {
             Command::Standard(standard) => {
                 Ok(Command::Standard(self.prepare_standard(standard).await?))
             }
-            Command::PipeTo { left, right, options } => {
-                let left = self.prepare(left).await?;
-                let right = self.prepare(right).await?;
+            Command::PipeTo {
+                left,
+                right,
+                options,
+            } => {
+                let left = Box::pin(self.prepare(left)).await?;
+                let right = Box::pin(self.prepare(right)).await?;
                 Ok(Command::PipeTo {
                     left: Box::new(left),
                     right: Box::new(right),
@@ -556,16 +571,25 @@ impl NonBlockingSpawner {
 }
 
 fn resolve_lexical(value: &str) -> String {
-    use std::path::{Component, Path, PathBuf};
-    let path = Path::new(value);
-    if path.is_absolute() {
-        normalize_components(path).to_string_lossy().into_owned()
-    } else {
-        let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        normalize_components(&base.join(path))
-            .to_string_lossy()
-            .into_owned()
+    if value.starts_with('/') {
+        let mut parts = Vec::new();
+        for part in value.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                other => parts.push(other),
+            }
+        }
+        return format!("/{}", parts.join("/"));
     }
+    use std::path::{Path, PathBuf};
+    let path = Path::new(value);
+    let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    normalize_components(&base.join(path))
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn normalize_components(path: &std::path::Path) -> std::path::PathBuf {
@@ -616,9 +640,8 @@ mod tests {
                 ..Default::default()
             },
         );
-        let all_missing: AccessFn = Arc::new(|_path, _mode| {
-            Box::pin(async { Err(errno("ENOENT", -2)) })
-        });
+        let all_missing: AccessFn =
+            Arc::new(|_path, _mode| Box::pin(async { Err(errno("ENOENT", -2)) }));
         let error = find_executable(&scheduler, &all_missing, &command, None, Some("/usr/bin"))
             .await
             .expect_err("missing everywhere");
@@ -627,7 +650,11 @@ mod tests {
         assert_eq!(error.method, "spawn");
         assert_eq!(error.path_or_descriptor, "missing-tool --version");
         assert_eq!(
-            error.cause.as_ref().and_then(|cause| cause.get("code")).and_then(Value::as_str),
+            error
+                .cause
+                .as_ref()
+                .and_then(|cause| cause.get("code"))
+                .and_then(Value::as_str),
             Some("ENOENT")
         );
 
@@ -675,9 +702,15 @@ mod tests {
                 Err(errno("ENOENT", -2))
             })
         });
-        let error = find_executable(&scheduler, &recording, &explicit, Some("/ws"), Some("/usr/bin"))
-            .await
-            .expect_err("explicit missing");
+        let error = find_executable(
+            &scheduler,
+            &recording,
+            &explicit,
+            Some("/ws"),
+            Some("/usr/bin"),
+        )
+        .await
+        .expect_err("explicit missing");
         assert_eq!(error.tag, "NotFound");
         assert_eq!(probed.lock().expect("lock").as_slice(), ["/ws/./missing"]);
     }
@@ -691,16 +724,25 @@ mod tests {
             Some("/custom".to_string())
         );
         let env_without_path: HashMap<String, Option<String>> = HashMap::new();
-        assert_eq!(child_path(Some(&env_without_path), None, Some("/process")), None);
+        assert_eq!(
+            child_path(Some(&env_without_path), None, Some("/process")),
+            None
+        );
         assert_eq!(
             child_path(Some(&env_without_path), Some(true), Some("/process")),
             Some("/process".to_string())
         );
-        assert_eq!(child_path(None, None, Some("/process")), Some("/process".to_string()));
+        assert_eq!(
+            child_path(None, None, Some("/process")),
+            Some("/process".to_string())
+        );
         assert_eq!(child_path(None, None, None), None);
         let env_undefined: HashMap<String, Option<String>> =
             HashMap::from([("PATH".to_string(), None)]);
-        assert_eq!(child_path(Some(&env_undefined), None, Some("/process")), None);
+        assert_eq!(
+            child_path(Some(&env_undefined), None, Some("/process")),
+            None
+        );
         assert_eq!(DEFAULT_PATH, "/usr/bin:/bin");
         assert_eq!(CHECK_LIMIT, 2);
     }
@@ -746,13 +788,14 @@ mod tests {
         let failure = spawn_failure(&command, "EACCES");
         assert_eq!(failure.tag, "PermissionDenied");
         assert_eq!(
-            failure.cause.as_ref().and_then(|cause| cause.get("errno")).and_then(Value::as_i64),
+            failure
+                .cause
+                .as_ref()
+                .and_then(|cause| cause.get("errno"))
+                .and_then(Value::as_i64),
             Some(-13)
         );
-        assert_eq!(
-            failure.path_or_descriptor,
-            "tool --flag secret"
-        );
+        assert_eq!(failure.path_or_descriptor, "tool --flag secret");
     }
 
     #[tokio::test]
@@ -785,7 +828,11 @@ mod tests {
             panic!("expected standard command");
         };
         assert_eq!(standard.command, "true");
-        assert_eq!(standard.options.cwd.as_deref(), Some("/ws"), "unchanged on darwin");
+        assert_eq!(
+            standard.options.cwd.as_deref(),
+            Some("/ws"),
+            "unchanged on darwin"
+        );
     }
 
     #[tokio::test]
@@ -799,12 +846,7 @@ mod tests {
                 Ok("ran".to_string())
             })
         });
-        let spawner = NonBlockingSpawner::make(
-            native,
-            "linux",
-            true,
-            access_ok(),
-        );
+        let spawner = NonBlockingSpawner::make(native, "linux", true, access_ok());
         assert!(spawner.is_active());
         let command = Command::Standard(StandardCommand::new(
             "true",
@@ -820,12 +862,14 @@ mod tests {
         ));
         let output = spawner.spawn(command).await.expect("spawn");
         assert_eq!(output, "ran");
-        let received = received.lock().expect("lock");
-        let Command::Standard(standard) = &received[0] else {
-            panic!("expected standard command");
-        };
-        assert_eq!(standard.command, "/usr/bin/env", "trampolined through env");
-        assert_eq!(standard.options.cwd, None, "cwd removed by the trampoline");
+        {
+            let received = received.lock().expect("lock");
+            let Command::Standard(standard) = &received[0] else {
+                panic!("expected standard command");
+            };
+            assert_eq!(standard.command, "/usr/bin/env", "trampolined through env");
+            assert_eq!(standard.options.cwd, None, "cwd removed by the trampoline");
+        }
 
         // Missing cwd fails before spawning with the FileSystem access error.
         let access_missing: AccessFn = Arc::new(|path, mode| {

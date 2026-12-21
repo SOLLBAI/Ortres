@@ -199,6 +199,8 @@ mod methods;
 mod net;
 mod no_copy_on_write;
 mod node_calls;
+#[path = "process/non_blocking_spawner.rs"]
+mod non_blocking_spawner;
 mod older_settled;
 mod orchestration_get_native_child_work;
 #[path = "auth/payload_signer.rs"]
@@ -210,7 +212,6 @@ mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
 mod process_runner;
-mod non_blocking_spawner;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
