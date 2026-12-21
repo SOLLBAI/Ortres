@@ -19,6 +19,8 @@ use std::time::Duration;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
+pub mod open_lease;
+
 use crate::settings_secret_value::{
     SecretResolver, SettingsSecretUnresolvedError, SettingsSecretValue, require_settings_secret,
 };
