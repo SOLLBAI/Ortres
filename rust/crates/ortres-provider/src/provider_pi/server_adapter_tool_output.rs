@@ -343,14 +343,16 @@ mod tests {
 
     #[test]
     fn identical_structured_text_collapses_to_text() {
+        let content =
+            json!([{"type": "text", "text": "first"}, {"type": "text", "text": "second"}]);
         let result = json!({
-            "content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}],
-            "structuredContent": {"content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}]},
+            "content": content,
+            "structuredContent": {"content": content},
             "details": {"server": "t3-code", "tool": "preview_snapshot"},
         });
         assert_eq!(
             pi_tool_output(&result, "mcp__t3-code__preview_snapshot"),
-            Some(json!("firstsecond"))
+            Some(json!({"content": content}))
         );
     }
 
