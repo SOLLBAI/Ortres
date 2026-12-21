@@ -66,7 +66,7 @@ mod tests {
         ChangeRequestTerminology, SourceControlDefinition,
     };
 
-    fn definition(kind: &str) -> SourceControlDefinition {
+    fn make_definition(kind: &str) -> SourceControlDefinition {
         SourceControlDefinition {
             kind: kind.to_owned(),
             label: kind.to_owned(),
@@ -102,9 +102,9 @@ mod tests {
     #[test]
     fn in_order_puts_requested_kinds_first_and_keeps_the_rest() {
         let definitions = vec![
-            definition("github"),
-            definition("gitlab"),
-            definition("forgejo"),
+            make_definition("github"),
+            make_definition("gitlab"),
+            make_definition("forgejo"),
         ];
         let ordered = in_order(
             &definitions,

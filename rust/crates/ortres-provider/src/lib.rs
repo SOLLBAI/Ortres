@@ -95,6 +95,8 @@ pub mod provider_cursor {
     #[path = "server_cursor_agent_sdk/mod.rs"]
     pub mod server_cursor_agent_sdk;
     pub mod server_cursor_sdk;
+    #[path = "server_cursor_usage_accounts.rs"]
+    pub mod server_cursor_usage_accounts;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
     pub mod server_skills;
@@ -110,6 +112,8 @@ pub mod provider_fx {
     pub mod server_acp_support;
     #[path = "server_skills.rs"]
     pub mod server_skills;
+    #[path = "server_status/mod.rs"]
+    pub mod server_status;
 }
 pub mod provider_grok {
     #[path = "server_acp_support.rs"]
@@ -132,6 +136,24 @@ pub mod runtime_instructions;
 pub mod semver;
 #[path = "provider_acp/server_acp_session_router/mod.rs"]
 pub mod server_acp_session_router;
+#[path = "provider_acp/server_acp_session_runtime/mod.rs"]
+pub mod server_acp_session_runtime;
+#[path = "provider_pi/server_adapter_async.rs"]
+pub mod server_adapter_async;
+#[path = "provider_pi/server_adapter_discovery_fork.rs"]
+pub mod server_adapter_discovery_fork;
+#[path = "provider_pi/server_adapter_driver.rs"]
+pub mod server_adapter_driver;
+#[path = "provider_pi/server_adapter_execution.rs"]
+pub mod server_adapter_execution;
+#[path = "provider_pi/server_adapter_extension_ui.rs"]
+pub mod server_adapter_extension_ui;
+#[path = "provider_pi/server_adapter_prompt_resolution.rs"]
+pub mod server_adapter_prompt_resolution;
+#[path = "provider_pi/server_adapter_session_events.rs"]
+pub mod server_adapter_session_events;
+#[path = "provider_pi/server_adapter_stream.rs"]
+pub mod server_adapter_stream;
 #[path = "provider_pi/server_adapter_tool_output.rs"]
 pub mod server_adapter_tool_output;
 #[path = "provider_core/server_attachment_prompt.rs"]
@@ -180,12 +202,18 @@ pub mod server_notification;
 pub mod server_opencode_acp;
 #[path = "provider_pi/server_rpc.rs"]
 pub mod server_rpc;
+#[path = "provider_muse/server_sdk.rs"]
+pub mod server_sdk;
 #[path = "provider_acp/server_session_config.rs"]
 pub mod server_session_config;
 #[path = "provider_pi/server_status.rs"]
 pub mod server_status;
 #[path = "provider_acp/server_text_flush_interval.rs"]
 pub mod server_text_flush_interval;
+#[path = "provider_pi/server_text_generation.rs"]
+pub mod server_text_generation;
+#[path = "provider_pi/server_usage.rs"]
+pub mod server_usage;
 #[path = "provider_acp_registry/settings.rs"]
 pub mod settings;
 pub mod t3_mcp_tools;
@@ -208,9 +236,21 @@ mod provider_noname {
 mod provider_opencode {
     pub mod server_gateway;
     pub mod server_mcp_server_name;
+    #[path = "server_open_code2_catalog.rs"]
+    pub mod server_open_code2_catalog;
     #[path = "server_open_code_runtime/mod.rs"]
     pub mod server_open_code_runtime;
+    #[path = "server_open_code_runtime_environment.rs"]
+    pub mod server_open_code_runtime_environment;
+    #[path = "server_open_code_runtime_execution.rs"]
+    pub mod server_open_code_runtime_execution;
+    #[path = "server_open_code_runtime_inventory.rs"]
+    pub mod server_open_code_runtime_inventory;
+    #[path = "server_open_code_runtime_permissions.rs"]
+    pub mod server_open_code_runtime_permissions;
     pub mod server_open_code_server_ledger;
+    #[path = "server_open_code_server_owner.rs"]
+    pub mod server_open_code_server_owner;
     pub mod server_provider_error_message;
     pub mod server_tool_items;
     pub mod server_usage_limits;

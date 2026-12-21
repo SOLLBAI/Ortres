@@ -293,7 +293,7 @@ mod tests {
             ]),
             None,
         );
-        let mut child = std::process::Command::new(&launch.command)
+        let child = std::process::Command::new(&launch.command)
             .args(&launch.args)
             .stdout(std::process::Stdio::piped())
             .spawn()
@@ -321,7 +321,7 @@ mod tests {
         std::fs::write(&launcher, agent_scope_launcher_script(&launch)).expect("write launcher");
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700))
             .expect("chmod launcher");
-        let mut launched_child = std::process::Command::new(&launcher)
+        let launched_child = std::process::Command::new(&launcher)
             .args(["--flag", "it's"])
             .stdout(std::process::Stdio::piped())
             .spawn()

@@ -26,8 +26,8 @@ const T3_EAS_SIMULATOR_SESSION_QUERY: &str = "query T3EasSimulatorSession($id: I
 const T3_ACTIVE_EAS_SIMULATOR_SESSIONS_QUERY: &str = "query T3ActiveEasSimulatorSessions($appId: String!, $filter: DeviceRunSessionFilterInput) { app { byId(appId: $appId) { deviceRunSessionsPaginated(first: 50, filter: $filter) { edges { node { id status name } } } } } }";
 const T3_STOP_EAS_SIMULATOR_SESSION_MUTATION: &str = "mutation T3StopEasSimulatorSession($id: ID!) { deviceRunSession { ensureDeviceRunSessionStopped(deviceRunSessionId: $id) { id status } } }";
 
-type BoxError = Arc<dyn std::error::Error + Send + Sync>;
-type HttpClientFn = Arc<
+pub type BoxError = Arc<dyn std::error::Error + Send + Sync>;
+pub type HttpClientFn = Arc<
     dyn Fn(
             HttpClientRequest,
         ) -> Pin<Box<dyn Future<Output = Result<HttpClientResponse, BoxError>> + Send>>
@@ -300,6 +300,7 @@ pub struct ExpoViewer {
     pub apps: Vec<EasApp>,
 }
 
+#[derive(Clone)]
 struct ExpoAuth {
     credential: ExpoCredential,
 }
@@ -313,6 +314,7 @@ impl ExpoAuth {
     }
 }
 
+#[derive(Clone)]
 struct ExpoGroup {
     auth: ExpoAuth,
 }
@@ -539,6 +541,7 @@ fn classify_response(status: u16, body: &[u8]) -> Result<Value, GraphQlReason> {
     }
 }
 
+#[derive(Clone)]
 pub struct ExpoApi {
     http: HttpClientFn,
     credential: ExpoCredential,
