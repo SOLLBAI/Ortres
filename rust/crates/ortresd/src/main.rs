@@ -312,6 +312,8 @@ mod provider {
     pub mod provider_compatibility;
     #[path = "provider_maintenance_command_coordinator.rs"]
     pub mod provider_maintenance_command_coordinator;
+    #[path = "provider_status_cache.rs"]
+    pub mod provider_status_cache;
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     #[path = "unavailable_provider_snapshot.rs"]
