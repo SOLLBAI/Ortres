@@ -330,17 +330,17 @@ mod tests {
 
     #[test]
     fn recognition_and_identity_fields() {
-        let definition = Definition::new();
-        let recognized = definition
+        let origin_definition = Definition::new();
+        let recognized = origin_definition
             .recognize_remote("origin.cursor.com")
             .expect("recognized");
         assert_eq!(recognized.kind, "cursor-origin");
         assert_eq!(recognized.name, "Cursor Origin");
         assert_eq!(recognized.base_url, "https://cursor.com/codebase");
-        assert_eq!(definition.recognize_remote("cursor.com"), None);
-        assert_eq!(definition.publish_host(), "origin.cursor.com");
-        assert_eq!(definition.new_repository_owner("acme"), "acme");
-        let actions = definition.change_request_actions();
+        assert_eq!(origin_definition.recognize_remote("cursor.com"), None);
+        assert_eq!(origin_definition.publish_host(), "origin.cursor.com");
+        assert_eq!(origin_definition.new_repository_owner("acme"), "acme");
+        let actions = origin_definition.change_request_actions();
         assert_eq!(actions.len(), 5);
         assert!(actions.contains("merge") && actions.contains("reopen"));
         let fields = definition();
