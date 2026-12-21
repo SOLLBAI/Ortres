@@ -780,7 +780,11 @@ mod tests {
             model: "claude-opus-4-6".to_string(),
             model_id: 1026,
             timestamp_ms: None,
-            usages: vec![usage_text_fields(&[(11, "req-1")])],
+            usages: vec![{
+                let mut usage = usage_text_fields(&[(11, "req-1")]);
+                usage.extend(usage_fields(&[(2, 7)]));
+                usage
+            }],
         };
         let candidates = usage_candidates("s1", &[(1, generation.clone())], &[(1, step)], None, 0);
         // Zero-usage step entry skipped; step + generation candidates remain.
