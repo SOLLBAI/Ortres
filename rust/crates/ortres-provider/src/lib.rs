@@ -43,6 +43,7 @@ pub mod claude_turn_usage;
 pub mod claude_workflow;
 pub mod cli_args;
 pub mod codex_approvals;
+pub mod codex_developer_instructions;
 pub mod codex_failure;
 pub mod codex_items;
 pub mod codex_jsonrpc;
@@ -91,6 +92,8 @@ pub mod provider_cursor {
     #[path = "server_credential_store.rs"]
     pub mod server_credential_store;
     pub mod server_cursor_account_reader;
+    #[path = "server_cursor_agent_sdk/mod.rs"]
+    pub mod server_cursor_agent_sdk;
     pub mod server_cursor_sdk;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
@@ -123,12 +126,16 @@ pub mod provider_omp {
 }
 pub mod provider_options;
 pub mod provider_pi;
+#[path = "provider_pi/server_mcp_extension_source/mod.rs"]
+pub mod provider_pi_mcp_extension_source;
 pub mod runtime_instructions;
 pub mod semver;
 #[path = "provider_acp/server_acp_session_router/mod.rs"]
 pub mod server_acp_session_router;
 #[path = "provider_acp/server_acp_session_runtime/mod.rs"]
 pub mod server_acp_session_runtime;
+#[path = "provider_pi/server_adapter_tool_output.rs"]
+pub mod server_adapter_tool_output;
 #[path = "provider_core/server_attachment_prompt.rs"]
 pub mod server_attachment_prompt;
 #[path = "provider_pi/server_cache_compaction_extension_source.rs"]
@@ -139,10 +146,14 @@ pub mod server_client_policy;
 pub mod server_commands;
 #[path = "provider_cursor/server_cursor_sdk_catalog.rs"]
 pub mod server_cursor_sdk_catalog;
+#[path = "provider_pi/server_driver.rs"]
+pub mod server_driver;
 #[path = "provider_acp/server_elicitation_form.rs"]
 pub mod server_elicitation_form;
 #[path = "provider_acp_registry/server_extension_binary.rs"]
 pub mod server_extension_binary;
+#[path = "provider_pi/server_gateway.rs"]
+pub mod server_gateway;
 #[path = "provider_pi/server_gateway_extension_source.rs"]
 pub mod server_gateway_extension_source;
 #[path = "provider_core/server_handoff_budget.rs"]
@@ -153,6 +164,8 @@ pub mod server_harness_memory_limit;
 pub mod server_item_presentation;
 #[path = "provider_acp_registry/server_m3_native_acp.rs"]
 pub mod server_m3_native_acp;
+#[path = "provider_pi/server_mcp_injection.rs"]
+pub mod server_mcp_injection;
 #[path = "provider_acp/server_mcp_over_acp_bridge.rs"]
 pub mod server_mcp_over_acp_bridge;
 #[path = "provider_core/server_mcp_provider_sessions.rs"]
@@ -167,8 +180,12 @@ pub mod server_native_acp_mcp_bridge;
 pub mod server_notification;
 #[path = "provider_acp_registry/server_opencode_acp.rs"]
 pub mod server_opencode_acp;
+#[path = "provider_pi/server_rpc.rs"]
+pub mod server_rpc;
 #[path = "provider_acp/server_session_config.rs"]
 pub mod server_session_config;
+#[path = "provider_pi/server_status.rs"]
+pub mod server_status;
 #[path = "provider_acp/server_text_flush_interval.rs"]
 pub mod server_text_flush_interval;
 #[path = "provider_acp_registry/settings.rs"]
@@ -197,6 +214,9 @@ mod provider_opencode {
     pub mod server_provider_error_message;
     pub mod server_tool_items;
     pub mod server_usage_limits;
+    #[path = "server_v2_open_code2_client.rs"]
+    pub mod server_v2_open_code2_client;
     pub mod server_v2_usage_limits;
+    pub mod server_version_probe;
     pub mod settings;
 }
