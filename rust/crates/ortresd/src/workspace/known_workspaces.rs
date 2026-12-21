@@ -114,11 +114,7 @@ fn relative_path(from: &str, to: &str) -> Option<String> {
 }
 
 fn path_separator() -> char {
-    if cfg!(windows) {
-        '\\'
-    } else {
-        '/'
-    }
+    if cfg!(windows) { '\\' } else { '/' }
 }
 
 fn resolve_lexical(value: &str) -> String {
@@ -155,20 +151,33 @@ pub struct ProjectShell {
     pub tracked_folders: Vec<String>,
 }
 
+/// Settings-read slice.
+pub type GetSettingsFn =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = WorktreeSettingsLike> + Send>> + Send + Sync>;
+
+/// Shells-list slice.
+pub type ListShellsFn =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Vec<ProjectShell>> + Send>> + Send + Sync>;
+
+/// Thread-worktrees-list slice.
+pub type ListThreadWorktreesFn =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Vec<(String, String)>> + Send>> + Send + Sync>;
+
+/// Worktree-paths-list slice.
+pub type ListWorktreePathsFn = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// Injected dependencies for `make`.
 pub struct KnownWorkspacesDeps {
     pub worktrees_dir: String,
     pub home_directory: String,
-    pub get_settings:
-        Arc<dyn Fn() -> Pin<Box<dyn Future<Output = WorktreeSettingsLike> + Send>> + Send + Sync>,
-    pub list_shells:
-        Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Vec<ProjectShell>> + Send>> + Send + Sync>,
-    pub list_thread_worktrees: Arc<
-        dyn Fn() -> Pin<Box<dyn Future<Output = Vec<(String, String)>> + Send>> + Send + Sync,
-    >,
-    pub list_worktree_paths: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>> + Send + Sync,
-    >,
+    pub get_settings: GetSettingsFn,
+    pub list_shells: ListShellsFn,
+    pub list_thread_worktrees: ListThreadWorktreesFn,
+    pub list_worktree_paths: ListWorktreePathsFn,
 }
 
 /// `KnownWorkspaces` (`Context.Service`, lines 39–47): contains + assertContains.
@@ -207,7 +216,8 @@ impl KnownWorkspaces {
     /// `contains` (lines 71–141). Takes a symlink-resolved path.
     pub async fn contains(&self, real_path: &str) -> bool {
         let within = |root: &Option<String>| -> bool {
-            root.as_deref().is_some_and(|root| is_within_root(real_path, root))
+            root.as_deref()
+                .is_some_and(|root| is_within_root(real_path, root))
         };
 
         let settings = (self.deps.get_settings)().await;
@@ -221,7 +231,7 @@ impl KnownWorkspaces {
             .iter()
             .map(|directory| self.resolve_root(directory))
             .collect();
-        if managed.iter().any(|root| within(root)) {
+        if managed.iter().any(&within) {
             return true;
         }
 
@@ -257,7 +267,9 @@ impl KnownWorkspaces {
             {
                 return true;
             }
-            let Some(project) = projects.iter().find(|candidate| &candidate.id == project_id)
+            let Some(project) = projects
+                .iter()
+                .find(|candidate| &candidate.id == project_id)
             else {
                 continue;
             };
@@ -303,6 +315,7 @@ impl KnownWorkspaces {
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn settings(worktrees_directory: &str, previous: &[&str]) -> WorktreeSettingsLike {
         WorktreeSettingsLike {
@@ -412,10 +425,7 @@ mod tests {
                 tracked_folders: Vec::new(),
             }],
             vec![(worktree.clone(), "p1".to_string())],
-            HashMap::from([(
-                project_root.clone(),
-                vec![worktree.clone()],
-            )]),
+            HashMap::from([(project_root.clone(), vec![worktree.clone()])]),
         ));
         // Inside the project root already grants it; the git-listed path also checks out.
         assert!(known.contains(&worktree).await);
@@ -441,10 +451,7 @@ mod tests {
         known.assert_contains(&project_root).await.expect("inside");
         let outside = format!("{base}/outside");
         fs::create_dir_all(&outside).expect("mkdir");
-        let error = known
-            .assert_contains(&outside)
-            .await
-            .expect_err("outside");
+        let error = known.assert_contains(&outside).await.expect_err("outside");
         assert_eq!(error.cwd, outside);
         assert_eq!(
             error.message(),
@@ -453,12 +460,12 @@ mod tests {
             )
         );
         let missing = format!("{base}/missing");
-        let error = known
-            .assert_contains(&missing)
-            .await
-            .expect_err("missing");
+        let error = known.assert_contains(&missing).await.expect_err("missing");
         assert_eq!(error.cwd, missing);
-        assert!(error.cause.is_some(), "realpath failure carries the defect cause");
+        assert!(
+            error.cause.is_some(),
+            "realpath failure carries the defect cause"
+        );
     }
 
     #[test]
