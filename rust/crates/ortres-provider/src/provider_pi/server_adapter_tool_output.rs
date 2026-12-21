@@ -360,6 +360,7 @@ mod tests {
             }))
         );
     }
+
     // TS: "bounds structured values" (adapter.test.ts lines 3704-3758).
     #[test]
     fn bounds_structured_values() {

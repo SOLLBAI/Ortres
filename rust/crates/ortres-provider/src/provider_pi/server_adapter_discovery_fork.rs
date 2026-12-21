@@ -276,12 +276,8 @@ pub fn walk_pi_branch(
     let mut visited: HashSet<String> = HashSet::new();
     let mut user_entry_ids: Vec<String> = Vec::new();
     let mut current: Option<String> = leaf_id.map(str::to_string);
-    // `while (current !== null && current !== stopAt)`; reachedStop is
-    // `current === stopAt` after the loop (null stop + walk-off-root counts).
-    let mut reached_stop = current.as_deref() == stop_at;
     while let Some(id) = current.clone() {
         if Some(id.as_str()) == stop_at {
-            reached_stop = true;
             break;
         }
         let Some(entry) = entries.get(&id) else {
@@ -296,13 +292,11 @@ pub fn walk_pi_branch(
         }
         current = entry.parent_id.clone();
     }
-    if current.is_none() && stop_at.is_none() {
-        reached_stop = true;
-    }
     Some(PiBranchWalk {
         entry_count: visited.len(),
         user_entry_ids,
-        reached_stop,
+        // TS: `reachedStop: current === stopAt` (both null counts as reached).
+        reached_stop: current.as_deref() == stop_at,
     })
 }
 
@@ -416,8 +410,8 @@ pub fn pi_uncaptured_fork_entry(
     if !walk.reached_stop {
         return None;
     }
-    // TS keeps overwriting `earliest` in leaf-first walk order, so the last
-    // in-window assignment (earliest chronologically) wins.
+    // TS loop assigns `earliest` on every in-window entry (leaf-first walk),
+    // so the last in-window user entry wins.
     let mut earliest: Option<String> = None;
     for id in &walk.user_entry_ids {
         let timestamp = listing.entries.get(id)?.timestamp?;
@@ -689,7 +683,6 @@ mod tests {
         let walk = walk_pi_branch(&entries, Some("e3"), None).expect("walk");
         assert_eq!(walk.entry_count, 3);
         assert_eq!(walk.user_entry_ids, ["e3", "e1"]);
-        // TS: reachedStop is `current === stopAt`; null stop + walk-off-root counts.
         assert!(walk.reached_stop);
         let stopped = walk_pi_branch(&entries, Some("e3"), Some("e1")).expect("walk");
         assert_eq!(stopped.entry_count, 2);
