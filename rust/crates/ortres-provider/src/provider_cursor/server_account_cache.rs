@@ -8,6 +8,9 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::cursor_models::cursor_rate_model;
+use crate::usage_record::{UsageProviderKind, UsageRecord, UsageSpeed, UsageTokenTotals};
+
 /// `CursorCredentialSource`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
@@ -19,35 +22,19 @@ pub enum CursorCredentialSource {
     },
 }
 
+impl CursorCredentialSource {
+    pub fn api_key(&self) -> &str {
+        match self {
+            Self::ApiKey { api_key } => api_key,
+        }
+    }
+}
+
 pub const CURSOR_ACCOUNT_TTL_MS: f64 = 60_000.0;
 pub const REFETCH_OVERLAP_MS: f64 = 3_600_000.0;
 pub const CURSOR_MIN_FETCH_SPAN_MS: f64 = 60_000.0;
 pub const CURSOR_ACCOUNT_CACHE_FILE_NAME: &str = "usage-cursor-account-cache-v2.json";
 pub const CURSOR_ACCOUNT_CACHE_VERSION: i64 = 2;
-
-/// `UsageRecord` (from `provider-core/server/usage`; the type is not generated in `ortres-types`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UsageRecord {
-    pub provider: String,
-    pub timestamp_ms: f64,
-    pub model: String,
-    pub rate_model: String,
-    pub session_id: String,
-    pub totals: UsageTotals,
-    pub reported_cost_usd: Option<f64>,
-    pub speed: String,
-    pub dedupe_key: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageTotals {
-    pub uncached_input_tokens: f64,
-    pub cached_input_tokens: f64,
-    pub cache_creation_tokens: f64,
-    pub output_tokens: f64,
-    pub reasoning_tokens: f64,
-}
 
 /// `CursorAccountCache`.
 #[derive(Debug, Clone, PartialEq)]
@@ -278,15 +265,23 @@ fn string_at(strings: &[Value], index: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
+fn token_total(value: Option<&Value>) -> Option<u64> {
+    let value = number(value)?;
+    if value < 0.0 || value.fract() != 0.0 || value > u64::MAX as f64 {
+        return None;
+    }
+    Some(value as u64)
+}
+
 fn decode_record(row: &Value, strings: &[Value]) -> Option<UsageRecord> {
     let row = row.as_array()?;
     let timestamp_ms = number(row.first())?;
     let model = string_at(strings, row.get(1))?;
     let session_id = string_at(strings, row.get(2))?;
-    let uncached = number(row.get(3))?;
-    let cached = number(row.get(4))?;
-    let creation = number(row.get(5))?;
-    let output = number(row.get(6))?;
+    let uncached = token_total(row.get(3))?;
+    let cached = token_total(row.get(4))?;
+    let creation = token_total(row.get(5))?;
+    let output = token_total(row.get(6))?;
     let cost = match row.get(7) {
         None => return None,
         Some(Value::Null) => None,
@@ -299,20 +294,22 @@ fn decode_record(row: &Value, strings: &[Value]) -> Option<UsageRecord> {
         Some(_) => return None,
     };
     Some(UsageRecord {
-        provider: "cursor".to_string(),
+        provider: UsageProviderKind::Cursor,
         timestamp_ms,
-        rate_model: model.clone(),
+        rate_model: Some(cursor_rate_model(&model)),
         model,
         session_id,
-        totals: UsageTotals {
+        totals: UsageTokenTotals {
             uncached_input_tokens: uncached,
             cached_input_tokens: cached,
             cache_creation_tokens: creation,
             output_tokens: output,
-            reasoning_tokens: 0.0,
+            reasoning_tokens: 0,
         },
+        cache_creation_1h_tokens: None,
         reported_cost_usd: cost,
-        speed: "standard".to_string(),
+        speed: UsageSpeed::Standard,
+        unresolved_service_tier_turn_id: None,
         dedupe_key,
     })
 }
@@ -389,20 +386,22 @@ mod tests {
 
     fn record(timestamp_ms: f64) -> UsageRecord {
         UsageRecord {
-            provider: "cursor".to_string(),
+            provider: UsageProviderKind::Cursor,
             timestamp_ms,
             model: "claude-fable-5".to_string(),
-            rate_model: "claude-fable-5".to_string(),
+            rate_model: Some(cursor_rate_model("claude-fable-5")),
             session_id: "conversation-1".to_string(),
-            totals: UsageTotals {
-                uncached_input_tokens: 0.0,
-                cached_input_tokens: 0.0,
-                cache_creation_tokens: 0.0,
-                output_tokens: 1.0,
-                reasoning_tokens: 0.0,
+            totals: UsageTokenTotals {
+                uncached_input_tokens: 0,
+                cached_input_tokens: 0,
+                cache_creation_tokens: 0,
+                output_tokens: 1,
+                reasoning_tokens: 0,
             },
+            cache_creation_1h_tokens: None,
             reported_cost_usd: None,
-            speed: "standard".to_string(),
+            speed: UsageSpeed::Standard,
+            unresolved_service_tier_turn_id: None,
             dedupe_key: Some(format!("cursor-account:a:{timestamp_ms}:0")),
         }
     }
