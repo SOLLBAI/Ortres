@@ -30,7 +30,11 @@ pub struct ListItemFields {
     pub is_draft: Option<Option<bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mergeable: Option<Option<String>>,
-    #[serde(rename = "reviewDecision", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "reviewDecision",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub review_decision: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub additions: Option<Option<i64>>,
@@ -42,13 +46,25 @@ pub struct ListItemFields {
     pub updated_at: String,
     #[serde(rename = "mergedAt", default, skip_serializing_if = "Option::is_none")]
     pub merged_at: Option<Option<String>>,
-    #[serde(rename = "reviewRequests", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "reviewRequests",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub review_requests: Option<Option<Vec<ReviewRequestFields>>>,
-    #[serde(rename = "latestReviews", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "latestReviews",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub latest_reviews: Option<Option<Vec<LatestReviewFields>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<Option<Vec<LabelFields>>>,
-    #[serde(rename = "statusCheckRollup", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "statusCheckRollup",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub status_check_rollup: Option<Option<Vec<CheckFields>>>,
 }
 
@@ -65,7 +81,11 @@ pub struct LabelFields {
 /// `ActorFields` (referenced by `ListItemFields.author`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ActorFields {
-    #[serde(rename = "__typename", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "__typename",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub typename: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<Option<String>>,
@@ -91,7 +111,11 @@ pub struct ReviewRequestFields {
 pub struct LatestReviewFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<Option<String>>,
-    #[serde(rename = "isMinimized", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "isMinimized",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub is_minimized: Option<Option<bool>>,
 }
 
@@ -110,19 +134,35 @@ pub struct CheckFields {
     pub state: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<Option<String>>,
-    #[serde(rename = "detailsUrl", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "detailsUrl",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub details_url: Option<Option<String>>,
     #[serde(rename = "targetUrl", default, skip_serializing_if = "Option::is_none")]
     pub target_url: Option<Option<String>>,
-    #[serde(rename = "workflowName", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "workflowName",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub workflow_name: Option<Option<String>>,
     #[serde(rename = "workflowRun", default)]
     pub workflow_run: Option<Option<WorkflowRunFields>>,
     #[serde(rename = "startedAt", default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<Option<String>>,
-    #[serde(rename = "completedAt", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "completedAt",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub completed_at: Option<Option<String>>,
-    #[serde(rename = "isRequired", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "isRequired",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub is_required: Option<Option<bool>>,
 }
 
@@ -187,21 +227,43 @@ mod tests {
     #[test]
     fn decodes_optional_fields_and_nulls() {
         let item: ListItemFields = serde_json::from_str(
-            r#"{"number":7,"title":"T","url":"u","author":{"__typename":"Bot","login":"octocat","name":null,"avatarUrl":"https://example.test/a.png"},"headRefName":"f","baseRefName":"main","state":"OPEN","isDraft":true,"mergeable":"MERGEABLE","reviewDecision":"APPROVED","additions":3,"deletions":1,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","mergedAt":null,"reviewRequests":[{"login":"octocat"},{"slug":"platform"}],"latestReviews":[{"state":"APPROVED","isMinimized":false}],"labels":[{"name":"bug","color":"#f00","description":null},{"name":"docs"}],"statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","workflowRun":{"event":"pull_request","runNumber":9,"workflow":{"id":"7"}}}]}"#,
+            r##"{"number":7,"title":"T","url":"u","author":{"__typename":"Bot","login":"octocat","name":null,"avatarUrl":"https://example.test/a.png"},"headRefName":"f","baseRefName":"main","state":"OPEN","isDraft":true,"mergeable":"MERGEABLE","reviewDecision":"APPROVED","additions":3,"deletions":1,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","mergedAt":null,"reviewRequests":[{"login":"octocat"},{"slug":"platform"}],"latestReviews":[{"state":"APPROVED","isMinimized":false}],"labels":[{"name":"bug","color":"#f00","description":null},{"name":"docs"}],"statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","workflowRun":{"event":"pull_request","runNumber":9,"workflow":{"id":"7"}}}]}"##,
         )
         .expect("decodes");
-        assert_eq!(item.author.as_ref().and_then(|a| a.as_ref()).and_then(|a| a.login.as_deref()), Some(Some("octocat")));
+        assert_eq!(
+            item.author
+                .as_ref()
+                .and_then(|a| a.as_ref())
+                .and_then(|a| a.login.as_ref())
+                .map(|l| l.as_deref()),
+            Some(Some("octocat"))
+        );
         assert_eq!(item.is_draft, Some(Some(true)));
         assert_eq!(item.additions, Some(Some(3)));
         assert_eq!(item.merged_at, Some(None));
-        let labels = item.labels.as_ref().and_then(|l| l.as_ref()).expect("labels");
+        let labels = item
+            .labels
+            .as_ref()
+            .and_then(|l| l.as_ref())
+            .expect("labels");
         assert_eq!(labels.len(), 2);
         assert_eq!(labels[0].name, "bug");
         assert_eq!(labels[0].color, Some(Some("#f00".to_string())));
         assert_eq!(labels[1].color, None);
-        let rollup = item.status_check_rollup.as_ref().and_then(|r| r.as_ref()).expect("rollup");
+        let rollup = item
+            .status_check_rollup
+            .as_ref()
+            .and_then(|r| r.as_ref())
+            .expect("rollup");
         assert_eq!(rollup[0].name, Some(Some("ci".to_string())));
-        assert_eq!(rollup[0].workflow_run.as_ref().and_then(|w| w.as_ref()).map(|w| w.run_number), Some(9));
+        assert_eq!(
+            rollup[0]
+                .workflow_run
+                .as_ref()
+                .and_then(|w| w.as_ref())
+                .map(|w| w.run_number),
+            Some(9)
+        );
     }
 
     #[test]
@@ -210,8 +272,14 @@ mod tests {
         assert!(json.contains(r#""number":42"#), "{json}");
         assert!(json.contains(r#""headRefName":"feat/x""#), "{json}");
         assert!(json.contains(r#""baseRefName":"main""#), "{json}");
-        assert!(json.contains(r#""createdAt":"2026-01-01T00:00:00Z""#), "{json}");
-        assert!(json.contains(r#""updatedAt":"2026-01-02T00:00:00Z""#), "{json}");
+        assert!(
+            json.contains(r#""createdAt":"2026-01-01T00:00:00Z""#),
+            "{json}"
+        );
+        assert!(
+            json.contains(r#""updatedAt":"2026-01-02T00:00:00Z""#),
+            "{json}"
+        );
         assert!(!json.contains("optional-only"));
         let label = LabelFields {
             name: "bug".to_string(),
@@ -220,13 +288,13 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_string(&label).expect("label"),
-            r#"{"name":"bug","color":"#f00"}"#
+            r##"{"name":"bug","color":"#f00"}"##
         );
     }
 
     #[test]
     fn missing_required_fields_fail_decode() {
         assert!(serde_json::from_str::<ListItemFields>(r#"{"number":1}"#).is_err());
-        assert!(serde_json::from_str::<LabelFields>(r#"{"color":"#f00"}"#).is_err());
+        assert!(serde_json::from_str::<LabelFields>(r##"{"color":"#f00"}"##).is_err());
     }
 }
