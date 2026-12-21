@@ -285,7 +285,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let attachments_dir = directory.path().to_string_lossy().into_owned();
         let file = notebook_attachment();
-        let path = format!("{attachments_dir}/{}", file.id);
+        let path = resolve_attachment_path(&attachments_dir, &file).expect("attachment path");
         let notebook = serde_json::json!({
             "cells": [
                 { "cell_type": "markdown", "source": ["# Survey\n", "Vessel: Larkspur"] },
@@ -330,7 +330,7 @@ mod tests {
                 &format!("thread-1-00000000-0000-4000-8000-0000000000aa-{extension}"),
                 &format!("broken.{extension}"),
             );
-            let path = format!("{attachments_dir}/{}", file.id);
+            let path = resolve_attachment_path(&attachments_dir, &file).expect("attachment path");
             std::fs::write(&path, "invalid document").expect("broken");
             let mut by_question = BTreeMap::new();
             by_question.insert("q".to_string(), vec![file]);
@@ -361,7 +361,7 @@ mod tests {
             "thread-1-00000000-0000-4000-8000-0000000000aa-txt",
             "spec \"final\".txt",
         );
-        let path = format!("{attachments_dir}/{}", file.id);
+        let path = resolve_attachment_path(&attachments_dir, &file).expect("attachment path");
         std::fs::write(&path, "data").expect("file");
         let documents = crate::provider::document_text::make();
         let mut by_question = BTreeMap::new();
