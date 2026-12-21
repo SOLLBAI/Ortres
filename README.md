@@ -31,6 +31,35 @@ Open source, no telemetry. Ortres itself is built this way, by a team of agents 
 
 </div>
 
+## We need developers
+
+**Help build the orchestration layer that turns separate AI coding harnesses into one team.**
+
+Most people run one agent at a time and pay for one big model to do everything. Ortres connects the
+harnesses you already have (Codex, Claude Code, Cursor, OpenCode, Pi and more) so they work together:
+a manager splits the job, members on different harnesses build in parallel, and each task goes to the
+cheapest agent that can do it well, including models on your own machine.
+The goal is teamwork that is faster, more reliable and costs less than one agent working alone.
+We are a small team, and we need more developers to get there.
+
+| Area                    | What needs building                                                                                      |
+| ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| **Team orchestration**  | Manager hand-offs, task boards, retries, and many agents working at once without getting in each other's way |
+| **Harness adapters**    | Making every harness start, stop, resume, ask for approval and report back the same way                 |
+| **Cost and efficiency** | Routing work to the right model, local models, and less memory per agent so hundreds fit on one machine |
+| **Rust rewrite**        | Porting the server to Rust for a small, fast app, split into small, fully specified issues               |
+| **Every surface**       | The same workspace on desktop, web and mobile, locally or remotely                                       |
+
+**How to start**
+
+1. Pick an issue labeled [`good first issue`](https://github.com/SOLLBAI/Ortres/labels/good%20first%20issue), [`help wanted`](https://github.com/SOLLBAI/Ortres/labels/help%20wanted) or [`difficulty: easy`](https://github.com/SOLLBAI/Ortres/labels/difficulty%3A%20easy).
+2. Comment on it so nobody else starts the same one, then open a pull request. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+3. For anything bigger, or an idea of your own, [open an issue](https://github.com/SOLLBAI/Ortres/issues/new) so we can agree on it before you build it.
+
+Using your own coding agents for the work is welcome. That is how Ortres is built.
+
+<br>
+
 ## Install
 
 **Windows:** download the installer from [Releases](https://github.com/SOLLBAI/Ortres/releases/latest).
