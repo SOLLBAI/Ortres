@@ -990,7 +990,7 @@ mod tests {
         .expect("summary");
         assert_eq!(summary.number, 42);
         assert_eq!(summary.head_branch, "feat/x");
-        assert_eq!(summary.auto_merge_enabled, true);
+        assert!(summary.auto_merge_enabled);
         assert_eq!(summary.auto_merge_method.as_deref(), Some("squash"));
         assert_eq!(summary.author.expect("author").login, "octocat");
         assert_eq!(to_pull_request_action_summary(None), None);
