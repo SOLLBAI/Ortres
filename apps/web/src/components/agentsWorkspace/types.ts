@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import { STATUS_PALETTE, type StatusTone } from "../../lib/statusPalette";
 
 /** The role badge a team member carries: the AI manager, or the leader of a team you don't own. */
 export type TeamMemberBadge = "manager" | "leader";
@@ -453,16 +454,30 @@ export const TASK_STATUS_LABELS: Record<WorkspaceTask["status"], string> = {
   stopped: msg("Stopped"),
 };
 
-export const AGENT_STATUS_TONES: Record<AgentStatus, string> = {
-  idle: "#8b98b8",
-  planning: "#7c9cff",
-  running: "#40c4ff",
-  waiting: "#f2b84b",
-  blocked: "#ff6b7a",
-  attention: "#f2b84b",
-  completed: "#53d69a",
-  failed: "#ff5c5c",
-  paused: "#b085ff",
+/** Where each agent status sits in the shared status palette (see statusPalette). */
+export const AGENT_STATUS_TONE: Readonly<Record<AgentStatus, StatusTone>> = {
+  idle: "idle",
+  planning: "running",
+  running: "running",
+  waiting: "needs-you",
+  blocked: "failed",
+  attention: "needs-you",
+  completed: "done",
+  failed: "failed",
+  paused: "idle",
+};
+
+/** Each agent status's theme color, for inline styles (canvas dots, pills, progress bars). */
+export const AGENT_STATUS_TONES: Readonly<Record<AgentStatus, string>> = {
+  idle: STATUS_PALETTE[AGENT_STATUS_TONE.idle].cssColor,
+  planning: STATUS_PALETTE[AGENT_STATUS_TONE.planning].cssColor,
+  running: STATUS_PALETTE[AGENT_STATUS_TONE.running].cssColor,
+  waiting: STATUS_PALETTE[AGENT_STATUS_TONE.waiting].cssColor,
+  blocked: STATUS_PALETTE[AGENT_STATUS_TONE.blocked].cssColor,
+  attention: STATUS_PALETTE[AGENT_STATUS_TONE.attention].cssColor,
+  completed: STATUS_PALETTE[AGENT_STATUS_TONE.completed].cssColor,
+  failed: STATUS_PALETTE[AGENT_STATUS_TONE.failed].cssColor,
+  paused: STATUS_PALETTE[AGENT_STATUS_TONE.paused].cssColor,
 };
 
 export const EDGE_COLORS: Record<EdgeKind, string> = {
