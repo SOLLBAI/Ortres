@@ -98,7 +98,7 @@ pub fn platform_spec(platform: DevicePlatform) -> PlatformSpec {
             hub_prefix: "/vendor/serve-emu",
             preview_prefix: "/vendor/serve-emu",
             protocol: "serve-emu",
-        }
+        },
     }
 }
 
@@ -298,11 +298,7 @@ pub struct EasDeviceHost {
 }
 
 impl EasDeviceHost {
-    pub fn make(
-        config: EasDeviceHostConfig,
-        state_dir: String,
-        http: HttpClientFn,
-    ) -> Self {
+    pub fn make(config: EasDeviceHostConfig, state_dir: String, http: HttpClientFn) -> Self {
         Self {
             config,
             state_dir,
@@ -339,7 +335,11 @@ impl EasDeviceHost {
 
     /// Resolves the Expo API from the saved credential; stopping must not depend on the secret
     /// still being readable, so `api_for_stop` falls back to the last built API.
-    pub fn api(&self, saved_secret: Option<&str>, resolve_secret: &dyn Fn(&str) -> Result<String, String>) -> Result<ExpoApi, DeviceHostUnavailableError> {
+    pub fn api(
+        &self,
+        saved_secret: Option<&str>,
+        resolve_secret: &dyn Fn(&str) -> Result<String, String>,
+    ) -> Result<ExpoApi, DeviceHostUnavailableError> {
         let credential = resolve_saved_expo_credential(saved_secret, resolve_secret)
             .map_err(|message| self.unavailable(message.clone(), Some(message)))?;
         let api = make_expo_api(self.http.clone(), credential);
@@ -349,7 +349,10 @@ impl EasDeviceHost {
         Ok(api)
     }
 
-    pub fn api_for_stop(&self, last_error: &DeviceHostUnavailableError) -> Result<ExpoApi, DeviceHostUnavailableError> {
+    pub fn api_for_stop(
+        &self,
+        last_error: &DeviceHostUnavailableError,
+    ) -> Result<ExpoApi, DeviceHostUnavailableError> {
         match self.last_api.lock() {
             Ok(guard) => match guard.as_ref() {
                 Some(api) => Ok(api.clone()),
@@ -446,7 +449,12 @@ impl EasDeviceHost {
     }
 
     /// Stops a session and, once Expo confirms it, drops it from the ledger.
-    async fn stop_session(&self, expo: &ExpoApi, session_id: &str, name: &str) -> Result<(), ExpoApiError> {
+    async fn stop_session(
+        &self,
+        expo: &ExpoApi,
+        session_id: &str,
+        name: &str,
+    ) -> Result<(), ExpoApiError> {
         match expo.stop(session_id).await {
             Ok(_) => {
                 self.forget_entry(name).await;
@@ -483,7 +491,9 @@ impl EasDeviceHost {
         let owned = self.owned_names();
         if let Ok(mut state) = self.state.lock() {
             for entry in entries {
-                let until = (entry.recorded_at as u64).saturating_add(UNCERTAIN_CREATE_MS).max(now_ms);
+                let until = (entry.recorded_at as u64)
+                    .saturating_add(UNCERTAIN_CREATE_MS)
+                    .max(now_ms);
                 if !owned.contains(&entry.name) && entry.refused != Some(true) {
                     state.uncertain.insert(entry.name.clone(), (entry, until));
                 }
@@ -706,7 +716,10 @@ mod tests {
         assert_eq!(devices[1].name, "Android (Expo Simulator)");
         assert_eq!(platform_spec(DevicePlatform::Ios).protocol, "serve-sim");
         assert_eq!(platform_spec(DevicePlatform::Ios).preview_prefix, "");
-        assert_eq!(platform_spec(DevicePlatform::Android).hub_prefix, "/vendor/serve-emu");
+        assert_eq!(
+            platform_spec(DevicePlatform::Android).hub_prefix,
+            "/vendor/serve-emu"
+        );
     }
 
     #[test]
@@ -715,18 +728,27 @@ mod tests {
             decode_serve_sim_api(&serde_json::json!({ "device": "udid-1" })).as_deref(),
             Some("udid-1")
         );
-        assert_eq!(decode_serve_sim_api(&serde_json::json!({ "device": "" })), None);
+        assert_eq!(
+            decode_serve_sim_api(&serde_json::json!({ "device": "" })),
+            None
+        );
         assert_eq!(decode_serve_sim_api(&serde_json::json!({})), None);
         assert_eq!(
             decode_serve_emu_api(&serde_json::json!({ "serial": "emu-1" })).as_deref(),
             Some("emu-1")
         );
-        assert_eq!(decode_serve_emu_api(&serde_json::json!({ "serial": "" })), None);
+        assert_eq!(
+            decode_serve_emu_api(&serde_json::json!({ "serial": "" })),
+            None
+        );
     }
 
     #[test]
     fn path_segments_decode_or_fail() {
-        assert_eq!(decode_path_segment("hello%20world").as_deref(), Some("hello world"));
+        assert_eq!(
+            decode_path_segment("hello%20world").as_deref(),
+            Some("hello world")
+        );
         assert_eq!(decode_path_segment("plain"), Some("plain".to_string()));
         assert_eq!(decode_path_segment("%zz"), None);
         assert_eq!(decode_path_segment("%"), None);
@@ -768,6 +790,10 @@ mod tests {
         std::fs::create_dir_all(&ledger_dir).expect("mkdir");
         std::fs::write(host.ledger_path(), "oops").expect("write");
         let error = host.read_ledger().expect_err("unreadable");
-        assert!(error.reason.contains("could not be read"), "{}", error.reason);
+        assert!(
+            error.reason.contains("could not be read"),
+            "{}",
+            error.reason
+        );
     }
 }
