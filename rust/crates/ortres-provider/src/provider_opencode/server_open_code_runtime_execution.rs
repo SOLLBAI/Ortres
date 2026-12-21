@@ -18,9 +18,7 @@ use crate::provider_opencode::server_open_code_runtime::{
     OPENCODE_RUNTIME_ERROR_TAG, OpenCodeRuntimeError, classify_startup_exit,
     open_code_runtime_error_detail, parse_server_url_from_output,
 };
-use crate::provider_opencode::server_open_code_runtime_environment::{
-    ProcessEnv, ServerStartPlan,
-};
+use crate::provider_opencode::server_open_code_runtime_environment::{ProcessEnv, ServerStartPlan};
 use crate::provider_opencode::server_open_code_runtime_inventory::{
     OpenCodeInventory, SdkCallFn, load_open_code_agents, load_open_code_commands,
     load_open_code_providers, load_open_code_skills,
@@ -306,15 +304,25 @@ pub async fn load_open_code_skills_or_empty(call: &SdkCallFn) -> Vec<Value> {
 
 /// Start-server slice (`startOpenCodeServerProcess`).
 pub type StartServerFn = Arc<
-    dyn Fn(ServerStartPlan, Option<String>) -> Pin<Box<dyn Future<Output = Result<Value, OpenCodeRuntimeError>> + Send>>
+    dyn Fn(
+            ServerStartPlan,
+            Option<String>,
+        ) -> Pin<Box<dyn Future<Output = Result<Value, OpenCodeRuntimeError>> + Send>>
         + Send
         + Sync,
 >;
 
 /// Connect slice (`connectToOpenCodeServer`).
 pub type ConnectServerFn = Arc<
-    dyn Fn(ConnectPlan, Option<String>) -> Pin<Box<dyn Future<Output = Result<OpenCodeServerConnectionResult, OpenCodeRuntimeError>> + Send>>
-        + Send
+    dyn Fn(
+            ConnectPlan,
+            Option<String>,
+        ) -> Pin<
+            Box<
+                dyn Future<Output = Result<OpenCodeServerConnectionResult, OpenCodeRuntimeError>>
+                    + Send,
+            >,
+        > + Send
         + Sync,
 >;
 
@@ -327,14 +335,20 @@ pub type RunCommandServiceFn = Arc<
 
 /// Inventory-load slice (`loadOpenCodeInventory`).
 pub type LoadInventoryFn = Arc<
-    dyn Fn(&SdkCallFn) -> Pin<Box<dyn Future<Output = Result<OpenCodeInventory, OpenCodeRuntimeError>> + Send>>
+    dyn Fn(
+            &SdkCallFn,
+        )
+            -> Pin<Box<dyn Future<Output = Result<OpenCodeInventory, OpenCodeRuntimeError>> + Send>>
         + Send
         + Sync,
 >;
 
 /// Skills-load slice (`loadOpenCodeSkills`).
 pub type LoadSkillsFn = Arc<
-    dyn Fn(&SdkCallFn) -> Pin<Box<dyn Future<Output = Result<Vec<Value>, OpenCodeRuntimeError>> + Send>>
+    dyn Fn(
+            &SdkCallFn,
+        )
+            -> Pin<Box<dyn Future<Output = Result<Vec<Value>, OpenCodeRuntimeError>> + Send>>
         + Send
         + Sync,
 >;
