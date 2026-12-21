@@ -43,7 +43,11 @@ pub const ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE: &str =
     "Sign in to Antigravity in Settings before you continue.";
 
 pub const MAX_AUTHORIZATION_URL_LENGTH: usize = 16_384;
-pub const MAX_BROWSER_HELPER_LINE_LENGTH: usize = 16_384 + 2 + 38; // max(marker, prefix) + 16384 + 2; prefix len 53 -> use computed below
+pub const MAX_BROWSER_HELPER_LINE_LENGTH: usize = MAX_AUTHORIZATION_URL_LENGTH + 2 + {
+    let marker = ANTIGRAVITY_AUTH_BROWSER_MARKER.len();
+    let prefix = ANTIGRAVITY_AUTH_STDOUT_PREFIX.len();
+    if marker > prefix { marker } else { prefix }
+};
 pub const MAX_STDOUT_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 /// `authPrefixBytes`: UTF-8 bytes of the stdout prefix (used by part 2's line reader).
@@ -52,11 +56,7 @@ pub fn auth_prefix_bytes() -> Vec<u8> {
 }
 
 pub fn max_browser_helper_line_length() -> usize {
-    ANTIGRAVITY_AUTH_BROWSER_MARKER
-        .len()
-        .max(ANTIGRAVITY_AUTH_STDOUT_PREFIX.len())
-        + MAX_AUTHORIZATION_URL_LENGTH
-        + 2
+    MAX_BROWSER_HELPER_LINE_LENGTH
 }
 
 /// `decodeUrl` (`Schema.decodeUnknownEffect(URLFromString)`): absolute URL required.
@@ -923,6 +923,7 @@ mod tests {
             ANTIGRAVITY_AUTH_STDOUT_PREFIX.as_bytes()
         );
         assert_eq!(max_browser_helper_line_length(), 16_384 + 56 + 2);
+        assert_eq!(MAX_BROWSER_HELPER_LINE_LENGTH, 16_384 + 56 + 2);
         assert_eq!(
             decode_url("https://example.test/x").expect("url"),
             "https://example.test/x"
