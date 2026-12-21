@@ -18,7 +18,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::server_adapter_stream::{
-    ActivePiTurn, PiIdDeriver, PI_PROVIDER, base_item_fields, emit_item_node, item_ordinal,
+    ActivePiTurn, PI_PROVIDER, PiIdDeriver, base_item_fields, emit_item_node, item_ordinal,
     provider_ref,
 };
 use crate::server_rpc::{pi_record_field, pi_record_number, pi_record_string};
@@ -36,7 +36,9 @@ pub const PI_FILE_CHANGE_TOOLS: &[&str] = &["edit", "write"];
 /// `piApprovalRequestKind` (lines 439–445).
 pub fn pi_approval_request_kind(title: &str) -> &'static str {
     let tool_name = {
-        let trimmed = title.strip_prefix("Allow ").and_then(|rest| rest.strip_suffix('?'));
+        let trimmed = title
+            .strip_prefix("Allow ")
+            .and_then(|rest| rest.strip_suffix('?'));
         trimmed.filter(|name| !name.contains(char::is_whitespace))
     };
     match tool_name {
@@ -203,12 +205,7 @@ pub fn clear_extension_statuses(statuses: &mut Vec<ExtensionStatus>) -> bool {
 }
 
 /// `piQuestion` (lines 4463–4500).
-pub fn pi_question(
-    question_id: &str,
-    method: &str,
-    title: &str,
-    event: &Value,
-) -> Value {
+pub fn pi_question(question_id: &str, method: &str, title: &str, event: &Value) -> Value {
     let options: Vec<Value> = if method == "select"
         && let Some(Value::Array(raw_options)) = pi_record_field(event, "options")
     {
@@ -216,7 +213,11 @@ pub fn pi_question(
             .iter()
             .filter_map(Value::as_str)
             .map(|option| {
-                let label = if option.is_empty() { "Empty value" } else { option };
+                let label = if option.is_empty() {
+                    "Empty value"
+                } else {
+                    option
+                };
                 json!({"label": label, "description": label, "value": option})
             })
             .collect()
@@ -231,10 +232,13 @@ pub fn pi_question(
     };
     // Pi's select and editor dialogs carry only a title, so show it once, as the question.
     // Extensions may send a blank placeholder, which is not a valid question.
-    let detail = [pi_record_string(event, "message"), pi_record_string(event, "placeholder")]
-        .into_iter()
-        .flatten()
-        .find(|value| !js_trim(value).is_empty());
+    let detail = [
+        pi_record_string(event, "message"),
+        pi_record_string(event, "placeholder"),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|value| !js_trim(value).is_empty());
     let question_title = if js_trim(title).is_empty() {
         "Question".to_string()
     } else {
@@ -308,11 +312,7 @@ fn rpiv_decoded(value: &Value, expect_array: bool) -> Value {
     } else {
         parsed.is_object()
     };
-    if matches {
-        parsed
-    } else {
-        value.clone()
-    }
+    if matches { parsed } else { value.clone() }
 }
 
 /// `PiCustomAnswerRoute` (lines 433–437).
@@ -339,8 +339,7 @@ pub fn pi_ask_user_single_select_question(
     }
     let sentinel = lines.last()?.as_str()?.to_string();
     for args in tool_args.values() {
-        let questions_value =
-            rpiv_decoded(pi_record_field(args, "questions")?, true);
+        let questions_value = rpiv_decoded(pi_record_field(args, "questions")?, true);
         let Value::Array(questions) = questions_value else {
             continue;
         };
@@ -383,11 +382,9 @@ pub fn pi_ask_user_single_select_question(
             if title != format!("{prefix}{body}") {
                 continue;
             }
-            if !options
-                .iter()
-                .enumerate()
-                .all(|(index, option)| lines[index].as_str() == Some(rpiv_option_line(option, index).as_str()))
-            {
+            if !options.iter().enumerate().all(|(index, option)| {
+                lines[index].as_str() == Some(rpiv_option_line(option, index).as_str())
+            }) {
                 continue;
             }
             let question_value = json!({
@@ -455,9 +452,7 @@ pub fn pi_ui_response(
 }
 
 /// Emit slice (`emit`): appends one provider-adapter event.
-pub type EmitFn = Arc<
-    dyn Fn(Value) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync,
->;
+pub type EmitFn = Arc<dyn Fn(Value) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 /// Connection send slice (`connection.send`).
 pub type SendRecordFn =
@@ -467,8 +462,7 @@ pub type SendRecordFn =
 pub type NowIsoFn = Arc<dyn Fn() -> String + Send + Sync>;
 
 /// Runtime-request allocator slice (`idAllocator.allocate.runtimeRequest`).
-pub type AllocateRuntimeRequestFn =
-    Arc<dyn Fn(&str, Option<&str>, &str) -> String + Send + Sync>;
+pub type AllocateRuntimeRequestFn = Arc<dyn Fn(&str, Option<&str>, &str) -> String + Send + Sync>;
 
 /// Approval-node / turn-item id derivation (slice 7 deriver + approval ids).
 #[derive(Clone)]
@@ -502,8 +496,7 @@ pub async fn emit_system_notice(
         None,
     )
     .await;
-    let mut turn_item =
-        base_item_fields(ids, turn, native_item_id, &emitted_at, &emitted_at, None);
+    let mut turn_item = base_item_fields(ids, turn, native_item_id, &emitted_at, &emitted_at, None);
     if let Value::Object(map) = &mut turn_item {
         map.insert("status".to_string(), json!("completed"));
         map.insert("completedAt".to_string(), json!(emitted_at));
@@ -527,15 +520,13 @@ pub async fn emit_system_notice(
 pub fn cleared_queue_texts(data: &Value) -> Vec<String> {
     ["steering", "followUp"]
         .iter()
-        .flat_map(|key| {
-            match pi_record_field(data, key) {
-                Some(Value::Array(texts)) => texts
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect::<Vec<_>>(),
-                _ => Vec::new(),
-            }
+        .flat_map(|key| match pi_record_field(data, key) {
+            Some(Value::Array(texts)) => texts
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
         })
         .collect()
 }
@@ -545,7 +536,11 @@ pub fn queue_cleared_message(cleared: &[String]) -> String {
     let mut parts = vec![format!(
         "Stop cleared {} queued {} Pi had not read:{}",
         cleared.len(),
-        if cleared.len() == 1 { "message" } else { "messages" },
+        if cleared.len() == 1 {
+            "message"
+        } else {
+            "messages"
+        },
         ""
     )];
     // Image-only messages come back as empty text.
@@ -710,7 +705,9 @@ pub fn build_pending_prompt(
 ) -> PiPendingPrompt {
     let method = pi_record_string(event, "method").unwrap_or("").to_string();
     let native_request_id = pi_record_string(event, "id").unwrap_or("").to_string();
-    let title = pi_record_string(event, "title").unwrap_or(&method).to_string();
+    let title = pi_record_string(event, "title")
+        .unwrap_or(&method)
+        .to_string();
     let thread_id = match (turn.as_ref(), app_thread_id) {
         (Some(turn), _) => turn.thread_id.clone(),
         (None, Some(app)) => app.to_string(),
@@ -806,10 +803,7 @@ pub fn build_pending_prompt(
         native_request_id: native_request_id.clone(),
         method: method.clone(),
         question_id: native_request_id.clone(),
-        approval_key: pi_approval_key(
-            &title,
-            pi_record_string(event, "message").unwrap_or(""),
-        ),
+        approval_key: pi_approval_key(&title, pi_record_string(event, "message").unwrap_or("")),
         expires_at,
         runtime_request,
         node,
@@ -820,11 +814,7 @@ pub fn build_pending_prompt(
 
 /// `handleExtensionUiRequest` emission for a created pending prompt
 /// (lines 2002–2026): runtime_request/node/turn_item updates in order.
-pub async fn emit_pending_prompt(
-    emit: &EmitFn,
-    pending: &PiPendingPrompt,
-    thread_id: &str,
-) {
+pub async fn emit_pending_prompt(emit: &EmitFn, pending: &PiPendingPrompt, thread_id: &str) {
     emit(json!({
         "type": "runtime_request.updated",
         "driver": PI_PROVIDER,
@@ -849,8 +839,7 @@ pub async fn emit_pending_prompt(
 /// `emitExtensionError` failure payload (lines 2040–2051): name/event/detail
 /// joined; the typed `makeProviderFailure` port is a later slice.
 pub fn extension_error_message(event: &Value) -> (String, String) {
-    let extension_name =
-        pi_extension_display_name(pi_record_string(event, "extensionPath"));
+    let extension_name = pi_extension_display_name(pi_record_string(event, "extensionPath"));
     let extension_event = pi_record_string(event, "event");
     let detail = pi_record_string(event, "error").map(js_trim);
     let mut message = format!(
@@ -1141,22 +1130,26 @@ mod tests {
         let unknown = json!({"method": "frobnicate"});
         assert_eq!(
             classify_extension_ui_request(&unknown, &host, true),
-            PiExtensionUiAction::Ignore { method: "frobnicate".to_string() }
+            PiExtensionUiAction::Ignore {
+                method: "frobnicate".to_string()
+            }
         );
         // Duplicate confirm auto-accepts.
         let mut approved_host = PiExtensionUiHost::default();
-        approved_host.session_approvals.insert(pi_approval_key("Allow?", "Body"));
-        let confirm = json!({"method": "confirm", "id": "r1", "title": "Allow?", "message": "Body"});
+        approved_host
+            .session_approvals
+            .insert(pi_approval_key("Allow?", "Body"));
+        let confirm =
+            json!({"method": "confirm", "id": "r1", "title": "Allow?", "message": "Body"});
         assert_eq!(
             classify_extension_ui_request(&confirm, &approved_host, true),
             PiExtensionUiAction::SendConfirmed
         );
         // Queued follow-up answers.
         let mut follow_host = PiExtensionUiHost::default();
-        follow_host.custom_answer_follow_ups.insert(
-            "[Q] Pick".to_string(),
-            vec![json!("1. a — alpha")],
-        );
+        follow_host
+            .custom_answer_follow_ups
+            .insert("[Q] Pick".to_string(), vec![json!("1. a — alpha")]);
         let follow_up = json!({
             "method": "input",
             "id": "r2",
@@ -1237,7 +1230,10 @@ mod tests {
                 .expect("reconstructed");
         assert_eq!(question["header"], json!("Pick"));
         assert_eq!(question["question"], json!("Which one?"));
-        assert_eq!(question["options"][0]["value"], json!("1. Alpha — alpha desc"));
+        assert_eq!(
+            question["options"][0]["value"],
+            json!("1. Alpha — alpha desc")
+        );
         assert_eq!(question["options"][1]["label"], json!("Beta"));
         assert_eq!(route.sentinel, "Type something.");
         assert_eq!(
@@ -1245,8 +1241,11 @@ mod tests {
             "[Pick] Which one?\n\n1. Alpha — alpha desc\n2. Beta — beta desc\n\n"
         );
         // Mismatched option lines do not reconstruct.
-        let bad_event = json!({"method": "select", "id": "req-9", "title": title, "options": ["x", "y"]});
-        assert!(pi_ask_user_single_select_question("req-9", title, &bad_event, &tool_args).is_none());
+        let bad_event =
+            json!({"method": "select", "id": "req-9", "title": title, "options": ["x", "y"]});
+        assert!(
+            pi_ask_user_single_select_question("req-9", title, &bad_event, &tool_args).is_none()
+        );
     }
 
     // TS: emitExtensionError message + emission (lines 2029-2065).
@@ -1261,7 +1260,15 @@ mod tests {
             "event": "session_start",
             "error": "  boom  ",
         });
-        emit_extension_error(&emit, &ids.base, &mut turn, &event, &clock(), &mut out_of_turn).await;
+        emit_extension_error(
+            &emit,
+            &ids.base,
+            &mut turn,
+            &event,
+            &clock(),
+            &mut out_of_turn,
+        )
+        .await;
         let captured = events.lock().expect("lock").clone();
         assert_eq!(captured.len(), 2, "{captured:?}");
         assert_eq!(captured[1]["turnItem"]["type"], json!("error"));
@@ -1270,7 +1277,10 @@ mod tests {
             captured[1]["turnItem"]["failure"]["message"],
             json!("demo failed during session_start.\n\nboom")
         );
-        assert_eq!(captured[1]["turnItem"]["failure"]["class"], json!("provider_error"));
+        assert_eq!(
+            captured[1]["turnItem"]["failure"]["class"],
+            json!("provider_error")
+        );
         assert!(out_of_turn.is_empty());
     }
 
