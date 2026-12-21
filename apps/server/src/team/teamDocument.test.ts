@@ -1,4 +1,3 @@
-import { TEAM_DUPLICATE_WORK_CHECK } from "@ortres/shared/teamWork";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,6 +7,8 @@ import {
   buildMemberBrief,
   cancelRefusal,
   handoffDuplicateRefusal,
+  missingCardRefusal,
+  returnRefusal,
   handoffRefusal,
   handoffTargetRefusal,
   planTasks,
@@ -454,55 +455,69 @@ describe("one member per task", () => {
     ...extra,
   });
   const issue = "Fix GitHub issue #565: Timeline minimap shows every prompt";
-
-  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)(
-    "refuses handing out work another member is already doing",
-    () => {
-      const doc = baseDoc({ groupRequests: [running("w", issue)] });
-      const refusal = handoffDuplicateRefusal(doc, group, "m", [
-        { to: "Other", task: `${issue}. Branch fix/issue-565.` },
-      ]);
-      expect(refusal).toContain("Worker is already working on");
-      expect(refusal).toContain("team_silent");
-      expect(
-        handoffDuplicateRefusal(doc, group, "m", [{ to: "Other", task: "Fix issue #531" }]),
-      ).toBe(null);
-    },
-  );
-
-  it("lets a held run's work go to someone else, and a finished one", () => {
-    const held = baseDoc({
-      groupRequests: [running("w", issue, { interrupted: { status: "interrupted" } })],
-    });
-    expect(handoffDuplicateRefusal(held, group, "m", [{ to: "Other", task: issue }])).toBe(null);
-    const done = baseDoc({ groupRequests: [running("w", issue, { status: "done" })] });
-    expect(handoffDuplicateRefusal(done, group, "m", [{ to: "Other", task: issue }])).toBe(null);
+  const card = (agentId: string, status: "running" | "queued" | "completed" = "running") => ({
+    id: `t-${agentId}`,
+    agentId,
+    title: issue,
+    status,
+    progress: 0,
+    startedAt: at,
+    finishedAt: null,
+    result: "",
+    card: 5,
   });
 
-  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)(
-    "lets a manager hand on the work its own take-over turn carries",
-    () => {
-      // The take-over turn's text holds the stopped member's task; it must not block handing it on.
-      const takeover = `[@Worker stopped before finishing: its provider failed]\n\nIts task:\n${issue}`;
-      const doc = baseDoc({ groupRequests: [running("m", takeover)] });
-      expect(handoffDuplicateRefusal(doc, group, "m", [{ to: "Worker", task: issue }])).toBe(null);
-      // Another member asking for the same work is still refused while the manager holds it.
-      expect(handoffDuplicateRefusal(doc, group, "w", [{ to: "Other", task: issue }])).toContain(
-        "is already working on",
-      );
-    },
-  );
+  it("refuses handing a card another member holds, but never look-alike work", () => {
+    const doc = baseDoc({ tasks: [card("w")] });
+    const refusal = handoffDuplicateRefusal(doc, group, "m", [
+      { to: "Other", task: "Continue card #5 on branch fix/issue-565." },
+    ]);
+    expect(refusal).toContain("Worker already holds card #5");
+    expect(refusal).toContain("end your turn without writing anything");
+    // The same issue without naming the card is a card of its own.
+    expect(handoffDuplicateRefusal(doc, group, "m", [{ to: "Other", task: issue }])).toBe(null);
+    // The member holding it may get it again.
+    expect(
+      handoffDuplicateRefusal(doc, group, "m", [{ to: "Worker", task: "card #5: go on" }]),
+    ).toBe(null);
+  });
 
-  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)(
-    "refuses one call that gives the same work to two members",
-    () => {
-      const refusal = handoffDuplicateRefusal(baseDoc(), group, "m", [
-        { to: "Worker", task: issue },
-        { to: "Other", task: "Also take issue #565 please" },
-      ]);
-      expect(refusal).toContain("more than one member");
-    },
-  );
+  it("lets a held run's card go to someone else, and a finished one", () => {
+    const held = baseDoc({
+      tasks: [card("w")],
+      groupRequests: [running("w", issue, { interrupted: { status: "interrupted" } })],
+    });
+    expect(handoffDuplicateRefusal(held, group, "m", [{ to: "Other", task: "card #5" }])).toBe(
+      null,
+    );
+    const done = baseDoc({ tasks: [card("w", "completed")] });
+    expect(handoffDuplicateRefusal(done, group, "m", [{ to: "Other", task: "card #5" }])).toBe(
+      null,
+    );
+  });
+
+  it("lets a manager hand on the card its own take-over holds", () => {
+    const doc = baseDoc({ tasks: [card("m")] });
+    expect(handoffDuplicateRefusal(doc, group, "m", [{ to: "Worker", task: "card #5" }])).toBe(
+      null,
+    );
+  });
+
+  it("refuses one call that gives one card to two members", () => {
+    const refusal = handoffDuplicateRefusal(baseDoc(), group, "m", [
+      { to: "Worker", task: "card #5: the fix" },
+      { to: "Other", task: "card #5: the same fix" },
+    ]);
+    expect(refusal).toContain("gives card #5");
+    expect(refusal).toContain("more than one member");
+    // Five members each building a UI variant are five cards.
+    expect(
+      handoffDuplicateRefusal(baseDoc(), group, "m", [
+        { to: "Worker", task: "Build a landing page variant" },
+        { to: "Other", task: "Build a landing page variant" },
+      ]),
+    ).toBe(null);
+  });
 });
 
 describe("the manager cancels a member's run", () => {
@@ -526,5 +541,49 @@ describe("the manager cancels a member's run", () => {
     expect(cancelRefusal(doc, group, "m", ["Nobody"])).toContain("not a member you can cancel");
     expect(cancelRefusal(doc, group, "m", ["Manager"])).toContain("not a member you can cancel");
     expect(cancelRefusal(doc, group, "m", ["Worker", "Other"])).toContain("Other has no run going");
+  });
+});
+
+describe("board cards handed out and returned by number", () => {
+  const onCard = (
+    id: string,
+    agentId: string,
+    card: number,
+    extra: Partial<TeamDocument["tasks"][number]> = {},
+  ) => ({
+    id,
+    agentId,
+    title: "Fix the login",
+    status: "running" as const,
+    progress: 0,
+    startedAt: at,
+    finishedAt: null,
+    result: "",
+    card,
+    ...extra,
+  });
+
+  it("refuses a card that is not on the team's board", () => {
+    const doc = baseDoc({ tasks: [onCard("t1", "w", 3)] });
+    expect(missingCardRefusal(doc, group, "hand", [3])).toBe(null);
+    expect(missingCardRefusal(doc, group, "hand", [3, 9])).toContain("card #9 is not on");
+  });
+
+  it("lets only the manager return a card a member holds, not one already in To do", () => {
+    const doc = baseDoc({
+      tasks: [
+        onCard("t1", "w", 3),
+        onCard("t2", "o", 4, { returned: true, status: "completed" }),
+        onCard("q1", "m", 5, {
+          status: "queued",
+          queue: { groupId: group.id, key: "later" } as never,
+        }),
+      ],
+    });
+    expect(returnRefusal(doc, group, "m", [3])).toBe(null);
+    expect(returnRefusal(doc, group, "w", [3])).toBe("Only the team manager can return a card.");
+    expect(returnRefusal(doc, group, "m", [4])).toContain("already in To do");
+    expect(returnRefusal(doc, group, "m", [5])).toContain("already in To do");
+    expect(returnRefusal(doc, group, "m", [8])).toContain("card #8 is not on");
   });
 });
