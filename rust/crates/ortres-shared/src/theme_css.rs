@@ -37,9 +37,36 @@ pub const CSS_TOKENS_VAL: &str = r#"\/\*[\s\S]*?\*\/|url\((?![ \t\n\f\r]*["\'])(
 
 static FETCHES_BY_STRING_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(&format!("(?i){FETCHES_BY_STRING_VAL}")).ok());
-static URL_NOT_LOCAL_RE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(&format!("(?i){URL_NOT_LOCAL_VAL}")).ok());
 static IMPORT_RE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new("(?i)@import").ok());
+
+/// `URL_NOT_LOCAL` (line 5) as a manual scan: the `regex` crate has no
+/// lookahead, so find each `url(` and apply the negative lookahead
+/// `[ \t\n\f\r]*["']?(?:data:|#)` by hand. Only CSS whitespace may come
+/// first; `\s` also matches U+00A0, which makes the address relative
+/// (the Unicode `\s` class here is CSS whitespace only, per the comment).
+fn url_not_local_matches(code: &str) -> bool {
+    let bytes = code.as_bytes();
+    let mut index = 0usize;
+    while index + 4 <= bytes.len() {
+        if starts_url(bytes, index) {
+            let mut probe = index + 4;
+            while probe < bytes.len() && is_css_ws(bytes[probe]) {
+                probe += 1;
+            }
+            if matches!(bytes.get(probe), Some(b'"' | b'\'')) {
+                probe += 1;
+            }
+            let rest = &code[probe..];
+            let local =
+                rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("data:") || rest.starts_with('#');
+            if !local {
+                return true;
+            }
+        }
+        index += 1;
+    }
+    false
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TokenKind {
@@ -276,9 +303,7 @@ fn fetches_outside_strings(code: &str) -> bool {
     let by_string = FETCHES_BY_STRING_RE
         .as_ref()
         .is_some_and(|pattern| pattern.is_match(code));
-    let not_local = URL_NOT_LOCAL_RE
-        .as_ref()
-        .is_some_and(|pattern| pattern.is_match(code));
+    let not_local = url_not_local_matches(code);
     by_string || not_local
 }
 
