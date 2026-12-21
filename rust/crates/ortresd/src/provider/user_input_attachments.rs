@@ -324,7 +324,7 @@ mod tests {
     async fn preserves_corrupt_documents_without_an_extracted_path() {
         let directory = tempfile::tempdir().expect("tempdir");
         let attachments_dir = directory.path().to_string_lossy().into_owned();
-        let documents = crate::provider::document_text::make();
+        let documents = crate::provider::document_text::make_failing();
         for extension in ["docx", "ipynb", "zip", "pdf"] {
             let file = attachment(
                 &format!("thread-1-00000000-0000-4000-8000-0000000000aa-{extension}"),
