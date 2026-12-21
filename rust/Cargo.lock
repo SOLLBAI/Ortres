@@ -1832,6 +1832,7 @@ name = "ortres-orchestration"
 version = "0.1.0"
 dependencies = [
  "futures",
+ "ortres-client",
  "ortres-shared",
  "ortres-store",
  "pretty_assertions",
