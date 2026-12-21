@@ -31,10 +31,7 @@ pub const KNOWN_PROJECT_OVERRIDE_KEYS: [&str; 6] = [
 
 /// `pickOverrideKeys(entry, known)`: keep only known keys (`known=true`) or
 /// only unknown keys (`known=false`).
-pub fn pick_override_keys(
-    entry: Option<&Map<String, Value>>,
-    known: bool,
-) -> Map<String, Value> {
+pub fn pick_override_keys(entry: Option<&Map<String, Value>>, known: bool) -> Map<String, Value> {
     entry
         .map(|entry| {
             entry
@@ -78,11 +75,7 @@ pub fn merge_project_settings_overrides_patch(
 /// onto the legacy flat maps.
 pub fn derive_legacy_project_overrides(
     settings: &Map<String, Value>,
-) -> (
-    Map<String, Value>,
-    Map<String, Value>,
-    Map<String, Value>,
-) {
+) -> (Map<String, Value>, Map<String, Value>, Map<String, Value>) {
     let mut browser_access: Map<String, Value> = Map::new();
     let mut auto_pull: Map<String, Value> = Map::new();
     let mut scripts: Map<String, Value> = Map::new();
@@ -105,15 +98,14 @@ pub fn derive_legacy_project_overrides(
             }
         }
     }
-    (
-        browser_access,
-        auto_pull,
-        scripts,
-    )
+    (browser_access, auto_pull, scripts)
 }
 
 const LEGACY_PROJECT_OVERRIDE_KEYS: [(&str, &str); 3] = [
-    ("projectAgentBrowserAccessOverrides", "enableAgentBrowserAccess"),
+    (
+        "projectAgentBrowserAccessOverrides",
+        "enableAgentBrowserAccess",
+    ),
     ("projectAutoPullOverrides", "defaultAutoPull"),
     ("projectScriptOverrides", "defaultProjectScripts"),
 ];
@@ -236,10 +228,21 @@ struct ModelUsageEntry {
 
 fn model_usage_entry(value: &Value) -> ModelUsageEntry {
     ModelUsageEntry {
-        provider: value.get("provider").and_then(Value::as_str).unwrap_or("").to_string(),
-        model: value.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
+        provider: value
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        model: value
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         count: value.get("count").and_then(Value::as_f64).unwrap_or(0.0),
-        last_used_at: value.get("lastUsedAt").and_then(Value::as_f64).unwrap_or(0.0),
+        last_used_at: value
+            .get("lastUsedAt")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
     }
 }
 
@@ -248,7 +251,10 @@ fn cap_model_usage_per_provider(usage: &[Value]) -> Vec<Value> {
     let mut by_provider: BTreeMap<String, Vec<ModelUsageEntry>> = BTreeMap::new();
     for item in usage {
         let entry = model_usage_entry(item);
-        by_provider.entry(entry.provider.clone()).or_default().push(entry);
+        by_provider
+            .entry(entry.provider.clone())
+            .or_default()
+            .push(entry);
     }
     let mut dropped: HashSet<String> = HashSet::new();
     for list in by_provider.values() {
@@ -402,10 +408,13 @@ pub fn apply_server_settings_patch(
     raw_patch: &Map<String, Value>,
 ) -> Map<String, Value> {
     let patch = translate_legacy_project_override_patch(current, raw_patch);
-    let mut next = deep_merge(&Value::Object(current.clone()), &Value::Object(patch.clone()))
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
+    let mut next = deep_merge(
+        &Value::Object(current.clone()),
+        &Value::Object(patch.clone()),
+    )
+    .as_object()
+    .cloned()
+    .unwrap_or_default();
 
     // Favorites: patch list, then migration, then per-change upserts/removals.
     let initial_favorites: Option<Vec<Value>> = patch
@@ -446,19 +455,31 @@ pub fn apply_server_settings_patch(
     }
 
     // Model usage: reset, record (count + stamp, capped per provider).
-    let mut usage: Vec<Value> = if patch.get("resetModelUsage").and_then(Value::as_bool) == Some(true) {
-        Vec::new()
-    } else {
-        current
-            .get("modelUsage")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    };
+    let mut usage: Vec<Value> =
+        if patch.get("resetModelUsage").and_then(Value::as_bool) == Some(true) {
+            Vec::new()
+        } else {
+            current
+                .get("modelUsage")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
     if let Some(record) = patch.get("recordModelUsage").and_then(Value::as_object) {
-        let provider = record.get("provider").and_then(Value::as_str).unwrap_or("").to_string();
-        let model = record.get("model").and_then(Value::as_str).unwrap_or("").to_string();
-        let last_used_at = record.get("lastUsedAt").and_then(Value::as_f64).unwrap_or(0.0);
+        let provider = record
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let model = record
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let last_used_at = record
+            .get("lastUsedAt")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
         if let Some(existing) = usage.iter_mut().find(|entry| {
             entry.get("provider").and_then(Value::as_str) == Some(provider.as_str())
                 && entry.get("model").and_then(Value::as_str) == Some(model.as_str())
@@ -503,7 +524,10 @@ pub fn apply_server_settings_patch(
     }
 
     // Project overrides with entry replacement + empty-entry pruning.
-    if let Some(overrides_patch) = patch.get("projectSettingsOverrides").and_then(Value::as_object) {
+    if let Some(overrides_patch) = patch
+        .get("projectSettingsOverrides")
+        .and_then(Value::as_object)
+    {
         let current_overrides = current
             .get("projectSettingsOverrides")
             .and_then(Value::as_object)
@@ -512,9 +536,7 @@ pub fn apply_server_settings_patch(
         let merged = merge_project_settings_overrides_patch(&current_overrides, overrides_patch);
         let pruned: Map<String, Value> = merged
             .into_iter()
-            .filter(|(_, entry)| {
-                entry.as_object().is_some_and(|object| !object.is_empty())
-            })
+            .filter(|(_, entry)| entry.as_object().is_some_and(|object| !object.is_empty()))
             .collect();
         next.insert(
             "projectSettingsOverrides".to_string(),
@@ -595,7 +617,10 @@ pub fn apply_server_settings_patch(
 
     // Idle compaction mode + legacy boolean mirror.
     let idle_mode = patched_idle_compaction(current, &patch);
-    next.insert("idleCompaction".to_string(), Value::String(idle_mode.clone()));
+    next.insert(
+        "idleCompaction".to_string(),
+        Value::String(idle_mode.clone()),
+    );
     next.insert(
         "compactIdleThreads".to_string(),
         Value::Bool(idle_mode != "off"),
@@ -611,13 +636,13 @@ pub fn apply_server_settings_patch(
         "projectAutoPullOverrides".to_string(),
         Value::Object(auto_pull),
     );
-    next.insert(
-        "projectScriptOverrides".to_string(),
-        Value::Object(scripts),
-    );
+    next.insert("projectScriptOverrides".to_string(), Value::Object(scripts));
 
     // Text generation selection: replace or merge options by id.
-    if let Some(selection_patch) = patch.get("textGenerationModelSelection").and_then(Value::as_object) {
+    if let Some(selection_patch) = patch
+        .get("textGenerationModelSelection")
+        .and_then(Value::as_object)
+    {
         let explicit = patch
             .get("textGenerationModelSelectionExplicit")
             .and_then(Value::as_bool)
@@ -631,16 +656,26 @@ pub fn apply_server_settings_patch(
             .get("instanceId")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .or_else(|| current_selection.get("instanceId").and_then(Value::as_str).map(str::to_string))
+            .or_else(|| {
+                current_selection
+                    .get("instanceId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .unwrap_or_default();
         let model = selection_patch
             .get("model")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .or_else(|| current_selection.get("model").and_then(Value::as_str).map(str::to_string))
+            .or_else(|| {
+                current_selection
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .unwrap_or_default();
-        let replace = selection_patch.contains_key("instanceId")
-            || selection_patch.contains_key("model");
+        let replace =
+            selection_patch.contains_key("instanceId") || selection_patch.contains_key("model");
         let options = if replace {
             selection_patch.get("options").cloned()
         } else {
@@ -678,7 +713,12 @@ fn apply_model_preferences(
         .get("providerModelPreferences")
         .and_then(Value::as_object)
         .cloned()
-        .or_else(|| current.get("providerModelPreferences").and_then(Value::as_object).cloned())
+        .or_else(|| {
+            current
+                .get("providerModelPreferences")
+                .and_then(Value::as_object)
+                .cloned()
+        })
         .or_else(|| {
             patch
                 .get("migrateModelPreferences")
@@ -694,8 +734,16 @@ fn apply_model_preferences(
             let Some(change) = change.as_object() else {
                 continue;
             };
-            let provider = change.get("provider").and_then(Value::as_str).unwrap_or("").to_string();
-            let model = change.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+            let provider = change
+                .get("provider")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let model = change
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             let mut provider_prefs = updated
                 .get(&provider)
                 .and_then(Value::as_object)
@@ -722,8 +770,15 @@ fn apply_model_preferences(
         }
         preferences = Some(updated);
     }
-    if let Some(order) = patch.get("setProviderModelOrder").and_then(Value::as_object) {
-        let provider = order.get("provider").and_then(Value::as_str).unwrap_or("").to_string();
+    if let Some(order) = patch
+        .get("setProviderModelOrder")
+        .and_then(Value::as_object)
+    {
+        let provider = order
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let mut updated = preferences.clone().unwrap_or_default();
         let mut provider_prefs = updated
             .get(&provider)
@@ -737,7 +792,10 @@ fn apply_model_preferences(
             });
         provider_prefs.insert(
             "modelOrder".to_string(),
-            order.get("modelOrder").cloned().unwrap_or(Value::Array(Vec::new())),
+            order
+                .get("modelOrder")
+                .cloned()
+                .unwrap_or(Value::Array(Vec::new())),
         );
         updated.insert(provider, Value::Object(provider_prefs));
         preferences = Some(updated);
@@ -762,10 +820,9 @@ fn merge_model_selection_options(current: Option<&Value>, patch: Option<&Value>)
     let mut order: Vec<String> = Vec::new();
     if let Some(current_items) = current.and_then(Value::as_array) {
         for item in current_items {
-            if let (Some(id), Some(value)) = (
-                item.get("id").and_then(Value::as_str),
-                item.get("value"),
-            ) {
+            if let (Some(id), Some(value)) =
+                (item.get("id").and_then(Value::as_str), item.get("value"))
+            {
                 if !merged.contains_key(id) {
                     order.push(id.to_string());
                 }
@@ -774,10 +831,8 @@ fn merge_model_selection_options(current: Option<&Value>, patch: Option<&Value>)
         }
     }
     for item in patch_items {
-        if let (Some(id), Some(value)) = (
-            item.get("id").and_then(Value::as_str),
-            item.get("value"),
-        ) {
+        if let (Some(id), Some(value)) = (item.get("id").and_then(Value::as_str), item.get("value"))
+        {
             if !merged.contains_key(id) {
                 order.push(id.to_string());
             }
@@ -801,7 +856,9 @@ fn apply_background_activity(
     // Mirrors normalize/resolve from backgroundActivitySettings (#1952):
     // a legacy interval patch (or a profile patch) becomes a versioned record;
     // resolved intervals then sync back to the legacy alias fields.
-    let profile_patch = patch.get("backgroundActivityProfile").and_then(Value::as_str);
+    let profile_patch = patch
+        .get("backgroundActivityProfile")
+        .and_then(Value::as_str);
     let fetch_interval = patch.get("automaticGitFetchInterval");
     let health_interval = patch.get("providerHealthRefreshInterval");
     let has_intervals = fetch_interval.is_some() || health_interval.is_some();
@@ -830,7 +887,10 @@ fn apply_background_activity(
         ]);
         let mut overrides: Map<String, Value> = Map::new();
         if has_intervals {
-            record.insert("baseProfile".to_string(), Value::String(profile.to_string()));
+            record.insert(
+                "baseProfile".to_string(),
+                Value::String(profile.to_string()),
+            );
             if let Some(value) = fetch_interval {
                 overrides.insert("automaticGitFetchInterval".to_string(), value.clone());
             }
@@ -871,7 +931,8 @@ fn apply_background_activity(
             ),
             ("overrides".to_string(), Value::Object(overrides)),
         ]))
-    } else if let Some(activity_patch) = patch.get("backgroundActivity").and_then(Value::as_object) {
+    } else if let Some(activity_patch) = patch.get("backgroundActivity").and_then(Value::as_object)
+    {
         let merged = deep_merge(
             &Value::Object(current_activity.clone()),
             &Value::Object(activity_patch.clone()),
@@ -891,12 +952,18 @@ fn apply_background_activity(
         return;
     };
     record.insert("schemaVersion".to_string(), Value::from(1));
-    next.insert("backgroundActivity".to_string(), Value::Object(record.clone()));
+    next.insert(
+        "backgroundActivity".to_string(),
+        Value::Object(record.clone()),
+    );
     sync_background_aliases(next, &record);
 }
 
 fn sync_background_aliases(next: &mut Map<String, Value>, activity: &Map<String, Value>) {
-    let profile = activity.get("profile").and_then(Value::as_str).unwrap_or("balanced");
+    let profile = activity
+        .get("profile")
+        .and_then(Value::as_str)
+        .unwrap_or("balanced");
     let base_profile = activity
         .get("baseProfile")
         .and_then(Value::as_str)
@@ -925,13 +992,11 @@ fn sync_background_aliases(next: &mut Map<String, Value>, activity: &Map<String,
     }
     next.insert(
         "backgroundActivityProfile".to_string(),
-        Value::String(
-            if profile == "custom" {
-                base_profile.to_string()
-            } else {
-                profile.to_string()
-            },
-        ),
+        Value::String(if profile == "custom" {
+            base_profile.to_string()
+        } else {
+            profile.to_string()
+        }),
     );
 }
 
@@ -985,8 +1050,15 @@ mod tests {
             json!({ "project-1": { "unknownFutureKey": true }}),
         );
         let next = apply_server_settings_patch(&settings(), &patch);
-        let overrides = next["projectSettingsOverrides"].as_object().expect("overrides");
-        assert!(!overrides.contains_key("project-1") || overrides["project-1"].as_object().is_some_and(|o| o.is_empty()));
+        let overrides = next["projectSettingsOverrides"]
+            .as_object()
+            .expect("overrides");
+        assert!(
+            !overrides.contains_key("project-1")
+                || overrides["project-1"]
+                    .as_object()
+                    .is_some_and(|o| o.is_empty())
+        );
 
         let mut current = settings();
         current.insert(
@@ -999,7 +1071,9 @@ mod tests {
             json!({ "project-1": { "defaultAutoPull": true }}),
         );
         let next = apply_server_settings_patch(&current, &empty_patch);
-        let entry = next["projectSettingsOverrides"]["project-1"].as_object().expect("entry");
+        let entry = next["projectSettingsOverrides"]["project-1"]
+            .as_object()
+            .expect("entry");
         assert_eq!(entry["unknownFutureKey"], json!(true));
         assert_eq!(entry["defaultAutoPull"], json!(true));
     }
@@ -1019,7 +1093,10 @@ mod tests {
         );
         let next = apply_server_settings_patch(&current, &patch);
         let entry = next["projectSettingsOverrides"]["project-1"].clone();
-        assert_eq!(entry["providerInstances"], json!({ "inst": { "enabled": false }}));
+        assert_eq!(
+            entry["providerInstances"],
+            json!({ "inst": { "enabled": false }})
+        );
         assert_eq!(entry["defaultAutoPull"], json!(true));
     }
 
@@ -1074,11 +1151,16 @@ mod tests {
     #[test]
     fn migration_ignores_empty_legacy_lists() {
         let legacy: Map<String, Value> = Map::from_iter([
-            ("favorites".to_string(), json!([{ "provider": "p", "model": "m" }])),
+            (
+                "favorites".to_string(),
+                json!([{ "provider": "p", "model": "m" }]),
+            ),
             ("providerModelPreferences".to_string(), json!({})),
         ]);
         let patch = model_preferences_migration_patch(&settings(), &legacy).expect("patch");
-        let migration = patch["migrateModelPreferences"].as_object().expect("migration");
+        let migration = patch["migrateModelPreferences"]
+            .as_object()
+            .expect("migration");
         assert!(migration.contains_key("favorites"));
         assert!(!migration.contains_key("providerModelPreferences"));
 
@@ -1086,10 +1168,16 @@ mod tests {
             ("favorites".to_string(), json!([])),
             ("providerModelPreferences".to_string(), json!({})),
         ]);
-        assert_eq!(model_preferences_migration_patch(&settings(), &empty_legacy), None);
+        assert_eq!(
+            model_preferences_migration_patch(&settings(), &empty_legacy),
+            None
+        );
 
         let resolved = resolve_model_preferences(&settings(), &legacy);
-        assert_eq!(resolved["favorites"], json!([{ "provider": "p", "model": "m" }]));
+        assert_eq!(
+            resolved["favorites"],
+            json!([{ "provider": "p", "model": "m" }])
+        );
     }
 
     #[test]
@@ -1111,6 +1199,11 @@ mod tests {
             json!({ "project-1": null }),
         )]);
         let cleared = apply_server_settings_patch(&next, &reset);
-        assert!(cleared["projectSettingsOverrides"].as_object().expect("overrides").is_empty());
+        assert!(
+            cleared["projectSettingsOverrides"]
+                .as_object()
+                .expect("overrides")
+                .is_empty()
+        );
     }
 }
