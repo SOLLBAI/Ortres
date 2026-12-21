@@ -78,7 +78,11 @@ pub fn tokens(theme: Theme) -> ThemeTokens {
 
 /// Resolves the active theme: explicit choice wins, else the system preference.
 pub fn resolve_theme(choice: Option<Theme>, system_dark: bool) -> Theme {
-    choice.unwrap_or(if system_dark { Theme::Dark } else { Theme::Light })
+    choice.unwrap_or(if system_dark {
+        Theme::Dark
+    } else {
+        Theme::Light
+    })
 }
 
 /// Font roles the shell uses.
@@ -308,7 +312,10 @@ mod tests {
         assert_eq!(wide.sidebar.width, SIDEBAR_WIDTH);
         assert_eq!(wide.sidebar.y, TITLEBAR_HEIGHT);
         assert_eq!(wide.content.x, SIDEBAR_WIDTH);
-        assert_eq!(wide.content.width, 1440.0 - SIDEBAR_WIDTH - RIGHT_PANEL_WIDTH);
+        assert_eq!(
+            wide.content.width,
+            1440.0 - SIDEBAR_WIDTH - RIGHT_PANEL_WIDTH
+        );
         let panel = wide.right_panel.expect("panel");
         assert_eq!(panel.x, 1440.0 - RIGHT_PANEL_WIDTH);
         assert_eq!(panel.right(), 1440.0);
@@ -361,7 +368,10 @@ mod tests {
         let mut shell = WindowShell::new(Theme::Light, 1280.0, 800.0);
         assert!(shell.needs_paint());
         let first = shell.paint_plan().expect("initial paint");
-        assert_eq!(first.content.width, 1280.0 - SIDEBAR_WIDTH - RIGHT_PANEL_WIDTH);
+        assert_eq!(
+            first.content.width,
+            1280.0 - SIDEBAR_WIDTH - RIGHT_PANEL_WIDTH
+        );
         // Idle: no repaint until something changes.
         assert_eq!(shell.paint_plan(), None);
         assert!(!shell.needs_paint());
@@ -381,7 +391,11 @@ mod tests {
         assert_eq!(shell.theme(), Theme::Dark);
         assert_eq!(shell.tokens().background, "#09090B");
         shell.set_system_theme(true);
-        assert_eq!(shell.theme(), Theme::Dark, "explicit choice wins over system");
+        assert_eq!(
+            shell.theme(),
+            Theme::Dark,
+            "explicit choice wins over system"
+        );
         shell.set_theme_choice(None, false);
         assert_eq!(shell.theme(), Theme::Light);
         shell.invalidate();
