@@ -365,7 +365,7 @@ fn parse_ipv6_bytes(ip: &str) -> Vec<u8> {
     out
 }
 
-fn encode_san_extension(sans: &[String]) -> Vec<u8> {
+pub(crate) fn encode_san_extension(sans: &[String]) -> Vec<u8> {
     let general_names: Vec<Vec<u8>> = sans
         .iter()
         .map(|raw_entry| {

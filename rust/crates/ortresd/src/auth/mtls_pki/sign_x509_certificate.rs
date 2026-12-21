@@ -10,7 +10,7 @@
 //! an injected signer; fingerprints and serials come from the part-1 helpers.
 
 use std::collections::HashSet;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv6Addr};
 
 use sha2::{Digest, Sha256};
 
@@ -19,8 +19,8 @@ use super::{
     OID_ECDSA_WITH_SHA256, OID_EXT_KEY_USAGE, OID_KEY_USAGE, OID_ORGANIZATION, OID_SUBJECT_KEY_ID,
     compute_key_id, decode_registry_json, der_bit_string, der_boolean, der_explicit, der_extension,
     der_integer, der_integer_bytes, der_name, der_octet_string, der_oid, der_sequence, der_tag,
-    der_time, der_to_pem, generate_serial_number, normalize_cert_fingerprint,
-    normalize_cert_serial, parse_ipv6_bytes,
+    der_time, der_to_pem, encode_san_extension, generate_serial_number, normalize_cert_fingerprint,
+    normalize_cert_serial,
 };
 
 /// `signX509Certificate` input (lines 301–312).
@@ -55,27 +55,21 @@ where
     let subject_key_id = compute_key_id(input.subject_spki_der);
     let authority_key_id = compute_key_id(input.issuer_public_key_spki_der);
 
+    let basic_constraints_value = if input.is_ca {
+        der_sequence(&[der_boolean(true), der_integer(0)])
+    } else {
+        der_sequence(&[])
+    };
+    let key_usage_value = if input.is_ca {
+        // keyCertSign (bit 5) | cRLSign (bit 6)
+        der_bit_string(&[0x06], 1)
+    } else {
+        // digitalSignature (bit 0)
+        der_bit_string(&[0x80], 7)
+    };
     let mut extensions: Vec<Vec<u8>> = vec![
-        der_extension(
-            OID_BASIC_CONSTRAINTS,
-            true,
-            if input.is_ca {
-                &der_sequence(&[der_boolean(true), der_integer(0)])
-            } else {
-                &der_sequence(&[])
-            },
-        ),
-        der_extension(
-            OID_KEY_USAGE,
-            true,
-            if input.is_ca {
-                // keyCertSign (bit 5) | cRLSign (bit 6)
-                &der_bit_string(&[0x06], 1)
-            } else {
-                // digitalSignature (bit 0)
-                &der_bit_string(&[0x80], 7)
-            },
-        ),
+        der_extension(OID_BASIC_CONSTRAINTS, true, &basic_constraints_value),
+        der_extension(OID_KEY_USAGE, true, &key_usage_value),
         der_extension(
             OID_SUBJECT_KEY_ID,
             false,
@@ -100,7 +94,8 @@ where
     if let Some(sans) = input.sans
         && !sans.is_empty()
     {
-        extensions.push(encode_san_extension(sans));
+        let owned: Vec<String> = sans.iter().map(|san| san.to_string()).collect();
+        extensions.push(encode_san_extension(&owned));
     }
 
     let tbs_der = der_sequence(&[
@@ -225,7 +220,7 @@ pub fn collect_default_server_sans(
     }
     for raw in extra_sans.unwrap_or(&[]) {
         let trimmed = raw.trim().trim_start_matches('[').trim_end_matches(']');
-        let trimmed = trimmed.trim_start_matches(|c: char| c == ' ' || c == '\t');
+        let trimmed = trimmed.trim_start_matches([' ', '\t']);
         if trimmed.is_empty() || trimmed == "0.0.0.0" || trimmed == "::" {
             continue;
         }
@@ -337,7 +332,7 @@ pub fn read_registry_sync(registry_path: &str) -> MtlsRegistryFile {
 }
 
 /// `writeFileWithMode` (lines 472–486): atomic write, then best-effort chmod.
-pub fn write_file_with_mode(file_path: &str, contents: &str, mode: u32) -> Result<(), String> {
+pub fn write_file_with_mode(file_path: &str, contents: &str, _mode: u32) -> Result<(), String> {
     ortres_shared::atomic_write::write_file_string_atomically(
         std::path::Path::new(file_path),
         contents,
@@ -505,7 +500,7 @@ mod tests {
                 extended_key_usages: Some(&["1.3.6.1.5.5.7.3.1"]),
                 sans: Some(&["localhost", "127.0.0.1"]),
             },
-            |tbs| vec![0x11; 32],
+            |_tbs| vec![0x11; 32],
         );
         assert!(leaf.pem.contains("-----BEGIN CERTIFICATE-----"), "leaf pem");
         assert_ne!(leaf.fingerprint256, signed.fingerprint256);
