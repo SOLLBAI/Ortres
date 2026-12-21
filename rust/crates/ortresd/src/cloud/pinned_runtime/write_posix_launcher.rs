@@ -773,7 +773,7 @@ mod tests {
             windows_powershell_path: "powershell.exe".to_string(),
         };
         let executables = running_executables(&deps, "linux").await.expect("some");
-        assert_eq!(executables, "/real/t3\n/real/t3");
+        assert_eq!(executables, "/real/t3");
     }
 
     #[tokio::test]
