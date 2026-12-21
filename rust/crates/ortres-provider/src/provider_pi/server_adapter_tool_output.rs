@@ -348,15 +348,10 @@ mod tests {
             "structuredContent": {"content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}]},
             "details": {"server": "t3-code", "tool": "preview_snapshot"},
         });
-        // TS: MCP unwrap clears structured; envelope keeps content without structuredContent.
-        assert_eq!(
-            pi_tool_output(&result, "mcp__t3-code__preview_snapshot"),
-            Some(
-                json!({"content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}]})
-            )
         // MCP results unwrap only structuredContent, so the missing inner field clears structured
         // and the content envelope is kept instead of collapsing to text.
         assert_eq!(
+            pi_tool_output(&result, "mcp__t3-code__preview_snapshot"),
             Some(json!({
                 "content": [
                     {"type": "text", "text": "first"},
@@ -365,7 +360,6 @@ mod tests {
             }))
         );
     }
-
     // TS: "bounds structured values" (adapter.test.ts lines 3704-3758).
     #[test]
     fn bounds_structured_values() {
