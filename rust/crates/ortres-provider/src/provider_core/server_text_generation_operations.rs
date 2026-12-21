@@ -1252,22 +1252,12 @@ mod tests {
         let preserved = preserve_message_end(&long);
         assert!(preserved.starts_with(EARLIER_CONTENT_TRUNCATION_MARKER));
         assert!(preserved.ends_with("tail-end"));
-        // Already-marked input is not re-marked.
+        // Already-marked input is re-marked from its contents (TS lines 485-494).
         let marked = format!("{EARLIER_CONTENT_TRUNCATION_MARKER}body");
         assert_eq!(
             preserve_message_end(&marked),
-            "body".to_string().prepend_marked()
+            format!("{EARLIER_CONTENT_TRUNCATION_MARKER}body")
         );
-    }
-
-    trait PrependMarked {
-        fn prepend_marked(self) -> String;
-    }
-
-    impl PrependMarked for String {
-        fn prepend_marked(self) -> String {
-            self
-        }
     }
 
     // TS: buildBranchNamePrompt naming modes (prompts lines 342-378).
