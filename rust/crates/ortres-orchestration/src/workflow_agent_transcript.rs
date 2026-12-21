@@ -141,8 +141,7 @@ fn parse_workflow_agent_transcript_lines(contents: &str) -> Vec<Value> {
             }
             let entry = decode_json_line(line);
             let entry_type = text(field(entry.as_ref(), "type"));
-            if entry_type.as_deref() != Some("assistant") && entry_type.as_deref() != Some("user")
-            {
+            if entry_type.as_deref() != Some("assistant") && entry_type.as_deref() != Some("user") {
                 return None;
             }
             if field(entry.as_ref(), "isMeta") == Some(&Value::Bool(true))
@@ -269,10 +268,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let config_dir = std::env::temp_dir().join(format!(
-            "wf-transcript-{}-{stamp}",
-            std::process::id()
-        ));
+        let config_dir =
+            std::env::temp_dir().join(format!("wf-transcript-{}-{stamp}", std::process::id()));
         let transcript_dir = config_dir.join("projects").join("test");
         tokio::fs::create_dir_all(&transcript_dir).await.unwrap();
         let file = transcript_dir.join("agent-a1.jsonl");
@@ -313,10 +310,7 @@ mod tests {
             .write_all(format!("{bookkeeping}{}", assistant("a", "first")).as_bytes())
             .await
             .unwrap();
-        handle
-            .write_all(&second.as_bytes()[..20])
-            .await
-            .unwrap();
+        handle.write_all(&second.as_bytes()[..20]).await.unwrap();
         handle.flush().await.unwrap();
         drop(handle);
 
@@ -335,10 +329,7 @@ mod tests {
             .open(&file)
             .await
             .unwrap();
-        handle
-            .write_all(&second.as_bytes()[20..])
-            .await
-            .unwrap();
+        handle.write_all(&second.as_bytes()[20..]).await.unwrap();
         handle.flush().await.unwrap();
         drop(handle);
         let next = read(first.cursor.clone()).await.unwrap();
@@ -377,10 +368,16 @@ mod tests {
             line(&serde_json::json!({"type": "attachment", "uuid": "att"})),
             line(&serde_json::json!({"type": "user", "uuid": "meta", "isMeta": true})),
             assistant("a", "first"),
-        ) + &line(&serde_json::json!({"type": "user", "message": { "content": "no uuid" }}))
-            + &line(&serde_json::json!({"type": "user", "uuid": "  ", "message": {}}))
-            + &line(&serde_json::json!({"type": "user", "uuid": "u1", "message": { "content": "hi" }}));
-        assert_eq!(uuids(&parse_workflow_agent_transcript_lines(&contents)), ["a", "u1"]);
+        ) + &line(
+            &serde_json::json!({"type": "user", "message": { "content": "no uuid" }}),
+        ) + &line(&serde_json::json!({"type": "user", "uuid": "  ", "message": {}}))
+            + &line(
+                &serde_json::json!({"type": "user", "uuid": "u1", "message": { "content": "hi" }}),
+            );
+        assert_eq!(
+            uuids(&parse_workflow_agent_transcript_lines(&contents)),
+            ["a", "u1"]
+        );
     }
 
     #[tokio::test]
@@ -414,9 +411,12 @@ mod tests {
         ));
         let transcript_dir = config_dir.join("projects").join("test");
         tokio::fs::create_dir_all(&transcript_dir).await.unwrap();
-        tokio::fs::write(transcript_dir.join("agent-a1.jsonl"), assistant("a", "first"))
-            .await
-            .unwrap();
+        tokio::fs::write(
+            transcript_dir.join("agent-a1.jsonl"),
+            assistant("a", "first"),
+        )
+        .await
+        .unwrap();
 
         let seen: Arc<Mutex<Vec<WorkflowAgentTranscriptRead>>> = Arc::new(Mutex::new(Vec::new()));
         let seen_clone = Arc::clone(&seen);
