@@ -192,6 +192,8 @@ pub mod server_notification;
 pub mod server_opencode_acp;
 #[path = "provider_pi/server_rpc.rs"]
 pub mod server_rpc;
+#[path = "provider_muse/server_sdk.rs"]
+pub mod server_sdk;
 #[path = "provider_acp/server_session_config.rs"]
 pub mod server_session_config;
 #[path = "provider_pi/server_status.rs"]
