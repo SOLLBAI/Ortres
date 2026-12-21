@@ -67,12 +67,63 @@ export function linkMemberMentions(text: string, members: ReadonlyArray<Member>)
     .join("");
 }
 
+/** The context kind a board card's `card #N` is linked as, so the chat shows it as a chip. */
+const CARD_MENTION_KIND = "team-card";
+
+/**
+ * Links each `card #N` naming a card on the team's board, outside code, so the chat shows the
+ * card and where it stands; a number with no card stays plain text.
+ */
+export function linkCardMentions(text: string, cards: ReadonlySet<number>): string {
+  if (cards.size === 0 || !/card\s*#\d/i.test(text)) return text;
+  return text
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/u)
+    .map((part, index) =>
+      index % 2 === 1
+        ? part
+        : part.replace(
+            /(^|[^\w[])(card\s*#(\d{1,6}))\b/giu,
+            (whole, before: string, label: string, n: string) =>
+              cards.has(Number(n))
+                ? `${before}[${label}](${formatComposerContextHref(CARD_MENTION_KIND, n as never)})`
+                : whole,
+          ),
+    )
+    .join("");
+}
+
+/** The card a linked `card #N` points at, from its context reference. */
+export function cardMentionNumber(reference: {
+  readonly kind: string;
+  readonly contextId: string;
+}): number | null {
+  return reference.kind === CARD_MENTION_KIND ? Number(reference.contextId) : null;
+}
+
 /** The member a linked @mention points at, from its context reference. */
 export function memberMentionId(reference: {
   readonly kind: string;
   readonly contextId: string;
 }): string | null {
   return reference.kind === MEMBER_MENTION_KIND ? reference.contextId : null;
+}
+
+/**
+ * The members @mentioned in a reply, in order and once each. Mentions in code (a ```tasks block,
+ * `inline code`) are not counted: those are hand-off lines or quoted text, not someone being told.
+ */
+export function mentionedMemberIds(
+  text: string,
+  members: ReadonlyArray<Member>,
+): ReadonlyArray<string> {
+  const ids: string[] = [];
+  text.split(/(```[\s\S]*?```|`[^`\n]*`)/u).forEach((part, index) => {
+    if (index % 2 === 1) return;
+    for (const piece of splitMemberMentions(part, members)) {
+      if (piece.memberId !== undefined && !ids.includes(piece.memberId)) ids.push(piece.memberId);
+    }
+  });
+  return ids;
 }
 
 /** Plain text split into its parts, each @mention of a member as its own part. */
