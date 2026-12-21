@@ -1,32 +1,41 @@
+import { scopeThreadRef } from "@ortres/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@ortres/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
   ChevronDownIcon,
   CircleCheckIcon,
-  CircleSlashIcon,
-  CircleXIcon,
-  ClockIcon,
+  GitBranchIcon,
   ListChecksIcon,
-  LoaderCircleIcon,
   PlusIcon,
   SendIcon,
   StarIcon,
   Trash2Icon,
+  Undo2Icon,
 } from "lucide-react";
-import { useId, useState, type ComponentType, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
+import { STATUS_PALETTE, statusDotClass } from "~/lib/statusPalette";
 import { cn } from "~/lib/utils";
+import { useQuietThreadShell } from "~/state/entities";
 import { Button } from "../ui/button";
 import { AgentAvatar, SegmentedTabs } from "./WorkspaceChrome";
 import { isWaitingInQueue, orderWaiting, type QueueOp } from "./taskQueue";
+import {
+  BOARD_COLUMN_LABEL,
+  BOARD_COLUMNS,
+  boardColumn,
+  latestTakeovers,
+  splitIssueNumber,
+  taskStatusTone,
+  type BoardColumn,
+} from "./teamTaskBoard";
+import type { BoardCard } from "./taskCards";
 import type { WorkspaceAgent, WorkspaceTask } from "./types";
 
 type Status = WorkspaceTask["status"];
 type Filter = "all" | "queue" | "active" | "stopped" | "finished";
-
-/** Sections top to bottom: what is moving first, finished work last. */
-const STATUS_ORDER: ReadonlyArray<Status> = ["running", "queued", "stopped", "failed", "completed"];
 
 const STATUS_LABEL: Readonly<Record<Status, string>> = {
   running: msg("In progress"),
@@ -34,22 +43,6 @@ const STATUS_LABEL: Readonly<Record<Status, string>> = {
   stopped: msg("Stopped"),
   failed: msg("Failed"),
   completed: msg("Done"),
-};
-
-const STATUS_ICON: Readonly<Record<Status, ComponentType<{ className?: string }>>> = {
-  running: LoaderCircleIcon,
-  queued: ClockIcon,
-  stopped: CircleSlashIcon,
-  failed: CircleXIcon,
-  completed: CircleCheckIcon,
-};
-
-const STATUS_TONE: Readonly<Record<Status, string>> = {
-  running: "text-primary",
-  queued: "text-muted-foreground",
-  stopped: "text-muted-foreground",
-  failed: "text-destructive-foreground",
-  completed: "text-success-foreground",
 };
 
 const isWaiting = (task: WorkspaceTask) => task.status === "queued";
@@ -64,7 +57,7 @@ function newestFinishedFirst(a: WorkspaceTask, b: WorkspaceTask): number {
 /**
  * The status a task shows in this panel. A run the user stopped is held for Continue with its
  * request (and task) still `running`, but nobody is working on it: it reads as Stopped, in the
- * Stopped section and out of the Active count, until Continue resumes it.
+ * Needs you column and out of the Active count, until Continue resumes it.
  */
 export function displayStatus(task: WorkspaceTask, stoppedTaskIds: ReadonlySet<string>): Status {
   return task.status === "running" && stoppedTaskIds.has(task.id) ? "stopped" : task.status;
@@ -75,50 +68,8 @@ export function isActiveTask(task: WorkspaceTask, stoppedTaskIds: ReadonlySet<st
   return displayStatus(task, stoppedTaskIds) === "running";
 }
 
-/** Above this many done tasks the section starts collapsed, so live work stays on screen. */
+/** The Done column shows this many of the newest cards until the user asks for all of them. */
 export const DONE_COLLAPSE_THRESHOLD = 20;
-
-const sectionsKey = (prefix: string, teamId: string | null) =>
-  teamId === null ? `${prefix}.team-tasks.sections` : `${prefix}.team-tasks.sections:${teamId}`;
-const storageKeyFor = (teamId: string | null) => sectionsKey("ortres", teamId);
-/** Where builds before the Ortres rename kept the choice; read once when the new key is empty. */
-const legacyStorageKeyFor = (teamId: string | null) => sectionsKey("nexus", teamId);
-
-/** Which status sections the user collapsed, per team; an absent status counts as open. */
-export function readCollapsedSections(
-  storage: Pick<Storage, "getItem"> | null,
-  teamId: string | null,
-): ReadonlySet<Status> {
-  if (storage === null) return new Set();
-  try {
-    const raw =
-      storage.getItem(storageKeyFor(teamId)) ?? storage.getItem(legacyStorageKeyFor(teamId));
-    if (raw === null) return new Set();
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(
-      parsed.filter(
-        (value): value is Status =>
-          typeof value === "string" && (STATUS_ORDER as ReadonlyArray<string>).includes(value),
-      ),
-    );
-  } catch {
-    return new Set();
-  }
-}
-
-export function writeCollapsedSections(
-  storage: Pick<Storage, "setItem"> | null,
-  teamId: string | null,
-  collapsed: ReadonlySet<Status>,
-): void {
-  if (storage === null) return;
-  try {
-    storage.setItem(storageKeyFor(teamId), JSON.stringify([...collapsed]));
-  } catch {
-    // Storage full or blocked: the sections just start open next visit.
-  }
-}
 
 function formatTime(value: string | null): string {
   if (value === null) return "";
@@ -128,33 +79,41 @@ function formatTime(value: string | null): string {
 }
 
 /**
- * A team's tasks: the work its deputy handed to members. Progress and filters on top, then the
- * tasks grouped by where they stand (in progress, waiting, stopped, failed, done), each with who
- * has it and, once finished, what they answered.
+ * A team's tasks as a board: the work its deputy handed to members, in columns by where it stands
+ * (To do, Working, Checking, Needs you, Done). Each card has a status dot from the shared status
+ * palette, who has it and their branch, and, once finished, what they answered.
  */
 export function TeamTasksPanel({
-  teamId = null,
   stoppedTaskIds = new Set<string>(),
   tasks,
   members,
   deputyName,
+  environmentId,
   onSendTask,
   onCompleteTask,
+  onReturnTask,
   onQueueOps,
   managerId = null,
   readOnly = false,
+  cards,
 }: {
-  /** The team's id, so each team's collapsed sections are remembered separately. */
+  /** The team's board cards (see boardCards): a card stands in the column the team chat moved it to. */
+  cards?: ReadonlyMap<number, BoardCard> | undefined;
+  /** The team's id. */
   teamId?: string | null;
   /** Tasks whose runs the user stopped and that wait for Continue (see stoppedTaskIds). */
   stoppedTaskIds?: ReadonlySet<string>;
   tasks: ReadonlyArray<WorkspaceTask>;
   members: ReadonlyArray<WorkspaceAgent>;
   deputyName: string | null;
+  /** Where the members' sessions run, to show the branch each one works on. */
+  environmentId?: string | undefined;
   /** Sends a waiting task to its member's session. */
   onSendTask: (task: WorkspaceTask) => void;
   /** Marks a running or stopped task as completed so a stuck member is unblocked. */
   onCompleteTask?: ((task: WorkspaceTask) => void) | undefined;
+  /** Takes a card back from its member to To do, so it can go to someone else. */
+  onReturnTask?: ((task: WorkspaceTask) => void) | undefined;
   /** The user's queue edits; the same QueueOps the manager's tools apply. */
   onQueueOps?: ((ops: ReadonlyArray<QueueOp>) => void) | undefined;
   /** The team's manager; it does not take queue tasks. */
@@ -163,66 +122,29 @@ export function TeamTasksPanel({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const headingId = useId();
   const [filter, setFilter] = useState<Filter>("all");
   const [memberId, setMemberId] = useState<string | null>(null);
-  // Sections the user collapsed, tagged with the team they belong to so switching teams
-  // re-reads that team's remembered sections during render; absent means open.
-  const [collapsedState, setCollapsedState] = useState<{
-    teamId: string | null;
-    collapsed: ReadonlySet<Status>;
-  }>(() => ({
-    teamId,
-    collapsed: readCollapsedSections(
-      typeof window === "undefined" ? null : window.localStorage,
-      teamId,
-    ),
-  }));
-  const collapsed =
-    collapsedState.teamId === teamId
-      ? collapsedState.collapsed
-      : readCollapsedSections(typeof window === "undefined" ? null : window.localStorage, teamId);
-  // Sections the user explicitly opened, so expanding a default-closed one sticks.
-  const [expandedState, setExpandedState] = useState<{
-    teamId: string | null;
-    expanded: ReadonlySet<Status>;
-  }>({ teamId, expanded: new Set() });
-  const expanded = expandedState.teamId === teamId ? expandedState.expanded : new Set<Status>();
-
-  const toggleSection = (status: Status, isCollapsed: boolean) => {
-    const next = new Set(collapsed);
-    if (isCollapsed) next.delete(status);
-    else next.add(status);
-    writeCollapsedSections(
-      typeof window === "undefined" ? null : window.localStorage,
-      teamId,
-      next,
-    );
-    setCollapsedState({ teamId, collapsed: next });
-    if (isCollapsed) {
-      setExpandedState({ teamId, expanded: new Set(expanded).add(status) });
-    }
+  const [showAllDone, setShowAllDone] = useState(false);
+  // One card per piece of work: a card's newest task stands for it (a review, a send-back).
+  const assigned = onePerCard(
+    latestTakeovers(tasks.filter((task) => task.assignedBy !== undefined)),
+  );
+  const cardOf = (task: WorkspaceTask) =>
+    task.card === undefined ? undefined : cards?.get(task.card);
+  const columnOf = (task: WorkspaceTask): BoardColumn => {
+    const status = displayStatus(task, stoppedTaskIds);
+    if (status === "stopped" && task.returned !== true) return "needs-you";
+    return cardOf(task)?.stage ?? boardColumn(status);
   };
-  const assigned = tasks.filter((task) => task.assignedBy !== undefined);
-  if (assigned.length === 0) {
-    return (
-      <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
-        <div className="max-w-xs">
-          <ListChecksIcon className="mx-auto size-7 text-muted-foreground" />
-          <p className="mt-2 text-xs font-medium">
-            <T>No tasks handed out yet</T>
-          </p>
-          <p className="mt-1 text-3xs leading-relaxed text-muted-foreground">
-            {deputyName === null
-              ? gt("When the team's lead hands work to a member, it shows up here.")
-              : gt("When @{name} hands work to a member, it shows up here.", {
-                  name: deputyName,
-                })}
-          </p>
-        </div>
-      </div>
-    );
-  }
+  // An empty team still shows its board, with how cards get onto it.
+  const emptyHint =
+    assigned.length > 0
+      ? null
+      : deputyName === null
+        ? gt("No cards yet. The team's lead puts work in To do, then hands it to a member.")
+        : gt("No cards yet. @{name} puts work in To do, then hands it to a member.", {
+            name: deputyName,
+          });
 
   const byId = new Map(members.map((member) => [member.id, member]));
   const titleById = new Map(tasks.map((task) => [task.id, task.title]));
@@ -234,7 +156,7 @@ export function TeamTasksPanel({
     (task) => displayStatus(task, stoppedTaskIds) === "stopped",
   ).length;
   const finished = assigned.filter(isFinished).length;
-  const filtered = assigned.filter(
+  const shown = assigned.filter(
     (task) =>
       (memberId === null || task.agentId === memberId) &&
       (filter === "all" ||
@@ -243,16 +165,76 @@ export function TeamTasksPanel({
         (filter === "stopped" && displayStatus(task, stoppedTaskIds) === "stopped") ||
         (filter === "finished" && isFinished(task))),
   );
-  // The Queue tab lists tasks in the order they will be given out; the Tasks tab keeps its
-  // status sections. A queued task from before queues existed goes after the managed ones.
-  const shown =
-    filter === "queue"
-      ? [
-          ...orderWaiting(filtered),
-          ...filtered.filter((task) => isWaiting(task) && !isWaitingInQueue(task)),
-        ]
-      : filtered;
   const waitingForTeam = orderWaiting(assigned);
+
+  const cardsIn = (column: BoardColumn): ReadonlyArray<WorkspaceTask> => {
+    const cards = shown.filter((task) => columnOf(task) === column);
+    switch (column) {
+      // To do lists tasks in the order they will be given out; a queued task from before queues
+      // existed goes after the managed ones.
+      case "todo":
+        return [
+          ...orderWaiting(cards),
+          ...cards.filter((task) => isWaiting(task) && !isWaitingInQueue(task)),
+        ];
+      case "working":
+      case "checking":
+        return cards;
+      case "needs-you":
+      case "done":
+        return [...cards].sort(newestFinishedFirst);
+    }
+  };
+  // The full board while nothing is filtered; a filter keeps only the columns it matches.
+  const columns = BOARD_COLUMNS.flatMap((column) => {
+    const cards = cardsIn(column);
+    return filter === "all" || cards.length > 0 ? [{ column, cards }] : [];
+  });
+
+  const renderCard = (task: WorkspaceTask) => (
+    <TaskCard
+      key={task.id}
+      card={cardOf(task)}
+      parentTitle={(() => {
+        const parent = cardOf(task)?.parent;
+        return parent === undefined ? undefined : cards?.get(parent)?.title;
+      })()}
+      displayStatus={displayStatus(task, stoppedTaskIds)}
+      task={task}
+      environmentId={environmentId}
+      // A queued task is held by the manager until a member takes it.
+      owner={
+        isWaitingInQueue(task) || task.returned === true ? null : (byId.get(task.agentId) ?? null)
+      }
+      poolNames={(task.queue?.pool ?? []).flatMap((id) => {
+        const name = byId.get(id)?.name;
+        return name === undefined ? [] : [name];
+      })}
+      excludeNames={(task.queue?.exclude ?? []).flatMap((id) => {
+        const name = byId.get(id)?.name;
+        return name === undefined ? [] : [name];
+      })}
+      from={task.assignedBy === undefined ? null : (byId.get(task.assignedBy) ?? null)}
+      dependsOnTitles={(task.dependsOn ?? []).map((id) => titleById.get(id) ?? id)}
+      onSend={readOnly || isWaitingInQueue(task) ? undefined : () => onSendTask(task)}
+      onComplete={readOnly || onCompleteTask === undefined ? undefined : () => onCompleteTask(task)}
+      onReturn={
+        readOnly || onReturnTask === undefined || task.card === undefined || task.returned === true
+          ? undefined
+          : () => onReturnTask(task)
+      }
+      queueControls={
+        onQueueOps === undefined || readOnly || !isWaitingInQueue(task) ? undefined : (
+          <QueueControls
+            task={task}
+            queue={waitingForTeam}
+            members={members.filter((member) => member.id !== managerId)}
+            onOps={onQueueOps}
+          />
+        )
+      }
+    />
+  );
 
   return (
     <div
@@ -272,8 +254,13 @@ export function TeamTasksPanel({
               className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
             >
               <div
-                className="h-full rounded-full bg-success transition-[width]"
-                style={{ width: `${Math.round((done / assigned.length) * 100)}%` }}
+                className={cn(
+                  "h-full rounded-full transition-[width]",
+                  STATUS_PALETTE.done.dotClass,
+                )}
+                style={{
+                  width: `${assigned.length === 0 ? 0 : Math.round((done / assigned.length) * 100)}%`,
+                }}
               />
             </div>
           </div>
@@ -331,114 +318,102 @@ export function TeamTasksPanel({
         ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3">
-        {shown.length === 0 ? (
-          <p className="py-8 text-center text-3xs text-muted-foreground">
-            {filter === "queue" ? (
-              <T>Nothing is waiting in the queue.</T>
-            ) : (
-              <T>No tasks match this filter.</T>
-            )}
-          </p>
-        ) : (
-          STATUS_ORDER.map((status) => {
-            const group = shown.filter((task) => displayStatus(task, stoppedTaskIds) === status);
-            if (group.length === 0) return null;
-            // In progress and waiting keep their order (the queue order for waiting).
-            const ordered =
-              status === "running" || status === "queued"
-                ? group
-                : [...group].sort(newestFinishedFirst);
-            const Icon = STATUS_ICON[status];
-            const label = messages(STATUS_LABEL[status]);
-            // Done starts collapsed only when it is large; a choice the user made always wins.
-            const startsCollapsed =
-              status === "completed" && group.length > DONE_COLLAPSE_THRESHOLD;
-            const isCollapsed = startsCollapsed
-              ? collapsed.has(status) || !expanded.has(status)
-              : collapsed.has(status);
-            const regionId = `${headingId}-${status}`;
+      {emptyHint === null ? null : (
+        <p className="flex shrink-0 items-center gap-1.5 px-3 pt-3 text-3xs text-muted-foreground">
+          <ListChecksIcon aria-hidden className="size-3.5" />
+          {emptyHint}
+        </p>
+      )}
+      {shown.length === 0 && filter !== "all" ? (
+        <p className="py-8 text-center text-3xs text-muted-foreground">
+          {filter === "queue" ? (
+            <T>Nothing is waiting in the queue.</T>
+          ) : (
+            <T>No tasks match this filter.</T>
+          )}
+        </p>
+      ) : (
+        <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto px-3 py-3">
+          {columns.map(({ column, cards }) => {
+            const label = messages(BOARD_COLUMN_LABEL[column]);
+            const capped =
+              column === "done" && !showAllDone && cards.length > DONE_COLLAPSE_THRESHOLD;
+            const visible = capped ? cards.slice(0, DONE_COLLAPSE_THRESHOLD) : cards;
             return (
-              <section key={status} aria-label={label}>
-                <h3 id={regionId}>
-                  <button
-                    type="button"
-                    aria-expanded={!isCollapsed}
-                    aria-controls={`${regionId}-tasks`}
-                    onClick={() => toggleSection(status, isCollapsed)}
-                    className={cn(
-                      "mb-1.5 flex items-center gap-1.5 rounded px-0.5 text-4xs font-semibold uppercase tracking-widest text-muted-foreground hover:text-foreground",
-                      isCollapsed && "mb-0",
-                    )}
-                  >
-                    <ChevronDownIcon
-                      aria-hidden
-                      className={cn("size-3 transition-transform", isCollapsed && "-rotate-90")}
-                    />
-                    <Icon className={cn("size-3", STATUS_TONE[status])} />
-                    {label}
-                    <span className="tabular-nums">{group.length}</span>
-                  </button>
+              <section
+                key={column}
+                aria-label={label}
+                data-column={column}
+                className="flex min-h-0 min-w-52 flex-1 basis-0 flex-col rounded-xl bg-muted/40"
+              >
+                <h3 className="flex shrink-0 items-center gap-1.5 px-2.5 pt-2 pb-1.5 text-4xs font-semibold uppercase tracking-widest text-muted-foreground">
+                  {label}
+                  <span className="rounded-full bg-muted px-1.5 py-px tabular-nums text-foreground">
+                    {cards.length}
+                  </span>
                 </h3>
-                {isCollapsed ? null : (
-                  <ul id={`${regionId}-tasks`} className="space-y-1.5">
-                    {ordered.map((task) => (
-                      <TaskCard
-                        key={task.id}
-                        displayStatus={displayStatus(task, stoppedTaskIds)}
-                        task={task}
-                        // A queued task is held by the manager until a member takes it.
-                        owner={isWaitingInQueue(task) ? null : (byId.get(task.agentId) ?? null)}
-                        poolNames={(task.queue?.pool ?? []).flatMap((id) => {
-                          const name = byId.get(id)?.name;
-                          return name === undefined ? [] : [name];
-                        })}
-                        excludeNames={(task.queue?.exclude ?? []).flatMap((id) => {
-                          const name = byId.get(id)?.name;
-                          return name === undefined ? [] : [name];
-                        })}
-                        from={
-                          task.assignedBy === undefined ? null : (byId.get(task.assignedBy) ?? null)
-                        }
-                        dependsOnTitles={(task.dependsOn ?? []).map(
-                          (id) => titleById.get(id) ?? id,
-                        )}
-                        onSend={
-                          readOnly || isWaitingInQueue(task) ? undefined : () => onSendTask(task)
-                        }
-                        onComplete={
-                          readOnly || onCompleteTask === undefined
-                            ? undefined
-                            : () => onCompleteTask(task)
-                        }
-                        queueControls={
-                          onQueueOps === undefined ||
-                          readOnly ||
-                          !isWaitingInQueue(task) ? undefined : (
-                            <QueueControls
-                              task={task}
-                              queue={waitingForTeam}
-                              members={members.filter((member) => member.id !== managerId)}
-                              onOps={onQueueOps}
-                            />
-                          )
-                        }
-                      />
-                    ))}
-                  </ul>
-                )}
+                <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5">
+                  {cards.length === 0 ? (
+                    <p className="px-1 py-3 text-center text-4xs text-muted-foreground/70">
+                      {column === "checking" ? <T>Nothing to check yet</T> : <T>Nothing here</T>}
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5">{visible.map(renderCard)}</ul>
+                  )}
+                  {capped ? (
+                    <button
+                      type="button"
+                      className="mt-1.5 w-full rounded-md py-1 text-4xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                      onClick={() => setShowAllDone(true)}
+                    >
+                      {gt("Show all {count}", { count: cards.length })}
+                    </button>
+                  ) : null}
+                </div>
               </section>
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
     </div>
   );
 }
 
+/** The branch a member's session works on, read from its thread. */
+function MemberBranch({
+  environmentId,
+  threadId,
+}: {
+  environmentId: string | undefined;
+  threadId: string | undefined;
+}) {
+  const ref =
+    environmentId === undefined || threadId === undefined
+      ? null
+      : scopeThreadRef(environmentId as EnvironmentId, threadId as ThreadId);
+  const branch = useQuietThreadShell(ref)?.branch ?? null;
+  if (branch === null || branch === "") return null;
+  return (
+    <span className="flex min-w-0 items-center gap-0.5 font-mono">
+      <GitBranchIcon aria-hidden className="size-2.5 shrink-0" />
+      <span className="truncate">{branch}</span>
+    </span>
+  );
+}
+
+/** Keeps each card's newest task, so a card shows once however many tasks it went through. */
+function onePerCard(tasks: ReadonlyArray<WorkspaceTask>): ReadonlyArray<WorkspaceTask> {
+  const newest = new Map<number, string>();
+  for (const task of tasks) if (task.card !== undefined) newest.set(task.card, task.id);
+  return tasks.filter((task) => task.card === undefined || newest.get(task.card) === task.id);
+}
+
 function TaskCard({
+  card,
+  parentTitle,
   displayStatus: shownStatus,
   task,
+  environmentId,
   owner,
   poolNames,
   excludeNames,
@@ -446,11 +421,18 @@ function TaskCard({
   dependsOnTitles,
   onSend,
   onComplete,
+  onReturn,
   queueControls,
 }: {
+  /** The board card the task stands for, when it has one. */
+  card?: BoardCard | undefined;
+  /** The title of the card this one is part of, such as a brief handed to several members. */
+  parentTitle?: string | undefined;
   /** The status the card shows; a held stopped run reads stopped, though its task is running. */
   displayStatus: Status;
   task: WorkspaceTask;
+  environmentId: string | undefined;
+  /** Who works on it; null while it waits in the queue for a member. */
   owner: WorkspaceAgent | null;
   /** Who may take a queued task; empty means any member. */
   poolNames: ReadonlyArray<string>;
@@ -460,32 +442,66 @@ function TaskCard({
   dependsOnTitles: ReadonlyArray<string>;
   onSend: (() => void) | undefined;
   onComplete?: (() => void) | undefined;
+  /** Takes the card back to To do; absent where it cannot be. */
+  onReturn?: (() => void) | undefined;
   /** The user's edit buttons for a task still waiting in the queue. */
   queueControls?: ReactNode;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const [open, setOpen] = useState(false);
-  const Icon = STATUS_ICON[shownStatus];
   const result = task.result.trim();
   const workSoFar = (task.workSoFar ?? "").trim();
   const finished = shownStatus !== "running";
   const time = formatTime(finished ? task.finishedAt : task.startedAt);
+  // Grey until someone is on it, pulsing while they work, then needs you, failed or done.
+  const tone = taskStatusTone(shownStatus);
+  // A card reads as the work it stands for, not as its latest step ("Review card #2").
+  const { issue, rest } = splitIssueNumber(card?.title ?? task.title);
+  // The branch is the member's current one, so it only says something while they are on this.
+  const showBranch = shownStatus === "running" || shownStatus === "stopped";
   return (
-    <li className="rounded-xl border border-border bg-card px-3 py-2.5 shadow-xs">
-      <div className="flex items-start gap-2.5">
-        <Icon
-          className={cn(
-            "mt-0.5 size-4 shrink-0",
-            STATUS_TONE[shownStatus],
-            shownStatus === "running" &&
-              "motion-safe:animate-status-spin motion-reduce:animate-none",
-          )}
+    <li
+      className="rounded-lg border border-border bg-card px-2.5 py-2 shadow-xs"
+      data-status={shownStatus}
+    >
+      <div className="flex items-start gap-2">
+        <span
+          role="img"
+          aria-label={messages(STATUS_LABEL[shownStatus])}
+          data-tone={tone}
+          className={cn("mt-1 size-2 shrink-0 rounded-full", statusDotClass(tone))}
         />
         <div className="min-w-0 flex-1">
-          <p className="line-clamp-2 text-xs leading-relaxed">{task.title}</p>
+          {card?.parent === undefined ? null : (
+            <p className="truncate text-4xs text-muted-foreground">
+              {`↳ #${card.parent}`}
+              {parentTitle === undefined ? null : ` ${parentTitle}`}
+            </p>
+          )}
+          <p className="line-clamp-2 text-xs leading-relaxed">
+            {card === undefined ? null : (
+              <span className="me-1 font-mono font-medium text-muted-foreground">{`#${card.number}`}</span>
+            )}
+            {issue === null ? null : (
+              <span className="me-1 font-mono text-muted-foreground">{issue}</span>
+            )}
+            {rest}
+          </p>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-4xs text-muted-foreground">
+            {card === undefined || card.children.length === 0 ? null : (
+              <span className="font-mono">
+                {gt("{count} sub-cards", { count: card.children.length })}
+              </span>
+            )}
             {owner === null ? null : (
-              <span className="flex items-center gap-1 font-medium text-foreground">
+              <span
+                data-assignee
+                className={cn(
+                  "flex items-center gap-1 font-medium text-foreground",
+                  tone === "running" && STATUS_PALETTE.running.textClass,
+                )}
+              >
                 <AgentAvatar
                   name={owner.name}
                   color={owner.color}
@@ -495,6 +511,9 @@ function TaskCard({
                 @{owner.name}
               </span>
             )}
+            {owner !== null && showBranch ? (
+              <MemberBranch environmentId={environmentId} threadId={owner.threadId} />
+            ) : null}
             {task.queue === undefined || !isWaitingInQueue(task) ? null : (
               <>
                 <span className="rounded bg-muted px-1 font-mono text-foreground">
@@ -538,33 +557,50 @@ function TaskCard({
             </p>
           )}
         </div>
-        {task.status === "queued" && onSend !== undefined ? (
-          <Button
-            aria-label={gt("Send this task to {name}", { name: owner?.name ?? "" })}
-            size="xs"
-            variant="outline"
-            onClick={onSend}
-          >
-            <SendIcon className="size-3" />
-            <T>Send</T>
-          </Button>
-        ) : null}
-        {(shownStatus === "running" || shownStatus === "stopped") && onComplete !== undefined ? (
-          <Button
-            aria-label={gt("Mark task as done")}
-            size="xs"
-            variant="outline"
-            onClick={onComplete}
-          >
-            <CircleCheckIcon className="size-3" />
-            <T>Mark done</T>
-          </Button>
-        ) : null}
       </div>
+      {(task.status === "queued" && onSend !== undefined) ||
+      ((shownStatus === "running" || shownStatus === "stopped") && onComplete !== undefined) ||
+      (shownStatus !== "completed" && shownStatus !== "queued" && onReturn !== undefined) ? (
+        <div className="mt-1.5 flex flex-wrap justify-end gap-1">
+          {task.status === "queued" && onSend !== undefined ? (
+            <Button
+              aria-label={gt("Send this task to {name}", { name: owner?.name ?? "" })}
+              size="xs"
+              variant="outline"
+              onClick={onSend}
+            >
+              <SendIcon className="size-3" />
+              <T>Send</T>
+            </Button>
+          ) : null}
+          {(shownStatus === "running" || shownStatus === "stopped") && onComplete !== undefined ? (
+            <Button
+              aria-label={gt("Mark task as done")}
+              size="xs"
+              variant="outline"
+              onClick={onComplete}
+            >
+              <CircleCheckIcon className="size-3" />
+              <T>Mark done</T>
+            </Button>
+          ) : null}
+          {shownStatus !== "completed" && shownStatus !== "queued" && onReturn !== undefined ? (
+            <Button
+              aria-label={gt("Take this card back to To do")}
+              size="xs"
+              variant="outline"
+              onClick={onReturn}
+            >
+              <Undo2Icon className="size-3" />
+              <T>Return</T>
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {queueControls}
       {finished && result.length > 0 ? (
         // What the member answered, folded to a few lines until opened.
-        <div className="mt-2 ps-6.5">
+        <div className="mt-2 ps-4">
           <p
             className={cn(
               "whitespace-pre-wrap rounded-lg bg-muted/50 px-2.5 py-2 text-3xs leading-relaxed text-muted-foreground",
@@ -585,7 +621,7 @@ function TaskCard({
         </div>
       ) : null}
       {task.status === "stopped" && workSoFar.length > 0 ? (
-        <div className="mt-2 ps-6.5">
+        <div className="mt-2 ps-4">
           <p className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
             <T>Work so far</T>
           </p>
@@ -658,7 +694,12 @@ function QueueAddForm({
             kind: "add",
             key: key.trim() === "" ? queueKeyFromTitle(task) : key.trim(),
             task,
-            ...(member === undefined ? {} : { to: [member.name] }),
+            // Left on Manual, the card waits in To do until someone hands it out.
+            ...(member !== undefined
+              ? { to: [member.name] }
+              : memberId === "any"
+                ? { to: ["any"] }
+                : {}),
             ...(excluded === undefined ? {} : { exclude: [excluded.name] }),
             ...(urgent ? { urgent: true } : {}),
             ...(afterKeys.length === 0 ? {} : { after: afterKeys }),
@@ -690,7 +731,8 @@ function QueueAddForm({
         value={memberId}
         onChange={(event) => setMemberId(event.target.value)}
       >
-        <option value="">{gt("Any member")}</option>
+        <option value="">{gt("Manual (no auto)")}</option>
+        <option value="any">{gt("Any member")}</option>
         {members.map((option) => (
           <option key={option.id} value={option.id}>
             @{option.name}
@@ -760,7 +802,7 @@ function QueueControls({
     fallbackMember;
   const sendTo = sendMember?.id ?? "";
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-1 ps-6.5 text-4xs">
+    <div className="mt-2 flex flex-wrap items-center gap-1 ps-4 text-4xs">
       <Button
         size="xs"
         variant="ghost"
@@ -801,27 +843,35 @@ function QueueControls({
         <select
           aria-label={gt("Who may take {key}", { key })}
           className="h-6 rounded-md border border-border bg-background px-1 text-3xs"
-          value={pool ?? (excluded === undefined ? "" : `except:${excluded}`)}
+          value={
+            pool ??
+            (excluded !== undefined
+              ? `except:${excluded}`
+              : task.queue?.manual === true
+                ? ""
+                : "any")
+          }
           onChange={(event) => {
             const value = event.target.value;
             const exceptMember = value.startsWith("except:")
               ? members.find((candidate) => candidate.id === value.slice("except:".length))
               : undefined;
             const member =
-              exceptMember === undefined && value !== ""
+              exceptMember === undefined && value !== "" && value !== "any"
                 ? members.find((candidate) => candidate.id === value)
                 : undefined;
             onOps([
               {
                 kind: "edit",
                 key,
-                to: member === undefined ? [] : [member.name],
+                to: member !== undefined ? [member.name] : value === "any" ? ["any"] : [],
                 exclude: exceptMember === undefined ? [] : [exceptMember.name],
               },
             ]);
           }}
         >
-          <option value="">{gt("Any member")}</option>
+          <option value="">{gt("Manual (no auto)")}</option>
+          <option value="any">{gt("Any member")}</option>
           {members.map((member) => (
             <option key={member.id} value={member.id}>
               @{member.name}
