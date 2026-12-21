@@ -5,6 +5,8 @@ import {
   linkMemberMentions,
   splitMemberMentions,
   withoutLeadingMention,
+  cardMentionNumber,
+  linkCardMentions,
 } from "./teamChatMentions";
 import type { WorkspaceMessage } from "./types";
 
@@ -67,5 +69,19 @@ describe("handoffsBeforeAnswer", () => {
     const answer = message("answer", { senderId: "agent-8", final: true });
     const other = message("other", { senderId: "agent-5", final: true });
     expect(handoffsBeforeAnswer([answer, other]).map((m) => m.id)).toEqual(["answer", "other"]);
+  });
+});
+
+describe("card #N in the team chat", () => {
+  it("links cards on the board, but not issue numbers, unknown cards or code", () => {
+    const linked = linkCardMentions(
+      "Review card #5 (issue #565); card #9 is gone. `card #5`",
+      new Set([5]),
+    );
+    expect(linked).toBe(
+      "Review [card #5](t3-context://v1/team-card/5) (issue #565); card #9 is gone. `card #5`",
+    );
+    expect(cardMentionNumber({ kind: "team-card", contextId: "5" })).toBe(5);
+    expect(cardMentionNumber({ kind: "team-member", contextId: "5" })).toBe(null);
   });
 });
