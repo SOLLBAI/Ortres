@@ -5,7 +5,7 @@
  * than a slow one, instead of the team waiting on the slowest.
  */
 
-import { isCancelOnlyTask, memberHeldAfterFailure, sameTeamWork } from "@ortres/shared/teamWork";
+import { isCancelOnlyTask, memberHeldAfterFailure, sameCardWork } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
@@ -164,7 +164,7 @@ export function runningWorkOwner(
       !isWaitingInQueue(candidate) &&
       (candidate.status === "running" || candidate.status === "queued") &&
       members.some((member) => member.id === candidate.agentId) &&
-      sameTeamWork(candidate.title, work),
+      sameCardWork(candidate, work),
   );
   return task === undefined ? undefined : members.find((member) => member.id === task.agentId);
 }
@@ -231,7 +231,7 @@ export function applyQueueOps(
   for (const stale of tasks.filter(
     (task) => isWaitingInQueue(task) && task.queue?.groupId === input.groupId,
   )) {
-    if (settledTitles.some((done) => sameTeamWork(done.title, stale.title))) {
+    if (settledTitles.some((done) => sameCardWork(done, stale.title))) {
       tasks = tasks.filter((task) => task.id !== stale.id);
       notes.push(
         msg("Dropped {key} from the queue: that work is already running or done.", {
@@ -293,7 +293,7 @@ export function applyQueueOps(
         (task) =>
           isWaitingInQueue(task) &&
           task.queue?.groupId === input.groupId &&
-          sameTeamWork(task.title, op.task),
+          sameCardWork(task, op.task),
       );
       if (twin?.queue !== undefined) {
         notes.push(

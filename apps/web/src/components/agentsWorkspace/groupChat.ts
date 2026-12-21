@@ -474,13 +474,20 @@ export interface TeamHandoff {
   readonly worktree?: boolean;
   /** Why the server refused it, when it did ("Kilo Code 9 is already working on …"). */
   readonly reason?: string;
+  /** Handed out with others under one shared brief (a team_send message), its parent card. */
+  readonly batch?: WorkspaceTask["cardBatch"];
 }
 
 /** The tool calls first, then any lines of a hand-off block (for harnesses without the tool). */
 function handoffLines(
   text: string,
   handoffs: ReadonlyArray<TeamHandoff>,
-): ReadonlyArray<{ readonly name: string; readonly title: string; readonly worktree?: boolean }> {
+): ReadonlyArray<{
+  readonly name: string;
+  readonly title: string;
+  readonly worktree?: boolean;
+  readonly batch?: WorkspaceTask["cardBatch"];
+}> {
   return [
     ...handoffs.flatMap((handoff) => {
       const name = handoff.to.trim().replace(/^@/, "").trim();
@@ -491,6 +498,7 @@ function handoffLines(
           name,
           title,
           ...(handoff.worktree === undefined ? {} : { worktree: handoff.worktree }),
+          ...(handoff.batch === undefined ? {} : { batch: handoff.batch }),
         },
       ];
     }),
@@ -511,9 +519,15 @@ export function taskAssignments(
   readonly agentId: string;
   readonly title: string;
   readonly worktree?: boolean;
+  readonly batch?: WorkspaceTask["cardBatch"];
 }> {
   const byName = new Map(members.map((member) => [member.name.trim().toLowerCase(), member.id]));
-  const out: Array<{ agentId: string; title: string; worktree?: boolean }> = [];
+  const out: Array<{
+    agentId: string;
+    title: string;
+    worktree?: boolean;
+    batch?: WorkspaceTask["cardBatch"];
+  }> = [];
   for (const line of handoffLines(text, handoffs)) {
     const agentId = byName.get(line.name.toLowerCase());
     if (agentId !== undefined) {
@@ -521,6 +535,7 @@ export function taskAssignments(
         agentId,
         title: line.title,
         ...(line.worktree === undefined ? {} : { worktree: line.worktree }),
+        ...(line.batch === undefined ? {} : { batch: line.batch }),
       });
     }
   }
@@ -2214,7 +2229,17 @@ export function settleGroupRequest(
   // message's other lines as a shared brief written once.
   const handoffs: ReadonlyArray<TeamHandoff> = [
     ...(input.handoffs ?? []),
-    ...(input.sends ?? []).flatMap((send) => teamSendTasks(send.message).tasks),
+    // Several lines under one brief are one piece of work: the brief gets a parent card.
+    ...(input.sends ?? []).flatMap((send, index) => {
+      const { brief, tasks } = teamSendTasks(send.message);
+      if (tasks.length < 2) return tasks;
+      const title =
+        brief
+          .split("\n")
+          .find((line) => line.trim() !== "")
+          ?.trim() ?? tasks.map((task) => `@${task.to}`).join(", ");
+      return tasks.map((task) => ({ ...task, batch: { key: `${request.id}:${index}`, title } }));
+    }),
   ];
   const asked =
     input.succeeded && group !== undefined ? taskAssignments(input.text, others, handoffs) : [];
@@ -2428,6 +2453,7 @@ export function settleGroupRequest(
           assignedBy: request.agentId,
           depth,
           ...(assignment.worktree === undefined ? {} : { worktree: assignment.worktree }),
+          ...(assignment.batch === undefined ? {} : { cardBatch: assignment.batch }),
           // The work the assigner was itself asked for, so it can report back up the chain.
           ...(request.handoffTaskId === undefined ? {} : { parentTaskId: request.handoffTaskId }),
         }));
@@ -3089,11 +3115,11 @@ function teamSnapshot(input: {
               input.stoppedTaskIds?.has(task.id) === true
                 ? "stopped, waits for the user to press Continue or Dismiss"
                 : task.status;
-            return `- ${taskHeadline(task.title)} -> @${assignee?.name ?? task.agentId} (${status})`;
+            return `- ${task.card === undefined ? "" : `card #${task.card}: `}${taskHeadline(task.title)} -> @${assignee?.name ?? task.agentId} (${status})`;
           }),
           ...notHandedOn.slice(0, 20).map((task) => {
             const assignee = everyone.find((member) => member.id === task.agentId);
-            return `- ${taskHeadline(task.title)} -> @${assignee?.name ?? task.agentId} (failed, not handed on yet: hand it to a free member)`;
+            return `- ${task.card === undefined ? "" : `card #${task.card}: `}${taskHeadline(task.title)} -> @${assignee?.name ?? task.agentId} (failed, not handed on yet: hand it to a free member)`;
           }),
         ].join("\n");
   const mode = [
@@ -3167,6 +3193,7 @@ function teamRules(input: {
         : "A task you can do yourself, do yourself: hand part of it on only when that part is large and someone you may hand to fits it better. Finished work goes on to the next step your workflow links you to (such as a reviewer) without waiting for the manager to send it there."
     }`,
     `- To tell members something (a question, a blocker, or finished work for the next step in the workflow), call the team_send tool: @name each member who should get it${input.isDeputy ? ", or @all for every member" : "; you may mention only members you may hand work to, and whoever asked you"}. Set \`reply\` to the id shown in front of the message you answer (such as #m4f2a9c) instead of quoting it.`,
+    "- Every task is a card on the team's board (card #N in your task list). To hand on, retry or review the work of a card, name it in the task as `card #N`: one member holds a card at a time. Work several members do side by side, such as variants of one thing, is a card each; never name one card for all of them.",
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",
     "- When you hand work off, do not do it yourself in the same reply; just say whom you asked. When someone asks you, reply to them with the result only.",
   ].join("\n");
