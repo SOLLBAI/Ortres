@@ -14,6 +14,13 @@
 
 use serde::{Deserialize, Serialize};
 
+fn deserialize_present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
 /// `PullRequestState`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -137,7 +144,11 @@ impl PullRequestMergeMethod {
 pub struct PullRequestLabel {
     pub name: String,
     pub color: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present"
+    )]
     pub description: Option<Option<String>>,
 }
 
@@ -266,11 +277,21 @@ pub struct PullRequestThreadComment {
     pub body: String,
     #[serde(rename = "createdAt")]
     pub created_at: String,
-    #[serde(rename = "editedAt", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "editedAt",
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present"
+    )]
     pub edited_at: Option<Option<String>>,
     pub url: Option<String>,
     /// The review that posted the comment, so a link to a review with no text finds its comments.
-    #[serde(rename = "reviewUrl", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "reviewUrl",
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present"
+    )]
     pub review_url: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reactions: Option<Vec<PullRequestReaction>>,
