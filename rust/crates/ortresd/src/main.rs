@@ -129,8 +129,12 @@ mod forge {
         pub mod server_git_lab_auth_status;
         #[path = "server_git_lab_merge_request_json/mod.rs"]
         pub mod server_git_lab_merge_request_json;
+        #[path = "server_git_lab_merge_request_json/decode_json_result.rs"]
+        pub mod server_git_lab_merge_request_json_decode_json_result;
         #[path = "server_git_lab_merge_request_json/effect_result.rs"]
         pub mod server_git_lab_merge_request_json_effect_result;
+        #[path = "server_git_lab_merge_request_json/pull_request_checks_state.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_checks_state;
         #[path = "server_git_lab_merge_request_json/pull_request_label.rs"]
         pub mod server_git_lab_merge_request_json_pull_request_label;
         pub mod shared_icon;
@@ -151,6 +155,9 @@ mod forge {
     pub mod issue_tracker_vikunja {
         pub mod server_vikunja_api;
         pub mod shared_issue_url;
+    }
+    pub mod secret_provider_definitions {
+        pub mod registry;
     }
     pub mod secret_provider_onepassword {
         pub mod shared_definition;
@@ -268,6 +275,7 @@ mod provider {
     pub mod harness_discovery;
     pub mod drivers {
         pub mod claude_executable;
+        pub mod claude_home;
         pub mod claude_skill_dispatch;
         #[path = "codex_home_layout/mod.rs"]
         pub mod codex_home_layout;
