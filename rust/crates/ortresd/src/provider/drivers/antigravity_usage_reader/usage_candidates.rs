@@ -88,11 +88,9 @@ pub fn number_at(fields: &ProtoFields, key: u64) -> i64 {
 
 pub fn text_at(fields: &ProtoFields, key: u64) -> String {
     match fields.get(&key).and_then(|values| values.first()) {
-        Some(ProtoValue::Bytes(bytes)) => {
-            String::from_utf8(bytes.clone())
-                .map(|text| js_trim(&text).to_string())
-                .unwrap_or_default()
-        }
+        Some(ProtoValue::Bytes(bytes)) => String::from_utf8(bytes.clone())
+            .map(|text| js_trim(&text).to_string())
+            .unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -133,10 +131,10 @@ pub fn is_concrete_model(model: &str) -> bool {
         return false;
     }
     // /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/
-    if let Some(rest) = model.strip_prefix("gemini-3-flash-") {
-        if rest == "a" || rest == "b" || rest == "agent" || rest == "agent-a" || rest == "agent-b" {
-            return false;
-        }
+    if let Some(rest) = model.strip_prefix("gemini-3-flash-")
+        && (rest == "a" || rest == "b" || rest == "agent" || rest == "agent-a" || rest == "agent-b")
+    {
+        return false;
     }
     true
 }
@@ -175,7 +173,7 @@ pub fn model_id_name(model_id: i64) -> Option<&'static str> {
         1320 => "gemini-3.8-flash-low",
         1322 => "gemini-3.8-flash-tiered",
         1402 => "claude-opus-5-5",
-        1417 | 1418 | 1419 => "gemini-4-argon",
+        1417..=1419 => "gemini-4-argon",
         1537 => "gemini-pro-orchestrator-neon",
         _ => return None,
     })
@@ -185,11 +183,7 @@ pub fn model_id_name(model_id: i64) -> Option<&'static str> {
 pub fn antigravity_rate_model(model: &str) -> String {
     // /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/ -> "gemini-3.5-flash"
     if let Some(rest) = model.strip_prefix("gemini-3-flash-")
-        && (rest == "a"
-            || rest == "b"
-            || rest == "agent"
-            || rest == "agent-a"
-            || rest == "agent-b")
+        && (rest == "a" || rest == "b" || rest == "agent" || rest == "agent-a" || rest == "agent-b")
     {
         return "gemini-3.5-flash".to_string();
     }
@@ -201,7 +195,14 @@ pub fn antigravity_rate_model(model: &str) -> String {
     }
     // /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator)$/
     const SUFFIXES: [&str; 9] = [
-        "extra-low", "low", "medium", "high", "tiered", "control", "thinking", "agent",
+        "extra-low",
+        "low",
+        "medium",
+        "high",
+        "tiered",
+        "control",
+        "thinking",
+        "agent",
         "orchestrator",
     ];
     let base = SUFFIXES
@@ -229,21 +230,10 @@ pub fn with_rate_model(mut record: UsageRecord) -> UsageRecord {
 
 /// `rememberModel` (part 1, lines 179–182).
 pub fn remember_model(models: &mut HashMap<i64, Option<String>>, id: i64, model: Option<String>) {
-    let previous = models.get(&id).cloned().flatten();
-    let had_previous = models.contains_key(&id);
-    let next = if !had_previous || previous.as_deref() == model.as_deref() {
-        model
-    } else {
-        model.clone()
-    };
-    // Conflict (previous defined and different) becomes null.
-    let next = if had_previous
-        && models.get(&id).cloned().flatten().is_some()
-        && models.get(&id).cloned().flatten() != model
-    {
-        None
-    } else {
-        next
+    let next = match models.get(&id) {
+        None => model,
+        Some(previous) if previous == &model => model,
+        Some(_) => None,
     };
     models.insert(id, next);
 }
@@ -281,8 +271,10 @@ pub fn usage_candidates(
                 let matches = |metadata: &Metadata| model_id == 0 || metadata.model_id == model_id;
                 let model = if matches(entry) && !entry.model.is_empty() {
                     entry.model.clone()
-                } else if generation.is_some_and(|generation| matches(generation)) {
-                    generation.map(|generation| generation.model.clone()).unwrap_or_default()
+                } else if generation.is_some_and(matches) {
+                    generation
+                        .map(|generation| generation.model.clone())
+                        .unwrap_or_default()
                 } else {
                     String::new()
                 };
@@ -324,12 +316,9 @@ pub fn usage_candidates(
                     totals,
                     reported_cost_usd: None,
                     speed: "standard".to_string(),
-                    dedupe_key: keys
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            format!("antigravity:{session_id}:{source}:{index}:{usage_index}")
-                        }),
+                    dedupe_key: keys.first().cloned().unwrap_or_else(|| {
+                        format!("antigravity:{session_id}:{source}:{index}:{usage_index}")
+                    }),
                 };
                 records.push(UsageCandidate {
                     record,
@@ -391,19 +380,22 @@ pub struct ReadAntigravityUsageResult {
 }
 
 /// Filesystem slice for the walk (`FileSystem` + `stat` fingerprint pieces).
+#[allow(clippy::type_complexity)]
 pub struct UsageWalkDeps {
     pub read_database: Arc<
         dyn Fn(
                 String,
                 String,
                 i64,
-            ) -> Pin<Box<dyn Future<Output = Result<Option<ReadDatabaseResult>, String>> + Send>>
+            )
+                -> Pin<Box<dyn Future<Output = Result<Option<ReadDatabaseResult>, String>> + Send>>
             + Send
             + Sync,
     >,
     pub stat_fingerprint: Arc<dyn Fn(&str) -> Option<(i64, String)> + Send + Sync>,
     pub read_directory: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>> + Send
+        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>>
+            + Send
             + Sync,
     >,
     pub entry_type: Arc<dyn Fn(&str) -> Option<&'static str> + Send + Sync>,
@@ -431,7 +423,7 @@ fn find(groups: &mut [Group], mut index: usize) -> usize {
     root
 }
 
-fn merge(groups: &mut Vec<Group>, left: usize, right: usize) -> usize {
+fn merge(groups: &mut [Group], left: usize, right: usize) -> usize {
     let mut a = find(groups, left);
     let mut b = find(groups, right);
     if a == b {
@@ -449,11 +441,12 @@ fn merge(groups: &mut Vec<Group>, left: usize, right: usize) -> usize {
     };
     let first_is_target = target.owner < source.owner;
     let (best_model_is_source, best_time_is_source) = {
-        let best_model_is_source = if source.candidate.model_quality == target.candidate.model_quality {
-            !first_is_target
-        } else {
-            source.candidate.model_quality > target.candidate.model_quality
-        };
+        let best_model_is_source =
+            if source.candidate.model_quality == target.candidate.model_quality {
+                !first_is_target
+            } else {
+                source.candidate.model_quality > target.candidate.model_quality
+            };
         let best_time_is_source = source.candidate.timestamp_quality
             > target.candidate.timestamp_quality
             || (source.candidate.timestamp_quality == target.candidate.timestamp_quality
@@ -508,7 +501,6 @@ fn merge(groups: &mut Vec<Group>, left: usize, right: usize) -> usize {
         reasoning_tokens: i64::max(x.reasoning_tokens, y.reasoning_tokens),
     };
     target.candidate.record = record;
-    target.candidate.model = target.candidate.record.model.clone();
     target.candidate.timestamp_quality = best_timestamp_quality;
     target.candidate.model_quality = best_model_quality;
     target.owner = first_owner;
@@ -547,7 +539,7 @@ pub async fn read_antigravity_usage(
     deps: &UsageWalkDeps,
     conversations_directories: &str_or_vec::StrOrVec<'_>,
     since_ms: i64,
-    cache: Option<&mut HashMap<String, CachedDatabase>>,
+    mut cache: Option<&mut HashMap<String, CachedDatabase>>,
 ) -> ReadAntigravityUsageResult {
     let roots: Vec<String> = match conversations_directories {
         str_or_vec::StrOrVec::One(dir) => vec![(*dir).to_string()],
@@ -575,16 +567,6 @@ pub async fn read_antigravity_usage(
         )
         .await;
     }
-    if let Some(cache) = cache.as_deref() {
-        let stale: Vec<String> = cache
-            .keys()
-            .filter(|key| !visited.contains(*key))
-            .cloned()
-            .collect();
-        drop(cache);
-        // Re-acquire mutably through the caller's map.
-        let _ = stale;
-    }
     if let Some(cache_map) = cache {
         cache_map.retain(|key, _| visited.contains(key));
     }
@@ -592,7 +574,9 @@ pub async fn read_antigravity_usage(
     for (data, file_index) in &pending {
         for candidate in &data.candidates {
             let learned = models.get(&candidate.model_id).cloned().flatten();
-            let conflicted = models.get(&candidate.model_id).is_some_and(|value| value.is_none());
+            let conflicted = models
+                .get(&candidate.model_id)
+                .is_some_and(|value| value.is_none());
             let fallback = if conflicted {
                 None
             } else {
@@ -652,7 +636,7 @@ async fn walk_dir(
     models: &mut HashMap<i64, Option<String>>,
     pending: &mut Vec<(ReadDatabaseResult, usize)>,
     visited: &mut HashSet<String>,
-    cache: Option<&mut HashMap<String, CachedDatabase>>,
+    mut cache: Option<&mut HashMap<String, CachedDatabase>>,
 ) {
     let names = match (deps.read_directory)(directory.to_string()).await {
         Ok(names) => names,
@@ -664,12 +648,26 @@ async fn walk_dir(
     let mut names = names;
     names.sort();
     for name in names {
-        let path = PathBuf::from(directory).join(&name).to_string_lossy().into_owned();
+        let path = PathBuf::from(directory)
+            .join(&name)
+            .to_string_lossy()
+            .into_owned();
         let entry_type = (deps.entry_type)(&path);
         if entry_type == Some("Directory") {
-            walk_dir(deps, &path, root, files, errors, models, pending, visited, cache).await;
+            Box::pin(walk_dir(
+                deps,
+                &path,
+                root,
+                files,
+                errors,
+                models,
+                pending,
+                visited,
+                cache.as_deref_mut(),
+            ))
+            .await;
         } else if (entry_type == Some("File") || entry_type.is_none()) && name.ends_with(".db") {
-            match read_file_with_cache(deps, &path, visited, cache).await {
+            match read_file_with_cache(deps, &path, visited, cache.as_deref_mut()).await {
                 Ok(Some(data)) => {
                     for (id, model) in &data.models {
                         remember_model(models, *id, model.clone());
@@ -782,7 +780,7 @@ mod tests {
             model: "claude-opus-4-6".to_string(),
             model_id: 1026,
             timestamp_ms: None,
-            usages: vec![usage_text_fields(&[(11, "req-1")],)],
+            usages: vec![usage_text_fields(&[(11, "req-1")])],
         };
         let candidates = usage_candidates("s1", &[(1, generation.clone())], &[(1, step)], None, 0);
         // Zero-usage step entry skipped; step + generation candidates remain.
@@ -796,13 +794,13 @@ mod tests {
         assert_eq!(step_candidate.record.model, "gemini-3-flash-preview");
         assert_eq!(step_candidate.model_quality, 4);
         assert_eq!(step_candidate.timestamp_quality, 2);
-        assert_eq!(
-            step_candidate.record.dedupe_key,
-            "antigravity:s1:step:0:0"
-        );
+        assert_eq!(step_candidate.record.dedupe_key, "antigravity:s1:step:0:0");
         let generation_candidate = &candidates[1];
         assert_eq!(generation_candidate.keys, ["antigravity:11:req-1"]);
-        assert_eq!(generation_candidate.record.dedupe_key, "antigravity:11:req-1");
+        assert_eq!(
+            generation_candidate.record.dedupe_key,
+            "antigravity:11:req-1"
+        );
         assert_eq!(generation_candidate.timestamp_quality, 0);
     }
 
@@ -892,10 +890,14 @@ mod tests {
                         candidates: vec![UsageCandidate {
                             record: UsageRecord {
                                 session_id: "s1".to_string(),
-                                ..usage_record("", 1_700_000_000_000, UsageTotals {
-                                    uncached_input_tokens: 10,
-                                    ..Default::default()
-                                })
+                                ..usage_record(
+                                    "",
+                                    1_700_000_000_000,
+                                    UsageTotals {
+                                        uncached_input_tokens: 10,
+                                        ..Default::default()
+                                    },
+                                )
                             },
                             model_id: 1018,
                             model_quality: 0,
@@ -959,12 +961,30 @@ mod tests {
 
     #[test]
     fn rate_model_and_concrete_model_rules() {
-        assert_eq!(antigravity_rate_model("gemini-3.5-flash-medium"), "gemini-3.5-flash");
-        assert_eq!(antigravity_rate_model("gemini-3-flash"), "gemini-3-flash-preview");
-        assert_eq!(antigravity_rate_model("gemini-3-flash-a"), "gemini-3.5-flash");
-        assert_eq!(antigravity_rate_model("gemini-3.7-flash-safety-le"), "gemini-3.7-flash");
-        assert_eq!(antigravity_rate_model("gemini-pro-orchestrator-neon"), "gemini-4-neon");
-        assert_eq!(antigravity_rate_model("claude-sonnet-4-5"), "claude-sonnet-4-5");
+        assert_eq!(
+            antigravity_rate_model("gemini-3.5-flash-medium"),
+            "gemini-3.5-flash"
+        );
+        assert_eq!(
+            antigravity_rate_model("gemini-3-flash"),
+            "gemini-3-flash-preview"
+        );
+        assert_eq!(
+            antigravity_rate_model("gemini-3-flash-a"),
+            "gemini-3.5-flash"
+        );
+        assert_eq!(
+            antigravity_rate_model("gemini-3.7-flash-safety-le"),
+            "gemini-3.7-flash"
+        );
+        assert_eq!(
+            antigravity_rate_model("gemini-pro-orchestrator-neon"),
+            "gemini-4-neon"
+        );
+        assert_eq!(
+            antigravity_rate_model("claude-sonnet-4-5"),
+            "claude-sonnet-4-5"
+        );
         assert!(is_concrete_model("gemini-3.1-pro"));
         assert!(is_concrete_model("claude-opus-4-6"));
         assert!(!is_concrete_model("gemini-3-flash-a"));
