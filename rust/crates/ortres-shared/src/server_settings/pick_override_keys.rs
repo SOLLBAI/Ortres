@@ -15,7 +15,7 @@
 //! generated into `ortres-types` yet, so settings are modelled as JSON objects
 //! (`serde_json::Map`), matching the TS merge semantics field-for-field.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Map, Value};
 
@@ -442,7 +442,7 @@ pub fn apply_server_settings_patch(
                     && favorite.get("model").and_then(Value::as_str) == Some(model)
             };
             if change.get("favorite").and_then(Value::as_bool) == Some(true) {
-                if !favorites.iter().any(|f| matches(f)) {
+                if !favorites.iter().any(&matches) {
                     favorites.push(serde_json::json!({ "provider": provider, "model": model }));
                 }
             } else {
@@ -478,15 +478,20 @@ pub fn apply_server_settings_patch(
             .to_string();
         let last_used_at = record
             .get("lastUsedAt")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0);
+            .filter(|value| value.is_number())
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!(0));
         if let Some(existing) = usage.iter_mut().find(|entry| {
             entry.get("provider").and_then(Value::as_str) == Some(provider.as_str())
                 && entry.get("model").and_then(Value::as_str) == Some(model.as_str())
         }) {
-            let count = existing.get("count").and_then(Value::as_f64).unwrap_or(0.0);
+            let count = match existing.get("count") {
+                Some(value) if value.is_i64() => serde_json::json!(value.as_i64().unwrap_or(0) + 1),
+                Some(value) => serde_json::json!(value.as_f64().unwrap_or(0.0) + 1.0),
+                None => serde_json::json!(1),
+            };
             if let Some(object) = existing.as_object_mut() {
-                object.insert("count".to_string(), serde_json::json!(count + 1.0));
+                object.insert("count".to_string(), count);
                 object.insert("lastUsedAt".to_string(), serde_json::json!(last_used_at));
             }
         } else {
@@ -982,6 +987,7 @@ fn sync_background_aliases(next: &mut Map<String, Value>, activity: &Map<String,
             ("performance", "providerHealthRefreshInterval") => Some(Value::from(30_000)),
             (_, "automaticGitFetchInterval") => Some(Value::from(300_000)),
             (_, "providerHealthRefreshInterval") => Some(Value::from(120_000)),
+            _ => None,
         }
     };
     for key in ["automaticGitFetchInterval", "providerHealthRefreshInterval"] {
