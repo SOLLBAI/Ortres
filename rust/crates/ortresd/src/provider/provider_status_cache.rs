@@ -7,16 +7,319 @@
 //! `orderProviderSnapshots`, `isCachedProviderCorrelated`,
 //! `hydrateCachedProvider`, `resolveProviderStatusCachePath`,
 //! `readProviderStatusCache`, `writeProviderStatusCache`. Depends on the
-//! `atomicWrite` (#2110) and `envTrampoline` (#2113) ports. The generated
-//! `ServerProvider` comes from `ortres-types`; models are opaque JSON rows
-//! keyed by `slug`, mirroring the TS merge rules field-for-field.
+//! `atomicWrite` (#2110) and `envTrampoline` (#2113) ports. The local
+//! `ServerProvider` mirrors the schema fields this port reads and keeps unknown
+//! keys in `extra`, avoiding the heavyweight generated `ortres-types` crate in
+//! `ortresd`; models are opaque JSON rows keyed by `slug`, mirroring the TS
+//! merge rules field-for-field.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use ortres_types::server::{ServerProvider, ServerProviderInference, ServerProviderModelsItem};
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+fn deserialize_some<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub enum ServerProviderModelsItemBadge {
+    #[serde(rename = "new")]
+    New,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ServerProviderModelsItem {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub aliases: Option<Option<Vec<String>>>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub badge: Option<Option<ServerProviderModelsItemBadge>>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub capabilities: Option<Value>,
+    #[serde(rename = "isCustom")]
+    pub is_custom: bool,
+    #[serde(
+        rename = "isDefault",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub is_default: Option<Option<bool>>,
+    #[serde(
+        rename = "isLegacy",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub is_legacy: Option<Option<bool>>,
+    pub name: String,
+    #[serde(
+        rename = "shortName",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub short_name: Option<Option<String>>,
+    pub slug: String,
+    #[serde(
+        rename = "subProvider",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sub_provider: Option<Option<String>>,
+    #[serde(
+        rename = "supportsTextGeneration",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub supports_text_generation: Option<Option<bool>>,
+    #[serde(
+        rename = "unavailableReason",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub unavailable_reason: Option<Option<String>>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ServerProviderSkillsItem {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub description: Option<Option<String>>,
+    #[serde(
+        rename = "displayName",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display_name: Option<Option<String>>,
+    pub enabled: bool,
+    pub name: String,
+    pub path: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scope: Option<Option<String>>,
+    #[serde(
+        rename = "shortDescription",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub short_description: Option<Option<String>>,
+    #[serde(
+        rename = "userInvocable",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub user_invocable: Option<Option<bool>>,
+    #[serde(
+        rename = "userInvocationOnly",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub user_invocation_only: Option<Option<bool>>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ServerProviderSlashCommandsItemInput {
+    pub hint: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ServerProviderSlashCommandsItem {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub description: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub input: Option<Option<ServerProviderSlashCommandsItemInput>>,
+    pub name: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub enum ServerProviderInference {
+    #[serde(rename = "local")]
+    Local,
+    #[serde(rename = "cloud")]
+    Cloud,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub enum ServerProviderStatus {
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "warning")]
+    Warning,
+    #[serde(rename = "error")]
+    Error,
+    #[serde(rename = "disabled")]
+    Disabled,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub enum ServerProviderAuthStatus {
+    #[serde(rename = "authenticated")]
+    Authenticated,
+    #[serde(rename = "unauthenticated")]
+    Unauthenticated,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ServerProviderAuth {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub action: Option<Option<Value>>,
+    #[serde(
+        rename = "canLogout",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub can_logout: Option<Option<bool>>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub email: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub endpoint: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub label: Option<Option<String>>,
+    #[serde(
+        rename = "profileId",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub profile_id: Option<Option<String>>,
+    pub status: ServerProviderAuthStatus,
+    #[serde(
+        rename = "subscriptionSharing",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub subscription_sharing: Option<Option<bool>>,
+    #[serde(
+        rename = "type",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub type_: Option<Option<String>>,
+    #[serde(
+        rename = "workspaceId",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub workspace_id: Option<Option<String>>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ServerProvider {
+    pub auth: ServerProviderAuth,
+    #[serde(rename = "checkedAt")]
+    pub checked_at: String,
+    #[serde(
+        rename = "displayName",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display_name: Option<Option<String>>,
+    pub driver: String,
+    pub enabled: bool,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub inference: Option<ServerProviderInference>,
+    pub installed: bool,
+    #[serde(rename = "instanceId")]
+    pub instance_id: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub message: Option<Option<String>>,
+    pub models: Vec<ServerProviderModelsItem>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub skills: Option<Option<Vec<ServerProviderSkillsItem>>>,
+    #[serde(
+        rename = "slashCommands",
+        default,
+        deserialize_with = "deserialize_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub slash_commands: Option<Option<Vec<ServerProviderSlashCommandsItem>>>,
+    pub status: ServerProviderStatus,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub version: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
 
 /// `decodeProviderStatusCache` (`Schema.decodeUnknownEffect(fromJsonString(ServerProviderSchema))`).
 pub fn decode_provider_status_cache(json: &str) -> Result<ServerProvider, String> {
@@ -190,8 +493,11 @@ pub fn hydrate_cached_provider(
     hydrated.checked_at = cached_provider.checked_at.clone();
     hydrated.slash_commands = cached_provider.slash_commands.clone();
     hydrated.skills = cached_provider.skills.clone();
-    // The fallback message is dropped first; the cached message wins when present.
-    hydrated.message = cached_provider.message.clone();
+    // The fallback message is dropped first; the cached message wins when non-empty.
+    hydrated.message = match cached_provider.message {
+        Some(Some(message)) if !message.is_empty() => Some(Some(message)),
+        _ => None,
+    };
     hydrated
 }
 

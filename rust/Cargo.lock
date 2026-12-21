@@ -1965,7 +1965,6 @@ dependencies = [
  "ortres-protocol",
  "ortres-shared",
  "ortres-store",
- "ortres-types",
  "p256",
  "pretty_assertions",
  "regex",
