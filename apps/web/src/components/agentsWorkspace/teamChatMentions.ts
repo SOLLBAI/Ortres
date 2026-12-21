@@ -75,6 +75,24 @@ export function memberMentionId(reference: {
   return reference.kind === MEMBER_MENTION_KIND ? reference.contextId : null;
 }
 
+/**
+ * The members @mentioned in a reply, in order and once each. Mentions in code (a ```tasks block,
+ * `inline code`) are not counted: those are hand-off lines or quoted text, not someone being told.
+ */
+export function mentionedMemberIds(
+  text: string,
+  members: ReadonlyArray<Member>,
+): ReadonlyArray<string> {
+  const ids: string[] = [];
+  text.split(/(```[\s\S]*?```|`[^`\n]*`)/u).forEach((part, index) => {
+    if (index % 2 === 1) return;
+    for (const piece of splitMemberMentions(part, members)) {
+      if (piece.memberId !== undefined && !ids.includes(piece.memberId)) ids.push(piece.memberId);
+    }
+  });
+  return ids;
+}
+
 /** Plain text split into its parts, each @mention of a member as its own part. */
 export function splitMemberMentions(
   text: string,

@@ -49,7 +49,12 @@ export interface WorkspaceAgent {
   /** Sessions it left for a new one, oldest first; archived once idle (see retiredSessions). */
   readonly pastSessions?: ReadonlyArray<WorkspacePastSession>;
   /** Replies to its hand-offs posted since its last turn; they go in front of the next one. */
-  readonly pendingReplies?: ReadonlyArray<{ readonly fromName: string; readonly text: string }>;
+  readonly pendingReplies?: ReadonlyArray<{
+    readonly fromName: string;
+    readonly text: string;
+    /** It reached this member as an @mention, not as a reply to work it handed out. */
+    readonly mention?: { readonly depth: number };
+  }>;
   /**
    * Tasks whose results it already heard in a final-summary turn, so a late reply to the same
    * round does not build that summary again (see inboxTurn).

@@ -32,6 +32,7 @@ import {
 } from "./stoppedRecovery";
 import { retireSession } from "./retiredSessions";
 import { CANCEL_TOOL, runCancels, type TeamCancel } from "./teamCancel";
+import { mentionedMemberIds } from "./teamChatMentions";
 import { isGroupDeleted } from "./teamDeletion";
 import {
   applyMermaidWorkflow,
@@ -648,6 +649,20 @@ export function inboxTurn(
   );
   if (agent === undefined || (agent.pendingReplies ?? []).length === 0) return null;
   if (isAgentBusy(state, agentId)) return null;
+  const pending = agent.pendingReplies ?? [];
+  if (pending.every((reply) => reply.mention !== undefined)) {
+    const names = [...new Set(pending.map((reply) => `@${reply.fromName}`))].join(", ");
+    return {
+      groupId,
+      agentId,
+      text: [
+        `[${names} mentioned you in the team chat]`,
+        "Act on it only if it needs you: answer a question, or do the work if it is yours along the workflow. If nothing here needs you, call the team_silent tool and write nothing else. No acknowledgements.",
+      ].join("\n"),
+      depth: Math.max(...pending.map((reply) => reply.mention?.depth ?? 0)),
+      stillWorking: false,
+    };
+  }
   // Work is still out while a task, anything handed on from it, or its take-over has not been
   // answered at the end of the chain.
   const openTask = (task: WorkspaceTask, seen: Set<string>): WorkspaceTask | null => {
@@ -904,6 +919,22 @@ function roundResults(
     `Tasks: ${finished.length - failed} done${failed === 0 ? "" : `, ${failed} failed`}.`,
     ...finished.map(line),
   ].join("\n");
+}
+
+/** The turns that wake the members a settled reply @mentioned (see settleGroupRequest). */
+export function mentionTurns(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
+  requestId: string,
+  options: InboxOptions = {},
+): ReadonlyArray<InboxTurn> {
+  const request = (state.groupRequests ?? []).find((candidate) => candidate.id === requestId);
+  if (request === undefined) return [];
+  return state.agents.flatMap((agent) => {
+    if (agent.groupId !== request.groupId || agent.id === request.agentId) return [];
+    if (!(agent.pendingReplies ?? []).some((reply) => reply.mention !== undefined)) return [];
+    const turn = inboxTurn(state, agent.id, request.groupId, options);
+    return turn === null ? [] : [turn];
+  });
 }
 
 /** After a member answers a hand-off, the turn that has whoever asked act on the reply. */
@@ -2461,6 +2492,44 @@ export function settleGroupRequest(
         final: true,
         ...(autoApply ? { workflowApplied: true } : {}),
       };
+  // Like a person in a group chat, a posted reply tells every member it @mentions, besides whoever
+  // asked; only members linked to the sender in the workflow (or above it on its task) are told.
+  const mentioned =
+    final === null || silent || !input.succeeded || group === undefined
+      ? []
+      : mentionedMemberIds(input.text, others).filter(
+          (id) => id !== askedBy && !assigned.some((task) => task.agentId === id),
+        );
+  const mentionTooDeep = mentioned.length > 0 && depth > limit;
+  const mentionTold = mentionTooDeep ? [] : mentioned.filter((id) => reachableIds.has(id));
+  const mentionNames = (ids: ReadonlyArray<string>) =>
+    ids.map((id) => `@${others.find((member) => member.id === id)?.name ?? id}`).join(", ");
+  const notLinked = mentioned.filter((id) => !reachableIds.has(id));
+  const mentionNotes: ReadonlyArray<WorkspaceMessage> = [
+    ...(notLinked.length === 0
+      ? []
+      : [
+          note(
+            msg("Not told: @{from} is not linked to {names} in the team workflow.", {
+              from: sender?.name ?? "",
+              names: mentionNames(notLinked),
+            }),
+          ),
+        ]),
+    ...(mentionTooDeep && notLinked.length < mentioned.length
+      ? [
+          note(
+            msg(
+              "Not told: this request already went through {count} hand-offs, the team's limit, so {names} were not woken.",
+              {
+                count: limit,
+                names: mentionNames(mentioned.filter((id) => reachableIds.has(id))),
+              },
+            ),
+          ),
+        ]
+      : []),
+  ];
   const base =
     autoApply && workflow !== null
       ? applyMermaidWorkflow(state, {
@@ -2574,6 +2643,16 @@ export function settleGroupRequest(
           ],
         };
       }
+      if (mentionTold.includes(candidate.id)) {
+        // Read with its next turn, or woken for it when free (see mentionTurns).
+        return {
+          ...candidate,
+          pendingReplies: [
+            ...(candidate.pendingReplies ?? []),
+            { fromName: replier?.name ?? "", text: input.text, mention: { depth } },
+          ],
+        };
+      }
       if (candidate.id === managerAlsoTold) {
         return {
           ...candidate,
@@ -2613,6 +2692,7 @@ export function settleGroupRequest(
         ...stopNote,
         ...stoppedNote,
         ...notSent,
+        ...mentionNotes,
         ...queued.notes.map(note),
       ],
     },
