@@ -3513,6 +3513,7 @@
   "338ce4267d4f180c": "Te necesita ({count})",
   "d25661576338fcf0": "Te necesita",
   "8cf699ae75fd8067": "Fijados",
+  "3b141ee9131d6651": "New session with {name}",
   "b68fbfe147a44ae5": "Mostrar las sesiones de {name}",
   "2505752d9ff64bc2": "Ocultar las sesiones de {name}",
   "724e1548843b4d2e": "Elimina en {time}",
@@ -3525,10 +3526,21 @@
   "2a3c29b646342f39": "Crear un equipo",
   "f45b68373847f582": "Crear un solo agente",
   "ace321db77dc9a2b": "Ningún agente coincide",
+  "8f26e3a2605b17dc": "New session",
   "7a8ec4ce7cf50dc7": "Eliminado recientemente",
   "237bda686939f8fc": "En espera de eliminación permanente",
   "f510356291976f4f": "Deshacer",
   "1b7c524fccf06537": "Te necesita",
+  "c0126ad89176ae69": "{name}'s sessions",
+  "29b99b6828ed8295": "Sesión nueva",
+  "31e3e8d137ca1b40": "Mostrar {count} más",
+  "43c5fbd02c6f330a": "Mostrar menos",
+  "adf954f13cf322a0": "Could not start the session",
+  "4b900a03942b1151": "What should {name} work on?",
+  "02af338d7b3c0808": "Message {name}",
+  "0078db74d9b1bdaa": "Message {name}…",
+  "bb081b4501ebd5a7": "Send",
+  "c40a06a3670bebfc": "Main chat",
   "2a1419da20c2bb27": "En cola",
   "9756b09ffd8a55c6": "En curso",
   "669a775a7546b720": "@{deputy} Diseñe el flujo de trabajo de este equipo y escriba el mensaje del sistema de cada miembro. Integrantes: {members}. Responda con un diagrama de flujo de sirena en un ```bloque de sirena: use nombres de miembros como etiquetas de nodo; dibuje cada enlace como una flecha con lo que significa en su etiqueta: -->|delega|, -->|reporta a|, -->|luego| (espera), <-->|habla|; agregue \"en caso de éxito\", \"en caso de error\" o \"en caso de aprobación\" para las condiciones y \"N máximo\" en cualquier bucle. Para cada miembro, agregue líneas como \"%% indica a Nodo: qué posee, cómo funciona, qué devuelve\". Puede agregar miembros que el trabajo necesite.",
@@ -4100,7 +4112,6 @@
   "550e1e91212c98f2": "Mirar",
   "3d9761e81798fcd8": "Reanudar",
   "6848686ec40ee487": "Pausa",
-  "43c5fbd02c6f330a": "Mostrar menos",
   "3390ccb5fd19771c": "No se pudo guardar el perfil del agente",
   "db1ef6d7a82a48e2": "Perfil del agente actualizado",
   "5ed763b596297b52": "Guardado como perfil de agente {name}",
@@ -4196,7 +4207,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "en el ordenador que abrió esta página"],
+      "c": [
+        " ",
+        "en el ordenador que abrió esta página"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4208,7 +4222,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quien lo ejecute obtiene este acceso"],
+      "c": [
+        " ",
+        "· quien lo ejecute obtiene este acceso"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -5411,7 +5428,6 @@
   "de32074f2533fdb1": "Cargando repositorios...",
   "d06b245de9f82dbc": "Los repositorios aparecen aquí cuando este hilo los modifica.",
   "7909594ab2cece2c": "Este hilo aún no tiene worktrees de repositorio.",
-  "31e3e8d137ca1b40": "Mostrar {count} más",
   "bc4afae4a7710ea1": "Otros repositorios...",
   "91ca78c041783a3e": "Añadiendo un worktree de {name}...",
   "e89974d6fdbe5552": "Quitar de este hilo",
@@ -5898,7 +5914,6 @@
   "717498f2abb43bfe": "Abrir la conversación original",
   "81cbd4ade23efc77": "Abrir bifurcación",
   "c026ded437a942ee": "en {environment}",
-  "29b99b6828ed8295": "Sesión nueva",
   "42606de8b5a5e786": "Traspaso de contexto pendiente",
   "4d765811334b8edf": "Traspaso de contexto",
   "54915723f9384a19": [

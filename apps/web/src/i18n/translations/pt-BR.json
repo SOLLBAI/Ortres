@@ -3513,6 +3513,7 @@
   "338ce4267d4f180c": "Precisa de você ({count})",
   "d25661576338fcf0": "Precisa de você",
   "8cf699ae75fd8067": "Fixadas",
+  "3b141ee9131d6651": "New session with {name}",
   "b68fbfe147a44ae5": "Mostrar sessões de {name}",
   "2505752d9ff64bc2": "Ocultar sessões de {name}",
   "724e1548843b4d2e": "Exclui em {time}",
@@ -3525,10 +3526,21 @@
   "2a3c29b646342f39": "Criar uma equipe",
   "f45b68373847f582": "Criar um agente",
   "ace321db77dc9a2b": "Nenhum agente corresponde",
+  "8f26e3a2605b17dc": "New session",
   "7a8ec4ce7cf50dc7": "Excluído recentemente",
   "237bda686939f8fc": "Aguardando exclusão permanente",
   "f510356291976f4f": "Desfazer",
   "1b7c524fccf06537": "Precisa de você",
+  "c0126ad89176ae69": "{name}'s sessions",
+  "29b99b6828ed8295": "Nova sessão",
+  "31e3e8d137ca1b40": "Mostrar mais {count}",
+  "43c5fbd02c6f330a": "Mostrar menos",
+  "adf954f13cf322a0": "Could not start the session",
+  "4b900a03942b1151": "What should {name} work on?",
+  "02af338d7b3c0808": "Message {name}",
+  "0078db74d9b1bdaa": "Message {name}…",
+  "bb081b4501ebd5a7": "Send",
+  "c40a06a3670bebfc": "Main chat",
   "2a1419da20c2bb27": "Na fila",
   "9756b09ffd8a55c6": "Em andamento",
   "669a775a7546b720": "@{deputy} Por favor, crie o fluxo de trabalho desta equipe e escreva o prompt do sistema de cada membro. Membros: {members}. Responda com um fluxograma Mermaid em um bloco ```mermaid: use nomes de membros como rótulos de nós; desenhe cada link como uma seta com o que significa em seu rótulo: -->|delegates|, -->|reports to|, -->|then| (espera), <-->|fala|; adicione \"em caso de sucesso\", \"em caso de falha\" ou \"em aprovação\" para condições e \"max N\" em qualquer loop. Para cada membro, adicione linhas como \"%% Prompt Node: o que possui, como funciona, o que devolve\". Você pode adicionar membros de acordo com as necessidades do trabalho.",
@@ -4100,7 +4112,6 @@
   "550e1e91212c98f2": "Assistir",
   "3d9761e81798fcd8": "Retomar",
   "6848686ec40ee487": "Pausa",
-  "43c5fbd02c6f330a": "Mostrar menos",
   "3390ccb5fd19771c": "Não foi possível salvar o perfil do agente",
   "db1ef6d7a82a48e2": "Perfil do agente atualizado",
   "5ed763b596297b52": "Salvo como perfil de agente {name}",
@@ -4196,7 +4207,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "no computador que abriu esta página"],
+      "c": [
+        " ",
+        "no computador que abriu esta página"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4208,7 +4222,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quem executar recebe este acesso"],
+      "c": [
+        " ",
+        "· quem executar recebe este acesso"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -5411,7 +5428,6 @@
   "de32074f2533fdb1": "Carregando repositórios...",
   "d06b245de9f82dbc": "Os repositórios aparecem aqui quando esta thread os altera.",
   "7909594ab2cece2c": "Esta thread ainda não tem worktrees de repositório.",
-  "31e3e8d137ca1b40": "Mostrar mais {count}",
   "bc4afae4a7710ea1": "Outros repositórios...",
   "91ca78c041783a3e": "Adicionando um worktree de {name}...",
   "e89974d6fdbe5552": "Remover desta thread",
@@ -5898,7 +5914,6 @@
   "717498f2abb43bfe": "Abrir a conversa de origem",
   "81cbd4ade23efc77": "Abrir fork",
   "c026ded437a942ee": "em {environment}",
-  "29b99b6828ed8295": "Nova sessão",
   "42606de8b5a5e786": "Transferência de contexto pendente",
   "4d765811334b8edf": "Transferência de contexto",
   "54915723f9384a19": [

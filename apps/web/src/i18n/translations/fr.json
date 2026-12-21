@@ -3513,6 +3513,7 @@
   "338ce4267d4f180c": "Requiert ton action ({count})",
   "d25661576338fcf0": "Requiert ton action",
   "8cf699ae75fd8067": "Épinglés",
+  "3b141ee9131d6651": "New session with {name}",
   "b68fbfe147a44ae5": "Afficher les sessions de {name}",
   "2505752d9ff64bc2": "Masquer les sessions de {name}",
   "724e1548843b4d2e": "Supprime dans {time}",
@@ -3525,10 +3526,21 @@
   "2a3c29b646342f39": "Créer une équipe",
   "f45b68373847f582": "Créer un seul agent",
   "ace321db77dc9a2b": "Aucun agent ne correspond",
+  "8f26e3a2605b17dc": "New session",
   "7a8ec4ce7cf50dc7": "Récemment supprimé",
   "237bda686939f8fc": "En attente de suppression définitive",
   "f510356291976f4f": "Annuler",
   "1b7c524fccf06537": "Requiert ton action",
+  "c0126ad89176ae69": "{name}'s sessions",
+  "29b99b6828ed8295": "Nouvelle session",
+  "31e3e8d137ca1b40": "Afficher {count} de plus",
+  "43c5fbd02c6f330a": "Afficher moins",
+  "adf954f13cf322a0": "Could not start the session",
+  "4b900a03942b1151": "What should {name} work on?",
+  "02af338d7b3c0808": "Message {name}",
+  "0078db74d9b1bdaa": "Message {name}…",
+  "bb081b4501ebd5a7": "Send",
+  "c40a06a3670bebfc": "Main chat",
   "2a1419da20c2bb27": "En file d’attente",
   "9756b09ffd8a55c6": "En cours",
   "669a775a7546b720": "@{deputy} Veuillez concevoir le flux de travail de cette équipe et rédiger l'invite système de chaque membre. Membres : {members}. Répondez avec un organigramme Mermaid dans un bloc ```mermaid : utilisez les noms de membres comme étiquettes de nœuds ; dessinez chaque lien sous forme de flèche avec ce qu'il signifie sur son étiquette : -->|délégués|, -->|rapports à|, -->|puis| (attend), <-->|parle|; ajoutez \"en cas de succès\", \"en cas d'échec\" ou \"sur approbation\" pour les conditions et \"max N\" sur n'importe quelle boucle. Pour chaque membre, ajoutez des lignes telles que \"%% prompt Node : ce qu'il possède, comment il fonctionne, ce qu'il rend\". Vous pouvez ajouter des membres selon les besoins du travail.",
@@ -4100,7 +4112,6 @@
   "550e1e91212c98f2": "Montre",
   "3d9761e81798fcd8": "Reprendre",
   "6848686ec40ee487": "Pause",
-  "43c5fbd02c6f330a": "Afficher moins",
   "3390ccb5fd19771c": "Impossible d'enregistrer le profil de l'agent",
   "db1ef6d7a82a48e2": "Profil d'agent mis à jour",
   "5ed763b596297b52": "Enregistré en tant que profil d'agent {name}",
@@ -4196,7 +4207,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"],
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4208,7 +4222,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quiconque l’exécute obtient cet accès"],
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -5412,7 +5429,6 @@
   "de32074f2533fdb1": "Chargement des dépôts...",
   "d06b245de9f82dbc": "Les dépôts apparaissent ici dès que ce fil les modifie.",
   "7909594ab2cece2c": "Ce fil n’a pas encore de worktrees de dépôt.",
-  "31e3e8d137ca1b40": "Afficher {count} de plus",
   "bc4afae4a7710ea1": "Autres dépôts...",
   "91ca78c041783a3e": "Ajout d’un worktree de {name}...",
   "e89974d6fdbe5552": "Retirer de ce fil",
@@ -5899,7 +5915,6 @@
   "717498f2abb43bfe": "Ouvrir la conversation source",
   "81cbd4ade23efc77": "Ouvrir le fork",
   "c026ded437a942ee": "sur {environment}",
-  "29b99b6828ed8295": "Nouvelle session",
   "42606de8b5a5e786": "Transfert de contexte en attente",
   "4d765811334b8edf": "Transfert de contexte",
   "54915723f9384a19": [

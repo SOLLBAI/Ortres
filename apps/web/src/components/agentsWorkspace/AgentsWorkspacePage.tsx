@@ -111,6 +111,7 @@ import type { WorkspaceTask } from "./types";
 import { teamAccessState } from "./executionMode";
 import { boardCards } from "./taskCards";
 import { withoutLeadingMention } from "./teamChatMentions";
+import { AgentSessionPane, type AgentSessionView } from "./AgentSessionPane";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
 type MiddleTab = "chat" | "workflow" | "tasks";
@@ -322,6 +323,7 @@ function AgentsWorkspaceLayout({
   const openAgentChat = (id: string) => {
     sessionOpening.clear();
     setViewedSessionAgentId(null);
+    setAgentSessionView(null);
     selectConversation({ kind: "agent", id });
     setMiddleTab("chat");
     // The sessions box lives in the list pane; opening one has to show the chat on phones.
@@ -332,6 +334,8 @@ function AgentsWorkspaceLayout({
    * composer: the team page is for watching, the team chat for talking.
    */
   const [viewedSessionAgentId, setViewedSessionAgentId] = useState<string | null>(null);
+  /** A lone agent's session in the main pane, or the blank chat that starts one. */
+  const [agentSessionView, setAgentSessionView] = useState<AgentSessionView | null>(null);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   const {
     project,
@@ -456,6 +460,7 @@ function AgentsWorkspaceLayout({
         status: candidate.status,
         favorite: candidate.favorite ?? false,
         groupId: candidate.groupId,
+        profileId: candidate.profileId,
         sessions: teamSessions(
           [candidate],
           visibleState.tasks,
@@ -637,6 +642,7 @@ function AgentsWorkspaceLayout({
       sessionOpening.clear();
     }
     selectConversation({ kind: "group", id: member.groupId });
+    setAgentSessionView(null);
     setViewedSessionAgentId(member.id);
     setMobilePane("chat");
   };
@@ -695,10 +701,28 @@ function AgentsWorkspaceLayout({
     }
     sessionOpening.clear();
     setViewedSessionAgentId(null);
+    setAgentSessionView(null);
     selectConversation({ kind: row.kind, id: row.id });
     setMiddleTab("chat");
     setMobilePane("chat");
   };
+  const openAgentSessionView = (agentId: string, view: AgentSessionView) => {
+    sessionOpening.clear();
+    setViewedSessionAgentId(null);
+    selectConversation({ kind: "agent", id: agentId });
+    setAgentSessionView(view);
+    setMobilePane("chat");
+  };
+  // A new session runs on the server that holds the agent's profile: this project's.
+  const sessionProjects = projectChoices.filter(
+    (choice) => choice.project.environmentId === project.environmentId,
+  );
+  const sessionProjectTitle = (shell: { environmentId: string; projectId: string }) =>
+    projectChoices.find(
+      (choice) =>
+        choice.project.environmentId === shell.environmentId &&
+        choice.project.id === shell.projectId,
+    )?.title ?? null;
 
   /**
    * Agent details opens in the create form's window over the team view, on the Settings tab
@@ -1058,6 +1082,20 @@ function AgentsWorkspaceLayout({
                   }
             }
             onRemoveFromTeam={readOnly ? undefined : (id) => workspace.removeAgentFromTeam(id)}
+            projectTitle={sessionProjectTitle}
+            selectedSessionThreadId={
+              agentSessionView?.kind === "thread" ? agentSessionView.threadId : null
+            }
+            onOpenAgentSession={(row, shell) =>
+              openAgentSessionView(row.id, {
+                kind: "thread",
+                environmentId: shell.environmentId,
+                threadId: shell.id,
+              })
+            }
+            onNewAgentSession={
+              readOnly ? undefined : (row) => openAgentSessionView(row.id, { kind: "new" })
+            }
             readOnly={readOnly}
           />
         </div>
@@ -1121,6 +1159,19 @@ function AgentsWorkspaceLayout({
               onCreateTeam={() => openCreate("type=team")}
               onBrowse={() => openCreate("type=team&template=software-dev")}
               readOnly={readOnly}
+            />
+          ) : agentSessionView !== null && agent !== null ? (
+            <AgentSessionPane
+              agent={agent}
+              view={agentSessionView}
+              projects={sessionProjects}
+              defaultProjectKey={selectedProjectKey}
+              modelLabel={modelLabelForSlug(providerOptions, agent.providerInstanceId, agent.model)}
+              onBack={() => openAgentChat(agent.id)}
+              onStarted={(environmentId, threadId) =>
+                setAgentSessionView({ kind: "thread", environmentId, threadId })
+              }
+              onLinkProfile={(profileId) => workspace.updateAgent(agent.id, { profileId })}
             />
           ) : (
             <>

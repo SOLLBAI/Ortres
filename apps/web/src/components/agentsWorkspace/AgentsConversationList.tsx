@@ -1,3 +1,4 @@
+import type { EnvironmentThreadShell } from "@ortres/client-runtime/state/models";
 import type { ContextMenuItem, ContextMenuSource } from "@ortres/contracts";
 import { T, useGT } from "gt-react";
 import {
@@ -20,6 +21,8 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AgentAvatar, StatusDot } from "./WorkspaceChrome";
+import { AgentSessionList } from "./AgentSessionList";
+import { agentSessionThreads } from "./agentSessions";
 import { TeamSessionsBox } from "./TeamSessionsBox";
 import { partitionPinnedRows } from "./conversationRows";
 import { cancelLongPress, consumeLongPress, startLongPress } from "./longPressContextMenu";
@@ -52,6 +55,8 @@ export interface ConversationRow {
   readonly sessions?: ReadonlyArray<TeamSession>;
   /** Set for a team or agent of another folder: opening it switches the page to that project. */
   readonly projectKey?: string;
+  /** Lone agents: the profile its sessions start with, which lists them under the row. */
+  readonly profileId?: string | undefined;
 }
 
 export interface DeletedConversationRow extends ConversationRow {
@@ -100,6 +105,10 @@ export function AgentsConversationList({
   onEditTeam,
   onDissolveTeam,
   onRemoveFromTeam,
+  projectTitle = () => null,
+  selectedSessionThreadId = null,
+  onOpenAgentSession,
+  onNewAgentSession,
   readOnly = false,
 }: {
   rows: ReadonlyArray<ConversationRow>;
@@ -121,6 +130,13 @@ export function AgentsConversationList({
   onEditTeam?: ((row: ConversationRow) => void) | undefined;
   onDissolveTeam?: ((row: ConversationRow) => void) | undefined;
   onRemoveFromTeam?: ((agentId: string) => void) | undefined;
+  /** The folder a session runs in, shown on its row. */
+  projectTitle?: (shell: EnvironmentThreadShell) => string | null;
+  /** The agent session open in the main pane, to mark its row. */
+  selectedSessionThreadId?: string | null;
+  onOpenAgentSession?: ((row: ConversationRow, shell: EnvironmentThreadShell) => void) | undefined;
+  /** Opens a blank chat that starts a new session with this agent. */
+  onNewAgentSession?: ((row: ConversationRow) => void) | undefined;
   readOnly?: boolean;
 }) {
   const gt = useGT();
@@ -167,15 +183,31 @@ export function AgentsConversationList({
     );
   };
 
+  const threadShells = useQuietThreadShells();
   const waitingThreadIds = new Set(
-    useQuietThreadShells()
+    threadShells
       .filter((shell) => shell.hasPendingApprovals || shell.hasPendingUserInput)
       .map((shell) => String(shell.id)),
   );
+  // Another folder's agent only opens there, so its sessions are listed in that folder.
+  const agentSessionsOf = (row: ConversationRow) =>
+    row.kind === "agent" && row.profileId !== undefined && row.projectKey === undefined
+      ? agentSessionThreads(threadShells, row.profileId)
+      : [];
+  const hasSessions = (row: ConversationRow) =>
+    (row.sessions !== undefined && row.sessions.length > 0) || agentSessionsOf(row).length > 0;
+  const canStartSession = (row: ConversationRow) =>
+    !readOnly &&
+    onNewAgentSession !== undefined &&
+    row.kind === "agent" &&
+    row.groupId === null &&
+    row.projectKey === undefined;
   const needsYou = (row: ConversationRow) =>
-    row.sessions?.some(
+    (row.sessions?.some(
       (session) => session.threadId !== null && waitingThreadIds.has(session.threadId),
-    ) ?? false;
+    ) ??
+      false) ||
+    agentSessionsOf(row).some((shell) => waitingThreadIds.has(String(shell.id)));
   const needsYouCount = rows.filter(needsYou).length;
 
   const needle = query.trim().toLowerCase();
@@ -240,7 +272,7 @@ export function AgentsConversationList({
         );
       }
     }
-    if (row.sessions !== undefined && row.sessions.length > 0) {
+    if (hasSessions(row)) {
       items.push({
         id: "sessions",
         label: sessionsHidden(row) ? gt("Show sessions") : gt("Hide sessions"),
@@ -464,7 +496,7 @@ export function AgentsConversationList({
                     aria-current={selected ? "true" : undefined}
                     className={cn(
                       "mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors",
-                      row.sessions !== undefined && row.sessions.length > 0 ? "pe-9" : "pe-2",
+                      canStartSession(row) ? "pe-16" : hasSessions(row) ? "pe-9" : "pe-2",
                       selected ? "bg-accent" : "hover:bg-accent/60",
                     )}
                     onClick={(event) => {
@@ -513,7 +545,28 @@ export function AgentsConversationList({
                     </span>
                     {needsYou(row) ? <NeedsYouPill /> : <StatusDot status={row.status} />}
                   </button>
-                  {row.sessions !== undefined && row.sessions.length > 0 ? (
+                  {canStartSession(row) ? (
+                    <div className="absolute end-8 top-3.5">
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              aria-label={gt("New session with {name}", { name: row.name })}
+                              size="icon-xs"
+                              variant="ghost-muted"
+                              onClick={() => onNewAgentSession?.(row)}
+                            />
+                          }
+                        >
+                          <PlusIcon className="size-3.5" />
+                        </TooltipTrigger>
+                        <TooltipPopup side="bottom">
+                          <T>New session</T>
+                        </TooltipPopup>
+                      </Tooltip>
+                    </div>
+                  ) : null}
+                  {hasSessions(row) ? (
                     <div className="absolute end-1.5 top-3.5">
                       <Button
                         aria-expanded={!sessionsHidden(row)}
@@ -550,6 +603,15 @@ export function AgentsConversationList({
                           : undefined
                       }
                       readOnly={readOnly || row.projectKey !== undefined}
+                    />
+                  )}
+                  {sessionsHidden(row) || onOpenAgentSession === undefined ? null : (
+                    <AgentSessionList
+                      agentName={row.name}
+                      sessions={agentSessionsOf(row)}
+                      projectTitle={projectTitle}
+                      selectedThreadId={selectedSessionThreadId}
+                      onOpen={(shell) => onOpenAgentSession(row, shell)}
                     />
                   )}
                 </div>

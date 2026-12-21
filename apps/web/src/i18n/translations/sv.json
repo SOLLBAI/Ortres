@@ -3513,6 +3513,7 @@
   "338ce4267d4f180c": "Behöver dig ({count})",
   "d25661576338fcf0": "Behöver dig",
   "8cf699ae75fd8067": "Fäst",
+  "3b141ee9131d6651": "New session with {name}",
   "b68fbfe147a44ae5": "Visa {name}s sessioner",
   "2505752d9ff64bc2": "Dölj {name}s sessioner",
   "724e1548843b4d2e": "Raderar i {time}",
@@ -3525,10 +3526,21 @@
   "2a3c29b646342f39": "Skapa ett team",
   "f45b68373847f582": "Skapa en agent",
   "ace321db77dc9a2b": "Inga agenter matchar",
+  "8f26e3a2605b17dc": "New session",
   "7a8ec4ce7cf50dc7": "Nyligen raderad",
   "237bda686939f8fc": "Väntar på permanent radering",
   "f510356291976f4f": "Ångra",
   "1b7c524fccf06537": "Behöver dig",
+  "c0126ad89176ae69": "{name}'s sessions",
+  "29b99b6828ed8295": "Ny session",
+  "31e3e8d137ca1b40": "Visa {count} till",
+  "43c5fbd02c6f330a": "Visa mindre",
+  "adf954f13cf322a0": "Could not start the session",
+  "4b900a03942b1151": "What should {name} work on?",
+  "02af338d7b3c0808": "Message {name}",
+  "0078db74d9b1bdaa": "Message {name}…",
+  "bb081b4501ebd5a7": "Send",
+  "c40a06a3670bebfc": "Main chat",
   "2a1419da20c2bb27": "I kö",
   "9756b09ffd8a55c6": "Pågår",
   "669a775a7546b720": "@{deputy} Vänligen utforma detta teams arbetsflöde och skriv varje medlems systemuppmaning. Medlemmar: {members}. Svara med ett Mermaid-flödesschema i ett ```sjöjungfrublock: använd medlemsnamn som nodetiketter; rita varje länk som en pil med vad den betyder på dess etikett: -->|delegater|, -->|rapporterar till|, -->|sedan| (väntar på), <-->|samtal|; lägg till \"vid framgång\", \"vid misslyckande\" eller \"vid godkännande\" för villkor och \"max N\" på valfri slinga. För varje medlem lägg till rader som \"%% prompt Node: vad den äger, hur den fungerar, vad den lämnar tillbaka\". Du kan lägga till medlemmar som arbetet behöver.",
@@ -4100,7 +4112,6 @@
   "550e1e91212c98f2": "Titta",
   "3d9761e81798fcd8": "Återuppta",
   "6848686ec40ee487": "Paus",
-  "43c5fbd02c6f330a": "Visa mindre",
   "3390ccb5fd19771c": "Det gick inte att spara agentprofilen",
   "db1ef6d7a82a48e2": "Agentprofilen uppdaterad",
   "5ed763b596297b52": "Sparad som agentprofil {name}",
@@ -4196,7 +4207,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "på datorn som öppnade den här sidan"],
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4208,7 +4222,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· den som kör den får den här åtkomsten"],
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -5412,7 +5429,6 @@
   "de32074f2533fdb1": "Läser in repon...",
   "d06b245de9f82dbc": "Repon visas här när den här tråden ändrar dem.",
   "7909594ab2cece2c": "Den här tråden har inga repo-worktrees än.",
-  "31e3e8d137ca1b40": "Visa {count} till",
   "bc4afae4a7710ea1": "Andra repon...",
   "91ca78c041783a3e": "Lägger till en worktree av {name}...",
   "e89974d6fdbe5552": "Ta bort från den här tråden",
@@ -5899,7 +5915,6 @@
   "717498f2abb43bfe": "Öppna källkonversation",
   "81cbd4ade23efc77": "Öppna fork",
   "c026ded437a942ee": "på {environment}",
-  "29b99b6828ed8295": "Ny session",
   "42606de8b5a5e786": "Kontextöverlämning väntar",
   "4d765811334b8edf": "Kontextöverlämning",
   "54915723f9384a19": [
