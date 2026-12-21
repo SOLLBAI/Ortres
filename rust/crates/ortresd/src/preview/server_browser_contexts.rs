@@ -13,12 +13,43 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::preview::preview_browser_host::sandbox_disabled;
+
+type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+type ContextCell = Arc<tokio::sync::OnceCell<Arc<dyn BrowserContextLike>>>;
+type BrowserCell = Arc<tokio::sync::OnceCell<Arc<dyn BrowserLike>>>;
+type ExecutableFinder = Arc<dyn Fn() -> BoxFuture<'static, Result<String, String>> + Send + Sync>;
+type Launcher = Arc<
+    dyn Fn(String) -> BoxFuture<'static, Result<Option<MovedExecutable>, String>> + Send + Sync,
+>;
+type Diagnoser =
+    Arc<dyn Fn(String, String) -> BoxFuture<'static, Result<String, String>> + Send + Sync>;
+type CdpSender = dyn Fn(&str, Option<Value>) -> BoxFuture<'static, Result<Value, String>>;
+type BrowserLauncher = Arc<
+    dyn Fn(LaunchOptions) -> BoxFuture<'static, Result<Arc<dyn BrowserLike>, String>> + Send + Sync,
+>;
+type PersistentLauncher = Arc<
+    dyn Fn(String, LaunchOptions) -> BoxFuture<'static, Result<Arc<dyn BrowserContextLike>, String>>
+        + Send
+        + Sync,
+>;
+type CdpConnector =
+    Arc<dyn Fn(String) -> BoxFuture<'static, Result<Arc<dyn BrowserLike>, String>> + Send + Sync>;
+type PathMaker = Arc<dyn Fn(String) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
+type PathRemover =
+    Arc<dyn Fn(String, bool) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
 
 /// `BADGE_STUB` (line 17): the in-page badge stub injected ahead of worker resume.
 pub const BADGE_STUB: &str = r#"if (typeof WorkerNavigator === "function") for (const name of ["setAppBadge", "clearAppBadge"]) WorkerNavigator.prototype[name] = () => Promise.resolve();"#;
@@ -29,11 +60,11 @@ pub trait CdpSession: Send + Sync {
         &'a self,
         method: &'a str,
         params: Option<Value>,
-    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
+    ) -> BoxFuture<'a, Result<Value, String>>;
     fn create_child_session(
         &self,
         args: &[Value],
-    ) -> Pin<Box<dyn Future<Output = Result<Arc<dyn CdpSession>, String>> + Send>>;
+    ) -> BoxFuture<'static, Result<Arc<dyn CdpSession>, String>>;
 }
 
 /// `stubWorkerBadges` (lines 27–52): wraps child-session creation so worker
@@ -48,26 +79,9 @@ pub fn stub_worker_badges(root: Option<Arc<dyn CdpSession>>) {
 /// `Options` (lines 54–71).
 pub struct ServerBrowserContextsOptions {
     pub profiles_dir: String,
-    pub executable: Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync>,
-    pub launcher: Option<
-        Arc<
-            dyn Fn(
-                    String,
-                ) -> Pin<Box<dyn Future<Output = Result<Option<MovedExecutable>, String>> + Send>>
-                + Send
-                + Sync,
-        >,
-    >,
-    pub diagnose: Option<
-        Arc<
-            dyn Fn(
-                    String,
-                    String,
-                ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
-                + Send
-                + Sync,
-        >,
-    >,
+    pub executable: ExecutableFinder,
+    pub launcher: Option<Launcher>,
+    pub diagnose: Option<Diagnoser>,
     pub env: Option<HashMap<String, String>>,
     /// Names Chrome in the browser's own user agent, which is all a service worker ever sends.
     pub chrome: ChromeIdentityInput,
@@ -76,10 +90,10 @@ pub struct ServerBrowserContextsOptions {
     pub on_context_close: Option<Arc<dyn Fn(String) + Send + Sync>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct MovedExecutable {
     pub path: String,
-    pub release: Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>,
+    pub release: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -258,10 +272,7 @@ fn regex_replace_headless_chrome(user_agent: &str, replacement: &str) -> String 
 
 /// `presentAsChrome` (lines 127–134): Browser.getVersion + UA override.
 pub async fn present_as_chrome(
-    cdp_send: &dyn Fn(
-        &str,
-        Option<Value>,
-    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>,
+    cdp_send: &CdpSender,
     host_platform: &str,
     host_arch: &str,
     host_release: &str,
@@ -277,7 +288,13 @@ pub async fn present_as_chrome(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    if let Some(identity) = chrome_identity(&product, &user_agent, host_platform, host_arch, host_release) {
+    if let Some(identity) = chrome_identity(
+        &product,
+        &user_agent,
+        host_platform,
+        host_arch,
+        host_release,
+    ) {
         cdp_send(
             "Emulation.setUserAgentOverride",
             Some(serde_json::to_value(&identity).unwrap_or(Value::Null)),
@@ -291,13 +308,13 @@ pub async fn present_as_chrome(
 pub trait BrowserContextLike: Send + Sync {
     fn id(&self) -> String;
     fn pages(&self) -> Vec<Arc<dyn BrowserPageLike>>;
-    fn close(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
-    fn new_page(&self) -> Pin<Box<dyn Future<Output = Result<Arc<dyn BrowserPageLike>, String>> + Send>>;
+    fn close(&self) -> BoxFuture<'static, Result<(), String>>;
+    fn new_page(&self) -> BoxFuture<'static, Result<Arc<dyn BrowserPageLike>, String>>;
     fn on_close(&self, callback: Arc<dyn Fn() + Send + Sync>);
 }
 
 pub trait BrowserPageLike: Send + Sync {
-    fn close(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+    fn close(&self) -> BoxFuture<'static, Result<(), String>>;
     fn on_close(&self, callback: Arc<dyn Fn() + Send + Sync>);
 }
 
@@ -305,36 +322,17 @@ pub trait BrowserLike: Send + Sync {
     fn new_context(
         &self,
         options: Option<Value>,
-    ) -> Pin<Box<dyn Future<Output = Result<Arc<dyn BrowserContextLike>, String>> + Send>>;
+    ) -> BoxFuture<'static, Result<Arc<dyn BrowserContextLike>, String>>;
     fn contexts(&self) -> Vec<Arc<dyn BrowserContextLike>>;
-    fn close(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+    fn close(&self) -> BoxFuture<'static, Result<(), String>>;
     fn on_disconnected(&self, callback: Arc<dyn Fn() + Send + Sync>);
 }
 
 /// Playwright surface injected into the service.
 pub struct PlaywrightDeps {
-    pub launch: Arc<
-        dyn Fn(
-                LaunchOptions,
-            ) -> Pin<Box<dyn Future<Output = Result<Arc<dyn BrowserLike>, String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub launch_persistent_context: Arc<
-        dyn Fn(
-                String,
-                LaunchOptions,
-            ) -> Pin<Box<dyn Future<Output = Result<Arc<dyn BrowserContextLike>, String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub connect_over_cdp: Arc<
-        dyn Fn(
-                String,
-            ) -> Pin<Box<dyn Future<Output = Result<Arc<dyn BrowserLike>, String>> + Send>>
-            + Send
-            + Sync,
-    >,
+    pub launch: BrowserLauncher,
+    pub launch_persistent_context: PersistentLauncher,
+    pub connect_over_cdp: CdpConnector,
     pub is_headless_product: Arc<dyn Fn(&str) -> bool + Send + Sync>,
 }
 
@@ -352,14 +350,9 @@ pub struct LaunchOptions {
 
 /// Filesystem slice for profile storage.
 pub struct ContextsFsDeps {
-    pub make_directory: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync,
-    >,
-    pub remove: Arc<
-        dyn Fn(String, bool) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync,
-    >,
+    pub make_directory: PathMaker,
+    pub remove: PathRemover,
 }
-
 pub const INCOGNITO_BROWSER_PROFILE_ID: &str = "incognito";
 
 const CLOSED_MESSAGE: &str = "The preview browser is closed.";
@@ -369,9 +362,9 @@ pub struct ServerBrowserContexts {
     options: ServerBrowserContextsOptions,
     playwright: Arc<PlaywrightDeps>,
     fs: Arc<ContextsFsDeps>,
-    contexts: Arc<Mutex<HashMap<String, Arc<tokio::sync::OnceCell<Arc<dyn BrowserContextLike>>>>>>,
-    clearing: Arc<Mutex<HashMap<String, Arc<tokio::sync::OnceCell<()>>>>>,
-    browser: Arc<Mutex<Option<Arc<tokio::sync::OnceCell<Arc<dyn BrowserLike>>>>>>,
+    contexts: Arc<Mutex<HashMap<String, ContextCell>>>,
+    clearing: Arc<Mutex<HashMap<String, Arc<tokio::sync::watch::Sender<bool>>>>>,
+    browser: Arc<Mutex<Option<BrowserCell>>>,
     closing: Arc<std::sync::atomic::AtomicBool>,
     idle_timer: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     pending_shared_contexts: Arc<std::sync::atomic::AtomicI64>,
@@ -426,11 +419,7 @@ impl ServerBrowserContexts {
         })
     }
 
-    async fn launch<A, F, Fut>(
-        &self,
-        executable: &str,
-        start: F,
-    ) -> Result<A, String>
+    async fn launch<A, F, Fut>(&self, executable: &str, start: F) -> Result<A, String>
     where
         F: FnOnce(String) -> Fut,
         Fut: Future<Output = Result<A, String>>,
@@ -457,12 +446,10 @@ impl ServerBrowserContexts {
         result
     }
 
-    fn browser_cell(&self) -> Arc<tokio::sync::OnceCell<Arc<dyn BrowserLike>>> {
-        let mut guard = self.browser.lock().expect("browser lock");
-        if guard.is_none() {
-            *guard = Some(Arc::new(tokio::sync::OnceCell::new()));
-        }
-        guard.clone().expect("browser cell")
+    fn browser_cell(&self) -> BrowserCell {
+        let mut guard = lock(&self.browser);
+        let cell = guard.get_or_insert_with(|| Arc::new(tokio::sync::OnceCell::new()));
+        Arc::clone(cell)
     }
 
     async fn shared_browser(&self) -> Result<Arc<dyn BrowserLike>, String> {
@@ -485,8 +472,10 @@ impl ServerBrowserContexts {
                 let cell_for_disconnect = Arc::clone(&cell);
                 let this_clone_cells = self.browser.clone();
                 browser.on_disconnected(Arc::new(move || {
-                    if let Ok(mut guard) = this_clone_cells.lock()
-                        && guard.as_ref().is_some_and(|current| Arc::ptr_eq(current, &cell_for_disconnect))
+                    let mut guard = lock(&this_clone_cells);
+                    if guard
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, &cell_for_disconnect))
                     {
                         *guard = None;
                     }
@@ -496,8 +485,11 @@ impl ServerBrowserContexts {
             })
             .await;
         if launched.is_err() {
-            let mut guard = self.browser.lock().expect("browser lock");
-            if guard.as_ref().is_some_and(|current| Arc::ptr_eq(current, &cell)) {
+            let mut guard = lock(&self.browser);
+            if guard
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &cell))
+            {
                 *guard = None;
             }
         }
@@ -514,11 +506,21 @@ impl ServerBrowserContexts {
         let result: Result<Arc<dyn BrowserContextLike>, String> = async {
             let browser = self.shared_browser().await?;
             let context = browser.new_context(options).await?;
-            let this = self;
             let launched_cell = self.browser_cell();
-            let context_for_close = Arc::clone(&context);
+            let idle_browser_ms = self.options.idle_browser_ms;
+            let closing = Arc::clone(&self.closing);
+            let pending = Arc::clone(&self.pending_shared_contexts);
+            let idle_timer = Arc::clone(&self.idle_timer);
+            let browser_cell = Arc::clone(&self.browser);
             context.on_close(Arc::new(move || {
-                let _ = (this.retire_when_idle(launched_cell.clone()), &context_for_close);
+                retire_when_idle(
+                    idle_browser_ms,
+                    &closing,
+                    &pending,
+                    &idle_timer,
+                    &browser_cell,
+                    launched_cell.clone(),
+                );
             }));
             Ok(context)
         }
@@ -526,55 +528,19 @@ impl ServerBrowserContexts {
         self.pending_shared_contexts
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         let cell = self.browser_cell();
-        self.retire_when_idle(cell);
+        retire_when_idle(
+            self.options.idle_browser_ms,
+            &self.closing,
+            &self.pending_shared_contexts,
+            &self.idle_timer,
+            &self.browser,
+            cell,
+        );
         result
     }
 
     fn clear_idle_timer(&self) {
-        if let Ok(mut guard) = self.idle_timer.lock()
-            && let Some(handle) = guard.take()
-        {
-            handle.abort();
-        }
-    }
-
-    fn retire_when_idle(&self, launched: Arc<tokio::sync::OnceCell<Arc<dyn BrowserLike>>>) {
-        let Some(delay_ms) = self.options.idle_browser_ms else {
-            return;
-        };
-        if self.closing.load(std::sync::atomic::Ordering::SeqCst)
-            || self.pending_shared_contexts.load(std::sync::atomic::Ordering::SeqCst) > 0
-        {
-            return;
-        }
-        self.clear_idle_timer();
-        let this_browser = launched.clone();
-        let cell = self.browser.clone();
-        let pending = Arc::clone(&self.pending_shared_contexts);
-        let handle = tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-            let Ok(Some(browser)) = this_browser.get().map(|browser| Some(browser.clone())).ok_or(()) else {
-                return;
-            };
-            if pending.load(std::sync::atomic::Ordering::SeqCst) > 0 {
-                return;
-            }
-            {
-                let mut guard = cell.lock().expect("browser lock");
-                if guard.as_ref().is_none_or(|current| !Arc::ptr_eq(current, &this_browser)) {
-                    return;
-                }
-                if !browser.contexts().is_empty() {
-                    // A context still exists: the browser is not idle yet.
-                    return;
-                }
-                // Cleared first, so a request during the close launches a fresh browser.
-                *guard = None;
-            }
-            let _ = browser.close().await;
-        });
-        let mut guard = self.idle_timer.lock().expect("idle lock");
-        *guard = Some(handle);
+        clear_idle_timer(&self.idle_timer);
     }
 
     fn context_key(profile_id: &str, isolation_key: Option<&str>) -> String {
@@ -592,29 +558,33 @@ impl ServerBrowserContexts {
         }
         let key = Self::context_key(profile_id, isolation_key);
         let cell = {
-            let mut guard = self.contexts.lock().expect("contexts lock");
+            let mut guard = lock(&self.contexts);
             guard
                 .entry(key.clone())
                 .or_insert_with(|| Arc::new(tokio::sync::OnceCell::new()))
                 .clone()
         };
-        let clearing_cell = {
-            let guard = self.clearing.lock().expect("clearing lock");
+        let clearing = {
+            let guard = lock(&self.clearing);
             guard.get(&key).cloned()
         };
         let pending = Arc::clone(&cell);
         let this = self;
         let created = async {
-            if let Some(clearing_cell) = &clearing_cell {
-                let _ = clearing_cell.get().await;
+            if let Some(clearing) = &clearing {
+                let mut done = clearing.subscribe();
+                let _ = done.wait_for(|finished| *finished).await;
             }
             this.create_context(profile_id, isolation_key).await
         };
         let context = match cell.get_or_try_init(|| created).await {
             Ok(context) => context.clone(),
             Err(cause) => {
-                let mut guard = self.contexts.lock().expect("contexts lock");
-                if guard.get(&key).is_some_and(|current| Arc::ptr_eq(current, &pending)) {
+                let mut guard = lock(&self.contexts);
+                if guard
+                    .get(&key)
+                    .is_some_and(|current| Arc::ptr_eq(current, &pending))
+                {
                     guard.remove(&key);
                 }
                 return Err(cause.clone());
@@ -626,7 +596,7 @@ impl ServerBrowserContexts {
         let cell_for_close = Arc::clone(&cell);
         context.on_close(Arc::new(move || {
             {
-                let mut guard = contexts_map.lock().expect("contexts lock");
+                let mut guard = lock(&contexts_map);
                 if guard
                     .get(&key_for_close)
                     .is_some_and(|current| Arc::ptr_eq(current, &cell_for_close))
@@ -733,18 +703,31 @@ impl ServerBrowserContexts {
             return;
         }
         let key = Self::context_key(profile_id, None);
-        let cell = {
-            let mut guard = self.clearing.lock().expect("clearing lock");
+        let existing = {
+            let mut guard = lock(&self.clearing);
             if let Some(existing) = guard.get(&key) {
-                return existing.get().await.cloned();
+                Some(Arc::clone(existing))
+            } else {
+                let (sender, _receiver) = tokio::sync::watch::channel(false);
+                guard.insert(key.clone(), Arc::new(sender));
+                None
             }
-            let created = Arc::new(tokio::sync::OnceCell::new());
-            guard.insert(key.clone(), Arc::clone(&created));
-            created
+        };
+        if let Some(existing) = existing {
+            let mut done = existing.subscribe();
+            let _ = done.wait_for(|finished| *finished).await;
+            return;
+        }
+        let sender = {
+            let guard = lock(&self.clearing);
+            guard.get(&key).cloned()
+        };
+        let Some(sender) = sender else {
+            return;
         };
         let clear = async {
             let pending = {
-                let mut contexts = self.contexts.lock().expect("contexts lock");
+                let mut contexts = lock(&self.contexts);
                 contexts.remove(&key)
             };
             if let Some(pending) = pending {
@@ -755,24 +738,25 @@ impl ServerBrowserContexts {
             }
             let _ = (self.fs.remove)(self.profile_directory(profile_id), true).await;
         };
-        let _ = cell.set(()).await;
         clear.await;
-        // (The cell is set before clearing completes so concurrent clearers await the same work via re-entry below.)
-        let mut guard = self.clearing.lock().expect("clearing lock");
-        guard.remove(&key);
+        let _ = sender.send(true);
+        let mut guard = lock(&self.clearing);
+        if guard
+            .get(&key)
+            .is_some_and(|current| Arc::ptr_eq(current, &sender))
+        {
+            guard.remove(&key);
+        }
     }
 
     /// `close` (lines 337–349).
     pub async fn close(&self) {
-        if self
-            .closing
-            .swap(true, std::sync::atomic::Ordering::SeqCst)
-        {
+        if self.closing.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return;
         }
         self.clear_idle_timer();
-        let cells: Vec<Arc<tokio::sync::OnceCell<Arc<dyn BrowserContextLike>>>> = {
-            let mut guard = self.contexts.lock().expect("contexts lock");
+        let cells: Vec<ContextCell> = {
+            let mut guard = lock(&self.contexts);
             let cells: Vec<_> = guard.values().cloned().collect();
             guard.clear();
             cells
@@ -783,7 +767,7 @@ impl ServerBrowserContexts {
             }
         }
         let browser_cell = {
-            let mut guard = self.browser.lock().expect("browser lock");
+            let mut guard = lock(&self.browser);
             guard.take()
         };
         if let Some(cell) = browser_cell
@@ -794,12 +778,78 @@ impl ServerBrowserContexts {
     }
 }
 
+fn clear_idle_timer(idle_timer: &Mutex<Option<tokio::task::JoinHandle<()>>>) {
+    let mut guard = lock(idle_timer);
+    if let Some(handle) = guard.take() {
+        handle.abort();
+    }
+}
+
+fn retire_when_idle(
+    delay_ms: Option<u64>,
+    closing: &Arc<std::sync::atomic::AtomicBool>,
+    pending_shared_contexts: &Arc<std::sync::atomic::AtomicI64>,
+    idle_timer: &Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    browser: &Arc<Mutex<Option<BrowserCell>>>,
+    launched: BrowserCell,
+) {
+    let Some(delay_ms) = delay_ms else {
+        return;
+    };
+    if closing.load(std::sync::atomic::Ordering::SeqCst)
+        || pending_shared_contexts.load(std::sync::atomic::Ordering::SeqCst) > 0
+    {
+        return;
+    }
+    clear_idle_timer(idle_timer);
+    let this_browser = launched;
+    let cell = Arc::clone(browser);
+    let pending = Arc::clone(pending_shared_contexts);
+    let handle = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+        let Some(browser) = this_browser.get().cloned() else {
+            return;
+        };
+        if pending.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            return;
+        }
+        {
+            let mut guard = lock(&cell);
+            if guard
+                .as_ref()
+                .is_none_or(|current| !Arc::ptr_eq(current, &this_browser))
+            {
+                return;
+            }
+            if !browser.contexts().is_empty() {
+                // A context still exists: the browser is not idle yet.
+                return;
+            }
+            // Cleared first, so a request during the close launches a fresh browser.
+            *guard = None;
+        }
+        let _ = browser.close().await;
+    });
+    let mut guard = lock(idle_timer);
+    *guard = Some(handle);
+}
+
 fn encode_uri_component(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*'
-            | b'\'' | b'(' | b')' => out.push(byte as char),
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -826,7 +876,7 @@ mod tests {
 
     struct FakePage;
     impl BrowserPageLike for FakePage {
-        fn close(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> {
+        fn close(&self) -> BoxFuture<'static, Result<(), String>> {
             Box::pin(async { Ok(()) })
         }
         fn on_close(&self, _callback: Arc<dyn Fn() + Send + Sync>) {}
@@ -843,10 +893,10 @@ mod tests {
         fn pages(&self) -> Vec<Arc<dyn BrowserPageLike>> {
             self.pages_list.clone()
         }
-        fn close(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> {
+        fn close(&self) -> BoxFuture<'static, Result<(), String>> {
             Box::pin(async { Ok(()) })
         }
-        fn new_page(&self) -> Pin<Box<dyn Future<Output = Result<Arc<dyn BrowserPageLike>, String>> + Send>> {
+        fn new_page(&self) -> BoxFuture<'static, Result<Arc<dyn BrowserPageLike>, String>> {
             Box::pin(async { Ok(Arc::new(FakePage) as Arc<dyn BrowserPageLike>) })
         }
         fn on_close(&self, _callback: Arc<dyn Fn() + Send + Sync>) {}
@@ -859,7 +909,7 @@ mod tests {
         fn new_context(
             &self,
             _options: Option<Value>,
-        ) -> Pin<Box<dyn Future<Output = Result<Arc<dyn BrowserContextLike>, String>> + Send>> {
+        ) -> BoxFuture<'static, Result<Arc<dyn BrowserContextLike>, String>> {
             Box::pin(async {
                 Ok(Arc::new(FakeContext {
                     ctx_id: "ctx".to_string(),
@@ -870,7 +920,7 @@ mod tests {
         fn contexts(&self) -> Vec<Arc<dyn BrowserContextLike>> {
             self.contexts_list.clone()
         }
-        fn close(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> {
+        fn close(&self) -> BoxFuture<'static, Result<(), String>> {
             Box::pin(async { Ok(()) })
         }
         fn on_disconnected(&self, _callback: Arc<dyn Fn() + Send + Sync>) {}
@@ -901,7 +951,8 @@ mod tests {
                         contexts_list: vec![Arc::new(FakeContext {
                             ctx_id: "desktop".to_string(),
                             pages_list: vec![Arc::new(FakePage) as Arc<dyn BrowserPageLike>],
-                        }) as Arc<dyn BrowserContextLike>],
+                        })
+                            as Arc<dyn BrowserContextLike>],
                     }) as Arc<dyn BrowserLike>)
                 })
             }),
@@ -913,7 +964,9 @@ mod tests {
             }),
             remove: Arc::new(|path, _recursive| {
                 Box::pin(async move {
-                    std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path)).map_err(|e| e.to_string())
+                    std::fs::remove_dir_all(&path)
+                        .or_else(|_| std::fs::remove_file(&path))
+                        .map_err(|e| e.to_string())
                 })
             }),
         });
@@ -945,7 +998,9 @@ mod tests {
         };
         assert_eq!(
             chrome_user_agent(&chrome).as_deref(),
-            Some("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            Some(
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            )
         );
         assert_eq!(
             chrome_user_agent(&ChromeIdentityInput {
@@ -980,11 +1035,14 @@ mod tests {
             "131.0.6778.204"
         );
         assert!(chrome_identity("Firefox/140", "ua", "linux", "x64", "6").is_none());
-        let unknown_platform = chrome_identity("Chrome/120.0", "ua", "aix", "ppc64", "1")
-            .expect("identity");
+        let unknown_platform =
+            chrome_identity("Chrome/120.0", "ua", "aix", "ppc64", "1").expect("identity");
         assert_eq!(unknown_platform.user_agent_metadata.platform, "Unknown");
         assert_eq!(unknown_platform.user_agent_metadata.platform_version, "");
-        assert_eq!(BADGE_STUB, r#"if (typeof WorkerNavigator === "function") for (const name of ["setAppBadge", "clearAppBadge"]) WorkerNavigator.prototype[name] = () => Promise.resolve();"#);
+        assert_eq!(
+            BADGE_STUB,
+            r#"if (typeof WorkerNavigator === "function") for (const name of ["setAppBadge", "clearAppBadge"]) WorkerNavigator.prototype[name] = () => Promise.resolve();"#
+        );
         assert_eq!(INCOGNITO_BROWSER_PROFILE_ID, "incognito");
         assert_eq!(UA_PLATFORMS[0], ("darwin", "macOS"));
         assert_eq!(UA_SYSTEMS[2], ("win32", "Windows NT 10.0; Win64; x64"));
@@ -1012,8 +1070,14 @@ mod tests {
         svc.options.profiles_dir = directory.path().to_string_lossy().into_owned();
 
         // Isolated sessions share one browser and are reused by key.
-        let first = svc.context_for("incognito", Some("iso-1")).await.expect("isolated");
-        let second = svc.context_for("incognito", Some("iso-1")).await.expect("isolated again");
+        let first = svc
+            .context_for("incognito", Some("iso-1"))
+            .await
+            .expect("isolated");
+        let second = svc
+            .context_for("incognito", Some("iso-1"))
+            .await
+            .expect("isolated again");
         assert!(Arc::ptr_eq(&first, &second));
 
         // Persistent profiles get their own directory.
