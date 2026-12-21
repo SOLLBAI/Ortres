@@ -3,6 +3,8 @@ mod active_threads;
 #[path = "project/agent_session_json.rs"]
 mod agent_session_json;
 mod agent_sessions;
+#[path = "provider/antigravity_auth_support/mod.rs"]
+mod antigravity_auth_support;
 #[path = "provider/antigravity_callback.rs"]
 mod antigravity_callback;
 #[path = "provider/antigravity_cli_release.rs"]
@@ -91,6 +93,8 @@ mod forge {
     }
     pub mod source_control_azure_devops {
         pub mod server_azure_dev_ops_change_request_template;
+        #[path = "server_azure_dev_ops_cli/mod.rs"]
+        pub mod server_azure_dev_ops_cli;
         #[path = "server_azure_dev_ops_issue_json/mod.rs"]
         pub mod server_azure_dev_ops_issue_json;
         #[path = "server_azure_dev_ops_issue_json/to_reactions.rs"]
@@ -137,8 +141,12 @@ mod forge {
         pub mod server_git_lab_merge_request_json_decode_json_result;
         #[path = "server_git_lab_merge_request_json/effect_result.rs"]
         pub mod server_git_lab_merge_request_json_effect_result;
+        #[path = "server_git_lab_merge_request_json/pull_request_actor.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_actor;
         #[path = "server_git_lab_merge_request_json/pull_request_checks_state.rs"]
         pub mod server_git_lab_merge_request_json_pull_request_checks_state;
+        #[path = "server_git_lab_merge_request_json/pull_request_label.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_label;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
@@ -212,6 +220,8 @@ mod mcp_apps {
     #[path = "mcp_app_snapshot.rs"]
     pub mod mcp_app_snapshot;
 }
+#[path = "process/external_launcher/mod.rs"]
+mod external_launcher;
 #[path = "mcp/toolkits/attachment/input.rs"]
 mod mcp_attachment_input;
 mod mcp_tools;
@@ -347,6 +357,8 @@ mod server_git_hub_pull_request_api;
 mod server_git_hub_pull_request_json;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_check.rs"]
 mod server_git_hub_pull_request_json_pull_request_check;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_label.rs"]
+mod server_git_hub_pull_request_json_pull_request_label;
 mod server_lifecycle_events;
 #[path = "forge/source_control_core/server_pull_request_utils.rs"]
 mod server_pull_request_utils;

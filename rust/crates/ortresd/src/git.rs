@@ -475,6 +475,9 @@ pub async fn collect(
         }
     };
     match timeout {
+        // A zero deadline expires before the work is polled (Node kills on
+        // timeoutMs: 0 immediately); racing it lets fast commands win.
+        Some(duration) if duration.is_zero() => Collect::TimedOut,
         Some(duration) => match tokio::time::timeout(duration, work).await {
             Ok(collected) => collected,
             Err(_) => Collect::TimedOut,
