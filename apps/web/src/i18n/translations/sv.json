@@ -3712,6 +3712,8 @@
   "afa183bafc99fde5": "Inte överlämnad: teamet avvisade @{from}s överlämning till {names}. {reason}",
   "16cd30e7ce402614": "@{name} fick inte {task}: sessionen kunde inte starta. Dela ut den igen.",
   "3f389fdfab354039": "Sessionen kunde inte starta.",
+  "0a15956dac6d0bb9": "Arbetsflödet som {name} ritade tillämpades inte: de här raderna kunde inte läsas: {lines}. Be om det igen med raderna rättade.",
+  "bd023b042efa4afc": "Arbetsflödet som {name} ritade är bara ett förslag: tryck på Tillämpa arbetsflöde under det för att lägga det på teamets arbetsyta.",
   "d5984887d9c98d14": "Ej utdelad: ingen gruppmedlem heter {names}.",
   "a7a9024f2b2d6508": "Ej utdelad: @{from} är inte kopplat till {names} i teamets arbetsflöde.",
   "10ecc439768bad9b": "Ej utdelad: {names} har redan fått en uppgift i detta svar. Dela ut en uppgift per medlem; köa resten, eller dela ut dem när medlemmar rapporterar tillbaka.",

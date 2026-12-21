@@ -2362,6 +2362,33 @@ export function settleGroupRequest(
         op.task.trim() === handoff.task.trim() ||
         (op.to ?? []).some((name) => plainName(name) === plainName(handoff.to)),
     );
+  // A drawn workflow that did not reach the canvas says so, so nobody waits on it.
+  const workflowNotApplied: ReadonlyArray<WorkspaceMessage> =
+    !input.succeeded ||
+    workflow === null ||
+    autoApply ||
+    group === undefined ||
+    isGroupDeleted(group)
+      ? []
+      : [
+          note(
+            workflowErrors.length > 0
+              ? msg(
+                  "The workflow {name} drew was not applied: these lines could not be read: {lines}. Ask for it again with those lines fixed.",
+                  {
+                    name: sender?.name ?? "",
+                    lines: workflowErrors
+                      .slice(0, 3)
+                      .map((line) => `\`${line}\``)
+                      .join(", "),
+                  },
+                )
+              : msg(
+                  "The workflow {name} drew is only proposed: press Apply workflow under it to put it on the team canvas.",
+                  { name: sender?.name ?? "" },
+                ),
+          ),
+        ];
   const notSent: ReadonlyArray<WorkspaceMessage> = [
     ...refusedHandoffNotes(
       sender?.name ?? "",
@@ -2821,6 +2848,7 @@ export function settleGroupRequest(
         ...stopNote,
         ...stoppedNote,
         ...notSent,
+        ...workflowNotApplied,
         ...mentionNotes,
         ...queued.notes.map(note),
       ],

@@ -40,6 +40,12 @@ export const workflowToMermaid = (
 
 export { extractMermaidBlock };
 
+/** The diagram in a message that can be applied: one with an unreadable line never is. */
+export function appliableMermaid(text: string): string | null {
+  const code = extractMermaidBlock(text);
+  return code === null || parseMermaidWorkflow(code).errors.length > 0 ? null : code;
+}
+
 /**
  * Applies Mermaid code to one team: unknown nodes join as new members (no role, on the given
  * harness), the team's links are replaced by the code's links, and the team is laid out left to

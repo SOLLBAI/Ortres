@@ -3712,6 +3712,8 @@
   "afa183bafc99fde5": "Not handed out: the team refused @{from}'s hand-off to {names}. {reason}",
   "16cd30e7ce402614": "@{name} did not get {task}: its session could not start. Hand it out again.",
   "3f389fdfab354039": "Its session could not start.",
+  "0a15956dac6d0bb9": "The workflow {name} drew was not applied: these lines could not be read: {lines}. Ask for it again with those lines fixed.",
+  "bd023b042efa4afc": "The workflow {name} drew is only proposed: press Apply workflow under it to put it on the team canvas.",
   "d5984887d9c98d14": "Not handed out: no team member is named {names}.",
   "a7a9024f2b2d6508": "Not handed out: @{from} is not linked to {names} in the team workflow.",
   "10ecc439768bad9b": "Not handed out: {names} already got a task in this reply. Hand out one task per member; queue the rest, or hand them out as members report back.",

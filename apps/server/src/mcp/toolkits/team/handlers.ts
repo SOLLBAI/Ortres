@@ -8,7 +8,7 @@ import { findTeamMessageByRef, isCancelOnlyTask, teamSendTasks } from "@ortres/s
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
 import { quotedIssueReferences, quotedTitleMatches } from "../../../team/issueReferences.ts";
-import { liveWorkingMemberIds } from "../../../team/teamLiveWork.ts";
+import { liveWorkingMemberIds, withoutMember } from "../../../team/teamLiveWork.ts";
 import * as TeamWorkspaceService from "../../../team/TeamWorkspaceService.ts";
 import {
   addTasksToDocument,
@@ -254,7 +254,13 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
     loaded.group.id,
     loaded.callerThreadId,
   );
-  const lock = teamWorkflowLockReason(loaded.doc, loaded.group.id, liveWorking);
+  // The manager can only call this inside its own turn, so its own run never locks the team;
+  // any other member still working does.
+  const lock = teamWorkflowLockReason(
+    withoutMember(loaded.doc, loaded.managerId),
+    loaded.group.id,
+    liveWorking,
+  );
   if (lock !== null) return yield* invalid(lock);
   const preview = previewWorkflow({
     doc: loaded.doc,

@@ -3712,6 +3712,8 @@
   "afa183bafc99fde5": "Non transmis : l'équipe a refusé le transfert de @{from} à {names}. {reason}",
   "16cd30e7ce402614": "@{name} n'a pas reçu {task} : sa session n'a pas pu démarrer. Confiez-la à nouveau.",
   "3f389fdfab354039": "Sa session n'a pas pu démarrer.",
+  "0a15956dac6d0bb9": "Le flux de travail dessiné par {name} n'a pas été appliqué : ces lignes n'ont pas pu être lues : {lines}. Redemandez-le avec ces lignes corrigées.",
+  "bd023b042efa4afc": "Le flux de travail dessiné par {name} n'est qu'une proposition : cliquez sur « Appliquer le flux de travail » en dessous pour le placer sur le canevas de l'équipe.",
   "d5984887d9c98d14": "Non distribué : aucun membre de l'équipe n'est nommé {names}.",
   "a7a9024f2b2d6508": "Non distribué : @{from} n'est pas lié à {names} dans le workflow de l'équipe.",
   "10ecc439768bad9b": "Non distribué : {names} a déjà reçu une tâche dans cette réponse. Distribuez une tâche par membre ; mettez les autres en file d'attente ou distribuez-les au fur et à mesure que les membres font leur rapport.",
