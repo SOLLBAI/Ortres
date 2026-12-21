@@ -32,7 +32,7 @@ import { lastUsedProjectKeySchema } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useOpenProjectFolder } from "~/hooks/useOpenProjectFolder";
 import { cn } from "~/lib/utils";
-import { useProjects } from "~/state/entities";
+import { useProjects, useQuietThreadShell } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { openAddProjectDialogWith } from "../AddProjectDialog";
 import { Button } from "../ui/button";
@@ -719,6 +719,14 @@ function AgentsWorkspaceLayout({
     setAgentSessionView(view);
     setMobilePane("chat");
   };
+  // Read from the quiet shell, so the chat follows the full thread only while the agent waits.
+  const agentShell = useQuietThreadShell(
+    agent?.threadId === undefined
+      ? null
+      : scopeThreadRef(project.environmentId, agent.threadId as ThreadId),
+  );
+  const agentWaiting =
+    agentShell !== null && (agentShell.hasPendingApprovals || agentShell.hasPendingUserInput);
   // A session the agent started and linked in its chat opens here, beside the chat.
   const openAgentSessionChip =
     agent === null || agent.profileId === undefined
@@ -1545,6 +1553,11 @@ function AgentsWorkspaceLayout({
                             onUnsend: (messageId) =>
                               workspace.unsendGroupMessage(activeGroup.id, messageId),
                           }
+                        : undefined
+                    }
+                    waitingAgent={
+                      agent !== null && agent.threadId !== undefined && agentWaiting && !readOnly
+                        ? { threadId: agent.threadId, name: agent.name }
                         : undefined
                     }
                     working={
