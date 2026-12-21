@@ -255,10 +255,10 @@ impl std::error::Error for TailscaleCommandTimeoutError {}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TailscaleCommandError {
-    Spawn(TailscaleCommandSpawnError),
-    Output(TailscaleCommandOutputError),
-    Exit(TailscaleCommandExitError),
-    Timeout(TailscaleCommandTimeoutError),
+    Spawn(Box<TailscaleCommandSpawnError>),
+    Output(Box<TailscaleCommandOutputError>),
+    Exit(Box<TailscaleCommandExitError>),
+    Timeout(Box<TailscaleCommandTimeoutError>),
 }
 
 impl fmt::Display for TailscaleCommandError {
@@ -285,25 +285,25 @@ impl std::error::Error for TailscaleCommandError {
 
 impl From<TailscaleCommandSpawnError> for TailscaleCommandError {
     fn from(error: TailscaleCommandSpawnError) -> Self {
-        Self::Spawn(error)
+        Self::Spawn(Box::new(error))
     }
 }
 
 impl From<TailscaleCommandOutputError> for TailscaleCommandError {
     fn from(error: TailscaleCommandOutputError) -> Self {
-        Self::Output(error)
+        Self::Output(Box::new(error))
     }
 }
 
 impl From<TailscaleCommandExitError> for TailscaleCommandError {
     fn from(error: TailscaleCommandExitError) -> Self {
-        Self::Exit(error)
+        Self::Exit(Box::new(error))
     }
 }
 
 impl From<TailscaleCommandTimeoutError> for TailscaleCommandError {
     fn from(error: TailscaleCommandTimeoutError) -> Self {
-        Self::Timeout(error)
+        Self::Timeout(Box::new(error))
     }
 }
 
@@ -527,13 +527,13 @@ async fn read_tailscale_output_with_timeout(
             .await
             .map_err(|cause| {
                 let (executable, subcommand, argument_count) = command_context();
-                TailscaleCommandError::Spawn(TailscaleCommandSpawnError {
+                TailscaleCommandError::Spawn(Box::new(TailscaleCommandSpawnError {
                     tag: "TailscaleCommandSpawnError",
                     executable,
                     subcommand,
                     argument_count,
                     cause,
-                })
+                }))
             })?;
 
         let (stdout, stderr, exit_code) = tokio::try_join!(
@@ -543,27 +543,29 @@ async fn read_tailscale_output_with_timeout(
         )
         .map_err(|cause| {
             let (executable, subcommand, argument_count) = command_context();
-            TailscaleCommandError::Output(TailscaleCommandOutputError {
+            TailscaleCommandError::Output(Box::new(TailscaleCommandOutputError {
                 tag: "TailscaleCommandOutputError",
                 executable,
                 subcommand,
                 argument_count,
                 cause,
-            })
+            }))
         })?;
 
         if exit_code != 0 {
             let (executable, subcommand, argument_count) = command_context();
-            return Err(TailscaleCommandError::Exit(TailscaleCommandExitError {
-                tag: "TailscaleCommandExitError",
-                executable,
-                subcommand,
-                argument_count,
-                exit_code,
-                stdout_length: Some(js_string_length(&stdout)),
-                stderr_length: js_string_length(&stderr),
-                stderr_diagnostic: stderr_diagnostic_of(&stderr),
-            }));
+            return Err(TailscaleCommandError::Exit(Box::new(
+                TailscaleCommandExitError {
+                    tag: "TailscaleCommandExitError",
+                    executable,
+                    subcommand,
+                    argument_count,
+                    exit_code,
+                    stdout_length: Some(js_string_length(&stdout)),
+                    stderr_length: js_string_length(&stderr),
+                    stderr_diagnostic: stderr_diagnostic_of(&stderr),
+                },
+            )));
         }
 
         Ok(stdout)

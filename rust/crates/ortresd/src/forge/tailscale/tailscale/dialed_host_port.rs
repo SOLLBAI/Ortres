@@ -279,7 +279,8 @@ pub fn parse_tailscale_serve_routes_to(
         let mut routes: Vec<TailscaleServeRoute> = Vec::new();
         if let Some(tcp_map) = config.and_then(|c| c.tcp.as_ref()).and_then(|t| t.as_ref()) {
             for (port, handler) in tcp_map {
-                let Some(forward) = handler.tcp_forward.flatten() else {
+                let Some(forward) = handler.tcp_forward.as_ref().into_iter().flatten().next()
+                else {
                     continue;
                 };
                 if forward.starts_with("unix:") {
@@ -322,10 +323,10 @@ pub fn parse_tailscale_serve_routes_to(
                     continue;
                 };
                 for (mount, handler) in handlers {
-                    let Some(proxy) = handler.proxy.flatten() else {
+                    let Some(proxy) = handler.proxy.as_ref().into_iter().flatten().next() else {
                         continue;
                     };
-                    let expanded = expand_proxy(proxy);
+                    let expanded = expand_proxy(proxy.as_str());
                     let Some((ambiguous, _)) = reached(&expanded) else {
                         continue;
                     };
@@ -376,7 +377,7 @@ pub async fn read_tailscale_serve_routes_to(
     match parse_tailscale_serve_routes_to(&raw, target_host, target_port) {
         Some(routes) => Ok(routes),
         None => Err(
-            crate::forge::tailscale::tailscale::TailscaleCommandError::Output(
+            crate::forge::tailscale::tailscale::TailscaleCommandError::Output(Box::new(
                 crate::forge::tailscale::tailscale::TailscaleCommandOutputError {
                     tag: "TailscaleCommandOutputError",
                     executable: crate::forge::tailscale::tailscale::tailscale_command_for_platform(
@@ -387,7 +388,7 @@ pub async fn read_tailscale_serve_routes_to(
                     argument_count: 3,
                     cause: serde_json::json!({ "message": "unreadable serve status" }),
                 },
-            ),
+            )),
         ),
     }
 }
@@ -472,11 +473,11 @@ pub fn parse_tailscale_serve_root_holders(
             let Some(root) = handlers.get("/") else {
                 continue;
             };
-            let Some(proxy) = root.proxy.flatten() else {
+            let Some(proxy) = root.proxy.as_ref().into_iter().flatten().next() else {
                 holders.push(other_holder(None));
                 continue;
             };
-            let url = expand_proxy(proxy);
+            let url = expand_proxy(proxy.as_str());
             if reaches_target(&url, target_host, target_port).is_some() {
                 holders.push(ours_holder());
                 continue;
