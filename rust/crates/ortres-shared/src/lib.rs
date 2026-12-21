@@ -13,6 +13,7 @@ pub mod cli_args;
 pub mod cli_release;
 pub mod clone_url;
 pub mod codex_artifact_templates;
+pub mod codex_auth_handoff;
 pub mod codex_file_citations;
 pub mod codex_markdown_directives;
 pub mod command_output;
