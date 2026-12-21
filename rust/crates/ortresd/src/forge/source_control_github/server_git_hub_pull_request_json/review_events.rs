@@ -35,13 +35,21 @@ pub fn review_event(verdict: &str) -> Option<&'static str> {
 #[serde(tag = "kind")]
 pub enum PullRequestReviewPosition {
     #[serde(rename = "added")]
-    Added { #[serde(rename = "newLine")] new_line: u64 },
+    Added {
+        #[serde(rename = "newLine")]
+        new_line: u64,
+    },
     #[serde(rename = "deleted")]
-    Deleted { #[serde(rename = "oldLine")] old_line: u64 },
+    Deleted {
+        #[serde(rename = "oldLine")]
+        old_line: u64,
+    },
     #[serde(rename = "context")]
     Context {
-        #[serde(rename = "oldLine")] old_line: u64,
-        #[serde(rename = "newLine")] new_line: u64,
+        #[serde(rename = "oldLine")]
+        old_line: u64,
+        #[serde(rename = "newLine")]
+        new_line: u64,
         side: String,
     },
 }
@@ -87,7 +95,11 @@ pub fn git_hub_review_position(position: &PullRequestReviewPosition) -> GitHubRe
 pub struct PullRequestReviewCommentDraft {
     pub path: String,
     pub position: PullRequestReviewPosition,
-    #[serde(rename = "startPosition", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "startPosition",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub start_position: Option<PullRequestReviewPosition>,
     pub body: String,
 }
@@ -129,12 +141,10 @@ pub fn build_review_submission(
             .iter()
             .map(|comment| {
                 let end = git_hub_review_position(&comment.position);
-                let start = comment
-                    .start_position
-                    .as_ref()
-                    .map(git_hub_review_position);
+                let start = comment.start_position.as_ref().map(git_hub_review_position);
                 // GitHub refuses a start that is the end itself, so a one-line range is sent as one line.
-                let ranged = start.is_some_and(|start| start.line != end.line || start.side != end.side);
+                let ranged =
+                    start.is_some_and(|start| start.line != end.line || start.side != end.side);
                 ReviewSubmissionComment {
                     path: comment.path.clone(),
                     start_line: if ranged { start.map(|s| s.line) } else { None },
@@ -230,11 +240,19 @@ pub struct GitHubPullRequestListItem {
 pub struct GitHubPullRequestDetail {
     #[serde(flatten)]
     pub list_item: GitHubPullRequestListItem,
-    #[serde(rename = "isCrossRepository", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "isCrossRepository",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub is_cross_repository: Option<bool>,
     #[serde(rename = "headRepositoryOwner")]
     pub head_repository_owner: Option<String>,
-    #[serde(rename = "headRepositoryNameWithOwner", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "headRepositoryNameWithOwner",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub head_repository_name_with_owner: Option<Option<String>>,
     #[serde(rename = "headSha", default, skip_serializing_if = "Option::is_none")]
     pub head_sha: Option<Option<String>>,
@@ -246,9 +264,17 @@ pub struct GitHubPullRequestDetail {
     #[serde(rename = "closedAt")]
     pub closed_at: Option<String>,
     pub checks: Vec<PullRequestCheck>,
-    #[serde(rename = "autoMergeEnabled", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "autoMergeEnabled",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub auto_merge_enabled: Option<bool>,
-    #[serde(rename = "autoMergeMethod", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "autoMergeMethod",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub auto_merge_method: Option<PullRequestMergeMethod>,
 }
 
@@ -266,7 +292,11 @@ pub struct GitHubPullRequestHead {
     pub number: u64,
     #[serde(rename = "headSha")]
     pub head_sha: String,
-    #[serde(rename = "isCrossRepository", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "isCrossRepository",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub is_cross_repository: Option<bool>,
     #[serde(rename = "headRepositoryOwner")]
     pub head_repository_owner: Option<String>,
@@ -357,7 +387,9 @@ pub fn to_commit_actor(
     name: Option<&str>,
     email: Option<&str>,
 ) -> Option<PullRequestActor> {
-    let login = trimmed(login).or_else(|| trimmed(name)).or_else(|| trimmed(email))?;
+    let login = trimmed(login)
+        .or_else(|| trimmed(name))
+        .or_else(|| trimmed(email))?;
     Some(PullRequestActor {
         login,
         name: trimmed(name),
@@ -455,7 +487,11 @@ pub struct ProviderChangeRequestSummary {
     pub head_sha: String,
     #[serde(rename = "autoMergeEnabled")]
     pub auto_merge_enabled: bool,
-    #[serde(rename = "autoMergeMethod", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "autoMergeMethod",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub auto_merge_method: Option<PullRequestMergeMethod>,
 }
 
@@ -501,7 +537,9 @@ pub fn to_review_decision_with_reviews(
     reviews: Option<&[LatestReviewFields]>,
 ) -> Option<PullRequestReviewDecision> {
     let summarized = to_review_decision(value);
-    if summarized.as_deref() == Some("approved") || summarized.as_deref() == Some("changes-requested") {
+    if summarized.as_deref() == Some("approved")
+        || summarized.as_deref() == Some("changes-requested")
+    {
         return summarized;
     }
     let states: std::collections::HashSet<String> = reviews
@@ -671,7 +709,10 @@ mod tests {
         assert_eq!(submission.comments[0].side, "RIGHT");
         assert_eq!(submission.comments[1].start_line, Some(10));
         assert_eq!(submission.comments[1].start_side.as_deref(), Some("RIGHT"));
-        assert_eq!(submission.comments[2].start_line, None, "same-line range collapses");
+        assert_eq!(
+            submission.comments[2].start_line, None,
+            "same-line range collapses"
+        );
         assert_eq!(submission.comments[2].side, "LEFT");
 
         let approved = build_review_submission("approve", "", &[], None);
@@ -685,11 +726,17 @@ mod tests {
     fn review_positions_map_by_kind_and_side() {
         assert_eq!(
             git_hub_review_position(&PullRequestReviewPosition::Added { new_line: 5 }),
-            GitHubReviewLine { line: 5, side: "RIGHT" }
+            GitHubReviewLine {
+                line: 5,
+                side: "RIGHT"
+            }
         );
         assert_eq!(
             git_hub_review_position(&PullRequestReviewPosition::Deleted { old_line: 4 }),
-            GitHubReviewLine { line: 4, side: "LEFT" }
+            GitHubReviewLine {
+                line: 4,
+                side: "LEFT"
+            }
         );
         assert_eq!(
             git_hub_review_position(&PullRequestReviewPosition::Context {
@@ -697,7 +744,10 @@ mod tests {
                 new_line: 5,
                 side: "left".to_string(),
             }),
-            GitHubReviewLine { line: 4, side: "LEFT" }
+            GitHubReviewLine {
+                line: 4,
+                side: "LEFT"
+            }
         );
         assert_eq!(
             git_hub_review_position(&PullRequestReviewPosition::Context {
@@ -705,14 +755,20 @@ mod tests {
                 new_line: 5,
                 side: "right".to_string(),
             }),
-            GitHubReviewLine { line: 5, side: "RIGHT" }
+            GitHubReviewLine {
+                line: 5,
+                side: "RIGHT"
+            }
         );
     }
 
     // TS toState / toMergeability / toMergeMethod / review-decision cases (part 2 slice)
     #[test]
     fn state_mergeability_and_methods_map_like_github() {
-        assert_eq!(to_state(Some("OPEN"), Some("2026-01-01T00:00:00Z")), "merged");
+        assert_eq!(
+            to_state(Some("OPEN"), Some("2026-01-01T00:00:00Z")),
+            "merged"
+        );
         assert_eq!(to_state(Some("MERGED"), None), "merged");
         assert_eq!(to_state(Some("CLOSED"), None), "closed");
         assert_eq!(to_state(Some("open"), None), "open");
@@ -728,7 +784,10 @@ mod tests {
         assert_eq!(to_merge_method(Some("REBASE")).as_deref(), Some("rebase"));
         assert_eq!(to_merge_method(Some("UNKNOWN")), None);
 
-        assert_eq!(to_review_decision(Some("APPROVED")).as_deref(), Some("approved"));
+        assert_eq!(
+            to_review_decision(Some("APPROVED")).as_deref(),
+            Some("approved")
+        );
         assert_eq!(
             to_review_decision(Some("changes_requested")).as_deref(),
             Some("changes-requested")
@@ -785,7 +844,10 @@ mod tests {
         .expect("actor");
         assert_eq!(actor.login, "octocat");
         assert_eq!(actor.name.as_deref(), Some("The Octocat"));
-        assert_eq!(actor.avatar_url.as_deref(), Some("https://example.test/a.png"));
+        assert_eq!(
+            actor.avatar_url.as_deref(),
+            Some("https://example.test/a.png")
+        );
         assert_eq!(actor.is_bot, Some(true));
         assert_eq!(to_actor(None), None);
         assert_eq!(to_actor(Some(&ActorFields::default())), None);
@@ -799,11 +861,13 @@ mod tests {
         assert_eq!(team.login, "acme/platform");
         assert_eq!(to_requested_team(None), None);
 
-        let commit_actor = to_commit_actor(None, Some("Ada"), Some("ada@example.test")).expect("commit actor");
+        let commit_actor =
+            to_commit_actor(None, Some("Ada"), Some("ada@example.test")).expect("commit actor");
         assert_eq!(commit_actor.login, "Ada");
         assert_eq!(commit_actor.avatar_url, None);
-        let graphql_actor = to_graphql_commit_actor(None, Some("https://example.test/a.png"), Some("ada"))
-            .expect("graphql actor");
+        let graphql_actor =
+            to_graphql_commit_actor(None, Some("https://example.test/a.png"), Some("ada"))
+                .expect("graphql actor");
         assert_eq!(graphql_actor.login, "ada");
 
         let labels = to_labels(Some(&[
@@ -837,8 +901,14 @@ mod tests {
     #[test]
     fn viewer_fields_cursor_and_check_status() {
         assert_eq!(to_pull_request_viewer_fields(None, None), (true, false));
-        assert_eq!(to_pull_request_viewer_fields(Some(false), Some(true)), (false, true));
-        assert_eq!(to_pull_request_viewer_fields(Some(true), Some(false)), (true, false));
+        assert_eq!(
+            to_pull_request_viewer_fields(Some(false), Some(true)),
+            (false, true)
+        );
+        assert_eq!(
+            to_pull_request_viewer_fields(Some(true), Some(false)),
+            (true, false)
+        );
 
         let page = PageInfoFields {
             has_next_page: true,
