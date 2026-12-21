@@ -48,7 +48,11 @@ pub struct DatabaseInUseError {
     pub cause: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<i64>,
-    #[serde(rename = "serviceManaged", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "serviceManaged",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub service_managed: Option<bool>,
 }
 
@@ -268,13 +272,18 @@ pub type SqlFn = Arc<
 // Holds an exclusive lock on the connection's database. In WAL mode this is
 // refused while any other connection has the file open, even an idle one,
 // which is how a running server or desktop app is detected.
-pub async fn lock_exclusively(sql: &SqlFn, database_path: &str) -> Result<(), DatabaseMaintenanceError> {
-    sql("PRAGMA busy_timeout = 0".to_string()).await.map_err(|cause| {
-        DatabaseMaintenanceError::Compact(DatabaseCompactError {
-            path: database_path.to_string(),
-            cause,
-        })
-    })?;
+pub async fn lock_exclusively(
+    sql: &SqlFn,
+    database_path: &str,
+) -> Result<(), DatabaseMaintenanceError> {
+    sql("PRAGMA busy_timeout = 0".to_string())
+        .await
+        .map_err(|cause| {
+            DatabaseMaintenanceError::Compact(DatabaseCompactError {
+                path: database_path.to_string(),
+                cause,
+            })
+        })?;
     sql("PRAGMA main.locking_mode = EXCLUSIVE".to_string())
         .await
         .map_err(|cause| {
@@ -312,10 +321,25 @@ pub async fn read_storage(sql: &SqlFn) -> Result<DatabaseStorage, String> {
     let free = sql("PRAGMA freelist_count".to_string()).await?;
     let size = sql("PRAGMA page_size".to_string()).await?;
     let mode = sql("PRAGMA auto_vacuum".to_string()).await?;
-    let page_size = size.first().and_then(|row| row.get("page_size")).and_then(serde_json::Value::as_i64).unwrap_or(0);
-    let page_count = pages.first().and_then(|row| row.get("page_count")).and_then(serde_json::Value::as_i64).unwrap_or(0);
-    let freelist = free.first().and_then(|row| row.get("freelist_count")).and_then(serde_json::Value::as_i64).unwrap_or(0);
-    let auto_vacuum = mode.first().and_then(|row| row.get("auto_vacuum")).and_then(serde_json::Value::as_i64);
+    let page_size = size
+        .first()
+        .and_then(|row| row.get("page_size"))
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
+    let page_count = pages
+        .first()
+        .and_then(|row| row.get("page_count"))
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
+    let freelist = free
+        .first()
+        .and_then(|row| row.get("freelist_count"))
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
+    let auto_vacuum = mode
+        .first()
+        .and_then(|row| row.get("auto_vacuum"))
+        .and_then(serde_json::Value::as_i64);
     Ok(DatabaseStorage {
         database_bytes: page_count * page_size,
         reclaimable_bytes: freelist * page_size,
@@ -323,22 +347,39 @@ pub async fn read_storage(sql: &SqlFn) -> Result<DatabaseStorage, String> {
     })
 }
 
+/// Locate slice (`DatabaseMaintenance.locate`).
+pub type LocateFn = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), DatabaseMissingError>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Legacy-records read slice.
+pub type ReadLegacyOnlyRecordsFn = Arc<
+    dyn Fn(
+            String,
+            String,
+        ) -> Pin<Box<dyn Future<Output = Result<LegacyOnlyRecords, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Path-exists probe slice.
+pub type ExistsFn =
+    Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
+
+/// Storage-probe slice.
+pub type StorageForFn = Arc<
+    dyn Fn(String, bool) -> Pin<Box<dyn Future<Output = Result<DatabaseStorage, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// `DatabaseMaintenance` service (lines 96–134 shape).
 pub struct DatabaseMaintenance {
-    pub locate: Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), DatabaseMissingError>> + Send>> + Send + Sync>,
-    pub read_legacy_only_records: Arc<
-        dyn Fn(
-                String,
-                String,
-            ) -> Pin<Box<dyn Future<Output = Result<LegacyOnlyRecords, String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub storage_for: Arc<
-        dyn Fn(String, bool) -> Pin<Box<dyn Future<Output = Result<DatabaseStorage, String>> + Send>>
-            + Send
-            + Sync,
-    >,
+    pub locate: LocateFn,
+    pub read_legacy_only_records: ReadLegacyOnlyRecordsFn,
+    pub storage_for: StorageForFn,
 }
 
 pub fn legacy_path(database_path: &str) -> String {
@@ -354,11 +395,7 @@ pub fn legacy_path(database_path: &str) -> String {
 pub fn make(deps: DatabaseMaintenanceDeps) -> DatabaseMaintenance {
     let deps = Arc::new(deps);
     let locate_deps = Arc::clone(&deps);
-    let locate: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), DatabaseMissingError>> + Send>>
-            + Send
-            + Sync,
-    > = Arc::new(move |database_path| {
+    let locate: LocateFn = Arc::new(move |database_path| {
         let deps = Arc::clone(&locate_deps);
         Box::pin(async move {
             let exists = (deps.exists)(&database_path).await;
@@ -377,20 +414,9 @@ pub fn make(deps: DatabaseMaintenanceDeps) -> DatabaseMaintenance {
 }
 
 pub struct DatabaseMaintenanceDeps {
-    pub exists: Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>,
-    pub read_legacy_only_records: Arc<
-        dyn Fn(
-                String,
-                String,
-            ) -> Pin<Box<dyn Future<Output = Result<LegacyOnlyRecords, String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub storage_for: Arc<
-        dyn Fn(String, bool) -> Pin<Box<dyn Future<Output = Result<DatabaseStorage, String>> + Send>>
-            + Send
-            + Sync,
-    >,
+    pub exists: ExistsFn,
+    pub read_legacy_only_records: ReadLegacyOnlyRecordsFn,
+    pub storage_for: StorageForFn,
 }
 
 /// `inspect` (lines 208–233).
@@ -398,9 +424,7 @@ pub async fn inspect(
     maintenance: &DatabaseMaintenance,
     database_path: &str,
 ) -> Result<DatabaseInspectReport, DatabaseMaintenanceError> {
-    maintenance
-        .locate
-        .clone()(database_path.to_string())
+    maintenance.locate.clone()(database_path.to_string())
         .await
         .map_err(DatabaseMaintenanceError::Missing)?;
     let storage = (maintenance.storage_for)(database_path.to_string(), true)
@@ -423,12 +447,10 @@ pub async fn inspect(
                     cause: cause.to_string(),
                 })
             })?;
-        let records = (maintenance.read_legacy_only_records)(
-            legacy.clone(),
-            database_path.to_string(),
-        )
-        .await
-        .ok();
+        let records =
+            (maintenance.read_legacy_only_records)(legacy.clone(), database_path.to_string())
+                .await
+                .ok();
         (Some(size), records)
     };
     Ok(DatabaseInspectReport {
@@ -465,31 +487,43 @@ pub fn compact_steps() -> [DatabaseCompactStep; 4] {
     ]
 }
 
+/// Search-rebuild slice for `compact`.
+pub type RebuildSearchFn =
+    Arc<dyn Fn(SqlFn) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>;
+
+/// Compact-step observer slice.
+pub type OnStepFn =
+    dyn Fn(DatabaseCompactStep) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync;
+
 /// `compact` (lines 235–278): lock, prune, vacuum to incremental, rebuild search, checkpoint.
 pub async fn compact<F, Fut>(
     sql: &SqlFn,
     database_path: &str,
     prune_event_store: F,
-    rebuild_search: Arc<dyn Fn(SqlFn) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>,
-    on_step: &dyn Fn(DatabaseCompactStep) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync,
+    rebuild_search: RebuildSearchFn,
+    on_step: &OnStepFn,
 ) -> Result<CompactSummary, DatabaseMaintenanceError>
 where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<CompactSummary, String>>,
 {
     if !std::path::Path::new(database_path).exists() {
-        return Err(DatabaseMaintenanceError::Missing(DatabaseMissingError::new(
-            database_path,
-        )));
+        return Err(DatabaseMaintenanceError::Missing(
+            DatabaseMissingError::new(database_path),
+        ));
     }
-    let map_compact = |cause: String| DatabaseMaintenanceError::Compact(DatabaseCompactError {
-        path: database_path.to_string(),
-        cause,
-    });
-    lock_exclusively(sql, database_path).await.map_err(|error| match error {
-        DatabaseMaintenanceError::InUse(_) => error,
-        other => other,
-    })?;
+    let map_compact = |cause: String| {
+        DatabaseMaintenanceError::Compact(DatabaseCompactError {
+            path: database_path.to_string(),
+            cause,
+        })
+    };
+    lock_exclusively(sql, database_path)
+        .await
+        .map_err(|error| match error {
+            DatabaseMaintenanceError::InUse(_) => error,
+            other => other,
+        })?;
     on_step(DatabaseCompactStep::PruneEvents).await;
     let summary = prune_event_store().await.map_err(map_compact)?;
     on_step(DatabaseCompactStep::Vacuum).await;
@@ -563,10 +597,7 @@ pub fn reclaim_files(database_path: &str) -> (String, String) {
         .join("reclaim-requested")
         .to_string_lossy()
         .into_owned();
-    let failure = parent
-        .join("reclaim-failed")
-        .to_string_lossy()
-        .into_owned();
+    let failure = parent.join("reclaim-failed").to_string_lossy().into_owned();
     (request, failure)
 }
 
@@ -598,7 +629,11 @@ pub fn sqlite_temp_directory(
 }
 
 /// `freeBytes` via statfs (injected for testability).
-pub type FreeBytesFn = Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<i64, DiskSpaceCheckError>> + Send>> + Send + Sync>;
+pub type FreeBytesFn = Arc<
+    dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<i64, DiskSpaceCheckError>> + Send>>
+        + Send
+        + Sync,
+>;
 
 /// Space check (lines 400–421): needs the free space the repair needs when either filesystem has less.
 pub fn reclaim_space_shortfall(
@@ -641,10 +676,7 @@ pub struct SpaceShortfall {
 }
 
 /// `runRequestedReclaim` (lines 330–366): one attempt per request, failure kept for Settings.
-pub async fn run_requested_reclaim<F, Fut>(
-    database_path: &str,
-    compact_once: F,
-) -> ReclaimOutcome
+pub async fn run_requested_reclaim<F, Fut>(database_path: &str, compact_once: F) -> ReclaimOutcome
 where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<CompactSummary, DatabaseMaintenanceError>>,
@@ -715,23 +747,43 @@ mod tests {
             "Stop the Ortres server and desktop app, including any version before 0.1.0, before repairing the database."
         );
         assert_eq!(
-            DatabaseInspectError { path: "/x".into(), cause: "c".into() }.message(),
+            DatabaseInspectError {
+                path: "/x".into(),
+                cause: "c".into()
+            }
+            .message(),
             "Could not read the database. Check that this user can open it."
         );
         assert_eq!(
-            DatabaseCompactError { path: "/x".into(), cause: "c".into() }.message(),
+            DatabaseCompactError {
+                path: "/x".into(),
+                cause: "c".into()
+            }
+            .message(),
             "Database compaction failed. Check that no other process has the database open and enough disk space is available."
         );
         assert_eq!(
-            LegacyDatabaseRemoveError { path: "/x".into(), cause: "c".into() }.message(),
+            LegacyDatabaseRemoveError {
+                path: "/x".into(),
+                cause: "c".into()
+            }
+            .message(),
             "Could not delete the database from before 0.1.0. Check that both databases are readable and the data directory is writable."
         );
         assert_eq!(
-            LegacyDatabaseHasUnmigratedRecordsError { projects: 2, threads: 3 }.message(),
+            LegacyDatabaseHasUnmigratedRecordsError {
+                projects: 2,
+                threads: 3
+            }
+            .message(),
             "The current database is missing legacy records. Projects missing: 2. Threads missing: 3. Keep the old database for recovery."
         );
         assert_eq!(
-            DiskSpaceCheckError { path: "/x".into(), cause: "c".into() }.message(),
+            DiskSpaceCheckError {
+                path: "/x".into(),
+                cause: "c".into()
+            }
+            .message(),
             "Could not check free disk space."
         );
         assert_eq!(
@@ -807,15 +859,13 @@ mod tests {
         });
         let steps = Arc::new(std::sync::Mutex::new(Vec::<&'static str>::new()));
         let steps_clone = Arc::clone(&steps);
-        let on_step: Arc<dyn Fn(DatabaseCompactStep) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync> =
-            Arc::new(move |step| {
-                let steps = Arc::clone(&steps_clone);
-                Box::pin(async move {
-                    steps.lock().expect("lock").push(step.as_str());
-                })
-            });
-        let rebuild: Arc<dyn Fn(SqlFn) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync> =
-            Arc::new(|_sql| Box::pin(async { Ok(()) }));
+        let on_step: Arc<OnStepFn> = Arc::new(move |step| {
+            let steps = Arc::clone(&steps_clone);
+            Box::pin(async move {
+                steps.lock().expect("lock").push(step.as_str());
+            })
+        });
+        let rebuild: RebuildSearchFn = Arc::new(|_sql| Box::pin(async { Ok(()) }));
         let summary = compact(
             &sql,
             &database.to_string_lossy(),
@@ -826,7 +876,7 @@ mod tests {
                 })
             },
             rebuild,
-            &on_step,
+            &*on_step,
         )
         .await
         .expect("compact");
@@ -837,7 +887,11 @@ mod tests {
             ["prune-events", "vacuum", "rebuild-search", "checkpoint"]
         );
         let statements = statements.lock().expect("lock");
-        assert!(statements.iter().any(|sql| sql == "PRAGMA auto_vacuum = INCREMENTAL"));
+        assert!(
+            statements
+                .iter()
+                .any(|sql| sql == "PRAGMA auto_vacuum = INCREMENTAL")
+        );
         assert!(statements.iter().any(|sql| sql == "VACUUM"));
         assert!(statements.iter().any(|sql| sql.contains("wal_checkpoint")));
     }
@@ -848,16 +902,12 @@ mod tests {
         let database = directory.path().join("statev2.sqlite");
         std::fs::write(&database, "db").expect("db");
         std::fs::write(directory.path().join("state.sqlite"), "legacy").expect("legacy");
-        let error = remove_legacy_database(
-            &database.to_string_lossy(),
-            "linux",
-            |_, _| async {
-                Ok(LegacyOnlyRecords {
-                    projects: 1,
-                    threads: 0,
-                })
-            },
-        )
+        let error = remove_legacy_database(&database.to_string_lossy(), "linux", |_, _| async {
+            Ok(LegacyOnlyRecords {
+                projects: 1,
+                threads: 0,
+            })
+        })
         .await
         .expect_err("unmigrated");
         assert_eq!(error.tag(), "LegacyDatabaseHasUnmigratedRecordsError");
@@ -876,8 +926,7 @@ mod tests {
 
     #[test]
     fn reclaim_helpers_match_the_ts_rules() {
-        let (request, failure) =
-            reclaim_files("/data/statev2.sqlite");
+        let (request, failure) = reclaim_files("/data/statev2.sqlite");
         assert!(request.ends_with("reclaim-requested"), "{request}");
         assert!(failure.ends_with("reclaim-failed"), "{failure}");
 
@@ -898,7 +947,10 @@ mod tests {
         assert_eq!(reclaim_space_shortfall(99_999, 99_999, false, 1_000), None);
 
         let env: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-        assert_eq!(sqlite_temp_directory("win32", &env, &|_| true, "/win-temp"), "/win-temp");
+        assert_eq!(
+            sqlite_temp_directory("win32", &env, &|_| true, "/win-temp"),
+            "/win-temp"
+        );
         assert_eq!(
             sqlite_temp_directory("linux", &env, &|dir| dir == "/tmp", "/win-temp"),
             "/tmp"
@@ -907,9 +959,8 @@ mod tests {
             sqlite_temp_directory("linux", &env, &|_| false, "/win-temp"),
             "."
         );
-        let with_tmpdir: std::collections::HashMap<String, String> = std::collections::HashMap::from([
-            ("TMPDIR".to_string(), "/custom".to_string()),
-        ]);
+        let with_tmpdir: std::collections::HashMap<String, String> =
+            std::collections::HashMap::from([("TMPDIR".to_string(), "/custom".to_string())]);
         assert_eq!(
             sqlite_temp_directory("linux", &with_tmpdir, &|dir| dir == "/custom", "/win-temp"),
             "/custom"
@@ -946,14 +997,16 @@ mod tests {
         std::fs::write(&request, "").expect("request");
         let outcome = run_requested_reclaim(&database.to_string_lossy(), || async {
             Err(DatabaseMaintenanceError::InUse(DatabaseInUseError::new(
-                "db",
-                "locked",
+                "db", "locked",
             )))
         })
         .await;
         assert!(matches!(outcome, ReclaimOutcome::Failed(_)));
         assert!(std::path::Path::new(&failure).exists());
         let message = std::fs::read_to_string(&failure).expect("failure file");
-        assert!(message.contains("Another program kept the database open."), "{message}");
+        assert!(
+            message.contains("Another program kept the database open."),
+            "{message}"
+        );
     }
 }

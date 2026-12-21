@@ -1916,7 +1916,10 @@ dependencies = [
  "ortres-shared",
  "pretty_assertions",
  "rusqlite",
+ "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
