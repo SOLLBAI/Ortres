@@ -18,7 +18,9 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::forge::issue_tracker_linear::server_linear_api::{KIND, LinearTemplate, LinearTemplateData};
+use crate::forge::issue_tracker_linear::server_linear_api::{
+    KIND, LinearTemplate, LinearTemplateData,
+};
 use crate::forge::issue_tracker_linear::shared_issue_url::LINEAR_HOST;
 
 /// `StandaloneIssueTrackerDescriptor` credential block.
@@ -150,9 +152,12 @@ pub fn in_workflow_order(states: &[LinearWorkflowState]) -> Vec<LinearWorkflowSt
                 .position(|t| *t == state_type)
                 .unwrap_or(STATE_TYPE_ORDER.len())
         };
-        rank(&a.state_type)
-            .cmp(&rank(&b.state_type))
-            .then_with(|| a.position.unwrap_or(0.0).partial_cmp(&b.position.unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal))
+        rank(&a.state_type).cmp(&rank(&b.state_type)).then_with(|| {
+            a.position
+                .unwrap_or(0.0)
+                .partial_cmp(&b.position.unwrap_or(0.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
     });
     sorted
 }
@@ -216,7 +221,11 @@ pub fn parse_identifier(key: &str) -> Option<String> {
 pub struct IssueState {
     pub category: String,
     pub name: String,
-    #[serde(rename = "closeReason", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "closeReason",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub close_reason: Option<String>,
 }
 
@@ -398,7 +407,10 @@ pub fn to_summary(issue: &LinearIssue, comment_count: u64) -> TrackerIssueSummar
         state: to_state(&issue.state),
         created_at: issue.created_at.clone(),
         updated_at: issue.updated_at.clone(),
-        closed_at: issue.completed_at.clone().or_else(|| issue.canceled_at.clone()),
+        closed_at: issue
+            .completed_at
+            .clone()
+            .or_else(|| issue.canceled_at.clone()),
         assignees: issue
             .assignee
             .as_ref()
@@ -579,10 +591,18 @@ pub fn to_events(history: &[LinearHistoryEntry]) -> Vec<IssueEvent> {
             add(kind, Some(to_state.name.clone()), "state");
         }
         for label in entry.added_labels.as_deref().unwrap_or(&[]) {
-            add("labeled", Some(label.name.clone()), &format!("label+{}", label.id));
+            add(
+                "labeled",
+                Some(label.name.clone()),
+                &format!("label+{}", label.id),
+            );
         }
         for label in entry.removed_labels.as_deref().unwrap_or(&[]) {
-            add("unlabeled", Some(label.name.clone()), &format!("label-{}", label.id));
+            add(
+                "unlabeled",
+                Some(label.name.clone()),
+                &format!("label-{}", label.id),
+            );
         }
         if let Some(from_assignee) = &entry.from_assignee
             && entry.to_assignee.as_ref().map(|u| u.id.as_str()) != Some(from_assignee.id.as_str())
@@ -675,12 +695,16 @@ fn parse_pull_request_url(url: &str) -> Option<(String, u64)> {
             return None;
         }
         let number_str = tail.trim_end_matches('/');
-        let digits: String = number_str.chars().take_while(char::is_ascii_digit).collect();
+        let digits: String = number_str
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
         if digits.is_empty() || digits.len() != number_str.trim_end_matches('/').len() {
             return None;
         }
         let after_number = &number_str[digits.len()..];
-        if !after_number.is_empty() && !after_number.starts_with(['?', '#']) && after_number != "/" {
+        if !after_number.is_empty() && !after_number.starts_with(['?', '#']) && after_number != "/"
+        {
             let _ = after_number;
         }
         if number_str.ends_with('/') {
@@ -693,7 +717,10 @@ fn parse_pull_request_url(url: &str) -> Option<(String, u64)> {
         let path = after_host.trim_start_matches('/');
         let (project, tail) = path.split_once("/-/merge_requests/")?;
         let number_str = tail.trim_end_matches('/');
-        let digits: String = number_str.chars().take_while(char::is_ascii_digit).collect();
+        let digits: String = number_str
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
         if digits.is_empty() {
             return None;
         }
@@ -745,10 +772,7 @@ pub fn to_template(
             Some(Value::String(s)) => Some(s.clone()),
             _ => None,
         });
-    let description_data_present = data
-        .description_data
-        .as_ref()
-        .is_some_and(|v| !v.is_null());
+    let description_data_present = data.description_data.as_ref().is_some_and(|v| !v.is_null());
     if template.has_form_fields || (body.is_none() && description_data_present) {
         return TemplateOffer::Link(IssueExternalTemplate {
             name: template.name.clone(),
@@ -787,9 +811,18 @@ fn encode_uri_component(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
-                out.push(byte as char)
-            }
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -835,10 +868,7 @@ mod tests {
                 title: Some(Some("Bug: ".to_string())),
                 description: None,
                 description_data: None,
-                label_ids: Some(Some(vec![
-                    "lbl_bug".to_string(),
-                    "lbl_unknown".to_string(),
-                ])),
+                label_ids: Some(Some(vec!["lbl_bug".to_string(), "lbl_unknown".to_string()])),
                 assignee_id: Some(None),
             },
         };
@@ -900,9 +930,21 @@ mod tests {
 
         let reactions = to_reactions(
             &[
-                LinearReaction { id: "r2".into(), emoji: "🚀".into(), user: Some(theo.clone()) },
-                LinearReaction { id: "r3".into(), emoji: "rocket".into(), user: Some(julius.clone()) },
-                LinearReaction { id: "r4".into(), emoji: "🤷".into(), user: Some(theo.clone()) },
+                LinearReaction {
+                    id: "r2".into(),
+                    emoji: "🚀".into(),
+                    user: Some(theo.clone()),
+                },
+                LinearReaction {
+                    id: "r3".into(),
+                    emoji: "rocket".into(),
+                    user: Some(julius.clone()),
+                },
+                LinearReaction {
+                    id: "r4".into(),
+                    emoji: "🤷".into(),
+                    user: Some(theo.clone()),
+                },
             ],
             Some("usr_julius"),
         );
@@ -939,8 +981,10 @@ mod tests {
             to_title: None,
         }];
         let events = to_events(&history);
-        let kinds: Vec<(String, Option<String>)> =
-            events.iter().map(|e| (e.kind.clone(), e.detail.clone())).collect();
+        let kinds: Vec<(String, Option<String>)> = events
+            .iter()
+            .map(|e| (e.kind.clone(), e.detail.clone()))
+            .collect();
         assert_eq!(
             kinds,
             [
@@ -1023,7 +1067,10 @@ mod tests {
         let summary = to_summary(&issue, 0);
         assert_eq!(summary.key, "ENG-7");
         assert_eq!(summary.display_key, "ENG-7");
-        assert_eq!(summary.closed_at.as_deref(), Some("2026-07-03T00:00:00.000Z"));
+        assert_eq!(
+            summary.closed_at.as_deref(),
+            Some("2026-07-03T00:00:00.000Z")
+        );
         assert_eq!(summary.state.category, "closed");
         assert_eq!(summary.state.close_reason.as_deref(), Some("canceled"));
         assert_eq!(summary.assignees[0].login, "theo");
