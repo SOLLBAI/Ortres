@@ -136,10 +136,14 @@ pub mod semver;
 pub mod server_acp_session_router;
 #[path = "provider_acp/server_acp_session_runtime/mod.rs"]
 pub mod server_acp_session_runtime;
+#[path = "provider_pi/server_adapter_async.rs"]
+pub mod server_adapter_async;
 #[path = "provider_pi/server_adapter_discovery_fork.rs"]
 pub mod server_adapter_discovery_fork;
 #[path = "provider_pi/server_adapter_driver.rs"]
 pub mod server_adapter_driver;
+#[path = "provider_pi/server_adapter_execution.rs"]
+pub mod server_adapter_execution;
 #[path = "provider_pi/server_adapter_extension_ui.rs"]
 pub mod server_adapter_extension_ui;
 #[path = "provider_pi/server_adapter_prompt_resolution.rs"]
@@ -204,6 +208,10 @@ pub mod server_session_config;
 pub mod server_status;
 #[path = "provider_acp/server_text_flush_interval.rs"]
 pub mod server_text_flush_interval;
+#[path = "provider_pi/server_text_generation.rs"]
+pub mod server_text_generation;
+#[path = "provider_pi/server_usage.rs"]
+pub mod server_usage;
 #[path = "provider_acp_registry/settings.rs"]
 pub mod settings;
 pub mod t3_mcp_tools;
@@ -226,6 +234,10 @@ mod provider_noname {
 mod provider_opencode {
     pub mod server_gateway;
     pub mod server_mcp_server_name;
+    #[path = "server_open_code_runtime/mod.rs"]
+    pub mod server_open_code_runtime;
+    #[path = "server_open_code_runtime_environment.rs"]
+    pub mod server_open_code_runtime_environment;
     pub mod server_open_code_server_ledger;
     pub mod server_provider_error_message;
     pub mod server_tool_items;
