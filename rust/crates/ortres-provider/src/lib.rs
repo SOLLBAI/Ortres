@@ -43,6 +43,7 @@ pub mod claude_turn_usage;
 pub mod claude_workflow;
 pub mod cli_args;
 pub mod codex_approvals;
+pub mod codex_developer_instructions;
 pub mod codex_failure;
 pub mod codex_items;
 pub mod codex_jsonrpc;
@@ -64,8 +65,6 @@ pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
 pub mod pi_rpc;
 pub mod provider_adapter_error;
-#[path = "provider_pi/server_rpc.rs"]
-pub mod server_rpc;
 pub mod provider_acp_registry {
     #[path = "server_acp_registry_runtime_coordinator.rs"]
     pub mod server_acp_registry_runtime_coordinator;
@@ -127,6 +126,8 @@ pub mod provider_omp {
 }
 pub mod provider_options;
 pub mod provider_pi;
+#[path = "provider_pi/server_mcp_extension_source/mod.rs"]
+pub mod provider_pi_mcp_extension_source;
 pub mod runtime_instructions;
 pub mod semver;
 #[path = "provider_acp/server_acp_session_router/mod.rs"]
@@ -189,6 +190,8 @@ pub mod server_native_acp_mcp_bridge;
 pub mod server_notification;
 #[path = "provider_acp_registry/server_opencode_acp.rs"]
 pub mod server_opencode_acp;
+#[path = "provider_pi/server_rpc.rs"]
+pub mod server_rpc;
 #[path = "provider_acp/server_session_config.rs"]
 pub mod server_session_config;
 #[path = "provider_pi/server_status.rs"]
@@ -221,6 +224,8 @@ mod provider_opencode {
     pub mod server_provider_error_message;
     pub mod server_tool_items;
     pub mod server_usage_limits;
+    #[path = "server_v2_open_code2_client.rs"]
+    pub mod server_v2_open_code2_client;
     pub mod server_v2_usage_limits;
     pub mod server_version_probe;
     pub mod settings;
