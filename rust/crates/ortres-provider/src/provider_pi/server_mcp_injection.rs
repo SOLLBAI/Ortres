@@ -337,8 +337,7 @@ pub fn materialize_pi_t3_mcp_extension(cache_dir: &str) -> io::Result<String> {
     let dest = pi_t3_mcp_extension_dest_path(cache_dir);
     let source = pi_t3_mcp_extension_source_content();
     let existing = std::fs::read_to_string(&dest).ok();
-    if existing.as_deref() != Some(&source) {
-    if existing.as_deref() != Some(PI_T3_MCP_EXTENSION_SOURCE) {
+    if existing.as_deref() != Some(source.as_str()) {
         // Concurrent pi launches read this file: stage it in a per-call directory
         // and rename so readers and other writers never see a partial file.
         let staging_dir = unique_staging_dir(cache_dir)?;
