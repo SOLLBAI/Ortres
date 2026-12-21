@@ -1187,6 +1187,19 @@ export function useAgentsWorkspace(input: {
    * Kicks one member out of its team. The agent survives as a standalone agent; the shared
    * mutation refuses a busy team or a leader/deputy, so the menu is not the only guard.
    */
+  /** Deletes threads for good, here and in their provider's own history. */
+  const deleteThreadsWithHistory = useCallback(
+    (threadIds: ReadonlyArray<string>) => {
+      for (const threadId of threadIds) {
+        void deleteThreadRef.current({
+          environmentId: input.environmentId as never,
+          input: { threadId: threadId as never, deleteProviderHistory: true },
+        });
+      }
+    },
+    [input.environmentId],
+  );
+
   const removeAgentFromTeam = useCallback((agentId: string) => {
     writeState.current((current) => removeAgentFromTeamInState(current, agentId).state);
     setSelectedIds((current) => {
@@ -3435,6 +3448,7 @@ export function useAgentsWorkspace(input: {
     saveNow,
     addAgent,
     removeAgents,
+    deleteThreadsWithHistory,
     removeAgentFromTeam,
     duplicateAgents,
     addEdge,

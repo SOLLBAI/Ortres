@@ -370,6 +370,19 @@ export class ProviderAdapterReadThreadSnapshotError extends Schema.TaggedError<P
   }
 }
 
+export class ProviderAdapterDeleteNativeThreadError extends Schema.TaggedError<ProviderAdapterDeleteNativeThreadError>()(
+  "ProviderAdapterDeleteNativeThreadError",
+  {
+    driver: ProviderDriverKind,
+    nativeThreadId: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Failed to delete ${this.driver} native thread ${this.nativeThreadId}.`;
+  }
+}
+
 export class ProviderAdapterRollbackThreadError extends Schema.TaggedError<ProviderAdapterRollbackThreadError>()(
   "ProviderAdapterRollbackThreadError",
   {
@@ -911,5 +924,12 @@ export class ProviderAdapterV2 extends Context.Service<
     readonly openSession: (
       input: ProviderAdapterV2OpenSessionInput,
     ) => Effect.Effect<ProviderAdapterV2SessionRuntime, ProviderAdapterV2Error, Scope.Scope>;
+    /**
+     * Removes a thread from the provider's own history, for an app thread deleted with its history.
+     * Absent means the provider keeps it.
+     */
+    readonly deleteNativeThread?: (input: {
+      readonly nativeThreadId: string;
+    }) => Effect.Effect<void, ProviderAdapterDeleteNativeThreadError>;
   }
 >()("@ortres/provider-core/server/ProviderAdapter/ProviderAdapterV2") {}

@@ -26,6 +26,7 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexDefaultReasoningEffortOverride,
+  withCodexAppServerClient,
 } from "../../provider/CodexProvider.ts";
 import {
   codexRateLimitsToUpdate,
@@ -2127,6 +2128,7 @@ export const layerAppServerClientFactory: Layer.Layer<
 );
 
 export type CodexAdapterV2DriverEnv =
+  | ChildProcessSpawner.ChildProcessSpawner
   | CodexAppServerClientFactory
   | Digest.Digest
   | FileSystem.FileSystem
@@ -2156,6 +2158,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   } = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -2185,10 +2188,11 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
   } satisfies CodexSettings;
 
-  return yield* makeCodexAdapterV2({
+  const instanceEnvironment = yield* mergeProviderInstanceEnvironment(environment, hostEnvironment);
+  const adapter = yield* makeCodexAdapterV2({
     instanceId,
     settings,
-    environment: yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
+    environment: instanceEnvironment,
     clientFactory,
     digest,
     fileSystem,
@@ -2211,6 +2215,37 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     watchCommandStops: portDiscovery.watchAgentCommandStops,
     ...hooks,
   });
+  // A short-lived app-server under the sessions' CODEX_HOME, so it works with no session open.
+  const deleteNativeThread = Effect.fn("CodexAdapterV2.deleteNativeThread")(
+    function* (input: { readonly nativeThreadId: string }) {
+      const { client } = yield* withCodexAppServerClient({
+        binaryPath: settings.binaryPath,
+        homePath: settings.homePath || undefined,
+        launchArgs: resolveCodexLaunchArgs(settings.launchArgs, instanceEnvironment),
+        cwd: process.cwd(),
+        environment: instanceEnvironment,
+      });
+      yield* client.request("thread/delete", { threadId: input.nativeThreadId }).pipe(
+        // Already gone is what the caller wants.
+        Effect.catchIf(isCodexThreadNotFoundError, () => Effect.void),
+      );
+    },
+    (effect, input) =>
+      effect.pipe(
+        Effect.scoped,
+        Effect.timeout("30 seconds"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapter.ProviderAdapterDeleteNativeThreadError({
+              driver: CODEX_PROVIDER,
+              nativeThreadId: input.nativeThreadId,
+              cause,
+            }),
+        ),
+      ),
+  );
+  return ProviderAdapter.ProviderAdapterV2.of({ ...adapter, deleteNativeThread });
 });
 
 export interface CodexAdapterV2Options {

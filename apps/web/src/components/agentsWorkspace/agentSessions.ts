@@ -39,3 +39,43 @@ export function sessionTitleFromMessage(text: string): string {
   const line = text.trim().split("\n")[0]?.trim() ?? "";
   return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
 }
+
+/**
+ * Every thread a deleted agent leaves: its own chat, sessions it left, and the threads started with
+ * its profile, archived ones too. Another agent on the same profile keeps the profile's threads.
+ */
+export function agentOwnedThreadIds(
+  agent: {
+    readonly id: string;
+    readonly threadId?: string | undefined;
+    readonly profileId?: string | undefined;
+    readonly pastSessions?: ReadonlyArray<{ readonly threadId: string }> | undefined;
+  },
+  otherAgents: ReadonlyArray<{ readonly id: string; readonly profileId?: string | undefined }>,
+  shells: ReadonlyArray<
+    Pick<EnvironmentThreadShell, "id" | "agentProfileId" | "deletedAt" | "tags">
+  >,
+): ReadonlyArray<string> {
+  const profileId = agent.profileId;
+  const profileShared =
+    profileId !== undefined &&
+    otherAgents.some((other) => other.id !== agent.id && other.profileId === profileId);
+  const profileThreads =
+    profileId === undefined || profileShared
+      ? []
+      : shells
+          .filter(
+            (shell) =>
+              shell.agentProfileId === profileId &&
+              shell.deletedAt === null &&
+              !(shell.tags ?? []).includes(TEAM_SESSION_THREAD_TAG),
+          )
+          .map((shell) => String(shell.id));
+  return [
+    ...new Set([
+      ...(agent.threadId === undefined ? [] : [agent.threadId]),
+      ...(agent.pastSessions ?? []).map((session) => session.threadId),
+      ...profileThreads,
+    ]),
+  ];
+}

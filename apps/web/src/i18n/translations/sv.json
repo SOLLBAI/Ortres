@@ -3553,7 +3553,7 @@
   "469329b7c1bd7d70": "Stop the team's running members before moving it.",
   "44b48257bf289eab": "The team could not be moved.",
   "e75b75e17ca1e0e7": "Stop all",
-  "5837e869117154a8": "Ta bort {name} och dess uppgifter?",
+  "078df88d9f624071": "Ta bort {name}? Chatten och arbetssessionerna tas också bort, med sin historik hos leverantören. Det går inte att ångra.",
   "d08b49614893b6ec": "Tillbaka till agenter",
   "0560983c4aa7b8ac": "{count, plural, one {{count} medlem} other {{count} medlemmar}} • följer ett arbetsflöde",
   "0ef2e1d1bbea3a9d": "{count, plural, one {{count} medlem} other {{count} medlemmar}}",

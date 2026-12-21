@@ -3558,7 +3558,7 @@
   "469329b7c1bd7d70": "Stop the team's running members before moving it.",
   "44b48257bf289eab": "The team could not be moved.",
   "e75b75e17ca1e0e7": "Stop all",
-  "5837e869117154a8": "删除 {name} 及其任务？",
+  "078df88d9f624071": "删除 {name}？其聊天和工作会话也会一并删除，包括在提供方那里的历史记录。此操作无法撤销。",
   "d08b49614893b6ec": "返回代理商",
   "0560983c4aa7b8ac": "{count, plural, other {{count} 名成员}} • 遵循工作流",
   "0ef2e1d1bbea3a9d": "{count, plural, other {{count} 名成员}}",

@@ -3551,7 +3551,7 @@
   "469329b7c1bd7d70": "Stop the team's running members before moving it.",
   "44b48257bf289eab": "The team could not be moved.",
   "e75b75e17ca1e0e7": "Stop all",
-  "5837e869117154a8": "{name} とそのタスクを削除しますか？",
+  "078df88d9f624071": "{name} を削除しますか？チャットと作業セッションも、プロバイダー側の履歴ごと削除されます。元に戻せません。",
   "d08b49614893b6ec": "エージェントに戻る",
   "0560983c4aa7b8ac": "{count, plural, other {メンバー {count} 人}} • ワークフローに従う",
   "0ef2e1d1bbea3a9d": "{count, plural, other {メンバー {count} 人}}",

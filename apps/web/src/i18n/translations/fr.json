@@ -3553,7 +3553,7 @@
   "469329b7c1bd7d70": "Stop the team's running members before moving it.",
   "44b48257bf289eab": "The team could not be moved.",
   "e75b75e17ca1e0e7": "Stop all",
-  "5837e869117154a8": "Supprimer {name} et ses tâches ?",
+  "078df88d9f624071": "Supprimer {name} ? Son chat et ses sessions de travail sont aussi supprimés, avec leur historique chez son fournisseur. Cette action est irréversible.",
   "d08b49614893b6ec": "Retour aux agents",
   "0560983c4aa7b8ac": "{count, plural, one {{count} membre} other {{count} membres}} • suit un workflow",
   "0ef2e1d1bbea3a9d": "{count, plural, one {{count} membre} other {{count} membres}}",

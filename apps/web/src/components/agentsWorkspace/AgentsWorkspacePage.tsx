@@ -95,7 +95,6 @@ import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
 import { groupActivityEvents } from "./teamActivity";
 import { conversationHeaderTabs } from "./conversationTabs";
-import { restoreRemovedAgentWithFreeName } from "./workspaceState";
 import { queuedTasks } from "./taskQueue";
 import {
   orderRowsByProject,
@@ -115,6 +114,7 @@ import { AgentSessionPane, type AgentSessionView } from "./AgentSessionPane";
 import { useSyncAgentProfile } from "./useSyncAgentProfile";
 import { ThreadChipOpenContext } from "../threadChipOpen";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { agentOwnedThreadIds } from "./agentSessions";
 import { environmentThreadShells } from "~/state/threads";
 import { scopeThreadRef } from "@ortres/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@ortres/contracts";
@@ -122,8 +122,6 @@ import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspa
 
 type MiddleTab = "chat" | "workflow" | "tasks";
 type MobilePane = "list" | "chat";
-
-const AGENT_UNDO_TTL_MS = 60 * 60 * 1000;
 
 const TASK_COLUMNS = [
   ["queued", msg("Queued")],
@@ -275,13 +273,6 @@ function AgentsWorkspaceLayout({
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   /** The team whose name the user asked to edit from an undo toast. */
   const [renameTeamId, setRenameTeamId] = useState<string | null>(null);
-  /**
-   * Standalone agents deleted this visit, with the workspace each was in, for the undo window.
-   * They wait under "Recently deleted" with the deleted teams, not in a toast of their own.
-   */
-  const [deletedAgents, setDeletedAgents] = useState<
-    ReadonlyArray<{ agent: WorkspaceAgent; before: AgentsWorkspaceState; deletedAt: string }>
-  >([]);
   /** Applies Mermaid code to the open team: new nodes join as members, links are replaced. */
   const applyTeamMermaid = (code: string) => {
     if (activeGroup === null || isGroupDeleted(activeGroup) || !workspace.canOperate) return;
@@ -525,19 +516,6 @@ function AgentsWorkspaceLayout({
   );
 
   const deletedRows = useMemo<ReadonlyArray<DeletedConversationRow>>(() => {
-    const agentRows = deletedAgents.map(({ agent: removed, deletedAt }) => ({
-      key: `agent:${removed.id}`,
-      kind: "agent" as const,
-      id: removed.id,
-      name: removed.name,
-      avatar: removed.avatar,
-      subtitle: [removed.role, removed.providerLabel].filter(Boolean).join(" • "),
-      color: removed.color,
-      status: removed.status,
-      favorite: removed.favorite ?? false,
-      groupId: null,
-      deletedAt,
-    }));
     const groupRows = state.groups
       .filter((group) => isGroupDeleted(group))
       .toSorted((left, right) => Date.parse(right.deletedAt!) - Date.parse(left.deletedAt!))
@@ -562,18 +540,8 @@ function AgentsWorkspaceLayout({
             : { lastMessageAt: message.at, lastMessageRole: message.role }),
         };
       });
-    return [...agentRows, ...groupRows].toSorted(
-      (left, right) => Date.parse(right.deletedAt) - Date.parse(left.deletedAt),
-    );
-  }, [
-    deletedAgents,
-    gt,
-    state.agents,
-    state.groups,
-    state.groupRequests,
-    state.messages,
-    state.tasks,
-  ]);
+    return groupRows;
+  }, [gt, state.agents, state.groups, state.groupRequests, state.messages, state.tasks]);
 
   const selectedKey = conversation === null ? null : `${conversation.kind}:${conversation.id}`;
 
@@ -896,63 +864,27 @@ function AgentsWorkspaceLayout({
   const deleteAgent = async (candidate: WorkspaceAgent) => {
     if (readOnly || candidate.groupId !== null) return;
     const confirmed = await (requestConfirmDialog(
-      gt("Delete {name} and its tasks?", { name: candidate.name }),
+      gt(
+        "Delete {name}? Its chat and work sessions are deleted too, with their history in its provider. This can't be undone.",
+        { name: candidate.name },
+      ),
       {
         variant: "destructive",
         initialFocus: "cancel",
       },
     ) ?? false);
     if (!confirmed) return;
-    const before = state;
+    // Read once here: the page does not follow every thread to keep this list.
+    const shells = appAtomRegistry
+      .get(environmentThreadShells.quietThreadShellsAtom)
+      .filter((shell) => shell.environmentId === project.environmentId);
+    const threadIds = agentOwnedThreadIds(candidate, state.agents, shells);
     workspace.removeAgents([candidate.id]);
-    setDeletedAgents((current) => [
-      ...current.filter((entry) => entry.agent.id !== candidate.id),
-      { agent: candidate, before, deletedAt: new Date().toISOString() },
-    ]);
+    workspace.deleteThreadsWithHistory(threadIds);
     if (conversation?.kind === "agent" && conversation.id === candidate.id) {
       selectConversation(null);
     }
   };
-
-  const undoDeleteAgent = (agentId: string) => {
-    const entry = deletedAgents.find((candidate) => candidate.agent.id === agentId);
-    if (entry === undefined) return;
-    const { agent, before } = entry;
-    let renamedTo: string | null = null;
-    workspace.setState((current) => {
-      const restored = restoreRemovedAgentWithFreeName(current, before, agent.id);
-      renamedTo = restored.renamedTo;
-      return restored.state;
-    });
-    setDeletedAgents((current) => current.filter((candidate) => candidate.agent.id !== agentId));
-    if (renamedTo === null) return;
-    toastManager.add({
-      type: "success",
-      title: gt('Restored as "{name}" because the name is in use.', { name: renamedTo }),
-      actionProps: {
-        children: gt("Rename"),
-        onClick: () => openEditAgent(agent.id),
-      },
-    });
-  };
-
-  // Each deleted agent leaves "Recently deleted" when its undo window ends.
-  useEffect(() => {
-    if (deletedAgents.length === 0) return;
-    const nextExpiry = Math.min(
-      ...deletedAgents.map((entry) => Date.parse(entry.deletedAt) + AGENT_UNDO_TTL_MS),
-    );
-    const timer = setTimeout(
-      () => {
-        const now = Date.now();
-        setDeletedAgents((current) =>
-          current.filter((entry) => Date.parse(entry.deletedAt) + AGENT_UNDO_TTL_MS > now),
-        );
-      },
-      Math.max(0, nextExpiry - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [deletedAgents]);
 
   /** Sends a task the deputy handed out to its member's session, as a team-chat request. */
   const sendTeamTask = (task: WorkspaceTask) => {
@@ -1065,14 +997,7 @@ function AgentsWorkspaceLayout({
               if (!readOnly) workspace.updateAgent(id, { status: "running" });
             }}
             deletedRows={deletedRows}
-            onUndoDelete={
-              readOnly
-                ? undefined
-                : (id) => {
-                    if (deletedAgents.some((entry) => entry.agent.id === id)) undoDeleteAgent(id);
-                    else undoTeam(id);
-                  }
-            }
+            onUndoDelete={readOnly ? undefined : undoTeam}
             onEditAgent={readOnly ? undefined : openEditAgent}
             onDeleteAgent={
               readOnly

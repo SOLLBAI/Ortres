@@ -19,7 +19,8 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
   readonly projection: Pick<
     OrchestrationV2ThreadProjection,
     "thread" | "runs" | "attempts" | "nodes" | "runtimeRequests" | "subagents" | "providerSessions"
-  >;
+  > &
+    Partial<Pick<OrchestrationV2ThreadProjection, "providerThreads">>;
   readonly attachmentIds: ReadonlyArray<string>;
   readonly now: DateTime.Utc;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
@@ -207,6 +208,29 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
         revokeMcpCredential: true,
       },
     });
+  }
+  if (command.deleteProviderHistory === true) {
+    // After the detaches above, so the provider has let go of each thread it deletes.
+    const nativeThreads = new Map(
+      (projection.providerThreads ?? []).flatMap((providerThread) => {
+        const ref = providerThread.nativeThreadRef;
+        // Only an id the provider confirmed: a guessed one could name another conversation.
+        if (ref?.nativeId == null || ref.strength !== "strong") return [];
+        const native = {
+          providerInstanceId: providerThread.providerInstanceId,
+          nativeThreadId: ref.nativeId,
+        };
+        return [[`${native.providerInstanceId}/${native.nativeThreadId}`, native] as const];
+      }),
+    );
+    for (const [key, native] of nativeThreads) {
+      effects.push({
+        id: `effect:${command.commandId}:provider-thread.delete-native:${key}`,
+        commandId: command.commandId,
+        threadId: command.threadId,
+        request: { type: "provider-thread.delete-native", ...native },
+      });
+    }
   }
   effects.push({
     id: `effect:${command.commandId}:scheduled-tasks.cleanup`,

@@ -3553,7 +3553,7 @@
   "469329b7c1bd7d70": "Stop the team's running members before moving it.",
   "44b48257bf289eab": "The team could not be moved.",
   "e75b75e17ca1e0e7": "Stop all",
-  "5837e869117154a8": "Удалить {name} и его задачи?",
+  "078df88d9f624071": "Удалить {name}? Его чат и рабочие сессии тоже будут удалены вместе с историей у провайдера. Это действие нельзя отменить.",
   "d08b49614893b6ec": "Вернуться к агентам",
   "0560983c4aa7b8ac": "{count, plural, one {{count} участник} few {{count} участника} many {{count} участников} other {{count} участника}} • работает по схеме",
   "0ef2e1d1bbea3a9d": "{count, plural, one {{count} участник} few {{count} участника} many {{count} участников} other {{count} участника}}",
