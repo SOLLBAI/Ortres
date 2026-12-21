@@ -18,6 +18,7 @@ use std::collections::HashMap;
 
 pub mod with_cline_thinking;
 pub mod package_command_candidates;
+pub mod validate_archive_entries;
 
 /// `ACP_REGISTRY_URL` (line 63).
 pub const ACP_REGISTRY_URL: &str =
