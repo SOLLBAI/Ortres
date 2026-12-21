@@ -9,11 +9,10 @@
 //! shapes this slice reads are carried locally below. Effects become futures
 //! over injected scan dependencies; cache/semaphore use std/tokio primitives.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -50,10 +49,7 @@ pub fn compare_versions(left: Option<&str>, right: Option<&str>) -> i64 {
     let parse = |value: &str| -> Vec<i64> {
         value
             .split(['.', '-'])
-            .map(|part| match parse_js_int(part) {
-                Some(number) => number,
-                None => i64::MIN,
-            })
+            .map(|part| parse_js_int(part).unwrap_or(i64::MIN))
             .collect()
     };
     let a = parse(left);
@@ -77,8 +73,8 @@ pub fn compare_versions(left: Option<&str>, right: Option<&str>) -> i64 {
 fn parse_js_int(part: &str) -> Option<i64> {
     let mut digits = String::new();
     let mut chars = part.chars().peekable();
-    if matches!(chars.peek(), Some('-') | Some('+')) {
-        digits.push(chars.next().expect("sign"));
+    if matches!(chars.peek(), Some('-' | '+')) {
+        digits.extend(chars.next());
     }
     let start = digits.len();
     for character in chars {
@@ -98,7 +94,8 @@ pub const CACHE_TTL_MILLIS: u64 = 30_000;
 pub const FRESH_SCAN_MIN_INTERVAL_MILLIS: u64 = 5_000;
 
 /// Filesystem existence slice for `scanDesktopApps`/`scanConfigHomes`.
-pub type FileExistsFn = Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
+pub type FileExistsFn =
+    Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
 
 /// `desktopBinaryCandidates` (part 2, lines 619–647; #2326 not on this base).
 pub fn desktop_binary_candidates(
@@ -133,12 +130,7 @@ pub fn desktop_binary_candidates(
             candidates.push((
                 "opencode".to_string(),
                 "OpenCode desktop".to_string(),
-                join(&[
-                    &program_files,
-                    "OpenCode",
-                    "resources",
-                    "opencode-cli.exe",
-                ]),
+                join(&[&program_files, "OpenCode", "resources", "opencode-cli.exe"]),
             ));
         }
     }
@@ -237,9 +229,7 @@ pub fn to_harnesses(
             .iter()
             .filter_map(|install| install.version.clone())
             .collect();
-        versions.sort_by(|left, right| {
-            compare_versions(Some(right), Some(left)).cmp(&0)
-        });
+        versions.sort_by(|left, right| compare_versions(Some(right), Some(left)).cmp(&0));
         let version = versions.into_iter().next();
         harnesses.push(DiscoveredHarness {
             id: entry.id.to_string(),
@@ -254,7 +244,9 @@ pub fn to_harnesses(
     harnesses.sort_by(|left, right| {
         let left_has_driver = u8::from(left.driver.is_some());
         let right_has_driver = u8::from(right.driver.is_some());
-        right_has_driver.cmp(&left_has_driver).then_with(|| left.name.cmp(&right.name))
+        right_has_driver
+            .cmp(&left_has_driver)
+            .then_with(|| left.name.cmp(&right.name))
     });
     harnesses
 }
@@ -262,57 +254,36 @@ pub fn to_harnesses(
 type ScanResultFuture =
     Pin<Box<dyn Future<Output = Result<HarnessDiscoveryResult, String>> + Send>>;
 
+pub type HarnessInstallMap = Arc<Mutex<HashMap<String, Vec<HarnessInstall>>>>;
+pub type UnitFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+pub type AcpLaunchFuture = Pin<Box<dyn Future<Output = Option<AcpLaunch>> + Send>>;
+pub type JoinFn = Arc<dyn Fn(&[&str]) -> String + Send + Sync>;
+pub type ScanFoundFn = Arc<dyn Fn(HarnessInstallMap) -> UnitFuture + Send + Sync>;
+pub type ScanConfigHomesFn = Arc<dyn Fn(String, HarnessInstallMap) -> UnitFuture + Send + Sync>;
+pub type ScanUserBinsFn = Arc<
+    dyn Fn(String, String, HashMap<String, String>, JoinFn, HarnessInstallMap) -> UnitFuture
+        + Send
+        + Sync,
+>;
+pub type ScanExtensionsFn =
+    Arc<dyn Fn(Vec<ExtensionRoot>, String, HarnessInstallMap) -> UnitFuture + Send + Sync>;
+pub type AcpLaunchFn = Arc<dyn Fn(String, Vec<String>) -> AcpLaunchFuture + Send + Sync>;
+pub type NowIsoFn = Arc<dyn Fn() -> String + Send + Sync>;
+
 /// Injected scan dependencies for `scanHarnesses`.
 pub struct ScanHarnessesDeps {
     pub home: String,
     pub platform: String,
-    pub environment: std::collections::HashMap<String, String>,
-    pub join: Arc<dyn Fn(&[&str]) -> String + Send + Sync>,
-    pub scan_config_homes: Arc<
-        dyn Fn(String, Arc<Mutex<HashMap<String, Vec<HarnessInstall>>>>) -> Pin<Box<dyn Future<Output = ()> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub scan_desktop_apps_fn: Arc<
-        dyn Fn(HarnessInstallMap) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync,
-    >,
-    pub scan_path: Arc<
-        dyn Fn(Arc<Mutex<HashMap<String, Vec<HarnessInstall>>>>) -> Pin<Box<dyn Future<Output = ()> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub scan_user_bins: Arc<
-        dyn Fn(
-                String,
-                String,
-                std::collections::HashMap<String, String>,
-                Arc<dyn Fn(&[&str]) -> String + Send + Sync>,
-                Arc<Mutex<HashMap<String, Vec<HarnessInstall>>>>,
-            ) -> Pin<Box<dyn Future<Output = ()> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub scan_extensions: Arc<
-        dyn Fn(
-                Vec<ExtensionRoot>,
-                String,
-                Arc<Mutex<HashMap<String, Vec<HarnessInstall>>>>,
-            ) -> Pin<Box<dyn Future<Output = ()> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub acp_launch: Arc<
-        dyn Fn(
-                String,
-                Vec<String>,
-            ) -> Pin<Box<dyn Future<Output = Option<AcpLaunch>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub now_iso: Arc<dyn Fn() -> String + Send + Sync>,
+    pub environment: HashMap<String, String>,
+    pub join: JoinFn,
+    pub scan_config_homes: ScanConfigHomesFn,
+    pub scan_desktop_apps_fn: ScanFoundFn,
+    pub scan_path: ScanFoundFn,
+    pub scan_user_bins: ScanUserBinsFn,
+    pub scan_extensions: ScanExtensionsFn,
+    pub acp_launch: AcpLaunchFn,
+    pub now_iso: NowIsoFn,
 }
-
-pub type HarnessInstallMap = Arc<Mutex<HashMap<String, Vec<HarnessInstall>>>>;
 
 /// `scanHarnesses` (lines 700–738).
 pub async fn scan_harnesses(deps: &ScanHarnessesDeps) -> HarnessDiscoveryResult {
@@ -332,35 +303,39 @@ pub async fn scan_harnesses(deps: &ScanHarnessesDeps) -> HarnessDiscoveryResult 
     // Extensions last: a bundled binary is the most specific evidence and is not repeated.
     (deps.scan_extensions)(roots.clone(), deps.platform.clone(), Arc::clone(&found)).await;
 
+    let found_snapshot = found
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     let mut acp_launches: HashMap<String, AcpLaunch> = HashMap::new();
-    {
-        let found_guard = found.lock().expect("found lock");
-        for entry in CATALOGUE {
-            let Some(acp_args) = entry.acp_args else {
-                continue;
-            };
-            let Some(installs) = found_guard.get(entry.id) else {
-                continue;
-            };
-            let executable = installs
-                .iter()
-                .find(|install| install.kind == INSTALL_KIND_DESKTOP_APP)
-                .or_else(|| installs.iter().find(|install| install.kind == INSTALL_KIND_CLI));
-            let Some(executable) = executable else {
-                continue;
-            };
-            let launch = (deps.acp_launch)(
-                executable.path.clone(),
-                acp_args.iter().map(|arg| (*arg).to_string()).collect(),
-            )
-            .await;
-            if let Some(launch) = launch {
-                acp_launches.insert(entry.id.to_string(), launch);
-            }
+    for entry in CATALOGUE {
+        let Some(acp_args) = entry.acp_args else {
+            continue;
+        };
+        let Some(installs) = found_snapshot.get(entry.id) else {
+            continue;
+        };
+        let executable = installs
+            .iter()
+            .find(|install| install.kind == INSTALL_KIND_DESKTOP_APP)
+            .or_else(|| {
+                installs
+                    .iter()
+                    .find(|install| install.kind == INSTALL_KIND_CLI)
+            });
+        let Some(executable) = executable else {
+            continue;
+        };
+        let launch = (deps.acp_launch)(
+            executable.path.clone(),
+            acp_args.iter().map(|arg| (*arg).to_string()).collect(),
+        )
+        .await;
+        if let Some(launch) = launch {
+            acp_launches.insert(entry.id.to_string(), launch);
         }
     }
     let scanned_at = (deps.now_iso)();
-    let found_snapshot = found.lock().expect("found lock").clone();
     HarnessDiscoveryResult {
         harnesses: to_harnesses(&found_snapshot, &acp_launches),
         scanned_at,
@@ -509,7 +484,7 @@ impl HarnessDiscoveryService {
         let result = match (self.scan)().await {
             Ok(result) => sanitize_result(result),
             Err(_) => {
-                tracing::warn!("Harness discovery failed");
+                eprintln!("Harness discovery failed");
                 HarnessDiscoveryResult {
                     harnesses: Vec::new(),
                     scanned_at: (self.now_iso)(),
@@ -556,11 +531,17 @@ mod tests {
             vec![install("cli", "/bin/codex", Some("0.5.0"))],
         );
         let harnesses = to_harnesses(&found, &HashMap::new());
-        let claude = harnesses.iter().find(|harness| harness.id == "claude").expect("claude");
+        let claude = harnesses
+            .iter()
+            .find(|harness| harness.id == "claude")
+            .expect("claude");
         assert_eq!(claude.version.as_deref(), Some("2.1.0"));
         assert_eq!(claude.installs.len(), 3);
         // Driver-bearing entries sort before driverless ones; names break ties.
-        let driver_flags: Vec<bool> = harnesses.iter().map(|harness| harness.driver.is_some()).collect();
+        let driver_flags: Vec<bool> = harnesses
+            .iter()
+            .map(|harness| harness.driver.is_some())
+            .collect();
         assert!(driver_flags.windows(2).all(|pair| pair[0] || !pair[1]));
     }
 
@@ -664,13 +645,16 @@ mod tests {
 
     #[tokio::test]
     async fn scan_desktop_apps_adds_existing_opencode_desktop() {
-        let env: std::collections::HashMap<String, String> = std::collections::HashMap::from([
-            ("LOCALAPPDATA".to_string(), r"C:\Users\u\AppData\Local".to_string()),
-        ]);
+        let env: std::collections::HashMap<String, String> = std::collections::HashMap::from([(
+            "LOCALAPPDATA".to_string(),
+            r"C:\Users\u\AppData\Local".to_string(),
+        )]);
         let join = |parts: &[&str]| parts.join("\\");
         let exists: FileExistsFn = Arc::new(|path| {
-            let expected = r"C:\Users\u\AppData\Local\Programs\@opencodedesktop\resources\opencode-cli.exe";
-            Box::pin(async move { path == expected })
+            let path = path.to_string();
+            let expected =
+                r"C:\Users\u\AppData\Local\Programs\@opencodedesktop\resources\opencode-cli.exe";
+            Box::pin(async move { path.as_str() == expected })
         });
         let mut found: HashMap<String, Vec<HarnessInstall>> = HashMap::new();
         scan_desktop_apps("win32", &env, &join, &exists, &mut found).await;
