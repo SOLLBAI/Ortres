@@ -102,9 +102,7 @@ impl VikunjaApiClient {
             ("filter", input.filter.clone()),
             ("expand", Some("comment_count".to_string())),
         ]);
-        let (data, headers, _) = self
-            .request_json("GET", &path, Some(&query), None)
-            .await?;
+        let (data, headers, _) = self.request_json("GET", &path, Some(&query), None).await?;
         Ok(ListTasksResult {
             tasks: decode_array(data),
             total_pages: parse_total_pages(&headers),
@@ -117,7 +115,12 @@ impl VikunjaApiClient {
             .request_json(
                 "GET",
                 &format!("/tasks/{}", format_number(task_id)),
-                Some(&query.iter().map(|(k, v)| (*k, v.clone())).collect::<Vec<_>>()),
+                Some(
+                    &query
+                        .iter()
+                        .map(|(k, v)| (*k, v.clone()))
+                        .collect::<Vec<_>>(),
+                ),
                 None,
             )
             .await;
@@ -322,7 +325,10 @@ mod tests {
         ]);
         assert_eq!(
             query,
-            vec![("page", "1".to_string()), ("expand", "comment_count".to_string())]
+            vec![
+                ("page", "1".to_string()),
+                ("expand", "comment_count".to_string())
+            ]
         );
         let mut headers: HashMap<String, String> = HashMap::new();
         headers.insert("x-pagination-total-pages".to_string(), "4".to_string());
