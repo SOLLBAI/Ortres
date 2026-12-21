@@ -380,6 +380,8 @@ mod server_git_hub_auth_status;
 mod server_git_hub_pull_request_api;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json.rs"]
 mod server_git_hub_pull_request_json;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/list_item_fields.rs"]
+mod server_git_hub_pull_request_json_list_item_fields;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_check.rs"]
 mod server_git_hub_pull_request_json_pull_request_check;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_comment.rs"]
