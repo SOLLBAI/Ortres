@@ -642,11 +642,8 @@ mod tests {
                 .iter()
                 .any(|r| r.mount.as_deref() == Some("/") && r.serve_port == 443)
         );
-        assert!(
-            routes
-                .iter()
-                .any(|r| r.serve_port == 3000 || r.mount.as_deref() == Some("/api"))
-        );
+        // `/api` proxies to 127.0.0.1:3000, another port, so it is not a route to us.
+        assert!(!routes.iter().any(|r| r.mount.as_deref() == Some("/api")));
         assert!(
             routes
                 .iter()
@@ -719,8 +716,13 @@ mod tests {
         assert_eq!(dialed_host_port("not a url"), None);
         // Go reads the port as a decimal number, so 03773 is 3773.
         assert_eq!(
-            reaches_target("http://box:03773/", "box", 3773),
-            Some((Reachability::Exact, "box".to_string()))
+            reaches_target("http://127.0.0.1:03773/", "127.0.0.1", 3773),
+            Some((Reachability::Exact, "127.0.0.1".to_string()))
+        );
+        // A name may resolve to any address, so it reaches either way.
+        assert_eq!(
+            reaches_target("http://box:03773/", "127.0.0.1", 3773),
+            Some((Reachability::Either, "box".to_string()))
         );
         assert_eq!(reaches_target("http://box/", "box", 3773), None);
     }
