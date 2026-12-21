@@ -669,7 +669,7 @@ mod tests {
             tls.set.lock().expect("lock").as_slice(),
             [
                 "system-cert".to_string(),
-                "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n".to_string(),
+                "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----".to_string(),
             ]
         );
     }
