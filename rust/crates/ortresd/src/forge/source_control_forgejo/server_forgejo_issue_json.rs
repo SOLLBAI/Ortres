@@ -613,8 +613,8 @@ mod tests {
         assert_eq!(mapped.about, "");
         assert_eq!(mapped.title, "");
         assert_eq!(mapped.body, "");
-        assert_eq!(mapped.labels, Vec::new());
-        assert_eq!(mapped.assignees, Vec::new());
+        assert!(mapped.labels.is_empty());
+        assert!(mapped.assignees.is_empty());
     }
 
     #[test]
