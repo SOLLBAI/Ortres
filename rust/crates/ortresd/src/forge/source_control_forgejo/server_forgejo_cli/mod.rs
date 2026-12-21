@@ -26,6 +26,9 @@ pub use crate::server_source_control_host::{
     SourceControlHost, SourceControlProcessInput, SourceControlProcessOutput,
 };
 
+#[path = "authenticate_fj.rs"]
+pub mod authenticate_fj;
+
 /// A Gitea list page can hold 50 pull request bodies; CLI output is otherwise capped at 1 MB.
 pub const API_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
