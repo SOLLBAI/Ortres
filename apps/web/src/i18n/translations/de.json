@@ -4918,6 +4918,18 @@
     " Tokens"
   ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
+  "f9fea589dde8ec31": "Der Projektordner konnte nicht wiederhergestellt werden",
+  "ea03863312d81216": [
+    "Das Projekt verwendet jetzt ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Sende deine Nachricht erneut."
+  ],
+  "1f190833cb8cefd1": "Ordner wählen…",
+  "1384b3f8001078a2": "Leeren Ordner erstellen",
   "60a0764e22592973": "Neues Modell",
   "67daabe2b2e6e200": "Neu",
   "c87cfa43e7dd640d": "Aus Favoriten entfernen",

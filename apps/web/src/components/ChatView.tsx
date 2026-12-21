@@ -1938,6 +1938,17 @@ export default function ChatView(props: ChatViewProps) {
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
+  // A thread in a worktree runs elsewhere; the server recreates a missing worktree itself.
+  const missingFolderProject =
+    activeThreadWorktreePath === null &&
+    activeProject !== null &&
+    activeThreadEnvironmentId !== undefined
+      ? {
+          environmentId: activeThreadEnvironmentId,
+          projectId: activeProject.id,
+          workspaceRoot: activeProject.workspaceRoot,
+        }
+      : null;
   const activeTerminalLaunchContext =
     terminalUiLaunchContext?.threadId === activeThreadId ? terminalUiLaunchContext : null;
   const liveIsGitRepo = gitStatusQuery.data?.isRepo;
@@ -3758,6 +3769,7 @@ export default function ChatView(props: ChatViewProps) {
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                   onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
+                  missingFolderProject={missingFolderProject}
                   {...(draftId
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                     : {})}

@@ -4915,6 +4915,18 @@
     " token"
   ],
   "5e304d3afa0b58f1": "Avbröts av en omstyrning",
+  "f9fea589dde8ec31": "Det gick inte att återställa projektmappen",
+  "ea03863312d81216": [
+    "Projektet använder nu ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Skicka meddelandet igen."
+  ],
+  "1f190833cb8cefd1": "Välj mapp…",
+  "1384b3f8001078a2": "Skapa tom mapp",
   "60a0764e22592973": "Ny modell",
   "67daabe2b2e6e200": "Ny",
   "c87cfa43e7dd640d": "Ta bort från favoriter",

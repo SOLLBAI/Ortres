@@ -43,8 +43,12 @@ import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
+const normalizedRoots: Array<{ readonly root: string; readonly create: boolean }> = [];
 const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
-  normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot.replace(/\/$/, "")),
+  normalizeWorkspaceRoot: (workspaceRoot, options) => {
+    normalizedRoots.push({ root: workspaceRoot, create: options?.createIfMissing === true });
+    return Effect.succeed(workspaceRoot.replace(/\/$/, ""));
+  },
   resolveRelativePathWithinRoot: ({ workspaceRoot, relativePath }) =>
     Effect.succeed({ absolutePath: `${workspaceRoot}/${relativePath}`, relativePath }),
 });
@@ -433,6 +437,31 @@ it.layer(layerTest)("ProjectService", (it) => {
         { path: path.join(moved, "web"), name: "web", discovered: true },
       ]);
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("recreates a project's missing folder only when asked", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const projectId = ProjectId.make("project:missing-folder");
+      const root = "/work/missing-folder";
+      yield* service.create({
+        commandId: CommandId.make("command:missing:create"),
+        projectId,
+        title: "Missing",
+        workspaceRoot: root,
+      });
+      const update = (key: string, createWorkspaceRootIfMissing?: boolean) =>
+        service.update({
+          commandId: CommandId.make(`command:missing:${key}`),
+          projectId,
+          workspaceRoot: root,
+          ...(createWorkspaceRootIfMissing === undefined ? {} : { createWorkspaceRootIfMissing }),
+        });
+      yield* update("plain");
+      assert.deepEqual(normalizedRoots.at(-1), { root, create: false });
+      yield* update("recreate", true);
+      assert.deepEqual(normalizedRoots.at(-1), { root, create: true });
+    }),
   );
 
   it.effect("auto-bootstraps a workspace exactly once", () =>

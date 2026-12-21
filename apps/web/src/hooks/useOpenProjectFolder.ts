@@ -51,15 +51,21 @@ export interface OpenProjectFolderOptions {
   readonly openThread?: boolean;
 }
 
-/** Opens the native desktop picker for a local target, or asks the caller to use its in-app browser. */
-export function useOpenProjectFolder() {
+export type PickedNativeFolder =
+  | { readonly kind: "picked"; readonly path: string; readonly environmentId: EnvironmentId }
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "fallback" };
+
+/** The native desktop folder picker for an environment, or "fallback" where it cannot open. */
+export function usePickNativeFolder() {
   const gt = useGT();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
-  const addProjectAtPath = useAddProjectAtPath();
 
-  return async (options: OpenProjectFolderOptions = {}): Promise<OpenProjectFolderResult> => {
+  return async (
+    options: { readonly environmentId?: EnvironmentId; readonly initialPath?: string | null } = {},
+  ): Promise<PickedNativeFolder> => {
     const requestedEnvironmentId = options.environmentId ?? null;
     const environmentId = requestedEnvironmentId ?? primaryEnvironmentId;
     const environment = environments.find((candidate) => candidate.environmentId === environmentId);
@@ -97,10 +103,28 @@ export function useOpenProjectFolder() {
       return { kind: "fallback" };
     }
     if (pickedPath === null) return { kind: "cancelled" };
+    return { kind: "picked", path: pickedPath, environmentId: target.environmentId };
+  };
+}
 
+/** Opens the native desktop picker for a local target, or asks the caller to use its in-app browser. */
+export function useOpenProjectFolder() {
+  const { environments } = useEnvironments();
+  const pickNativeFolder = usePickNativeFolder();
+  const addProjectAtPath = useAddProjectAtPath();
+
+  return async (options: OpenProjectFolderOptions = {}): Promise<OpenProjectFolderResult> => {
+    const picked = await pickNativeFolder({
+      ...(options.environmentId === undefined ? {} : { environmentId: options.environmentId }),
+      ...(options.initialPath === undefined ? {} : { initialPath: options.initialPath }),
+    });
+    if (picked.kind !== "picked") return picked;
+    const environment = environments.find(
+      (candidate) => candidate.environmentId === picked.environmentId,
+    );
     const added = await addProjectAtPath({
-      environmentId: target.environmentId,
-      rawCwd: pickedPath,
+      environmentId: picked.environmentId,
+      rawCwd: picked.path,
       platform: getEnvironmentBrowsePlatform(environment?.serverConfig?.environment.platform.os),
       currentProjectCwd: null,
       ...(options.openThread === undefined ? {} : { openThread: options.openThread }),

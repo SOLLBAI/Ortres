@@ -4915,6 +4915,18 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Interrompu par une réorientation",
+  "f9fea589dde8ec31": "Impossible de restaurer le dossier du projet",
+  "ea03863312d81216": [
+    "Le projet utilise maintenant ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Renvoyez votre message."
+  ],
+  "1f190833cb8cefd1": "Choisir un dossier…",
+  "1384b3f8001078a2": "Créer un dossier vide",
   "60a0764e22592973": "Nouveau modèle",
   "67daabe2b2e6e200": "Nouveau",
   "c87cfa43e7dd640d": "Retirer des favoris",
