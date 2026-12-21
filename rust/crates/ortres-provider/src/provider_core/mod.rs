@@ -21,6 +21,7 @@ pub mod server_runtime_instructions;
 pub mod server_snapshot_settings;
 pub mod server_subagent_projection;
 pub mod server_text_generation_operations;
+pub mod server_text_generation_prompts;
 pub mod server_text_generation_utils;
 pub mod server_thread_title_context;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
