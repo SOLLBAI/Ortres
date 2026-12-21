@@ -480,6 +480,8 @@ mod workflows {
 }
 #[path = "workspace/host_drive_path.rs"]
 mod host_drive_path;
+#[path = "workspace/known_workspaces.rs"]
+mod known_workspaces;
 mod workspace;
 #[path = "workspace/workspace_paths.rs"]
 mod workspace_paths;
