@@ -91,9 +91,9 @@ pub mod provider_cursor {
     #[path = "server_credential_store.rs"]
     pub mod server_credential_store;
     pub mod server_cursor_account_reader;
+    pub mod server_cursor_sdk;
     #[path = "server_cursor_usage_accounts.rs"]
     pub mod server_cursor_usage_accounts;
-    pub mod server_cursor_sdk;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
     pub mod server_skills;

@@ -9,21 +9,21 @@
 //! Effects become async fns over explicit dependencies; the SHA-256 credential
 //! key uses the `sha2` crate.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use futures::StreamExt;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::provider_cursor::server_account_cache::{
-    CURSOR_ACCOUNT_CACHE_FILE_NAME, CURSOR_ACCOUNT_TTL_MS, CURSOR_MIN_FETCH_SPAN_MS,
-    CursorAccountCache, CURSOR_ACCOUNT_CACHE_VERSION, cursor_fetch_range, decode_cursor_account_caches,
-    encode_cursor_account_caches, is_cursor_cache_fresh, merge_cursor_fetch,
+    CURSOR_ACCOUNT_CACHE_FILE_NAME, CURSOR_ACCOUNT_CACHE_VERSION, CURSOR_ACCOUNT_TTL_MS,
+    CURSOR_MIN_FETCH_SPAN_MS, CursorAccountCache, CursorCredentialSource, cursor_fetch_range,
+    decode_cursor_account_caches, encode_cursor_account_caches, is_cursor_cache_fresh,
+    merge_cursor_fetch,
 };
-use crate::provider_cursor::server_cursor_account_reader::{
-    CursorAccountReader, CursorAccountUsageReadResult, CursorCredentialSource,
-};
+use crate::provider_cursor::server_cursor_account_reader::CursorAccountReader;
 
 pub const CURSOR_ACCOUNT_READ_ERROR: &str = "Cursor account usage could not be read.";
 
@@ -48,7 +48,7 @@ pub struct ProviderUsageScan {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UsageScanFile {
     pub path: String,
-    pub records: Vec<crate::provider_cursor::server_account_cache::UsageRecord>,
+    pub records: Vec<crate::usage_record::UsageRecord>,
 }
 
 /// One configured instance to scan.
@@ -81,6 +81,8 @@ struct UsageState {
     fetch_spans: HashMap<String, f64>,
 }
 
+type StoredKeyReader = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// `CursorUsageAccounts` (`Context.Service`): scan + awaitPersisted.
 pub struct CursorUsageAccounts {
     state_dir: String,
@@ -88,10 +90,10 @@ pub struct CursorUsageAccounts {
     state: Arc<Mutex<UsageState>>,
     loaded: Arc<tokio::sync::OnceCell<()>>,
     persist_lock: Arc<tokio::sync::Mutex<()>>,
-    refresh_lock: Arc<tokio::sync::Mutex<()>>,
+    refresh_lock: Arc<tokio::sync::Semaphore>,
     refreshes: Arc<Mutex<HashMap<String, Arc<tokio::sync::OnceCell<()>>>>>,
     pending_persists: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
-    read_stored_key: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
+    read_stored_key: StoredKeyReader,
 }
 
 impl CursorUsageAccounts {
@@ -99,7 +101,7 @@ impl CursorUsageAccounts {
     pub fn make(
         state_dir: String,
         reader: Arc<dyn CursorAccountReader>,
-        read_stored_key: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
+        read_stored_key: StoredKeyReader,
     ) -> Self {
         Self {
             state_dir,
@@ -107,7 +109,7 @@ impl CursorUsageAccounts {
             state: Arc::new(Mutex::new(UsageState::default())),
             loaded: Arc::new(tokio::sync::OnceCell::new()),
             persist_lock: Arc::new(tokio::sync::Mutex::new(())),
-            refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
+            refresh_lock: Arc::new(tokio::sync::Semaphore::new(2)),
             refreshes: Arc::new(Mutex::new(HashMap::new())),
             pending_persists: Arc::new(Mutex::new(Vec::new())),
             read_stored_key,
@@ -118,7 +120,7 @@ impl CursorUsageAccounts {
     pub fn layer(
         state_dir: String,
         reader: Arc<dyn CursorAccountReader>,
-        read_stored_key: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
+        read_stored_key: StoredKeyReader,
     ) -> Self {
         Self::make(state_dir, reader, read_stored_key)
     }
@@ -163,8 +165,7 @@ impl CursorUsageAccounts {
         let Some(snapshot) = snapshot else {
             return;
         };
-        let entries: Vec<(String, CursorAccountCache)> =
-            snapshot.into_iter().collect();
+        let entries: Vec<(String, CursorAccountCache)> = snapshot.into_iter().collect();
         let contents = encode_cursor_account_caches(&entries);
         let path = self.cache_path();
         if ortres_shared::atomic_write::write_file_string_atomically(
@@ -222,13 +223,19 @@ impl CursorUsageAccounts {
         retention_start_ms: f64,
         now_ms: f64,
     ) {
-        let _permit = self.refresh_lock.lock().await;
+        let Ok(_permit) = self.refresh_lock.acquire().await else {
+            return;
+        };
         let mut checked_account = false;
         let mut span = {
             let Ok(state) = self.state.lock() else {
                 return;
             };
-            state.fetch_spans.get(credential_key).copied().unwrap_or(f64::INFINITY)
+            state
+                .fetch_spans
+                .get(credential_key)
+                .copied()
+                .unwrap_or(f64::INFINITY)
         };
         // Widen after each success so a span narrowed by earlier failures recovers in a few reads.
         let mut widening = true;
@@ -258,10 +265,7 @@ impl CursorUsageAccounts {
                 continue;
             }
             checked_account = true;
-            if result.missing
-                || result.error.is_some()
-                || result.account_key.is_none()
-            {
+            if result.missing || result.error.is_some() || result.account_key.is_none() {
                 // A large account's full history can outlast the read deadlines; try a narrower range.
                 span = f64::max(
                     CURSOR_MIN_FETCH_SPAN_MS,
@@ -303,7 +307,9 @@ impl CursorUsageAccounts {
                 retention_start_ms,
             );
             if let Ok(mut state) = self.state.lock() {
-                state.caches.insert(credential_key.to_string(), merged_cache.clone());
+                state
+                    .caches
+                    .insert(credential_key.to_string(), merged_cache.clone());
                 state.failures.remove(credential_key);
                 if changed {
                     state.cache_dirty = true;
@@ -355,10 +361,8 @@ impl CursorUsageAccounts {
         let done_for_task = Arc::clone(&done);
         // Detached: a departing client must not cancel a fetch later reads reuse.
         tokio::spawn(async move {
-            let outcome = this
-                .refresh_account(credential, &key_for_task, retention_start_ms, now_ms)
+            this.refresh_account(credential, &key_for_task, retention_start_ms, now_ms)
                 .await;
-            let _ = outcome;
             if let Ok(mut guard) = refreshes.lock() {
                 guard.remove(&key_for_task);
             }
@@ -376,7 +380,7 @@ impl CursorUsageAccounts {
         now_ms: f64,
     ) -> Option<ProviderUsageScan> {
         self.ensure_loaded().await;
-        let credential_key = credential_key_for(&credential.api_key);
+        let credential_key = credential_key_for(credential.api_key());
         let (cache, recent_failure) = {
             let Ok(state) = self.state.lock() else {
                 return None;
@@ -399,19 +403,17 @@ impl CursorUsageAccounts {
                 now_ms,
             );
             if await_refresh {
-                let _ = refresh.get().await;
-                let (still_fresh, still_failing) = {
-                    let Ok(state) = self.state.lock() else {
-                        (false, false)
-                    };
-                    (
+                let _ = refresh.get_or_init(|| async {}).await;
+                let (still_fresh, still_failing) = match self.state.lock() {
+                    Ok(state) => (
                         is_cursor_cache_fresh(
                             state.caches.get(&credential_key),
                             now_ms,
                             retention_start_ms,
                         ),
                         state.failures.contains_key(&credential_key),
-                    )
+                    ),
+                    Err(_) => (false, false),
                 };
                 if !still_failing && !still_fresh {
                     let retry = self.start_refresh(
@@ -420,7 +422,7 @@ impl CursorUsageAccounts {
                         retention_start_ms,
                         now_ms,
                     );
-                    let _ = retry.get().await;
+                    let _ = retry.get_or_init(|| async {}).await;
                 }
             } else {
                 refreshing = true;
@@ -525,24 +527,20 @@ impl CursorUsageAccounts {
         if api_keys.is_empty() {
             return Vec::new();
         }
-        let mut sources: Vec<ProviderUsageScan> = Vec::new();
-        for api_key in &api_keys {
-            if let Some(source) = self
-                .account_source(
-                    CursorCredentialSource {
-                        kind: "apiKey".to_string(),
-                        api_key: api_key.clone(),
-                    },
+        let sources: Vec<Option<ProviderUsageScan>> =
+            futures::stream::iter(api_keys.into_iter().map(|api_key| async move {
+                self.account_source(
+                    CursorCredentialSource::ApiKey { api_key },
                     input.window_start_ms,
                     input.retention_cutoff_ms,
                     input.await_refresh,
                     now_ms,
                 )
                 .await
-            {
-                sources.push(source);
-            }
-        }
+            }))
+            .buffered(2)
+            .collect()
+            .await;
         // Keys for one account share its source, and a repeated source would count sessions twice.
         // A failed key can hold older records, so a current read wins, then a refresh the client
         // must follow up on.
@@ -558,7 +556,7 @@ impl CursorUsageAccounts {
         let mut by_account: std::collections::HashMap<String, ProviderUsageScan> =
             std::collections::HashMap::new();
         let mut order: Vec<String> = Vec::new();
-        for source in sources {
+        for source in sources.into_iter().flatten() {
             let dir = source.dir.clone();
             match by_account.get(&dir) {
                 None => {
@@ -584,7 +582,10 @@ fn credential_key_for(api_key: &str) -> String {
     let digest = hasher.finalize();
     format!(
         "api-key:{}",
-        digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+        digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
     )
 }
 
@@ -595,19 +596,21 @@ pub const CACHE_VERSION: i64 = CURSOR_ACCOUNT_CACHE_VERSION;
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::provider_cursor::server_cursor_account_reader::CursorAccountUsageReadResult;
+    use crate::provider_cursor::server_cursor_account_reader::{
+        CursorAccountReadFuture, CursorAccountUsageReadResult,
+    };
     use std::sync::Arc;
 
     struct StubReader;
 
     impl CursorAccountReader for StubReader {
-        async fn read(
-            &self,
-            _credential: &CursorCredentialSource,
+        fn read<'a>(
+            &'a self,
+            _credential: &'a CursorCredentialSource,
             _since_ms: f64,
             _until_ms: f64,
-        ) -> CursorAccountUsageReadResult {
-            CursorAccountUsageReadResult::default()
+        ) -> CursorAccountReadFuture<'a> {
+            Box::pin(async { CursorAccountUsageReadResult::default() })
         }
     }
 
@@ -637,8 +640,14 @@ mod tests {
         assert!(decode_cache_file("{}").is_some());
         assert!(decode_cache_file("not json").is_none());
         assert!(decode_cache_file("").is_none());
-        assert_eq!(CURSOR_ACCOUNT_READ_ERROR, "Cursor account usage could not be read.");
-        assert_eq!(CURSOR_ACCOUNT_CACHE_FILE_NAME, "usage-cursor-account-cache-v2.json");
+        assert_eq!(
+            CURSOR_ACCOUNT_READ_ERROR,
+            "Cursor account usage could not be read."
+        );
+        assert_eq!(
+            CURSOR_ACCOUNT_CACHE_FILE_NAME,
+            "usage-cursor-account-cache-v2.json"
+        );
     }
 
     #[tokio::test]
