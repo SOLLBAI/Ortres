@@ -150,7 +150,11 @@ pub struct PullRequestMergeCapabilities {
     pub squash: bool,
     pub rebase: bool,
     /// Optional so servers that predate it still decode; absent means not allowed.
-    #[serde(rename = "fast-forward", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "fast-forward",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub fast_forward: Option<bool>,
 }
 
@@ -288,7 +292,11 @@ pub struct PullRequestReviewCommentDraft {
      * The first line of a comment on a range, which ends at `position`. Sent only to a host whose
      * capabilities include `review.rangeComment`.
      */
-    #[serde(rename = "startPosition", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "startPosition",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub start_position: Option<PullRequestReviewPosition>,
     pub body: String,
 }
@@ -336,12 +344,24 @@ pub struct PullRequestReviewThread {
     #[serde(rename = "isOutdated")]
     pub is_outdated: bool,
     pub comments: Vec<PullRequestThreadComment>,
-    #[serde(rename = "commentCount", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "commentCount",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub comment_count: Option<i64>,
-    #[serde(rename = "nextCommentsCursor", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "nextCommentsCursor",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub next_comments_cursor: Option<String>,
     /// Can only narrow repository-wide resolve permission. Absent when unreported.
-    #[serde(rename = "canResolve", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "canResolve",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub can_resolve: Option<bool>,
 }
 
@@ -355,7 +375,10 @@ mod tests {
     fn literal_vocabularies_round_trip() {
         for (value, decision) in [
             ("approved", PullRequestReviewDecision::Approved),
-            ("changes-requested", PullRequestReviewDecision::ChangesRequested),
+            (
+                "changes-requested",
+                PullRequestReviewDecision::ChangesRequested,
+            ),
             ("review-required", PullRequestReviewDecision::ReviewRequired),
         ] {
             assert_eq!(PullRequestReviewDecision::from_str(value), Some(decision));
@@ -394,10 +417,9 @@ mod tests {
 
     #[test]
     fn label_merge_capabilities_and_queue_removal_decode() {
-        let label: PullRequestLabel = serde_json::from_str(
-            r#"{"name":"bug","color":"#f00","description":null}"#,
-        )
-        .expect("label");
+        let label: PullRequestLabel =
+            serde_json::from_str(r##"{"name":"bug","color":"#f00","description":null}"##)
+                .expect("label");
         assert_eq!(label.name, "bug");
         assert_eq!(label.description, Some(None));
         let bare: PullRequestLabel =
@@ -414,15 +436,15 @@ mod tests {
             serde_json::from_str(r#"{"merge":true,"squash":false,"rebase":false}"#).expect("caps");
         assert_eq!(legacy.fast_forward, None);
 
-        let removal: PullRequestMergeQueueRemoval = serde_json::from_str(
-            r#"{"id":"q1","removedAt":"2026-01-01T00:00:00Z","reason":null}"#,
-        )
-        .expect("removal");
+        let removal: PullRequestMergeQueueRemoval =
+            serde_json::from_str(r#"{"id":"q1","removedAt":"2026-01-01T00:00:00Z","reason":null}"#)
+                .expect("removal");
         assert_eq!(removal.id, "q1");
         assert_eq!(removal.reason, None);
 
         let stat: PullRequestOmittedFileStat =
-            serde_json::from_str(r#"{"path":"src/lib.rs","additions":3,"deletions":1.5}"#).expect("stat");
+            serde_json::from_str(r#"{"path":"src/lib.rs","additions":3,"deletions":1.5}"#)
+                .expect("stat");
         assert_eq!(stat.path, "src/lib.rs");
         assert_eq!(stat.additions, 3.0);
         assert_eq!(stat.deletions, 1.5);
@@ -442,10 +464,9 @@ mod tests {
         let added: PullRequestReviewPosition =
             serde_json::from_str(r#"{"kind":"added","newLine":10}"#).expect("position");
         assert_eq!(added, PullRequestReviewPosition::Added { new_line: 10 });
-        let context: PullRequestReviewPosition = serde_json::from_str(
-            r#"{"kind":"context","oldLine":3,"newLine":4,"side":"right"}"#,
-        )
-        .expect("position");
+        let context: PullRequestReviewPosition =
+            serde_json::from_str(r#"{"kind":"context","oldLine":3,"newLine":4,"side":"right"}"#)
+                .expect("position");
         assert_eq!(
             context,
             PullRequestReviewPosition::Context {
@@ -454,10 +475,10 @@ mod tests {
                 side: PullRequestDiffSide::Right,
             }
         );
-        assert!(serde_json::from_str::<PullRequestReviewPosition>(
-            r#"{"kind":"moved","newLine":1}"#
-        )
-        .is_err());
+        assert!(
+            serde_json::from_str::<PullRequestReviewPosition>(r#"{"kind":"moved","newLine":1}"#)
+                .is_err()
+        );
     }
 
     #[test]
