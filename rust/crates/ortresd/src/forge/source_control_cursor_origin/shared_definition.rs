@@ -50,7 +50,9 @@ pub fn parse_change_request_url(url: &str) -> Option<ParsedChangeRequestUrl> {
         return None;
     }
     let after_authority = &rest[authority_end..];
-    let path_end = after_authority.find(['?', '#']).unwrap_or(after_authority.len());
+    let path_end = after_authority
+        .find(['?', '#'])
+        .unwrap_or(after_authority.len());
     let path = &after_authority[..path_end];
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     if segments.len() < 4 || segments[0] != "codebase" || segments[3] != "pull" {
@@ -166,9 +168,13 @@ impl Definition {
 
     pub fn checkout_command_argument(&self, input: &str) -> Option<String> {
         let mut words = input.split_whitespace();
-        if words.next().is_some_and(|w| w.eq_ignore_ascii_case("origin"))
+        if words
+            .next()
+            .is_some_and(|w| w.eq_ignore_ascii_case("origin"))
             && words.next().is_some_and(|w| w.eq_ignore_ascii_case("pr"))
-            && words.next().is_some_and(|w| w.eq_ignore_ascii_case("checkout"))
+            && words
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case("checkout"))
         {
             let rest = words.collect::<Vec<_>>().join(" ");
             let trimmed = rest.trim();
@@ -258,15 +264,12 @@ mod tests {
 
     #[test]
     fn parses_cursor_com_pages_onto_the_git_host() {
-        let link = parse_change_request_url("https://cursor.com/codebase/Acme/Web/pull/42")
-            .expect("link");
+        let link =
+            parse_change_request_url("https://cursor.com/codebase/Acme/Web/pull/42").expect("link");
         assert_eq!(link.host, "origin.cursor.com");
         assert_eq!(link.repository, "acme/web");
         assert_eq!(link.number, 42);
-        assert_eq!(
-            link.repository_url,
-            "https://cursor.com/codebase/Acme/Web"
-        );
+        assert_eq!(link.repository_url, "https://cursor.com/codebase/Acme/Web");
         let www = parse_change_request_url("http://www.cursor.com/codebase/acme/web/pull/7/diff")
             .expect("link");
         assert_eq!(www.number, 7);
@@ -274,11 +277,26 @@ mod tests {
 
     #[test]
     fn rejects_other_hosts_schemes_and_numbers() {
-        assert_eq!(parse_change_request_url("https://origin.cursor.com/codebase/a/b/pull/1"), None);
-        assert_eq!(parse_change_request_url("ftp://cursor.com/codebase/a/b/pull/1"), None);
-        assert_eq!(parse_change_request_url("https://cursor.com/codebase/a/b/pull/0"), None);
-        assert_eq!(parse_change_request_url("https://cursor.com/codebase/a/b/pull/abc"), None);
-        assert_eq!(parse_change_request_url("https://cursor.com/acme/web/pull/1"), None);
+        assert_eq!(
+            parse_change_request_url("https://origin.cursor.com/codebase/a/b/pull/1"),
+            None
+        );
+        assert_eq!(
+            parse_change_request_url("ftp://cursor.com/codebase/a/b/pull/1"),
+            None
+        );
+        assert_eq!(
+            parse_change_request_url("https://cursor.com/codebase/a/b/pull/0"),
+            None
+        );
+        assert_eq!(
+            parse_change_request_url("https://cursor.com/codebase/a/b/pull/abc"),
+            None
+        );
+        assert_eq!(
+            parse_change_request_url("https://cursor.com/acme/web/pull/1"),
+            None
+        );
         assert_eq!(
             parse_change_request_url("https://cursor.com/codebase/a/b/pull/9007199254740992"),
             None
@@ -305,7 +323,9 @@ mod tests {
         assert!(definition.is_change_request_close_command("origin pr close 42"));
         assert!(!definition.is_change_request_close_command("origin pr checkout 42"));
         assert!(definition.is_change_request_reference("https://cursor.com/codebase/a/b/pull/3"));
-        assert!(!definition.is_change_request_reference("https://example.test/codebase/a/b/pull/3"));
+        assert!(
+            !definition.is_change_request_reference("https://example.test/codebase/a/b/pull/3")
+        );
     }
 
     #[test]
@@ -333,8 +353,8 @@ mod tests {
     #[test]
     fn repository_matching_uses_the_git_host() {
         let definition = Definition::new();
-        let link = parse_change_request_url("https://cursor.com/codebase/Acme/Web/pull/42")
-            .expect("link");
+        let link =
+            parse_change_request_url("https://cursor.com/codebase/Acme/Web/pull/42").expect("link");
         assert!(definition.is_change_request_in_repository("origin.cursor.com/acme/web", &link));
         assert!(definition.can_read_change_request_on_host("origin.cursor.com/acme/web", &link));
         assert!(!definition.is_change_request_in_repository("origin.cursor.com/acme/other", &link));
