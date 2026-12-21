@@ -991,7 +991,9 @@ mod tests {
 
         let editor = json!({"message": "Edit it", "prefill": "draft"});
         let question = pi_question("q2", "editor", "", &editor);
-        assert_eq!(question["header"], json!("Edit it"));
+        // Blank title falls back to "Question"; detail becomes the question text.
+        assert_eq!(question["header"], json!("Question"));
+        assert_eq!(question["question"], json!("Edit it"));
         assert_eq!(question["initialAnswer"], json!("draft"));
         assert_eq!(question["options"], json!([]));
 
