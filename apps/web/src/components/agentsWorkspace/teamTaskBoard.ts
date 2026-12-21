@@ -1,0 +1,91 @@
+import { msg } from "gt-react";
+
+import type { StatusTone } from "../../lib/statusPalette";
+import type { WorkspaceTask } from "./types";
+
+type Status = WorkspaceTask["status"];
+
+/** The team Tasks board's columns, left to right. */
+export type BoardColumn = "todo" | "working" | "checking" | "needs-you" | "done";
+
+export const BOARD_COLUMNS: ReadonlyArray<BoardColumn> = [
+  "todo",
+  "working",
+  "checking",
+  "needs-you",
+  "done",
+];
+
+export const BOARD_COLUMN_LABEL: Readonly<Record<BoardColumn, string>> = {
+  todo: msg("To do"),
+  working: msg("Working"),
+  checking: msg("Checking"),
+  "needs-you": msg("Needs you"),
+  done: msg("Done"),
+};
+
+/**
+ * The column a task's shown status puts it in. Checking has no status yet: it stays empty until
+ * tasks get a review step.
+ */
+export function boardColumn(status: Status): BoardColumn {
+  switch (status) {
+    case "queued":
+      return "todo";
+    case "running":
+      return "working";
+    case "stopped":
+    case "failed":
+      return "needs-you";
+    case "completed":
+      return "done";
+  }
+}
+
+/** A card's status dot: grey until someone works on it, pulsing while they do. */
+export function taskStatusTone(status: Status): StatusTone {
+  switch (status) {
+    case "queued":
+      return "idle";
+    case "running":
+      return "running";
+    case "stopped":
+      return "needs-you";
+    case "failed":
+      return "failed";
+    case "completed":
+      return "done";
+  }
+}
+
+/**
+ * One card per piece of work: a task another task took over (a retry on another member, or a
+ * manager's take-over and the task it handed on) shows only as its newest take-over.
+ */
+export function latestTakeovers(tasks: ReadonlyArray<WorkspaceTask>): ReadonlyArray<WorkspaceTask> {
+  const ids = new Set(tasks.map((task) => task.id));
+  const takenOver = new Set(
+    tasks.flatMap((task) =>
+      task.supersedes !== undefined && ids.has(task.supersedes) ? [task.supersedes] : [],
+    ),
+  );
+  return tasks.filter((task) => !takenOver.has(task.id));
+}
+
+/**
+ * A title's issue number (`#123`) to show first on its card, and the title without it. A title
+ * with no number comes back whole.
+ */
+export function splitIssueNumber(title: string): {
+  readonly issue: string | null;
+  readonly rest: string;
+} {
+  const match = /(^|\s|\()#(\d+)\b\)?/.exec(title);
+  if (match === null) return { issue: null, rest: title };
+  const gap = match[1] === "(" ? "" : (match[1] ?? "");
+  const rest = (title.slice(0, match.index) + gap + title.slice(match.index + match[0].length))
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[\s:–—-]+/, "")
+    .trim();
+  return { issue: `#${match[2]}`, rest: rest === "" ? title : rest };
+}

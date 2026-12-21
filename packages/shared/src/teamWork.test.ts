@@ -1,27 +1,27 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  TEAM_DUPLICATE_WORK_CHECK,
+  cardReference,
   isCancelOnlyTask,
   primaryIssueReference,
+  sameCardWork,
   sameTeamWork,
 } from "./teamWork.ts";
 
-describe("sameTeamWork", () => {
-  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)(
-    "matches the same text, whatever its case and spacing",
-    () => {
-      expect(sameTeamWork("Write the  release notes", "write the release notes\n")).toBe(true);
-      expect(sameTeamWork("Write the release notes", "Write the changelog")).toBe(false);
-    },
-  );
+describe("work on one board card", () => {
+  it("reads a card only where the work names it, never an issue number", () => {
+    expect(cardReference("Review card #5: the login fix")).toBe(5);
+    expect(cardReference("CARD#12 again")).toBe(12);
+    expect(cardReference("Fix GitHub issue #565")).toBe(null);
+    expect(cardReference("discard #5")).toBe(null);
+  });
 
-  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)("matches tasks that name the same issue first", () => {
-    const first =
-      "Fix GitHub issue #565 on SOLLBAI/Ortres: 'Timeline minimap…'. Branch: fix/issue-565";
-    const again = "Continue issue #565 from where it stopped; see #531 for the pattern.";
-    expect(sameTeamWork(first, again)).toBe(true);
-    expect(sameTeamWork(first, "Fix issue #531, like #565 did")).toBe(false);
+  it("matches only work naming the same card, so look-alike work is never refused", () => {
+    expect(sameTeamWork("card #5: dark theme", "Continue card #5")).toBe(true);
+    expect(sameTeamWork("Fix issue #565", "Continue issue #565")).toBe(false);
+    expect(sameTeamWork("Build UI variant A", "Build UI variant A")).toBe(false);
+    expect(sameCardWork({ title: "Fix the login", card: 5 }, "Review card #5")).toBe(true);
+    expect(sameCardWork({ title: "Fix the login", card: 4 }, "Review card #5")).toBe(false);
   });
 
   it("never matches empty work", () => {
