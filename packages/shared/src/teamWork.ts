@@ -1,24 +1,37 @@
 /**
- * Off for now: the check refused real work (two tasks that both mention #695 counted as
- * one) and a team may want several members on one task to pick the best result. Every duplicate
- * refusal, in the server and the browser, goes through sameTeamWork, so this one switch turns
- * them all off. Set it to true to bring the check back.
+ * The board card a task names to take part in (`card #5`), or null when it names none. Written
+ * apart from issue numbers (`#565`), which say nothing about who does the work.
  */
-export const TEAM_DUPLICATE_WORK_CHECK = false;
+export function cardReference(text: string): number | null {
+  const found = /(?:^|[^\w])card\s*#(\d{1,6})\b/i.exec(text)?.[1];
+  return found === undefined ? null : Number(found);
+}
+
+/** The card a task is on: its number on the board, or the card its text names. */
+export function taskCardNumber(task: {
+  readonly title: string;
+  readonly card?: number;
+}): number | null {
+  return task.card ?? cardReference(task.title);
+}
 
 /**
- * Whether two team tasks are the same work, so a second member is not handed what one already
- * runs. Same text (ignoring case and spacing), or the same issue number named first in both: one
- * issue handed to five members in a row was one task.
+ * Whether new work is on the card an existing task is on, so a second member is not handed a card
+ * one already holds. Only an explicit `card #N` counts: tasks that look alike (five members each
+ * building a UI, two fixes naming the same issue) are separate cards and never refused.
  */
+export function sameCardWork(
+  existing: { readonly title: string; readonly card?: number },
+  work: string,
+): boolean {
+  const card = cardReference(work);
+  return card !== null && card === taskCardNumber(existing);
+}
+
+/** Whether two pieces of new work name the same card. */
 export function sameTeamWork(left: string, right: string): boolean {
-  if (!TEAM_DUPLICATE_WORK_CHECK) return false;
-  const a = normalizeTeamWork(left);
-  const b = normalizeTeamWork(right);
-  if (a === "" || b === "") return false;
-  if (a === b) return true;
-  const issue = primaryIssueReference(left);
-  return issue !== null && issue === primaryIssueReference(right);
+  const card = cardReference(left);
+  return card !== null && card === cardReference(right);
 }
 
 /** The first issue number a task names (`#565`), or null when it names none. */
@@ -124,4 +137,65 @@ export function isCancelOnlyTask(task: string): boolean {
     return true;
   }
   return false;
+}
+
+/**
+ * The short id a team chat message is shown with to agents (`m4f2a9c`), so `team_send` can answer
+ * one with `reply` without copying its text. Taken from the end of the message id, where its
+ * random part is.
+ */
+export function teamMessageRef(messageId: string): string {
+  return `m${messageId
+    .replace(/[^a-z0-9]/gi, "")
+    .slice(-6)
+    .toLowerCase()}`;
+}
+
+/** The message a `reply` names, matched with or without its `#`; null when none or several do. */
+export function findTeamMessageByRef<M extends { readonly id: string }>(
+  messages: ReadonlyArray<M>,
+  ref: string,
+): M | null {
+  const wanted = ref.trim().replace(/^#/, "").toLowerCase();
+  if (wanted === "") return null;
+  const found = messages.filter((message) => teamMessageRef(message.id) === wanted);
+  return found.length === 1 ? found[0]! : null;
+}
+
+// `@name: what to do` at the start of a line; `@all:` is a mention, never a task.
+const SEND_TASK_LINE = /^[ \t]*[-*]?[ \t]*@([^:@\n]{1,80}?):[ \t]*(\S.*)$/;
+
+/**
+ * The tasks in a team_send message: one per `@name: what to do` line. The other lines are a brief
+ * every task shares, so a manager writes it once instead of once per member. Each task is its own
+ * line first (its headline and issue number), then the brief.
+ */
+export function teamSendTasks(message: string): {
+  readonly brief: string;
+  readonly tasks: ReadonlyArray<{ readonly to: string; readonly task: string }>;
+} {
+  const lines: Array<{ readonly to: string; readonly line: string }> = [];
+  const rest: string[] = [];
+  let fence = false;
+  for (const line of message.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    const match = fence ? null : SEND_TASK_LINE.exec(line);
+    const to = match?.[1]?.trim() ?? "";
+    if (match === null || to === "" || to.toLowerCase() === "all") {
+      rest.push(line);
+      continue;
+    }
+    lines.push({ to, line: match[2]!.trim() });
+  }
+  const brief = rest
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return {
+    brief,
+    tasks: lines.map(({ to, line }) => ({
+      to,
+      task: brief === "" ? line : `${line}\n\n${brief}`,
+    })),
+  };
 }

@@ -64,6 +64,7 @@ import {
 import { formatShortTimestamp } from "../../timestampFormat";
 import { getTriggerDisplayModelName } from "./providerIconUtils";
 import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";
+import { statusDotClass } from "~/lib/statusPalette";
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
@@ -200,15 +201,31 @@ const STATUS_VISUALS: Record<
   OrchestrationV2TurnItem["status"],
   { dotClass: string; label: string }
 > = {
-  pending: { dotClass: "bg-info", label: msg("Queued", { $context: "subagent status" }) },
-  running: { dotClass: "bg-info", label: msg("Running", { $context: "subagent status" }) },
-  waiting: { dotClass: "bg-info", label: msg("Waiting", { $context: "subagent status" }) },
+  // Queued has nobody on it yet: idle grey. Running and waiting (on its own work) pulse.
+  pending: {
+    dotClass: statusDotClass("idle"),
+    label: msg("Queued", { $context: "subagent status" }),
+  },
+  running: {
+    dotClass: statusDotClass("running"),
+    label: msg("Running", { $context: "subagent status" }),
+  },
+  waiting: {
+    dotClass: statusDotClass("running"),
+    label: msg("Waiting", { $context: "subagent status" }),
+  },
   idle: {
     dotClass: "bg-muted-foreground/50",
     label: msg("Idle · resumable", { $context: "subagent status" }),
   },
-  completed: { dotClass: "bg-success", label: msg("Completed", { $context: "subagent status" }) },
-  failed: { dotClass: "bg-destructive", label: msg("Failed", { $context: "subagent status" }) },
+  completed: {
+    dotClass: statusDotClass("done"),
+    label: msg("Completed", { $context: "subagent status" }),
+  },
+  failed: {
+    dotClass: statusDotClass("failed"),
+    label: msg("Failed", { $context: "subagent status" }),
+  },
   cancelled: {
     dotClass: "bg-muted-foreground/60",
     label: msg("Stopped", { $context: "subagent status" }),

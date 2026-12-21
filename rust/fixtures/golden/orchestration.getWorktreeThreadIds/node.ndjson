@@ -1,0 +1,4 @@
+{"name":"posix-worktree","method":"orchestration.getWorktreeThreadIds","payload":{"worktreePath":"/srv/p"},"exit":{"ok":{"threadIds":["p1","k1"]}}}
+{"name":"posix-worktree-trailing-slash","method":"orchestration.getWorktreeThreadIds","payload":{"worktreePath":"/srv/p/"},"exit":{"ok":{"threadIds":["p1","k1"]}}}
+{"name":"posix-worktree-case-sensitive","method":"orchestration.getWorktreeThreadIds","payload":{"worktreePath":"/SRV/P"},"exit":{"ok":{"threadIds":["k3"]}}}
+{"name":"missing-worktree","method":"orchestration.getWorktreeThreadIds","payload":{"worktreePath":"/srv/missing"},"exit":{"ok":{"threadIds":[]}}}
