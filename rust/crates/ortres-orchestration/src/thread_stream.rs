@@ -112,7 +112,7 @@ pub fn bounded_snapshot_response_fields(input: BoundedSnapshotResponseFieldsInpu
     output.insert("hasMoreHistory".to_owned(), Value::Bool(has_more_history));
     output.insert(
         "latestLocalTurnOrdinal".to_owned(),
-        latest_local_turn_ordinal.map_or(Value::Null, |ordinal| Value::from(ordinal)),
+        latest_local_turn_ordinal.map_or(Value::Null, Value::from),
     );
     if compacted {
         output.insert("turnItemsOmitLocalVisible".to_owned(), Value::Bool(true));
