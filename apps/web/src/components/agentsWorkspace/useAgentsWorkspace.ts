@@ -95,6 +95,8 @@ import {
   interruptedMembers,
   isAgentBusy,
   mergeDeferredTurns,
+  mentionTurns,
+  nextStepMembers,
   reportBackTurn,
   resumableTask,
   retireOrphanedRequest,
@@ -203,6 +205,7 @@ import {
   type WorkspaceSaveScheduler,
 } from "./workspaceSave";
 import { applyTeamCancels, type TeamCancel } from "./teamCancel";
+import type { TeamSend } from "./teamSend";
 import { isTeamHeldSinceStart, startupHoldScope, teamStartupHold } from "./teamStartupHold";
 import {
   addAgentToWorkspace,
@@ -1860,6 +1863,10 @@ export function useAgentsWorkspace(input: {
         ? (next.agents.find((candidate) => candidate.id === agent.id) ?? agent)
         : agent;
 
+      // The chat message this turn answers, shown to the agent by its short id.
+      const openingMessageId = (next.groupRequests ?? []).find(
+        (candidate) => candidate.id === requestId,
+      )?.messageId;
       const handedOutBy =
         input.handoff === undefined
           ? undefined
@@ -1881,11 +1888,22 @@ export function useAgentsWorkspace(input: {
                 chainAbove(next, input.handoff?.taskId)
                   .filter((member) => member.id !== handedOutBy.id)
                   .map((member) => member.name),
+                openingMessageId,
+                nextStepMembers(next, agent.id, [
+                  handedOutBy.id,
+                  ...chainAbove(next, input.handoff?.taskId).map((member) => member.id),
+                ]).map((member) => member.name),
               ),
         // The replies come first; the message keeps its own label after them.
         replies: repliesBlock(agent.pendingReplies),
         // Say who is talking: a member's session must not take a hand-off for the user's words.
-        heading: turnHeading({ fromName: handedOutBy?.name, hidden: input.hidden === true }),
+        heading: turnHeading({
+          fromName: handedOutBy?.name,
+          hidden: input.hidden === true,
+          ...(input.hidden === true || openingMessageId === undefined
+            ? {}
+            : { messageId: openingMessageId }),
+        }),
         at,
         ...(carryover === undefined ? {} : { carryover }),
       });
@@ -2449,12 +2467,14 @@ export function useAgentsWorkspace(input: {
         handoffs?: ReadonlyArray<TeamHandoff>;
         /** team_handoff calls the server refused. */
         refusedHandoffs?: ReadonlyArray<TeamHandoff>;
-        /** The run called team_silent. */
+        /** The run wrote nothing, so its turn stays out of the team chat. */
         silent?: boolean;
         /** The run's team_queue_* calls. */
         queueOps?: ReadonlyArray<QueueOp>;
         /** The run's team_cancel calls. */
         cancels?: ReadonlyArray<TeamCancel>;
+        /** The run's team_send messages. */
+        sends?: ReadonlyArray<TeamSend>;
         /** A take-over turn edited files or committed instead of handing the work on. */
         overstepped?: boolean;
         /** The run is looping: settle it, then stop it in its session. */
@@ -2626,7 +2646,11 @@ export function useAgentsWorkspace(input: {
         (running.dispatchedHandoffs ?? []).length === 0 &&
         (outcome.queueOps ?? []).length === 0
       ) {
-        const reason = unfinishedReason({ task: running.text, reply: outcome.text });
+        // Its team_send messages are part of the answer ("pushed", the PR link).
+        const reason = unfinishedReason({
+          task: running.text,
+          reply: [outcome.text, ...(outcome.sends ?? []).map((send) => send.message)].join("\n\n"),
+        });
         const shouldNudge =
           reason !== null &&
           (shouldNudgeUnfinished(stoppedGroup, running) ||
@@ -2678,6 +2702,7 @@ export function useAgentsWorkspace(input: {
           ? {}
           : { refusedHandoffs: outcome.refusedHandoffs }),
         ...(outcome.silent === true ? { silent: true } : {}),
+        ...(outcome.sends === undefined ? {} : { sends: outcome.sends }),
         ...(outcome.queueOps === undefined ? {} : { queueOps: outcome.queueOps }),
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.failure === undefined ? {} : { failure: outcome.failure }),
@@ -2789,6 +2814,14 @@ export function useAgentsWorkspace(input: {
         })
       ) {
         wakeAsker(report);
+      }
+      // Members the reply or its team_send messages @mentioned: a free one acts on it now.
+      for (const mention of mentionTurns(
+        stateRef.current,
+        requestId,
+        inboxOptions(request.groupId),
+      )) {
+        wakeAsker(mention);
       }
       // Whatever reached this agent while it was busy is read once its run ends, in one turn: a
       // take-over held for it, with the replies waiting for it (see repliesTurnText). Not when

@@ -1714,7 +1714,7 @@ const CODEX_DIRECT_ONLY_T3_TOOLS = [
   "t3_thread_wait",
   "delegate_task",
   "team_handoff",
-  "team_silent",
+  "team_send",
   "team_cancel",
   "team_queue_add",
   "team_queue_edit",

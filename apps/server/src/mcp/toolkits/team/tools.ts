@@ -50,10 +50,21 @@ const TeamHandoffTool = Tool.make("team_handoff", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
-const TeamSilentTool = Tool.make("team_silent", {
+// Like team_handoff, the call only records the message; the web team chat posts it when the
+// caller's turn ends, and routes it to the members it @mentions.
+const TeamSendTool = Tool.make("team_send", {
   description:
-    "In an agent team chat, keep this turn out of the chat. Without this call, your reply is posted to the team chat; with it, nothing you write this turn reaches the chat and the user will not see it (it stays only in your session). Call it only when nothing you write needs the user, such as when you only read replies or handed out more work. Never call it when you ask the user something, need their decision, or report a result, blocker or plan they should read. Call it last: your turn ends when you call it. Your team_handoff calls are still sent. Outside a team chat it does nothing.",
-  // No `parameters`: Tool.EmptyParams serializes to the `type: "object"` schema MCP clients expect.
+    "In an agent team chat, post a message to the team chat, like a person in a group chat. Write @name (exactly as in the roster) for each member who should get it; each one mentioned is told, a free one right away and a busy one with its next turn. You may mention only members linked to you in the team's workflow (the manager may mention anyone, or @all for every member). Set `reply` to the id of the message you answer (shown as `#m…` in front of messages you receive) to quote it; leave it out for a new message. Send results, questions and blockers with it; no greetings or acknowledgements. Only what you send with it reaches the team chat, except the answer to a task handed to you: when you send nothing about it, your last message goes to whoever asked. Outside a team chat it does nothing.",
+  parameters: Schema.Struct({
+    message: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)).annotate({
+      description: "The message. @name each member who should get it.",
+    }),
+    reply: Schema.optional(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40)).annotate({
+        description: "The id of the message this answers, such as `m4f2a9c`.",
+      }),
+    ),
+  }),
   success: Schema.Struct({ message: Schema.String }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -63,10 +74,11 @@ const TeamSilentTool = Tool.make("team_silent", {
     TeamWorkspaceService.TeamWorkspaceService,
   ],
 })
-  .annotate(Tool.Title, "Keep this turn out of the team chat")
+  .annotate(Tool.Title, "Send a message to the team chat")
+  // It changes nothing on disk, so read-only sandboxes and plan mode may use it.
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
@@ -444,7 +456,7 @@ export const TeamWorkflowApplyTool = Tool.make("t3_team_workflow_apply", {
 
 export const TeamToolkit = Toolkit.make(
   TeamHandoffTool,
-  TeamSilentTool,
+  TeamSendTool,
   TeamCancelTool,
   TeamQueueAddTool,
   TeamQueueEditTool,

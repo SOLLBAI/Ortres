@@ -125,3 +125,64 @@ export function isCancelOnlyTask(task: string): boolean {
   }
   return false;
 }
+
+/**
+ * The short id a team chat message is shown with to agents (`m4f2a9c`), so `team_send` can answer
+ * one with `reply` without copying its text. Taken from the end of the message id, where its
+ * random part is.
+ */
+export function teamMessageRef(messageId: string): string {
+  return `m${messageId
+    .replace(/[^a-z0-9]/gi, "")
+    .slice(-6)
+    .toLowerCase()}`;
+}
+
+/** The message a `reply` names, matched with or without its `#`; null when none or several do. */
+export function findTeamMessageByRef<M extends { readonly id: string }>(
+  messages: ReadonlyArray<M>,
+  ref: string,
+): M | null {
+  const wanted = ref.trim().replace(/^#/, "").toLowerCase();
+  if (wanted === "") return null;
+  const found = messages.filter((message) => teamMessageRef(message.id) === wanted);
+  return found.length === 1 ? found[0]! : null;
+}
+
+// `@name: what to do` at the start of a line; `@all:` is a mention, never a task.
+const SEND_TASK_LINE = /^[ \t]*[-*]?[ \t]*@([^:@\n]{1,80}?):[ \t]*(\S.*)$/;
+
+/**
+ * The tasks in a team_send message: one per `@name: what to do` line. The other lines are a brief
+ * every task shares, so a manager writes it once instead of once per member. Each task is its own
+ * line first (its headline and issue number), then the brief.
+ */
+export function teamSendTasks(message: string): {
+  readonly brief: string;
+  readonly tasks: ReadonlyArray<{ readonly to: string; readonly task: string }>;
+} {
+  const lines: Array<{ readonly to: string; readonly line: string }> = [];
+  const rest: string[] = [];
+  let fence = false;
+  for (const line of message.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    const match = fence ? null : SEND_TASK_LINE.exec(line);
+    const to = match?.[1]?.trim() ?? "";
+    if (match === null || to === "" || to.toLowerCase() === "all") {
+      rest.push(line);
+      continue;
+    }
+    lines.push({ to, line: match[2]!.trim() });
+  }
+  const brief = rest
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return {
+    brief,
+    tasks: lines.map(({ to, line }) => ({
+      to,
+      task: brief === "" ? line : `${line}\n\n${brief}`,
+    })),
+  };
+}

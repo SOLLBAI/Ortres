@@ -3723,6 +3723,8 @@
   "2b53dfe95a69bcae": "Du slutade @{name}.",
   "fa236bad459a09f3": "Du slutade @{name}; @{manager} fick veta.",
   "01633dd268fa30ec": "@{name} stoppades innan den avslutades ({status}).",
+  "5fa712aef283e5f5": "Inte meddelad: @{from} är inte länkad till {names} i teamets arbetsflöde.",
+  "b014092177c17dd4": "Inte meddelad: den här förfrågan har redan gått igenom {count} överlämningar, teamets gräns, så {names} väcktes inte.",
   "d7b87eef2fcb767d": "Endast teamchefen kan köa uppgifter.",
   "1b1d3531c8bba8c7": "{name} delat ut arbete.",
   "9feec7e98f3757ea": "{name} slutade utan skriftligt svar.",

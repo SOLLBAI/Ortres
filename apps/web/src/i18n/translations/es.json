@@ -3723,6 +3723,8 @@
   "2b53dfe95a69bcae": "Detuviste @{name}.",
   "fa236bad459a09f3": "Detuviste @{name}; Se le dijo a @{manager}.",
   "01633dd268fa30ec": "@{name} se detuvo antes de terminar ({status}).",
+  "5fa712aef283e5f5": "No avisado: @{from} no está vinculado a {names} en el flujo de trabajo del equipo.",
+  "b014092177c17dd4": "No avisado: esta solicitud ya pasó por {count} traspasos, el límite del equipo, así que {names} no se despertaron.",
   "d7b87eef2fcb767d": "Sólo el director del equipo puede poner en cola tareas.",
   "1b1d3531c8bba8c7": "{name} trabajo entregado.",
   "9feec7e98f3757ea": "{name} terminó sin respuesta escrita.",

@@ -3723,6 +3723,8 @@
   "2b53dfe95a69bcae": "Vous avez arrêté @{name}.",
   "fa236bad459a09f3": "Vous avez arrêté @{name} ; @{manager} a été informé.",
   "01633dd268fa30ec": "@{name} s'est arrêté avant de terminer ({status}).",
+  "5fa712aef283e5f5": "Non prévenu : @{from} n'est pas relié à {names} dans le workflow de l'équipe.",
+  "b014092177c17dd4": "Non prévenu : cette demande a déjà connu {count} transferts, la limite de l'équipe, donc {names} n'ont pas été réveillés.",
   "d7b87eef2fcb767d": "Seul le chef d'équipe peut mettre les tâches en file d'attente.",
   "1b1d3531c8bba8c7": "{name} distribuait du travail.",
   "9feec7e98f3757ea": "{name} terminé sans réponse écrite.",
