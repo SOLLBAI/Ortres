@@ -717,9 +717,9 @@ pub fn format_thread_title_context(
         .filter(|section| selected.contains_key(&section.index))
         .collect();
     let truncated = retained.iter().any(|section| {
-        selected.get(&section.index).is_some_and(|text| {
-            *text != format!("{}{}", section.prefix, section.text)
-        })
+        selected
+            .get(&section.index)
+            .is_some_and(|text| *text != format!("{}{}", section.prefix, section.text))
     });
     let attachments: Vec<PromptAttachmentWithId> = retained
         .iter()
