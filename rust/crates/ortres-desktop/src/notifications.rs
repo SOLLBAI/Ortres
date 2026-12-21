@@ -109,9 +109,11 @@ fn parse_iso_ms(value: &str) -> Option<i64> {
         0
     };
     let days = days_from_civil(year, month, day)?;
-    Some(
-        days.checked_mul(86_400_000)?
-            .checked_add((hour as i64) * 3_600_000 + (minute as i64) * 60_000 + (second as i64) * 1000 + millis as i64)?,
+    days.checked_mul(86_400_000)?.checked_add(
+        (hour as i64) * 3_600_000
+            + (minute as i64) * 60_000
+            + (second as i64) * 1000
+            + millis as i64,
     )
 }
 
@@ -248,7 +250,11 @@ impl ThreadNotificationGate {
             && at == next.completed_at.unwrap_or(i64::MIN)
             && !silenced
         {
-            if self.releases.get(key).is_some_and(|(_, timer)| timer.is_none()) {
+            if self
+                .releases
+                .get(key)
+                .is_some_and(|(_, timer)| timer.is_none())
+            {
                 self.release(key, at, now_ms);
             }
             return Vec::new();
@@ -291,7 +297,7 @@ impl ThreadNotificationGate {
         let due: Vec<String> = self
             .releases
             .iter()
-            .filter(|(_, (_, timer))| timer.is_some_and(|deadline| now_ms >= *deadline))
+            .filter(|(_, (_, timer))| timer.is_some_and(|deadline| now_ms >= deadline))
             .map(|(key, _)| key.clone())
             .collect();
         let mut fired = Vec::new();
@@ -326,9 +332,9 @@ impl NotificationBadge {
         self.count >= 0
             && self.count <= Self::MAX_COUNT
             && self.image.as_ref().is_none_or(|image| {
-                image
-                    .as_ref()
-                    .is_some_and(|data| data.len() <= Self::MAX_IMAGE_LENGTH && is_png_data_url(data))
+                image.as_ref().is_some_and(|data| {
+                    data.len() <= Self::MAX_IMAGE_LENGTH && is_png_data_url(data)
+                })
             })
     }
 }
@@ -344,9 +350,9 @@ fn is_png_data_url(data: &str) -> bool {
     };
     let body = rest.trim_end_matches('=');
     !body.is_empty()
-        && body
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '+' || character == '/')
+        && body.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '+' || character == '/'
+        })
         && rest.len() - body.len() <= 2
 }
 
@@ -419,10 +425,22 @@ mod tests {
         let mut gate = ThreadNotificationGate::new();
         let first = observation(None, None, false, None, false);
         let attention = observation(Some("waiting:req-1"), Some("req-1"), false, None, false);
-        let fired = gate.observe("t1", Some(&first), &attention, ObserveOptions::default(), 1_000);
+        let fired = gate.observe(
+            "t1",
+            Some(&first),
+            &attention,
+            ObserveOptions::default(),
+            1_000,
+        );
         assert_eq!(fired, [("t1".to_string(), ThreadNotificationKind::Input)]);
         // Same attention again: not fresh.
-        let fired = gate.observe("t1", Some(&attention), &attention, ObserveOptions::default(), 2_000);
+        let fired = gate.observe(
+            "t1",
+            Some(&attention),
+            &attention,
+            ObserveOptions::default(),
+            2_000,
+        );
         assert!(fired.is_empty());
         // Attention cleared, then a new request id: fresh again.
         gate.observe(
@@ -453,19 +471,46 @@ mod tests {
         let mut gate = ThreadNotificationGate::new();
         let prior = observation(Some("running"), None, false, None, false);
         let settled = observation(None, None, true, Some(10_000), false);
-        let fired = gate.observe("t1", Some(&prior), &settled, ObserveOptions::default(), 10_000);
-        assert_eq!(fired, [("t1".to_string(), ThreadNotificationKind::Completion)]);
+        let fired = gate.observe(
+            "t1",
+            Some(&prior),
+            &settled,
+            ObserveOptions::default(),
+            10_000,
+        );
+        assert_eq!(
+            fired,
+            [("t1".to_string(), ThreadNotificationKind::Completion)]
+        );
         // Same completion again: already handled.
-        let fired = gate.observe("t1", Some(&settled), &settled, ObserveOptions::default(), 11_000);
+        let fired = gate.observe(
+            "t1",
+            Some(&settled),
+            &settled,
+            ObserveOptions::default(),
+            11_000,
+        );
         assert!(fired.is_empty());
 
         // Background wake waits out the grace.
         let wake_done = observation(None, None, true, Some(20_000), true);
-        let fired = gate.observe("t1", Some(&settled), &wake_done, ObserveOptions::default(), 20_000);
+        let fired = gate.observe(
+            "t1",
+            Some(&settled),
+            &wake_done,
+            ObserveOptions::default(),
+            20_000,
+        );
         assert!(fired.is_empty(), "grace pending: {fired:?}");
-        assert!(gate.pump(20_000 + RELEASED_COMPLETION_GRACE_MS - 1).is_empty());
+        assert!(
+            gate.pump(20_000 + RELEASED_COMPLETION_GRACE_MS - 1)
+                .is_empty()
+        );
         let fired = gate.pump(20_000 + RELEASED_COMPLETION_GRACE_MS);
-        assert_eq!(fired, [("t1".to_string(), ThreadNotificationKind::Completion)]);
+        assert_eq!(
+            fired,
+            [("t1".to_string(), ThreadNotificationKind::Completion)]
+        );
     }
 
     #[test]
@@ -474,9 +519,21 @@ mod tests {
         let prior = observation(Some("running"), None, false, None, false);
         let settled = observation(None, None, true, Some(5_000), false);
         for options in [
-            ObserveOptions { archived: true, quiet: false, snoozed: false },
-            ObserveOptions { archived: false, quiet: true, snoozed: false },
-            ObserveOptions { archived: false, quiet: false, snoozed: true },
+            ObserveOptions {
+                archived: true,
+                quiet: false,
+                snoozed: false,
+            },
+            ObserveOptions {
+                archived: false,
+                quiet: true,
+                snoozed: false,
+            },
+            ObserveOptions {
+                archived: false,
+                quiet: false,
+                snoozed: true,
+            },
         ] {
             let fired = gate.observe("t1", Some(&prior), &settled, options, 5_000);
             assert!(fired.is_empty(), "{options:?}");
@@ -488,13 +545,25 @@ mod tests {
         };
         let completed_in = parse_iso_ms("2026-01-01T00:30:00.000Z").expect("ms");
         let now_after = parse_iso_ms("2026-01-01T02:00:00.000Z").expect("ms");
-        assert!(is_snoozed_for_notification(&shell, Some(completed_in), now_after));
+        assert!(is_snoozed_for_notification(
+            &shell,
+            Some(completed_in),
+            now_after
+        ));
         assert!(effective_snoozed(&shell, completed_in));
         assert!(!effective_snoozed(&shell, now_after));
         // A completion before the snooze started is not suppressed by it.
         let before = parse_iso_ms("2025-12-31T23:00:00.000Z").expect("ms");
-        assert!(!is_snoozed_for_notification(&shell, Some(before), now_after));
-        assert!(!is_snoozed_for_notification(&ThreadSnoozeShell::default(), Some(before), now_after));
+        assert!(!is_snoozed_for_notification(
+            &shell,
+            Some(before),
+            now_after
+        ));
+        assert!(!is_snoozed_for_notification(
+            &ThreadSnoozeShell::default(),
+            Some(before),
+            now_after
+        ));
     }
 
     #[test]
@@ -504,18 +573,35 @@ mod tests {
             image: Some(Some("data:image/png;base64,iVBORw0KGgo=".to_string())),
         };
         assert!(valid.validate());
-        assert!(!NotificationBadge { count: -1, image: None }.validate());
-        assert!(!NotificationBadge { count: 2_147_483_648, image: None }.validate());
-        assert!(!NotificationBadge {
-            count: 0,
-            image: Some(Some("data:image/jpeg;base64,x".to_string())),
-        }
-        .validate());
+        assert!(
+            !NotificationBadge {
+                count: -1,
+                image: None
+            }
+            .validate()
+        );
+        assert!(
+            !NotificationBadge {
+                count: 2_147_483_648,
+                image: None
+            }
+            .validate()
+        );
+        assert!(
+            !NotificationBadge {
+                count: 0,
+                image: Some(Some("data:image/jpeg;base64,x".to_string())),
+            }
+            .validate()
+        );
 
         let mut state = NotificationBadgeState::default();
         let applied = state.apply(&valid, false);
         assert_eq!(applied.count, 2);
-        assert_eq!(state.accessibility_label(), "2 threads with new notifications");
+        assert_eq!(
+            state.accessibility_label(),
+            "2 threads with new notifications"
+        );
         let focused = state.apply(&valid, true);
         assert_eq!(focused.count, 0, "focused window suppresses the badge");
         assert_eq!(state.accessibility_label(), "");
@@ -526,9 +612,18 @@ mod tests {
         assert_eq!(NotificationKind::TurnFinished.as_str(), "turn-finished");
         assert_eq!(NotificationKind::ApprovalNeeded.as_str(), "approval-needed");
         assert_eq!(NotificationKind::Failure.as_str(), "failure");
-        assert_eq!(NotificationKind::TurnFinished.gate_kind(), ThreadNotificationKind::Completion);
-        assert_eq!(NotificationKind::ApprovalNeeded.gate_kind(), ThreadNotificationKind::Input);
-        assert_eq!(NotificationKind::Failure.gate_kind(), ThreadNotificationKind::Input);
+        assert_eq!(
+            NotificationKind::TurnFinished.gate_kind(),
+            ThreadNotificationKind::Completion
+        );
+        assert_eq!(
+            NotificationKind::ApprovalNeeded.gate_kind(),
+            ThreadNotificationKind::Input
+        );
+        assert_eq!(
+            NotificationKind::Failure.gate_kind(),
+            ThreadNotificationKind::Input
+        );
         assert_eq!(
             notification_text(NotificationKind::TurnFinished, "Fix login"),
             ("Fix login".to_string(), "Turn finished".to_string())
@@ -551,19 +646,40 @@ mod tests {
         let mut gate = ThreadNotificationGate::new();
         let settled = observation(None, None, true, Some(9_000), true);
         // First sighting never notifies, and marks handled.
-        assert!(gate.observe("t1", None, &settled, ObserveOptions::default(), 9_000).is_empty());
+        assert!(
+            gate.observe("t1", None, &settled, ObserveOptions::default(), 9_000)
+                .is_empty()
+        );
         // A later same-completion observation stays silent (already handled).
         let prior = observation(None, None, true, Some(9_000), false);
-        assert!(gate.observe("t1", Some(&prior), &settled, ObserveOptions::default(), 9_500).is_empty());
+        assert!(
+            gate.observe(
+                "t1",
+                Some(&prior),
+                &settled,
+                ObserveOptions::default(),
+                9_500
+            )
+            .is_empty()
+        );
 
         // Pause stops grace timers; the next observation restarts them.
         let wake = observation(None, None, true, Some(20_000), true);
-        assert!(gate.observe("t1", Some(&prior), &wake, ObserveOptions::default(), 20_000).is_empty());
+        assert!(
+            gate.observe("t1", Some(&prior), &wake, ObserveOptions::default(), 20_000)
+                .is_empty()
+        );
         gate.pause();
         assert!(gate.pump(999_999).is_empty(), "paused timers never fire");
         // Re-observing the same wake restarts the grace.
-        assert!(gate.observe("t1", Some(&prior), &wake, ObserveOptions::default(), 30_000).is_empty());
+        assert!(
+            gate.observe("t1", Some(&prior), &wake, ObserveOptions::default(), 30_000)
+                .is_empty()
+        );
         let fired = gate.pump(30_000 + RELEASED_COMPLETION_GRACE_MS);
-        assert_eq!(fired, [("t1".to_string(), ThreadNotificationKind::Completion)]);
+        assert_eq!(
+            fired,
+            [("t1".to_string(), ThreadNotificationKind::Completion)]
+        );
     }
 }
