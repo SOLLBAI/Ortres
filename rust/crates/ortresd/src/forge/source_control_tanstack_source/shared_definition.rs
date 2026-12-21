@@ -66,7 +66,12 @@ pub fn parse_change_request_url(url: &str) -> Option<ChangeRequestLink> {
     // The repository URL keeps the web's `@` spelling the link was read from.
     let captured = capture_change_request_repository(&parsed.path)?;
     let mut link = link;
-    link.repository_url = format!("{}://{}/@{}", parsed.protocol.trim_end_matches(':'), parsed.host, captured);
+    link.repository_url = format!(
+        "{}://{}/@{}",
+        parsed.protocol.trim_end_matches(':'),
+        parsed.host,
+        captured
+    );
     Some(link)
 }
 
@@ -95,7 +100,10 @@ pub fn canonical_repository_key(key: &str) -> Option<String> {
     if host.is_empty() || !is_tan_stack_source_host(host) {
         return None;
     }
-    Some(format!("{TANSTACK_SOURCE_HOST}/{}", without_owner_mark(repository)))
+    Some(format!(
+        "{TANSTACK_SOURCE_HOST}/{}",
+        without_owner_mark(repository)
+    ))
 }
 
 /** Keys drop the owner's `@`, so a project's repository is `owner/name` as the API names it. */
@@ -114,11 +122,7 @@ pub fn repository_key_from_remote(key: &str) -> Option<String> {
         return None;
     };
     let (owner, name) = rest.split_once('/')?;
-    if owner.is_empty()
-        || owner.contains(['@', '%'])
-        || name.is_empty()
-        || name.contains('/')
-    {
+    if owner.is_empty() || owner.contains(['@', '%']) || name.is_empty() || name.contains('/') {
         return None;
     }
     let stripped = name.strip_suffix(".git").unwrap_or(name);
@@ -153,7 +157,11 @@ pub struct TanStackSourceDefinition {
     pub default_clone_transport: String,
     #[serde(rename = "changeRequestListScope")]
     pub change_request_list_scope: Option<String>,
-    #[serde(rename = "hardLineBreaks", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "hardLineBreaks",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub hard_line_breaks: Option<bool>,
 }
 
@@ -231,7 +239,11 @@ impl Definition {
             return format!("{}/commit/{}", web_url.trim_end_matches('/'), commit);
         }
         let origin = web_origin(host, remote_url);
-        format!("{origin}/@{}/commit/{}", without_owner_mark(repository), commit)
+        format!(
+            "{origin}/@{}/commit/{}",
+            without_owner_mark(repository),
+            commit
+        )
     }
 
     pub fn parse_commit_url(&self, url: &str) -> Option<CommitLink> {
@@ -323,7 +335,9 @@ impl Definition {
         let mut words = input.split_whitespace();
         if words.next().is_some_and(|w| w.eq_ignore_ascii_case("src"))
             && words.next().is_some_and(|w| w.eq_ignore_ascii_case("pr"))
-            && words.next().is_some_and(|w| w.eq_ignore_ascii_case("checkout"))
+            && words
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case("checkout"))
         {
             let rest = words.collect::<Vec<_>>().join(" ");
             let trimmed = rest.trim();
@@ -475,7 +489,12 @@ fn parse_change_request_path(parsed: &ParsedUrl) -> Option<ChangeRequestLink> {
         host: parsed.hostname.to_lowercase(),
         repository: repository_display.to_lowercase(),
         number,
-        repository_url: format!("{}://{}/{}", parsed.protocol.trim_end_matches(':'), parsed.host, repository_display),
+        repository_url: format!(
+            "{}://{}/{}",
+            parsed.protocol.trim_end_matches(':'),
+            parsed.host,
+            repository_display
+        ),
     })
 }
 
@@ -512,7 +531,12 @@ fn parse_commit_path(parsed: &ParsedUrl) -> Option<CommitLink> {
         host: parsed.host.clone(),
         repository: repository_display.to_lowercase(),
         commit: commit.to_string(),
-        repository_url: format!("{}://{}/{}", parsed.protocol.trim_end_matches(':'), parsed.host, repository_display),
+        repository_url: format!(
+            "{}://{}/{}",
+            parsed.protocol.trim_end_matches(':'),
+            parsed.host,
+            repository_display
+        ),
     })
 }
 
@@ -534,27 +558,31 @@ fn repository_url_from_page_path(parsed: &ParsedUrl) -> Option<String> {
     ))
 }
 
-fn is_change_request_in_project_repository(
-    identity_key: &str,
-    link: &ChangeRequestLink,
-) -> bool {
+fn is_change_request_in_project_repository(identity_key: &str, link: &ChangeRequestLink) -> bool {
     let Some(canonical) = canonical_repository_key(identity_key) else {
         return false;
     };
-    canonical
-        .split_once('/')
-        .is_some_and(|(host, repository)| {
-            host.eq_ignore_ascii_case(&link.host)
-                && repository.eq_ignore_ascii_case(&link.repository)
-        })
+    canonical.split_once('/').is_some_and(|(host, repository)| {
+        host.eq_ignore_ascii_case(&link.host) && repository.eq_ignore_ascii_case(&link.repository)
+    })
 }
 
 fn encode_uri_component(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*'
-            | b'\'' | b'(' | b')' => out.push(byte as char),
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -618,7 +646,10 @@ mod tests {
                 .as_deref(),
             Some("7")
         );
-        assert_eq!(definition.checkout_command_argument("gh pr checkout 7"), None);
+        assert_eq!(
+            definition.checkout_command_argument("gh pr checkout 7"),
+            None
+        );
     }
 
     // TS: "keys %s as the API's owner/name" (it.each matrix)
@@ -651,7 +682,10 @@ mod tests {
                 "{key}"
             );
         }
-        assert_eq!(repository_key_from_remote("source.tanstack.com/TanStack/router"), None);
+        assert_eq!(
+            repository_key_from_remote("source.tanstack.com/TanStack/router"),
+            None
+        );
         assert_eq!(
             repository_key_from_remote("github.com/@TanStack/router"),
             None
@@ -697,13 +731,20 @@ mod tests {
 
     #[test]
     fn pull_request_parsing_keeps_web_repository_url() {
-        let link = parse_pull_request_url("https://source.tanstack.com/@TanStack/router/pull/42/files")
-            .expect("link");
+        let link =
+            parse_pull_request_url("https://source.tanstack.com/@TanStack/router/pull/42/files")
+                .expect("link");
         assert_eq!(link.host, "source.tanstack.com");
         assert_eq!(link.repository, "tanstack/router");
         assert_eq!(link.number, 42);
-        assert_eq!(link.repository_url, "https://source.tanstack.com/@TanStack/router");
+        assert_eq!(
+            link.repository_url,
+            "https://source.tanstack.com/@TanStack/router"
+        );
         assert_eq!(parse_pull_request_url("not a url"), None);
-        assert_eq!(parse_pull_request_url("https://source.tanstack.com/@TanStack/router/pull/abc"), None);
+        assert_eq!(
+            parse_pull_request_url("https://source.tanstack.com/@TanStack/router/pull/abc"),
+            None
+        );
     }
 }
