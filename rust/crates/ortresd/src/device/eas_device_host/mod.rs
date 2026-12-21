@@ -27,9 +27,7 @@ use serde_json::Value;
 
 use crate::device::device_host::AgentDaemonEndpoint;
 use crate::device::device_hub_operations::HostDevice;
-use crate::device::expo_api::{
-    EasSession, ExpoApi, ExpoApiError, make_expo_api, resolve_expo_credential,
-};
+use crate::device::expo_api::{ExpoApi, ExpoApiError, make_expo_api, resolve_expo_credential};
 
 /// `HttpClient.execute` equivalent used by `ExpoApi` (see `expo_api.rs`).
 pub type HttpClientFn = crate::device::expo_api::HttpClientFn;
@@ -119,15 +117,11 @@ pub const CATALOG: [(&str, DevicePlatform); 2] = [
 ];
 
 pub fn catalog_devices() -> Vec<HostDevice> {
-    use crate::device::device_hub_operations::DevicePlatform as HubPlatform;
     CATALOG
         .iter()
         .map(|(id, platform)| HostDevice {
             id: id.to_string(),
-            platform: match platform {
-                DevicePlatform::Ios => HubPlatform::Ios,
-                DevicePlatform::Android => HubPlatform::Android,
-            },
+            platform: platform.as_str().to_string(),
             name: platform_spec(*platform).name.to_string(),
             version: "Cloud".to_string(),
             booted: false,
@@ -270,7 +264,16 @@ pub fn resolve_saved_expo_credential(
     } else {
         saved.to_string()
     };
-    resolve_expo_credential(&token).map_err(|error| error.to_string())
+    let environment: HashMap<String, String> = ortres_shared::host_process::environment()
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .collect();
+    resolve_expo_credential(
+        &token,
+        &environment,
+        &ortres_shared::host_process::home_directory(),
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[derive(Default)]
@@ -430,7 +433,9 @@ impl EasDeviceHost {
             })
             .await
         {
-            tracing::warn!(name, %cause, "Could not update the Expo Simulators session record");
+            eprintln!(
+                "ortresd: Could not update the Expo Simulators session record: {name}: {cause}"
+            );
         }
     }
 
@@ -444,7 +449,9 @@ impl EasDeviceHost {
             })
             .await
         {
-            tracing::warn!(name, %cause, "Could not update the Expo Simulators session record");
+            eprintln!(
+                "ortresd: Could not update the Expo Simulators session record: {name}: {cause}"
+            );
         }
     }
 
@@ -461,7 +468,7 @@ impl EasDeviceHost {
                 Ok(())
             }
             Err(cause) => {
-                tracing::warn!(session_id, %cause, "Could not stop Expo Simulators session");
+                eprintln!("ortresd: Could not stop Expo Simulators session: {session_id}: {cause}");
                 Err(cause)
             }
         }
@@ -569,16 +576,20 @@ impl EasDeviceHost {
             };
             listed.insert(app_id.clone());
             for entry in entries.iter().filter(|e| &e.app_id == app_id) {
-                let running: Vec<&EasSession> = active
+                let running: Vec<_> = active
                     .iter()
-                    .filter(|session| session.name == entry.name)
+                    .filter(|session| session.name.as_deref() == Some(entry.name.as_str()))
                     .collect();
                 if running.is_empty() {
                     continue;
                 }
                 found.insert(entry.name.clone());
                 for session in running {
-                    if let Err(_) = self.stop_session(expo, &session.id, &entry.name).await {
+                    if self
+                        .stop_session(expo, &session.id, &entry.name)
+                        .await
+                        .is_err()
+                    {
                         // Still running and billed: owned, counted, and retried by listing.
                         if let Ok(mut state) = self.state.lock() {
                             state
@@ -617,11 +628,14 @@ impl EasDeviceHost {
         let deadline = std::time::Instant::now() + START_TIMEOUT;
         loop {
             let session = retry_transient(|| expo.session(session_id)).await;
-            let session = session.map_err(|error| DeviceBootError {
-                host_id: self.config.id.clone(),
-                device_id: session_id.to_string(),
-                reason: error.message.clone(),
-                cause: error.message.clone(),
+            let session = session.map_err(|error| {
+                let message = error.message();
+                DeviceBootError {
+                    host_id: self.config.id.clone(),
+                    device_id: session_id.to_string(),
+                    reason: message.clone(),
+                    cause: message,
+                }
             })?;
             if session.status == "STOPPED" || session.status == "ERRORED" {
                 return Err(DeviceBootError {
@@ -779,7 +793,12 @@ mod tests {
                 max_sessions: None,
             },
             directory.path().to_string_lossy().into_owned(),
-            std::sync::Arc::new(|_| Box::pin(async { Err("no http".into()) })),
+            std::sync::Arc::new(|_| {
+                Box::pin(async {
+                    Err(std::sync::Arc::new(std::io::Error::other("no http"))
+                        as crate::device::expo_api::BoxError)
+                })
+            }),
         );
         assert_eq!(host.read_ledger().expect("empty"), Vec::new());
         assert!(host.ledger_path().contains("eas-1.json"));
