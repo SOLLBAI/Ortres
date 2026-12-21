@@ -321,6 +321,9 @@ mod provider {
         pub mod claude_skills;
         #[path = "codex_home_layout/mod.rs"]
         pub mod codex_home_layout;
+        pub mod antigravity_usage_reader {
+            pub mod usage_candidates;
+        }
     }
     #[path = "document_text.rs"]
     pub mod document_text;
