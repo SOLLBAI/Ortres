@@ -442,12 +442,14 @@ mod tests {
         .unwrap();
 
         assert_eq!(uuids(&result.lines), ["a"]);
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].agent_id, "a1");
-        assert_eq!(seen[0].start_offset, 0);
-        assert_eq!(seen[0].end_offset, result.cursor.offset);
-        assert_eq!(seen[0].line_count, 1);
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 1);
+            assert_eq!(seen[0].agent_id, "a1");
+            assert_eq!(seen[0].start_offset, 0);
+            assert_eq!(seen[0].end_offset, result.cursor.offset);
+            assert_eq!(seen[0].line_count, 1);
+        }
 
         let _ = tokio::fs::remove_dir_all(&config_dir).await;
     }
