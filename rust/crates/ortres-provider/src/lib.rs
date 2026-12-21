@@ -229,6 +229,8 @@ mod provider_opencode {
     pub mod server_open_code_runtime;
     #[path = "server_open_code_runtime_environment.rs"]
     pub mod server_open_code_runtime_environment;
+    #[path = "server_open_code_runtime_execution.rs"]
+    pub mod server_open_code_runtime_execution;
     #[path = "server_open_code_runtime_inventory.rs"]
     pub mod server_open_code_runtime_inventory;
     #[path = "server_open_code_runtime_permissions.rs"]
