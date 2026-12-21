@@ -55,7 +55,11 @@ pub struct DecodeContext {
 pub struct VcsError {
     #[serde(rename = "_tag", default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
-    #[serde(rename = "failureKind", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "failureKind",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub failure_kind: Option<String>,
 }
 
@@ -136,9 +140,7 @@ impl GitLabMergeRequestNotFoundError {
         reference: &str,
         error: &VcsError,
     ) -> GitLabCliError {
-        if is_vcs_process_exit_error(error)
-            && error.failure_kind.as_deref() == Some("not-found")
-        {
+        if is_vcs_process_exit_error(error) && error.failure_kind.as_deref() == Some("not-found") {
             return GitLabCliError::NotFound(GitLabMergeRequestNotFoundError {
                 context,
                 reference: reference.to_string(),
@@ -359,11 +361,23 @@ pub struct GitLabMergeRequestSummary {
     pub merged_at: Option<Option<String>>,
     #[serde(rename = "updatedAt", default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<Option<String>>,
-    #[serde(rename = "isCrossRepository", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "isCrossRepository",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub is_cross_repository: Option<bool>,
-    #[serde(rename = "headRepositoryNameWithOwner", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "headRepositoryNameWithOwner",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub head_repository_name_with_owner: Option<Option<String>>,
-    #[serde(rename = "headRepositoryOwnerLogin", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "headRepositoryOwnerLogin",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub head_repository_owner_login: Option<Option<String>>,
 }
 
@@ -427,7 +441,8 @@ mod tests {
     #[test]
     fn vcs_errors_map_by_tag_and_failure_kind() {
         assert_eq!(
-            GitLabCliCommandError::from_vcs_error(context(), &vcs("VcsProcessSpawnError", None)).tag(),
+            GitLabCliCommandError::from_vcs_error(context(), &vcs("VcsProcessSpawnError", None))
+                .tag(),
             "GitLabCliUnavailableError"
         );
         assert_eq!(
@@ -465,10 +480,8 @@ mod tests {
             &vcs("VcsProcessExitError", Some("rate-limited")),
         );
         assert_eq!(rate_limited.detail(), "GitLab API rate limit exceeded.");
-        let unavailable = GitLabCliCommandError::from_vcs_error(
-            context(),
-            &vcs("VcsProcessSpawnError", None),
-        );
+        let unavailable =
+            GitLabCliCommandError::from_vcs_error(context(), &vcs("VcsProcessSpawnError", None));
         assert_eq!(
             unavailable.detail(),
             "GitLab CLI (`glab`) is required but not available on PATH."
@@ -523,10 +536,11 @@ mod tests {
             namespace.message(),
             "GitLab CLI failed in createRepository: GitLab CLI returned invalid namespace JSON."
         );
-        let body = GitLabCliError::BodyRead(GitLabMergeRequestBodyReadError {
-            context: context(),
-        });
-        assert_eq!(body.detail(), "The merge request description could not be read.");
+        let body = GitLabCliError::BodyRead(GitLabMergeRequestBodyReadError { context: context() });
+        assert_eq!(
+            body.detail(),
+            "The merge request description could not be read."
+        );
         assert_eq!(
             body.message(),
             "GitLab CLI failed in createMergeRequest: The merge request description could not be read."
@@ -539,7 +553,10 @@ mod tests {
         assert!(decode_json_array("{}").is_err());
         assert!(decode_json_array("oops").is_err());
         assert!(is_vcs_process_exit_error(&vcs("VcsProcessExitError", None)));
-        assert!(!is_vcs_process_exit_error(&vcs("VcsProcessTimeoutError", None)));
+        assert!(!is_vcs_process_exit_error(&vcs(
+            "VcsProcessTimeoutError",
+            None
+        )));
         assert!(!is_vcs_process_exit_error(&VcsError::default()));
         assert_eq!(DEFAULT_TIMEOUT_MS, 30_000);
         assert_eq!(MERGE_REQUEST_LIST_MAX_BYTES, 8_000_000);
