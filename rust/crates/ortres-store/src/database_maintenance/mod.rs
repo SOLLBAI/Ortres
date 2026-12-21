@@ -365,8 +365,7 @@ pub type ReadLegacyOnlyRecordsFn = Arc<
 >;
 
 /// Path-exists probe slice.
-pub type ExistsFn =
-    Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
+pub type ExistsFn = Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
 
 /// Storage-probe slice.
 pub type StorageForFn = Arc<
