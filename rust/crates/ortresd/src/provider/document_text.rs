@@ -362,6 +362,26 @@ pub fn layer() -> DocumentText {
     make()
 }
 
+/// A `DocumentText` whose worker always fails, as it does for corrupt documents.
+#[cfg(test)]
+pub(crate) fn make_failing() -> DocumentText {
+    make_with(
+        String::new(),
+        true,
+        String::new(),
+        BTreeMap::new(),
+        Box::new(|_| {
+            Box::pin(async {
+                Err(RunError {
+                    code: Some(1),
+                    message: "invalid document".to_owned(),
+                })
+            })
+        }),
+        Box::new(system_now_ms),
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
