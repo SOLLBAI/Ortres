@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 //! Port of `packages/provider-pi/src/server/mcpExtensionSource.ts` lines 1–621 (complete; part 1 from #2178 plus the part-2 tail from #1432 slice 15).
+//! Port of `packages/provider-pi/src/server/mcpExtensionSource.ts` lines 1–451 (part 1 of 2).
 //!
 //! Shared constants, instruction helpers, and the `PI_T3_MCP_EXTENSION_SOURCE`
 //! template: `PI_T3_MCP_EXTENSION_FILENAME`, `T3_MCP_URL_ENV`,
@@ -14,6 +15,7 @@
 //! `registerTools`, `ensureStarted`, `reconcileDiscovery`, and the
 //! `message_end`/`session_tree`/`model_select`/`session_start`/
 //! `before_agent_start` registrations) is appended verbatim to the template.
+//! (#1934) ports; the remaining declarations (lines 452–621) belong to part 2.
 //!
 //! The embedded extension source is assembled from the same inputs the TS
 //! template interpolates (env names, lean tool names, trimmed instruction
