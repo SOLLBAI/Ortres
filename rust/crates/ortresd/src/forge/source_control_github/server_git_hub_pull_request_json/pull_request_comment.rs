@@ -197,7 +197,10 @@ mod tests {
         )
         .expect("decodes");
         assert_eq!(reviewed.review_state.as_deref(), Some("APPROVED"));
-        assert_eq!(reviewed.reactions.expect("reactions")[0].content, PullRequestReactionContent::ThumbsUp);
+        assert_eq!(
+            reviewed.reactions.expect("reactions")[0].content,
+            PullRequestReactionContent::ThumbsUp
+        );
         assert_eq!(reviewed.can_edit, Some(true));
         assert!(serde_json::from_str::<PullRequestComment>(
             r#"{"id":"x","kind":"other","author":null,"body":"","createdAt":"2026-01-01T00:00:00Z","url":null,"path":null,"reviewState":null}"#
@@ -222,10 +225,12 @@ mod tests {
         .expect("decodes");
         assert_eq!(minimal.additions, None);
         assert_eq!(minimal.authors, None);
-        assert!(serde_json::from_str::<PullRequestCommit>(
-            r#"{"messageHeadline":"x","committedDate":"2026-01-01T00:00:00Z"}"#
-        )
-        .is_err());
+        assert!(
+            serde_json::from_str::<PullRequestCommit>(
+                r#"{"messageHeadline":"x","committedDate":"2026-01-01T00:00:00Z"}"#
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -238,7 +243,8 @@ mod tests {
             assert_eq!(PullRequestFileViewedState::from_str(value), Some(state));
             assert_eq!(state.as_str(), value);
             assert_eq!(
-                serde_json::from_str::<PullRequestFileViewedState>(&format!("\"{value}\"")).expect("decode"),
+                serde_json::from_str::<PullRequestFileViewedState>(&format!("\"{value}\""))
+                    .expect("decode"),
                 state
             );
         }
