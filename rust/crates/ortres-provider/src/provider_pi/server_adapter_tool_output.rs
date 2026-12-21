@@ -342,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn identical_structured_text_collapses_to_text() {
+    fn identical_mcp_domain_content_keeps_envelope() {
         let result = json!({
             "content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}],
             "structuredContent": {"content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}]},
@@ -350,7 +350,9 @@ mod tests {
         });
         assert_eq!(
             pi_tool_output(&result, "mcp__t3-code__preview_snapshot"),
-            Some(json!("firstsecond"))
+            Some(json!({
+                "content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}],
+            }))
         );
     }
 
