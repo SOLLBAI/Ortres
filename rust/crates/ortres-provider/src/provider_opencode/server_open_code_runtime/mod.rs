@@ -47,8 +47,7 @@ pub struct OpenCodeHealth {
 
 /// `decodeOpenCodeHealth`.
 pub fn decode_open_code_health(data: &Value) -> Result<OpenCodeHealth, String> {
-    let health: OpenCodeHealth =
-        serde_json::from_value(data.clone()).map_err(|e| e.to_string())?;
+    let health: OpenCodeHealth = serde_json::from_value(data.clone()).map_err(|e| e.to_string())?;
     if !health.healthy {
         return Err("healthy must be true".to_string());
     }
@@ -61,8 +60,12 @@ pub fn resolve_open_code_config_content(
 ) -> String {
     input_environment
         .and_then(|env| env.get("OPENCODE_CONFIG_CONTENT"))
-        .flatten()
-        .or_else(|| inherited_environment.get("OPENCODE_CONFIG_CONTENT").flatten())
+        .and_then(|value| value.as_deref())
+        .or_else(|| {
+            inherited_environment
+                .get("OPENCODE_CONFIG_CONTENT")
+                .and_then(|value| value.as_deref())
+        })
         .unwrap_or(OPENCODE_EMPTY_CONFIG_CONTENT)
         .to_string()
 }
@@ -82,9 +85,12 @@ pub fn resolve_open_code_server_password(
     match environment {
         None => inherited_environment
             .get("OPENCODE_SERVER_PASSWORD")
-            .flatten()
-            .cloned(),
-        Some(env) => env.get("OPENCODE_SERVER_PASSWORD").flatten().cloned(),
+            .and_then(|value| value.as_deref())
+            .map(str::to_string),
+        Some(env) => env
+            .get("OPENCODE_SERVER_PASSWORD")
+            .and_then(|value| value.as_deref())
+            .map(str::to_string),
     }
 }
 
@@ -98,7 +104,11 @@ pub const OPENCODE_SERVER_TERMINATE_GRACE: Duration = Duration::from_secs(1);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenCodeServerProcess {
     pub url: String,
-    #[serde(rename = "serverPassword", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "serverPassword",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub server_password: Option<String>,
     pub version: String,
     pub is_running: bool,
@@ -109,7 +119,11 @@ pub struct OpenCodeServerProcess {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenCodeServerConnection {
     pub url: String,
-    #[serde(rename = "serverPassword", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "serverPassword",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub server_password: Option<String>,
     pub version: String,
     #[serde(rename = "exitCode", default, skip_serializing_if = "Option::is_none")]
@@ -145,7 +159,11 @@ impl OpenCodeRuntimeError {
         }
     }
 
-    pub fn with_cause(operation: &str, detail: impl Into<String>, cause: impl Into<String>) -> Self {
+    pub fn with_cause(
+        operation: &str,
+        detail: impl Into<String>,
+        cause: impl Into<String>,
+    ) -> Self {
         Self {
             tag: OPENCODE_RUNTIME_ERROR_TAG.to_string(),
             operation: operation.to_string(),
@@ -245,7 +263,10 @@ pub fn open_code_runtime_error_detail(cause: &Value) -> String {
             .or_else(|| object.get("body").filter(|value| !value.is_null()))
             .unwrap_or(cause);
         if let Some(encoded_body) = encode_json_string_for_diagnostics(body) {
-            return format!("status={} body={encoded_body}", status.as_deref().unwrap_or("?"));
+            return format!(
+                "status={} body={encoded_body}",
+                status.as_deref().unwrap_or("?")
+            );
         }
     }
     json_string_lossy(cause)
@@ -259,7 +280,11 @@ fn json_string_lossy(value: &Value) -> String {
 }
 
 /// `runOpenCodeSdk` (lines 160–168): wraps a promise call with timeout + detail extraction.
-pub async fn run_open_code_sdk<F, Fut, A>(operation: &str, operation_fn: F, timeout_ms: u64) -> Result<A, OpenCodeRuntimeError>
+pub async fn run_open_code_sdk<F, Fut, A>(
+    operation: &str,
+    operation_fn: F,
+    timeout_ms: u64,
+) -> Result<A, OpenCodeRuntimeError>
 where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<A, Value>>,
@@ -273,7 +298,7 @@ where
         )),
         Err(_) => Err(OpenCodeRuntimeError::new(
             operation,
-            format!("Timed out while checking the OpenCode server version."),
+            "Timed out while checking the OpenCode server version.".to_string(),
         )),
     }
 }
@@ -287,12 +312,23 @@ mod tests {
     #[test]
     fn config_and_password_resolution_follow_precedence() {
         let inherited: HashMap<String, Option<String>> = HashMap::from([
-            ("OPENCODE_CONFIG_CONTENT".to_string(), Some("inherited".to_string())),
-            ("OPENCODE_SERVER_PASSWORD".to_string(), Some("inherited-pw".to_string())),
+            (
+                "OPENCODE_CONFIG_CONTENT".to_string(),
+                Some("inherited".to_string()),
+            ),
+            (
+                "OPENCODE_SERVER_PASSWORD".to_string(),
+                Some("inherited-pw".to_string()),
+            ),
         ]);
-        assert_eq!(resolve_open_code_config_content(None, &inherited), "inherited");
-        let input: HashMap<String, Option<String>> =
-            HashMap::from([("OPENCODE_CONFIG_CONTENT".to_string(), Some("input".to_string()))]);
+        assert_eq!(
+            resolve_open_code_config_content(None, &inherited),
+            "inherited"
+        );
+        let input: HashMap<String, Option<String>> = HashMap::from([(
+            "OPENCODE_CONFIG_CONTENT".to_string(),
+            Some("input".to_string()),
+        )]);
         assert_eq!(
             resolve_open_code_config_content(Some(&input), &inherited),
             "input"
@@ -331,14 +367,18 @@ mod tests {
         .expect("health");
         assert!(health.healthy);
         assert_eq!(health.version, "1.2.3");
-        assert!(decode_open_code_health(&serde_json::json!({
-            "healthy": false, "version": "1.2.3",
-        }))
-        .is_err());
-        assert!(decode_open_code_health(&serde_json::json!({
-            "healthy": true,
-        }))
-        .is_err());
+        assert!(
+            decode_open_code_health(&serde_json::json!({
+                "healthy": false, "version": "1.2.3",
+            }))
+            .is_err()
+        );
+        assert!(
+            decode_open_code_health(&serde_json::json!({
+                "healthy": true,
+            }))
+            .is_err()
+        );
         assert_eq!(OPENCODE_HEALTH_TIMEOUT_MS, 5_000);
     }
 
@@ -387,8 +427,14 @@ mod tests {
             r#"status=? body="oops""#
         );
         // Fallbacks.
-        assert_eq!(open_code_runtime_error_detail(&serde_json::json!("plain")), "plain");
-        assert_eq!(encode_json_string_for_diagnostics(&serde_json::json!("x")).as_deref(), Some("\"x\""));
+        assert_eq!(
+            open_code_runtime_error_detail(&serde_json::json!("plain")),
+            "plain"
+        );
+        assert_eq!(
+            encode_json_string_for_diagnostics(&serde_json::json!("x")).as_deref(),
+            Some("\"x\"")
+        );
         assert!(encode_unknown_json_string_exit(&serde_json::json!(1)).is_ok());
     }
 
@@ -396,18 +442,24 @@ mod tests {
     async fn run_sdk_times_out_and_wraps_details() {
         let ok = run_open_code_sdk("global.health", || async { Ok::<i64, Value>(7) }, 1_000).await;
         assert_eq!(ok.expect("ok"), 7);
-        let failed = run_open_code_sdk("global.health", || async {
-            Err::<i64, Value>(serde_json::json!({ "message": "down" }))
-        }, 1_000)
+        let failed = run_open_code_sdk(
+            "global.health",
+            || async { Err::<i64, Value>(serde_json::json!({ "message": "down" })) },
+            1_000,
+        )
         .await
         .expect_err("failed");
         assert_eq!(failed.operation, "global.health");
         assert_eq!(failed.detail, "down");
         assert!(failed.cause.is_some());
-        let timed_out = run_open_code_sdk("global.health", || async {
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            Ok::<i64, Value>(1)
-        }, 10)
+        let timed_out = run_open_code_sdk(
+            "global.health",
+            || async {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                Ok::<i64, Value>(1)
+            },
+            10,
+        )
         .await
         .expect_err("timeout");
         assert_eq!(
@@ -421,7 +473,10 @@ mod tests {
         assert_eq!(DEFAULT_OPENCODE_SERVER_TIMEOUT_MS, 30_000);
         assert_eq!(DEFAULT_HOSTNAME, "127.0.0.1");
         assert_eq!(OPENCODE_SERVER_STARTUP_MAX_OUTPUT_CHARS, 65_536);
-        assert_eq!(OPENCODE_SERVER_EXIT_DRAIN_TIMEOUT, Duration::from_millis(500));
+        assert_eq!(
+            OPENCODE_SERVER_EXIT_DRAIN_TIMEOUT,
+            Duration::from_millis(500)
+        );
         assert_eq!(OPENCODE_SERVER_TERMINATE_GRACE, Duration::from_secs(1));
     }
 }
