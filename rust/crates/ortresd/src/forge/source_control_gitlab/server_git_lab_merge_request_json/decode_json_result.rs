@@ -12,7 +12,6 @@
 //! (comments and trailing commas tolerated).
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 fn is_js_space(character: char) -> bool {
     matches!(
@@ -131,7 +130,12 @@ fn strip_lenient_json(input: &str) -> String {
         }
         if character == ',' {
             let mut ahead = index + 1;
-            while ahead < chars.len() && (chars[ahead] == ' ' || chars[ahead] == '\t' || chars[ahead] == '\n' || chars[ahead] == '\r') {
+            while ahead < chars.len()
+                && (chars[ahead] == ' '
+                    || chars[ahead] == '\t'
+                    || chars[ahead] == '\n'
+                    || chars[ahead] == '\r')
+            {
                 ahead += 1;
             }
             if ahead < chars.len() && (chars[ahead] == '}' || chars[ahead] == ']') {
@@ -151,7 +155,11 @@ pub struct ProviderChangeRequestWatchFingerprint {
     pub status: String,
     pub remarks: String,
     /// True when `status` changes with every check and mergeability change, so pending work needs no detail read.
-    #[serde(rename = "coversDetail", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "coversDetail",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub covers_detail: Option<bool>,
 }
 
@@ -159,12 +167,19 @@ pub struct ProviderChangeRequestWatchFingerprint {
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     // TS schemaJson/gitPatchPath cases (slice primitives)
     #[test]
     fn trimmed_non_empty_string_trims_and_rejects_blank() {
-        assert_eq!(trimmed_non_empty_string("  hello  ").as_deref(), Some("hello"));
-        assert_eq!(trimmed_non_empty_string("\u{a0}hi\u{a0}").as_deref(), Some("hi"));
+        assert_eq!(
+            trimmed_non_empty_string("  hello  ").as_deref(),
+            Some("hello")
+        );
+        assert_eq!(
+            trimmed_non_empty_string("\u{a0}hi\u{a0}").as_deref(),
+            Some("hi")
+        );
         assert_eq!(trimmed_non_empty_string(""), None);
         assert_eq!(trimmed_non_empty_string("   "), None);
         assert_eq!(trimmed_non_empty_string("\u{feff}"), None);
@@ -175,8 +190,14 @@ mod tests {
         assert_eq!(quote_git_patch_path("src/lib.rs"), "src/lib.rs");
         assert_eq!(quote_git_patch_path("with space.rs"), "with space.rs");
         assert_eq!(quote_git_patch_path("with\ttab.rs"), "\"with\\ttab.rs\"");
-        assert_eq!(quote_git_patch_path("with\"quote.rs"), "\"with\\\"quote.rs\"");
-        assert_eq!(quote_git_patch_path("back\\slash.rs"), "\"back\\\\slash.rs\"");
+        assert_eq!(
+            quote_git_patch_path("with\"quote.rs"),
+            "\"with\\\"quote.rs\""
+        );
+        assert_eq!(
+            quote_git_patch_path("back\\slash.rs"),
+            "\"back\\\\slash.rs\""
+        );
         assert_eq!(quote_git_patch_path("new\nline.rs"), "\"new\\nline.rs\"");
         assert_eq!(quote_git_patch_path("bell\u{7}.rs"), "\"bell\\a.rs\"");
         assert_eq!(quote_git_patch_path("ctrl\u{1}.rs"), "\"ctrl\\001.rs\"");
@@ -199,20 +220,23 @@ mod tests {
 
         let kept: Value =
             decode_json_result(r#"{"url":"https://example.test//double","n":1}"#).expect("decodes");
-        assert_eq!(kept["url"], serde_json::json!("https://example.test//double"));
+        assert_eq!(
+            kept["url"],
+            serde_json::json!("https://example.test//double")
+        );
 
         assert!(decode_json_result::<Value>("oops").is_err());
         assert!(decode_json_result::<Value>("{\"a\":}").is_err());
 
-        let typed: Vec<String> =
-            decode_json_result(r#"["a", /* mid */ "b",]"#).expect("decodes");
+        let typed: Vec<String> = decode_json_result(r#"["a", /* mid */ "b",]"#).expect("decodes");
         assert_eq!(typed, ["a", "b"]);
     }
 
     #[test]
     fn watch_fingerprint_shape() {
         let fingerprint: ProviderChangeRequestWatchFingerprint =
-            serde_json::from_str(r#"{"status":"s","remarks":"r","coversDetail":true}"#).expect("decodes");
+            serde_json::from_str(r#"{"status":"s","remarks":"r","coversDetail":true}"#)
+                .expect("decodes");
         assert_eq!(fingerprint.status, "s");
         assert_eq!(fingerprint.remarks, "r");
         assert_eq!(fingerprint.covers_detail, Some(true));
