@@ -7,6 +7,8 @@ export interface TeamSend {
   readonly reply?: string;
   /** Board cards it hands out by number, one member each. */
   readonly tasks?: ReadonlyArray<{ readonly card: number; readonly to: string }>;
+  /** Where every task it hands out runs; left out, the team's setting decides. */
+  readonly worktree?: boolean;
 }
 
 // Harnesses name MCP tools differently: "t3-code.team_send", "mcp__t3-code__team_send",
@@ -22,6 +24,7 @@ export function runSends(view: SessionTurnView, runId: string): ReadonlyArray<Te
       readonly message?: unknown;
       readonly reply?: unknown;
       readonly tasks?: unknown;
+      readonly worktree?: unknown;
     };
     const message = typeof input.message === "string" ? input.message.trim() : "";
     if (message === "") return [];
@@ -40,6 +43,7 @@ export function runSends(view: SessionTurnView, runId: string): ReadonlyArray<Te
         message,
         ...(reply === "" ? {} : { reply }),
         ...(tasks.length === 0 ? {} : { tasks }),
+        ...(typeof input.worktree === "boolean" ? { worktree: input.worktree } : {}),
       },
     ];
   });

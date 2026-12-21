@@ -2919,7 +2919,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               disabled_tools: [
                 "t3_thread_wait",
                 "delegate_task",
-                "team_handoff",
                 "team_send",
                 "team_cancel",
                 "team_task_return",
@@ -2936,7 +2935,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               enabled_tools: [
                 "t3_thread_wait",
                 "delegate_task",
-                "team_handoff",
                 "team_send",
                 "team_cancel",
                 "team_task_return",

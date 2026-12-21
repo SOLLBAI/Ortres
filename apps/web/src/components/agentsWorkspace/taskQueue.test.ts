@@ -755,7 +755,7 @@ describe("one member per task", () => {
       requestId: "req-lead",
       succeeded: true,
       text: "Handed out.",
-      handoffs: [{ to: "Fast", task: issue }],
+      sends: [{ message: `@Fast: ${issue}` }],
       at: AT,
       newId,
     });
@@ -891,7 +891,7 @@ describe("one member per task", () => {
       requestId: "req-lead-2",
       succeeded: true,
       text: "Slow takes #565 too.",
-      handoffs: [{ to: "Slow", task: `${issue}. Branch fix/issue-565.` }],
+      sends: [{ message: `@Slow: ${issue}. Branch fix/issue-565.` }],
       at: AT,
       newId,
     });
@@ -910,11 +910,7 @@ describe("one member per task", () => {
 
   it("posts a wake that hands out work or asks the user something", () => {
     const { state, newId } = fastOnIssue();
-    const wake = (
-      requestId: string,
-      text: string,
-      handoffs = [] as Array<{ to: string; task: string }>,
-    ) =>
+    const wake = (requestId: string, text: string, sends = [] as Array<{ message: string }>) =>
       settleGroupRequest(
         startGroupRequest(state, {
           groupId: "team",
@@ -925,7 +921,7 @@ describe("one member per task", () => {
           threadId: "t-lead",
           statusWake: true,
         }),
-        { requestId, succeeded: true, text, handoffs, at: AT, newId },
+        { requestId, succeeded: true, text, sends, at: AT, newId },
       ).messages.team ?? [];
     const asks = wake("w-1", "Should Slow review it?");
     expect(asks.find((message) => message.text === "Should Slow review it?")?.visibility).toBe(
@@ -934,7 +930,7 @@ describe("one member per task", () => {
     // A question with no "?" and a report the user needs are posted too.
     const decide = wake("w-3", "Billing is locked; options A, B, C. Cần m quyết.");
     expect(decide.find((message) => message.text.startsWith("Billing"))?.visibility).toBe("group");
-    const hands = wake("w-2", "Slow takes the docs.", [{ to: "Slow", task: "Write the docs" }]);
+    const hands = wake("w-2", "Slow takes the docs.", [{ message: "@Slow: Write the docs" }]);
     expect(hands.find((message) => message.text === "Slow takes the docs.")?.visibility).toBe(
       "group",
     );
@@ -1103,7 +1099,7 @@ describe("pool-first team work", () => {
         requestId: "req-lead",
         succeeded: true,
         text: "Handed out.",
-        handoffs: [{ to: "Fast", task: "card #1: start with the error text" }],
+        sends: [{ message: "start with the error text", tasks: [{ card: 1, to: "Fast" }] }],
         at: AT,
         newId: ids(),
       }),

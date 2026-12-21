@@ -4,15 +4,7 @@ import { useGT } from "gt-react";
 import { useEffect, useRef } from "react";
 
 import { useThreadRunDetails } from "~/state/entities";
-import {
-  handoffCalls,
-  isOrphanedRunningRequest,
-  sessionTurnOutcome,
-  undispatchedHandoffs,
-  undispatchedRefused,
-  type HandoffCall,
-  type TeamHandoff,
-} from "./groupChat";
+import { isOrphanedRunningRequest, sessionTurnOutcome } from "./groupChat";
 import type { RunFailure } from "./stoppedRecovery";
 import type { QueueOp } from "./taskQueue";
 import type { TeamCancel } from "./teamCancel";
@@ -29,8 +21,6 @@ type Settle = (
     workSoFar?: string;
     status?: string;
     turnMessageId?: string;
-    handoffs?: ReadonlyArray<TeamHandoff>;
-    refusedHandoffs?: ReadonlyArray<TeamHandoff>;
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
     cancels?: ReadonlyArray<TeamCancel>;
@@ -50,15 +40,6 @@ type Settle = (
 /** Starts (or drops) a message waiting in a session's queue. */
 type QueuedRunAction = (threadId: string, runId: string) => void;
 
-/** Hands out the team_handoff calls whose tool items just completed, before the turn ends. */
-type EarlyHandoffs = (
-  requestId: string,
-  calls: {
-    readonly accepted: ReadonlyArray<HandoffCall>;
-    readonly refused: ReadonlyArray<HandoffCall>;
-  },
-) => void;
-
 /**
  * Follows one group request in its harness session and settles it once the session's run for
  * that message ends. Mounting it also keeps the session's detail subscribed.
@@ -71,7 +52,6 @@ function GroupSessionWatcher({
   onClaim,
   onOrphaned,
   isDelivering,
-  onEarlyHandoffs,
   onStartQueued,
   onCancelQueued,
   held = false,
@@ -86,7 +66,6 @@ function GroupSessionWatcher({
   onClaim: (requestId: string) => Promise<boolean>;
   onOrphaned?: ((requestId: string) => void) | undefined;
   isDelivering?: ((requestId: string) => boolean) | undefined;
-  onEarlyHandoffs: EarlyHandoffs;
   onStartQueued: QueuedRunAction;
   onCancelQueued: QueuedRunAction;
 }) {
@@ -115,53 +94,6 @@ function GroupSessionWatcher({
         });
   const worktreePath = runDetails.thread.worktreePath;
   const worktreeBranch = runDetails.thread.branch;
-  const calls = runDetails.runs.length === 0 ? [] : handoffCalls(runDetails, request.turnMessageId);
-  /** The early path takes the same lease as settling, so two tabs do not both hand out. */
-  const earlyClaiming = useRef(false);
-  const earlyClaimed = useRef(false);
-  const earlyTried = useRef(false);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hand-off leaves the server; the team chat copies it as soon as its tool item completes
-  useEffect(() => {
-    // While the turn runs; also on a failed turn, where the settle path sends no hand-off and a
-    // completed call has already been accepted. An answered turn lets settle send the rest once.
-    if (outcome === null || outcome.kind === "answered" || outcome.kind === "queued") return;
-    // The user stopped this run: nothing new goes out, as the stop path has always behaved.
-    if (request.stopRequested === true) return;
-    // Held since the app started: hand-offs wait for Continue all (the turn's end sends the rest).
-    if (held) return;
-    const dispatched = new Set(request.dispatchedHandoffs ?? []);
-    const accepted = calls.filter(
-      (call) => call.status === "completed" && !dispatched.has(call.key),
-    );
-    const refused = calls.filter((call) => call.status === "failed" && !dispatched.has(call.key));
-    if (accepted.length === 0 && refused.length === 0) return;
-    const send = () => onEarlyHandoffs(request.id, { accepted, refused });
-    if (earlyClaimed.current) {
-      send();
-      return;
-    }
-    // Another tab holds the lease; it hands out and this one leaves the rest to the turn's end.
-    if (earlyTried.current || earlyClaiming.current) return;
-    earlyTried.current = true;
-    earlyClaiming.current = true;
-    void onClaim(request.id).then((claimed) => {
-      earlyClaiming.current = false;
-      if (!claimed) return;
-      earlyClaimed.current = true;
-      send();
-    });
-  }, [
-    calls,
-    held,
-    onClaim,
-    onEarlyHandoffs,
-    outcome,
-    request.dispatchedHandoffs,
-    request.id,
-    request.stopRequested,
-  ]);
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the session lives on the server; its end is copied into the team chat once
   useEffect(() => {
     if (outcome === null) return;
@@ -204,20 +136,13 @@ function GroupSessionWatcher({
       }
       return;
     }
-    const dispatched = new Set(request.dispatchedHandoffs ?? []);
     if (outcome.kind === "answered") {
       // A member that wrote and sent nothing about a task handed to it still answers whoever
       // asked, so the result is not lost; any other empty turn stays out of the chat.
-      const unanswered =
-        request.handoffTaskId !== undefined &&
-        outcome.sends.length === 0 &&
-        outcome.handoffs.length === 0;
-      // Anything already handed out early is left out; only the rest goes with the turn's end.
+      const unanswered = request.handoffTaskId !== undefined && outcome.sends.length === 0;
       gateSettle({
         succeeded: true,
         turnMessageId: request.turnMessageId,
-        handoffs: undispatchedHandoffs(calls, dispatched),
-        refusedHandoffs: undispatchedRefused(calls, dispatched),
         silent: outcome.silent && !unanswered,
         queueOps: outcome.queueOps,
         cancels: outcome.cancels,
@@ -233,9 +158,7 @@ function GroupSessionWatcher({
           // Its team_send messages are the answer; settleGroupRequest keeps this one out of the chat.
           (outcome.sends.length > 0
             ? ""
-            : outcome.handoffs.length > 0
-              ? gt("{name} handed out work.", { name: agentName })
-              : gt("{name} finished without a written answer.", { name: agentName })),
+            : gt("{name} finished without a written answer.", { name: agentName })),
       });
       return;
     }
@@ -251,7 +174,6 @@ function GroupSessionWatcher({
     });
   }, [
     agentName,
-    calls,
     gateSettle,
     gt,
     held,
@@ -279,7 +201,6 @@ export function GroupSessionWatchers({
   onClaim,
   onOrphaned,
   isDelivering,
-  onEarlyHandoffs,
   onStartQueued,
   onCancelQueued,
   heldGroupIds,
@@ -294,7 +215,6 @@ export function GroupSessionWatchers({
   onClaim: (requestId: string) => Promise<boolean>;
   onOrphaned?: ((requestId: string) => void) | undefined;
   isDelivering?: ((requestId: string) => boolean) | undefined;
-  onEarlyHandoffs: EarlyHandoffs;
   onStartQueued: QueuedRunAction;
   onCancelQueued: QueuedRunAction;
 }) {
@@ -315,7 +235,6 @@ export function GroupSessionWatchers({
         onClaim={onClaim}
         onOrphaned={onOrphaned}
         isDelivering={isDelivering}
-        onEarlyHandoffs={onEarlyHandoffs}
         onStartQueued={onStartQueued}
         onCancelQueued={onCancelQueued}
         held={heldGroupIds?.has(request.groupId) ?? false}
