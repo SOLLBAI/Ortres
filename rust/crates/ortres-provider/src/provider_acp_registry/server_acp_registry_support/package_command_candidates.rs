@@ -19,11 +19,14 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{
-    AcpRegistryAgent, AcpRegistryBinaryTarget, is_package_command_name,
-    resolve_acp_registry_platform_target, resolve_acp_registry_platform_target_candidates,
+    AcpRegistryAgent, AcpRegistryBinaryTarget, AcpRegistryPackageInstallReceipt,
+    AcpRegistryPlatformTarget, is_package_command_name, resolve_acp_registry_platform_target,
+    resolve_acp_registry_platform_target_candidates,
 };
 
 /// `packageCommandCandidates` (lines 302–314).
@@ -38,11 +41,7 @@ pub fn package_command_candidates(agent: &AcpRegistryAgent, package_name: &str) 
         .unwrap_or(&unscoped_package_name)
         .to_string();
     let mut candidates: Vec<String> = Vec::new();
-    for candidate in [
-        agent.id.clone(),
-        unscoped_package_name,
-        without_acp_suffix,
-    ] {
+    for candidate in [agent.id.clone(), unscoped_package_name, without_acp_suffix] {
         if is_package_command_name(&candidate) && !candidates.contains(&candidate) {
             candidates.push(candidate);
         }
@@ -83,30 +82,28 @@ pub fn without_npm_prefix(
 
 /// `mergePathEntries` (shared/shell): deduped PATH join with the platform separator.
 pub fn merge_path_entries(directory: &str, existing: Option<&str>, platform: &str) -> String {
-    let separator = if platform == "win32" { ';' } else { ':' };
+    let separator = if platform == "win32" { ";" } else { ":" };
     let mut entries: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let mut push = |entry: &str, entries: &mut Vec<String>, seen: &mut HashSet<String>| {
-        let key = if platform == "win32" {
-            entry.to_lowercase()
+    let push = |entries: &mut Vec<String>, seen: &mut HashSet<String>, entry: &str| {
+        let trimmed = if platform == "win32" {
+            entry.trim()
         } else {
-            entry.to_string()
+            entry
         };
-        if !seen.contains(&key) {
-            seen.insert(key);
-            entries.push(entry.to_string());
+        if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+            entries.push(trimmed.to_string());
         }
     };
-    push(directory, &mut entries, &mut seen);
-    if let Some(existing) = existing {
-        for entry in existing.split(separator) {
-            if !entry.is_empty() {
-                let entry = entry.to_string();
-                push(&entry, &mut entries, &mut seen);
-            }
+    for path_value in [directory, existing.unwrap_or("")] {
+        if path_value.is_empty() {
+            continue;
+        }
+        for entry in path_value.split(separator) {
+            push(&mut entries, &mut seen, entry);
         }
     }
-    entries.join(&separator.to_string())
+    entries.join(separator)
 }
 
 /// `withPreferredPath` (lines 338–347).
@@ -127,31 +124,30 @@ pub fn with_preferred_path(
     next
 }
 
-/// `PackageInstallReceipt` (fields this part reads).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PackageInstallReceipt {
-    #[serde(rename = "agentId")]
-    pub agent_id: String,
-    #[serde(rename = "agentVersion")]
-    pub agent_version: String,
-    pub distribution: String,
-    #[serde(rename = "binDirectory")]
-    pub bin_directory: String,
-    #[serde(rename = "executablePath")]
-    pub executable_path: String,
-}
+/// `AcpRegistryPackageInstallReceipt`.
+pub type PackageInstallReceipt = AcpRegistryPackageInstallReceipt;
 
 /// `decodePackageInstallReceipt`.
 pub fn decode_package_install_receipt(json: &str) -> Option<PackageInstallReceipt> {
-    serde_json::from_str(json).ok()
+    AcpRegistryPackageInstallReceipt::decode_json(json)
 }
 
 fn encode_uri_component(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*'
-            | b'\'' | b'(' | b')' => out.push(byte as char),
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -192,11 +188,19 @@ fn locale_numeric_compare(left: &str, right: &str) -> std::cmp::Ordering {
                 if a.is_ascii_digit() && b.is_ascii_digit() {
                     let mut a_num = String::new();
                     let mut b_num = String::new();
-                    while left_chars.peek().is_some_and(|c| c.is_ascii_digit()) {
-                        a_num.push(left_chars.next().expect("digit"));
+                    while let Some(&digit) = left_chars.peek() {
+                        if !digit.is_ascii_digit() {
+                            break;
+                        }
+                        a_num.push(digit);
+                        left_chars.next();
                     }
-                    while right_chars.peek().is_some_and(|c| c.is_ascii_digit()) {
-                        b_num.push(right_chars.next().expect("digit"));
+                    while let Some(&digit) = right_chars.peek() {
+                        if !digit.is_ascii_digit() {
+                            break;
+                        }
+                        b_num.push(digit);
+                        right_chars.next();
                     }
                     let a_value: u64 = a_num.trim_start_matches('0').parse().unwrap_or(0);
                     let b_value: u64 = b_num.trim_start_matches('0').parse().unwrap_or(0);
@@ -215,22 +219,26 @@ fn locale_numeric_compare(left: &str, right: &str) -> std::cmp::Ordering {
     }
 }
 
+pub type ManagedBinaryReadDirectoryFn = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>>
+        + Send
+        + Sync,
+>;
+pub type ManagedBinaryReadFileFn = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync,
+>;
+pub type ManagedBinaryFileExistsFn =
+    Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
+pub type ManagedBinaryDecodeCachedAgentsFn = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Vec<AcpRegistryAgent>> + Send>> + Send + Sync,
+>;
+
 /// Filesystem slices for `acpRegistryManagedBinaryDirectories`.
 pub struct ManagedBinaryDirsDeps {
-    pub read_directory: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub read_file: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub file_exists: Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>,
-    pub decode_cached_agents: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Vec<AcpRegistryAgent>> + Send>> + Send + Sync,
-    >,
+    pub read_directory: ManagedBinaryReadDirectoryFn,
+    pub read_file: ManagedBinaryReadFileFn,
+    pub file_exists: ManagedBinaryFileExistsFn,
+    pub decode_cached_agents: ManagedBinaryDecodeCachedAgentsFn,
 }
 
 /// `acpRegistryManagedBinaryDirectories` (lines 349–438).
@@ -246,12 +254,6 @@ pub async fn acp_registry_managed_binary_directories(
     let installs_directory = tools_dir.to_string();
     let package_receipts_directory = join_path(&[&registry_directory, "package-installs"]);
 
-    let list_directories = |deps: Arc<ManagedBinaryDirsDeps>, directory: String| {
-        let future = (deps.read_directory)(directory);
-        async move { future.await.unwrap_or_default() }
-    };
-    let _ = &list_directories;
-
     let mut directories: Vec<String> = Vec::new();
     let mut receipt_files = (deps.read_directory)(package_receipts_directory.clone())
         .await
@@ -266,11 +268,16 @@ pub async fn acp_registry_managed_binary_directories(
             continue;
         };
         let expected_bin = {
+            let encoded_version = encode_uri_component(&receipt.agent_version);
             let mut parts = vec![
                 installs_directory.as_str(),
                 receipt.agent_id.as_str(),
-                encode_uri_component(&receipt.agent_version).leak(),
-                if receipt.distribution == "npx" { "npm" } else { "python" },
+                encoded_version.as_str(),
+                if receipt.distribution == "npx" {
+                    "npm"
+                } else {
+                    "python"
+                },
             ];
             if !(receipt.distribution == "npx" && platform == "win32") {
                 parts.push("bin");
@@ -311,15 +318,9 @@ pub async fn acp_registry_managed_binary_directories(
             .unwrap_or_default();
         versions.sort_by(|left, right| locale_numeric_compare(right, left));
         for version in &versions {
-            for candidate_target in
-                resolve_acp_registry_platform_target_candidates(Some(target))
-            {
-                let install_root = join_path(&[
-                    &installs_directory,
-                    agent,
-                    version,
-                    &candidate_target.to_string(),
-                ]);
+            for candidate_target in resolve_acp_registry_platform_target_candidates(Some(target)) {
+                let install_root =
+                    join_path(&[&installs_directory, agent, version, candidate_target]);
                 if !(deps.file_exists)(&install_root).await {
                     continue;
                 }
@@ -330,17 +331,16 @@ pub async fn acp_registry_managed_binary_directories(
                             .distribution
                             .binary
                             .as_ref()
-                            .and_then(|binary| binary.get(candidate_target.as_str()))
+                            .and_then(|binary| binary.get(candidate_target))
                     });
-                let command_segments = binary_target.and_then(|binary_target| {
-                    normalize_registry_command_path(&binary_target.cmd)
-                });
+                let command_segments = binary_target
+                    .and_then(|binary_target| normalize_registry_command_path(&binary_target.cmd));
                 let directory = match &command_segments {
                     None => install_root.clone(),
                     Some(segments) => {
                         let parent_segments = &segments[..segments.len().saturating_sub(1)];
                         let mut parts = vec![install_root.as_str()];
-                        parts.extend(parent_segments.iter().copied());
+                        parts.extend(parent_segments.iter().map(String::as_str));
                         join_path(&parts)
                     }
                 };
@@ -384,7 +384,7 @@ pub struct ResolvedAcpRegistryDistribution {
 pub fn resolve_acp_registry_distribution(
     agent: &AcpRegistryAgent,
     preference: &str,
-    platform_target: Option<&str>,
+    platform_target: Option<AcpRegistryPlatformTarget>,
 ) -> Option<ResolvedAcpRegistryDistribution> {
     let binary = resolve_acp_registry_platform_target_candidates(platform_target)
         .iter()
@@ -393,18 +393,13 @@ pub fn resolve_acp_registry_distribution(
                 .distribution
                 .binary
                 .as_ref()
-                .and_then(|binary| binary.get(candidate.as_str()))
+                .and_then(|binary| binary.get(*candidate))
         })
         .cloned();
     let candidates: Vec<&str> = if preference == "auto" {
         vec!["binary", "npx", "uvx"]
     } else {
-        vec![match preference {
-            "binary" => "binary",
-            "npx" => "npx",
-            "uvx" => "uvx",
-            other => other,
-        }]
+        vec![preference]
     };
     for kind in candidates {
         if kind == "binary"
@@ -453,13 +448,16 @@ pub struct ResolvedAcpRegistryAgent {
 }
 
 /// `AcpRegistryInspection` (lines 495–527).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status")]
 pub enum AcpRegistryInspection {
     #[serde(rename = "unconfigured")]
     Unconfigured,
     #[serde(rename = "not_found")]
-    NotFound { #[serde(rename = "agentId")] agent_id: String },
+    NotFound {
+        #[serde(rename = "agentId")]
+        agent_id: String,
+    },
     #[serde(rename = "unsupported")]
     Unsupported {
         #[serde(rename = "agentId")]
@@ -476,7 +474,7 @@ pub enum AcpRegistryInspection {
     },
     #[serde(rename = "missing_runner")]
     MissingLocalRunner {
-        version: Option<serde_json::Value>,
+        version: Option<Value>,
         distribution: String,
     },
     #[serde(rename = "unprepared")]
@@ -492,9 +490,119 @@ pub enum AcpRegistryInspection {
         agent_id: String,
         version: Option<String>,
         distribution: String,
-        #[serde(rename = "documentationUrl", default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            rename = "documentationUrl",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
         documentation_url: Option<String>,
     },
+}
+
+impl<'de> Deserialize<'de> for AcpRegistryInspection {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct RawInspection {
+            status: String,
+            #[serde(rename = "agentId")]
+            agent_id: Option<String>,
+            version: Option<Value>,
+            distribution: Option<String>,
+            runner: Option<String>,
+            #[serde(rename = "documentationUrl")]
+            documentation_url: Option<String>,
+        }
+
+        fn required_value<E: serde::de::Error>(
+            value: Option<String>,
+            field: &'static str,
+        ) -> Result<String, E> {
+            value.ok_or_else(|| E::missing_field(field))
+        }
+
+        fn required_version<E: serde::de::Error>(value: Option<Value>) -> Result<String, E> {
+            match value {
+                Some(Value::String(version)) => Ok(version),
+                Some(_) => Err(E::invalid_type(
+                    serde::de::Unexpected::Other("non-string version"),
+                    &"a string",
+                )),
+                None => Err(E::missing_field("version")),
+            }
+        }
+
+        fn optional_version<E: serde::de::Error>(
+            value: Option<Value>,
+        ) -> Result<Option<String>, E> {
+            match value {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(version)) => Ok(Some(version)),
+                Some(_) => Err(E::invalid_type(
+                    serde::de::Unexpected::Other("non-string version"),
+                    &"a string or null",
+                )),
+            }
+        }
+
+        let RawInspection {
+            status,
+            agent_id,
+            version,
+            distribution,
+            runner,
+            documentation_url,
+        } = RawInspection::deserialize(deserializer)?;
+        match status.as_str() {
+            "unconfigured" => Ok(Self::Unconfigured),
+            "not_found" => Ok(Self::NotFound {
+                agent_id: required_value(agent_id, "agentId")?,
+            }),
+            "unsupported" => Ok(Self::Unsupported {
+                agent_id: required_value(agent_id, "agentId")?,
+                version: required_version(version)?,
+            }),
+            "missing_runner" => {
+                let distribution = required_value(distribution, "distribution")?;
+                if distribution == "local" && agent_id.is_none() && runner.is_none() {
+                    return Ok(Self::MissingLocalRunner {
+                        version: version.filter(|value| !value.is_null()),
+                        distribution,
+                    });
+                }
+                Ok(Self::MissingRunner {
+                    agent_id: required_value(agent_id, "agentId")?,
+                    version: required_version(version)?,
+                    distribution,
+                    runner: required_value(runner, "runner")?,
+                })
+            }
+            "unprepared" => Ok(Self::Unprepared {
+                agent_id: required_value(agent_id, "agentId")?,
+                version: required_version(version)?,
+                distribution: required_value(distribution, "distribution")?,
+            }),
+            "ready" => Ok(Self::Ready {
+                agent_id: required_value(agent_id, "agentId")?,
+                version: optional_version(version)?,
+                distribution: required_value(distribution, "distribution")?,
+                documentation_url,
+            }),
+            other => Err(D::Error::unknown_variant(
+                other,
+                &[
+                    "unconfigured",
+                    "not_found",
+                    "unsupported",
+                    "missing_runner",
+                    "unprepared",
+                    "ready",
+                ],
+            )),
+        }
+    }
 }
 
 /// `AcpRegistryCatalog` service surface (lines 529–551).
@@ -524,9 +632,17 @@ pub struct AcpRegistryCatalogOptions {
     #[serde(rename = "toolsDir")]
     pub tools_dir: String,
     /// Owns the temp files of agents whose unpacker cannot clean up after a kill.
-    #[serde(rename = "runtimeTempDir", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "runtimeTempDir",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub runtime_temp_dir: Option<String>,
-    #[serde(rename = "registryUrl", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "registryUrl",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub registry_url: Option<String>,
 }
 
@@ -551,7 +667,10 @@ pub fn is_already_exists(reason_tag: &str) -> bool {
 pub fn normalize_registry_command_path(command: &str) -> Option<Vec<String>> {
     let trimmed = command.trim();
     let normalized = trimmed.replace('\\', "/");
-    let normalized = normalized.strip_prefix("./").map(str::to_string).unwrap_or(normalized);
+    let normalized = normalized
+        .strip_prefix("./")
+        .map(str::to_string)
+        .unwrap_or(normalized);
     let segments: Vec<String> = normalized
         .split('/')
         .filter(|segment| !segment.is_empty())
@@ -562,7 +681,9 @@ pub fn normalize_registry_command_path(command: &str) -> Option<Vec<String>> {
         || (normalized.len() >= 2
             && normalized.as_bytes()[0].is_ascii_alphabetic()
             && normalized.as_bytes()[1] == b':')
-        || segments.iter().any(|segment| segment == "." || segment == "..")
+        || segments
+            .iter()
+            .any(|segment| segment == "." || segment == "..")
     {
         return None;
     }
@@ -578,7 +699,7 @@ mod tests {
         AcpRegistryNpxDistribution, AcpRegistryPackageDistributionFields,
     };
 
-    fn agent(id: &str) -> AcpRegistryAgent {
+    fn make_agent(id: &str) -> AcpRegistryAgent {
         AcpRegistryAgent {
             id: id.to_string(),
             name: id.to_string(),
@@ -596,20 +717,19 @@ mod tests {
     // TS: packageCommandCandidates / env helpers (part-2 slice)
     #[test]
     fn package_command_candidates_dedupe_and_strip_acp_suffix() {
-        let mut agent = agent("my-agent");
+        let mut agent = make_agent("my-agent");
         assert_eq!(
             package_command_candidates(&agent, "@scope/my-agent-acp"),
-            ["my-agent"]
+            ["my-agent", "my-agent-acp"]
         );
         agent.id = "other-agent".to_string();
         assert_eq!(
             package_command_candidates(&agent, "@openai/codex-acp"),
             ["other-agent", "codex-acp", "codex"]
         );
-        let scoped = agent("x");
+        let scoped = make_agent("x");
         assert_eq!(package_command_candidates(&scoped, "plain"), ["x", "plain"]);
-        // Invalid command names are filtered (agent id "x" is valid; scoped names without @ are not).
-        assert!(package_command_candidates(&scoped, "@scope/").is_empty() == false);
+        assert_eq!(package_command_candidates(&scoped, "@scope/"), ["x"]);
     }
 
     #[test]
@@ -637,14 +757,22 @@ mod tests {
         assert_eq!(without_npm_prefix(&env, "linux").len(), 3);
 
         let preferred = with_preferred_path(&env, "/opt/bin", "linux");
-        assert!(preferred["PATH"].starts_with("/opt/bin:"), "{}", preferred["PATH"]);
+        assert!(
+            preferred["PATH"].starts_with("/opt/bin:"),
+            "{}",
+            preferred["PATH"]
+        );
         let win_preferred = with_preferred_path(&path_only, r"C:\new", "win32");
-        assert!(win_preferred["PATH"].starts_with(r"C:\new;"), "{}", win_preferred["PATH"]);
+        assert!(
+            win_preferred["PATH"].starts_with(r"C:\new;"),
+            "{}",
+            win_preferred["PATH"]
+        );
     }
 
     #[test]
     fn distribution_resolution_prefers_binary_then_fallbacks() {
-        let mut agent = agent("codex");
+        let mut agent = make_agent("codex");
         agent.distribution.binary = Some(HashMap::from([(
             "linux-x64".to_string(),
             BinaryTarget {
@@ -662,15 +790,14 @@ mod tests {
                 env: None,
             },
         });
-        let resolved = resolve_acp_registry_distribution(&agent, "auto", Some("linux-x64"))
-            .expect("resolved");
+        let resolved =
+            resolve_acp_registry_distribution(&agent, "auto", Some("linux-x64")).expect("resolved");
         assert_eq!(resolved.kind, "binary");
         assert_eq!(resolved.args, ["acp"]);
         assert_eq!(resolved.env.get("K").map(String::as_str), Some("V"));
         assert!(resolved.binary_target.is_some());
 
-        let npx = resolve_acp_registry_distribution(&agent, "npx", Some("linux-x64"))
-            .expect("npx");
+        let npx = resolve_acp_registry_distribution(&agent, "npx", Some("linux-x64")).expect("npx");
         assert_eq!(npx.kind, "npx");
         assert_eq!(npx.package_name.as_deref(), Some("@openai/codex"));
 
@@ -681,16 +808,16 @@ mod tests {
     #[test]
     fn registry_command_path_normalization_rejects_escapes() {
         assert_eq!(
-            normalize_registry_command_path("bin/codex").as_deref(),
-            Some(vec!["bin", "codex"])
+            normalize_registry_command_path("bin/codex"),
+            Some(vec!["bin".to_string(), "codex".to_string()])
         );
         assert_eq!(
-            normalize_registry_command_path("./bin/codex").as_deref(),
-            Some(vec!["bin", "codex"])
+            normalize_registry_command_path("./bin/codex"),
+            Some(vec!["bin".to_string(), "codex".to_string()])
         );
         assert_eq!(
-            normalize_registry_command_path(r"bin\codex.exe").as_deref(),
-            Some(vec!["bin", "codex.exe"])
+            normalize_registry_command_path(r"bin\codex.exe"),
+            Some(vec!["bin".to_string(), "codex.exe".to_string()])
         );
         assert_eq!(normalize_registry_command_path("/abs/bin"), None);
         assert_eq!(normalize_registry_command_path("C:\\bin\\codex"), None);
