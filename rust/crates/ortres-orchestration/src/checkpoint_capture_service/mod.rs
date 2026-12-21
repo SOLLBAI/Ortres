@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::type_complexity)]
 
 //! Port of `apps/server/src/orchestration-v2/CheckpointCaptureService.ts` (456 lines).
 //!
@@ -74,8 +74,11 @@ pub struct Run {
     pub requested_at: String,
     #[serde(rename = "providerInstanceId", default)]
     pub provider_instance_id: String,
-    #[serde(rename = "activeAttemptId"),
-    default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "activeAttemptId",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub active_attempt_id: Option<String>,
     #[serde(rename = "checkpointId", default)]
     pub checkpoint_id: Option<String>,
@@ -157,7 +160,8 @@ pub struct CaptureDeps {
     pub get_capture_context: Arc<
         dyn Fn(
                 String,
-            ) -> Pin<Box<dyn Future<Output = Result<CheckpointCaptureContext, String>> + Send>>
+            )
+                -> Pin<Box<dyn Future<Output = Result<CheckpointCaptureContext, String>> + Send>>
             + Send
             + Sync,
     >,
@@ -173,7 +177,8 @@ pub struct CaptureDeps {
                 String,
                 String,
                 bool,
-            ) -> Pin<Box<dyn Future<Output = Result<Option<Checkpoint>, String>> + Send>>
+            )
+                -> Pin<Box<dyn Future<Output = Result<Option<Checkpoint>, String>> + Send>>
             + Send
             + Sync,
     >,
@@ -201,19 +206,24 @@ pub struct CaptureDeps {
                 String,
                 bool,
                 Option<Vec<String>>,
-            ) -> Pin<Box<dyn Future<Output = Result<Option<CapturedRepository>, String>> + Send>>
+            )
+                -> Pin<Box<dyn Future<Output = Result<Option<CapturedRepository>, String>> + Send>>
             + Send
             + Sync,
     >,
     pub repository_scopes: Arc<
-        dyn Fn(CheckpointScope) -> Pin<Box<dyn Future<Output = Result<Vec<CheckpointScope>, String>> + Send>>
+        dyn Fn(
+                CheckpointScope,
+            )
+                -> Pin<Box<dyn Future<Output = Result<Vec<CheckpointScope>, String>> + Send>>
             + Send
             + Sync,
     >,
     pub nested_scope_paths: Arc<
         dyn Fn(
                 Vec<CheckpointScope>,
-            ) -> Pin<Box<dyn Future<Output = Result<HashMap<String, Vec<String>>, String>> + Send>>
+            )
+                -> Pin<Box<dyn Future<Output = Result<HashMap<String, Vec<String>>, String>> + Send>>
             + Send
             + Sync,
     >,
@@ -230,7 +240,8 @@ pub struct CaptureDeps {
                 String,
                 Vec<String>,
                 &str,
-            ) -> Pin<Box<dyn Future<Output = Result<Vec<TurnItemSignal>, String>> + Send>>
+            )
+                -> Pin<Box<dyn Future<Output = Result<Vec<TurnItemSignal>, String>> + Send>>
             + Send
             + Sync,
     >,
@@ -248,7 +259,12 @@ pub struct CaptureDeps {
             + Sync,
     >,
     pub make_interrupt_result_turn_item: Arc<
-        dyn Fn(String, String, String, String) -> Pin<Box<dyn Future<Output = serde_json::Value> + Send>>
+        dyn Fn(
+                String,
+                String,
+                String,
+                String,
+            ) -> Pin<Box<dyn Future<Output = serde_json::Value> + Send>>
             + Send
             + Sync,
     >,
@@ -329,7 +345,10 @@ impl CheckpointCaptureServiceV2 {
         let provider_thread = context.provider_thread.clone();
         // Runs settle before capture; `waiting` is a run persisted before captures ran after settling.
         let settled = run.as_ref().is_some_and(|run| {
-            matches!(run.status.as_str(), "completed" | "interrupted" | "cancelled")
+            matches!(
+                run.status.as_str(),
+                "completed" | "interrupted" | "cancelled"
+            )
         });
 
         // A checkpoint on a settled run proves this at-least-once effect already committed.
@@ -345,12 +364,16 @@ impl CheckpointCaptureServiceV2 {
         }
 
         let incomplete = run.is_none()
-            || run.as_ref().is_some_and(|run| run.status != "waiting" && !settled)
+            || run
+                .as_ref()
+                .is_some_and(|run| run.status != "waiting" && !settled)
             || root_node.is_none()
             || scope.is_none()
-            || root_node
-                .as_ref()
-                .is_some_and(|node| scope.as_ref().is_some_and(|scope| node.checkpoint_scope_id != scope.id))
+            || root_node.as_ref().is_some_and(|node| {
+                scope
+                    .as_ref()
+                    .is_some_and(|scope| node.checkpoint_scope_id != scope.id)
+            })
             || provider_thread.is_none();
         if incomplete {
             return Err(CheckpointCaptureExecutionError::new(
@@ -360,10 +383,16 @@ impl CheckpointCaptureServiceV2 {
                 "The persisted checkpoint capture target is incomplete or was discarded.",
             ));
         }
-        let run = run.expect("run checked");
-        let root_node = root_node.expect("root node checked");
-        let scope = scope.expect("scope checked");
-        let provider_thread = provider_thread.expect("provider thread checked");
+        let (Some(run), Some(root_node), Some(scope), Some(provider_thread)) =
+            (run, root_node, scope, provider_thread)
+        else {
+            return Err(CheckpointCaptureExecutionError::new(
+                &input.thread_id,
+                &input.run_id,
+                &input.scope_id,
+                "The persisted checkpoint capture target is incomplete or was discarded.",
+            ));
+        };
 
         let captured_at = (self.deps.now_iso)();
         let baseline_ordinal_within_scope = i64::max(0, run.ordinal - 1);
@@ -371,13 +400,14 @@ impl CheckpointCaptureServiceV2 {
 
         // The tracked Git folders the thread reaches now. One added since the turn began has no
         // baseline, so its first checkpoint lists no files; one removed is simply not captured.
-        let repository_scopes: Vec<CheckpointScope> = if context.side_chat || context.thread.is_none() {
-            Vec::new()
-        } else {
-            (self.deps.repository_scopes)(scope.clone())
-                .await
-                .map_err(|cause| wrap_execution_error(input, cause))?
-        };
+        let repository_scopes: Vec<CheckpointScope> =
+            if context.side_chat || context.thread.is_none() {
+                Vec::new()
+            } else {
+                (self.deps.repository_scopes)(scope.clone())
+                    .await
+                    .map_err(|cause| wrap_execution_error(input, cause))?
+            };
         let nested: Option<HashMap<String, Vec<String>>> = if repository_scopes.is_empty() {
             None
         } else {
@@ -410,8 +440,14 @@ impl CheckpointCaptureServiceV2 {
             None
         } else {
             Some(
-                self.materialize_baseline(&scope, &root_node, &run, &context, baseline_ordinal_within_scope)
-                    .await?,
+                self.materialize_baseline(
+                    &scope,
+                    &root_node,
+                    &run,
+                    &context,
+                    baseline_ordinal_within_scope,
+                )
+                .await?,
             )
         };
         let checkpoint = (self.deps.capture)(
@@ -496,12 +532,10 @@ impl CheckpointCaptureServiceV2 {
 
         // Stop and deletion may commit while Git captures; reread under their lock before finalizing.
         let finalize = async {
-            let runs = (self.deps.get_thread_records_runs)(
-                input.thread_id.clone(),
-                vec![run.id.clone()],
-            )
-            .await
-            .map_err(|cause| wrap_execution_error(input, cause))?;
+            let runs =
+                (self.deps.get_thread_records_runs)(input.thread_id.clone(), vec![run.id.clone()])
+                    .await
+                    .map_err(|cause| wrap_execution_error(input, cause))?;
             let Some(current_run) = runs.into_iter().next() else {
                 return Ok::<(), CheckpointCaptureExecutionError>(());
             };
@@ -519,17 +553,21 @@ impl CheckpointCaptureServiceV2 {
             }
             // A Stop accepted once the provider's turn had ended stored only its request: the
             // terminal already wrote `completed` (or legacy `waiting`). That Stop still wins here.
-            let stop_signals: Vec<TurnItemSignal> = if !legacy_waiting && current_run.status != "completed" {
-                Vec::new()
-            } else {
-                (self.deps.get_thread_turn_items)(
-                    input.thread_id.clone(),
-                    vec!["run_interrupt_request".to_string(), "run_interrupt_result".to_string()],
-                    &run.id,
-                )
-                .await
-                .map_err(|cause| wrap_execution_error(input, cause))?
-            };
+            let stop_signals: Vec<TurnItemSignal> =
+                if !legacy_waiting && current_run.status != "completed" {
+                    Vec::new()
+                } else {
+                    (self.deps.get_thread_turn_items)(
+                        input.thread_id.clone(),
+                        vec![
+                            "run_interrupt_request".to_string(),
+                            "run_interrupt_result".to_string(),
+                        ],
+                        &run.id,
+                    )
+                    .await
+                    .map_err(|cause| wrap_execution_error(input, cause))?
+                };
             let stop_request = if stop_signals
                 .iter()
                 .any(|item| item.item_type == "run_interrupt_result")
@@ -541,10 +579,15 @@ impl CheckpointCaptureServiceV2 {
                     .find(|item| item.item_type == "run_interrupt_request")
                     .cloned()
             };
-            let settled_status = if stop_request.is_none() { "completed" } else { "interrupted" };
+            let settled_status = if stop_request.is_none() {
+                "completed"
+            } else {
+                "interrupted"
+            };
             let settles_run = legacy_waiting || stop_request.is_some();
             // Omit delegatedCompletion to preserve cohort writes made after capture loaded the run.
-            let mut run_payload = serde_json::to_value(&current_run).unwrap_or(serde_json::Value::Null);
+            let mut run_payload =
+                serde_json::to_value(&current_run).unwrap_or(serde_json::Value::Null);
             if let Some(object) = run_payload.as_object_mut() {
                 object.remove("delegatedCompletion");
                 if settles_run {
@@ -636,7 +679,8 @@ impl CheckpointCaptureServiceV2 {
                 "payload": run_payload,
             }));
             if settles_run {
-                let mut node_payload = serde_json::to_value(&root_node).unwrap_or(serde_json::Value::Null);
+                let mut node_payload =
+                    serde_json::to_value(&root_node).unwrap_or(serde_json::Value::Null);
                 if let Some(object) = node_payload.as_object_mut() {
                     object.insert("status".to_string(), serde_json::json!(settled_status));
                     object.insert("completedAt".to_string(), serde_json::json!(captured_at));
@@ -663,7 +707,11 @@ impl CheckpointCaptureServiceV2 {
             .await
             .map_err(|cause| wrap_execution_error(input, cause))?;
         finalize.await?;
-        let _ = (self.platform.as_str(), self.architecture.as_str(), self.runtime_temp_dir.as_deref());
+        let _ = (
+            self.platform.as_str(),
+            self.architecture.as_str(),
+            self.runtime_temp_dir.as_deref(),
+        );
         Ok(())
     }
 
@@ -765,13 +813,11 @@ struct RepositoryCaptureEvent {
     checkpoint: Checkpoint,
 }
 
-fn wrap_execution_error(input: &CaptureExecuteInput, cause: String) -> CheckpointCaptureExecutionError {
-    CheckpointCaptureExecutionError::new(
-        &input.thread_id,
-        &input.run_id,
-        &input.scope_id,
-        cause,
-    )
+fn wrap_execution_error(
+    input: &CaptureExecuteInput,
+    cause: String,
+) -> CheckpointCaptureExecutionError {
+    CheckpointCaptureExecutionError::new(&input.thread_id, &input.run_id, &input.scope_id, cause)
 }
 
 /// `makeCheckpointTurnItem` (lines 425–456).
@@ -871,17 +917,19 @@ mod tests {
                     }))
                 })
             }),
-            capture: Arc::new(|scope, run_id, node_id, _ordinal, _at, _force, _before, _exclude| {
-                Box::pin(async move {
-                    Ok(Checkpoint {
-                        id: "cp-final".to_string(),
-                        scope_id: scope.id,
-                        node_id,
-                        run_id: Some(run_id),
-                        files: vec![serde_json::json!({ "path": "a.txt" })],
+            capture: Arc::new(
+                |scope, run_id, node_id, _ordinal, _at, _force, _before, _exclude| {
+                    Box::pin(async move {
+                        Ok(Checkpoint {
+                            id: "cp-final".to_string(),
+                            scope_id: scope.id,
+                            node_id,
+                            run_id: Some(run_id),
+                            files: vec![serde_json::json!({ "path": "a.txt" })],
+                        })
                     })
-                })
-            }),
+                },
+            ),
             capture_repository: Arc::new(|_, _, _, _, _, _, _, _| Box::pin(async { Ok(None) })),
             repository_scopes: Arc::new(|_| Box::pin(async { Ok(Vec::new()) })),
             nested_scope_paths: Arc::new(|_| Box::pin(async { Ok(HashMap::new()) })),
@@ -958,7 +1006,9 @@ mod tests {
         assert!(is_checkpoint_capture_execution_error(&serde_json::json!({
             "_tag": "CheckpointCaptureExecutionError",
         })));
-        assert!(!is_checkpoint_capture_execution_error(&serde_json::json!({})));
+        assert!(!is_checkpoint_capture_execution_error(&serde_json::json!(
+            {}
+        )));
     }
 
     #[tokio::test]
@@ -994,7 +1044,14 @@ mod tests {
             run_id: Some("run-1".to_string()),
             files: vec![serde_json::json!({ "path": "a.txt" })],
         };
-        let item = make_checkpoint_turn_item(&deps, &run, &node, &thread, &checkpoint, "2026-01-01T01:00:00Z");
+        let item = make_checkpoint_turn_item(
+            &deps,
+            &run,
+            &node,
+            &thread,
+            &checkpoint,
+            "2026-01-01T01:00:00Z",
+        );
         assert_eq!(item["ordinal"], serde_json::json!(399));
         assert_eq!(item["type"], serde_json::json!("checkpoint"));
         assert_eq!(item["checkpointId"], serde_json::json!("cp-9"));
