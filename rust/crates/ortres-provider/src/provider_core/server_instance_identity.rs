@@ -18,9 +18,17 @@ pub struct WithInstanceIdentityInput {
     pub instance_id: String,
     #[serde(rename = "driverKind")]
     pub driver_kind: String,
-    #[serde(rename = "displayName", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "displayName",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub display_name: Option<String>,
-    #[serde(rename = "accentColor", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "accentColor",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub accent_color: Option<String>,
     #[serde(rename = "continuationGroupKey")]
     pub continuation_group_key: String,
@@ -44,12 +52,18 @@ pub fn with_instance_identity(
     if let Some(display_name) = &input.display_name
         && !display_name.is_empty()
     {
-        snapshot.insert("displayName".to_string(), Value::String(display_name.clone()));
+        snapshot.insert(
+            "displayName".to_string(),
+            Value::String(display_name.clone()),
+        );
     }
     if let Some(accent_color) = &input.accent_color
         && !accent_color.is_empty()
     {
-        snapshot.insert("accentColor".to_string(), Value::String(accent_color.clone()));
+        snapshot.insert(
+            "accentColor".to_string(),
+            Value::String(accent_color.clone()),
+        );
     }
     snapshot.insert(
         "continuation".to_string(),
@@ -83,8 +97,14 @@ mod tests {
         assert_eq!(snapshot["instanceId"], Value::String("inst-1".to_string()));
         assert_eq!(snapshot["driver"], Value::String("codex".to_string()));
         assert_eq!(snapshot["displayName"], Value::String("Codex".to_string()));
-        assert_eq!(snapshot["accentColor"], Value::String("#2563eb".to_string()));
-        assert_eq!(snapshot["continuation"], serde_json::json!({ "groupKey": "group-1" }));
+        assert_eq!(
+            snapshot["accentColor"],
+            Value::String("#2563eb".to_string())
+        );
+        assert_eq!(
+            snapshot["continuation"],
+            serde_json::json!({ "groupKey": "group-1" })
+        );
     }
 
     #[test]

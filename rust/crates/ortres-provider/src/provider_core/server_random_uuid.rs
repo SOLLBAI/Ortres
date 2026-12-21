@@ -66,7 +66,10 @@ mod tests {
         assert_eq!(bytes.len(), 5);
         assert_eq!(bytes[0].len(), 8);
         assert!(bytes[2].starts_with('4'), "{uuid}");
-        assert!(matches!(bytes[3].chars().next(), Some('8' | '9' | 'a' | 'b')));
+        assert!(matches!(
+            bytes[3].chars().next(),
+            Some('8' | '9' | 'a' | 'b')
+        ));
         assert!(uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
         assert_ne!(random_uuid_v4(), random_uuid_v4());
     }

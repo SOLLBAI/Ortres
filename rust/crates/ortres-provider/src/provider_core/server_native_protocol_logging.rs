@@ -50,7 +50,10 @@ pub fn summarize_native_protocol_payload(payload: &Value) -> BTreeMap<String, Va
             summary.insert("itemCount".to_string(), Value::from(items.len() as u64));
         }
         Value::Bool(_) => {
-            summary.insert("valueType".to_string(), Value::String("boolean".to_string()));
+            summary.insert(
+                "valueType".to_string(),
+                Value::String("boolean".to_string()),
+            );
         }
         Value::Number(_) => {
             summary.insert("valueType".to_string(), Value::String("number".to_string()));
@@ -79,13 +82,19 @@ mod tests {
 
     #[test]
     fn method_names_are_bounded_and_structural() {
-        assert_eq!(structural_protocol_method("session/prompt"), "session/prompt");
+        assert_eq!(
+            structural_protocol_method("session/prompt"),
+            "session/prompt"
+        );
         assert_eq!(structural_protocol_method("a.b:c_d-e"), "a.b:c_d-e");
         assert_eq!(structural_protocol_method(""), "unknown");
         assert_eq!(structural_protocol_method("1abc"), "unknown");
         assert_eq!(structural_protocol_method("has space"), "unknown");
         assert_eq!(structural_protocol_method(&"a".repeat(129)), "unknown");
-        assert_eq!(structural_protocol_method(&"a".repeat(128)), "a".repeat(128));
+        assert_eq!(
+            structural_protocol_method(&"a".repeat(128)),
+            "a".repeat(128)
+        );
     }
 
     #[test]
@@ -94,25 +103,43 @@ mod tests {
         assert_eq!(null_payload["valueType"], Value::String("null".to_string()));
 
         let string_payload = summarize_native_protocol_payload(&Value::String("héllo".to_string()));
-        assert_eq!(string_payload["valueType"], Value::String("string".to_string()));
+        assert_eq!(
+            string_payload["valueType"],
+            Value::String("string".to_string())
+        );
         assert_eq!(string_payload["byteLength"], Value::from(6u64));
 
         let array_payload = summarize_native_protocol_payload(&serde_json::json!([1, 2, 3]));
-        assert_eq!(array_payload["valueType"], Value::String("array".to_string()));
+        assert_eq!(
+            array_payload["valueType"],
+            Value::String("array".to_string())
+        );
         assert_eq!(array_payload["itemCount"], Value::from(3u64));
 
         let number_payload = summarize_native_protocol_payload(&serde_json::json!(42));
-        assert_eq!(number_payload["valueType"], Value::String("number".to_string()));
+        assert_eq!(
+            number_payload["valueType"],
+            Value::String("number".to_string())
+        );
 
         let object_payload = summarize_native_protocol_payload(&serde_json::json!({
             "_tag": "ProviderError",
             "tag": "session/prompt",
             "secret": "do-not-log"
         }));
-        assert_eq!(object_payload["valueType"], Value::String("object".to_string()));
+        assert_eq!(
+            object_payload["valueType"],
+            Value::String("object".to_string())
+        );
         assert_eq!(object_payload["fieldCount"], Value::from(3u64));
-        assert_eq!(object_payload["messageTag"], Value::String("ProviderError".to_string()));
-        assert_eq!(object_payload["method"], Value::String("session/prompt".to_string()));
+        assert_eq!(
+            object_payload["messageTag"],
+            Value::String("ProviderError".to_string())
+        );
+        assert_eq!(
+            object_payload["method"],
+            Value::String("session/prompt".to_string())
+        );
         assert!(!object_payload.contains_key("secret"));
     }
 }
