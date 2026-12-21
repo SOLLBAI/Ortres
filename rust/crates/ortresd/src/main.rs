@@ -71,6 +71,8 @@ mod diff_contents;
 mod file_search;
 mod forge {
     pub mod source_control_core {
+        #[path = "server_discovery/mod.rs"]
+        pub mod server_discovery;
         pub mod server_driver;
         pub mod server_issue_tracker_host;
         pub mod server_merge_message;
@@ -119,6 +121,7 @@ mod forge {
         pub mod server_git_hub_change_request_template;
         #[path = "server_git_hub_quota.rs"]
         pub mod server_git_hub_quota;
+        pub mod shared_definition;
         pub mod shared_icon;
         pub mod shared_reference_autolinks;
     }
@@ -230,6 +233,8 @@ mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
 mod process_runner;
+#[path = "preview/server_browser_contexts.rs"]
+mod server_browser_contexts;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
