@@ -1208,6 +1208,10 @@ mod tests {
 
         async fn wait(&self) {
             loop {
+            while !self.done.load(Ordering::SeqCst) {
+                let notified = self.notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
                 if self.done.load(Ordering::SeqCst) {
                     return;
                 }
