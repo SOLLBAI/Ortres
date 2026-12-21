@@ -28,9 +28,17 @@ use crate::forge::source_control_azure_devops::server_azure_dev_ops_pull_request
 /// `RawIdentitySchema`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RawIdentity {
-    #[serde(rename = "displayName", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "displayName",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub display_name: Option<Option<String>>,
-    #[serde(rename = "uniqueName", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "uniqueName",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub unique_name: Option<Option<String>>,
     #[serde(rename = "imageUrl", default, skip_serializing_if = "Option::is_none")]
     pub image_url: Option<Option<String>>,
@@ -49,7 +57,11 @@ pub struct RawPullRequest {
     #[serde(rename = "pullRequestId")]
     pub pull_request_id: i64,
     pub title: String,
-    #[serde(rename = "description", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "description",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub description: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Option<String>>,
@@ -59,7 +71,11 @@ pub struct RawPullRequest {
     pub auto_complete_set_by: Option<Option<RawIdentity>>,
     #[serde(rename = "completionOptions", default)]
     pub completion_options: Option<Option<RawCompletionOptions>>,
-    #[serde(rename = "mergeStatus", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "mergeStatus",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub merge_status: Option<Option<String>>,
     #[serde(rename = "createdBy", default)]
     pub created_by: Option<Option<RawIdentity>>,
@@ -73,7 +89,11 @@ pub struct RawPullRequest {
     pub target_ref_name: String,
     #[serde(rename = "creationDate", deserialize_with = "de_trimmed_non_empty")]
     pub creation_date: String,
-    #[serde(rename = "closedDate", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "closedDate",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub closed_date: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<Option<String>>,
@@ -97,9 +117,17 @@ where
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RawCompletionOptions {
-    #[serde(rename = "mergeStrategy", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "mergeStrategy",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub merge_strategy: Option<Option<String>>,
-    #[serde(rename = "squashMerge", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "squashMerge",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub squash_merge: Option<Option<bool>>,
 }
 
@@ -157,11 +185,19 @@ pub struct RawThreadComment {
     pub content: Option<Option<String>>,
     #[serde(default)]
     pub author: Option<Option<RawIdentity>>,
-    #[serde(rename = "publishedDate", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "publishedDate",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub published_date: Option<Option<String>>,
     #[serde(rename = "isDeleted", default, skip_serializing_if = "Option::is_none")]
     pub is_deleted: Option<Option<bool>>,
-    #[serde(rename = "commentType", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "commentType",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub comment_type: Option<Option<String>>,
 }
 
@@ -197,7 +233,11 @@ pub struct RawPolicyEvaluation {
 pub struct RawPolicyContext {
     #[serde(rename = "buildId", default, skip_serializing_if = "Option::is_none")]
     pub build_id: Option<Option<i64>>,
-    #[serde(rename = "buildDefinitionName", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "buildDefinitionName",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub build_definition_name: Option<Option<String>>,
     #[serde(rename = "isExpired", default, skip_serializing_if = "Option::is_none")]
     pub is_expired: Option<Option<bool>>,
@@ -207,7 +247,11 @@ pub struct RawPolicyContext {
 pub struct RawPolicyConfiguration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<Option<String>>,
-    #[serde(rename = "isBlocking", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "isBlocking",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub is_blocking: Option<Option<bool>>,
     #[serde(rename = "isEnabled", default, skip_serializing_if = "Option::is_none")]
     pub is_enabled: Option<Option<bool>>,
@@ -222,19 +266,39 @@ pub struct RawPolicyConfiguration {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct RawPolicyType {
     pub id: String,
-    #[serde(rename = "displayName", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "displayName",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub display_name: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RawPolicySettings {
-    #[serde(rename = "displayName", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "displayName",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub display_name: Option<Option<String>>,
-    #[serde(rename = "defaultDisplayName", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "defaultDisplayName",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub default_display_name: Option<Option<String>>,
-    #[serde(rename = "statusName", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "statusName",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub status_name: Option<Option<String>>,
-    #[serde(rename = "manualQueueOnly", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "manualQueueOnly",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub manual_queue_only: Option<Option<bool>>,
 }
 
@@ -297,7 +361,11 @@ pub struct AzureDevOpsPullRequest {
     pub location: Option<AzureDevOpsRepositoryLocation>,
     #[serde(rename = "autoMergeEnabled")]
     pub auto_merge_enabled: bool,
-    #[serde(rename = "autoMergeMethod", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "autoMergeMethod",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub auto_merge_method: Option<PullRequestMergeMethod>,
 }
 
@@ -324,16 +392,18 @@ pub fn to_labels(raw: Option<&[RawLabel]>) -> Vec<PullRequestLabel> {
     raw.unwrap_or(&[])
         .iter()
         .filter_map(|label| {
-            trimmed(flat(&label.name)).map(|name| PullRequestLabel {
-                name,
-                color: None,
-            })
+            trimmed(flat(&label.name)).map(|name| PullRequestLabel { name, color: None })
         })
         .collect()
 }
 
 pub fn to_state(raw: &RawPullRequest) -> PullRequestState {
-    match flat(&raw.status).unwrap_or("").trim().to_lowercase().as_str() {
+    match flat(&raw.status)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase()
+        .as_str()
+    {
         "completed" => "merged".to_string(),
         "abandoned" => "closed".to_string(),
         _ => "open".to_string(),
@@ -366,7 +436,11 @@ pub fn to_auto_merge_method(raw: &RawPullRequest) -> Option<PullRequestMergeMeth
     if flat_identity(&raw.auto_complete_set_by).is_none() && raw.auto_complete_set_by.is_none() {
         return None;
     }
-    if raw.auto_complete_set_by.as_ref().is_none_or(|v| v.is_none()) {
+    if raw
+        .auto_complete_set_by
+        .as_ref()
+        .is_none_or(|v| v.is_none())
+    {
         return None;
     }
     let options = raw.completion_options.as_ref().and_then(|o| o.as_ref());
@@ -414,14 +488,16 @@ pub fn to_pull_request(raw: &RawPullRequest) -> Option<AzureDevOpsPullRequest> {
         .and_then(|l| l.web.as_ref())
         .and_then(|w| w.as_ref())
         .and_then(|w| w.href.as_deref());
-    let url = trimmed(Some(azure_dev_ops_pull_request_web_url(&PullRequestWebUrlInput {
-        pull_request_id: raw.pull_request_id,
-        web_link: web_href,
-        repository_web_url: repository.and_then(|r| flat(&r.web_url)),
-        rest_api_url: flat(&raw.url),
-        project_name,
-        repository_name,
-    }))) ?;
+    let url = trimmed(Some(azure_dev_ops_pull_request_web_url(
+        &PullRequestWebUrlInput {
+            pull_request_id: raw.pull_request_id,
+            web_link: web_href,
+            repository_web_url: repository.and_then(|r| flat(&r.web_url)),
+            rest_api_url: flat(&raw.url),
+            project_name,
+            repository_name,
+        },
+    )))?;
     let head_branch = trimmed(Some(normalize_ref_name(&raw.source_ref_name)))?;
     let base_branch = trimmed(Some(normalize_ref_name(&raw.target_ref_name)))?;
     Some(AzureDevOpsPullRequest {
@@ -435,7 +511,9 @@ pub fn to_pull_request(raw: &RawPullRequest) -> Option<AzureDevOpsPullRequest> {
         is_draft: raw.is_draft.flatten().unwrap_or(false),
         mergeability: to_mergeability(flat(&raw.merge_status)),
         created_at: raw.creation_date.clone(),
-        updated_at: closed_at.clone().unwrap_or_else(|| raw.creation_date.clone()),
+        updated_at: closed_at
+            .clone()
+            .unwrap_or_else(|| raw.creation_date.clone()),
         closed_at,
         body: flat(&raw.description).unwrap_or("").to_string(),
         review_request_logins: reviewers.iter().map(|r| r.login.clone()).collect(),
@@ -473,8 +551,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const REST_URL: &str =
-        "https://dev.azure.com/acme/_apis/git/repositories/6f9c9b7f-0000-0000-0000-000000000000/pullRequests/42";
+    const REST_URL: &str = "https://dev.azure.com/acme/_apis/git/repositories/6f9c9b7f-0000-0000-0000-000000000000/pullRequests/42";
 
     fn pull_request(overrides: Value) -> Value {
         let mut base = json!({
@@ -539,9 +616,18 @@ mod tests {
 
     #[test]
     fn reads_statuses_and_merge_statuses() {
-        assert_eq!(decode(&pull_request(json!({ "status": "completed" }))).state, "merged");
-        assert_eq!(decode(&pull_request(json!({ "status": "something new" }))).state, "open");
-        assert_eq!(decode(&pull_request(json!({ "status": "abandoned" }))).state, "closed");
+        assert_eq!(
+            decode(&pull_request(json!({ "status": "completed" }))).state,
+            "merged"
+        );
+        assert_eq!(
+            decode(&pull_request(json!({ "status": "something new" }))).state,
+            "open"
+        );
+        assert_eq!(
+            decode(&pull_request(json!({ "status": "abandoned" }))).state,
+            "closed"
+        );
         assert_eq!(
             decode(&pull_request(json!({ "mergeStatus": "conflicts" }))).mergeability,
             "conflicting"
@@ -599,8 +685,9 @@ mod tests {
         })));
         assert_eq!(no_location.location, None);
 
-        let raw = decode_pull_request_entry(&pull_request(json!({ "url": null, "repository": null })))
-            .expect("raw");
+        let raw =
+            decode_pull_request_entry(&pull_request(json!({ "url": null, "repository": null })))
+                .expect("raw");
         assert_eq!(to_pull_request(&raw), None);
     }
 
