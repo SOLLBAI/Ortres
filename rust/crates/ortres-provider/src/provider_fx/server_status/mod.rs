@@ -332,6 +332,9 @@ pub fn build_initial_fx_provider_snapshot(
     )
 }
 
+/// Reads a file at the given path, or returns `None` when it is unavailable.
+pub type FxFileReader = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// `ChildProcessSpawner.spawn` equivalent: returns stdout + exit code.
 pub type SpawnFn = Arc<
     dyn Fn(
@@ -629,7 +632,7 @@ pub async fn check_fx_provider_status(
     environment: &HashMap<String, String>,
     checked_at: &str,
     probe_environment: &HashMap<String, String>,
-    read_file: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
+    read_file: FxFileReader,
 ) -> ServerProviderDraft {
     if !settings.enabled {
         return snapshot(
@@ -763,10 +766,8 @@ pub async fn check_fx_provider_status(
         );
     }
 
-    let default_model = status
-        .as_ref()
-        .and_then(|status| status.model.as_deref())
-        .and_then(non_empty_trimmed);
+    let default_model =
+        non_empty_trimmed(status.as_ref().and_then(|status| status.model.as_deref()));
     let default_backend_id = fx_status_backend(
         status
             .as_ref()
@@ -802,12 +803,14 @@ pub async fn check_fx_provider_status(
             "warning",
             Some("fx is installed but login state could not be determined.".to_string()),
         )
-    } else if default_backend.is_some_and(|backend| backend.signed_in == Some(false)) {
+    } else if let Some(default_backend) = default_backend
+        && default_backend.signed_in == Some(false)
+    {
         (
             "warning",
             Some(format!(
                 "fx's default backend, {}, is signed out. Pick a model on another backend or sign in.",
-                default_backend.expect("default backend").name
+                default_backend.name
             )),
         )
     } else if listing_failed {
