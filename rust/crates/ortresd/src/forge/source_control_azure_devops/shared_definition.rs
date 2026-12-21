@@ -76,10 +76,8 @@ pub fn canonical_repository_key(key: &str) -> Option<String> {
         && parts[1] == "v3"
     {
         canonical = format!("dev.azure.com/{}/{}/_git/{}", parts[2], parts[3], parts[4]);
-    } else if parts.len() >= 4
-        && parts[0].ends_with(".visualstudio.com")
-        && !parts[0].contains('.')
-            || parts[0].ends_with(".visualstudio.com")
+    } else if parts.len() >= 4 && parts[0].ends_with(".visualstudio.com") && !parts[0].contains('.')
+        || parts[0].ends_with(".visualstudio.com")
     {
         // {org}.visualstudio.com[/DefaultCollection]/{project}/_git/{repo}
         let org = parts[0]
@@ -87,13 +85,18 @@ pub fn canonical_repository_key(key: &str) -> Option<String> {
             .unwrap_or(parts[0]);
         if !org.is_empty() && !org.contains('.') {
             let mut project_index = 1;
-            if parts.get(1).is_some_and(|p| p.eq_ignore_ascii_case("defaultcollection")) {
+            if parts
+                .get(1)
+                .is_some_and(|p| p.eq_ignore_ascii_case("defaultcollection"))
+            {
                 project_index = 2;
             }
             if parts.len() == project_index + 3 && parts[project_index + 1] == "_git" {
                 canonical = format!(
                     "dev.azure.com/{}/{}/_git/{}",
-                    org, parts[project_index], parts[project_index + 2]
+                    org,
+                    parts[project_index],
+                    parts[project_index + 2]
                 );
             }
         }
@@ -134,7 +137,10 @@ fn percent_decode(segment: &str) -> Option<String> {
 }
 
 pub fn checkout_command_id(args: &str) -> Option<String> {
-    let parts: Vec<&str> = args.split_whitespace().filter(|part| !part.is_empty()).collect();
+    let parts: Vec<&str> = args
+        .split_whitespace()
+        .filter(|part| !part.is_empty())
+        .collect();
     for (index, part) in parts.iter().enumerate() {
         if *part == "--id" || *part == "-i" {
             return parts.get(index + 1).map(|value| (*value).to_string());
@@ -284,16 +290,18 @@ impl Definition {
 
     pub fn parse_issue_url(&self, url: &str) -> Option<IssueLink> {
         let parsed = parse_url(url)?;
-        let legacy = parsed.hostname.to_lowercase().ends_with(".visualstudio.com");
+        let legacy = parsed
+            .hostname
+            .to_lowercase()
+            .ends_with(".visualstudio.com");
         let path = parsed.path.clone();
-        let matched = parse_issue_path(&path, WORK_ITEM_PATH)
-            .or_else(|| {
-                if legacy {
-                    parse_issue_path(&path, LEGACY_WORK_ITEM_PATH)
-                } else {
-                    None
-                }
-            })?;
+        let matched = parse_issue_path(&path, WORK_ITEM_PATH).or_else(|| {
+            if legacy {
+                parse_issue_path(&path, LEGACY_WORK_ITEM_PATH)
+            } else {
+                None
+            }
+        })?;
         let (scope_raw, key) = matched;
         let scope = scope_raw
             .split('/')
@@ -309,8 +317,7 @@ impl Definition {
         };
         if legacy {
             // On legacy hosts the default collection is optional in a work item URL.
-            let alias = if let Some(rest) = scope
-                .strip_prefix("defaultcollection/")
+            let alias = if let Some(rest) = scope.strip_prefix("defaultcollection/")
                 && !rest.is_empty()
                 && !rest.contains('/')
             {
@@ -365,9 +372,13 @@ impl Definition {
         let _ = parts.next();
         let mut words = input.split_whitespace();
         if words.next().is_some_and(|w| w.eq_ignore_ascii_case("az"))
-            && words.next().is_some_and(|w| w.eq_ignore_ascii_case("repos"))
+            && words
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case("repos"))
             && words.next().is_some_and(|w| w.eq_ignore_ascii_case("pr"))
-            && words.next().is_some_and(|w| w.eq_ignore_ascii_case("checkout"))
+            && words
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case("checkout"))
         {
             // The captured remainder after `checkout` plus one whitespace run.
             let rest = input
@@ -402,11 +413,7 @@ impl Definition {
         }
     }
 
-    pub fn repository_selector(
-        &self,
-        display_name: &str,
-        name: Option<&str>,
-    ) -> Option<String> {
+    pub fn repository_selector(&self, display_name: &str, name: Option<&str>) -> Option<String> {
         let segments: Vec<&str> = display_name
             .split('/')
             .filter(|part| *part != "_git")
@@ -418,11 +425,7 @@ impl Definition {
         Some(decode_url_path_segment(&candidate))
     }
 
-    pub fn issue_scope(
-        &self,
-        display_name: &str,
-        canonical_key: Option<&str>,
-    ) -> Option<String> {
+    pub fn issue_scope(&self, display_name: &str, canonical_key: Option<&str>) -> Option<String> {
         let segments: Vec<String> = display_name
             .split('/')
             .filter(|part| !part.is_empty())
@@ -443,7 +446,11 @@ impl Definition {
         let legacy = host.ends_with(".visualstudio.com");
         let first = segments.first().cloned().unwrap_or_default();
         if at == 0 {
-            return if legacy { Some(repository.clone()) } else { None };
+            return if legacy {
+                Some(repository.clone())
+            } else {
+                None
+            };
         }
         if host == "dev.azure.com" {
             return Some(format!("{first}/{repository}"));
@@ -523,7 +530,9 @@ fn parse_url(url: &str) -> Option<ParsedUrl> {
         _ => (host_and_port.to_string(), String::new()),
     };
     let after_authority = &rest[authority_end..];
-    let path_end = after_authority.find(['?', '#']).unwrap_or(after_authority.len());
+    let path_end = after_authority
+        .find(['?', '#'])
+        .unwrap_or(after_authority.len());
     let path = after_authority[..path_end].to_string();
     Some(ParsedUrl {
         origin: format!("{scheme}://{host_and_port}"),
@@ -570,7 +579,12 @@ fn remote_web_origin(canonical_host: &str, remote_url: Option<&str>) -> String {
     format!("https://{canonical_host}")
 }
 
-fn build_commit_url(host: &str, repository: &str, commit: &str, remote_url: Option<&str>) -> String {
+fn build_commit_url(
+    host: &str,
+    repository: &str,
+    commit: &str,
+    remote_url: Option<&str>,
+) -> String {
     let origin = remote_web_origin(host, remote_url);
     format!("{origin}/{repository}/commit/{commit}")
 }
@@ -610,7 +624,9 @@ fn parse_commit_path(url: &str) -> Option<CommitLink> {
 }
 
 fn url_scheme(url: &str) -> &str {
-    url.split_once("://").map(|(scheme, _)| scheme).unwrap_or("https")
+    url.split_once("://")
+        .map(|(scheme, _)| scheme)
+        .unwrap_or("https")
 }
 
 fn parse_git_route(path: &str, route: &str) -> Option<String> {
@@ -653,7 +669,9 @@ fn parse_issue_path(path: &str, pattern: &str) -> Option<(String, String)> {
     // Matches WORK_ITEM_PATH (^/org/project/_workitems/edit/id) or
     // LEGACY_WORK_ITEM_PATH (^/org/_workitems/edit/id) by segment shape.
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    let edit_at = segments.iter().position(|segment| *segment == "_workitems")?;
+    let edit_at = segments
+        .iter()
+        .position(|segment| *segment == "_workitems")?;
     if segments.get(edit_at + 1) != Some(&"edit") {
         return None;
     }
@@ -676,8 +694,7 @@ fn is_change_request_authority_of_project(canonical_key: &str, link: &ChangeRequ
     let (identity_host, _) = split_host_port(identity_host);
     let (link_host, _) = split_host_port(&link.host);
     identity_host.eq_ignore_ascii_case(&link_host)
-        || canonical_repository_key(canonical_key)
-            .is_some()
+        || canonical_repository_key(canonical_key).is_some()
             && canonical_repository_key(canonical_key)
                 .unwrap()
                 .starts_with("dev.azure.com/")
@@ -702,7 +719,8 @@ fn change_request_close_command_matches(input: &str) -> bool {
         if window[0] == "az" && window[1] == "repos" && window[2] == "pr" && window[3] == "update" {
             let after = &lower[lower.find("update").unwrap_or(0)..];
             if let Some(status_at) = after.find("--status") {
-                let tail = after[status_at + "--status".len()..].trim_start_matches(['=', ' ', '\t', '"', '\'']);
+                let tail = after[status_at + "--status".len()..]
+                    .trim_start_matches(['=', ' ', '\t', '"', '\'']);
                 if tail.starts_with("completed") || tail.starts_with("abandoned") {
                     return true;
                 }
@@ -763,7 +781,9 @@ mod tests {
     fn reads_both_hosted_url_forms() {
         let definition = definition_under_test();
         let link = definition
-            .parse_change_request_url("https://dev.azure.com/acme/platform/_git/t3code/pullrequest/17")
+            .parse_change_request_url(
+                "https://dev.azure.com/acme/platform/_git/t3code/pullrequest/17",
+            )
             .expect("link");
         assert_eq!(link.host, "dev.azure.com");
         assert_eq!(link.repository, "acme/platform/_git/t3code");
@@ -773,7 +793,9 @@ mod tests {
             "https://dev.azure.com/acme/platform/_git/t3code"
         );
         let legacy = definition
-            .parse_change_request_url("https://acme.visualstudio.com/platform/_git/t3code/pullrequest/17")
+            .parse_change_request_url(
+                "https://acme.visualstudio.com/platform/_git/t3code/pullrequest/17",
+            )
             .expect("link");
         assert_eq!(legacy.host, "acme.visualstudio.com");
         assert_eq!(legacy.repository, "platform/_git/t3code");
@@ -828,7 +850,10 @@ mod tests {
         ] {
             assert!(definition.is_change_request_reference(url), "{url}");
         }
-        assert!(!definition.is_change_request_reference("https://dev.azure.com/_git/web/pullrequest/17"));
+        assert!(
+            !definition
+                .is_change_request_reference("https://dev.azure.com/_git/web/pullrequest/17")
+        );
     }
 
     // TS: "builds a canonical browser URL from the remote ..."
@@ -882,7 +907,10 @@ mod tests {
             .parse_change_request_url("https://dev.azure.com/org-a/project/_git/web/pullrequest/42")
             .expect("link");
         for (canonical_key, remote_url) in [
-            ("ssh.dev.azure.com/v3/org-a/project/web", "git@ssh.dev.azure.com:v3/org-a/project/web"),
+            (
+                "ssh.dev.azure.com/v3/org-a/project/web",
+                "git@ssh.dev.azure.com:v3/org-a/project/web",
+            ),
             (
                 "vs-ssh.visualstudio.com/v3/org-a/project/web",
                 "git@vs-ssh.visualstudio.com:v3/org-a/project/web",
@@ -918,7 +946,11 @@ mod tests {
     #[test]
     fn recognises_ssh_clone_hosts() {
         let definition = definition_under_test();
-        for hostname in ["ssh.dev.azure.com", "vs-ssh.visualstudio.com", "dev.azure.com"] {
+        for hostname in [
+            "ssh.dev.azure.com",
+            "vs-ssh.visualstudio.com",
+            "dev.azure.com",
+        ] {
             let recognized = definition
                 .recognize_remote(hostname, hostname)
                 .expect("recognized");
@@ -946,7 +978,8 @@ mod tests {
             Some("dev.azure.com/acme/platform/_git/tool.git")
         );
         assert_eq!(
-            repository_key_from_remote("vs-ssh.visualstudio.com/v3/T3Tools/Platform/T3Code").as_deref(),
+            repository_key_from_remote("vs-ssh.visualstudio.com/v3/T3Tools/Platform/T3Code")
+                .as_deref(),
             Some("T3Tools.visualstudio.com/Platform/_git/T3Code")
         );
         for key in [
@@ -995,7 +1028,9 @@ mod tests {
     fn places_work_items_in_the_project() {
         let definition = definition_under_test();
         assert_eq!(
-            definition.issue_scope("acme/Web%20App/_git/web", None).as_deref(),
+            definition
+                .issue_scope("acme/Web%20App/_git/web", None)
+                .as_deref(),
             Some("acme/Web App")
         );
         assert_eq!(definition.issue_scope("web", None), None);
@@ -1008,7 +1043,10 @@ mod tests {
         );
         assert_eq!(
             definition
-                .issue_scope("Web%20App/_git/web", Some("acme.visualstudio.com/web/_git/web"))
+                .issue_scope(
+                    "Web%20App/_git/web",
+                    Some("acme.visualstudio.com/web/_git/web")
+                )
                 .as_deref(),
             Some("Web App")
         );
@@ -1037,11 +1075,16 @@ mod tests {
             .expect("legacy link");
         assert_eq!(legacy.host, "acme.visualstudio.com");
         assert_eq!(legacy.scope, "web app");
-        assert_eq!(legacy.scope_alias.as_deref(), Some("defaultcollection/web app"));
+        assert_eq!(
+            legacy.scope_alias.as_deref(),
+            Some("defaultcollection/web app")
+        );
         assert_eq!(legacy.key, "9");
 
         let collected = definition
-            .parse_issue_url("https://acme.visualstudio.com/DefaultCollection/Web%20App/_workitems/edit/9")
+            .parse_issue_url(
+                "https://acme.visualstudio.com/DefaultCollection/Web%20App/_workitems/edit/9",
+            )
             .expect("collected link");
         assert_eq!(collected.scope, "defaultcollection/web app");
         assert_eq!(collected.scope_alias.as_deref(), Some("web app"));
@@ -1055,29 +1098,24 @@ mod tests {
     #[test]
     fn checkout_helpers_follow_az_syntax() {
         let definition = definition_under_test();
-        assert_eq!(definition.checkout_command(42), "az repos pr checkout --id 42");
+        assert_eq!(
+            definition.checkout_command(42),
+            "az repos pr checkout --id 42"
+        );
         assert_eq!(
             definition
                 .checkout_command_argument("az repos pr checkout --id 42")
                 .as_deref(),
             Some("42")
         );
-        assert_eq!(
-            checkout_command_id("--id=42").as_deref(),
-            Some("42")
-        );
+        assert_eq!(checkout_command_id("--id=42").as_deref(), Some("42"));
         assert_eq!(checkout_command_id("-i 7").as_deref(), Some("7"));
         assert_eq!(checkout_command_id("42").as_deref(), Some("42"));
-        assert!(definition.is_change_request_close_command(
-            "az repos pr update --status completed"
-        ));
-        assert!(!definition.is_change_request_close_command(
-            "az repos pr update --title done"
-        ));
-        assert_eq!(
-            decode_url_path_segment("checkout%20(eu)"),
-            "checkout (eu)"
+        assert!(
+            definition.is_change_request_close_command("az repos pr update --status completed")
         );
+        assert!(!definition.is_change_request_close_command("az repos pr update --title done"));
+        assert_eq!(decode_url_path_segment("checkout%20(eu)"), "checkout (eu)");
         assert_eq!(decode_url_path_segment("%zz"), "%zz");
     }
 
