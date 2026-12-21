@@ -16,6 +16,8 @@ import {
 import type { RunFailure } from "./stoppedRecovery";
 import type { QueueOp } from "./taskQueue";
 import type { TeamCancel } from "./teamCancel";
+import type { TeamReturn } from "./teamReturn";
+import type { TeamSend } from "./teamSend";
 import type { WorkspaceGroupRequest } from "./types";
 
 type Settle = (
@@ -32,6 +34,8 @@ type Settle = (
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
     cancels?: ReadonlyArray<TeamCancel>;
+    returns?: ReadonlyArray<TeamReturn>;
+    sends?: ReadonlyArray<TeamSend>;
     overstepped?: boolean;
     stopRun?: boolean;
     /** Why the team chat ended the run, for the session's interrupt label. */
@@ -202,15 +206,23 @@ function GroupSessionWatcher({
     }
     const dispatched = new Set(request.dispatchedHandoffs ?? []);
     if (outcome.kind === "answered") {
+      // A member that wrote and sent nothing about a task handed to it still answers whoever
+      // asked, so the result is not lost; any other empty turn stays out of the chat.
+      const unanswered =
+        request.handoffTaskId !== undefined &&
+        outcome.sends.length === 0 &&
+        outcome.handoffs.length === 0;
       // Anything already handed out early is left out; only the rest goes with the turn's end.
       gateSettle({
         succeeded: true,
         turnMessageId: request.turnMessageId,
         handoffs: undispatchedHandoffs(calls, dispatched),
         refusedHandoffs: undispatchedRefused(calls, dispatched),
-        silent: outcome.silent,
+        silent: outcome.silent && !unanswered,
         queueOps: outcome.queueOps,
         cancels: outcome.cancels,
+        returns: outcome.returns,
+        sends: outcome.sends,
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.stopRun === true ? { stopRun: true } : {}),
         ...(outcome.stopReason === undefined ? {} : { stopReason: outcome.stopReason }),
@@ -218,9 +230,12 @@ function GroupSessionWatcher({
         worktreeBranch,
         text:
           outcome.text ||
-          (outcome.handoffs.length > 0
-            ? gt("{name} handed out work.", { name: agentName })
-            : gt("{name} finished without a written answer.", { name: agentName })),
+          // Its team_send messages are the answer; settleGroupRequest keeps this one out of the chat.
+          (outcome.sends.length > 0
+            ? ""
+            : outcome.handoffs.length > 0
+              ? gt("{name} handed out work.", { name: agentName })
+              : gt("{name} finished without a written answer.", { name: agentName })),
       });
       return;
     }

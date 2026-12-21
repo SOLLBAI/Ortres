@@ -298,6 +298,7 @@ fn pi_t3_mcp_extension_dest_path(cache_dir: &str) -> String {
 }
 
 fn materialize_source(dest: &str, source: &str) -> io::Result<String> {
+    // A missing file is stale even when its read-default would equal an empty source.
     let existing = std::fs::read_to_string(dest).ok();
     if existing.as_deref() != Some(source) {
         std::fs::write(dest, source)?;

@@ -1,18 +1,14 @@
 #![allow(dead_code)]
 //! Port of `packages/provider-cursor/src/server/CursorAccountReader.ts`.
 
+use std::future::Future;
+use std::pin::Pin;
+
+use crate::provider_cursor::server_account_cache::CursorCredentialSource;
 use crate::usage_record::UsageRecord;
 
-/// `CursorCredentialSource` (`packages/provider-cursor/src/server/accountCache.ts`) is
-/// `{ kind: "apiKey"; apiKey: string }`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CursorCredentialSource {
-    pub kind: String,
-    pub api_key: String,
-}
-
 /// `CursorAccountUsageReadResult` (`packages/provider-cursor/src/server/accountUsage.ts`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CursorAccountUsageReadResult {
     pub account_key: Option<String>,
     pub records: Vec<UsageRecord>,
@@ -20,15 +16,17 @@ pub struct CursorAccountUsageReadResult {
     pub error: Option<String>,
 }
 
+pub type CursorAccountReadFuture<'a> =
+    Pin<Box<dyn Future<Output = CursorAccountUsageReadResult> + Send + 'a>>;
+
 /// `CursorAccountReader` (`Context.Service` tagged `@ortres/provider-cursor/server/CursorAccountReader`).
-#[allow(async_fn_in_trait)]
-pub trait CursorAccountReader {
-    async fn read(
-        &self,
-        credential_source: &CursorCredentialSource,
+pub trait CursorAccountReader: Send + Sync {
+    fn read<'a>(
+        &'a self,
+        credential_source: &'a CursorCredentialSource,
         since_ms: f64,
         until_ms: f64,
-    ) -> CursorAccountUsageReadResult;
+    ) -> CursorAccountReadFuture<'a>;
 }
 
 // NOT DONE: `layer` builds the service from `makeCursorAccountUsageReader` (accountUsage.ts)
@@ -43,28 +41,29 @@ mod tests {
     struct RecordingReader;
 
     impl CursorAccountReader for RecordingReader {
-        async fn read(
-            &self,
-            credential_source: &CursorCredentialSource,
+        fn read<'a>(
+            &'a self,
+            credential_source: &'a CursorCredentialSource,
             since_ms: f64,
             until_ms: f64,
-        ) -> CursorAccountUsageReadResult {
-            CursorAccountUsageReadResult {
-                account_key: Some(format!(
-                    "{}:{since_ms}:{until_ms}",
-                    credential_source.api_key
-                )),
-                records: Vec::new(),
-                missing: false,
-                error: None,
-            }
+        ) -> CursorAccountReadFuture<'a> {
+            Box::pin(async move {
+                CursorAccountUsageReadResult {
+                    account_key: Some(format!(
+                        "{}:{since_ms}:{until_ms}",
+                        credential_source.api_key()
+                    )),
+                    records: Vec::new(),
+                    missing: false,
+                    error: None,
+                }
+            })
         }
     }
 
     #[tokio::test]
     async fn read_receives_the_credential_source_and_date_window() {
-        let credential_source = CursorCredentialSource {
-            kind: "apiKey".to_string(),
+        let credential_source = CursorCredentialSource::ApiKey {
             api_key: "cursor-key".to_string(),
         };
         let result = RecordingReader
