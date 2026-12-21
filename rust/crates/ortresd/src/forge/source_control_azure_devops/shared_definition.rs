@@ -12,7 +12,9 @@
 //! the same inputs, matching the core behaviours the tests exercise.
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 /// `KIND`.
@@ -277,14 +279,12 @@ impl Definition {
     }
 
     pub fn parse_change_request_url(&self, url: &str) -> Option<ChangeRequestLink> {
-        let link = parse_change_request_path(url)?;
+        let mut link = parse_change_request_path(url)?;
         // Servers on different ports are different servers, so a port stays in the link.
-        let (host, port) = split_host_port(&link.host);
-        if port.is_empty() {
-            return Some(link);
+        let parsed = parse_url(url)?;
+        if !url_port(url, &parsed).is_empty() {
+            link.authority = Some(parsed.host.to_lowercase());
         }
-        let mut link = link;
-        link.authority = Some(format!("{host}:{port}").to_lowercase());
         Some(link)
     }
 
@@ -591,17 +591,39 @@ fn build_commit_url(
 
 fn parse_change_request_path(url: &str) -> Option<ChangeRequestLink> {
     let parsed = parse_url(url)?;
+    let scheme = url_scheme(url).to_lowercase();
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
     let number = parse_path_number(&parsed.path, "/pullrequest/")?;
-    let repository = parse_git_route(&parsed.path, "/pullrequest/")?;
-    let host = parsed.host.clone();
-    let repository_url = format!("{}://{}/{}", url_scheme(url), host, repository);
+    let raw_repository = parse_git_route_raw(&parsed.path, "/pullrequest/")?;
+    let port = url_port(url, &parsed);
+    let origin_host = if port.is_empty() {
+        parsed.hostname.to_lowercase()
+    } else {
+        format!("{}:{port}", parsed.hostname.to_lowercase())
+    };
     Some(ChangeRequestLink {
-        host,
+        host: parsed.hostname.to_lowercase(),
         authority: None,
-        repository,
+        repository: raw_repository.to_lowercase(),
         number,
-        repository_url,
+        repository_url: format!("{scheme}://{origin_host}/{raw_repository}"),
     })
+}
+
+/// `URL.port`: empty when absent or the scheme's default.
+fn url_port(url: &str, parsed: &ParsedUrl) -> String {
+    let default = match url_scheme(url).to_lowercase().as_str() {
+        "https" => "443",
+        "http" => "80",
+        _ => "",
+    };
+    if parsed.port == default {
+        String::new()
+    } else {
+        parsed.port.clone()
+    }
 }
 
 fn parse_commit_path(url: &str) -> Option<CommitLink> {
@@ -630,6 +652,10 @@ fn url_scheme(url: &str) -> &str {
 }
 
 fn parse_git_route(path: &str, route: &str) -> Option<String> {
+    parse_git_route_raw(path, route).map(|repository| repository.to_lowercase())
+}
+
+fn parse_git_route_raw(path: &str, route: &str) -> Option<String> {
     let route_at = path.find(route)?;
     let route_path = &path[..route_at];
     let segments: Vec<&str> = route_path.split('/').filter(|s| !s.is_empty()).collect();
@@ -637,13 +663,7 @@ fn parse_git_route(path: &str, route: &str) -> Option<String> {
     if segments.len() != git_index + 2 {
         return None;
     }
-    Some(
-        segments
-            .iter()
-            .map(|segment| segment.to_lowercase())
-            .collect::<Vec<_>>()
-            .join("/"),
-    )
+    Some(segments.join("/"))
 }
 
 fn parse_path_number(path: &str, marker: &str) -> Option<u64> {
@@ -728,41 +748,17 @@ fn change_request_close_command_matches(input: &str) -> bool {
     false
 }
 
+static CHANGE_REQUEST_REFERENCE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^https://(?:dev\.azure\.com/[^/\s]+(?:/[^/\s]+)?|[^/\s]+\.visualstudio\.com(?:/DefaultCollection)?(?:/[^/\s]+)?)/_git/[^/\s]+/pullrequest/(\d+)(?:[/?#].*)?$",
+    )
+    .ok()
+});
+
 pub fn is_change_request_reference(url: &str) -> bool {
-    // CHANGE_REQUEST_REFERENCE with /i.
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return false;
-    };
-    if !scheme.eq_ignore_ascii_case("https") {
-        return false;
-    }
-    let host_end = rest.find('/').unwrap_or(rest.len());
-    let host = &rest[..host_end];
-    let path = &rest[host_end..];
-    let host_matches = if host.eq_ignore_ascii_case("dev.azure.com") {
-        let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-        segments.len() >= 3 && segments.contains(&"_git")
-    } else if host.to_lowercase().ends_with(".visualstudio.com") {
-        let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-        segments.len() >= 3 && segments.contains(&"_git")
-    } else {
-        false
-    };
-    if !host_matches {
-        return false;
-    }
-    // One leading segment may be omitted (org-less reference forms).
-    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    let Some(git_at) = segments.iter().position(|segment| *segment == "_git") else {
-        return false;
-    };
-    if git_at == 0 {
-        return false;
-    }
-    segments.get(git_at + 2) == Some(&"pullrequest")
-        && segments
-            .get(git_at + 3)
-            .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
+    CHANGE_REQUEST_REFERENCE
+        .as_ref()
+        .is_some_and(|pattern| pattern.is_match(url))
 }
 
 #[cfg(test)]
