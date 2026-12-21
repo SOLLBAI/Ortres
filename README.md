@@ -31,32 +31,51 @@ Open source, no telemetry. Ortres itself is built this way, by a team of agents 
 
 </div>
 
-## We need developers
+## 🎯 Mission
 
-**Help build the orchestration layer that turns separate AI coding harnesses into one team.**
+Ortres is an open source project to make AI coding agents work as a team.
 
-Most people run one agent at a time and pay for one big model to do everything. Ortres connects the
-harnesses you already have (Codex, Claude Code, Cursor, OpenCode, Pi and more) so they work together:
-a manager splits the job, members on different harnesses build in parallel, and each task goes to the
-cheapest agent that can do it well, including models on your own machine.
-The goal is teamwork that is faster, more reliable and costs less than one agent working alone.
-We are a small team, and we need more developers to get there.
+Today most people run one agent at a time and pay for one big model to do everything. Ortres connects
+the harnesses you already use (Codex, Claude Code, Cursor, OpenCode, Pi and more): a manager agent
+splits the job, members on different harnesses build in parallel, and each task goes to the cheapest
+agent that can do it well, including models on your own machine.
 
-| Area                    | What needs building                                                                                      |
-| ----------------------- | -------------------------------------------------------------------------------------------------------- |
-| **Team orchestration**  | Manager hand-offs, task boards, retries, and many agents working at once without getting in each other's way |
-| **Harness adapters**    | Making every harness start, stop, resume, ask for approval and report back the same way                 |
-| **Cost and efficiency** | Routing work to the right model, local models, and less memory per agent so hundreds fit on one machine |
-| **Rust rewrite**        | Porting the server to Rust for a small, fast app, split into small, fully specified issues               |
-| **Every surface**       | The same workspace on desktop, web and mobile, locally or remotely                                       |
+**Faster, more reliable and cheaper than one agent working alone.** That is the whole goal.
 
-**How to start**
+## 🤔 Why Ortres?
 
-1. Pick an issue labeled [`good first issue`](https://github.com/SOLLBAI/Ortres/labels/good%20first%20issue), [`help wanted`](https://github.com/SOLLBAI/Ortres/labels/help%20wanted) or [`difficulty: easy`](https://github.com/SOLLBAI/Ortres/labels/difficulty%3A%20easy).
-2. Comment on it so nobody else starts the same one, then open a pull request. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
-3. For anything bigger, or an idea of your own, [open an issue](https://github.com/SOLLBAI/Ortres/issues/new) so we can agree on it before you build it.
+No single harness is best at everything, and nobody should pay top-model prices for every small task.
+Ortres lets you mix them: every agent runs on the subscription or API key you already have, and the
+team decides who does what. Ortres is built the same way, by a team of agents from several platforms.
 
-Using your own coding agents for the work is welcome. That is how Ortres is built.
+## 🚀 What we are building next
+
+We are a small team, and **we need developers.** These are the most important areas:
+
+1. **Team orchestration:** manager hand-offs, task boards, retries, and many agents working at once
+   without getting in each other's way.
+2. **Harness adapters:** every harness starting, stopping, resuming, asking for approval and reporting
+   back the same way.
+3. **Cost and efficiency:** routing each task to the right model, local models first, and less memory
+   per agent so hundreds fit on one machine.
+4. **Rust rewrite:** porting the server to Rust for a small, fast app, already split into small, fully
+   specified issues.
+5. **Every surface:** the same workspace on desktop, web and mobile, locally or remotely.
+
+## 🤝 How to contribute
+
+Ortres is a community project, and we welcome developers of every level. There are many ways to help:
+
+- **Code:** pick an issue labeled [`good first issue`](https://github.com/SOLLBAI/Ortres/labels/good%20first%20issue),
+  [`help wanted`](https://github.com/SOLLBAI/Ortres/labels/help%20wanted) or
+  [`difficulty: easy`](https://github.com/SOLLBAI/Ortres/labels/difficulty%3A%20easy), comment to claim
+  it, then open a pull request.
+- **Ideas and design:** [open an issue](https://github.com/SOLLBAI/Ortres/issues/new) for anything
+  bigger, so we agree on it before you build it.
+- **Testing and feedback:** run Ortres with your own agents, report bugs, and tell us what slows your
+  team down.
+
+Using your own coding agents for the work is welcome. For details, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <br>
 
