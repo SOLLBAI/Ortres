@@ -1,6 +1,7 @@
 pub mod adapters_claude_task_output_tail;
 pub mod assistant_streaming;
 pub mod checkpoint_restore_safety;
+pub mod command_output_hub;
 pub mod command_policy;
 pub mod command_receipt_store;
 pub mod context_handoff_delivery;
