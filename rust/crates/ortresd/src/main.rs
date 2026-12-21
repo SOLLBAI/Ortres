@@ -245,6 +245,8 @@ mod preview_agent_activity;
 mod process_runner;
 #[path = "preview/server_browser_contexts.rs"]
 mod server_browser_contexts;
+#[path = "process/spawn_worker/mod.rs"]
+mod spawn_worker;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
