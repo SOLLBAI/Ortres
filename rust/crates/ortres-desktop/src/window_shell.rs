@@ -97,9 +97,9 @@ pub const MONO_FONT_FAMILY: &str = "JetBrains Mono";
 pub const FALLBACK_UI_FONT: &str = "system-ui";
 
 /// Whether `text` needs a font with full Vietnamese diacritic coverage
-/// (combining marks or precomposed Latin Extended-A letters). Inter and the
-/// system fallbacks cover both; the check flags text the shaping layer must
-/// route to those fonts rather than a Latin-only fallback.
+/// (combining marks or precomposed Latin letters). Inter and the system
+/// fallbacks cover both; the check flags text the shaping layer must route to
+/// those fonts rather than a Latin-only fallback.
 pub fn needs_vietnamese_coverage(text: &str) -> bool {
     text.chars().any(|character| {
         let code = character as u32;
@@ -109,8 +109,12 @@ pub fn needs_vietnamese_coverage(text: &str) -> bool {
             || (0x1DC0..=0x1DFF).contains(&code)
             || (0x20D0..=0x20FF).contains(&code)
             || (0xFE20..=0xFE2F).contains(&code)
-            // Latin Extended-A precomposed (includes Vietnamese vowels ă/â/ê/ô/ơ/ư and tone marks on them).
+            // Latin-1 Supplement precomposed letters (à, á, â, ã, è, é, ê, ...).
+            || (0x00C0..=0x00FF).contains(&code)
+            // Latin Extended-A precomposed (đ, ă, ...).
             || (0x0100..=0x017F).contains(&code)
+            // Latin Extended-B Vietnamese vowels (ơ, ư).
+            || (0x01A0..=0x01B0).contains(&code)
             // Latin Extended Additional (Vietnamese tone-bearing precomposed letters).
             || (0x1E00..=0x1EFF).contains(&code)
     })
@@ -350,6 +354,8 @@ mod tests {
         assert!(needs_vietnamese_coverage("Tiếng Việt"));
         assert!(needs_vietnamese_coverage("Xin chào"));
         assert!(needs_vietnamese_coverage("e\u{301}")); // combining acute
+        assert!(needs_vietnamese_coverage("ơ"));
+        assert!(needs_vietnamese_coverage("ư"));
         assert!(needs_vietnamese_coverage("đường"));
         assert!(!needs_vietnamese_coverage("Hello world"));
         assert!(!needs_vietnamese_coverage(""));
