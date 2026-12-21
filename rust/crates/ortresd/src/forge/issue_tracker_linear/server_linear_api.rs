@@ -32,6 +32,9 @@ pub struct LinearTemplateData {
 pub struct LinearTemplate {
     pub id: String,
     pub name: String,
+    pub description: Option<String>,
+    pub content: Option<String>,
+    pub has_form_fields: bool,
     pub template_data: LinearTemplateData,
 }
 

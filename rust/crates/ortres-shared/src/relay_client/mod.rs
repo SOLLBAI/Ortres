@@ -8,6 +8,8 @@
 
 use std::io;
 use std::path::Path;
+
+pub mod run_command;
 use std::process::Command;
 use std::time::Duration;
 
