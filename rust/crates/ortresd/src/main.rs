@@ -420,6 +420,7 @@ mod vcs_branch;
 mod vcs_project_config;
 mod vcs_status;
 mod vcs_write;
+mod watch_directory_replacements;
 mod webhook_deliveries;
 #[path = "scheduled_tasks/webhook_template.rs"]
 mod webhook_template;
