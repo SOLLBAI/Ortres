@@ -37,6 +37,8 @@ mod cloud {
     #[path = "environment_keys.rs"]
     pub mod environment_keys;
     pub mod pinned_runtime;
+    #[path = "pinned_runtime/published_archive.rs"]
+    pub mod published_archive;
     #[path = "relay_client_ledger.rs"]
     pub mod relay_client_ledger;
     #[path = "service_protocol.rs"]
@@ -77,6 +79,8 @@ mod forge {
     }
     pub mod ssh {
         pub mod auth;
+        #[path = "command/mod.rs"]
+        pub mod command;
         pub mod errors;
     }
     pub mod tailscale {
@@ -99,11 +103,14 @@ mod forge {
     }
     pub mod source_control_gitcafe {
         pub mod server_git_cafe_pull_request_json;
+        #[path = "server_git_cafe_pull_request_json/repository_on_host.rs"]
+        pub mod server_git_cafe_pull_request_json_repository_on_host;
         pub mod shared_icon;
     }
     pub mod source_control_tanstack_source {
         #[path = "server_tan_stack_source_listing.rs"]
         pub mod server_tan_stack_source_listing;
+        pub mod shared_definition;
         pub mod shared_icon;
     }
     pub mod source_control_github {
@@ -122,6 +129,8 @@ mod forge {
         pub mod server_git_lab_auth_status;
         #[path = "server_git_lab_merge_request_json/mod.rs"]
         pub mod server_git_lab_merge_request_json;
+        #[path = "server_git_lab_merge_request_json/effect_result.rs"]
+        pub mod server_git_lab_merge_request_json_effect_result;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
@@ -199,6 +208,8 @@ mod methods;
 mod net;
 mod no_copy_on_write;
 mod node_calls;
+#[path = "process/non_blocking_spawner.rs"]
+mod non_blocking_spawner;
 mod older_settled;
 mod orchestration_get_native_child_work;
 #[path = "auth/payload_signer.rs"]
@@ -215,6 +226,8 @@ mod project {
     pub mod git_clone_progress;
     #[path = "project_clone_tracker.rs"]
     pub mod project_clone_tracker;
+    #[path = "t3_project_file_loader.rs"]
+    pub mod t3_project_file_loader;
     pub mod worktree_container;
     #[path = "worktree_setup_tracker.rs"]
     pub mod worktree_setup_tracker;
@@ -259,6 +272,8 @@ mod provider {
     }
     #[path = "document_text.rs"]
     pub mod document_text;
+    #[path = "event_ndjson_logger/mod.rs"]
+    pub mod event_ndjson_logger;
     #[path = "project_settings_override_sweep.rs"]
     pub mod project_settings_override_sweep;
     #[path = "provider_compatibility.rs"]
@@ -308,6 +323,7 @@ mod server_activation;
 mod server_azure_cli_launcher;
 #[path = "forge/source_control_azure_devops/server_azure_dev_ops_blob_zip.rs"]
 mod server_azure_dev_ops_blob_zip;
+mod server_get_thread_inference_stop;
 #[path = "forge/source_control_github/server_git_hub_auth_status.rs"]
 mod server_git_hub_auth_status;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
@@ -352,6 +368,7 @@ mod server_environment_machine;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 mod agent_assets {
+    pub mod agent_assets_scanner;
     pub mod skill_library;
 }
 #[path = "utils/subscribe_before_snapshot.rs"]
@@ -738,6 +755,8 @@ mod server_azure_dev_ops_diff;
 mod server_diff_file_revisions;
 #[path = "forge/secret_provider_core/server_driver.rs"]
 mod server_driver;
+#[path = "forge/source_control_forgejo/server_forgejo_issue_json.rs"]
+mod server_forgejo_issue_json;
 #[path = "forge/source_control_forgejo/server_forgejo_pull_request_json.rs"]
 mod server_forgejo_pull_request_json;
 #[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
