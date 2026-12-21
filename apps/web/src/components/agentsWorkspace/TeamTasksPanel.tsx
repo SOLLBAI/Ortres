@@ -132,25 +132,15 @@ export function TeamTasksPanel({
     if (status === "stopped") return "needs-you";
     return cardOf(task)?.stage ?? boardColumn(status);
   };
-  if (assigned.length === 0) {
-    return (
-      <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
-        <div className="max-w-xs">
-          <ListChecksIcon className="mx-auto size-7 text-muted-foreground" />
-          <p className="mt-2 text-xs font-medium">
-            <T>No tasks handed out yet</T>
-          </p>
-          <p className="mt-1 text-3xs leading-relaxed text-muted-foreground">
-            {deputyName === null
-              ? gt("When the team's lead hands work to a member, it shows up here.")
-              : gt("When @{name} hands work to a member, it shows up here.", {
-                  name: deputyName,
-                })}
-          </p>
-        </div>
-      </div>
-    );
-  }
+  // An empty team still shows its board, with how cards get onto it.
+  const emptyHint =
+    assigned.length > 0
+      ? null
+      : deputyName === null
+        ? gt("No cards yet. The team's lead puts work in To do, then hands it to a member.")
+        : gt("No cards yet. @{name} puts work in To do, then hands it to a member.", {
+            name: deputyName,
+          });
 
   const byId = new Map(members.map((member) => [member.id, member]));
   const titleById = new Map(tasks.map((task) => [task.id, task.title]));
@@ -257,7 +247,9 @@ export function TeamTasksPanel({
                   "h-full rounded-full transition-[width]",
                   STATUS_PALETTE.done.dotClass,
                 )}
-                style={{ width: `${Math.round((done / assigned.length) * 100)}%` }}
+                style={{
+                  width: `${assigned.length === 0 ? 0 : Math.round((done / assigned.length) * 100)}%`,
+                }}
               />
             </div>
           </div>
@@ -315,7 +307,13 @@ export function TeamTasksPanel({
         ) : null}
       </div>
 
-      {shown.length === 0 ? (
+      {emptyHint === null ? null : (
+        <p className="flex shrink-0 items-center gap-1.5 px-3 pt-3 text-3xs text-muted-foreground">
+          <ListChecksIcon aria-hidden className="size-3.5" />
+          {emptyHint}
+        </p>
+      )}
+      {shown.length === 0 && filter !== "all" ? (
         <p className="py-8 text-center text-3xs text-muted-foreground">
           {filter === "queue" ? (
             <T>Nothing is waiting in the queue.</T>
@@ -670,7 +668,12 @@ function QueueAddForm({
             kind: "add",
             key: key.trim() === "" ? queueKeyFromTitle(task) : key.trim(),
             task,
-            ...(member === undefined ? {} : { to: [member.name] }),
+            // Left on Manual, the card waits in To do until someone hands it out.
+            ...(member !== undefined
+              ? { to: [member.name] }
+              : memberId === "any"
+                ? { to: ["any"] }
+                : {}),
             ...(excluded === undefined ? {} : { exclude: [excluded.name] }),
             ...(urgent ? { urgent: true } : {}),
             ...(afterKeys.length === 0 ? {} : { after: afterKeys }),
@@ -702,7 +705,8 @@ function QueueAddForm({
         value={memberId}
         onChange={(event) => setMemberId(event.target.value)}
       >
-        <option value="">{gt("Any member")}</option>
+        <option value="">{gt("Manual (no auto)")}</option>
+        <option value="any">{gt("Any member")}</option>
         {members.map((option) => (
           <option key={option.id} value={option.id}>
             @{option.name}
@@ -813,27 +817,35 @@ function QueueControls({
         <select
           aria-label={gt("Who may take {key}", { key })}
           className="h-6 rounded-md border border-border bg-background px-1 text-3xs"
-          value={pool ?? (excluded === undefined ? "" : `except:${excluded}`)}
+          value={
+            pool ??
+            (excluded !== undefined
+              ? `except:${excluded}`
+              : task.queue?.manual === true
+                ? ""
+                : "any")
+          }
           onChange={(event) => {
             const value = event.target.value;
             const exceptMember = value.startsWith("except:")
               ? members.find((candidate) => candidate.id === value.slice("except:".length))
               : undefined;
             const member =
-              exceptMember === undefined && value !== ""
+              exceptMember === undefined && value !== "" && value !== "any"
                 ? members.find((candidate) => candidate.id === value)
                 : undefined;
             onOps([
               {
                 kind: "edit",
                 key,
-                to: member === undefined ? [] : [member.name],
+                to: member !== undefined ? [member.name] : value === "any" ? ["any"] : [],
                 exclude: exceptMember === undefined ? [] : [exceptMember.name],
               },
             ]);
           }}
         >
-          <option value="">{gt("Any member")}</option>
+          <option value="">{gt("Manual (no auto)")}</option>
+          <option value="any">{gt("Any member")}</option>
           {members.map((member) => (
             <option key={member.id} value={member.id}>
               @{member.name}

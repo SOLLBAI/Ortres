@@ -20,6 +20,7 @@ import {
   takeQueuedTask,
   type QueueOp,
 } from "./taskQueue";
+import { withTaskCards } from "./taskCards";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
@@ -81,10 +82,12 @@ function queue(
   return { state: { ...state, tasks: [...result.tasks] }, notes: result.notes };
 }
 
+/** A queued card any free member may take, unless the test says who (see manual cards below). */
 const add = (key: string, extra: Partial<Extract<QueueOp, { kind: "add" }>> = {}): QueueOp => ({
   kind: "add",
   key,
   task: `do ${key}`,
+  ...(extra.exclude === undefined ? { to: ["any"] } : {}),
   ...extra,
 });
 
@@ -511,7 +514,7 @@ describe("the team's task queue", () => {
     const changed = queue(
       state,
       [
-        { kind: "edit", key: "build", to: [], task: "build it all" },
+        { kind: "edit", key: "build", to: ["any"], task: "build it all" },
         { kind: "send", key: "bad", to: "Fast" },
         { kind: "remove", key: "hotfix" },
         { kind: "remove", key: "gone" },
@@ -1026,5 +1029,87 @@ describe("the manager's final report", () => {
     const plain = inboxTurn(state, "lead", "team");
     expect(plain?.text).not.toContain("merge");
     expect(plain?.text).toContain("sum up instead of copying them");
+  });
+});
+
+describe("pool-first team work", () => {
+  const manual = (key: string): QueueOp => ({ kind: "add", key, task: `do ${key}` });
+
+  it("keeps a card queued without `to` in To do until someone hands it out", () => {
+    const { state } = queue(base(), [manual("plan")]);
+    const [card] = queuedTasks(state.tasks, "team");
+    expect(card?.queue?.manual).toBe(true);
+    expect(queueDispatch(state, { groupId: "team", managerId: "lead" })).toEqual([]);
+    expect(queueSummary(state, { groupId: "team", managerId: "lead" })).toContain(
+      "plan, waits for you",
+    );
+    // "any" lets the queue hand it out; `to: []` makes it manual again.
+    const any = queue(state, [{ kind: "edit", key: "plan", to: ["any"] }]).state;
+    expect(
+      queueDispatch(any, { groupId: "team", managerId: "lead" }).map((pick) => pick.agent.id),
+    ).toEqual(["fast"]);
+    const back = queue(any, [{ kind: "edit", key: "plan", to: [] }]).state;
+    expect(queueDispatch(back, { groupId: "team", managerId: "lead" })).toEqual([]);
+    // Sending it to a member hands it out.
+    const sent = queue(state, [{ kind: "send", key: "plan", to: "Slow" }]).state;
+    expect(
+      queueDispatch(sent, { groupId: "team", managerId: "lead" }).map((pick) => pick.agent.id),
+    ).toEqual(["slow"]);
+  });
+
+  it("never gives queued work to a member whose last task the user stopped", () => {
+    const { state } = queue(base(), [add("next")]);
+    const stopped = {
+      ...state,
+      tasks: [
+        {
+          id: "old",
+          agentId: "fast",
+          title: "half done",
+          status: "stopped" as const,
+          progress: 0,
+          startedAt: AT,
+          finishedAt: AT,
+          result: "",
+          assignedBy: "lead",
+        },
+        ...state.tasks,
+      ],
+    };
+    expect(
+      queueDispatch(stopped, { groupId: "team", managerId: "lead" }).map((pick) => pick.agent.id),
+    ).toEqual(["slow"]);
+  });
+
+  it("hands a pool card out by `card #N`: the member gets its text, and it leaves the pool", () => {
+    const pooled = withTaskCards(
+      queue(base(), [{ kind: "add", key: "login", task: "Fix the login form\nKeep the API." }])
+        .state,
+    );
+    const number = queuedTasks(pooled.tasks, "team")[0]?.card;
+    expect(number).toBe(1);
+    const asked = startGroupRequest(pooled, {
+      groupId: "team",
+      agentId: "lead",
+      text: "hand it out",
+      requestId: "req-lead",
+      at: AT,
+      threadId: "t-lead",
+    });
+    const handed = withTaskCards(
+      settleGroupRequest(asked, {
+        requestId: "req-lead",
+        succeeded: true,
+        text: "Handed out.",
+        handoffs: [{ to: "Fast", task: "card #1: start with the error text" }],
+        at: AT,
+        newId: ids(),
+      }),
+    );
+    expect(queuedTasks(handed.tasks, "team")).toEqual([]);
+    const task = handed.tasks.find((candidate) => candidate.agentId === "fast");
+    expect(task?.card).toBe(1);
+    expect(task?.title).toContain("Fix the login form\nKeep the API.");
+    expect(task?.title).toContain("start with the error text");
   });
 });

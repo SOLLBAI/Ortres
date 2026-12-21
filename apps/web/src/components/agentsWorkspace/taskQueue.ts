@@ -153,6 +153,20 @@ export const isWaitingInQueue = (task: WorkspaceTask): boolean =>
 
 const sameKey = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** `to: ["any"]` in a queue call: any free member may take the card. */
+const isAnyMember = (name: string) => /^(?:any|any member|anyone)$/i.test(name.trim());
+
+/**
+ * Whether the queue gives a card out by itself, from a call's `to` and `exclude`: names or "any"
+ * do; an "anyone except" list does; nothing at all leaves it manual, in the pool for a hand-out.
+ */
+function autoFrom(
+  to: ReadonlyArray<string> | undefined,
+  exclude: ReadonlyArray<string> | undefined,
+) {
+  return (to ?? []).length > 0 || (exclude ?? []).length > 0;
+}
+
 /** The member already running this work (a sent task not yet done), if any. */
 export function runningWorkOwner(
   tasks: ReadonlyArray<WorkspaceTask>,
@@ -304,8 +318,9 @@ export function applyQueueOps(
         );
         continue;
       }
-      const pool = idsOf(op.to) ?? [];
+      const pool = idsOf(op.to?.filter((name) => !isAnyMember(name))) ?? [];
       const exclude = idsOf(op.exclude) ?? [];
+      const manual = !autoFrom(op.to, op.exclude);
       const id = input.newId();
       resolveAfter.add(id);
       tasks.push({
@@ -325,6 +340,7 @@ export function applyQueueOps(
         queue: {
           groupId: input.groupId,
           key: op.key,
+          ...(manual ? { manual: true } : {}),
           ...(pool.length === 0 ? {} : { pool }),
           ...(exclude.length === 0 ? {} : { exclude }),
           ...(op.after === undefined || op.after.length === 0 ? {} : { after: op.after }),
@@ -366,15 +382,22 @@ export function applyQueueOps(
     if (op.kind === "send") {
       const [memberId] = idsOf([op.to]) ?? [];
       if (memberId === undefined) continue;
+      const { manual: _manual, ...sent } = current.queue;
       tasks[index] = {
         ...current,
-        queue: { ...current.queue, pool: [memberId], urgent: true, next: true },
+        queue: { ...sent, pool: [memberId], urgent: true, next: true },
       };
       continue;
     }
-    const pool = idsOf(op.to);
+    const pool = idsOf(op.to?.filter((name) => !isAnyMember(name)));
     const exclude = idsOf(op.exclude);
+    // A new `to` decides again whether the queue hands it out by itself: `[]` makes it manual.
+    const nextManual =
+      op.to === undefined
+        ? current.queue.manual === true && (op.exclude === undefined || op.exclude.length === 0)
+        : !autoFrom(op.to, op.exclude ?? current.queue.exclude);
     const {
+      manual: _manual,
       pool: _pool,
       exclude: _exclude,
       after: _after,
@@ -394,6 +417,7 @@ export function applyQueueOps(
       ...(op.task === undefined ? {} : { title: op.task }),
       queue: {
         ...rest,
+        ...(nextManual ? { manual: true } : {}),
         ...(nextPool.length === 0 ? {} : { pool: nextPool }),
         ...(nextExclude.length === 0 ? {} : { exclude: nextExclude }),
         ...(nextAfter.length === 0 ? {} : { after: nextAfter }),
@@ -501,6 +525,15 @@ export function queuedTasks(
  * runs (memberHeldAfterFailure). Each takes the first task it may: one named for it or for anyone,
  * never one that excludes it.
  */
+/**
+ * Whether a member's latest team task was stopped and still waits for the user (Continue, Done or
+ * a new hand-off): the queue never gives such a member new work by itself.
+ */
+function stoppedByUser(tasks: ReadonlyArray<WorkspaceTask>, agentId: string): boolean {
+  const latest = tasks.findLast((task) => task.agentId === agentId && task.queue === undefined);
+  return latest?.status === "stopped";
+}
+
 export function queueDispatch(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
   input: {
@@ -521,7 +554,8 @@ export function queueDispatch(
       agent.id !== input.managerId &&
       agent.pausedByUser !== true &&
       !busy.has(agent.id) &&
-      !memberHeldAfterFailure(state, agent),
+      !memberHeldAfterFailure(state, agent) &&
+      !stoppedByUser(state.tasks, agent.id),
   );
   const taken = new Set<string>();
   const out: Array<{ agent: WorkspaceAgent; task: WorkspaceTask }> = [];
@@ -530,6 +564,7 @@ export function queueDispatch(
   );
   const waiting = queuedTasks(state.tasks, input.groupId).filter(
     (task) =>
+      task.queue?.manual !== true &&
       unblocked(task, state.tasks) &&
       (input.handoffLimit === undefined || (task.depth ?? 1) <= input.handoffLimit) &&
       // Work a member already runs waits until it is done, not for a second member.
@@ -632,6 +667,8 @@ function leftIdle(
     );
   if (busy) return false;
   return !queuedTasks(state.tasks, groupId).some((waiting) => {
+    // A manual card reaches a member only through the manager, so it leaves the member idle.
+    if (waiting.queue?.manual === true) return false;
     const pool = waiting.queue?.pool ?? [];
     const exclude = waiting.queue?.exclude ?? [];
     return (
@@ -666,10 +703,16 @@ export function queueSummary(
       owner === undefined
         ? ""
         : ` (@${owner.name} is already doing this work; remove it with team_queue_remove)`,
+      task.card === undefined ? "" : ` = card #${task.card}`,
+      task.queue?.manual === true ? ", waits for you" : "",
     ].join("");
   };
+  const manual = waiting.some((task) => task.queue?.manual === true);
   return [
-    `Queue: ${waiting.length} task(s) waiting (${waiting.map(describe).join("; ")}). Queued work is given out automatically; don't hand it out yourself.`,
+    `Queue: ${waiting.length} task(s) waiting (${waiting.map(describe).join("; ")}).`,
+    manual
+      ? "A card that waits for you goes out only when you hand it out: team_send `@name: card #N`, or team_queue_send. The others are given out automatically; don't hand those out yourself."
+      : "Queued work is given out automatically; don't hand it out yourself.",
     stuck.length === 0
       ? ""
       : `Waiting on tasks that are not done: ${stuck.map((task) => task.queue?.key).join(", ")}.`,

@@ -32,6 +32,7 @@ import {
   type RunFailure,
 } from "./stoppedRecovery";
 import { retireSession } from "./retiredSessions";
+import { takePoolCards } from "./taskCards";
 import { CANCEL_TOOL, runCancels, type TeamCancel } from "./teamCancel";
 import { mentionedMemberIds } from "./teamChatMentions";
 import { MENTION_ALL, SEND_TOOL, runSends, type TeamSend } from "./teamSend";
@@ -2432,7 +2433,7 @@ export function settleGroupRequest(
         ]
       : []),
   ];
-  const assigned = tooDeep
+  const handedOut = tooDeep
     ? []
     : wanted
         .filter(
@@ -2457,6 +2458,8 @@ export function settleGroupRequest(
           // The work the assigner was itself asked for, so it can report back up the chain.
           ...(request.handoffTaskId === undefined ? {} : { parentTaskId: request.handoffTaskId }),
         }));
+  // `card #N` of a card waiting in the pool takes it (see takePoolCards).
+  const { taken: takenFromPool, assigned } = takePoolCards(state.tasks, handedOut, request.groupId);
   // A member answering a hand-off replies to whoever asked, like a person in a group chat.
   const handOff = state.tasks.find((task) => task.id === request.handoffTaskId);
   const askedBy = handOff?.assignedBy ?? null;
@@ -2637,31 +2640,33 @@ export function settleGroupRequest(
       ? ("idle" as const)
       : ("failed" as const);
   const settledTasks = [
-    ...base.tasks.map((task) => {
-      // A deputy's task waiting to be sent stays queued; a sent one is running.
-      const settles =
-        task.id === request.handoffTaskId
-          ? task.status === "running"
-          : task.agentId === request.agentId &&
-            (task.status === "running" ||
-              (task.status === "queued" && task.assignedBy === undefined));
-      return settles
-        ? {
-            ...task,
-            status:
-              stoppedRun || stoppedWithoutFailure
-                ? ("stopped" as const)
-                : input.succeeded
-                  ? ("completed" as const)
-                  : ("failed" as const),
-            progress: input.succeeded ? 100 : task.progress,
-            finishedAt: input.at,
-            // The partial text is work left for a taker, not this task's answer.
-            result: stoppedRun ? "" : answer,
-            ...(stoppedRun && workSoFar.trim() !== "" ? { workSoFar } : {}),
-          }
-        : task;
-    }),
+    ...base.tasks
+      .flatMap((task) => (takenFromPool.has(task.id) ? [] : [task]))
+      .map((task) => {
+        // A deputy's task waiting to be sent stays queued; a sent one is running.
+        const settles =
+          task.id === request.handoffTaskId
+            ? task.status === "running"
+            : task.agentId === request.agentId &&
+              (task.status === "running" ||
+                (task.status === "queued" && task.assignedBy === undefined));
+        return settles
+          ? {
+              ...task,
+              status:
+                stoppedRun || stoppedWithoutFailure
+                  ? ("stopped" as const)
+                  : input.succeeded
+                    ? ("completed" as const)
+                    : ("failed" as const),
+              progress: input.succeeded ? 100 : task.progress,
+              finishedAt: input.at,
+              // The partial text is work left for a taker, not this task's answer.
+              result: stoppedRun ? "" : answer,
+              ...(stoppedRun && workSoFar.trim() !== "" ? { workSoFar } : {}),
+            }
+          : task;
+      }),
     ...linkToTakeover(base.tasks, request.agentId, assigned),
   ];
   // A take-over's task finishes the failed task it replaced, so the original counts as done.
@@ -2955,7 +2960,7 @@ export function dispatchEarlyHandoffs(
         ]
       : []),
   ];
-  const assigned: ReadonlyArray<WorkspaceTask> = tooDeep
+  const handedOut: ReadonlyArray<WorkspaceTask> = tooDeep
     ? []
     : wanted
         .filter((a) => reachableIds.has(a.agentId) && !busy.includes(a))
@@ -2973,11 +2978,12 @@ export function dispatchEarlyHandoffs(
           ...(assignment.worktree === undefined ? {} : { worktree: assignment.worktree }),
           ...(request.handoffTaskId === undefined ? {} : { parentTaskId: request.handoffTaskId }),
         }));
+  const { taken: takenFromPool, assigned } = takePoolCards(state.tasks, handedOut, request.groupId);
   const linked = linkToTakeover(state.tasks, request.agentId, assigned);
   return {
     state: {
       ...state,
-      tasks: [...state.tasks, ...linked],
+      tasks: [...state.tasks.filter((task) => !takenFromPool.has(task.id)), ...linked],
       messages: {
         ...state.messages,
         [request.groupId]: [...(state.messages[request.groupId] ?? []), ...notes],
@@ -3193,6 +3199,7 @@ function teamRules(input: {
         : "A task you can do yourself, do yourself: hand part of it on only when that part is large and someone you may hand to fits it better. Finished work goes on to the next step your workflow links you to (such as a reviewer) without waiting for the manager to send it there."
     }`,
     `- To tell members something (a question, a blocker, or finished work for the next step in the workflow), call the team_send tool: @name each member who should get it${input.isDeputy ? ", or @all for every member" : "; you may mention only members you may hand work to, and whoever asked you"}. Set \`reply\` to the id shown in front of the message you answer (such as #m4f2a9c) instead of quoting it.`,
+    "- Team work lives on the team's board, never in project tasks or issues: do not use project task or issue tools for it. A manager puts the work in To do first (team_queue_add, one card per piece, with the details), then hands a card out with team_send `@name: card #N` (or team_queue_send by its key); the member gets the card's text and your line. A card queued without `to` waits for that.",
     "- Every task is a card on the team's board (card #N in your task list). To hand on, retry or review the work of a card, name it in the task as `card #N`: one member holds a card at a time. Work several members do side by side, such as variants of one thing, is a card each; never name one card for all of them.",
     "- The board follows the chat: finished work you hand with `card #N` to someone who checks it (such as a reviewer) moves the card to Checking. A reviewer approves by answering without handing it on (the card is Done), or sends it back by handing `card #N` to whoever did it, with what to fix (Working again).",
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",

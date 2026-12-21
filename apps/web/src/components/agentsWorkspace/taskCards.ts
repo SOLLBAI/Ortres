@@ -214,3 +214,38 @@ export function boardCards(
   }
   return out;
 }
+
+/**
+ * Hand-offs that name a card still waiting in the team's pool (`card #N`) take that card: the
+ * member gets the card's full text before the hand-off's own words, the task stays on the card,
+ * and the pool entry is gone, so the queue never hands the same card out again.
+ */
+export function takePoolCards(
+  tasks: ReadonlyArray<WorkspaceTask>,
+  assigned: ReadonlyArray<WorkspaceTask>,
+  groupId: string,
+): { readonly taken: ReadonlySet<string>; readonly assigned: ReadonlyArray<WorkspaceTask> } {
+  const taken = new Set<string>();
+  const out = assigned.map((task) => {
+    const number = cardReference(task.title);
+    if (number === null) return task;
+    const entry = tasks.find(
+      (candidate) =>
+        !taken.has(candidate.id) &&
+        waitingInQueue(candidate) &&
+        candidate.queue?.groupId === groupId &&
+        candidate.card === number,
+    );
+    if (entry === undefined) return task;
+    taken.add(entry.id);
+    return {
+      ...task,
+      // The member's own task text, read by its model: not UI copy.
+      // oxlint-disable-next-line t3code/no-untranslated-copy
+      title: `card #${number}: ${entry.title.trim()}\n\n${task.title.trim()}`,
+      card: number,
+      ...(entry.cardParent === undefined ? {} : { cardParent: entry.cardParent }),
+    };
+  });
+  return { taken, assigned: out };
+}
