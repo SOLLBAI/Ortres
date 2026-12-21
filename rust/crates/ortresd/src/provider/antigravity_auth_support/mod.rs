@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::type_complexity)]
 
 //! Port of `apps/server/src/provider/antigravityAuthSupport.ts` lines 1–334 (part 1 of 3).
 //!
@@ -30,7 +30,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// `ANTIGRAVITY_AUTH_STDOUT_PREFIX` (line 27–28).
@@ -43,8 +43,7 @@ pub const ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE: &str =
     "Sign in to Antigravity in Settings before you continue.";
 
 pub const MAX_AUTHORIZATION_URL_LENGTH: usize = 16_384;
-pub const MAX_BROWSER_HELPER_LINE_LENGTH: usize =
-    16_384 + 2 + 38; // max(marker, prefix) + 16384 + 2; prefix len 53 -> use computed below
+pub const MAX_BROWSER_HELPER_LINE_LENGTH: usize = 16_384 + 2 + 38; // max(marker, prefix) + 16384 + 2; prefix len 53 -> use computed below
 pub const MAX_STDOUT_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 /// `authPrefixBytes`: UTF-8 bytes of the stdout prefix (used by part 2's line reader).
@@ -81,7 +80,9 @@ pub fn decode_url(value: &str) -> Result<String, String> {
     if trimmed.contains(char::is_whitespace) {
         return Err("invalid URL".to_string());
     }
-    let (scheme, rest) = trimmed.split_once("://").ok_or_else(|| "invalid URL".to_string())?;
+    let (scheme, rest) = trimmed
+        .split_once("://")
+        .ok_or_else(|| "invalid URL".to_string())?;
     if scheme.is_empty()
         || !scheme
             .chars()
@@ -282,7 +283,9 @@ pub fn antigravity_auth_config_issue(auth: &AntigravityAuthConfig) -> Option<&'s
             if !auth.gcp_project.is_empty() && !auth.gcp_location.is_empty() {
                 None
             } else {
-                Some("Gemini Enterprise needs a GCP project and location in the Antigravity provider settings.")
+                Some(
+                    "Gemini Enterprise needs a GCP project and location in the Antigravity provider settings.",
+                )
             }
         }
         AntigravityAuthMethod::GeminiApiKey => {
@@ -298,7 +301,9 @@ pub fn antigravity_auth_config_issue(auth: &AntigravityAuthConfig) -> Option<&'s
             {
                 None
             } else {
-                Some("Agent Platform needs an API key, or a GCP project and location, in the Antigravity provider settings.")
+                Some(
+                    "Agent Platform needs an API key, or a GCP project and location, in the Antigravity provider settings.",
+                )
             }
         }
     }
@@ -446,9 +451,7 @@ pub fn antigravity_environment(
     // Put the GCP pair in settings.json because GOOGLE_API_KEY takes precedence in the environment.
     if auth.auth_method == AntigravityAuthMethod::GeminiApiKey && !auth.api_key.is_empty() {
         environment.insert("GEMINI_API_KEY".to_string(), auth.api_key.clone());
-    } else if auth.auth_method == AntigravityAuthMethod::AgentPlatform
-        && !auth.api_key.is_empty()
-    {
+    } else if auth.auth_method == AntigravityAuthMethod::AgentPlatform && !auth.api_key.is_empty() {
         environment.insert("GOOGLE_API_KEY".to_string(), auth.api_key.clone());
     }
 
@@ -478,18 +481,12 @@ pub fn antigravity_environment(
     // Each launch unpacks about 1 GB; use T3-owned temp so the driver can reclaim files after force-kill.
     let temp_directory = runtime_temp_directory.unwrap_or(&profile.temp_directory);
     environment.insert("GEMINI_HOME".to_string(), profile.gemini_home.clone());
-    environment.insert(
-        "AGY_ACP_FORCE_FILE_STORAGE".to_string(),
-        "1".to_string(),
-    );
+    environment.insert("AGY_ACP_FORCE_FILE_STORAGE".to_string(), "1".to_string());
     environment.insert(
         "AGY_ACP_CLI_DISABLE_AUTO_UPDATE".to_string(),
         "1".to_string(),
     );
-    environment.insert(
-        "AGY_CLI_DISABLE_AUTO_UPDATE".to_string(),
-        "1".to_string(),
-    );
+    environment.insert("AGY_CLI_DISABLE_AUTO_UPDATE".to_string(), "1".to_string());
     environment.insert("BROWSER".to_string(), profile.browser_command.clone());
     environment.insert("PYTHONUNBUFFERED".to_string(), "1".to_string());
     environment.insert("ELECTRON_RUN_AS_NODE".to_string(), "1".to_string());
@@ -511,7 +508,10 @@ pub struct AntigravitySkillLinkError {
 
 impl AntigravitySkillLinkError {
     pub fn message(&self) -> String {
-        format!("Could not link Antigravity user configuration at {}.", self.link)
+        format!(
+            "Could not link Antigravity user configuration at {}.",
+            self.link
+        )
     }
 }
 
@@ -524,11 +524,8 @@ impl std::fmt::Display for AntigravitySkillLinkError {
 impl std::error::Error for AntigravitySkillLinkError {}
 
 /// `antigravityUserConfigFiles` (lines 256–260).
-pub const ANTIGRAVITY_USER_CONFIG_FILES: [&[&str]; 3] = [
-    &["AGENTS.md"],
-    &["GEMINI.md"],
-    &["config", "skills.json"],
-];
+pub const ANTIGRAVITY_USER_CONFIG_FILES: [&[&str]; 3] =
+    [&["AGENTS.md"], &["GEMINI.md"], &["config", "skills.json"]];
 
 /// `AntigravityUserDirs` input for `linkAntigravityUserConfig`.
 pub struct LinkAntigravityUserConfigInput<'a> {
@@ -538,7 +535,10 @@ pub struct LinkAntigravityUserConfigInput<'a> {
 }
 
 /// The two skill directories (`antigravityUserSkillDirectories` from AntigravitySkills #1837).
-pub fn antigravity_user_skill_directories(join: &dyn Fn(&[&str]) -> String, gemini_home: &str) -> (String, String) {
+pub fn antigravity_user_skill_directories(
+    join: &dyn Fn(&[&str]) -> String,
+    gemini_home: &str,
+) -> (String, String) {
     (
         join(&[gemini_home, "antigravity", "skills"]),
         join(&[gemini_home, "skills"]),
@@ -559,24 +559,54 @@ fn join_path(parts: &[&str]) -> String {
 }
 
 /// `linkAntigravityUserConfig` (lines 263–333): private GEMINI_HOME isolates credentials/hooks/MCP; link global skills and rules from the real `~/.gemini`.
+#[allow(clippy::too_many_arguments)]
 pub async fn link_antigravity_user_config(
     input: &LinkAntigravityUserConfigInput<'_>,
     join: &dyn Fn(&[&str]) -> String,
     exists: &dyn Fn(&str) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>,
-    read_link: &dyn Fn(&str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>>,
-    remove: &dyn Fn(&str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>>,
-    make_directory: &dyn Fn(&str) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send>>,
-    symlink: &dyn Fn(&str, &str, &str) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send>>,
-    rmdir_empty: &dyn Fn(&str) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send>>,
+    read_link: &dyn Fn(
+        &str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Option<String>> + Send>,
+    >,
+    remove: &dyn Fn(
+        &str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<(), String>> + Send>,
+    >,
+    make_directory: &dyn Fn(
+        &str,
+    )
+        -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send>>,
+    symlink: &dyn Fn(
+        &str,
+        &str,
+        &str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send>>,
+    rmdir_empty: &dyn Fn(
+        &str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send>>,
 ) {
     let user_gemini = join(&[input.user_home, ".gemini"]);
     let (profile_skills, profile_gemini_skills) =
         antigravity_user_skill_directories(join, input.profile_directory);
     let (user_skills, user_gemini_skills) = antigravity_user_skill_directories(join, &user_gemini);
-    let directory_type = if input.platform == "win32" { "junction" } else { "dir" };
+    let directory_type = if input.platform == "win32" {
+        "junction"
+    } else {
+        "dir"
+    };
     let mut links: Vec<(String, String, String)> = vec![
-        (profile_skills.clone(), user_skills, directory_type.to_string()),
-        (profile_gemini_skills, user_gemini_skills, directory_type.to_string()),
+        (
+            profile_skills.clone(),
+            user_skills,
+            directory_type.to_string(),
+        ),
+        (
+            profile_gemini_skills,
+            user_gemini_skills,
+            directory_type.to_string(),
+        ),
     ];
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there instead.
     if input.platform != "win32" {
@@ -595,7 +625,7 @@ pub async fn link_antigravity_user_config(
                 if read_link(&link).await.is_some() {
                     let _ = remove(&link).await;
                 }
-                return;
+                return Ok(());
             }
             let existing_raw = read_link(&link).await;
             let existing = match &existing_raw {
@@ -612,7 +642,7 @@ pub async fn link_antigravity_user_config(
             };
             let existing = existing.filter(|value| !value.is_empty());
             if existing.as_deref() == Some(target.as_str()) {
-                return;
+                return Ok(());
             }
             if existing.is_some() {
                 remove(&link).await?;
@@ -627,7 +657,9 @@ pub async fn link_antigravity_user_config(
             })
         };
         if let Err(error) = link_one.await {
-            tracing::warn!(link = %link, target = %target, %error, "Antigravity user configuration is not linked into the profile.");
+            eprintln!(
+                "Antigravity user configuration is not linked into the profile. link={link} target={target} error={error}"
+            );
         }
     }
 }
@@ -666,22 +698,36 @@ mod tests {
             ("BROWSER".to_string(), "old".to_string()),
             ("PATH".to_string(), "/usr/bin".to_string()),
         ]);
-        let env = antigravity_environment(
-            &profile("linux"),
-            &base,
-            &ANTIGRAVITY_PERSONAL_AUTH,
-            None,
-        );
+        let env =
+            antigravity_environment(&profile("linux"), &base, &ANTIGRAVITY_PERSONAL_AUTH, None);
         assert!(!env.contains_key("GEMINI_API_KEY"));
         assert!(!env.contains_key("gemini_api_key"));
         assert_eq!(env.get("PATH").map(String::as_str), Some("/usr/bin"));
-        assert_eq!(env.get("GEMINI_HOME").map(String::as_str), Some("/tmp/profile"));
-        assert_eq!(env.get("AGY_ACP_FORCE_FILE_STORAGE").map(String::as_str), Some("1"));
-        assert_eq!(env.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str), Some("1"));
+        assert_eq!(
+            env.get("GEMINI_HOME").map(String::as_str),
+            Some("/tmp/profile")
+        );
+        assert_eq!(
+            env.get("AGY_ACP_FORCE_FILE_STORAGE").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            env.get("AGY_CLI_DISABLE_AUTO_UPDATE").map(String::as_str),
+            Some("1")
+        );
         assert_eq!(env.get("PYTHONUNBUFFERED").map(String::as_str), Some("1"));
-        assert_eq!(env.get("ELECTRON_RUN_AS_NODE").map(String::as_str), Some("1"));
-        assert_eq!(env.get("BROWSER").map(String::as_str), Some("node helper.js"));
-        assert_eq!(env.get("TMPDIR").map(String::as_str), Some("/tmp/profile/temp"));
+        assert_eq!(
+            env.get("ELECTRON_RUN_AS_NODE").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            env.get("BROWSER").map(String::as_str),
+            Some("node helper.js")
+        );
+        assert_eq!(
+            env.get("TMPDIR").map(String::as_str),
+            Some("/tmp/profile/temp")
+        );
         // Personal OAuth fakes SSH so sign-in uses --login instead of the shared keyring.
         assert_eq!(
             env.get("SSH_CONNECTION").map(String::as_str),
@@ -701,10 +747,19 @@ mod tests {
             gcp_location: "us-central1".to_string(),
         };
         let env = antigravity_environment(&profile("win32"), &base, &api_auth, None);
-        assert_eq!(env.get("GEMINI_API_KEY").map(String::as_str), Some("sk-test"));
+        assert_eq!(
+            env.get("GEMINI_API_KEY").map(String::as_str),
+            Some("sk-test")
+        );
         assert!(!env.contains_key("GOOGLE_CLOUD_PROJECT"));
-        assert_eq!(env.get("TEMP").map(String::as_str), Some("/tmp/profile/temp"));
-        assert_eq!(env.get("TMP").map(String::as_str), Some("/tmp/profile/temp"));
+        assert_eq!(
+            env.get("TEMP").map(String::as_str),
+            Some("/tmp/profile/temp")
+        );
+        assert_eq!(
+            env.get("TMP").map(String::as_str),
+            Some("/tmp/profile/temp")
+        );
         assert!(!env.contains_key("SSH_CONNECTION"));
 
         let platform_auth = AntigravityAuthConfig {
@@ -719,21 +774,45 @@ mod tests {
         let mut with_ca = profile("linux");
         with_ca.ca_bundle_path = Some("/certs/ca.pem".to_string());
         let env = antigravity_environment(&with_ca, &base, &api_auth, Some("/custom-tmp"));
-        assert_eq!(env.get("SSL_CERT_FILE").map(String::as_str), Some("/certs/ca.pem"));
+        assert_eq!(
+            env.get("SSL_CERT_FILE").map(String::as_str),
+            Some("/certs/ca.pem")
+        );
         assert_eq!(env.get("TMPDIR").map(String::as_str), Some("/custom-tmp"));
     }
 
     #[test]
     fn auth_labels_issues_and_profile_settings() {
-        assert!(antigravity_auth_uses_browser(AntigravityAuthMethod::OauthPersonal));
-        assert!(antigravity_auth_uses_browser(AntigravityAuthMethod::OauthBusiness));
-        assert!(!antigravity_auth_uses_browser(AntigravityAuthMethod::GeminiApiKey));
-        assert_eq!(antigravity_auth_label(AntigravityAuthMethod::OauthPersonal), "Google account");
-        assert_eq!(antigravity_auth_label(AntigravityAuthMethod::OauthBusiness), "Gemini Enterprise");
-        assert_eq!(antigravity_auth_label(AntigravityAuthMethod::GeminiApiKey), "Gemini API key");
-        assert_eq!(antigravity_auth_label(AntigravityAuthMethod::AgentPlatform), "Agent Platform");
+        assert!(antigravity_auth_uses_browser(
+            AntigravityAuthMethod::OauthPersonal
+        ));
+        assert!(antigravity_auth_uses_browser(
+            AntigravityAuthMethod::OauthBusiness
+        ));
+        assert!(!antigravity_auth_uses_browser(
+            AntigravityAuthMethod::GeminiApiKey
+        ));
+        assert_eq!(
+            antigravity_auth_label(AntigravityAuthMethod::OauthPersonal),
+            "Google account"
+        );
+        assert_eq!(
+            antigravity_auth_label(AntigravityAuthMethod::OauthBusiness),
+            "Gemini Enterprise"
+        );
+        assert_eq!(
+            antigravity_auth_label(AntigravityAuthMethod::GeminiApiKey),
+            "Gemini API key"
+        );
+        assert_eq!(
+            antigravity_auth_label(AntigravityAuthMethod::AgentPlatform),
+            "Agent Platform"
+        );
 
-        assert_eq!(antigravity_auth_config_issue(&ANTIGRAVITY_PERSONAL_AUTH), None);
+        assert_eq!(
+            antigravity_auth_config_issue(&ANTIGRAVITY_PERSONAL_AUTH),
+            None
+        );
         let business = AntigravityAuthConfig {
             auth_method: AntigravityAuthMethod::OauthBusiness,
             api_key: String::new(),
@@ -742,7 +821,9 @@ mod tests {
         };
         assert_eq!(
             antigravity_auth_config_issue(&business),
-            Some("Gemini Enterprise needs a GCP project and location in the Antigravity provider settings.")
+            Some(
+                "Gemini Enterprise needs a GCP project and location in the Antigravity provider settings."
+            )
         );
         let api_key_auth = AntigravityAuthConfig {
             auth_method: AntigravityAuthMethod::GeminiApiKey,
@@ -758,7 +839,9 @@ mod tests {
         };
         assert_eq!(
             antigravity_auth_config_issue(&platform_auth),
-            Some("Agent Platform needs an API key, or a GCP project and location, in the Antigravity provider settings.")
+            Some(
+                "Agent Platform needs an API key, or a GCP project and location, in the Antigravity provider settings."
+            )
         );
 
         let with_gcp = AntigravityAuthConfig {
@@ -788,26 +871,32 @@ mod tests {
             "Sign in to Antigravity in Settings before you continue."
         );
         assert_eq!(NATIVE_CLI_NO_BROWSER_PREFIX, "No browser is available here");
-        assert!(is_antigravity_sign_in_required_error(&AcpErrorSurface::Request(
-            AcpRequestError { code: -32000, error_message: "x".into() }
-        )));
-        assert!(is_antigravity_sign_in_required_error(&AcpErrorSurface::Request(
-            AcpRequestError {
+        assert!(is_antigravity_sign_in_required_error(
+            &AcpErrorSurface::Request(AcpRequestError {
+                code: -32000,
+                error_message: "x".into()
+            })
+        ));
+        assert!(is_antigravity_sign_in_required_error(
+            &AcpErrorSurface::Request(AcpRequestError {
                 code: -32603,
                 error_message: "No browser is available here: display".into(),
-            }
-        )));
-        assert!(!is_antigravity_sign_in_required_error(&AcpErrorSurface::Request(
-            AcpRequestError { code: -32603, error_message: "other".into() }
-        )));
-        assert!(is_antigravity_sign_in_required_error(&AcpErrorSurface::Transport(
-            AcpTransportError {
+            })
+        ));
+        assert!(!is_antigravity_sign_in_required_error(
+            &AcpErrorSurface::Request(AcpRequestError {
+                code: -32603,
+                error_message: "other".into()
+            })
+        ));
+        assert!(is_antigravity_sign_in_required_error(
+            &AcpErrorSurface::Transport(AcpTransportError {
                 detail: ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE.to_string(),
-            }
-        )));
-        assert!(!is_antigravity_sign_in_required_error(&AcpErrorSurface::Other(
-            serde_json::json!({})
-        )));
+            })
+        ));
+        assert!(!is_antigravity_sign_in_required_error(
+            &AcpErrorSurface::Other(serde_json::json!({}))
+        ));
         let transport = auth_support_error("detail");
         assert_eq!(transport.detail, "detail");
         assert_eq!(transport.cause, None);
@@ -819,19 +908,37 @@ mod tests {
         let upper = resolve_antigravity_instance_directories("/state", "aBc");
         assert_ne!(lower.profile, upper.profile);
         assert!(lower.profile.starts_with("/state/providers/antigravity/"));
-        assert_eq!(lower.profile.len(), "/state/providers/antigravity/".len() + 64);
-        assert_eq!(lower.runtime_temp.len(), "/state/antigravity-tmp/".len() + 12);
+        assert_eq!(
+            lower.profile.len(),
+            "/state/providers/antigravity/".len() + 64
+        );
+        assert_eq!(
+            lower.runtime_temp.len(),
+            "/state/antigravity-tmp/".len() + 12
+        );
         assert_eq!(MAX_AUTHORIZATION_URL_LENGTH, 16_384);
         assert_eq!(MAX_STDOUT_LINE_BYTES, 16_777_216);
-        assert_eq!(auth_prefix_bytes(), ANTIGRAVITY_AUTH_STDOUT_PREFIX.as_bytes());
+        assert_eq!(
+            auth_prefix_bytes(),
+            ANTIGRAVITY_AUTH_STDOUT_PREFIX.as_bytes()
+        );
         assert_eq!(max_browser_helper_line_length(), 16_384 + 53 + 2);
-        assert_eq!(decode_url("https://example.test/x").expect("url"), "https://example.test/x");
+        assert_eq!(
+            decode_url("https://example.test/x").expect("url"),
+            "https://example.test/x"
+        );
         assert!(decode_url("not a url").is_err());
         assert!(decode_url("/relative/path").is_err());
-        assert_eq!(decode_browser_helper_url("\"https://example.test\"").expect("url"), "https://example.test");
+        assert_eq!(
+            decode_browser_helper_url("\"https://example.test\"").expect("url"),
+            "https://example.test"
+        );
         assert!(decode_browser_helper_url("3").is_err());
         assert!(browser_helper_source().contains(ANTIGRAVITY_AUTH_BROWSER_MARKER));
-        assert_eq!(BROWSER_PREFLIGHT_URL, "https://example.invalid/t3-antigravity-browser-preflight");
+        assert_eq!(
+            BROWSER_PREFLIGHT_URL,
+            "https://example.invalid/t3-antigravity-browser-preflight"
+        );
         assert_eq!(quote_browser_argument("a'b"), "'a'\"'\"'b'");
         assert!(removed_environment_keys().contains("GEMINI_API_KEY"));
         assert!(removed_environment_keys().contains("CHROME_CRASHPAD_PIPE_NAME"));
