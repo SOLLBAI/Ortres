@@ -348,9 +348,12 @@ mod tests {
             "structuredContent": {"content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}]},
             "details": {"server": "t3-code", "tool": "preview_snapshot"},
         });
+        // TS: MCP unwrap clears structured; envelope keeps content without structuredContent.
         assert_eq!(
             pi_tool_output(&result, "mcp__t3-code__preview_snapshot"),
-            Some(json!("firstsecond"))
+            Some(
+                json!({"content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}]})
+            )
         );
     }
 
