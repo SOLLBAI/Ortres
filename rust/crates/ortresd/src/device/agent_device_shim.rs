@@ -24,7 +24,7 @@ pub fn quote_shell(value: &str) -> String {
 }
 
 /// agent-device 0.21.41's flags that take a value, so the launcher can find the command past them.
-pub const VALUE_FLAGS: [&str; 142] = [
+pub const VALUE_FLAGS: [&str; 141] = [
     "--activity",
     "--all",
     "--android-device-allowlist",
@@ -299,10 +299,7 @@ pub fn write_launcher(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(
-            &script_path,
-            std::fs::Permissions::from_mode(0o755),
-        );
+        let _ = std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755));
     }
     Ok(script_path)
 }
@@ -362,7 +359,11 @@ pub fn prune_agent_device_launchers(state_dir: &str, live: &HashSet<String>) {
 pub type AgentDeviceCloseOutcome = &'static str;
 
 /// What a launcher's `close` did; only a failure or timeout can leave the device claimed.
-pub fn agent_device_close_outcome(code: Option<i64>, stderr: &str, timed_out: bool) -> AgentDeviceCloseOutcome {
+pub fn agent_device_close_outcome(
+    code: Option<i64>,
+    stderr: &str,
+    timed_out: bool,
+) -> AgentDeviceCloseOutcome {
     if timed_out {
         "timed-out"
     } else if code == Some(0) {
@@ -396,16 +397,26 @@ mod tests {
     #[test]
     fn launcher_source_embeds_entry_bound_and_stale_runtime() {
         let source = launcher_source("/opt/node", "/entry.mjs", &["--udid", "booted"]);
-        assert!(source.contains(r#"const entry = "/entry.mjs";"#), "{source}");
-        assert!(source.contains(r#"const bound = ["--udid","booted"];"#), "{source}");
+        assert!(
+            source.contains(r#"const entry = "/entry.mjs";"#),
+            "{source}"
+        );
+        assert!(
+            source.contains(r#"const bound = ["--udid","booted"];"#),
+            "{source}"
+        );
         assert!(source.contains(r#"const refused = new Map([["cdp""#));
         assert!(source.contains(r#"const managed = ["connect", "disconnect", "auth", "daemon"];"#));
         assert!(source.contains(r#"--daemon-base-url"#));
-        assert!(source.contains("Call device_open first and run the agent-device command it returns."));
+        assert!(
+            source.contains("Call device_open first and run the agent-device command it returns.")
+        );
         assert!(source.contains("Ortres manages this command's connection to the device"));
         assert!(source.contains("DEVICE_IN_USE"));
         assert!(source.contains("network sandbox is blocking localhost"));
-        assert!(source.contains(r#"const child = spawn("/opt/node", [entry, ...command], { stdio: "inherit", env });"#));
+        assert!(source.contains(
+            r#"const child = spawn("/opt/node", [entry, ...command], { stdio: "inherit", env });"#
+        ));
         assert!(source.contains("\"--activity\""));
         assert!(source.contains("\"--wait\""));
         assert!(!source.contains("{entry}"));
@@ -429,7 +440,8 @@ mod tests {
         assert!(body.starts_with("#!/bin/sh\n"), "{body}");
         assert!(body.contains("export ELECTRON_RUN_AS_NODE=1"), "{body}");
         assert!(body.contains("exec '/opt/node'"), "{body}");
-        let launcher = std::fs::read_to_string(dir.join("agent-device-launcher.mjs")).expect("launcher");
+        let launcher =
+            std::fs::read_to_string(dir.join("agent-device-launcher.mjs")).expect("launcher");
         assert!(launcher.contains(r#"const bound = ["--udid","booted"];"#));
 
         let windows_dir = directory.path().join("win");
@@ -455,7 +467,11 @@ mod tests {
         let shim_dir = ensure_agent_device_shim("/entry.mjs", &state_dir, "linux", "/opt/node")
             .expect("ensure");
         assert!(shim_dir.ends_with("device/bin"), "{shim_dir}");
-        assert!(std::path::Path::new(&shim_dir).join("agent-device").exists());
+        assert!(
+            std::path::Path::new(&shim_dir)
+                .join("agent-device")
+                .exists()
+        );
 
         let bound = bind_agent_device_launcher(
             "/entry.mjs",
@@ -476,7 +492,11 @@ mod tests {
         assert!(std::path::Path::new(&bound).exists());
         assert!(!dead.exists());
         // The unbound shim survives pruning.
-        assert!(std::path::Path::new(&shim_dir).join("agent-device").exists());
+        assert!(
+            std::path::Path::new(&shim_dir)
+                .join("agent-device")
+                .exists()
+        );
     }
 
     #[test]
