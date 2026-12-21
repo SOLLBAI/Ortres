@@ -18,9 +18,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::forge::issue_tracker_linear::server_linear_api::{
-    KIND, LinearTemplate, LinearTemplateData,
-};
+use crate::forge::issue_tracker_linear::server_linear_api::{KIND, LinearTemplate};
 use crate::forge::issue_tracker_linear::shared_issue_url::LINEAR_HOST;
 
 /// `StandaloneIssueTrackerDescriptor` credential block.
@@ -833,6 +831,7 @@ fn encode_uri_component(value: &str) -> String {
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::forge::issue_tracker_linear::server_linear_api::LinearTemplateData;
 
     fn user(id: &str, display_name: &str) -> LinearUser {
         LinearUser {
