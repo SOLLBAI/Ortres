@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub mod package_command_candidates;
+pub mod paths;
 pub mod scoped;
 pub mod validate_archive_entries;
 pub mod with_cline_thinking;
