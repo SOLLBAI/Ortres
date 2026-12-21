@@ -112,6 +112,8 @@ pub mod provider_fx {
     pub mod server_acp_support;
     #[path = "server_skills.rs"]
     pub mod server_skills;
+    #[path = "server_status/mod.rs"]
+    pub mod server_status;
 }
 pub mod provider_grok {
     #[path = "server_acp_support.rs"]
