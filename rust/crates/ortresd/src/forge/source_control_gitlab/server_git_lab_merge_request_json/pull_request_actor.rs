@@ -96,15 +96,19 @@ mod tests {
         assert_eq!(actor.is_bot, Some(true));
         assert_eq!(actor.login, "dependabot[bot]");
         assert_eq!(actor.name, None);
-        assert_eq!(actor.avatar_url.as_deref(), Some("https://example.test/a.png"));
+        assert_eq!(
+            actor.avatar_url.as_deref(),
+            Some("https://example.test/a.png")
+        );
 
-        let user: PullRequestActor = serde_json::from_str(
-            r#"{"login":"ada","name":"Ada","avatarUrl":null}"#,
-        )
-        .expect("decodes");
+        let user: PullRequestActor =
+            serde_json::from_str(r#"{"login":"ada","name":"Ada","avatarUrl":null}"#)
+                .expect("decodes");
         assert_eq!(user.is_bot, None);
         assert_eq!(user.name.as_deref(), Some("Ada"));
-        assert!(serde_json::from_str::<PullRequestActor>(r#"{"name":"Ada","avatarUrl":null}"#).is_err());
+        assert!(
+            serde_json::from_str::<PullRequestActor>(r#"{"name":"Ada","avatarUrl":null}"#).is_err()
+        );
     }
 
     #[test]
@@ -121,7 +125,8 @@ mod tests {
             assert_eq!(PullRequestCheckStatus::from_str(value), Some(status));
             assert_eq!(status.as_str(), value);
             assert_eq!(
-                serde_json::from_str::<PullRequestCheckStatus>(&format!("\"{value}\"")).expect("decode"),
+                serde_json::from_str::<PullRequestCheckStatus>(&format!("\"{value}\""))
+                    .expect("decode"),
                 status
             );
         }
@@ -151,7 +156,17 @@ mod tests {
         let encoded = serde_json::to_string(&check).expect("encodes");
         assert!(encoded.contains(r#""status":"success""#), "{encoded}");
         assert!(!encoded.contains("required"), "{encoded}");
-        assert!(serde_json::from_str::<PullRequestCheck>(r#"{"name":"x","status":"bogus","description":null,"url":null}"#).is_err());
-        assert!(serde_json::from_str::<PullRequestCheck>(r#"{"status":"success","description":null,"url":null}"#).is_err());
+        assert!(
+            serde_json::from_str::<PullRequestCheck>(
+                r#"{"name":"x","status":"bogus","description":null,"url":null}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<PullRequestCheck>(
+                r#"{"status":"success","description":null,"url":null}"#
+            )
+            .is_err()
+        );
     }
 }
