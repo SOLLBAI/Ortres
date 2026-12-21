@@ -53,13 +53,15 @@ pub fn is_missing_executable(error: &Value) -> bool {
 // macOS's EBADARCH, which Node has no name for: the binary is built for another CPU.
 pub const BAD_CPU_TYPE_ERRNO: i64 = -86;
 
+type ResolveExecutableFn =
+    Arc<dyn Fn(&str, &str, &HashMap<String, String>) -> Option<String> + Send + Sync>;
+
 /// Host slices this file reads (`HostProcess` + `SpawnExecutableResolution`).
 pub struct HostServices {
     pub platform: String,
     pub architecture: String,
     pub environment: HashMap<String, String>,
-    pub resolve_executable:
-        Arc<dyn Fn(&str, &str, &HashMap<String, String>) -> Option<String> + Send + Sync>,
+    pub resolve_executable: ResolveExecutableFn,
 }
 
 /// `unavailableInstallHint` (lines 360–380).
@@ -89,12 +91,14 @@ pub async fn unavailable_install_hint(
 }
 
 /// `probeFailureHint` (lines 383–394).
-pub fn probe_failure_hint(
-    executable: &str,
-    version_args: &[String],
-    cause: &Value,
-) -> String {
-    let command = format!("`{}`", std::iter::once(executable.to_string()).chain(version_args.iter().cloned()).collect::<Vec<_>>().join(" "));
+pub fn probe_failure_hint(executable: &str, version_args: &[String], cause: &Value) -> String {
+    let command = format!(
+        "`{}`",
+        std::iter::once(executable.to_string())
+            .chain(version_args.iter().cloned())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     let outcome = if is_vcs_process_timeout_error(cause) {
         format!(
             "timed out after {}ms",
@@ -191,24 +195,24 @@ pub struct DiscoveryContext {
     pub repository_name_with_owner: String,
 }
 
+type RemoteRefinementArgsFn = Arc<dyn Fn(&DiscoveryContext) -> Vec<String> + Send + Sync>;
+type ProbeEnvFn =
+    Arc<dyn Fn(&[String], &HashMap<String, String>) -> HashMap<String, String> + Send + Sync>;
+type RefineUnknownRemoteFn = Arc<
+    dyn for<'a> Fn(UnknownRemoteRefinementInput<'a>) -> Option<Option<SourceControlProviderInfo>>
+        + Send
+        + Sync,
+>;
+
 /// A CLI discovery spec's refinement surface (subset of part 1's spec union).
 pub struct CliRefinementSpec {
     pub kind: String,
     pub executable: String,
     pub auth_args: Vec<String>,
-    pub remote_refinement_args:
-        Option<Arc<dyn Fn(&DiscoveryContext) -> Vec<String> + Send + Sync>>,
-    pub probe_env: Option<
-        Arc<dyn Fn(&[String], &HashMap<String, String>) -> HashMap<String, String> + Send + Sync>,
-    >,
+    pub remote_refinement_args: Option<RemoteRefinementArgsFn>,
+    pub probe_env: Option<ProbeEnvFn>,
     pub probe_timeout_ms: Option<u64>,
-    pub refine_unknown_remote: Option<
-        Arc<
-            dyn Fn(UnknownRemoteRefinementInput<'_>) -> Option<Option<SourceControlProviderInfo>>
-                + Send
-                + Sync,
-        >,
-    >,
+    pub refine_unknown_remote: Option<RefineUnknownRemoteFn>,
 }
 
 pub fn is_cli_remote_refinement_spec(spec_has_refine: bool, spec_type: &str) -> bool {
@@ -252,10 +256,9 @@ pub async fn refine_with_spec_cli(
     context: &DiscoveryContext,
     environment: &HashMap<String, String>,
 ) -> Result<Option<SourceControlProviderInfo>, RefineError> {
-    let refine = spec
-        .refine_unknown_remote
-        .as_ref()
-        .expect("caller checked CLI refinement spec");
+    let Some(refine) = spec.refine_unknown_remote.as_ref() else {
+        return Ok(None);
+    };
     let args = spec
         .remote_refinement_args
         .as_ref()
@@ -284,11 +287,7 @@ pub async fn refine_with_spec_cli(
             exit_code: output.exit_code,
         }),
     };
-    match refine(UnknownRemoteRefinementInput {
-        cwd,
-        context,
-        auth,
-    }) {
+    match refine(UnknownRemoteRefinementInput { cwd, context, auth }) {
         None => Err(RefineError::Unanswered(UnknownRemoteUnanswered)),
         Some(provider) => Ok(provider),
     }
@@ -388,7 +387,9 @@ mod tests {
     #[tokio::test]
     async fn unavailable_hint_rewrites_wrong_cpu_on_darwin() {
         let wrong_cpu = spawn_error(BAD_CPU_TYPE_ERRNO);
-        let hint = unavailable_install_hint(&host("darwin", "arm64"), "gh", "Install gh.", &wrong_cpu).await;
+        let hint =
+            unavailable_install_hint(&host("darwin", "arm64"), "gh", "Install gh.", &wrong_cpu)
+                .await;
         assert_eq!(
             hint,
             "`/resolved/gh` is built for another CPU architecture, so this arm64 machine cannot run it. Remove or replace it. Install gh."
@@ -399,7 +400,13 @@ mod tests {
             "Install gh."
         );
         assert_eq!(
-            unavailable_install_hint(&host("darwin", "arm64"), "gh", "Install gh.", &spawn_error(-2)).await,
+            unavailable_install_hint(
+                &host("darwin", "arm64"),
+                "gh",
+                "Install gh.",
+                &spawn_error(-2)
+            )
+            .await,
             "Install gh."
         );
         assert_eq!(BAD_CPU_TYPE_ERRNO, -86);
@@ -410,7 +417,14 @@ mod tests {
         let h = host("linux", "x64");
         let timeout = serde_json::json!({ "_tag": "VcsProcessTimeoutError", "timeoutMs": 5000 });
         assert_eq!(
-            failed_probe_hint(&h, "gh", &["--version".to_string()], "Install gh.", &timeout).await,
+            failed_probe_hint(
+                &h,
+                "gh",
+                &["--version".to_string()],
+                "Install gh.",
+                &timeout
+            )
+            .await,
             "`gh --version` timed out after 5000ms. Check the `gh` that the server's PATH resolves."
         );
         let exit = serde_json::json!({ "_tag": "VcsProcessExitError", "exitCode": 2 });
@@ -420,7 +434,14 @@ mod tests {
         );
         // Missing executable keeps the install hint.
         assert_eq!(
-            failed_probe_hint(&h, "gh", &["--version".to_string()], "Install gh.", &spawn_error(-2)).await,
+            failed_probe_hint(
+                &h,
+                "gh",
+                &["--version".to_string()],
+                "Install gh.",
+                &spawn_error(-2)
+            )
+            .await,
             "Install gh."
         );
         assert_eq!(
@@ -452,31 +473,32 @@ mod tests {
         let env: HashMap<String, String> = HashMap::new();
 
         // Auth runs and cannot answer -> Unanswered.
-        let process: ProcessRunFn = Arc::new(|operation, args, cwd, env, allow_non_zero, timeout_ms, max_bytes| {
-            assert_eq!(operation, "source-control.discovery.refine-unknown-remote");
-            assert_eq!(args, ["auth", "status"]);
-            assert_eq!(cwd, "/ws");
-            assert_eq!(env, None);
-            assert!(allow_non_zero);
-            assert_eq!(timeout_ms, DEFAULT_PROBE_TIMEOUT_MS);
-            assert_eq!(max_bytes, REMOTE_REFINEMENT_MAX_BYTES);
-            Box::pin(async {
-                Ok(ProcessRunOutput {
-                    stdout: "signed in".to_string(),
-                    stderr: String::new(),
-                    exit_code: 0,
+        let process: ProcessRunFn = Arc::new(
+            |operation, args, cwd, env, allow_non_zero, timeout_ms, max_bytes| {
+                assert_eq!(operation, "source-control.discovery.refine-unknown-remote");
+                assert_eq!(args, ["auth", "status"]);
+                assert_eq!(cwd, "/ws");
+                assert_eq!(env, None);
+                assert!(allow_non_zero);
+                assert_eq!(timeout_ms, DEFAULT_PROBE_TIMEOUT_MS);
+                assert_eq!(max_bytes, REMOTE_REFINEMENT_MAX_BYTES);
+                Box::pin(async {
+                    Ok(ProcessRunOutput {
+                        stdout: "signed in".to_string(),
+                        stderr: String::new(),
+                        exit_code: 0,
+                    })
                 })
-            })
-        });
+            },
+        );
         let error = refine_with_spec_cli(&spec, &process, "/ws", &context, &env)
             .await
             .expect_err("unanswered");
         assert!(matches!(error, RefineError::Unanswered(_)));
 
         // Missing executable is swallowed (auth = None) and the refinement decides.
-        let missing_process: ProcessRunFn = Arc::new(|_, _, _, _, _, _, _| {
-            Box::pin(async move { Err(spawn_error(-2)) })
-        });
+        let missing_process: ProcessRunFn =
+            Arc::new(|_, _, _, _, _, _, _| Box::pin(async move { Err(spawn_error(-2)) }));
         let refined = refine_with_spec_cli(&spec, &missing_process, "/ws", &context, &env)
             .await
             .expect("swallowed");
@@ -522,7 +544,13 @@ mod tests {
             }
         })
         .await;
-        assert_eq!(verdict.provider.as_ref().map(|provider| provider.id.as_str()), Some("github-1"));
+        assert_eq!(
+            verdict
+                .provider
+                .as_ref()
+                .map(|provider| provider.id.as_str()),
+            Some("github-1")
+        );
         assert!(!verdict.settled);
 
         // All answer null -> settled null verdict.
