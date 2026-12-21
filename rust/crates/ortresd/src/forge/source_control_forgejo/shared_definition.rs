@@ -214,7 +214,11 @@ impl Definition {
     // A server's identity includes its port, so the link carries it.
     pub fn parse_change_request_url(&self, url: &str) -> Option<ChangeRequestLink> {
         let parsed = parse_url(url)?;
-        let segments: Vec<&str> = parsed.path.split('/').filter(|s| !s.is_empty()).collect();
+        let segments: Vec<&str> = parsed
+            .pathname
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .collect();
         if segments.len() < 4 || segments[segments.len() - 2] != "pulls" {
             return None;
         }
@@ -249,7 +253,11 @@ impl Definition {
         if !known && !is_forgejo_host(&parsed.hostname) {
             return None;
         }
-        let segments: Vec<&str> = parsed.path.split('/').filter(|s| !s.is_empty()).collect();
+        let segments: Vec<&str> = parsed
+            .pathname
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .collect();
         if segments.len() < 4 || segments[segments.len() - 2] != "issues" {
             return None;
         }
@@ -285,7 +293,11 @@ impl Definition {
 
     pub fn parse_commit_url(&self, url: &str) -> Option<CommitLink> {
         let parsed = parse_url(url)?;
-        let segments: Vec<&str> = parsed.path.split('/').filter(|s| !s.is_empty()).collect();
+        let segments: Vec<&str> = parsed
+            .pathname
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .collect();
         if segments.len() < 4 || segments[segments.len() - 2] != "commit" {
             return None;
         }
@@ -314,7 +326,7 @@ impl Definition {
     pub fn repository_url_from_page(&self, url: &str, known: bool) -> Option<String> {
         let parsed = parse_url(url)?;
         // A mount path may itself contain `src/branch/`, so a `.git` path is always the clone URL.
-        if parsed.path.trim_end_matches('/').ends_with(".git") {
+        if parsed.pathname.trim_end_matches('/').ends_with(".git") {
             return None;
         }
         let repository_url = repository_url_from_page_path(&parsed);
@@ -455,10 +467,8 @@ impl Definition {
         let Some(web) = resolved_web_url(identity.web_url.as_deref()) else {
             return is_change_request_on_project_host(identity, link);
         };
-        let mount_segments: Vec<&str> = trim_slashes(&web.pathname)
-            .split('/')
-            .filter(|s| !s.is_empty())
-            .collect();
+        let mount_path = trim_slashes(&web.pathname);
+        let mount_segments: Vec<&str> = mount_path.split('/').filter(|s| !s.is_empty()).collect();
         let mount = if mount_segments.len() > 2 {
             mount_segments[..mount_segments.len() - 2].join("/")
         } else {
@@ -541,7 +551,11 @@ fn remote_web_origin(host: &str, remote_url: Option<&str>) -> String {
 
 fn repository_url_from_page_path(parsed: &ParsedUrl) -> Option<String> {
     // REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u
-    let segments: Vec<&str> = parsed.path.split('/').filter(|s| !s.is_empty()).collect();
+    let segments: Vec<&str> = parsed
+        .pathname
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
     // Find the first src/{branch,tag,commit}/<x> with at least 2 repo segments before it.
     for index in 2..segments.len() {
         if segments[index] == "src"
