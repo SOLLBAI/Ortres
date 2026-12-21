@@ -16,8 +16,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub mod paths;
 pub mod package_command_candidates;
+pub mod paths;
 
 /// `ACP_REGISTRY_URL` (line 63).
 pub const ACP_REGISTRY_URL: &str =
