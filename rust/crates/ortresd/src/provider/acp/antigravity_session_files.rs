@@ -169,9 +169,10 @@ pub fn file_url_to_path(uri: &str) -> Option<String> {
         }
         format!("/{path}")
     };
-    let mut decoded = percent_decode(&without_authority)?;
+    let decoded = percent_decode(&without_authority)?;
     #[cfg(windows)]
-    {
+    let decoded = {
+        let mut decoded = decoded;
         let bytes = decoded.as_bytes();
         if bytes.len() >= 3
             && bytes[0] == b'/'
@@ -180,7 +181,8 @@ pub fn file_url_to_path(uri: &str) -> Option<String> {
         {
             decoded.remove(0);
         }
-    }
+        decoded
+    };
     Some(decoded)
 }
 
