@@ -160,7 +160,6 @@ pub mod server_handoff_budget;
 pub mod server_harness_memory_limit;
 #[path = "provider_muse/server_item_presentation.rs"]
 pub mod server_item_presentation;
-pub mod server_sdk;
 #[path = "provider_acp_registry/server_m3_native_acp.rs"]
 pub mod server_m3_native_acp;
 #[path = "provider_pi/server_mcp_injection.rs"]
@@ -181,6 +180,8 @@ pub mod server_notification;
 pub mod server_opencode_acp;
 #[path = "provider_pi/server_rpc.rs"]
 pub mod server_rpc;
+#[path = "provider_muse/server_sdk.rs"]
+pub mod server_sdk;
 #[path = "provider_acp/server_session_config.rs"]
 pub mod server_session_config;
 #[path = "provider_pi/server_status.rs"]

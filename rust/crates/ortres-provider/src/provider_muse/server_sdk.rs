@@ -13,8 +13,8 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+
 use std::pin::Pin;
-use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -78,6 +78,17 @@ pub struct MuseSdkHost {
     pub close: Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>,
 }
 
+impl std::fmt::Debug for MuseSdkHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MuseSdkHost")
+            .field("granted_capabilities", &self.granted_capabilities)
+            .field("muse_home", &self.muse_home)
+            .field("stderr_tail", &"<fn>")
+            .field("close", &"<fn>")
+            .finish()
+    }
+}
+
 pub fn make_muse_environment(environment: &HashMap<String, String>) -> HashMap<String, String> {
     let mut next: HashMap<String, String> = environment
         .iter()
@@ -91,8 +102,8 @@ pub fn make_muse_environment(environment: &HashMap<String, String>) -> HashMap<S
 pub fn muse_verbatim_path(path: &str) -> String {
     if path.starts_with(r"\\?\") {
         path.to_string()
-    } else if path.starts_with("\\\\") {
-        format!(r"\\?\UNC\{}", &path[2..])
+    } else if let Some(rest) = path.strip_prefix("\\\\") {
+        format!(r"\\?\UNC\{rest}")
     } else {
         format!(r"\\?\{path}")
     }
@@ -119,19 +130,25 @@ pub fn muse_workspace_root(path: &str, platform: &str) -> String {
     muse_verbatim_path(&canonical)
 }
 
-pub fn windows_environment_value(environment: &HashMap<String, String>, name: &str) -> Option<String> {
+pub fn windows_environment_value(
+    environment: &HashMap<String, String>,
+    name: &str,
+) -> Option<String> {
     environment
         .iter()
         .find(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
         .map(|(_, value)| value.clone())
 }
 
+/// Executable-resolution slice for `muse_launch`.
+pub type ResolveExecutableFn = dyn Fn(&str, &str, &HashMap<String, String>) -> Option<String>;
+
 /// Resolve Windows launchers with PATHEXT and run .cmd/.bat under cmd.exe; SDK spawn has no shell.
 pub fn muse_launch(
     binary_path: &str,
     platform: &str,
     environment: &HashMap<String, String>,
-    resolve_executable: &dyn Fn(&str, &str, &HashMap<String, String>) -> Option<String>,
+    resolve_executable: &ResolveExecutableFn,
 ) -> MuseLaunch {
     if platform != "win32" {
         return MuseLaunch {
@@ -155,7 +172,12 @@ pub fn muse_launch(
     });
     // /d prevents AutoRun stdout; bare @ preserves quoted paths that cmd /c would unquote.
     let args = if resolved.contains(' ') || resolved.contains('\t') {
-        vec!["/d".to_string(), "/c".to_string(), "@".to_string(), resolved]
+        vec![
+            "/d".to_string(),
+            "/c".to_string(),
+            "@".to_string(),
+            resolved,
+        ]
     } else {
         vec![
             "/d".to_string(),
@@ -252,9 +274,7 @@ pub struct InitializeSchema {
 }
 
 /// `spawnMspConnection` equivalent injected into `createMuseSdkHost`.
-pub type SpawnMuseFn = Arc<
-    dyn Fn(MuseSpawnInput) -> SpawnedMuseConnection + Send + Sync,
->;
+pub type SpawnMuseFn = Arc<dyn Fn(MuseSpawnInput) -> SpawnedMuseConnection + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MuseSpawnInput {
@@ -266,16 +286,12 @@ pub struct MuseSpawnInput {
 }
 
 /// Owns cleanup before the handshake, even if initialize never replies.
-pub async fn create_muse_sdk_host<F, Fut>(
+pub async fn create_muse_sdk_host(
     options: MuseSdkHostOptions,
     spawn: SpawnMuseFn,
     initialize_params: Value,
     startup_timeout_ms: Option<u64>,
-) -> Result<MuseSdkHost, MuseSdkError>
-where
-    F: FnOnce(&Value) -> Fut,
-    Fut: Future<Output = Result<InitializeResult, String>>,
-{
+) -> Result<MuseSdkHost, MuseSdkError> {
     let _ = initialize_params;
     let _ = startup_timeout_ms;
     let launch = options.launch.clone().unwrap_or(MuseLaunch {
@@ -334,22 +350,28 @@ fn current_environment() -> HashMap<String, String> {
     std::env::vars().collect()
 }
 
+/// Env-trampoline launch slice.
+pub type EnvTrampolineFn = dyn Fn(&str, &[String], Option<&str>) -> MuseLaunch;
+
 /// `createMuseSdkHostEffect` (lines 227–260): resolves the launch, routes cwd through env on Linux.
 pub async fn create_muse_sdk_host_effect(
     options: MuseSdkHostOptions,
     platform: &str,
     supports_env_chdir: bool,
-    env_trampoline: &dyn Fn(&str, &[String], Option<&str>) -> MuseLaunch,
+    env_trampoline: &EnvTrampolineFn,
     spawn: SpawnMuseFn,
     initialize_params: Value,
-    resolve_executable: &dyn Fn(&str, &str, &HashMap<String, String>) -> Option<String>,
+    resolve_executable: &ResolveExecutableFn,
 ) -> Result<MuseSdkHost, MuseSdkError> {
     let native = match &options.launch {
         Some(launch) => launch.clone(),
         None => muse_launch(
             &options.binary_path,
             platform,
-            options.environment.as_ref().unwrap_or(&current_environment()),
+            options
+                .environment
+                .as_ref()
+                .unwrap_or(&current_environment()),
             resolve_executable,
         ),
     };
@@ -393,7 +415,12 @@ mod tests {
     fn serve_args_and_initialize_params() {
         assert_eq!(
             muse_serve_args(Some(true), None, None),
-            ["serve", "--disable-shell", "--disable-write", "--no-session-log"]
+            [
+                "serve",
+                "--disable-shell",
+                "--disable-write",
+                "--no-session-log"
+            ]
         );
         assert_eq!(
             muse_serve_args(Some(true), Some(true), None),
@@ -410,8 +437,14 @@ mod tests {
         let params = muse_initialize_params(false);
         assert_eq!(params["clientInfo"]["name"], serde_json::json!("t3_code"));
         assert_eq!(params["clientInfo"]["version"], serde_json::json!("1"));
-        assert_eq!(params["capabilities"]["requestedCapabilities"], serde_json::json!(["sessionMcp"]));
-        assert_eq!(muse_initialize_params(true)["capabilities"]["requestedCapabilities"], serde_json::json!([]));
+        assert_eq!(
+            params["capabilities"]["requestedCapabilities"],
+            serde_json::json!(["sessionMcp"])
+        );
+        assert_eq!(
+            muse_initialize_params(true)["capabilities"]["requestedCapabilities"],
+            serde_json::json!([])
+        );
     }
 
     #[test]
@@ -424,18 +457,27 @@ mod tests {
         let made = make_muse_environment(&env);
         assert!(!made.contains_key("META_API_KEY"));
         assert!(!made.contains_key("meta_api_key"));
-        assert_eq!(made.get("MUSE_NO_AUTO_UPDATE").map(String::as_str), Some("1"));
+        assert_eq!(
+            made.get("MUSE_NO_AUTO_UPDATE").map(String::as_str),
+            Some("1")
+        );
         assert_eq!(made.get("PATH").map(String::as_str), Some("/usr/bin"));
     }
 
     #[test]
     fn verbatim_paths_and_windows_env_lookup() {
         assert_eq!(muse_verbatim_path(r"\\?\C:\ws"), r"\\?\C:\ws");
-        assert_eq!(muse_verbatim_path(r"\\server\share\ws"), r"\\?\UNC\server\share\ws");
+        assert_eq!(
+            muse_verbatim_path(r"\\server\share\ws"),
+            r"\\?\UNC\server\share\ws"
+        );
         assert_eq!(muse_verbatim_path("C:\\ws"), r"\\?\C:\ws");
         let env: HashMap<String, String> =
             HashMap::from([("systemroot".to_string(), "C:\\Windows".to_string())]);
-        assert_eq!(windows_environment_value(&env, "SystemRoot").as_deref(), Some("C:\\Windows"));
+        assert_eq!(
+            windows_environment_value(&env, "SystemRoot").as_deref(),
+            Some("C:\\Windows")
+        );
         assert_eq!(windows_environment_value(&env, "ComSpec"), None);
     }
 
@@ -449,28 +491,36 @@ mod tests {
 
         let env: HashMap<String, String> =
             HashMap::from([("SystemRoot".to_string(), "C:\\Windows".to_string())]);
-        let resolve = |_: &str, _: &str, _: &HashMap<String, String>| Some("C:\\tools\\muse.cmd".to_string());
+        let resolve =
+            |_: &str, _: &str, _: &HashMap<String, String>| Some("C:\\tools\\muse.cmd".to_string());
         let shim = muse_launch("muse", "win32", &env, &resolve);
         assert_eq!(shim.command, r"C:\Windows\System32\cmd.exe");
         assert_eq!(shim.args, ["/d", "/c", r"C:\tools\muse.cmd"]);
 
-        let spaced = muse_launch("muse", "win32", &env, &|_: &str, _: &str, _: &HashMap<String, String>| {
-            Some("C:\\My Tools\\muse.cmd".to_string())
-        });
-        assert_eq!(
-            spaced.args,
-            ["/d", "/c", "@", r"C:\My Tools\muse.cmd"]
+        let spaced = muse_launch(
+            "muse",
+            "win32",
+            &env,
+            &|_: &str, _: &str, _: &HashMap<String, String>| {
+                Some("C:\\My Tools\\muse.cmd".to_string())
+            },
         );
+        assert_eq!(spaced.args, ["/d", "/c", "@", r"C:\My Tools\muse.cmd"]);
 
-        let metachars = muse_launch("muse", "win32", &env, &|_: &str, _: &str, _: &HashMap<String, String>| {
-            Some("C:\\tools\\muse&x.cmd".to_string())
-        });
+        let metachars = muse_launch(
+            "muse",
+            "win32",
+            &env,
+            &|_: &str, _: &str, _: &HashMap<String, String>| {
+                Some("C:\\tools\\muse&x.cmd".to_string())
+            },
+        );
         assert_eq!(metachars.args[2], r"C:\tools\muse^&x.cmd");
     }
 
     #[tokio::test]
     async fn create_host_rejects_unsupported_envelope_and_closes() {
-        let closed = Arc::new(std::sync::atomic::atomic::AtomicBool::new(false));
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let closed_clone = Arc::clone(&closed);
         let spawn: SpawnMuseFn = Arc::new(move |input| {
             assert_eq!(input.shutdown_timeout_ms, 10_000);
@@ -490,7 +540,7 @@ mod tests {
                         closed_inner.store(true, std::sync::atomic::Ordering::SeqCst);
                     })
                 }),
-                stderr_tail: Arc::new(|| Vec::new()),
+                stderr_tail: Arc::new(Vec::new),
             }
         });
         let error = create_muse_sdk_host(
