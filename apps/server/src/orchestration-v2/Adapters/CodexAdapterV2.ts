@@ -1716,6 +1716,7 @@ const CODEX_DIRECT_ONLY_T3_TOOLS = [
   "team_handoff",
   "team_send",
   "team_cancel",
+  "team_task_return",
   "team_queue_add",
   "team_queue_edit",
   "team_queue_remove",

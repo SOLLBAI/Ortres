@@ -16,6 +16,7 @@ import {
 import type { RunFailure } from "./stoppedRecovery";
 import type { QueueOp } from "./taskQueue";
 import type { TeamCancel } from "./teamCancel";
+import type { TeamReturn } from "./teamReturn";
 import type { TeamSend } from "./teamSend";
 import type { WorkspaceGroupRequest } from "./types";
 
@@ -33,6 +34,7 @@ type Settle = (
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
     cancels?: ReadonlyArray<TeamCancel>;
+    returns?: ReadonlyArray<TeamReturn>;
     sends?: ReadonlyArray<TeamSend>;
     overstepped?: boolean;
     stopRun?: boolean;
@@ -219,6 +221,7 @@ function GroupSessionWatcher({
         silent: outcome.silent && !unanswered,
         queueOps: outcome.queueOps,
         cancels: outcome.cancels,
+        returns: outcome.returns,
         sends: outcome.sends,
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.stopRun === true ? { stopRun: true } : {}),

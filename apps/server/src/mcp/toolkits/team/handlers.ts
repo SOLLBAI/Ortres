@@ -18,6 +18,8 @@ import {
   handoffDuplicateRefusal,
   handoffRefusal,
   cancelRefusal,
+  missingCardRefusal,
+  returnRefusal,
   handoffTargetRefusal,
   managerIdOf,
   memberForThread,
@@ -487,7 +489,9 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
 const send = Effect.fn("team.send")(function* (input: {
   readonly message: string;
   readonly reply?: string | undefined;
+  readonly tasks?: ReadonlyArray<{ readonly card: number; readonly to: string }> | undefined;
 }) {
+  const cardTasks = input.tasks ?? [];
   const refusal = yield* Effect.gen(function* () {
     const caller = yield* readCaller();
     if (caller.caller === undefined) return "team_send does nothing outside a team chat.";
@@ -498,6 +502,13 @@ const send = Effect.fn("team.send")(function* (input: {
     if (doc === null || member === null) {
       return "This session is not a member of a team, so team_send did nothing.";
     }
+    const missing = missingCardRefusal(
+      doc,
+      member.group,
+      "hand",
+      cardTasks.map((entry) => entry.card),
+    );
+    if (missing !== null) return missing;
     if (input.reply === undefined) return null;
     const raw = doc.messages?.[member.group.id];
     const messages = Array.isArray(raw)
@@ -516,7 +527,11 @@ const send = Effect.fn("team.send")(function* (input: {
   );
   if (refusal !== null) return yield* invalid(refusal);
   // `@name: what to do` lines hand out work like team_handoff, with the rest as a shared brief.
-  const { tasks } = teamSendTasks(input.message);
+  // Board cards by number go out like `@name: card #N` lines, the message as their brief.
+  const tasks = [
+    ...teamSendTasks(input.message).tasks,
+    ...cardTasks.map((entry) => ({ to: entry.to, task: `card #${entry.card}: ${input.message}` })),
+  ];
   if (tasks.length > 0) {
     const taskRefusal = yield* handoffCheck("team_send", tasks);
     if (taskRefusal !== null) return yield* invalid(taskRefusal);
@@ -527,6 +542,33 @@ const send = Effect.fn("team.send")(function* (input: {
   return {
     message:
       "Posted to the team chat when your turn ends; every member you mentioned and may reach is told. End your turn unless you have more to do.",
+  };
+});
+
+const taskReturn = Effect.fn("team.taskReturn")(function* (input: {
+  readonly cards: ReadonlyArray<number>;
+  readonly reason: string;
+}) {
+  const refusal = yield* Effect.gen(function* () {
+    const caller = yield* readCaller();
+    if (caller.caller === undefined) return "team_task_return does nothing outside a team chat.";
+    const store = yield* TeamWorkspaceService.TeamWorkspaceService;
+    const result = yield* store.get({ projectId: caller.caller.projectId });
+    const doc = parseTeamDocument(result.state);
+    const member = doc === null ? null : memberForThread(doc, caller.caller.id);
+    if (doc === null || member === null) {
+      return "This session is not a member of a team, so team_task_return did nothing.";
+    }
+    return returnRefusal(doc, member.group, member.agent.id, input.cards);
+  }).pipe(
+    Effect.orElseSucceed(
+      () => "team_task_return did nothing because the team workspace could not be read.",
+    ),
+  );
+  if (refusal !== null) return yield* invalid(refusal);
+  const cards = input.cards.map((card) => `card #${card}`).join(", ");
+  return {
+    message: `${cards} go back to To do when your turn ends: anyone still running on them is stopped, the work so far stays on the card, and the group is told why. Hand them out again with team_send \`tasks\`.`,
   };
 });
 
@@ -561,6 +603,7 @@ const handlers = {
   team_handoff: McpToolAccess.actsAsCaller(handoff),
   team_send: McpToolAccess.actsAsCaller(send),
   team_cancel: McpToolAccess.actsAsCaller(cancel),
+  team_task_return: McpToolAccess.actsAsCaller(taskReturn),
   team_queue_add: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const refusal = yield* queueRefusal();

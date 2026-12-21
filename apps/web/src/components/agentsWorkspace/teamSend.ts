@@ -5,6 +5,8 @@ export interface TeamSend {
   readonly message: string;
   /** The short id of the message it answers (teamMessageRef), as the agent wrote it. */
   readonly reply?: string;
+  /** Board cards it hands out by number, one member each. */
+  readonly tasks?: ReadonlyArray<{ readonly card: number; readonly to: string }>;
 }
 
 // Harnesses name MCP tools differently: "t3-code.team_send", "mcp__t3-code__team_send",
@@ -16,11 +18,30 @@ export function runSends(view: SessionTurnView, runId: string): ReadonlyArray<Te
   return (view.turnItems ?? []).flatMap((item): ReadonlyArray<TeamSend> => {
     if (item.runId !== runId || item.type !== "dynamic_tool" || item.status === "failed") return [];
     if (!SEND_TOOL.test(item.toolName ?? "")) return [];
-    const input = (item.input ?? {}) as { readonly message?: unknown; readonly reply?: unknown };
+    const input = (item.input ?? {}) as {
+      readonly message?: unknown;
+      readonly reply?: unknown;
+      readonly tasks?: unknown;
+    };
     const message = typeof input.message === "string" ? input.message.trim() : "";
     if (message === "") return [];
     const reply = typeof input.reply === "string" ? input.reply.trim() : "";
-    return [reply === "" ? { message } : { message, reply }];
+    const tasks = Array.isArray(input.tasks)
+      ? input.tasks.flatMap((entry: unknown) => {
+          const { card, to } = (entry ?? {}) as { readonly card?: unknown; readonly to?: unknown };
+          const name = typeof to === "string" ? to.replace(/^@/, "").trim() : "";
+          return typeof card === "number" && Number.isInteger(card) && card > 0 && name !== ""
+            ? [{ card, to: name }]
+            : [];
+        })
+      : [];
+    return [
+      {
+        message,
+        ...(reply === "" ? {} : { reply }),
+        ...(tasks.length === 0 ? {} : { tasks }),
+      },
+    ];
   });
 }
 

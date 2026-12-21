@@ -7,6 +7,8 @@ import {
   buildMemberBrief,
   cancelRefusal,
   handoffDuplicateRefusal,
+  missingCardRefusal,
+  returnRefusal,
   handoffRefusal,
   handoffTargetRefusal,
   planTasks,
@@ -539,5 +541,49 @@ describe("the manager cancels a member's run", () => {
     expect(cancelRefusal(doc, group, "m", ["Nobody"])).toContain("not a member you can cancel");
     expect(cancelRefusal(doc, group, "m", ["Manager"])).toContain("not a member you can cancel");
     expect(cancelRefusal(doc, group, "m", ["Worker", "Other"])).toContain("Other has no run going");
+  });
+});
+
+describe("board cards handed out and returned by number", () => {
+  const onCard = (
+    id: string,
+    agentId: string,
+    card: number,
+    extra: Partial<TeamDocument["tasks"][number]> = {},
+  ) => ({
+    id,
+    agentId,
+    title: "Fix the login",
+    status: "running" as const,
+    progress: 0,
+    startedAt: at,
+    finishedAt: null,
+    result: "",
+    card,
+    ...extra,
+  });
+
+  it("refuses a card that is not on the team's board", () => {
+    const doc = baseDoc({ tasks: [onCard("t1", "w", 3)] });
+    expect(missingCardRefusal(doc, group, "hand", [3])).toBe(null);
+    expect(missingCardRefusal(doc, group, "hand", [3, 9])).toContain("card #9 is not on");
+  });
+
+  it("lets only the manager return a card a member holds, not one already in To do", () => {
+    const doc = baseDoc({
+      tasks: [
+        onCard("t1", "w", 3),
+        onCard("t2", "o", 4, { returned: true, status: "completed" }),
+        onCard("q1", "m", 5, {
+          status: "queued",
+          queue: { groupId: group.id, key: "later" } as never,
+        }),
+      ],
+    });
+    expect(returnRefusal(doc, group, "m", [3])).toBe(null);
+    expect(returnRefusal(doc, group, "w", [3])).toBe("Only the team manager can return a card.");
+    expect(returnRefusal(doc, group, "m", [4])).toContain("already in To do");
+    expect(returnRefusal(doc, group, "m", [5])).toContain("already in To do");
+    expect(returnRefusal(doc, group, "m", [8])).toContain("card #8 is not on");
   });
 });

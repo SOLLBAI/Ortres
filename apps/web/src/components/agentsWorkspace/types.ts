@@ -179,6 +179,8 @@ export interface WorkspaceTask {
   readonly result: string;
   /** A stopped task's partial text, kept apart from `result` (which only holds an answer). */
   readonly workSoFar?: string;
+  /** Taken back to To do by the manager or the user (team_task_return): nobody is on its card. */
+  readonly returned?: boolean;
   /** The agent (the deputy) that handed this task to `agentId`; absent for the user's requests. */
   readonly assignedBy?: string;
   /** How many rounds deep this task is from the user's message (the team's round limit). */

@@ -12,6 +12,7 @@ import {
   SendIcon,
   StarIcon,
   Trash2Icon,
+  Undo2Icon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -90,6 +91,7 @@ export function TeamTasksPanel({
   environmentId,
   onSendTask,
   onCompleteTask,
+  onReturnTask,
   onQueueOps,
   managerId = null,
   readOnly = false,
@@ -110,6 +112,8 @@ export function TeamTasksPanel({
   onSendTask: (task: WorkspaceTask) => void;
   /** Marks a running or stopped task as completed so a stuck member is unblocked. */
   onCompleteTask?: ((task: WorkspaceTask) => void) | undefined;
+  /** Takes a card back from its member to To do, so it can go to someone else. */
+  onReturnTask?: ((task: WorkspaceTask) => void) | undefined;
   /** The user's queue edits; the same QueueOps the manager's tools apply. */
   onQueueOps?: ((ops: ReadonlyArray<QueueOp>) => void) | undefined;
   /** The team's manager; it does not take queue tasks. */
@@ -129,7 +133,7 @@ export function TeamTasksPanel({
     task.card === undefined ? undefined : cards?.get(task.card);
   const columnOf = (task: WorkspaceTask): BoardColumn => {
     const status = displayStatus(task, stoppedTaskIds);
-    if (status === "stopped") return "needs-you";
+    if (status === "stopped" && task.returned !== true) return "needs-you";
     return cardOf(task)?.stage ?? boardColumn(status);
   };
   // An empty team still shows its board, with how cards get onto it.
@@ -199,7 +203,9 @@ export function TeamTasksPanel({
       task={task}
       environmentId={environmentId}
       // A queued task is held by the manager until a member takes it.
-      owner={isWaitingInQueue(task) ? null : (byId.get(task.agentId) ?? null)}
+      owner={
+        isWaitingInQueue(task) || task.returned === true ? null : (byId.get(task.agentId) ?? null)
+      }
       poolNames={(task.queue?.pool ?? []).flatMap((id) => {
         const name = byId.get(id)?.name;
         return name === undefined ? [] : [name];
@@ -212,6 +218,11 @@ export function TeamTasksPanel({
       dependsOnTitles={(task.dependsOn ?? []).map((id) => titleById.get(id) ?? id)}
       onSend={readOnly || isWaitingInQueue(task) ? undefined : () => onSendTask(task)}
       onComplete={readOnly || onCompleteTask === undefined ? undefined : () => onCompleteTask(task)}
+      onReturn={
+        readOnly || onReturnTask === undefined || task.card === undefined || task.returned === true
+          ? undefined
+          : () => onReturnTask(task)
+      }
       queueControls={
         onQueueOps === undefined || readOnly || !isWaitingInQueue(task) ? undefined : (
           <QueueControls
@@ -410,6 +421,7 @@ function TaskCard({
   dependsOnTitles,
   onSend,
   onComplete,
+  onReturn,
   queueControls,
 }: {
   /** The board card the task stands for, when it has one. */
@@ -430,6 +442,8 @@ function TaskCard({
   dependsOnTitles: ReadonlyArray<string>;
   onSend: (() => void) | undefined;
   onComplete?: (() => void) | undefined;
+  /** Takes the card back to To do; absent where it cannot be. */
+  onReturn?: (() => void) | undefined;
   /** The user's edit buttons for a task still waiting in the queue. */
   queueControls?: ReactNode;
 }) {
@@ -545,7 +559,8 @@ function TaskCard({
         </div>
       </div>
       {(task.status === "queued" && onSend !== undefined) ||
-      ((shownStatus === "running" || shownStatus === "stopped") && onComplete !== undefined) ? (
+      ((shownStatus === "running" || shownStatus === "stopped") && onComplete !== undefined) ||
+      (shownStatus !== "completed" && shownStatus !== "queued" && onReturn !== undefined) ? (
         <div className="mt-1.5 flex flex-wrap justify-end gap-1">
           {task.status === "queued" && onSend !== undefined ? (
             <Button
@@ -567,6 +582,17 @@ function TaskCard({
             >
               <CircleCheckIcon className="size-3" />
               <T>Mark done</T>
+            </Button>
+          ) : null}
+          {shownStatus !== "completed" && shownStatus !== "queued" && onReturn !== undefined ? (
+            <Button
+              aria-label={gt("Take this card back to To do")}
+              size="xs"
+              variant="outline"
+              onClick={onReturn}
+            >
+              <Undo2Icon className="size-3" />
+              <T>Return</T>
             </Button>
           ) : null}
         </div>

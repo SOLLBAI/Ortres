@@ -205,6 +205,7 @@ import {
   type WorkspaceSaveScheduler,
 } from "./workspaceSave";
 import { applyTeamCancels, type TeamCancel } from "./teamCancel";
+import { TEAM_CARD_RETURNED_REASON, returnTeamCards, type TeamReturn } from "./teamReturn";
 import type { TeamSend } from "./teamSend";
 import { withTaskCards } from "./taskCards";
 import { isTeamHeldSinceStart, startupHoldScope, teamStartupHold } from "./teamStartupHold";
@@ -2475,6 +2476,8 @@ export function useAgentsWorkspace(input: {
         queueOps?: ReadonlyArray<QueueOp>;
         /** The run's team_cancel calls. */
         cancels?: ReadonlyArray<TeamCancel>;
+        /** The run's team_task_return calls. */
+        returns?: ReadonlyArray<TeamReturn>;
         /** The run's team_send messages. */
         sends?: ReadonlyArray<TeamSend>;
         /** A take-over turn edited files or committed instead of handing the work on. */
@@ -2669,16 +2672,28 @@ export function useAgentsWorkspace(input: {
       }
       // The manager's team_cancel calls end those members' runs now that its turn is over. They
       // apply first, so work it cancels and queues again in one reply is not refused as running.
-      const cancelled =
-        outcome.succeeded && running !== undefined && (outcome.cancels ?? []).length > 0
-          ? applyTeamCancels(current, {
+      // team_task_return takes cards back first; members still running on them stop like cancels.
+      const returned =
+        outcome.succeeded && running !== undefined && (outcome.returns ?? []).length > 0
+          ? returnTeamCards(current, {
               groupId: running.groupId,
-              managerId: running.agentId,
-              cancels: outcome.cancels ?? [],
+              returns: outcome.returns ?? [],
+              by: current.agents.find((agent) => agent.id === running.agentId)?.name ?? "",
               at: nowIso(),
               newId,
             })
-          : { state: current, stop: [], held: [] };
+          : { state: current, cancels: [] };
+      const allCancels = [...(outcome.cancels ?? []), ...returned.cancels];
+      const cancelled =
+        outcome.succeeded && running !== undefined && allCancels.length > 0
+          ? applyTeamCancels(returned.state, {
+              groupId: running.groupId,
+              managerId: running.agentId,
+              cancels: allCancels,
+              at: nowIso(),
+              newId,
+            })
+          : { state: returned.state, stop: [], held: [] };
       const staleRunningIds =
         existing === undefined
           ? []
@@ -2961,6 +2976,62 @@ export function useAgentsWorkspace(input: {
       if (result.groupId !== null) dispatchQueue(result.groupId);
     },
     [dispatchQueue, hookInput.environmentId, releaseGroupRequest],
+  );
+
+  /**
+   * The user's Return on a board card: takes the card back to To do (see returnTeamCards). A
+   * member still running on it stops like a manager's team_cancel, keeping its work so far.
+   */
+  const returnTeamCard = useCallback(
+    (taskId: string) => {
+      const current = stateRef.current;
+      const task = current.tasks.find((candidate) => candidate.id === taskId);
+      const groupId = current.agents.find((agent) => agent.id === task?.agentId)?.groupId;
+      const group = current.groups.find((candidate) => candidate.id === groupId);
+      if (task?.card === undefined || group === undefined) return;
+      const at = nowIso();
+      const returned = returnTeamCards(current, {
+        groupId: group.id,
+        returns: [{ cards: [task.card], reason: "" }],
+        by: null,
+        at,
+        newId,
+      });
+      if (returned.state === current) return;
+      const managerId = group.deputyId;
+      const cancelled =
+        returned.cancels.length > 0 && managerId != null
+          ? applyTeamCancels(returned.state, {
+              groupId: group.id,
+              managerId,
+              cancels: returned.cancels.map((cancel) => ({
+                ...cancel,
+                reason: TEAM_CARD_RETURNED_REASON,
+              })),
+              at,
+              newId,
+            })
+          : { state: returned.state, stop: [], held: [] };
+      stateRef.current = cancelled.state;
+      writeState.current(cancelled.state);
+      for (const target of cancelled.stop) {
+        if (target.threadId === undefined) continue;
+        void interruptThreadTurnRef.current({
+          environmentId: hookInput.environmentId as never,
+          input: { threadId: target.threadId as never, reason: TEAM_CANCEL_STOP_REASON },
+        });
+      }
+      for (const target of cancelled.held) {
+        const work = target.interrupted;
+        if (work === undefined) continue;
+        settleGroupSessionRequestRef.current(target.id, {
+          succeeded: false,
+          text: work.workSoFar,
+          status: work.status,
+        });
+      }
+    },
+    [hookInput.environmentId],
   );
 
   /**
@@ -3415,6 +3486,7 @@ export function useAgentsWorkspace(input: {
     retireOrphanedGroupRequest,
     isDeliveringRequest,
     completeTeamTask,
+    returnTeamCard,
     dispatchEarlyHandoffs,
     startQueuedTurn,
     cancelQueuedTurn,

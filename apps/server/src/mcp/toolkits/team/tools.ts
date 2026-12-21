@@ -64,6 +64,23 @@ const TeamSendTool = Tool.make("team_send", {
         description: "The id of the message this answers, such as `m4f2a9c`.",
       }),
     ),
+    tasks: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          card: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999_999 })).annotate({
+            description: "The card's number on the team board (card #N).",
+          }),
+          to: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
+            description: "The member who takes it, exactly as in the team roster.",
+          }),
+        }),
+      )
+        .check(Schema.isMinLength(1), Schema.isMaxLength(20))
+        .annotate({
+          description:
+            "Board cards to hand out with this message, one member per card. Each member gets the card's own text (and the work so far, if someone stopped or returned it) with your message, and the card moves to Working. Refused if a card is not on the board or someone else holds it.",
+        }),
+    ),
   }),
   success: Schema.Struct({ message: Schema.String }),
   failure: OrchestratorMcpFailure,
@@ -79,6 +96,36 @@ const TeamSendTool = Tool.make("team_send", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
+
+const TeamTaskReturnTool = Tool.make("team_task_return", {
+  description:
+    "Team manager only: take board cards back from the members holding them, so they can go to someone else: for a member that is stuck, keeps failing, or is wrong for the work. A member still running on the card is stopped when your turn ends; the work so far is kept on the card; the card goes back to To do with nobody on it and waits for you. Hand it out again with team_send `tasks`. The group sees your reason. Outside a team chat it does nothing.",
+  parameters: Schema.Struct({
+    cards: Schema.Array(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999_999 })).annotate({
+        description: "A card's number on the team board (card #N).",
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+    reason: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)).annotate({
+      description: "Why, in one sentence; the group sees it.",
+    }),
+  }),
+  success: Schema.Struct({ message: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    TeamWorkspaceService.TeamWorkspaceService,
+  ],
+})
+  .annotate(Tool.Title, "Return team cards to To do")
+  // It changes nothing on disk itself; the team chat stops the runs and moves the cards.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
@@ -125,7 +172,7 @@ const QueueTo = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
 ).annotate({
   description:
-    'Who the queue gives it to by itself, by roster name exactly as in the roster. Left out or empty: nobody; the card waits in To do until you hand it out (team_send `@name: card #N`, team_queue_send) or the user does. `["any"]`: the first member that is free takes it. One name: only that member takes it, as soon as it is free. Several names: the first of them that is free.',
+    'Who the queue gives it to by itself, by roster name exactly as in the roster. Left out or empty: nobody; the card waits in To do until you hand it out (team_send `tasks: [{ card: N, to: name }]`, team_queue_send) or the user does. `["any"]`: the first member that is free takes it. One name: only that member takes it, as soon as it is free. Several names: the first of them that is free.',
 });
 const QueueExclude = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
@@ -151,7 +198,7 @@ const QueueResult = Schema.Struct({ message: Schema.String });
 
 const TeamQueueAddTool = Tool.make("team_queue_add", {
   description:
-    "Team manager only: put the team's work on its board, in To do, one card per piece of work, each with everything a member needs. This is where team work starts: plan the cards first, then hand each out: by key with team_queue_send, or with team_send `@name: card #N` once your queue summary shows its number. Without `to`, a card waits for you to hand it out. With `to`, the queue hands it out by itself whenever a matching member is free: urgent ones first, then in order, once the cards it waits for are done. The member's reply comes back to you.",
+    "Team manager only: put the team's work on its board, in To do, one card per piece of work, each with everything a member needs. This is where team work starts: plan the cards first, then hand each out: by key with team_queue_send, or with team_send `tasks: [{ card: N, to: name }]` once your queue summary shows its number. Without `to`, a card waits for you to hand it out. With `to`, the queue hands it out by itself whenever a matching member is free: urgent ones first, then in order, once the cards it waits for are done. The member's reply comes back to you.",
   parameters: Schema.Struct({
     tasks: Schema.Array(
       Schema.Struct({
@@ -458,6 +505,7 @@ export const TeamToolkit = Toolkit.make(
   TeamHandoffTool,
   TeamSendTool,
   TeamCancelTool,
+  TeamTaskReturnTool,
   TeamQueueAddTool,
   TeamQueueEditTool,
   TeamQueueRemoveTool,
