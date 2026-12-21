@@ -1,3 +1,4 @@
+pub mod agent_device_shim;
 pub mod agent_device_target;
 pub mod device_actions;
 pub mod device_host;
