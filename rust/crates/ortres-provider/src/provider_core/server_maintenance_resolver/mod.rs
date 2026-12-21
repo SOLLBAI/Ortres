@@ -370,7 +370,7 @@ pub fn make_manual_only_provider_maintenance_capabilities(
         update_command: None,
         platform: None,
         env: None,
-        latest_version: input.has_lookup.then_some(Some(None)),
+        latest_version: input.has_lookup.then_some(None),
         has_lookup: input.has_lookup,
     });
     capabilities.install_path = input.install_path;
@@ -633,7 +633,7 @@ mod tests {
             manual_command: Some("npm i -g @openai/codex@latest".to_string()),
         });
         assert_eq!(manual.update, None);
-        assert_eq!(manual.latest_version, Some(Some(None)));
+        assert_eq!(manual.latest_version, Some(None));
         assert_eq!(manual.lookup_latest_version, Some(()));
         assert_eq!(manual.install_path.as_deref(), Some("/opt/codex"));
         assert_eq!(
