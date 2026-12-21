@@ -71,6 +71,8 @@ mod diff_contents;
 mod file_search;
 mod forge {
     pub mod source_control_core {
+        #[path = "server_discovery/mod.rs"]
+        pub mod server_discovery;
         pub mod server_driver;
         pub mod server_issue_tracker_host;
         pub mod server_merge_message;
