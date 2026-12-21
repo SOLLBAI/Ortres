@@ -154,6 +154,9 @@ mod forge {
         pub mod server_vikunja_api;
         pub mod shared_issue_url;
     }
+    pub mod secret_provider_definitions {
+        pub mod registry;
+    }
     pub mod secret_provider_onepassword {
         pub mod shared_definition;
     }
