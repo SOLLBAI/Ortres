@@ -46,6 +46,7 @@ pub mod keybinding_matching;
 pub mod keyed_coalescing_worker;
 pub mod keyed_lock;
 pub mod logging;
+pub mod managed_policy_file;
 pub mod markdown_frontmatter;
 pub mod markdown_github_alerts;
 pub mod markdown_list_indentation;
