@@ -48,7 +48,11 @@ pub struct CustomModel {
 pub struct ServerProviderModel {
     pub slug: String,
     pub name: String,
-    #[serde(rename = "subProvider", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "subProvider",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub sub_provider: Option<String>,
     #[serde(rename = "isCustom")]
     pub is_custom: bool,
@@ -60,21 +64,27 @@ pub struct ServerProviderModel {
 /// `createModelCapabilities` output shape (`@ortres/shared/model`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelCapabilities {
-    #[serde(rename = "optionDescriptors", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "optionDescriptors",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub option_descriptors: Vec<Value>,
 }
 
 pub fn create_model_capabilities(option_descriptors: Vec<Value>) -> ModelCapabilities {
-    ModelCapabilities {
-        option_descriptors,
-    }
+    ModelCapabilities { option_descriptors }
 }
 
 /// `ServerProviderSubProvider`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerProviderSubProvider {
     pub name: String,
-    #[serde(rename = "unavailableReason", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "unavailableReason",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub unavailable_reason: Option<String>,
 }
 
@@ -109,7 +119,11 @@ pub struct ServerProviderDraft {
     pub status: String,
     pub auth: ServerProviderAuth,
     pub message: Option<String>,
-    #[serde(rename = "subProviders", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "subProviders",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub sub_providers: Option<Vec<ServerProviderSubProvider>>,
     #[serde(rename = "supportsTextGeneration")]
     pub supports_text_generation: bool,
@@ -320,7 +334,11 @@ pub fn build_initial_fx_provider_snapshot(
 
 /// `ChildProcessSpawner.spawn` equivalent: returns stdout + exit code.
 pub type SpawnFn = Arc<
-    dyn Fn(String, Vec<String>, Option<String>) -> Pin<Box<dyn Future<Output = Result<SpawnOutput, SpawnError>> + Send>>
+    dyn Fn(
+            String,
+            Vec<String>,
+            Option<String>,
+        ) -> Pin<Box<dyn Future<Output = Result<SpawnOutput, SpawnError>> + Send>>
         + Send
         + Sync,
 >;
@@ -371,7 +389,10 @@ fn resolve_spawn(
     _environment: &HashMap<String, String>,
 ) -> (String, Vec<String>) {
     // resolveSpawnCommand handles Windows `.cmd` shims; the injected spawner receives the base command.
-    (command.to_string(), args.iter().map(|arg| (*arg).to_string()).collect())
+    (
+        command.to_string(),
+        args.iter().map(|arg| (*arg).to_string()).collect(),
+    )
 }
 
 /// `readFxCli` (lines 171–182): stdout of a successful run, or None; timeout via AUTH_TIMEOUT.
@@ -383,12 +404,7 @@ pub async fn read_fx_cli(
     cwd: Option<&str>,
     timeout: std::time::Duration,
 ) -> Option<String> {
-    match tokio::time::timeout(
-        timeout,
-        run_fx_cli(spawn, settings, args, environment, cwd),
-    )
-    .await
-    {
+    match tokio::time::timeout(timeout, run_fx_cli(spawn, settings, args, environment, cwd)).await {
         Ok(Ok(output)) if output.code == 0 => Some(output.stdout),
         _ => None,
     }
@@ -500,13 +516,15 @@ pub fn read_fx_configured_backends(
     read_file: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<String> {
     // fx keeps its profile in `FX_HOME` when set, else `~/.fx`.
-    let fx_home = environment.get("FX_HOME").map(|value| value.trim().to_string());
-    let home = environment.get("HOME").map(|value| value.trim().to_string());
+    let fx_home = environment
+        .get("FX_HOME")
+        .map(|value| value.trim().to_string());
+    let home = environment
+        .get("HOME")
+        .map(|value| value.trim().to_string());
     let profile = match (fx_home, home) {
         (Some(value), _) if !value.is_empty() => Some(value),
-        (_, Some(home)) if !home.is_empty() => {
-            Some(format!("{home}/.fx"))
-        }
+        (_, Some(home)) if !home.is_empty() => Some(format!("{home}/.fx")),
         _ => None,
     };
     let Some(profile) = profile else {
@@ -533,8 +551,12 @@ pub fn read_fx_configured_backends(
 fn is_valid_fx_provider_id(id: &str) -> bool {
     // /^[A-Za-z][\w-]*$/
     let mut chars = id.chars();
-    chars.next().is_some_and(|first| first.is_ascii_alphabetic())
-        && chars.all(|character| character.is_ascii_alphanumeric() || character == '_' || character == '-')
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic())
+        && chars.all(|character| {
+            character.is_ascii_alphanumeric() || character == '_' || character == '-'
+        })
         && !id.is_empty()
 }
 
@@ -549,7 +571,8 @@ pub async fn probe_fx_backend(
     let mut env = environment.clone();
     env.insert("FX_PROVIDER".to_string(), backend.id.clone());
     env.insert("FX_MODEL".to_string(), FX_DEFAULT_MODEL_SLUG.to_string());
-    let status_text = read_fx_cli(spawn, settings, &["status", "--json"], &env, None, timeout).await;
+    let status_text =
+        read_fx_cli(spawn, settings, &["status", "--json"], &env, None, timeout).await;
     let status = status_text.as_deref().and_then(decode_fx_status);
     let auth_status = fx_auth(status.as_ref().and_then(|status| status.auth.as_deref())).status;
     let signed_in = if auth_status == "unknown" {
@@ -757,9 +780,10 @@ pub async fn check_fx_provider_status(
         .iter()
         .filter(|backend| backend.signed_in != Some(false))
         .collect();
-    let listing_failed =
-        listed.is_empty() || listed.iter().any(|backend| backend.models.is_none());
-    let signed_in_backend = backends.iter().find(|backend| backend.signed_in == Some(true));
+    let listing_failed = listed.is_empty() || listed.iter().any(|backend| backend.models.is_none());
+    let signed_in_backend = backends
+        .iter()
+        .find(|backend| backend.signed_in == Some(true));
     let status_auth = fx_auth(status.as_ref().and_then(|status| status.auth.as_deref()));
     let auth = if status_auth.status != "authenticated"
         && let Some(signed_in) = signed_in_backend
@@ -800,11 +824,7 @@ pub async fn check_fx_provider_status(
     let full_access = status
         .as_ref()
         .and_then(|status| status.modes.as_ref())
-        .is_some_and(|modes| {
-            modes
-                .iter()
-                .any(|mode| mode.id == FX_FULL_ACCESS_MODE_ID)
-        });
+        .is_some_and(|modes| modes.iter().any(|mode| mode.id == FX_FULL_ACCESS_MODE_ID));
     snapshot(
         settings,
         checked_at,
@@ -875,7 +895,12 @@ mod tests {
         }
     }
 
-    fn probe(id: &str, name: &str, signed_in: Option<bool>, models: Option<Vec<&str>>) -> FxBackendProbe {
+    fn probe(
+        id: &str,
+        name: &str,
+        signed_in: Option<bool>,
+        models: Option<Vec<&str>>,
+    ) -> FxBackendProbe {
         FxBackendProbe {
             id: id.to_string(),
             name: name.to_string(),
@@ -897,12 +922,18 @@ mod tests {
             ["approval-required", "auto"]
         );
         assert!(!enabled.supports_text_generation);
-        assert_eq!(enabled.message.as_deref(), Some("Checking fx CLI availability..."));
+        assert_eq!(
+            enabled.message.as_deref(),
+            Some("Checking fx CLI availability...")
+        );
         assert_eq!(enabled.models.len(), 1);
         assert_eq!(enabled.models[0].name, "Default");
 
         let disabled = build_initial_fx_provider_snapshot(&settings(false), "2026-01-01T00:00:00Z");
-        assert_eq!(disabled.message.as_deref(), Some("fx is disabled in Ortres settings."));
+        assert_eq!(
+            disabled.message.as_deref(),
+            Some("fx is disabled in Ortres settings.")
+        );
         assert!(!disabled.installed);
 
         let full = fx_presentation(true);
@@ -915,17 +946,29 @@ mod tests {
     #[test]
     fn fx_models_and_sub_providers_follow_sign_in_state() {
         let backends = vec![
-            probe("gateway", "Vercel AI Gateway", Some(true), Some(vec!["gpt-5", "gpt-5"])),
+            probe(
+                "gateway",
+                "Vercel AI Gateway",
+                Some(true),
+                Some(vec!["gpt-5", "gpt-5"]),
+            ),
             probe("codex", "Codex subscription", Some(false), None),
             probe("grok", "Grok subscription", None, None),
         ];
         let models = fx_models(&settings(true), Some("gpt-5"), &backends);
         assert_eq!(models[0].name, "Default (gpt-5)");
         assert!(models.iter().any(|model| model.slug.contains("gpt-5")));
-        assert!(!models.iter().any(|model| model.sub_provider.as_deref() == Some("Codex subscription")));
+        assert!(
+            !models
+                .iter()
+                .any(|model| model.sub_provider.as_deref() == Some("Codex subscription"))
+        );
         let subs = fx_sub_providers(&backends);
         assert_eq!(subs.len(), 3);
-        assert_eq!(subs[1].unavailable_reason.as_deref(), Some("Signed out. Run `fx login` on this machine."));
+        assert_eq!(
+            subs[1].unavailable_reason.as_deref(),
+            Some("Signed out. Run `fx login` on this machine.")
+        );
         assert_eq!(subs[0].unavailable_reason, None);
     }
 
@@ -942,7 +985,10 @@ mod tests {
         assert_eq!(fx_status_backend(None), "gateway");
         assert_eq!(fx_status_backend(Some("Codex subscription")), "codex");
         assert_eq!(fx_status_backend(Some("Vercel AI Gateway")), "gateway");
-        assert_eq!(fx_status_backend(Some("custom-endpoint")), "custom-endpoint");
+        assert_eq!(
+            fx_status_backend(Some("custom-endpoint")),
+            "custom-endpoint"
+        );
 
         let status = decode_fx_status(
             r#"{"auth":"oauth","auth_help":"run fx login","model":"gpt-5","model_source":"Codex subscription","modes":[{"id":"full-access"}]}"#,
@@ -950,9 +996,15 @@ mod tests {
         .expect("status");
         assert_eq!(status.model.as_deref(), Some("gpt-5"));
         assert_eq!(status.modes.expect("modes")[0].id, "full-access");
-        assert_eq!(decode_fx_models(r#"{"ids":["a","b"]}"#).expect("models").ids, ["a", "b"]);
+        assert_eq!(
+            decode_fx_models(r#"{"ids":["a","b"]}"#)
+                .expect("models")
+                .ids,
+            ["a", "b"]
+        );
         assert!(decode_fx_models(r#"{"nope":[]}"#).is_none());
-        let profile = decode_fx_profile_settings(r#"{"providers":{"custom":{}}}"#).expect("profile");
+        let profile =
+            decode_fx_profile_settings(r#"{"providers":{"custom":{}}}"#).expect("profile");
         assert!(profile.providers.expect("providers").contains_key("custom"));
         assert_eq!(VERSION_PROBE_TIMEOUT_MS, 10_000);
         assert_eq!(AUTH_PROBE_TIMEOUT_MS, 10_000);
