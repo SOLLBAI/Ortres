@@ -5,7 +5,7 @@ import {
 import { scopeThreadRef } from "@ortres/client-runtime/environment";
 import type { AgentProfileId, EnvironmentId, ProjectId, ThreadId } from "@ortres/contracts";
 import { T, useGT } from "gt-react";
-import { ArrowUpIcon, ChevronLeftIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronLeftIcon, InfoIcon } from "lucide-react";
 import { useState } from "react";
 
 import { newMessageId, newThreadId } from "~/lib/utils";
@@ -19,6 +19,8 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { ConnectedWorkflowThreadPane } from "../workflows/WorkflowThreadPane";
+import { agentProfileChangedSince } from "../chat/agentProfiles.logic";
+import { useAgentProfiles } from "../chat/useAgentProfiles";
 import { workspaceAgentProfileFields } from "./agentProfileLink";
 import { sessionTitleFromMessage } from "./agentSessions";
 import { resolveExecutionMode, runtimeModeForExecutionMode } from "./executionMode";
@@ -60,6 +62,7 @@ export function AgentSessionPane({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SessionBreadcrumb agentName={agent.name} view={view} onBack={onBack} />
+      {view.kind === "thread" ? <ProfileUpdatedNote agentName={agent.name} view={view} /> : null}
       {view.kind === "thread" ? (
         <ConnectedWorkflowThreadPane
           key={view.threadId}
@@ -102,6 +105,31 @@ function SessionBreadcrumb({
       <span className="truncate text-muted-foreground">{agentName}</span>
       <span className="text-muted-foreground">›</span>
       <span className="min-w-0 truncate font-medium">{title}</span>
+    </div>
+  );
+}
+
+/** Shown until the next message, which is the first to carry the agent's new instructions. */
+function ProfileUpdatedNote({
+  agentName,
+  view,
+}: {
+  agentName: string;
+  view: Extract<AgentSessionView, { kind: "thread" }>;
+}) {
+  const gt = useGT();
+  const shell = useQuietThreadShell(scopeThreadRef(view.environmentId, view.threadId));
+  const profiles = useAgentProfiles(view.environmentId);
+  const profile = profiles?.find((candidate) => candidate.id === shell?.agentProfileId);
+  if (shell === null || profile === undefined) return null;
+  if (!agentProfileChangedSince(profile, shell.latestUserMessageAt ?? shell.createdAt)) return null;
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-1.5 border-b border-border bg-info/8 px-3 py-1.5 text-3xs text-info-foreground"
+    >
+      <InfoIcon aria-hidden className="size-3.5 shrink-0" />
+      {gt("Instructions updated. {name}'s next reply here follows them.", { name: agentName })}
     </div>
   );
 }
