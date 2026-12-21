@@ -70,9 +70,9 @@ pub fn is_bitbucket_host(hostname: &str) -> bool {
 
 fn is_safe_shell_argument(value: &str) -> bool {
     !value.is_empty()
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '@' | '+' | '=' | ',' | '-'))
+        && value.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '@' | '+' | '=' | ',' | '-')
+        })
 }
 
 fn is_repository_name(value: &str) -> bool {
@@ -222,7 +222,13 @@ impl Definition {
         parse_change_request_path(&parsed)
     }
 
-    pub fn commit_url(&self, host: &str, repository: &str, commit: &str, remote_url: Option<&str>) -> String {
+    pub fn commit_url(
+        &self,
+        host: &str,
+        repository: &str,
+        commit: &str,
+        remote_url: Option<&str>,
+    ) -> String {
         let origin = web_origin(host, remote_url);
         format!("{origin}/{repository}/commits/{commit}")
     }
@@ -357,7 +363,9 @@ fn parse_url(url: &str) -> Option<ParsedUrl> {
         .unwrap_or(host_and_port)
         .to_string();
     let after_authority = &rest[authority_end..];
-    let path_end = after_authority.find(['?', '#']).unwrap_or(after_authority.len());
+    let path_end = after_authority
+        .find(['?', '#'])
+        .unwrap_or(after_authority.len());
     Some(ParsedUrl {
         origin: format!("{scheme}://{host_and_port}"),
         host: host_and_port.to_string(),
@@ -387,7 +395,12 @@ fn parse_change_request_path(parsed: &ParsedUrl) -> Option<ChangeRequestLink> {
     let repository = format!("{}/{}", segments[0], segments[1]);
     Some(ChangeRequestLink {
         host: parsed.host.clone(),
-        repository_url: format!("{}://{}/{}", parsed.origin.split("://").next().unwrap_or("https"), parsed.host, repository),
+        repository_url: format!(
+            "{}://{}/{}",
+            parsed.origin.split("://").next().unwrap_or("https"),
+            parsed.host,
+            repository
+        ),
         repository,
         number,
     })
@@ -405,7 +418,12 @@ fn parse_commit_path(parsed: &ParsedUrl) -> Option<CommitLink> {
     let repository = format!("{}/{}", segments[0], segments[1]);
     Some(CommitLink {
         host: parsed.host.clone(),
-        repository_url: format!("{}://{}/{}", parsed.origin.split("://").next().unwrap_or("https"), parsed.host, repository),
+        repository_url: format!(
+            "{}://{}/{}",
+            parsed.origin.split("://").next().unwrap_or("https"),
+            parsed.host,
+            repository
+        ),
         repository,
         commit: commit.to_string(),
     })
@@ -457,7 +475,9 @@ mod tests {
     #[test]
     fn reads_pull_requests_on_bitbucket_hosts() {
         let definition = definition_under_test();
-        assert!(definition.is_change_request_reference("https://bitbucket.org/workspace/repo/pull-requests/5/diff"));
+        assert!(definition.is_change_request_reference(
+            "https://bitbucket.org/workspace/repo/pull-requests/5/diff"
+        ));
         let link = definition
             .parse_change_request_url("https://bitbucket.org/workspace/repo/pull-requests/5/diff")
             .expect("link");
@@ -466,7 +486,9 @@ mod tests {
         assert_eq!(link.number, 5);
         assert_eq!(link.repository_url, "https://bitbucket.org/workspace/repo");
         let self_hosted = definition
-            .parse_change_request_url("https://code.bitbucket.example.test/team/repo/pull-requests/6")
+            .parse_change_request_url(
+                "https://code.bitbucket.example.test/team/repo/pull-requests/6",
+            )
             .expect("link");
         assert_eq!(self_hosted.host, "code.bitbucket.example.test");
         assert_eq!(self_hosted.number, 6);
@@ -477,11 +499,18 @@ mod tests {
     fn leaves_other_hosts_alone() {
         let definition = definition_under_test();
         assert_eq!(
-            definition.parse_change_request_url("https://scm.example.test/workspace/repo/pull-requests/5"),
+            definition.parse_change_request_url(
+                "https://scm.example.test/workspace/repo/pull-requests/5"
+            ),
             None
         );
-        assert!(!definition.is_change_request_reference("https://scm.example.test/workspace/repo/pull-requests/5"));
-        assert!(!definition.is_change_request_reference("https://bitbucket.org/workspace/repo/src/main"));
+        assert!(!definition.is_change_request_reference(
+            "https://scm.example.test/workspace/repo/pull-requests/5"
+        ));
+        assert!(
+            !definition
+                .is_change_request_reference("https://bitbucket.org/workspace/repo/src/main")
+        );
     }
 
     // TS: "builds pull request URLs below the repository"
@@ -513,9 +542,13 @@ mod tests {
                 .as_deref(),
             Some("https://bitbucket.org/workspace/repo")
         );
-        assert_eq!(definition.repository_url_from_page("https://bitbucket.org/workspace/repo"), None);
         assert_eq!(
-            definition.repository_url_from_page("https://scm.example.test/workspace/repo/src/main/"),
+            definition.repository_url_from_page("https://bitbucket.org/workspace/repo"),
+            None
+        );
+        assert_eq!(
+            definition
+                .repository_url_from_page("https://scm.example.test/workspace/repo/src/main/"),
             None
         );
     }
@@ -524,7 +557,9 @@ mod tests {
     #[test]
     fn recognises_bitbucket_remotes() {
         let definition = definition_under_test();
-        let cloud = definition.recognize_remote("bitbucket.org", "bitbucket.org").expect("cloud");
+        let cloud = definition
+            .recognize_remote("bitbucket.org", "bitbucket.org")
+            .expect("cloud");
         assert_eq!(cloud.kind, "bitbucket");
         assert_eq!(cloud.name, "Bitbucket");
         assert_eq!(cloud.base_url, "https://bitbucket.org");
@@ -532,9 +567,14 @@ mod tests {
             .recognize_remote("bitbucket.example.com", "bitbucket.example.com")
             .expect("self-hosted");
         assert_eq!(self_hosted.name, "Bitbucket Self-Hosted");
-        assert_eq!(definition.recognize_remote("notbitbucket.example.com", "notbitbucket.example.com"), None);
+        assert_eq!(
+            definition.recognize_remote("notbitbucket.example.com", "notbitbucket.example.com"),
+            None
+        );
         for hostname in ["ssh.bitbucket.org", "altssh.bitbucket.org"] {
-            let recognized = definition.recognize_remote(hostname, hostname).expect("ssh cloud");
+            let recognized = definition
+                .recognize_remote(hostname, hostname)
+                .expect("ssh cloud");
             assert_eq!(recognized.name, "Bitbucket");
             assert_eq!(recognized.base_url, "https://bitbucket.org");
         }
@@ -580,7 +620,10 @@ mod tests {
     // TS: "leaves self-hosted keys alone"
     #[test]
     fn leaves_self_hosted_keys_alone() {
-        assert_eq!(canonical_repository_key("bitbucket.example.com/team/repo"), None);
+        assert_eq!(
+            canonical_repository_key("bitbucket.example.com/team/repo"),
+            None
+        );
         assert_eq!(
             with_canonical_key("bitbucket.example.com/team/repo"),
             "bitbucket.example.com/team/repo"
