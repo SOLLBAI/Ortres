@@ -10,12 +10,13 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use ortres_fs::read_file::{node_realpath, separator};
 use serde::{Deserialize, Serialize};
 
+use crate::list_entries::{is_absolute, relative_path_of, resolve};
 use crate::worktrees_directory::{is_filesystem_root, managed_worktrees_directories};
 
 /// Worktree settings fields this service reads (`ServerSettings`).
@@ -67,80 +68,11 @@ impl std::error::Error for UnknownWorkspaceError {}
 /// Resolve candidate and root consistently before checking containment.
 pub fn is_within_root(candidate: &str, root: &str) -> bool {
     // Mirrors Path.relative(root, candidate) with the TS checks.
-    let Some(relative) = relative_path(root, candidate) else {
-        return false;
-    };
-    let separator = path_separator();
+    let relative = relative_path_of(&resolve(&[root]), &resolve(&[candidate]));
     relative.is_empty()
         || (relative != ".."
-            && !relative.starts_with(&format!("..{separator}"))
-            && !Path::new(&relative).is_absolute())
-}
-
-fn relative_path(from: &str, to: &str) -> Option<String> {
-    let from_path = Path::new(from);
-    let to_path = Path::new(to);
-    // Path.relative fails (returns null in Effect's Path) across drives/roots.
-    if from_path.is_absolute() != to_path.is_absolute() {
-        return None;
-    }
-    let from_parts: Vec<String> = from_path
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    let to_parts: Vec<String> = to_path
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    let mut common = 0;
-    while common < from_parts.len()
-        && common < to_parts.len()
-        && from_parts[common] == to_parts[common]
-    {
-        common += 1;
-    }
-    // Windows drive mismatch: no common prefix beyond differing roots.
-    if cfg!(windows) && common == 0 && !from_parts.is_empty() && !to_parts.is_empty() {
-        return None;
-    }
-    let mut parts: Vec<String> = Vec::new();
-    for _ in common..from_parts.len() {
-        parts.push("..".to_string());
-    }
-    for part in &to_parts[common..] {
-        parts.push(part.clone());
-    }
-    Some(parts.join(&path_separator().to_string()))
-}
-
-fn path_separator() -> char {
-    if cfg!(windows) { '\\' } else { '/' }
-}
-
-fn resolve_lexical(value: &str) -> String {
-    let path = Path::new(value);
-    if path.is_absolute() {
-        normalize_components(path).to_string_lossy().into_owned()
-    } else {
-        let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        normalize_components(&base.join(path))
-            .to_string_lossy()
-            .into_owned()
-    }
-}
-
-fn normalize_components(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
+            && !relative.starts_with(&format!("..{}", separator()))
+            && !is_absolute(&relative))
 }
 
 /// A project shell (`ProjectStore.listShells` rows this service reads).
@@ -200,12 +132,12 @@ impl KnownWorkspaces {
 
     // Missing roots keep lexical paths; other resolution failures and filesystem roots grant nothing.
     fn resolve_root(&self, value: &str) -> Option<String> {
-        let resolved = resolve_lexical(value);
-        let root = match std::fs::canonicalize(&resolved) {
-            Ok(real) => Some(real.to_string_lossy().into_owned()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(resolved),
-            Err(_) => None,
-        }?;
+        let resolved = resolve(&[value]);
+        let root = match node_realpath(&resolved) {
+            Ok(real) => real,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => resolved,
+            Err(_) => return None,
+        };
         if is_filesystem_root(&root) {
             None
         } else {
@@ -254,13 +186,13 @@ impl KnownWorkspaces {
         let mut project_worktrees: HashMap<String, Vec<String>> = HashMap::new();
         for (worktree_path, project_id) in &threads {
             // Relative paths use server cwd; managed paths still need resolution to reject symlinks elsewhere.
-            if !Path::new(worktree_path).is_absolute() {
+            if !is_absolute(worktree_path) {
                 continue;
             }
             if !within(&self.resolve_root(worktree_path)) {
                 continue;
             }
-            let lexical = resolve_lexical(worktree_path);
+            let lexical = resolve(&[worktree_path]);
             if managed_directories
                 .iter()
                 .any(|directory| is_within_root(&lexical, directory))
@@ -300,9 +232,7 @@ impl KnownWorkspaces {
     /// `assertContains` (lines 143–151).
     pub async fn assert_contains(&self, cwd: &str) -> Result<(), UnknownWorkspaceError> {
         // `..` collapses on the path as named before symlinks resolve, as the write does.
-        let resolved = resolve_lexical(cwd);
-        let real_cwd = std::fs::canonicalize(&resolved)
-            .map(|path| path.to_string_lossy().into_owned())
+        let real_cwd = node_realpath(&resolve(&[cwd]))
             .map_err(|error| UnknownWorkspaceError::with_cause(cwd, error.to_string()))?;
         if !self.contains(&real_cwd).await {
             return Err(UnknownWorkspaceError::new(cwd));
@@ -368,7 +298,7 @@ mod tests {
     }
 
     fn join(base: &str, child: &str) -> String {
-        format!("{base}/{child}").replace('/', &path_separator().to_string())
+        format!("{base}/{child}").replace('/', &separator().to_string())
     }
 
     #[tokio::test]
