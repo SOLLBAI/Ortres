@@ -252,7 +252,11 @@ pub const SOURCE_STATUS_DEGRADED: &str = "degraded";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopHostChannelHealth {
     pub status: String,
-    #[serde(rename = "lastSampleAt", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "lastSampleAt",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub last_sample_at: Option<Option<String>>,
     #[serde(rename = "lastError", default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<Option<String>>,
@@ -332,20 +336,18 @@ pub fn parse_pem_certificates(bundle: &str) -> Vec<String> {
  * environment snapshot, capturing Node's default CAs before the first patch
  * and updating the default CA list from `NODE_EXTRA_CA_CERTS` bundles.
  */
-pub fn make_apply_desktop_shell_environment_snapshot(
-    environment: &mut HashMap<String, String>,
-    platform: &str,
-    tls: &dyn TlsCertificateStore,
-) -> impl FnMut(&DesktopShellEnvironmentSnapshot) + '_ {
+pub fn make_apply_desktop_shell_environment_snapshot<'a>(
+    environment: &'a mut HashMap<String, String>,
+    platform: &'a str,
+    tls: &'a dyn TlsCertificateStore,
+) -> impl FnMut(&DesktopShellEnvironmentSnapshot) + 'a {
     let mut base_certificates: Option<Vec<String>> = None;
     move |message: &DesktopShellEnvironmentSnapshot| {
         if message.platform != platform {
             return;
         }
         // Node's first default-CA enumeration consults process.env, so capture it before the patch.
-        if message.environment.contains_key("NODE_EXTRA_CA_CERTS")
-            && base_certificates.is_none()
-        {
+        if message.environment.contains_key("NODE_EXTRA_CA_CERTS") && base_certificates.is_none() {
             // Remove only the startup extras, preserving duplicates from bundled or system trust.
             let mut extras = tls.get_extra_certificates();
             let mut base: Vec<String> = Vec::new();
@@ -362,8 +364,11 @@ pub fn make_apply_desktop_shell_environment_snapshot(
         if message.environment.contains_key("NODE_EXTRA_CA_CERTS") {
             let certificates = base_certificates.clone();
             // --use-openssl-ca roots are not enumerable; replacing the list would discard them.
-            if certificates.as_ref().is_none_or(|certificates| certificates.is_empty()) {
-                tracing::warn!(
+            if certificates
+                .as_ref()
+                .is_none_or(|certificates| certificates.is_empty())
+            {
+                eprintln!(
                     "Preserving non-enumerable TLS trust. Restart to apply updated desktop shell certificates."
                 );
             } else {
@@ -383,7 +388,9 @@ pub fn make_apply_desktop_shell_environment_snapshot(
                     .map(parse_pem_certificates)
                     .unwrap_or_default();
                 let result: Result<(), DesktopShellCertificatesUpdateFailed> = (|| {
-                    if bundle.as_deref().is_some_and(|text| !text.trim().is_empty())
+                    if bundle
+                        .as_deref()
+                        .is_some_and(|text| !text.trim().is_empty())
                         && extras.is_empty()
                     {
                         return Err(DesktopShellCertificatesUpdateFailed {
@@ -396,7 +403,10 @@ pub fn make_apply_desktop_shell_environment_snapshot(
                     Ok(())
                 })();
                 if let Err(error) = result {
-                    tracing::warn!(%error.cause, "Failed to update desktop shell TLS certificates.");
+                    eprintln!(
+                        "Failed to update desktop shell TLS certificates: {}",
+                        error.cause
+                    );
                 }
             }
         }
@@ -450,7 +460,11 @@ pub enum DesktopHostControlMessage {
     RequestDesktopUpdate {
         #[serde(rename = "requestId")]
         request_id: String,
-        #[serde(rename = "trackSwitch", default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            rename = "trackSwitch",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
         track_switch: Option<DesktopTrackSwitch>,
     },
     #[serde(rename = "commitDesktopUpdate")]
@@ -472,10 +486,14 @@ pub trait DesktopHostChannelService: Send + Sync {
 }
 
 pub fn is_desktop_host_contact_stale(last_contact_at_ms: Option<i64>, now_ms: i64) -> bool {
-    last_contact_at_ms.is_some_and(|last_contact| now_ms - last_contact >= INITIAL_SAMPLE_DEADLINE_MS as i64)
+    last_contact_at_ms
+        .is_some_and(|last_contact| now_ms - last_contact >= INITIAL_SAMPLE_DEADLINE_MS as i64)
 }
 
-pub fn resolve_desktop_host_snapshot_stale_after_ms(active_interval_ms: i64, idle_interval_ms: i64) -> i64 {
+pub fn resolve_desktop_host_snapshot_stale_after_ms(
+    active_interval_ms: i64,
+    idle_interval_ms: i64,
+) -> i64 {
     i64::max(
         MIN_SNAPSHOT_STALE_AFTER_MS as i64,
         i64::max(active_interval_ms, idle_interval_ms) + STALE_GRACE_MS as i64,
@@ -513,11 +531,18 @@ mod tests {
     #[test]
     fn tagged_error_messages_match_the_ts_source() {
         assert_eq!(
-            DesktopHostDescriptorUnavailable { mode: "desktop".to_string() }.message(),
+            DesktopHostDescriptorUnavailable {
+                mode: "desktop".to_string()
+            }
+            .message(),
             "Desktop host channel descriptor is unavailable in 'desktop' mode."
         );
         assert_eq!(
-            DesktopHostProtocolMismatch { expected_version: 1, received_version: 2 }.message(),
+            DesktopHostProtocolMismatch {
+                expected_version: 1,
+                received_version: 2
+            }
+            .message(),
             "Desktop host channel protocol 2 is incompatible with expected protocol 1."
         );
         assert_eq!(
@@ -525,7 +550,11 @@ mod tests {
             "Failed to decode desktop host channel."
         );
         assert_eq!(
-            DesktopHostStreamFailed { fd: 3, cause: "x".into() }.message(),
+            DesktopHostStreamFailed {
+                fd: 3,
+                cause: "x".into()
+            }
+            .message(),
             "Desktop host channel stream on fd 3 failed."
         );
         assert_eq!(
@@ -533,15 +562,28 @@ mod tests {
             "Desktop host channel stream on fd 3 closed."
         );
         assert_eq!(
-            DesktopHostStale { fd: 3, stale_after_ms: 90_000 }.message(),
+            DesktopHostStale {
+                fd: 3,
+                stale_after_ms: 90_000
+            }
+            .message(),
             "Desktop host channel on fd 3 has not updated for 90000ms."
         );
         assert_eq!(
-            DesktopHostControlFailed { fd: 3, operation: "setDiagnosticsDemand".into(), cause: "x".into() }.message(),
+            DesktopHostControlFailed {
+                fd: 3,
+                operation: "setDiagnosticsDemand".into(),
+                cause: "x".into()
+            }
+            .message(),
             "Desktop host channel control 'setDiagnosticsDemand' failed on fd 3."
         );
         assert_eq!(
-            DesktopHostControlStalled { fd: 3, remaining_bytes: 12 }.message(),
+            DesktopHostControlStalled {
+                fd: 3,
+                remaining_bytes: 12
+            }
+            .message(),
             "Desktop host channel control stalled on fd 3 with 12 bytes remaining."
         );
         assert_eq!(
@@ -561,8 +603,14 @@ mod tests {
         assert!(is_desktop_host_contact_stale(Some(0), 90_000));
         assert!(!is_desktop_host_contact_stale(Some(0), 89_999));
         assert!(!is_desktop_host_contact_stale(None, 9_999_999));
-        assert_eq!(resolve_desktop_host_snapshot_stale_after_ms(30_000, 120_000), 150_000);
-        assert_eq!(resolve_desktop_host_snapshot_stale_after_ms(1_000, 2_000), 90_000);
+        assert_eq!(
+            resolve_desktop_host_snapshot_stale_after_ms(30_000, 120_000),
+            150_000
+        );
+        assert_eq!(
+            resolve_desktop_host_snapshot_stale_after_ms(1_000, 2_000),
+            90_000
+        );
         assert_eq!(initial_desktop_host_contact_at(Some(3), 123), Some(123));
         assert_eq!(initial_desktop_host_contact_at(None, 123), None);
     }
@@ -578,7 +626,11 @@ mod tests {
         .expect("bundle");
         let tls = FakeTls {
             extra: vec!["extra-cert".to_string(), "default-cert".to_string()],
-            default_certs: vec!["default-cert".to_string(), "system-cert".to_string(), "extra-cert".to_string()],
+            default_certs: vec![
+                "default-cert".to_string(),
+                "system-cert".to_string(),
+                "extra-cert".to_string(),
+            ],
             set: std::sync::Mutex::new(Vec::new()),
         };
         let mut environment: HashMap<String, String> = HashMap::new();
@@ -586,16 +638,31 @@ mod tests {
             "ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING".to_string(),
             "1".to_string(),
         );
-        let mut apply = make_apply_desktop_shell_environment_snapshot(&mut environment, "linux", &tls);
-        apply(&DesktopShellEnvironmentSnapshot {
-            platform: "linux".to_string(),
-            environment: HashMap::from([
-                ("NODE_EXTRA_CA_CERTS".to_string(), bundle_path.to_string_lossy().into_owned()),
-                ("PATH".to_string(), "/usr/bin".to_string()),
-            ]),
-            discovered: Some(true),
-        });
-        assert_eq!(environment.get("PATH").map(String::as_str), Some("/usr/bin"));
+        {
+            let mut apply =
+                make_apply_desktop_shell_environment_snapshot(&mut environment, "linux", &tls);
+            apply(&DesktopShellEnvironmentSnapshot {
+                platform: "linux".to_string(),
+                environment: HashMap::from([
+                    (
+                        "NODE_EXTRA_CA_CERTS".to_string(),
+                        bundle_path.to_string_lossy().into_owned(),
+                    ),
+                    ("PATH".to_string(), "/usr/bin".to_string()),
+                ]),
+                discovered: Some(true),
+            });
+            // Platform mismatch is a no-op.
+            apply(&DesktopShellEnvironmentSnapshot {
+                platform: "win32".to_string(),
+                environment: HashMap::from([("PATH".to_string(), "/other".to_string())]),
+                discovered: Some(false),
+            });
+        }
+        assert_eq!(
+            environment.get("PATH").map(String::as_str),
+            Some("/usr/bin")
+        );
         assert!(!environment.contains_key("ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING"));
         // Startup extras removed once (both records), system certs kept, bundle appended.
         assert_eq!(
@@ -605,13 +672,6 @@ mod tests {
                 "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n".to_string(),
             ]
         );
-        // Platform mismatch is a no-op.
-        apply(&DesktopShellEnvironmentSnapshot {
-            platform: "win32".to_string(),
-            environment: HashMap::from([("PATH".to_string(), "/other".to_string())]),
-            discovered: Some(false),
-        });
-        assert_eq!(environment.get("PATH").map(String::as_str), Some("/usr/bin"));
     }
 
     #[test]
@@ -619,8 +679,8 @@ mod tests {
         let message = DesktopHostControlMessage::SetDiagnosticsDemand { enabled: true };
         let encoded = encode_control_message(&message).expect("encode");
         assert_eq!(encoded, r#"{"type":"setDiagnosticsDemand","enabled":true}"#);
-        let decoded = decode_message(&serde_json::json!({ "type": "snapshot", "x": 1 }))
-            .expect("decode");
+        let decoded =
+            decode_message(&serde_json::json!({ "type": "snapshot", "x": 1 })).expect("decode");
         assert!(matches!(decoded, DesktopHostChannelMessage::Snapshot(_)));
         let certs = parse_pem_certificates(
             "junk -----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE----- mid -----BEGIN CERTIFICATE-----\nB\n-----END CERTIFICATE----- tail",
