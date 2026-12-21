@@ -95,6 +95,8 @@ pub mod provider_cursor {
     #[path = "server_cursor_agent_sdk/mod.rs"]
     pub mod server_cursor_agent_sdk;
     pub mod server_cursor_sdk;
+    #[path = "server_cursor_usage_accounts.rs"]
+    pub mod server_cursor_usage_accounts;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
     pub mod server_skills;
