@@ -96,10 +96,7 @@ pub fn is_windows_command_not_found(exit_code: i64, stderr: &str) -> bool {
 
 /// `runOpenCodeCommand` not-found error (lines 549–554).
 pub fn command_not_found_error(binary_path: &str) -> OpenCodeRuntimeError {
-    OpenCodeRuntimeError::new(
-        "runOpenCodeCommand",
-        format!("spawn {binary_path} ENOENT"),
-    )
+    OpenCodeRuntimeError::new("runOpenCodeCommand", format!("spawn {binary_path} ENOENT"))
 }
 
 /// `runOpenCodeCommand` failure wrapper (lines 561–571).
@@ -217,8 +214,14 @@ pub fn plan_server_start(
         Some(server_password.clone()),
     );
     // Kilo CLI reads its own names; the client always signs in as `opencode`.
-    env.insert("KILO_SERVER_PASSWORD".to_string(), Some(server_password.clone()));
-    env.insert("KILO_SERVER_USERNAME".to_string(), Some("opencode".to_string()));
+    env.insert(
+        "KILO_SERVER_PASSWORD".to_string(),
+        Some(server_password.clone()),
+    );
+    env.insert(
+        "KILO_SERVER_USERNAME".to_string(),
+        Some("opencode".to_string()),
+    );
     // Set explicitly: extendEnv is false whenever input.environment is provided.
     let config_content = resolve_open_code_config_content(environment, inherited_environment);
     env.insert("OPENCODE_CONFIG_CONTENT".to_string(), Some(config_content));
@@ -244,7 +247,6 @@ pub fn external_server_password(
     resolve_open_code_server_password(true, server_password, environment, inherited_environment)
 }
 
-
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -257,20 +259,39 @@ mod tests {
             "ORTRES_OPENCODE_PROBE_TIMEOUT_MS".to_string(),
             Some("20000".to_string()),
         )]);
-        assert_eq!(resolve_provider_probe_timeout_ms("opencode", 30_000, Some(&env)), 30_000);
-        assert_eq!(resolve_provider_probe_timeout_ms("opencode", 10_000, Some(&env)), 20_000);
-        assert_eq!(resolve_provider_probe_timeout_ms("opencode", 10_000, None), 10_000);
+        assert_eq!(
+            resolve_provider_probe_timeout_ms("opencode", 30_000, Some(&env)),
+            30_000
+        );
+        assert_eq!(
+            resolve_provider_probe_timeout_ms("opencode", 10_000, Some(&env)),
+            20_000
+        );
+        assert_eq!(
+            resolve_provider_probe_timeout_ms("opencode", 10_000, None),
+            10_000
+        );
         let huge: ProcessEnv = HashMap::from([(
             "ORTRES_OPENCODE_PROBE_TIMEOUT_MS".to_string(),
             Some("9999999999".to_string()),
         )]);
-        assert_eq!(resolve_provider_probe_timeout_ms("opencode", 10_000, Some(&huge)), 10_000);
+        assert_eq!(
+            resolve_provider_probe_timeout_ms("opencode", 10_000, Some(&huge)),
+            10_000
+        );
     }
 
     // TS: plan_run_command detached/env decisions (lines 526-533).
     #[test]
     fn run_command_planning() {
-        let linux = plan_run_command("linux", "opencode", &["--version".to_string()], None, None, None);
+        let linux = plan_run_command(
+            "linux",
+            "opencode",
+            &["--version".to_string()],
+            None,
+            None,
+            None,
+        );
         assert!(linux.detached);
         assert!(linux.extend_env);
         assert_eq!(linux.env, None);
@@ -292,7 +313,10 @@ mod tests {
     // TS: isWindowsCommandNotFound + not-found error (lines 549-554).
     #[test]
     fn windows_not_found_classification() {
-        assert!(is_windows_command_not_found(9009, "'opencode' is not recognized as an internal command"));
+        assert!(is_windows_command_not_found(
+            9009,
+            "'opencode' is not recognized as an internal command"
+        ));
         assert!(!is_windows_command_not_found(9009, "other output"));
         assert!(is_windows_command_not_found(127, "spawn opencode ENOENT"));
         assert!(!is_windows_command_not_found(1, "ENOENT"));
@@ -338,19 +362,27 @@ mod tests {
         assert_eq!(plan.args, ["serve", "--hostname=127.0.0.1", "--port=4097"]);
         assert_eq!(plan.server_password, "generated-pw");
         assert_eq!(
-            plan.env.get("OPENCODE_SERVER_PASSWORD").and_then(|v| v.as_deref()),
+            plan.env
+                .get("OPENCODE_SERVER_PASSWORD")
+                .and_then(|v| v.as_deref()),
             Some("generated-pw")
         );
         assert_eq!(
-            plan.env.get("KILO_SERVER_PASSWORD").and_then(|v| v.as_deref()),
+            plan.env
+                .get("KILO_SERVER_PASSWORD")
+                .and_then(|v| v.as_deref()),
             Some("generated-pw")
         );
         assert_eq!(
-            plan.env.get("KILO_SERVER_USERNAME").and_then(|v| v.as_deref()),
+            plan.env
+                .get("KILO_SERVER_USERNAME")
+                .and_then(|v| v.as_deref()),
             Some("opencode")
         );
         assert_eq!(
-            plan.env.get("OPENCODE_CONFIG_CONTENT").and_then(|v| v.as_deref()),
+            plan.env
+                .get("OPENCODE_CONFIG_CONTENT")
+                .and_then(|v| v.as_deref()),
             Some("{}"),
             "empty config default"
         );
@@ -381,9 +413,15 @@ mod tests {
         assert!(!explicit.detached);
         assert!(!explicit.extend_env);
         assert_eq!(explicit.server_password, "mine");
-        assert_eq!(explicit.env.get("FOO").and_then(|v| v.as_deref()), Some("bar"));
         assert_eq!(
-            explicit.env.get("OPENCODE_CONFIG_CONTENT").and_then(|v| v.as_deref()),
+            explicit.env.get("FOO").and_then(|v| v.as_deref()),
+            Some("bar")
+        );
+        assert_eq!(
+            explicit
+                .env
+                .get("OPENCODE_CONFIG_CONTENT")
+                .and_then(|v| v.as_deref()),
             Some("{\"theme\":\"dark\"}")
         );
 
@@ -392,6 +430,9 @@ mod tests {
             external_server_password(Some("given"), None, &inherited).as_deref(),
             Some("given")
         );
-        assert_eq!(external_server_password(None, Some(&env_in), &inherited), None);
+        assert_eq!(
+            external_server_password(None, Some(&env_in), &inherited),
+            None
+        );
     }
 }
