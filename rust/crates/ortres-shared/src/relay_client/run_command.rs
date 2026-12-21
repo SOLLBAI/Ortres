@@ -17,13 +17,13 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use super::{
-    AvailableRelayClient, CLOUDFLARED_DOWNLOAD_TIMEOUT,
-    CLOUDFLARED_MIN_VERSION, CLOUDFLARED_PATH_ENV_NAME, CLOUDFLARED_VERSION,
-    CloudflaredCommandError, CloudflaredConfig, CloudflaredReleaseArchive, CloudflaredReleaseAsset,
-    INSTALL_LOCK_LEGACY_STALE_MS, INSTALL_LOCK_RETRY_COUNT, INSTALL_LOCK_RETRY_DELAY,
-    INSTALL_VALIDATION_TIMEOUT, RelayClientError, RelayClientExecutableSource,
-    RelayClientInstallError, RelayClientInstallErrorReason, RelayClientLockRemoveError,
-    executable_file_name, parse_lock_owner_pid,
+    AvailableRelayClient, CLOUDFLARED_DOWNLOAD_TIMEOUT, CLOUDFLARED_MIN_VERSION,
+    CLOUDFLARED_PATH_ENV_NAME, CLOUDFLARED_VERSION, CloudflaredCommandError, CloudflaredConfig,
+    CloudflaredReleaseArchive, CloudflaredReleaseAsset, INSTALL_LOCK_LEGACY_STALE_MS,
+    INSTALL_LOCK_RETRY_COUNT, INSTALL_LOCK_RETRY_DELAY, INSTALL_VALIDATION_TIMEOUT,
+    RelayClientError, RelayClientExecutableSource, RelayClientInstallError,
+    RelayClientInstallErrorReason, RelayClientLockRemoveError, executable_file_name,
+    parse_lock_owner_pid,
 };
 
 /// `ChildProcessSpawner.spawn` equivalent: runs a command, returns exit code.
