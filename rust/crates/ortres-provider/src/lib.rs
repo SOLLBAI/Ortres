@@ -43,6 +43,7 @@ pub mod claude_turn_usage;
 pub mod claude_workflow;
 pub mod cli_args;
 pub mod codex_approvals;
+pub mod codex_developer_instructions;
 pub mod codex_failure;
 pub mod codex_items;
 pub mod codex_jsonrpc;
