@@ -359,6 +359,8 @@ mod reset_credit_coordinator;
 #[path = "resource_monitor/resource_attribution.rs"]
 mod resource_attribution;
 mod resource_monitor {
+    #[path = "desktop_host_channel/mod.rs"]
+    pub mod desktop_host_channel;
     #[path = "host_resources.rs"]
     pub mod host_resources;
     pub mod model;
