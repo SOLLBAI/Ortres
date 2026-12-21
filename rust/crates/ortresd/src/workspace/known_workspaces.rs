@@ -70,7 +70,7 @@ pub fn is_within_root(candidate: &str, root: &str) -> bool {
     let Some(relative) = relative_path(root, candidate) else {
         return false;
     };
-    let separator = if cfg!(windows) { '\\' } else { '/' };
+    let separator = path_separator();
     relative.is_empty()
         || (relative != ".."
             && !relative.starts_with(&format!("..{separator}"))
@@ -110,7 +110,7 @@ fn relative_path(from: &str, to: &str) -> Option<String> {
     for part in &to_parts[common..] {
         parts.push(part.clone());
     }
-    Some(parts.join("/"))
+    Some(parts.join(&path_separator().to_string()))
 }
 
 fn path_separator() -> char {
