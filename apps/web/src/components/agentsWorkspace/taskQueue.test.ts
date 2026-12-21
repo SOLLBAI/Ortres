@@ -905,7 +905,7 @@ describe("one member per task", () => {
           workspaceMessageText(message.text).includes("@Fast is already working on"),
         ),
       ).toBe(true);
-      // Only team_silent hides a reply: without it the reply is posted.
+      // Only a turn that wrote nothing stays out of the chat: this reply is posted.
       expect(log.find((message) => message.text === "Slow takes #565 too.")?.visibility).toBe(
         "group",
       );

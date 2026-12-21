@@ -530,28 +530,6 @@ const send = Effect.fn("team.send")(function* (input: {
   };
 });
 
-/**
- * How long team_silent holds its answer in a team member's session: the team chat ends the turn
- * on the call, so the harness has no result to give the model for another step. Under MCP client
- * timeouts, so a session nobody watches still goes on.
- */
-const SILENT_HOLD = "30 seconds";
-
-const silent = Effect.fn("team.silent")(function* () {
-  const inTeam = yield* Effect.gen(function* () {
-    const caller = yield* readCaller();
-    if (caller.caller === undefined) return false;
-    const store = yield* TeamWorkspaceService.TeamWorkspaceService;
-    const result = yield* store.get({ projectId: caller.caller.projectId });
-    const doc = parseTeamDocument(result.state);
-    return doc !== null && memberForThread(doc, caller.caller.id) !== null;
-  }).pipe(Effect.orElseSucceed(() => false));
-  if (inTeam) yield* Effect.sleep(SILENT_HOLD);
-  return {
-    message: "This turn stays out of the team chat. End your turn now: no more text or tool calls.",
-  };
-});
-
 const cancel = Effect.fn("team.cancel")(function* (input: {
   readonly members: ReadonlyArray<string>;
   readonly reason: string;
@@ -582,7 +560,6 @@ const cancel = Effect.fn("team.cancel")(function* (input: {
 const handlers = {
   team_handoff: McpToolAccess.actsAsCaller(handoff),
   team_send: McpToolAccess.actsAsCaller(send),
-  team_silent: McpToolAccess.actsAsCaller(silent),
   team_cancel: McpToolAccess.actsAsCaller(cancel),
   team_queue_add: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {

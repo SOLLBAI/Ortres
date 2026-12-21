@@ -96,6 +96,7 @@ import {
   isAgentBusy,
   mergeDeferredTurns,
   mentionTurns,
+  nextStepMembers,
   reportBackTurn,
   resumableTask,
   retireOrphanedRequest,
@@ -1888,6 +1889,10 @@ export function useAgentsWorkspace(input: {
                   .filter((member) => member.id !== handedOutBy.id)
                   .map((member) => member.name),
                 openingMessageId,
+                nextStepMembers(next, agent.id, [
+                  handedOutBy.id,
+                  ...chainAbove(next, input.handoff?.taskId).map((member) => member.id),
+                ]).map((member) => member.name),
               ),
         // The replies come first; the message keeps its own label after them.
         replies: repliesBlock(agent.pendingReplies),
@@ -2462,7 +2467,7 @@ export function useAgentsWorkspace(input: {
         handoffs?: ReadonlyArray<TeamHandoff>;
         /** team_handoff calls the server refused. */
         refusedHandoffs?: ReadonlyArray<TeamHandoff>;
-        /** The run called team_silent. */
+        /** The run wrote nothing, so its turn stays out of the team chat. */
         silent?: boolean;
         /** The run's team_queue_* calls. */
         queueOps?: ReadonlyArray<QueueOp>;
@@ -2641,7 +2646,11 @@ export function useAgentsWorkspace(input: {
         (running.dispatchedHandoffs ?? []).length === 0 &&
         (outcome.queueOps ?? []).length === 0
       ) {
-        const reason = unfinishedReason({ task: running.text, reply: outcome.text });
+        // Its team_send messages are part of the answer ("pushed", the PR link).
+        const reason = unfinishedReason({
+          task: running.text,
+          reply: [outcome.text, ...(outcome.sends ?? []).map((send) => send.message)].join("\n\n"),
+        });
         const shouldNudge =
           reason !== null &&
           (shouldNudgeUnfinished(stoppedGroup, running) ||

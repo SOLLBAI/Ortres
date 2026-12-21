@@ -594,6 +594,33 @@ function linkedInWorkflow(
 }
 
 /**
+ * The members a member's finished work goes on to next: those its workflow links point to (such as
+ * worker → reviewer), apart from the manager and whoever asked, who hear the result anyway.
+ */
+export function nextStepMembers(
+  state: Pick<AgentsWorkspaceState, "agents" | "groups" | "edges">,
+  agentId: string,
+  exceptIds: ReadonlyArray<string> = [],
+): ReadonlyArray<WorkspaceAgent> {
+  const agent = state.agents.find((candidate) => candidate.id === agentId);
+  const group = state.groups.find((candidate) => candidate.id === agent?.groupId);
+  if (agent === undefined || group === undefined || group.deputyId === agentId) return [];
+  const targets = new Set(
+    state.edges
+      .filter((edge) => edge.source === agentId && edge.kind !== "result")
+      .map((edge) => edge.target),
+  );
+  return state.agents.filter(
+    (member) =>
+      targets.has(member.id) &&
+      member.groupId === group.id &&
+      member.id !== agentId &&
+      member.id !== group.deputyId &&
+      !exceptIds.includes(member.id),
+  );
+}
+
+/**
  * Who picks up a member's work when it stops before finishing (out of quota, cancelled): the
  * agent that asked for it, or the manager when the user asked the member directly. Null when
  * the team turned this off, the work did not fail, or there is no one else to take it.
@@ -659,7 +686,7 @@ export function inboxTurn(
       agentId,
       text: [
         `[${names} mentioned you in the team chat]`,
-        "Act on it only if it needs you: answer a question, or do the work if it is yours along the workflow. Answer with the team_send tool, `reply` set to the id in front of the message. If nothing here needs you, call the team_silent tool and write nothing else. No acknowledgements.",
+        "Act on it only if it needs you: answer a question, or do the work if it is yours along the workflow. Answer with the team_send tool, `reply` set to the id in front of the message. If nothing here needs you, end your turn without writing anything. No acknowledgements.",
       ].join("\n"),
       depth: Math.max(...pending.map((reply) => reply.mention?.depth ?? 0)),
       stillWorking: false,
@@ -717,7 +744,7 @@ export function inboxTurn(
         `[New replies to you; still working: ${waitingOn.map((name) => `@${name}`).join(", ")}]`,
         `Still working on: ${[...working].map(([name, title]) => `@${name}: ${title}`).join(" | ")}`,
         ...teamStatusLines(state, groupId, agentId),
-        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. Never hand work someone above is doing to another member, unless the user asked for several members on it. If nothing here needs ${target}, call the team_silent tool: then nothing you write reaches the team chat and ${target} will not see it. Do not call it when you ask ${target} something, need a decision, or report a result or blocker; without it your reply is posted to the team chat. Report to ${target} once everyone has replied.`,
+        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. Never hand work someone above is doing to another member, unless the user asked for several members on it. If nothing here needs ${target}, end your turn without writing anything: an empty reply stays out of the team chat. When you ask ${target} something, need a decision, or report a result or blocker, write it: your reply is posted to the team chat. Report to ${target} once everyone has replied.`,
         queue,
       ]
         .filter((line) => line.length > 0)
@@ -1285,11 +1312,15 @@ export function handoffTurnText(
   furtherUp: ReadonlyArray<string> = [],
   /** The hand-off's chat message, so the member can answer it with team_send's `reply`. */
   messageId?: string,
+  /** Where the workflow sends this member's finished work next (nextStepMembers). */
+  nextSteps: ReadonlyArray<string> = [],
 ): string {
   return [
     `[${messageId === undefined ? "" : `#${teamMessageRef(messageId)} `}@${fromName}${isManager ? ", the team manager," : ""} asked you in the team chat]`,
     task,
-    `Reply to @${fromName} with the result only.`,
+    nextSteps.length === 0
+      ? `Reply to @${fromName} with the result only.`
+      : `When it is done, the workflow's next step is ${nextSteps.map((name) => `@${name}`).join(", ")}: hand your result on to them with team_send (an \`@name: what to check\` line), then reply to @${fromName} with the result only.`,
     ...(furtherUp.length === 0
       ? []
       : [
@@ -1399,7 +1430,7 @@ export type SessionTurnOutcome =
       readonly handoffs: ReadonlyArray<TeamHandoff>;
       /** Hand-offs the server refused (the team's limit, a busy member): none of them went out. */
       readonly refusedHandoffs: ReadonlyArray<TeamHandoff>;
-      /** It called team_silent: what it wrote stays in its session. */
+      /** It wrote nothing: the turn stays out of the team chat. */
       readonly silent: boolean;
       /** Its team_queue_* calls, in order. */
       readonly queueOps: ReadonlyArray<QueueOp>;
@@ -1408,7 +1439,7 @@ export type SessionTurnOutcome =
       readonly sends: ReadonlyArray<TeamSend>;
       /** A take-over turn edited files or ran a write command instead of handing the work on. */
       readonly overstepped?: true;
-      /** The run is still going but looping (SILENT_LOOP, workAfterHandoff): settle and stop it. */
+      /** The run is still going but looping (workAfterHandoff): settle and stop it. */
       readonly stopRun?: true;
       /** What the session shows where the run was ended; only set with `stopRun`. */
       readonly stopReason?: string;
@@ -1627,7 +1658,6 @@ const SESSION_RUN_FAILED = new Set(["failed", "interrupted", "cancelled", "rolle
  * Why the team chat ends a run it did not get an answer from. The session shows it where the run
  * ended; without a reason the server names the user's Stop.
  */
-export const TEAM_SILENT_STOP_REASON = "Ended by the team chat after team_silent";
 export const WORK_AFTER_HANDOFF_STOP_REASON =
   "Ended by the team chat: kept working after handing off";
 export const RECOVERY_STOP_REASON = "Stopped for recovery";
@@ -1644,18 +1674,6 @@ export function teamChatStopReason(outcome: {
 // Harnesses name MCP tools differently: "t3-code.team_handoff", "mcp__t3-code__team_handoff",
 // and Kilo's "t3-code_team_handoff".
 const HANDOFF_TOOL = /(?:^|\.|__|t3-code_)team_handoff$/i;
-const SILENT_TOOL = /(?:^|\.|__|t3-code_)team_silent$/i;
-
-/** How many team_silent calls the server accepted in the run. */
-function silentCalls(view: SessionTurnView, runId: string): number {
-  return (view.turnItems ?? []).filter(
-    (item) =>
-      item.runId === runId &&
-      item.type === "dynamic_tool" &&
-      item.status !== "failed" &&
-      SILENT_TOOL.test(item.toolName ?? ""),
-  ).length;
-}
 
 const QUEUE_TOOL_NAME = /(?:^|\.|__|t3-code_)team_queue_(?:add|edit|remove|send)$/i;
 const TOOL_ITEMS = new Set([
@@ -1683,7 +1701,7 @@ function hasPendingTeamTools(view: SessionTurnView, runId: string): boolean {
 /**
  * Whether the run kept working after handing out tasks: another tool call after an accepted
  * team_handoff, other than handing out to another member, queueing the rest, cancelling, or
- * team_silent. Its tasks are already sent, so a manager that goes on re-reading and handing out
+ * posting to the chat. Its tasks are already sent, so a manager that goes on re-reading and handing out
  * again can be stopped without losing them.
  */
 function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
@@ -1695,7 +1713,6 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
       handedOut &&
       !HANDOFF_TOOL.test(name) &&
       !QUEUE_TOOL_NAME.test(name) &&
-      !SILENT_TOOL.test(name) &&
       !SEND_TOOL.test(name) &&
       !CANCEL_TOOL.test(name)
     ) {
@@ -1748,15 +1765,6 @@ export function latestSessionStep(view: {
   return { label: label.replace(/\s+/g, " "), count };
 }
 
-/** Whether the run made a team_silent call the server accepted. */
-function runIsSilent(view: SessionTurnView, runId: string): boolean {
-  return silentCalls(view, runId) > 0;
-}
-
-// Harnesses give the model another step after each tool call: managers repeated their note and
-// called team_silent again, 42 times in one run and 1-5 minutes per wake in others. The first
-// call ends the turn; the server holds its answer meanwhile.
-const SILENT_LOOP = 1;
 // From another run: a manager handed out five issues, then read all six again and handed them
 // out again, four times in 16 minutes; the first batch had already gone out, the rest was refused.
 
@@ -1951,35 +1959,16 @@ export function sessionTurnOutcome(
   if (
     run.status !== "completed" &&
     !SESSION_RUN_FAILED.has(run.status) &&
-    silentCalls(view, run.id) >= SILENT_LOOP &&
-    !hasPendingTeamTools(view, run.id)
-  ) {
-    return {
-      kind: "answered",
-      text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
-      handoffs,
-      refusedHandoffs,
-      silent: true,
-      queueOps,
-      cancels,
-      sends,
-      stopRun: true,
-      stopReason: TEAM_SILENT_STOP_REASON,
-      ...overstepped,
-    };
-  }
-  if (
-    run.status !== "completed" &&
-    !SESSION_RUN_FAILED.has(run.status) &&
     workAfterHandoff(view, run.id)
   ) {
     // Ended here, the first batch goes out (one task per member) and the run stops.
+    const text = finalReply(replies.filter((message) => !message.streaming).map((m) => m.text));
     return {
       kind: "answered",
-      text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
+      text,
       handoffs,
       refusedHandoffs,
-      silent: runIsSilent(view, run.id),
+      silent: text.trim() === "",
       queueOps,
       cancels,
       sends,
@@ -1996,7 +1985,8 @@ export function sessionTurnOutcome(
       text,
       handoffs,
       refusedHandoffs,
-      silent: runIsSilent(view, run.id),
+      // Only team_send posts to the team chat: a turn that writes nothing stays out of it.
+      silent: text.trim() === "",
       queueOps,
       cancels,
       sends,
@@ -2160,7 +2150,7 @@ export function settleGroupRequest(
     readonly handoffs?: ReadonlyArray<TeamHandoff>;
     /** team_handoff calls the server refused; the chat says so, since nothing went out. */
     readonly refusedHandoffs?: ReadonlyArray<TeamHandoff>;
-    /** The run called team_silent: its answer stays in its session and goes to no one. */
+    /** The run wrote nothing: its turn stays in its session and goes to no one. */
     readonly silent?: boolean;
     /** The run's team_send messages, posted to the team chat and routed to whom they mention. */
     readonly sends?: ReadonlyArray<TeamSend>;
@@ -2501,8 +2491,8 @@ export function settleGroupRequest(
             visibility: "group",
           },
         ];
-  // Only team_silent keeps a reply out of the chat. A guess from the text ("no ?") hid questions
-  // and reports the user needed.
+  // Only a run that wrote nothing stays out of the chat. A guess from the text ("no ?") hid
+  // questions and reports the user needed.
   // Only an answered run can be silent; a stopped one always shows what it did.
   const silent = input.silent === true && input.succeeded;
   // A member's team_send messages, each posted as its own chat message and told to whom it
@@ -3174,7 +3164,7 @@ function teamRules(input: {
     `- ${
       input.isDeputy
         ? "Hand work out only when it is worth it: small or single tasks (reading the project, answering, a short look, a change to a few files) you do yourself; split work across members only when it is large and its parts can run at the same time. Never bring members in just to keep them busy."
-        : "A task you can do yourself, do yourself: hand part of it on only when that part is large and someone you may hand to fits it better."
+        : "A task you can do yourself, do yourself: hand part of it on only when that part is large and someone you may hand to fits it better. Finished work goes on to the next step your workflow links you to (such as a reviewer) without waiting for the manager to send it there."
     }`,
     `- To tell members something (a question, a blocker, or finished work for the next step in the workflow), call the team_send tool: @name each member who should get it${input.isDeputy ? ", or @all for every member" : "; you may mention only members you may hand work to, and whoever asked you"}. Set \`reply\` to the id shown in front of the message you answer (such as #m4f2a9c) instead of quoting it.`,
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",

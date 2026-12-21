@@ -463,7 +463,7 @@ describe("one member per task", () => {
         { to: "Other", task: `${issue}. Branch fix/issue-565.` },
       ]);
       expect(refusal).toContain("Worker is already working on");
-      expect(refusal).toContain("team_silent");
+      expect(refusal).toContain("end your turn without writing anything");
       expect(
         handoffDuplicateRefusal(doc, group, "m", [{ to: "Other", task: "Fix issue #531" }]),
       ).toBe(null);

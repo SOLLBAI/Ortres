@@ -204,13 +204,19 @@ function GroupSessionWatcher({
     }
     const dispatched = new Set(request.dispatchedHandoffs ?? []);
     if (outcome.kind === "answered") {
+      // A member that wrote and sent nothing about a task handed to it still answers whoever
+      // asked, so the result is not lost; any other empty turn stays out of the chat.
+      const unanswered =
+        request.handoffTaskId !== undefined &&
+        outcome.sends.length === 0 &&
+        outcome.handoffs.length === 0;
       // Anything already handed out early is left out; only the rest goes with the turn's end.
       gateSettle({
         succeeded: true,
         turnMessageId: request.turnMessageId,
         handoffs: undispatchedHandoffs(calls, dispatched),
         refusedHandoffs: undispatchedRefused(calls, dispatched),
-        silent: outcome.silent,
+        silent: outcome.silent && !unanswered,
         queueOps: outcome.queueOps,
         cancels: outcome.cancels,
         sends: outcome.sends,
