@@ -1376,11 +1376,27 @@ mod tests {
             .filter_map(|model| model.get("slug").and_then(Value::as_str))
             .collect();
         assert_eq!(slugs, ["test/model", "other/model", "test/other"]);
-        // Only test/model carries the high default in its capabilities JSON.
-        let caps = serde_json::to_string(&models[0]["capabilities"]).expect("caps");
-        assert!(caps.contains("high"), "{caps}");
-        let other_caps = serde_json::to_string(&models[1]["capabilities"]).expect("caps");
-        assert!(!other_caps.contains("high"), "{other_caps}");
+        // Only test/model carries the high default (encoded as isDefault on its descriptor).
+        let has_default = |model: &Value| {
+            model["capabilities"]["optionDescriptors"][0]["options"]
+                .as_array()
+                .map(|options| {
+                    options.iter().any(|option| {
+                        option.get("id").and_then(Value::as_str) == Some("high")
+                            && option.get("isDefault") == Some(&Value::Bool(true))
+                    })
+                })
+                .unwrap_or(false)
+        };
+        assert!(has_default(&models[0]), "active model defaults to high");
+        assert!(
+            !has_default(&models[1]),
+            "inactive model has no high default"
+        );
+        assert!(
+            !has_default(&models[2]),
+            "inactive model has no high default"
+        );
     }
 
     // TS: parseDiscoveredModels rejects malformed inventories.
