@@ -20,6 +20,7 @@ import { T, useGT, useMessages } from "gt-react";
 
 import {
   AGENT_STATUS_LABELS,
+  AGENT_STATUS_TONE,
   AGENT_STATUS_TONES,
   EDGE_COLORS,
   GROUP_PADDING,
@@ -32,6 +33,7 @@ import {
   type WorkspaceGroup,
   type WorkspaceViewport,
 } from "./types";
+import { STATUS_PALETTE, STATUS_PULSE_CLASS } from "~/lib/statusPalette";
 import { cn } from "~/lib/utils";
 import { isImageAvatar } from "./avatar";
 import { agentHarnessLabel, modelLabelForSlug } from "./agentModelLabels";
@@ -101,7 +103,10 @@ function agentBox(agent: WorkspaceAgent): Box {
 function StatusDot({ status }: { status: WorkspaceAgent["status"] }) {
   return (
     <span
-      className="size-1.5 shrink-0 rounded-full"
+      className={cn(
+        "size-1.5 shrink-0 rounded-full",
+        STATUS_PALETTE[AGENT_STATUS_TONE[status]].pulse && STATUS_PULSE_CLASS,
+      )}
       style={{ backgroundColor: AGENT_STATUS_TONES[status] }}
     />
   );
