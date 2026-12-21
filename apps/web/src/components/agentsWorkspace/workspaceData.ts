@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Orchestration events and role templates are user data, not static UI chrome. */
+import { withTaskCards } from "./taskCards";
 import {
   ROLE_COLORS,
   type AgentStatus,
@@ -445,7 +446,8 @@ export function normalizeWorkspaceState(
   }
   const groups = Array.isArray(value.groups) ? (value.groups as WorkspaceGroup[]) : [];
   const agents = value.agents as ReadonlyArray<WorkspaceAgent>;
-  return {
+  // Tasks saved before card numbers existed get theirs now, in the order they were made.
+  return withTaskCards<AgentsWorkspaceState>({
     ...(value as unknown as AgentsWorkspaceState),
     version: 1,
     projectId,
@@ -459,7 +461,7 @@ export function normalizeWorkspaceState(
       ? (value.viewport as unknown as WorkspaceViewport)
       : DEFAULT_VIEWPORT,
     updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : nowIso(),
-  };
+  });
 }
 
 export function parseWorkspaceState(raw: string, projectId: string): AgentsWorkspaceState | null {
