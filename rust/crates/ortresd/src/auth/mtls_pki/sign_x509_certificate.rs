@@ -15,12 +15,12 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use sha2::{Digest, Sha256};
 
 use super::{
-    MtlsPkiError, MtlsRegistryFile, OID_AUTHORITY_KEY_ID, OID_BASIC_CONSTRAINTS,
-    OID_COMMON_NAME, OID_ECDSA_WITH_SHA256, OID_EXT_KEY_USAGE, OID_KEY_USAGE, OID_ORGANIZATION,
-    OID_SUBJECT_KEY_ID, decode_registry_json, der_bit_string, der_boolean, der_explicit,
-    der_extension, der_integer, der_integer_bytes, der_name, der_octet_string, der_oid,
-    der_sequence, der_tag, der_time, der_to_pem, generate_serial_number, compute_key_id,
-    normalize_cert_fingerprint, normalize_cert_serial, parse_ipv6_bytes,
+    MtlsPkiError, MtlsRegistryFile, OID_AUTHORITY_KEY_ID, OID_BASIC_CONSTRAINTS, OID_COMMON_NAME,
+    OID_ECDSA_WITH_SHA256, OID_EXT_KEY_USAGE, OID_KEY_USAGE, OID_ORGANIZATION, OID_SUBJECT_KEY_ID,
+    compute_key_id, decode_registry_json, der_bit_string, der_boolean, der_explicit, der_extension,
+    der_integer, der_integer_bytes, der_name, der_octet_string, der_oid, der_sequence, der_tag,
+    der_time, der_to_pem, generate_serial_number, normalize_cert_fingerprint,
+    normalize_cert_serial, parse_ipv6_bytes,
 };
 
 /// `signX509Certificate` input (lines 301–312).
@@ -46,10 +46,7 @@ pub struct SignedCertificate {
 
 /// `signX509Certificate` (lines 301–385): builds the TBSCertificate, signs via
 /// `sign` (ECDSA-SHA256 DER), and wraps it in a certificate PEM.
-pub fn sign_x509_certificate<F>(
-    input: &SignX509CertificateInput<'_>,
-    sign: F,
-) -> SignedCertificate
+pub fn sign_x509_certificate<F>(input: &SignX509CertificateInput<'_>, sign: F) -> SignedCertificate
 where
     F: FnOnce(&[u8]) -> Vec<u8>,
 {
@@ -97,9 +94,7 @@ where
         extensions.push(der_extension(
             OID_EXT_KEY_USAGE,
             false,
-            &der_sequence(
-                &usages.iter().map(|oid| der_oid(oid)).collect::<Vec<_>>(),
-            ),
+            &der_sequence(&usages.iter().map(|oid| der_oid(oid)).collect::<Vec<_>>()),
         ));
     }
     if let Some(sans) = input.sans
@@ -146,9 +141,7 @@ where
 }
 
 /// ECDSA P-256 generation is injected (Node `generateKeyPairSync("ec", {namedCurve: "P-256"})`).
-pub type GenerateEcKeyPairFn = Arc<
-    dyn Fn() -> (Vec<u8>, Vec<u8>, String) + Send + Sync,
->;
+pub type GenerateEcKeyPairFn = Arc<dyn Fn() -> (Vec<u8>, Vec<u8>, String) + Send + Sync>;
 
 use std::sync::Arc;
 
@@ -160,8 +153,7 @@ where
     generate()
 }
 
-pub const VALID_DNS_SAN: &str =
-    r"^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$";
+pub const VALID_DNS_SAN: &str = r"^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$";
 
 fn is_valid_dns_label_char(character: char) -> bool {
     character.is_ascii_alphanumeric() || character == '-'
@@ -212,9 +204,13 @@ pub fn collect_default_server_sans(
     hostname_value: &str,
     interfaces: &[NetworkInterfaceEntry],
 ) -> Result<Vec<String>, MtlsPkiError> {
-    let mut sans: HashSet<String> = ["localhost".to_string(), "127.0.0.1".to_string(), "::1".to_string()]
-        .into_iter()
-        .collect();
+    let mut sans: HashSet<String> = [
+        "localhost".to_string(),
+        "127.0.0.1".to_string(),
+        "::1".to_string(),
+    ]
+    .into_iter()
+    .collect();
     let hostname = hostname_value.trim();
     if is_valid_san_entry(hostname) {
         sans.insert(hostname.to_string());
@@ -350,10 +346,7 @@ pub fn write_file_with_mode(file_path: &str, contents: &str, mode: u32) -> Resul
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(
-            file_path,
-            std::fs::Permissions::from_mode(mode),
-        );
+        let _ = std::fs::set_permissions(file_path, std::fs::Permissions::from_mode(mode));
     }
     Ok(())
 }
@@ -371,7 +364,10 @@ mod tests {
     // TS branch cases (no TS test exists): SAN validation, canonical keys, signing shape
     #[test]
     fn san_validation_accepts_ips_and_dns_names() {
-        assert_eq!(VALID_DNS_SAN, r"^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$");
+        assert_eq!(
+            VALID_DNS_SAN,
+            r"^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$"
+        );
         assert!(is_valid_san_entry("localhost"));
         assert!(is_valid_san_entry("box.tail.ts.net"));
         assert!(is_valid_san_entry("192.168.1.1"));
@@ -446,12 +442,26 @@ mod tests {
         let parsed = parse_certificate_sans(Some(
             "DNS:box.tail.ts.net, IP Address:192.168.1.1, IP Address:0:0:0:0:0:0:0:1, DNS:EXAMPLE.com",
         ));
-        assert_eq!(parsed, ["box.tail.ts.net", "192.168.1.1", "0:0:0:0:0:0:0:1", "EXAMPLE.com"]);
+        assert_eq!(
+            parsed,
+            [
+                "box.tail.ts.net",
+                "192.168.1.1",
+                "0:0:0:0:0:0:0:1",
+                "EXAMPLE.com"
+            ]
+        );
         assert_eq!(canonical_san_key("box.tail.ts.net"), "dns:box.tail.ts.net");
         assert_eq!(canonical_san_key("BOX.Tail.TS.Net"), "dns:box.tail.ts.net");
         assert_eq!(canonical_san_key("192.168.1.1"), "ip4:192.168.1.1");
-        assert_eq!(canonical_san_key("[::1]"), "ip6:00000000000000000000000000000001");
-        assert_eq!(canonical_san_key("0:0:0:0:0:0:0:1"), "ip6:00000000000000000000000000000001");
+        assert_eq!(
+            canonical_san_key("[::1]"),
+            "ip6:00000000000000000000000000000001"
+        );
+        assert_eq!(
+            canonical_san_key("0:0:0:0:0:0:0:1"),
+            "ip6:00000000000000000000000000000001"
+        );
         assert_eq!(canonical_san_key(" 192.168.1.1 "), "ip4:192.168.1.1");
     }
 
@@ -510,7 +520,11 @@ mod tests {
         assert!(missing.clients.is_empty());
 
         std::fs::write(&registry, "  ").expect("blank");
-        assert!(read_registry_sync(&registry.to_string_lossy()).clients.is_empty());
+        assert!(
+            read_registry_sync(&registry.to_string_lossy())
+                .clients
+                .is_empty()
+        );
 
         std::fs::write(&registry, r#"{"version":1,"clients":[{"id":"c1","label":"Laptop","serialNumber":"AB","fingerprint256":"CD","createdAt":"2026-01-01T00:00:00.000Z","expiresAt":"2026-04-01T00:00:00.000Z"}]}"#)
             .expect("write");
