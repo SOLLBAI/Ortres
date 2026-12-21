@@ -347,6 +347,8 @@ mod server_git_hub_pull_request_api;
 mod server_git_hub_pull_request_json;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_check.rs"]
 mod server_git_hub_pull_request_json_pull_request_check;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_label.rs"]
+mod server_git_hub_pull_request_json_pull_request_label;
 mod server_lifecycle_events;
 #[path = "forge/source_control_core/server_pull_request_utils.rs"]
 mod server_pull_request_utils;
