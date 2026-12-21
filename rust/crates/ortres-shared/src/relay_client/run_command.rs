@@ -9,7 +9,6 @@
 //! clock/random are injected; the version probe and rename-when-unlocked are
 //! injected closures mirroring the part-1 helpers.
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -18,13 +17,13 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use super::{
-    ACTIVATE_RETRY_COUNT, ACTIVATE_RETRY_DELAY, AvailableRelayClient, CLOUDFLARED_DOWNLOAD_TIMEOUT,
-    CLOUDFLARED_MIN_VERSION, CLOUDFLARED_PATH_ENV_NAME, CLOUDFLARED_VERSION, CloudflaredCommandError,
-    CloudflaredConfig, CloudflaredReleaseArchive, CloudflaredReleaseAsset, INSTALL_LOCK_LEGACY_STALE_MS,
-    INSTALL_LOCK_RETRY_COUNT, INSTALL_LOCK_RETRY_DELAY, INSTALL_VALIDATION_TIMEOUT,
-    RelayClientError, RelayClientExecutableSource, RelayClientInstallError,
-    RelayClientInstallErrorReason, RelayClientLockRemoveError, executable_file_name,
-    parse_lock_owner_pid,
+    AvailableRelayClient, CLOUDFLARED_DOWNLOAD_TIMEOUT,
+    CLOUDFLARED_MIN_VERSION, CLOUDFLARED_PATH_ENV_NAME, CLOUDFLARED_VERSION,
+    CloudflaredCommandError, CloudflaredConfig, CloudflaredReleaseArchive, CloudflaredReleaseAsset,
+    INSTALL_LOCK_LEGACY_STALE_MS, INSTALL_LOCK_RETRY_COUNT, INSTALL_LOCK_RETRY_DELAY,
+    INSTALL_VALIDATION_TIMEOUT, RelayClientError, RelayClientExecutableSource,
+    RelayClientInstallError, RelayClientInstallErrorReason, RelayClientLockRemoveError,
+    executable_file_name, parse_lock_owner_pid,
 };
 
 /// `ChildProcessSpawner.spawn` equivalent: runs a command, returns exit code.
@@ -41,10 +40,24 @@ pub type HttpGetFn = Arc<
         + Sync,
 >;
 
-#[derive(Debug, Clone)]
+/// Install-progress reporter slice.
+pub type ReportFn = dyn Fn(&str) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync;
+
+/// Install-lock acquisition slice.
+pub type AcquireLockFn = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), RelayClientError>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Body-reader slice for a download response.
+pub type ReadBodyFn =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<Vec<u8>, String>> + Send>> + Send + Sync>;
+
+#[derive(Clone)]
 pub struct DownloadResponse {
     pub status: u16,
-    pub read_body: Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<Vec<u8>, String>> + Send>> + Send + Sync>,
+    pub read_body: ReadBodyFn,
 }
 
 /// `runCommand` (lines 454–469): spawn with ignored stdio, fail on non-zero exit.
@@ -97,7 +110,7 @@ fn install_error_with_cause(
 pub async fn download_asset(
     http: &HttpGetFn,
     asset: &CloudflaredReleaseAsset,
-    report: &dyn Fn(&str) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync,
+    report: &ReportFn,
     timeout: std::time::Duration,
 ) -> Result<DownloadBytes, RelayClientError> {
     report("downloading").await;
@@ -144,7 +157,10 @@ pub async fn download_asset(
     report("verifying").await;
     let checksum_hex = {
         let digest = Sha256::digest(&bytes);
-        digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+        digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
     };
     if checksum_hex != asset.sha256 {
         return Err(RelayClientError::Install(install_error(
@@ -163,11 +179,10 @@ pub async fn remove_empty_lock(lock_path: &str) {
             .map(|mut entries| entries.next().is_none())
             .unwrap_or(false);
         if is_empty {
-            std::fs::remove_dir(lock_path)
-                .map_err(|error| RelayClientLockRemoveError {
-                    lock_path: lock_path.to_string(),
-                    cause: error.to_string(),
-                })
+            std::fs::remove_dir(lock_path).map_err(|error| RelayClientLockRemoveError {
+                lock_path: lock_path.to_string(),
+                cause: error.to_string(),
+            })
         } else {
             Ok(())
         }
@@ -197,12 +212,23 @@ pub struct RenameError {
     pub contention: bool,
 }
 
+/// Lock-candidate path slice.
+pub type MakeCandidateFn =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync>;
+
+/// Lock-owner write slice.
+pub type WriteOwnerFn = Arc<
+    dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// `acquireInstallLock` (lines 536–590).
 pub async fn acquire_install_lock(
     lock_path: &str,
     owner: String,
-    make_candidate: Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync>,
-    write_owner: Arc<dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>,
+    make_candidate: MakeCandidateFn,
+    write_owner: WriteOwnerFn,
     rename: RenameFn,
     is_alive: ProcessAliveFn,
     now_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
@@ -214,13 +240,15 @@ pub async fn acquire_install_lock(
             cause,
         ))
     })?;
-    write_owner(candidate.clone(), owner.clone()).await.map_err(|cause| {
-        RelayClientError::Install(install_error_with_cause(
-            RelayClientInstallErrorReason::WriteFailed,
-            "Could not acquire the relay client installation lock.",
-            cause,
-        ))
-    })?;
+    write_owner(candidate.clone(), owner.clone())
+        .await
+        .map_err(|cause| {
+            RelayClientError::Install(install_error_with_cause(
+                RelayClientInstallErrorReason::WriteFailed,
+                "Could not acquire the relay client installation lock.",
+                cause,
+            ))
+        })?;
 
     for _attempt in 0..INSTALL_LOCK_RETRY_COUNT {
         // Publish a populated directory atomically, with no ownerless acquisition window.
@@ -294,37 +322,51 @@ fn parse_duration_millis(value: &str) -> std::time::Duration {
     }
 }
 
+/// Compatible-candidate probe slice.
+pub type CompatibleCandidateFn = Arc<
+    dyn Fn(
+            String,
+            &'static str,
+            Option<&'static str>,
+        ) -> Pin<Box<dyn Future<Output = Option<AvailableRelayClient>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Config-load slice.
+pub type LoadConfigFn =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = CloudflaredConfig> + Send>> + Send + Sync>;
+
+/// Version-probe slice.
+pub type RunVersionProbeFn = Arc<
+    dyn Fn(String, std::time::Duration) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Rename-when-unlocked activation slice.
+pub type RenameWhenUnlockedFn = Arc<
+    dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Temp-directory maker slice.
+pub type MakeTempDirectoryFn = Arc<
+    dyn Fn(String, &'static str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// `installUnlocked` dependencies.
 pub struct InstallDeps {
     pub spawn: SpawnFn,
     pub http: HttpGetFn,
-    pub compatible_candidate: Arc<
-        dyn Fn(
-                String,
-                &'static str,
-                Option<&'static str>,
-            ) -> Pin<Box<dyn Future<Output = Option<AvailableRelayClient>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub load_config: Arc<
-        dyn Fn() -> Pin<Box<dyn Future<Output = CloudflaredConfig> + Send>> + Send + Sync,
-    >,
-    pub run_version_probe: Arc<
-        dyn Fn(String, std::time::Duration) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub rename_when_unlocked: Arc<
-        dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub make_temp_directory: Arc<
-        dyn Fn(String, &'static str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
-            + Send
-            + Sync,
-    >,
+    pub compatible_candidate: CompatibleCandidateFn,
+    pub load_config: LoadConfigFn,
+    pub run_version_probe: RunVersionProbeFn,
+    pub rename_when_unlocked: RenameWhenUnlockedFn,
+    pub make_temp_directory: MakeTempDirectoryFn,
     pub next_uuid: Arc<dyn Fn() -> String + Send + Sync>,
     pub pid: i64,
 }
@@ -337,20 +379,13 @@ pub async fn install_unlocked(
     release_asset: Option<&CloudflaredReleaseAsset>,
     platform: &str,
     arch: &str,
-    report: &dyn Fn(&str) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync,
-    acquire_lock_fn: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), RelayClientError> + Send>> + Send + Sync,
-    >,
+    report: &ReportFn,
+    acquire_lock_fn: AcquireLockFn,
 ) -> Result<AvailableRelayClient, RelayClientError> {
     report_install(report, "checking").await;
     let config = (deps.load_config)().await;
     if let Some(override_path) = &config.executable_override {
-        let compatible = (deps.compatible_candidate)(
-            override_path.clone(),
-            "override",
-            None,
-        )
-        .await;
+        let compatible = (deps.compatible_candidate)(override_path.clone(), "override", None).await;
         if let Some(available) = compatible {
             return Ok(available);
         }
@@ -373,9 +408,7 @@ pub async fn install_unlocked(
     let Some(release_asset) = release_asset else {
         return Err(RelayClientError::Install(install_error(
             RelayClientInstallErrorReason::UnsupportedPlatform,
-            format!(
-                "Ortres does not provide a managed relay client binary for {platform}-{arch}."
-            ),
+            format!("Ortres does not provide a managed relay client binary for {platform}-{arch}."),
         )));
     };
 
@@ -389,12 +422,16 @@ pub async fn install_unlocked(
         ))
     })?;
     report_install(report, "waiting_for_lock").await;
-    acquire_lock_fn(lock_path.clone()).await.map_err(|error| match error {
-        RelayClientError::Install(installed) if installed.reason == RelayClientInstallErrorReason::WriteFailed => {
+    acquire_lock_fn(lock_path.clone())
+        .await
+        .map_err(|error| match error {
             RelayClientError::Install(installed)
-        }
-        other => other,
-    })?;
+                if installed.reason == RelayClientInstallErrorReason::WriteFailed =>
+            {
+                RelayClientError::Install(installed)
+            }
+            other => other,
+        })?;
 
     let after_lock = (deps.compatible_candidate)(
         managed_path.to_string(),
@@ -406,18 +443,15 @@ pub async fn install_unlocked(
         return Ok(available);
     }
 
-    let temp_directory = (deps.make_temp_directory)(
-        managed_directory.clone(),
-        ".install-",
-    )
-    .await
-    .map_err(|cause| {
-        RelayClientError::Install(install_error_with_cause(
-            RelayClientInstallErrorReason::WriteFailed,
-            "Could not install the relay client.",
-            cause,
-        ))
-    })?;
+    let temp_directory = (deps.make_temp_directory)(managed_directory.clone(), ".install-")
+        .await
+        .map_err(|cause| {
+            RelayClientError::Install(install_error_with_cause(
+                RelayClientInstallErrorReason::WriteFailed,
+                "Could not install the relay client.",
+                cause,
+            ))
+        })?;
     let archive_path = join_path(
         &temp_directory,
         if release_asset.archive == CloudflaredReleaseArchive::Tgz {
@@ -457,23 +491,21 @@ pub async fn install_unlocked(
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(
-                &executable_path,
-                std::fs::Permissions::from_mode(0o755),
-            )
-            .map_err(|error| {
-                RelayClientError::Install(install_error_with_cause(
-                    RelayClientInstallErrorReason::WriteFailed,
-                    "Could not make the relay client executable.",
-                    error.to_string(),
-                ))
-            })?;
+            std::fs::set_permissions(&executable_path, std::fs::Permissions::from_mode(0o755))
+                .map_err(|error| {
+                    RelayClientError::Install(install_error_with_cause(
+                        RelayClientInstallErrorReason::WriteFailed,
+                        "Could not make the relay client executable.",
+                        error.to_string(),
+                    ))
+                })?;
         }
     }
     report_install(report, "validating").await;
     // Verify the pin so mislabeled assets cannot cause repeated redownloads.
     let validation_timeout = parse_duration_millis(INSTALL_VALIDATION_TIMEOUT);
-    let installed_version = (deps.run_version_probe)(executable_path.clone(), validation_timeout).await;
+    let installed_version =
+        (deps.run_version_probe)(executable_path.clone(), validation_timeout).await;
     if installed_version.as_deref() != Some(CLOUDFLARED_VERSION) {
         let message = match &installed_version {
             None => "The downloaded relay client binary did not run.".to_string(),
@@ -498,7 +530,8 @@ pub async fn install_unlocked(
                 cause,
             ))
         })?;
-    let activation = (deps.rename_when_unlocked)(staged_path.clone(), managed_path.to_string()).await;
+    let activation =
+        (deps.rename_when_unlocked)(staged_path.clone(), managed_path.to_string()).await;
     let _ = std::fs::remove_file(&staged_path);
     activation.map_err(|cause| {
         RelayClientError::Install(install_error_with_cause(
@@ -515,10 +548,7 @@ pub async fn install_unlocked(
     })
 }
 
-async fn report_install(
-    report: &dyn Fn(&str) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync,
-    stage: &str,
-) {
+async fn report_install(report: &ReportFn, stage: &str) {
     report(stage).await;
 }
 
@@ -531,29 +561,27 @@ pub async fn install_with_progress<F, Fut>(
     platform: &str,
     arch: &str,
     report: F,
-    acquire_lock_fn: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), RelayClientError> + Send>> + Send + Sync,
-    >,
+    acquire_lock_fn: AcquireLockFn,
 ) -> Result<AvailableRelayClient, RelayClientError>
 where
-    F: Fn(&str) -> Fut + Send + Sync,
+    F: Fn(&str) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = ()> + Send,
 {
-    let report_fn: Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync> =
-        Arc::new(move |stage: &str| {
-            let stage = stage.to_string();
-            let report_ref = &report;
-            Box::pin(async move {
-                report_ref(&stage).await;
-            })
-        });
+    let report = Arc::new(report);
+    let report_fn: Arc<ReportFn> = Arc::new(move |stage: &str| {
+        let stage = stage.to_string();
+        let report = Arc::clone(&report);
+        Box::pin(async move {
+            report(&stage).await;
+        })
+    });
     install_unlocked(
         deps,
         managed_path,
         release_asset,
-    platform,
+        platform,
         arch,
-        &report_fn,
+        &*report_fn,
         acquire_lock_fn,
     )
     .await
@@ -588,14 +616,13 @@ mod tests {
         use std::sync::Mutex as StdMutex;
         let stages = Arc::new(StdMutex::new(Vec::new()));
         let stages_clone = Arc::clone(&stages);
-        let report: Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync> =
-            Arc::new(move |stage: &str| {
-                let stages = Arc::clone(&stages_clone);
-                let stage = stage.to_string();
-                Box::pin(async move {
-                    stages.lock().expect("lock").push(stage);
-                })
-            });
+        let report: Arc<ReportFn> = Arc::new(move |stage: &str| {
+            let stages = Arc::clone(&stages_clone);
+            let stage = stage.to_string();
+            Box::pin(async move {
+                stages.lock().expect("lock").push(stage);
+            })
+        });
         let payload = b"binary-bytes";
         let digest = Sha256::digest(payload);
         let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -613,20 +640,28 @@ mod tests {
             sha256: Box::leak(hex.clone().into_boxed_str()),
             archive: CloudflaredReleaseArchive::Binary,
         };
-        let downloaded = download_asset(&http, &asset, &report, std::time::Duration::from_secs(5))
+        let downloaded = download_asset(&http, &asset, &*report, std::time::Duration::from_secs(5))
             .await
             .expect("download");
         assert_eq!(downloaded, b"binary-bytes");
-        assert_eq!(stages.lock().expect("lock").as_slice(), ["downloading", "verifying"]);
+        assert_eq!(
+            stages.lock().expect("lock").as_slice(),
+            ["downloading", "verifying"]
+        );
 
         let mismatched = CloudflaredReleaseAsset {
             url: "https://example.test/cloudflared",
             sha256: "0000000000000000000000000000000000000000000000000000000000000000",
             archive: CloudflaredReleaseArchive::Binary,
         };
-        let error = download_asset(&http, &mismatched, &report, std::time::Duration::from_secs(5))
-            .await
-            .expect_err("checksum");
+        let error = download_asset(
+            &http,
+            &mismatched,
+            &*report,
+            std::time::Duration::from_secs(5),
+        )
+        .await
+        .expect_err("checksum");
         assert!(matches!(
             error,
             RelayClientError::Install(ref installed) if installed.reason == RelayClientInstallErrorReason::InvalidChecksum
@@ -636,12 +671,30 @@ mod tests {
     #[test]
     fn install_error_reasons_match_ts_strings() {
         for (reason, expected) in [
-            (RelayClientInstallErrorReason::DownloadFailed, "download_failed"),
-            (RelayClientInstallErrorReason::InvalidChecksum, "invalid_checksum"),
-            (RelayClientInstallErrorReason::InstallLocked, "install_locked"),
-            (RelayClientInstallErrorReason::OverrideMissing, "override_missing"),
-            (RelayClientInstallErrorReason::UnsupportedPlatform, "unsupported_platform"),
-            (RelayClientInstallErrorReason::ValidationFailed, "validation_failed"),
+            (
+                RelayClientInstallErrorReason::DownloadFailed,
+                "download_failed",
+            ),
+            (
+                RelayClientInstallErrorReason::InvalidChecksum,
+                "invalid_checksum",
+            ),
+            (
+                RelayClientInstallErrorReason::InstallLocked,
+                "install_locked",
+            ),
+            (
+                RelayClientInstallErrorReason::OverrideMissing,
+                "override_missing",
+            ),
+            (
+                RelayClientInstallErrorReason::UnsupportedPlatform,
+                "unsupported_platform",
+            ),
+            (
+                RelayClientInstallErrorReason::ValidationFailed,
+                "validation_failed",
+            ),
             (RelayClientInstallErrorReason::WriteFailed, "write_failed"),
         ] {
             assert_eq!(reason.as_str(), expected);
@@ -651,10 +704,16 @@ mod tests {
         assert_eq!(INSTALL_LOCK_LEGACY_STALE_MS, 1_800_000);
         assert_eq!(CLOUDFLARED_DOWNLOAD_TIMEOUT, "10 minutes");
         assert_eq!(INSTALL_VALIDATION_TIMEOUT, "2 minutes");
-        assert_eq!(ACTIVATE_RETRY_COUNT, 40);
-        assert_eq!(ACTIVATE_RETRY_DELAY, "250 millis");
-        assert_eq!(parse_duration_millis("100 millis"), std::time::Duration::from_millis(100));
-        assert_eq!(parse_duration_millis("10 minutes"), std::time::Duration::from_secs(600));
+        assert_eq!(super::super::ACTIVATE_RETRY_COUNT, 40);
+        assert_eq!(super::super::ACTIVATE_RETRY_DELAY, "250 millis");
+        assert_eq!(
+            parse_duration_millis("100 millis"),
+            std::time::Duration::from_millis(100)
+        );
+        assert_eq!(
+            parse_duration_millis("10 minutes"),
+            std::time::Duration::from_secs(600)
+        );
     }
 
     #[tokio::test]
