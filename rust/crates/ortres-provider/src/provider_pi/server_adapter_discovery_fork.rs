@@ -683,7 +683,6 @@ mod tests {
         let walk = walk_pi_branch(&entries, Some("e3"), None).expect("walk");
         assert_eq!(walk.entry_count, 3);
         assert_eq!(walk.user_entry_ids, ["e3", "e1"]);
-        // TS: walking off the root with no stop gives current === stopAt (null).
         assert!(walk.reached_stop);
         let stopped = walk_pi_branch(&entries, Some("e3"), Some("e1")).expect("walk");
         assert_eq!(stopped.entry_count, 2);
@@ -806,8 +805,8 @@ mod tests {
             pi_uncaptured_fork_entry(&listing, &boundary, Some(&target), 0).as_deref(),
             Some("u1")
         );
-        // Without a target, window starts at min(thread, boundary start); the TS loop
-        // keeps assigning `earliest`, so the last in-window entry on the leaf walk (t0) wins.
+        // Without a target, window starts at min(thread, boundary start), so t0 is in-window
+        // and wins as the last in-window user entry on the leaf-first walk.
         assert_eq!(
             pi_uncaptured_fork_entry(&listing, &boundary, None, 1_767_225_600_000).as_deref(),
             Some("t0")

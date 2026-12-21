@@ -2,9 +2,15 @@ import { useGT, useMessages } from "gt-react";
 import { BotIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { STATUS_PALETTE, STATUS_PULSE_CLASS } from "~/lib/statusPalette";
 import { cn } from "~/lib/utils";
 import { isImageAvatar } from "./avatar";
-import { AGENT_STATUS_LABELS, AGENT_STATUS_TONES, type AgentStatus } from "./types";
+import {
+  AGENT_STATUS_LABELS,
+  AGENT_STATUS_TONE,
+  AGENT_STATUS_TONES,
+  type AgentStatus,
+} from "./types";
 
 export function AgentAvatar({
   name,
@@ -84,7 +90,13 @@ export function StatusPill({
   const tone = AGENT_STATUS_TONES[status];
   const content = (
     <>
-      <span className="size-1.5 rounded-full" style={{ backgroundColor: tone }} />
+      <span
+        className={cn(
+          "size-1.5 rounded-full",
+          STATUS_PALETTE[AGENT_STATUS_TONE[status]].pulse && STATUS_PULSE_CLASS,
+        )}
+        style={{ backgroundColor: tone }}
+      />
       {messages(AGENT_STATUS_LABELS[status])}
       {status === "attention" && failedCount > 0 ? (
         <>
@@ -129,7 +141,10 @@ export function StatusDot({ status }: { status: AgentStatus }) {
   return (
     <span
       aria-hidden
-      className="size-1.5 shrink-0 rounded-full"
+      className={cn(
+        "size-1.5 shrink-0 rounded-full",
+        STATUS_PALETTE[AGENT_STATUS_TONE[status]].pulse && STATUS_PULSE_CLASS,
+      )}
       style={{ backgroundColor: AGENT_STATUS_TONES[status] }}
     />
   );
