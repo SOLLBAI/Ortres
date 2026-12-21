@@ -689,11 +689,14 @@ pub fn resolve_acp_registry_platform_target(
     })
 }
 
+/// `compareText` (line 637): lexical comparison in UTF-16 code unit order.
+pub fn compare_text(left: &str, right: &str) -> std::cmp::Ordering {
+    left.encode_utf16().cmp(right.encode_utf16())
+}
+
 /// `resolveAcpRegistryPlatformTargetCandidates` (lines 264-273).
 /// Windows 11 ARM can emulate x86_64 binaries when no native build exists.
-pub fn resolve_acp_registry_platform_target_candidates(
-    platform_target: Option<AcpRegistryPlatformTarget>,
-) -> Vec<AcpRegistryPlatformTarget> {
+pub fn resolve_acp_registry_platform_target_candidates(platform_target: Option<&str>) -> Vec<&str> {
     match platform_target {
         None => Vec::new(),
         Some("windows-aarch64") => vec!["windows-aarch64", "windows-x86_64"],

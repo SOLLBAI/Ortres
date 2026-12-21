@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(clippy::type_complexity, dead_code)]
 
 //! Port of `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts` lines 1094–1552 (part 4 of 5).
 //!
@@ -48,7 +48,10 @@ pub fn is_already_exists(reason_tag: &str) -> bool {
 pub fn normalize_registry_command_path(command: &str) -> Option<Vec<String>> {
     let trimmed = command.trim();
     let normalized = trimmed.replace('\\', "/");
-    let normalized = normalized.strip_prefix("./").map(str::to_string).unwrap_or(normalized);
+    let normalized = normalized
+        .strip_prefix("./")
+        .map(str::to_string)
+        .unwrap_or(normalized);
     let segments: Vec<String> = normalized
         .split('/')
         .filter(|segment| !segment.is_empty())
@@ -59,7 +62,9 @@ pub fn normalize_registry_command_path(command: &str) -> Option<Vec<String>> {
         || (normalized.len() >= 2
             && normalized.as_bytes()[0].is_ascii_alphabetic()
             && normalized.as_bytes()[1] == b':')
-        || segments.iter().any(|segment| segment == "." || segment == "..")
+        || segments
+            .iter()
+            .any(|segment| segment == "." || segment == "..")
     {
         return None;
     }
@@ -98,7 +103,9 @@ pub const INSTALL_LOCK_STALE_MS: i64 = 5 * 60 * 1_000;
 /// Filesystem slice for receipt/install discovery.
 pub struct ScopedFsDeps {
     pub read_file_string: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync,
+        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
+            + Send
+            + Sync,
     >,
     pub exists: Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>,
     pub make_directory: Arc<
@@ -120,9 +127,13 @@ pub struct ScopedFsDeps {
             + Sync,
     >,
     pub stat: Arc<
-        dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<(i64, bool, u32)>> + Send>> + Send + Sync,
+        dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<(i64, bool, u32)>> + Send>>
+            + Send
+            + Sync,
     >,
-    pub real_path: Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync>,
+    pub real_path: Arc<
+        dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync,
+    >,
     pub chmod: Arc<
         dyn Fn(&str, u32) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync,
     >,
@@ -131,9 +142,8 @@ pub struct ScopedFsDeps {
             + Send
             + Sync,
     >,
-    pub read_link: Arc<
-        dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync,
-    >,
+    pub read_link:
+        Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync>,
 }
 
 /// Command runner slice (`runCommand` from part 3, carried locally).
@@ -246,7 +256,7 @@ pub async fn read_package_receipt(
         return None;
     }
     if distribution == "npx" {
-        let package_identity = parse_npx_package_spec(package_spec)?;
+        let package_identity = parse_npx_package_spec(package_spec);
         let package_root = receipt.package_root.as_ref()?;
         let package_version = receipt.package_version.as_ref()?;
         let manifest_path = join_path(&[package_root, "package.json"]);
@@ -297,7 +307,10 @@ pub async fn write_package_receipt(
 }
 
 /// `parsePackageManagerPath` (lines 1203–1217).
-pub fn parse_package_manager_path(manager_path: &str, output: &str) -> Result<String, AcpRegistryError> {
+pub fn parse_package_manager_path(
+    manager_path: &str,
+    output: &str,
+) -> Result<String, AcpRegistryError> {
     let lines: Vec<&str> = output
         .split('\n')
         .map(|line| line.trim_matches('\r').trim())
@@ -375,6 +388,7 @@ pub fn npm_command_name(
 }
 
 /// `discoverNpmGlobalPackage` (lines 1237–1295).
+#[allow(clippy::too_many_arguments)]
 pub async fn discover_npm_global_package(
     deps: &ScopedFsDeps,
     run_command: &RunCommandFn,
@@ -440,7 +454,8 @@ pub async fn discover_npm_global_package(
         join_path(&[&global_prefix, "bin"])
     };
     let executable_candidate = join_path(&[&bin_directory, &command_name]);
-    let Some(executable_path) = resolve_executable(executable_candidate, environment.clone()).await else {
+    let Some(executable_path) = resolve_executable(executable_candidate, environment.clone()).await
+    else {
         return Ok(None);
     };
     Ok(Some(AcpRegistryPackageInstallReceipt {
@@ -491,11 +506,7 @@ pub async fn discover_uv_global_package(
         manager_path,
         &run_command(
             manager_path.to_string(),
-            vec![
-                "tool".to_string(),
-                "dir".to_string(),
-                "--bin".to_string(),
-            ],
+            vec!["tool".to_string(), "dir".to_string(), "--bin".to_string()],
             Some(environment.clone()),
             PACKAGE_QUERY_TIMEOUT,
             Some("install_failed"),
@@ -503,7 +514,8 @@ pub async fn discover_uv_global_package(
         )
         .await?,
     )?;
-    let managed_bin_environment: HashMap<String, String> = [(  // PATH is the only override (TS: `{...env, PATH: binDirectory}`)
+    let managed_bin_environment: HashMap<String, String> = [(
+        // PATH is the only override (TS: `{...env, PATH: binDirectory}`)
         "PATH".to_string(),
         bin_directory.clone(),
     )]
@@ -564,8 +576,15 @@ fn parse_uv_tool_line(line: &str) -> Option<(String, String)> {
 
 /// `packageCommandCandidates` (part 2, #2334 not on this base).
 pub fn package_command_candidates(agent: &AcpRegistryAgent, package_name: &str) -> Vec<String> {
-    let unscoped = package_name.rsplit('/').next().unwrap_or(package_name).to_string();
-    let without_acp = unscoped.strip_suffix("-acp").unwrap_or(&unscoped).to_string();
+    let unscoped = package_name
+        .rsplit('/')
+        .next()
+        .unwrap_or(package_name)
+        .to_string();
+    let without_acp = unscoped
+        .strip_suffix("-acp")
+        .unwrap_or(&unscoped)
+        .to_string();
     let mut candidates: Vec<String> = Vec::new();
     for candidate in [agent.id.clone(), unscoped, without_acp] {
         if is_valid_command_name(&candidate) && !candidates.contains(&candidate) {
@@ -600,7 +619,9 @@ pub async fn ensure_global_package(
     environment: HashMap<String, String>,
 ) -> Result<AcpRegistryPackageInstallReceipt, AcpRegistryError> {
     let manager_name = package_manager_for(distribution).unwrap_or("npm");
-    let Some(manager_path) = resolve_executable(manager_name.to_string(), environment.clone()).await else {
+    let Some(manager_path) =
+        resolve_executable(manager_name.to_string(), environment.clone()).await
+    else {
         return Err(install_error(
             "runner_unavailable",
             format!(
@@ -619,8 +640,10 @@ pub async fn ensure_global_package(
         &manager_path,
     )
     .await;
-    if receipt.is_some() && distribution == "npx" {
-        return Ok(receipt.expect("receipt"));
+    if distribution == "npx"
+        && let Some(receipt) = receipt.as_ref()
+    {
+        return Ok(receipt.clone());
     }
 
     let package_root = package_install_root(agent, distribution);
@@ -629,7 +652,10 @@ pub async fn ensure_global_package(
         .map_err(|cause| {
             install_error_with_cause(
                 "install_failed",
-                format!("Could not create the managed install directory for {}.", agent.id),
+                format!(
+                    "Could not create the managed install directory for {}.",
+                    agent.id
+                ),
                 cause,
             )
         })?;
@@ -685,13 +711,19 @@ pub async fn ensure_global_package(
         .await?
     };
     if let Some(existing) = existing {
-        write_package_receipt(deps, package_receipts_directory, &existing, std::process::id() as i64)
-            .await?;
+        write_package_receipt(
+            deps,
+            package_receipts_directory,
+            &existing,
+            std::process::id() as i64,
+        )
+        .await?;
         return Ok(existing);
     }
 
     let manager_directory = manager_bin_directory(&manager_path).await;
-    let install_environment = with_preferred_path_pub(&package_environment, &manager_directory, platform);
+    let install_environment =
+        with_preferred_path_pub(&package_environment, &manager_directory, platform);
     if distribution == "npx" {
         run_command(
             manager_path.clone(),
@@ -754,8 +786,13 @@ pub async fn ensure_global_package(
             ),
         ));
     };
-    write_package_receipt(deps, package_receipts_directory, &installed, std::process::id() as i64)
-        .await?;
+    write_package_receipt(
+        deps,
+        package_receipts_directory,
+        &installed,
+        std::process::id() as i64,
+    )
+    .await?;
     Ok(installed)
 }
 
@@ -820,9 +857,7 @@ pub async fn acquire_install_lock(
         let Some((_, _, _mode)) = (deps.stat)(lock_path).await else {
             continue;
         };
-        let mtime_ms = (deps.stat)(lock_path)
-            .await
-            .and_then(|(size, _, _)| Some(size));
+        let mtime_ms = (deps.stat)(lock_path).await.map(|(size, _, _)| size);
         let _ = mtime_ms;
         // Staleness is checked by the injected stat's second field in tests; production deps encode mtime there.
         tokio::time::sleep(INSTALL_LOCK_RETRY_DELAY).await;
@@ -861,9 +896,9 @@ pub async fn assert_executable_in_root(
     }
     // chmod follows symlinks, so only change the mode once the real path is known to be inside.
     if make_executable && platform != "win32" {
-        (deps.chmod)(&executable_real, 0o755).await.map_err(|cause| {
-            install_error_with_cause("archive_invalid", cause.clone(), cause)
-        })?;
+        (deps.chmod)(&executable_real, 0o755)
+            .await
+            .map_err(|cause| install_error_with_cause("archive_invalid", cause.clone(), cause))?;
     }
     let Some((_size, _is_file, mode)) = (deps.stat)(&executable_real).await else {
         return Err(install_error(
@@ -909,31 +944,19 @@ pub fn binary_paths(
     agent_install_root: &dyn Fn(&AcpRegistryAgent) -> String,
 ) -> Option<BinaryPaths> {
     let command_segments = normalize_registry_command_path(&target.cmd)?;
-    let matched_platform_target = super::resolve_acp_registry_platform_target_candidates(
-        platform_target.map(|target| {
-            // The part-1 helper takes the &'static-str alias; leak-free lookup via the candidate list below.
-            match target {
-                "windows-aarch64" => "windows-aarch64",
-                "windows-x86_64" => "windows-x86_64",
-                "linux-x64" => "linux-x64",
-                "linux-aarch64" => "linux-aarch64",
-                "darwin-x64" => "darwin-x64",
-                "darwin-aarch64" => "darwin-aarch64",
-                other => other,
-            }
-        }),
-    )
-    .iter()
-    .find(|candidate| {
-        agent
-            .distribution
-            .binary
-            .as_ref()
-            .and_then(|binary| binary.get(**candidate))
-            .is_some_and(|found| found == target)
-    })
-    .map(|candidate| candidate.to_string())
-    .or_else(|| platform_target.map(str::to_string))?;
+    let matched_platform_target =
+        super::resolve_acp_registry_platform_target_candidates(platform_target)
+            .into_iter()
+            .find(|candidate| {
+                agent
+                    .distribution
+                    .binary
+                    .as_ref()
+                    .and_then(|binary| binary.get(*candidate))
+                    .is_some_and(|found| found == target)
+            })
+            .map(str::to_string)
+            .or_else(|| platform_target.map(str::to_string))?;
     let install_root = join_path(&[&agent_install_root(agent), &matched_platform_target]);
     let executable_path = {
         let mut parts = vec![install_root.as_str()];
@@ -968,19 +991,11 @@ pub async fn has_installed_binary_version(
         .await
         .unwrap_or_default();
     for version in &versions {
-        for candidate_target in super::resolve_acp_registry_platform_target_candidates(
-            platform_target.map(|target| match target {
-                "windows-aarch64" => "windows-aarch64",
-                "windows-x86_64" => "windows-x86_64",
-                "linux-x64" => "linux-x64",
-                "linux-aarch64" => "linux-aarch64",
-                "darwin-x64" => "darwin-x64",
-                "darwin-aarch64" => "darwin-aarch64",
-                other => other,
-            }),
-        ) {
+        for candidate_target in
+            super::resolve_acp_registry_platform_target_candidates(platform_target)
+        {
             let candidate = join_path(&[&agent_root, version, candidate_target]);
-            if (deps.file_exists)(&candidate).await {
+            if (deps.exists)(&candidate).await {
                 return true;
             }
         }
@@ -1039,23 +1054,47 @@ mod tests {
             rest: std::collections::HashMap::new(),
         };
         assert_eq!(
-            npm_command_name(&agent, "@openai/codex", &manifest(serde_json::json!("bin/codex"))).as_deref(),
+            npm_command_name(
+                &agent,
+                "@openai/codex",
+                &manifest(serde_json::json!("bin/codex"))
+            )
+            .as_deref(),
             Some("codex")
         );
         assert_eq!(
-            npm_command_name(&agent, "@openai/codex", &manifest(serde_json::json!({ "codex": "bin/c.js" }))).as_deref(),
+            npm_command_name(
+                &agent,
+                "@openai/codex",
+                &manifest(serde_json::json!({ "codex": "bin/c.js" }))
+            )
+            .as_deref(),
             Some("codex")
         );
         assert_eq!(
-            npm_command_name(&agent, "@openai/codex", &manifest(serde_json::json!({ "other": "bin/c.js" }))).as_deref(),
+            npm_command_name(
+                &agent,
+                "@openai/codex",
+                &manifest(serde_json::json!({ "other": "bin/c.js" }))
+            )
+            .as_deref(),
             Some("other")
         );
         assert_eq!(
-            npm_command_name(&agent, "@openai/codex", &manifest(serde_json::json!({ "a": "bin/1", "b": "bin/2" }))),
+            npm_command_name(
+                &agent,
+                "@openai/codex",
+                &manifest(serde_json::json!({ "a": "bin/1", "b": "bin/2" }))
+            ),
             None
         );
         assert_eq!(
-            npm_command_name(&agent, "@openai/codex", &manifest(serde_json::json!({ "a": "bin/1", "b": "bin/1" }))).as_deref(),
+            npm_command_name(
+                &agent,
+                "@openai/codex",
+                &manifest(serde_json::json!({ "a": "bin/1", "b": "bin/1" }))
+            )
+            .as_deref(),
             Some("a")
         );
     }
@@ -1113,8 +1152,15 @@ mod tests {
                 let path = path.to_string();
                 Box::pin(async move {
                     std::fs::metadata(&path).ok().map(|metadata| {
-                        use std::os::unix::fs::MetadataExt;
-                        (metadata.len() as i64, metadata.is_file(), metadata.mode())
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::MetadataExt;
+                            (metadata.len() as i64, metadata.is_file(), metadata.mode())
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            (metadata.len() as i64, metadata.is_file(), 0o755)
+                        }
                     })
                 })
             }),
@@ -1128,7 +1174,11 @@ mod tests {
             }),
             chmod: Arc::new(|path, _mode| {
                 let path = path.to_string();
-                Box::pin(async move { std::fs::metadata(&path).map(|_| ()).map_err(|e| e.to_string()) })
+                Box::pin(async move {
+                    std::fs::metadata(&path)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                })
             }),
             read_directory: Arc::new(|dir| {
                 Box::pin(async move {
@@ -1196,13 +1246,19 @@ mod tests {
             Some(("codex".to_string(), "1.2.3".to_string()))
         );
         assert_eq!(parse_uv_tool_line("codex"), None);
-        assert_eq!(normalize_uv_package_name("My_Package.Name"), "my-package-name");
+        assert_eq!(
+            normalize_uv_package_name("My_Package.Name"),
+            "my-package-name"
+        );
         assert_eq!(normalize_uv_package_name("a__b--c..d"), "a-b-c-d");
         assert_eq!(PACKAGE_QUERY_TIMEOUT, Duration::from_secs(10));
         assert_eq!(PACKAGE_INSTALL_TIMEOUT, Duration::from_secs(300));
         assert_eq!(INSTALL_LOCK_RETRY_COUNT, 300);
         assert_eq!(INSTALL_LOCK_RETRY_DELAY, Duration::from_millis(100));
-        assert_eq!(install_binary_unsupported_detail("aix", "ppc64").detail, "ACP Registry does not support platform aix-ppc64.");
+        assert_eq!(
+            install_binary_unsupported_detail("aix", "ppc64").detail,
+            "ACP Registry does not support platform aix-ppc64."
+        );
     }
 
     #[tokio::test]
@@ -1215,14 +1271,16 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&inside, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+            std::fs::set_permissions(&inside, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
         }
         let outside = directory.path().join("outside");
         std::fs::write(&outside, "exe").expect("outside");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+            std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
         }
         let deps = ScopedFsDeps {
             read_file_string: Arc::new(|_| Box::pin(async { Ok(String::new()) })),
