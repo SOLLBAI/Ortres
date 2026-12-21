@@ -4910,6 +4910,18 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Interrompido por um redirecionamento",
+  "f9fea589dde8ec31": "Não foi possível restaurar a pasta do projeto",
+  "ea03863312d81216": [
+    "O projeto agora usa ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Envie sua mensagem novamente."
+  ],
+  "1f190833cb8cefd1": "Escolher pasta…",
+  "1384b3f8001078a2": "Criar pasta vazia",
   "60a0764e22592973": "Novo modelo",
   "67daabe2b2e6e200": "Novo",
   "c87cfa43e7dd640d": "Remover dos favoritos",

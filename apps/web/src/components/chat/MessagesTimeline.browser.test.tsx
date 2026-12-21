@@ -15,6 +15,9 @@ import {
   TurnItemId,
   ScheduledTaskId,
   ThreadId,
+  ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE,
+  ProjectId,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2Subagent,
 } from "@ortres/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
@@ -1261,6 +1264,16 @@ describe("MessagesTimeline messages", () => {
 });
 
 function usageLimitEntries(resetAt: string) {
+  return failureEntries({
+    class: "usage_limit",
+    message: "You've hit your usage limit.",
+    code: null,
+    retryable: true,
+    resetAt,
+  });
+}
+
+function failureEntries(failure: OrchestrationV2ProviderFailure) {
   const threadId = ThreadId.make("usage-limit-thread");
   const at = DateTime.makeUnsafe(CREATED_AT);
   return deriveTimelineEntriesFromVisibleTurnItems({
@@ -1286,19 +1299,38 @@ function usageLimitEntries(resetAt: string) {
           updatedAt: at,
           type: "error",
           status: "failed",
-          failure: {
-            class: "usage_limit",
-            message: "You've hit your usage limit.",
-            code: null,
-            retryable: true,
-            resetAt,
-          },
+          failure,
         },
       },
     ],
     optimisticMessages: [],
   });
 }
+
+describe("MessagesTimeline missing folder", () => {
+  const missing = failureEntries({
+    class: "provider_error",
+    message: "This thread's workspace folder no longer exists or is not a directory: /work/gone.",
+    code: ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE,
+    retryable: null,
+  });
+  const project = {
+    environmentId: EnvironmentId.make("environment-local"),
+    projectId: ProjectId.make("project-gone"),
+    workspaceRoot: "/work/gone",
+  };
+
+  it("offers to recreate the folder under the failed run", async () => {
+    await using screen = await renderTimeline(missing, { missingFolderProject: project });
+    expect(screen.buttons("Create empty folder")).toHaveLength(1);
+  });
+
+  it("offers nothing for a thread whose folder it cannot relink", async () => {
+    await using screen = await renderTimeline(missing, { missingFolderProject: null });
+    expect(screen.text()).toContain("no longer exists");
+    expect(screen.buttons("Create empty folder")).toHaveLength(0);
+  });
+});
 
 describe("MessagesTimeline usage limit notice", () => {
   it("labels the retry time with the viewer's timezone", async () => {

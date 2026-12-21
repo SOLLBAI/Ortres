@@ -4909,6 +4909,18 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Cortado por una redirección",
+  "f9fea589dde8ec31": "No se pudo restaurar la carpeta del proyecto",
+  "ea03863312d81216": [
+    "El proyecto ahora usa ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Vuelve a enviar tu mensaje."
+  ],
+  "1f190833cb8cefd1": "Elegir carpeta…",
+  "1384b3f8001078a2": "Crear carpeta vacía",
   "60a0764e22592973": "Modelo nuevo",
   "67daabe2b2e6e200": "Nuevo",
   "c87cfa43e7dd640d": "Quitar de favoritos",
