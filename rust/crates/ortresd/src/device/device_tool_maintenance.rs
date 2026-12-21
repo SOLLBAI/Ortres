@@ -116,7 +116,12 @@ pub struct DeviceToolMaintenanceError {
 }
 
 impl DeviceToolMaintenanceError {
-    pub fn new(operation: &'static str, tool: &'static str, exit_code: i64, cause: impl Into<String>) -> Self {
+    pub fn new(
+        operation: &'static str,
+        tool: &'static str,
+        exit_code: i64,
+        cause: impl Into<String>,
+    ) -> Self {
         Self {
             operation,
             tool,
@@ -150,9 +155,8 @@ impl std::fmt::Display for DeviceToolMaintenanceError {
 impl std::error::Error for DeviceToolMaintenanceError {}
 
 /// `ProcessRunner.run` equivalent: returns the exit code.
-pub type RunProcessFn = Arc<
-    dyn Fn(String, Vec<String>) -> Pin<Box<dyn Future<Output = i64> + Send>> + Send + Sync,
->;
+pub type RunProcessFn =
+    Arc<dyn Fn(String, Vec<String>) -> Pin<Box<dyn Future<Output = i64> + Send>> + Send + Sync>;
 
 /// `runMaintenance` (lines 112–136).
 pub async fn run_maintenance(
@@ -165,11 +169,7 @@ pub async fn run_maintenance(
     let program = format!(
         "{DEVICE_TOOL_MAINTENANCE_SCRIPT}\n{script}.catch(error => {{ console.error(error.message); process.exitCode = 1; }});"
     );
-    let exit_code = runner(
-        node_path.to_string(),
-        vec!["-e".to_string(), program],
-    )
-    .await;
+    let exit_code = runner(node_path.to_string(), vec!["-e".to_string(), program]).await;
     if exit_code != 0 {
         return Err(DeviceToolMaintenanceError::new(
             operation,
@@ -214,22 +214,28 @@ mod tests {
     // TS: deviceToolMaintenance.test.ts branches (single file, final part)
     #[test]
     fn maintenance_script_is_verbatim() {
-        assert!(DEVICE_TOOL_MAINTENANCE_SCRIPT.contains("async function withToolMaintenance(root, operation)"));
+        assert!(
+            DEVICE_TOOL_MAINTENANCE_SCRIPT
+                .contains("async function withToolMaintenance(root, operation)")
+        );
         assert!(DEVICE_TOOL_MAINTENANCE_SCRIPT.contains(".maintenance-lock"));
-        assert!(DEVICE_TOOL_MAINTENANCE_SCRIPT.contains("Device tool maintenance is locked. Retry when the other operation finishes."));
+        assert!(DEVICE_TOOL_MAINTENANCE_SCRIPT.contains(
+            "Device tool maintenance is locked. Retry when the other operation finishes."
+        ));
         assert!(DEVICE_TOOL_MAINTENANCE_SCRIPT.contains("function pruneTools(root, specs, flat)"));
         assert!(DEVICE_TOOL_MAINTENANCE_SCRIPT.contains(".install-complete"));
         assert!(DEVICE_TOOL_MAINTENANCE_SCRIPT.contains("Get-CimInstance Win32_Process"));
         assert!(DEVICE_TOOL_MAINTENANCE_SCRIPT.contains("'ps', ['-ax', '-o', 'command=']"));
         assert!(DEVICE_TOOL_MAINTENANCE_SCRIPT.starts_with('\n'));
-        assert!(DEVICE_TOOL_MAINTENANCE_SCRIPT.ends_with("};\n}\n`") == false);
+        assert!(!DEVICE_TOOL_MAINTENANCE_SCRIPT.ends_with("};\n}\n`"));
         assert_eq!(DEVICE_HUB_VERSION, "0.26.1");
         assert_eq!(AGENT_DEVICE_VERSION, "0.21.41");
     }
 
     #[tokio::test]
     async fn run_maintenance_wraps_program_and_reports_exit() {
-        let seen: Arc<std::sync::Mutex<Vec<Vec<String>>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen: Arc<std::sync::Mutex<Vec<Vec<String>>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen_clone = Arc::clone(&seen);
         let runner: RunProcessFn = Arc::new(move |command, args| {
             let seen = Arc::clone(&seen_clone);
@@ -253,7 +259,10 @@ mod tests {
         assert_eq!(error.operation, "prune");
         assert_eq!(error.tool, "agent");
         assert_eq!(error.exit_code, Some(3));
-        assert_eq!(error.message(), "Device tool prune failed for agent (exit code 3).");
+        assert_eq!(
+            error.message(),
+            "Device tool prune failed for agent (exit code 3)."
+        );
         assert_eq!(error.tag(), "DeviceToolMaintenanceError");
         let unknown = DeviceToolMaintenanceError {
             operation: "prune",
@@ -261,7 +270,10 @@ mod tests {
             exit_code: None,
             cause: "x".to_string(),
         };
-        assert_eq!(unknown.message(), "Device tool prune failed for hub (exit code unknown).");
+        assert_eq!(
+            unknown.message(),
+            "Device tool prune failed for hub (exit code unknown)."
+        );
     }
 
     #[tokio::test]
@@ -285,7 +297,8 @@ mod tests {
                 let program = &args[1];
                 assert!(program.contains("\"agent-device\""), "{program}");
                 assert!(program.contains(AGENT_DEVICE_VERSION), "{program}");
-                assert!(program.contains("\"/base/tools\"") || program.contains("/base/tools"), "{program}");
+                let expected = json_string(&PathBuf::from("/base").join("tools").to_string_lossy());
+                assert!(program.contains(&expected), "{program}");
                 0
             })
         });
