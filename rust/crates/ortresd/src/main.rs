@@ -77,6 +77,8 @@ mod forge {
     }
     pub mod ssh {
         pub mod auth;
+        #[path = "command/mod.rs"]
+        pub mod command;
         pub mod errors;
     }
     pub mod tailscale {
