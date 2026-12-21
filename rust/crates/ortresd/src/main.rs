@@ -108,6 +108,7 @@ mod forge {
     pub mod source_control_bitbucket {
         pub mod server_bitbucket_pull_request_json;
         pub mod server_bitbucket_pull_requests;
+        pub mod shared_definition;
         pub mod shared_icon;
     }
     pub mod source_control_gitcafe {
