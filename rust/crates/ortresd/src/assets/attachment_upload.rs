@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::assets::asset_signer::AssetSigner;
-use crate::image_mime::{SAFE_IMAGE_FILE_EXTENSIONS, infer_image_extension};
+use crate::image_mime::infer_image_extension;
 use crate::provider::document_text::DocumentText;
 
 /// `ATTACHMENT_UPLOAD_ROUTE_PREFIX`.
@@ -772,7 +772,7 @@ async fn write_body(
     let mut chunks: Vec<Vec<u8>> = Vec::new();
     match body {
         AttachmentUploadBody::Bytes(bytes) => chunks.push(bytes.clone()),
-        AttachmentUploadBody::Chunks(chunks) => chunks.extend(chunks.iter().cloned()),
+        AttachmentUploadBody::Chunks(source) => chunks.extend(source.iter().cloned()),
     }
     let mut overflow = false;
     for chunk in &chunks {
