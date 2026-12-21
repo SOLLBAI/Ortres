@@ -128,9 +128,7 @@ pub fn reaches(hostname: &str, bind_host: &str) -> Option<Reachability> {
         let parts: Vec<&str> = rest.split(':').collect();
         if parts.len() == 2
             && parts.iter().all(|part| {
-                !part.is_empty()
-                    && part.len() <= 4
-                    && part.chars().all(|c| c.is_ascii_hexdigit())
+                !part.is_empty() && part.len() <= 4 && part.chars().all(|c| c.is_ascii_hexdigit())
             })
         {
             let high = u32::from_str_radix(parts[0], 16).unwrap_or(0);
@@ -156,7 +154,11 @@ pub fn reaches(hostname: &str, bind_host: &str) -> Option<Reachability> {
             None
         };
     }
-    let effective = if address == "0.0.0.0" { "127.0.0.1" } else { &address };
+    let effective = if address == "0.0.0.0" {
+        "127.0.0.1"
+    } else {
+        &address
+    };
     if effective == bind_host {
         Some(Reachability::Exact)
     } else {
@@ -181,7 +183,11 @@ pub fn expand_proxy(proxy: &str) -> String {
 }
 
 /// `reachesTarget` (lines 615–621).
-pub fn reaches_target(url: &str, target_host: &str, target_port: u32) -> Option<(Reachability, String)> {
+pub fn reaches_target(
+    url: &str,
+    target_host: &str,
+    target_port: u32,
+) -> Option<(Reachability, String)> {
     let dialed = dialed_host_port(url)?;
     // Go reads the port as a decimal number, so 03773 is 3773.
     let port: u32 = dialed.port.parse().ok()?;
@@ -203,7 +209,11 @@ pub struct TailscaleServeConfigJson {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TcpHandlerJson {
-    #[serde(rename = "TCPForward", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "TCPForward",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub tcp_forward: Option<Option<String>>,
 }
 
@@ -226,14 +236,16 @@ pub struct TailscaleServeStatusJson {
     pub config: TailscaleServeConfigJson,
     #[serde(rename = "Services", default, skip_serializing_if = "Option::is_none")]
     pub services: Option<Option<std::collections::BTreeMap<String, TailscaleServeConfigJson>>>,
-    #[serde(rename = "Foreground", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "Foreground",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub foreground: Option<Option<std::collections::BTreeMap<String, TailscaleServeConfigJson>>>,
 }
 
 /// `decodeTailscaleServeStatusJson` (`NullOr(TailscaleServeStatusJson)`, lines 560–562).
-pub fn decode_tailscale_serve_status_json(
-    json: &str,
-) -> Option<Option<TailscaleServeStatusJson>> {
+pub fn decode_tailscale_serve_status_json(json: &str) -> Option<Option<TailscaleServeStatusJson>> {
     let value: Value = serde_json::from_str(json).ok()?;
     if value.is_null() {
         return Some(None);
@@ -252,7 +264,9 @@ pub fn parse_tailscale_serve_routes_to(
 ) -> Option<Vec<TailscaleServeRoute>> {
     let status = decode_tailscale_serve_status_json(raw_serve_status_json)?;
     let status = status?;
-    let routes_in = |config: Option<&TailscaleServeConfigJson>, owner: Option<&str>| -> Vec<TailscaleServeRoute> {
+    let routes_in = |config: Option<&TailscaleServeConfigJson>,
+                     owner: Option<&str>|
+     -> Vec<TailscaleServeRoute> {
         let scope_owner = owner.map(str::to_string);
         let reached = |url: &str| -> Option<(Option<String>, Option<String>)> {
             let (reach, hostname) = reaches_target(url, target_host, target_port)?;
@@ -352,20 +366,29 @@ pub async fn read_tailscale_serve_routes_to(
         spawner,
         platform,
         TailscaleSubcommand::Serve,
-        &["serve".to_string(), "status".to_string(), "--json".to_string()],
+        &[
+            "serve".to_string(),
+            "status".to_string(),
+            "--json".to_string(),
+        ],
     )
     .await?;
     match parse_tailscale_serve_routes_to(&raw, target_host, target_port) {
         Some(routes) => Ok(routes),
-        None => Err(crate::forge::tailscale::tailscale::TailscaleCommandError::Output(
-            crate::forge::tailscale::tailscale::TailscaleCommandOutputError {
-                tag: "TailscaleCommandOutputError",
-                executable: crate::forge::tailscale::tailscale::tailscale_command_for_platform(platform).to_string(),
-                subcommand: "serve".to_string(),
-                argument_count: 3,
-                cause: serde_json::json!({ "message": "unreadable serve status" }),
-            },
-        )),
+        None => Err(
+            crate::forge::tailscale::tailscale::TailscaleCommandError::Output(
+                crate::forge::tailscale::tailscale::TailscaleCommandOutputError {
+                    tag: "TailscaleCommandOutputError",
+                    executable: crate::forge::tailscale::tailscale::tailscale_command_for_platform(
+                        platform,
+                    )
+                    .to_string(),
+                    subcommand: "serve".to_string(),
+                    argument_count: 3,
+                    cause: serde_json::json!({ "message": "unreadable serve status" }),
+                },
+            ),
+        ),
     }
 }
 
@@ -373,7 +396,9 @@ pub async fn read_tailscale_serve_routes_to(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum TailscaleServeRootHolder {
-    Ours { ours: bool },
+    Ours {
+        ours: bool,
+    },
     Other {
         ours: bool,
         #[serde(rename = "loopback", default, skip_serializing_if = "Option::is_none")]
@@ -392,7 +417,10 @@ pub fn ours_holder() -> TailscaleServeRootHolder {
 }
 
 pub fn other_holder(loopback: Option<LoopbackTarget>) -> TailscaleServeRootHolder {
-    TailscaleServeRootHolder::Other { ours: false, loopback }
+    TailscaleServeRootHolder::Other {
+        ours: false,
+        loopback,
+    }
 }
 
 pub fn holder_ours(holder: &TailscaleServeRootHolder) -> bool {
@@ -454,10 +482,12 @@ pub fn parse_tailscale_serve_root_holders(
                 continue;
             }
             let holder = match dialed_host_port(&url) {
-                Some(dialed) if is_local_loopback_host(&dialed.host) => other_holder(Some(LoopbackTarget {
-                    host: normalize_hostname(&dialed.host),
-                    port: dialed.port.parse().unwrap_or(0),
-                })),
+                Some(dialed) if is_local_loopback_host(&dialed.host) => {
+                    other_holder(Some(LoopbackTarget {
+                        host: normalize_hostname(&dialed.host),
+                        port: dialed.port.parse().unwrap_or(0),
+                    }))
+                }
                 _ => other_holder(None),
             };
             holders.push(holder);
@@ -487,7 +517,11 @@ pub async fn read_tailscale_serve_root_holders(
         spawner,
         platform,
         TailscaleSubcommand::Serve,
-        &["serve".to_string(), "status".to_string(), "--json".to_string()],
+        &[
+            "serve".to_string(),
+            "status".to_string(),
+            "--json".to_string(),
+        ],
     )
     .await
     .map_err(|error| TailscaleStatusParseError {
@@ -555,8 +589,11 @@ pub struct ExecutionEnvironmentDescriptor {
 
 /// `HttpClient.execute` equivalent for the probe.
 pub type HttpProbeFn = Arc<
-    dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(u16, Vec<u8>), String>> + Send>>
-        + Send
+    dyn Fn(
+            String,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<(u16, Vec<u8>), String>> + Send>,
+        > + Send
         + Sync,
 >;
 
@@ -581,7 +618,8 @@ pub async fn probe_tailscale_https_endpoint(
     if response.0 != 200 {
         return false;
     }
-    let Ok(descriptor) = serde_json::from_slice::<ExecutionEnvironmentDescriptor>(&response.1) else {
+    let Ok(descriptor) = serde_json::from_slice::<ExecutionEnvironmentDescriptor>(&response.1)
+    else {
         return false;
     };
     descriptor.environment_id == environment_id
@@ -598,27 +636,44 @@ mod tests {
         let raw = r#"{"Web":{"box.tail.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:5173"},"/api":{"Proxy":"3000"}}}},"TCP":{"8443":{"TCPForward":"127.0.0.1:5173"},"9999":{"TCPForward":"localhost:5173"}}}"#;
         let routes = parse_tailscale_serve_routes_to(raw, "127.0.0.1", 5173).expect("routes");
         assert_eq!(routes.len(), 3);
-        assert!(routes.iter().any(|r| r.mount.as_deref() == Some("/") && r.serve_port == 443));
-        assert!(routes.iter().any(|r| r.serve_port == 3000 || r.mount.as_deref() == Some("/api")));
-        assert!(routes.iter().any(|r| r.serve_port == 8443 && r.mount.is_none()));
+        assert!(
+            routes
+                .iter()
+                .any(|r| r.mount.as_deref() == Some("/") && r.serve_port == 443)
+        );
+        assert!(
+            routes
+                .iter()
+                .any(|r| r.serve_port == 3000 || r.mount.as_deref() == Some("/api"))
+        );
+        assert!(
+            routes
+                .iter()
+                .any(|r| r.serve_port == 8443 && r.mount.is_none())
+        );
         // Ambiguous dials (localhost) keep the hostname.
         assert!(routes.iter().any(|r| r.ambiguous.is_some()));
 
         let empty = parse_tailscale_serve_routes_to("null", "127.0.0.1", 5173);
         assert_eq!(empty, Some(Vec::new()));
-        assert_eq!(parse_tailscale_serve_routes_to("oops", "127.0.0.1", 5173), None);
+        assert_eq!(
+            parse_tailscale_serve_routes_to("oops", "127.0.0.1", 5173),
+            None
+        );
     }
 
     // TS: "finds what holds a Serve port's root"
     #[test]
     fn finds_what_holds_a_serve_port_root() {
         let raw = r#"{"Web":{"box.tail.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:5173"}}}}}"#;
-        let holders = parse_tailscale_serve_root_holders(raw, 443, "127.0.0.1", 5173).expect("holders");
+        let holders =
+            parse_tailscale_serve_root_holders(raw, 443, "127.0.0.1", 5173).expect("holders");
         assert_eq!(holders.len(), 1);
         assert!(holder_ours(&holders[0]));
 
         let other = r#"{"Web":{"box.tail.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9999"}}}}}"#;
-        let holders = parse_tailscale_serve_root_holders(other, 443, "127.0.0.1", 5173).expect("holders");
+        let holders =
+            parse_tailscale_serve_root_holders(other, 443, "127.0.0.1", 5173).expect("holders");
         assert_eq!(holders.len(), 1);
         assert!(!holder_ours(&holders[0]));
         if let TailscaleServeRootHolder::Other { loopback, .. } = &holders[0] {
@@ -628,7 +683,8 @@ mod tests {
         }
 
         let tcp = r#"{"TCP":{"443":{"TCPForward":"127.0.0.1:5173"}}}"#;
-        let holders = parse_tailscale_serve_root_holders(tcp, 443, "127.0.0.1", 5173).expect("holders");
+        let holders =
+            parse_tailscale_serve_root_holders(tcp, 443, "127.0.0.1", 5173).expect("holders");
         assert_eq!(holders.len(), 1);
         assert!(!holder_ours(&holders[0]));
 
@@ -636,18 +692,27 @@ mod tests {
             parse_tailscale_serve_root_holders("null", 443, "127.0.0.1", 5173),
             Some(Vec::new())
         );
-        assert_eq!(parse_tailscale_serve_root_holders("oops", 443, "127.0.0.1", 5173), None);
+        assert_eq!(
+            parse_tailscale_serve_root_holders("oops", 443, "127.0.0.1", 5173),
+            None
+        );
     }
 
     #[test]
     fn dialed_host_port_parses_go_style_authorities() {
         assert_eq!(
             dialed_host_port("https://box.tail.ts.net/"),
-            Some(DialedHostPort { host: "box.tail.ts.net".into(), port: "443".into() })
+            Some(DialedHostPort {
+                host: "box.tail.ts.net".into(),
+                port: "443".into()
+            })
         );
         assert_eq!(
             dialed_host_port("http://user@box:03773/path"),
-            Some(DialedHostPort { host: "box".into(), port: "03773".into() })
+            Some(DialedHostPort {
+                host: "box".into(),
+                port: "03773".into()
+            })
         );
         assert_eq!(dialed_host_port("ftp://box/"), None);
         assert_eq!(dialed_host_port("not a url"), None);
@@ -695,16 +760,37 @@ mod tests {
         let http: HttpProbeFn = Arc::new(|url| {
             Box::pin(async move {
                 assert!(url.ends_with("/.well-known/t3/environment"), "{url}");
-                Ok((
-                    200,
-                    br#"{"environmentId":"env-1"}"#.to_vec(),
-                ))
+                Ok((200, br#"{"environmentId":"env-1"}"#.to_vec()))
             })
         });
-        assert!(probe_tailscale_https_endpoint(&http, "https://box/", "env-1", std::time::Duration::from_secs(1)).await);
-        assert!(!probe_tailscale_https_endpoint(&http, "https://box/", "env-2", std::time::Duration::from_secs(1)).await);
+        assert!(
+            probe_tailscale_https_endpoint(
+                &http,
+                "https://box/",
+                "env-1",
+                std::time::Duration::from_secs(1)
+            )
+            .await
+        );
+        assert!(
+            !probe_tailscale_https_endpoint(
+                &http,
+                "https://box/",
+                "env-2",
+                std::time::Duration::from_secs(1)
+            )
+            .await
+        );
 
         let failing: HttpProbeFn = Arc::new(|_| Box::pin(async { Err("down".into()) }));
-        assert!(!probe_tailscale_https_endpoint(&failing, "https://box/", "env-1", std::time::Duration::from_secs(1)).await);
+        assert!(
+            !probe_tailscale_https_endpoint(
+                &failing,
+                "https://box/",
+                "env-1",
+                std::time::Duration::from_secs(1)
+            )
+            .await
+        );
     }
 }
