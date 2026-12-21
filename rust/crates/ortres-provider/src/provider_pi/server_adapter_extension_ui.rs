@@ -991,7 +991,7 @@ mod tests {
 
         let editor = json!({"message": "Edit it", "prefill": "draft"});
         let question = pi_question("q2", "editor", "", &editor);
-        // TS: blank title falls back to "Question" header; detail becomes the question.
+        // Detail exists, but blank title makes the header fall back to "Question".
         assert_eq!(question["header"], json!("Question"));
         assert_eq!(question["question"], json!("Edit it"));
         assert_eq!(question["initialAnswer"], json!("draft"));
