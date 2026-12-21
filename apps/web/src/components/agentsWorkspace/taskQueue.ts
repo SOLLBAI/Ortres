@@ -531,7 +531,8 @@ export function queuedTasks(
  */
 function stoppedByUser(tasks: ReadonlyArray<WorkspaceTask>, agentId: string): boolean {
   const latest = tasks.findLast((task) => task.agentId === agentId && task.queue === undefined);
-  return latest?.status === "stopped";
+  // A card taken back from it (team_task_return) leaves the member free for other work.
+  return latest?.status === "stopped" && latest.returned !== true;
 }
 
 export function queueDispatch(
@@ -711,7 +712,7 @@ export function queueSummary(
   return [
     `Queue: ${waiting.length} task(s) waiting (${waiting.map(describe).join("; ")}).`,
     manual
-      ? "A card that waits for you goes out only when you hand it out: team_send `@name: card #N`, or team_queue_send. The others are given out automatically; don't hand those out yourself."
+      ? "A card that waits for you goes out only when you hand it out: team_send `tasks: [{ card: N, to: name }]`, or team_queue_send. The others are given out automatically; don't hand those out yourself."
       : "Queued work is given out automatically; don't hand it out yourself.",
     stuck.length === 0
       ? ""

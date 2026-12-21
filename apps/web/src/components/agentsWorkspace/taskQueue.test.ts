@@ -20,7 +20,9 @@ import {
   takeQueuedTask,
   type QueueOp,
 } from "./taskQueue";
-import { withTaskCards } from "./taskCards";
+import { boardCards, withTaskCards } from "./taskCards";
+import { returnTeamCards } from "./teamReturn";
+import type { TeamSend } from "./teamSend";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
@@ -1111,5 +1113,103 @@ describe("pool-first team work", () => {
     expect(task?.card).toBe(1);
     expect(task?.title).toContain("Fix the login form\nKeep the API.");
     expect(task?.title).toContain("start with the error text");
+  });
+});
+
+describe("handing out and returning cards by number", () => {
+  const idsFor = (prefix: string) => {
+    let id = 0;
+    return () => `${prefix}-${(id += 1)}`;
+  };
+  const pooled = () =>
+    withTaskCards(queue(base(), [{ kind: "add", key: "login", task: "Fix the login form" }]).state);
+  const settleLead = (
+    state: AgentsWorkspaceState,
+    sends: ReadonlyArray<TeamSend>,
+    requestId = "req-lead",
+  ) =>
+    withTaskCards(
+      settleGroupRequest(
+        startGroupRequest(state, {
+          groupId: "team",
+          agentId: "lead",
+          text: "go",
+          requestId,
+          at: AT,
+          threadId: "t-lead",
+        }),
+        { requestId, succeeded: true, text: "", sends, at: AT, newId: idsFor(requestId) },
+      ),
+    );
+
+  it("hands a card out with team_send `tasks`, once, without mentioning the member again", () => {
+    const handed = settleLead(pooled(), [
+      { message: "@Fast start with the error text", tasks: [{ card: 1, to: "Fast" }] },
+    ]);
+    expect(queuedTasks(handed.tasks, "team")).toEqual([]);
+    const mine = handed.tasks.filter((task) => task.agentId === "fast");
+    expect(mine).toHaveLength(1);
+    expect(mine[0]?.card).toBe(1);
+    expect(mine[0]?.title).toContain("Fix the login form");
+    expect(mine[0]?.title).toContain("start with the error text");
+    expect(handed.agents.find((agent) => agent.id === "fast")?.pendingReplies ?? []).toEqual([]);
+  });
+
+  it("takes a card back to To do, then hands it to another member with the work so far", () => {
+    const handed = settleLead(pooled(), [{ message: "go", tasks: [{ card: 1, to: "Fast" }] }]);
+    const fastTask = handed.tasks.find((task) => task.agentId === "fast")!;
+    // Fast failed on it with some work done.
+    const failed = {
+      ...handed,
+      tasks: handed.tasks.map((task) =>
+        task.id === fastTask.id
+          ? { ...task, status: "failed" as const, workSoFar: "Found the bug in validate()." }
+          : task,
+      ),
+    };
+    const back = returnTeamCards(failed, {
+      groupId: "team",
+      returns: [{ cards: [1], reason: "Fast keeps failing" }],
+      by: "Manager",
+      at: AT,
+      newId: ids(),
+    });
+    expect(back.cancels).toEqual([]);
+    expect(boardCards(back.state, "team").get(1)?.stage).toBe("todo");
+    // Fast is free for other work: a returned card does not hold it as stopped.
+    const withMore = queue(back.state, [add("other")]).state;
+    expect(
+      queueDispatch(withMore, { groupId: "team", managerId: "lead" }).map((pick) => pick.agent.id),
+    ).toEqual(["fast"]);
+    const again = settleLead(
+      back.state,
+      [{ message: "take over", tasks: [{ card: 1, to: "Slow" }] }],
+      "req-lead-2",
+    );
+    const slowTask = again.tasks.find((task) => task.agentId === "slow")!;
+    expect(slowTask.card).toBe(1);
+    expect(slowTask.title).toContain("Fix the login form");
+    expect(slowTask.title).toContain("Found the bug in validate().");
+    expect(boardCards(again, "team").get(1)?.stage).not.toBe("todo");
+  });
+
+  it("stops a member still running on a returned card, like team_cancel", () => {
+    const handed = settleLead(pooled(), [{ message: "go", tasks: [{ card: 1, to: "Fast" }] }]);
+    const fastTask = handed.tasks.find((task) => task.agentId === "fast")!;
+    const running = {
+      ...handed,
+      tasks: handed.tasks.map((task) =>
+        task.id === fastTask.id ? { ...task, status: "running" as const } : task,
+      ),
+    };
+    const back = returnTeamCards(running, {
+      groupId: "team",
+      returns: [{ cards: [1], reason: "wrong member" }],
+      by: "Manager",
+      at: AT,
+      newId: ids(),
+    });
+    expect(back.cancels).toEqual([{ members: ["Fast"], reason: "wrong member" }]);
+    expect(back.state.tasks.find((task) => task.id === fastTask.id)?.returned).toBe(true);
   });
 });

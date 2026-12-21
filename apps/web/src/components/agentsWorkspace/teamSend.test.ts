@@ -116,6 +116,29 @@ describe("reading team_send calls", () => {
     };
     expect(runSends(view, "r")).toEqual([{ message: "@3 please review", reply: "m2t891f" }]);
   });
+
+  it("reads the board cards a team_send hands out by number, dropping malformed ones", () => {
+    const view = {
+      turnItems: [
+        {
+          runId: "r",
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "t3-code_team_send",
+          input: {
+            message: "do these",
+            tasks: [
+              { card: 3, to: "@Dev" },
+              { card: "4", to: "Dev" },
+              { card: 0, to: "Dev" },
+              { card: 5, to: " " },
+            ],
+          },
+        },
+      ],
+    } as unknown as Parameters<typeof runSends>[0];
+    expect(runSends(view, "r")).toEqual([{ message: "do these", tasks: [{ card: 3, to: "Dev" }] }]);
+  });
 });
 
 describe("routing team_send messages by @mention", () => {

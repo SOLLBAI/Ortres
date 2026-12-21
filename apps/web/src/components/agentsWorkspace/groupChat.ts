@@ -34,6 +34,7 @@ import {
 import { retireSession } from "./retiredSessions";
 import { takePoolCards } from "./taskCards";
 import { CANCEL_TOOL, runCancels, type TeamCancel } from "./teamCancel";
+import { RETURN_TOOL, runReturns, type TeamReturn } from "./teamReturn";
 import { mentionedMemberIds } from "./teamChatMentions";
 import { MENTION_ALL, SEND_TOOL, runSends, type TeamSend } from "./teamSend";
 import { isGroupDeleted } from "./teamDeletion";
@@ -1452,6 +1453,8 @@ export type SessionTurnOutcome =
       readonly queueOps: ReadonlyArray<QueueOp>;
       /** Its team_cancel calls: members whose runs end with this turn. */
       readonly cancels: ReadonlyArray<TeamCancel>;
+      /** Its team_task_return calls: board cards taken back to To do. */
+      readonly returns: ReadonlyArray<TeamReturn>;
       readonly sends: ReadonlyArray<TeamSend>;
       /** A take-over turn edited files or ran a write command instead of handing the work on. */
       readonly overstepped?: true;
@@ -1710,7 +1713,8 @@ function hasPendingTeamTools(view: SessionTurnView, runId: string): boolean {
       (HANDOFF_TOOL.test(item.toolName ?? "") ||
         QUEUE_TOOL_NAME.test(item.toolName ?? "") ||
         SEND_TOOL.test(item.toolName ?? "") ||
-        CANCEL_TOOL.test(item.toolName ?? "")),
+        CANCEL_TOOL.test(item.toolName ?? "") ||
+        RETURN_TOOL.test(item.toolName ?? "")),
   );
 }
 
@@ -1730,7 +1734,8 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
       !HANDOFF_TOOL.test(name) &&
       !QUEUE_TOOL_NAME.test(name) &&
       !SEND_TOOL.test(name) &&
-      !CANCEL_TOOL.test(name)
+      !CANCEL_TOOL.test(name) &&
+      !RETURN_TOOL.test(name)
     ) {
       return true;
     }
@@ -1963,6 +1968,7 @@ export function sessionTurnOutcome(
   const refusedHandoffs = runRefusedHandoffs(view, run.id);
   const queueOps = runQueueOps(view, run.id);
   const cancels = runCancels(view, run.id);
+  const returns = runReturns(view, run.id);
   const sends = runSends(view, run.id);
   // A take-over turn that hands nothing on and edits or commits is doing the work itself.
   const overstepped =
@@ -1987,6 +1993,7 @@ export function sessionTurnOutcome(
       silent: text.trim() === "",
       queueOps,
       cancels,
+      returns,
       sends,
       stopRun: true,
       stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
@@ -2005,6 +2012,7 @@ export function sessionTurnOutcome(
       silent: text.trim() === "",
       queueOps,
       cancels,
+      returns,
       sends,
       ...overstepped,
     };
@@ -2241,6 +2249,13 @@ export function settleGroupRequest(
           ?.trim() ?? tasks.map((task) => `@${task.to}`).join(", ");
       return tasks.map((task) => ({ ...task, batch: { key: `${request.id}:${index}`, title } }));
     }),
+    // Board cards handed out by number go out with the message as their brief (takePoolCards).
+    ...(input.sends ?? []).flatMap((send) =>
+      (send.tasks ?? []).map((entry) => ({
+        to: entry.to,
+        task: `card #${entry.card}: ${send.message}`,
+      })),
+    ),
   ];
   const asked =
     input.succeeded && group !== undefined ? taskAssignments(input.text, others, handoffs) : [];
@@ -2459,7 +2474,7 @@ export function settleGroupRequest(
           ...(request.handoffTaskId === undefined ? {} : { parentTaskId: request.handoffTaskId }),
         }));
   // `card #N` of a card waiting in the pool takes it (see takePoolCards).
-  const { taken: takenFromPool, assigned } = takePoolCards(state.tasks, handedOut, request.groupId);
+  const { taken: takenFromPool, assigned } = takePoolCards(state, handedOut, request.groupId);
   // A member answering a hand-off replies to whoever asked, like a person in a group chat.
   const handOff = state.tasks.find((task) => task.id === request.handoffTaskId);
   const askedBy = handOff?.assignedBy ?? null;
@@ -2978,7 +2993,7 @@ export function dispatchEarlyHandoffs(
           ...(assignment.worktree === undefined ? {} : { worktree: assignment.worktree }),
           ...(request.handoffTaskId === undefined ? {} : { parentTaskId: request.handoffTaskId }),
         }));
-  const { taken: takenFromPool, assigned } = takePoolCards(state.tasks, handedOut, request.groupId);
+  const { taken: takenFromPool, assigned } = takePoolCards(state, handedOut, request.groupId);
   const linked = linkToTakeover(state.tasks, request.agentId, assigned);
   return {
     state: {
@@ -3199,7 +3214,7 @@ function teamRules(input: {
         : "A task you can do yourself, do yourself: hand part of it on only when that part is large and someone you may hand to fits it better. Finished work goes on to the next step your workflow links you to (such as a reviewer) without waiting for the manager to send it there."
     }`,
     `- To tell members something (a question, a blocker, or finished work for the next step in the workflow), call the team_send tool: @name each member who should get it${input.isDeputy ? ", or @all for every member" : "; you may mention only members you may hand work to, and whoever asked you"}. Set \`reply\` to the id shown in front of the message you answer (such as #m4f2a9c) instead of quoting it.`,
-    "- Team work lives on the team's board, never in project tasks or issues: do not use project task or issue tools for it. A manager puts the work in To do first (team_queue_add, one card per piece, with the details), then hands a card out with team_send `@name: card #N` (or team_queue_send by its key); the member gets the card's text and your line. A card queued without `to` waits for that.",
+    "- Team work lives on the team's board, never in project tasks or issues: do not use project task or issue tools for it. A manager puts the work in To do first (team_queue_add, one card per piece, with the details), then hands a card out with team_send `tasks: [{ card: N, to: name }]` (or team_queue_send by its key); the member gets the card's text and your line. A card queued without `to` waits for that. A manager takes a card back from a member that is stuck, failing or wrong for it with team_task_return (its work so far stays on the card), then hands it to someone else the same way.",
     "- Every task is a card on the team's board (card #N in your task list). To hand on, retry or review the work of a card, name it in the task as `card #N`: one member holds a card at a time. Work several members do side by side, such as variants of one thing, is a card each; never name one card for all of them.",
     "- The board follows the chat: finished work you hand with `card #N` to someone who checks it (such as a reviewer) moves the card to Checking. A reviewer approves by answering without handing it on (the card is Done), or sends it back by handing `card #N` to whoever did it, with what to fix (Working again).",
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",

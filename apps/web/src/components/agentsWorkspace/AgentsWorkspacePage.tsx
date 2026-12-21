@@ -1584,6 +1584,9 @@ function AgentsWorkspaceLayout({
                       onCompleteTask={
                         readOnly ? undefined : (task) => workspace.completeTeamTask(task.id)
                       }
+                      onReturnTask={
+                        readOnly ? undefined : (task) => workspace.returnTeamCard(task.id)
+                      }
                       managerId={leader?.id ?? null}
                       onQueueOps={
                         readOnly || activeGroup === null

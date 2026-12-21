@@ -149,6 +149,8 @@ function taskCardStage(tasks: ReadonlyArray<WorkspaceTask>): {
   );
   if (openIndex === -1) {
     const last = tasks.at(-1);
+    // Taken back (team_task_return): it waits in To do for someone to hand it out.
+    if (last?.returned === true) return { stage: "todo" };
     return { stage: last?.status === "completed" ? "done" : "needs-you" };
   }
   const open = tasks[openIndex]!;
@@ -159,7 +161,8 @@ function taskCardStage(tasks: ReadonlyArray<WorkspaceTask>): {
     earlier.some((task) => task.agentId === open.assignedBy && task.status === "completed") &&
     !earlier.some((task) => task.agentId === open.agentId);
   if (review) return { stage: "checking", reviewerId: open.agentId };
-  return { stage: open.status === "running" ? "working" : "todo" };
+  // Handed to a member (sent or about to be): To do is only the pool.
+  return { stage: "working" };
 }
 
 /** A parent card stands where its least finished child does. */
@@ -215,17 +218,28 @@ export function boardCards(
   return out;
 }
 
+/** A card's own words: its first task's text, without the `card #N:` it was handed with. */
+function cardText(task: WorkspaceTask): string {
+  return task.title.replace(/^\s*card\s*#\d+\s*:?\s*/i, "").trim();
+}
+
 /**
- * Hand-offs that name a card still waiting in the team's pool (`card #N`) take that card: the
- * member gets the card's full text before the hand-off's own words, the task stays on the card,
- * and the pool entry is gone, so the queue never hands the same card out again.
+ * Hand-offs that name a card (`card #N`) that nobody is on take it. A card waiting in the pool
+ * leaves it, so the queue never hands it out again; a card whose member stopped, failed or was
+ * returned (team_task_return) is taken over, with the work so far. Either way the member gets
+ * the card's own text before the hand-off's words, and the task stays on the card.
  */
 export function takePoolCards(
-  tasks: ReadonlyArray<WorkspaceTask>,
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
   assigned: ReadonlyArray<WorkspaceTask>,
   groupId: string,
 ): { readonly taken: ReadonlySet<string>; readonly assigned: ReadonlyArray<WorkspaceTask> } {
+  const { tasks } = state;
   const taken = new Set<string>();
+  // Card numbers are counted per team: only this team's members' tasks are on its cards.
+  const memberIds = new Set(
+    state.agents.filter((agent) => agent.groupId === groupId).map((agent) => agent.id),
+  );
   const out = assigned.map((task) => {
     const number = cardReference(task.title);
     if (number === null) return task;
@@ -236,15 +250,47 @@ export function takePoolCards(
         candidate.queue?.groupId === groupId &&
         candidate.card === number,
     );
-    if (entry === undefined) return task;
-    taken.add(entry.id);
+    if (entry !== undefined) {
+      taken.add(entry.id);
+      return {
+        ...task,
+        // The member's own task text, read by its model: not UI copy.
+        // oxlint-disable-next-line t3code/no-untranslated-copy
+        title: `card #${number}: ${cardText(entry)}\n\n${task.title.trim()}`,
+        card: number,
+        ...(entry.cardParent === undefined ? {} : { cardParent: entry.cardParent }),
+      };
+    }
+    // A card handed to a member before: taken over only when nobody is on it any more.
+    const onCard = tasks.filter(
+      (candidate) =>
+        candidate.card === number &&
+        candidate.queue === undefined &&
+        memberIds.has(candidate.agentId),
+    );
+    const latest = onCard.at(-1);
+    const first = onCard[0];
+    if (
+      latest === undefined ||
+      first === undefined ||
+      (latest.status !== "stopped" && latest.status !== "failed")
+    ) {
+      return task;
+    }
+    const workSoFar = (latest.workSoFar ?? "").trim();
     return {
       ...task,
       // The member's own task text, read by its model: not UI copy.
-      // oxlint-disable-next-line t3code/no-untranslated-copy
-      title: `card #${number}: ${entry.title.trim()}\n\n${task.title.trim()}`,
+      title: [
+        `card #${number}: ${cardText(first)}`,
+        workSoFar === "" ? "" : `Work so far (by an earlier member):\n${workSoFar}`,
+        task.title.trim(),
+      ]
+        .filter((part) => part !== "")
+        .join("\n\n"),
       card: number,
-      ...(entry.cardParent === undefined ? {} : { cardParent: entry.cardParent }),
+      supersedes: latest.id,
+      ...(first.cardParent === undefined ? {} : { cardParent: first.cardParent }),
     };
   });
   return { taken, assigned: out };
