@@ -141,6 +141,8 @@ mod forge {
         pub mod server_git_lab_merge_request_json_decode_json_result;
         #[path = "server_git_lab_merge_request_json/effect_result.rs"]
         pub mod server_git_lab_merge_request_json_effect_result;
+        #[path = "server_git_lab_merge_request_json/pull_request_actor.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_actor;
         #[path = "server_git_lab_merge_request_json/pull_request_checks_state.rs"]
         pub mod server_git_lab_merge_request_json_pull_request_checks_state;
         #[path = "server_git_lab_merge_request_json/pull_request_label.rs"]
