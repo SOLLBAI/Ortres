@@ -802,8 +802,8 @@ mod tests {
             pi_uncaptured_fork_entry(&listing, &boundary, Some(&target), 0).as_deref(),
             Some("u1")
         );
-        // Without a target, window starts at min(thread, boundary start); the TS loop
-        // keeps assigning `earliest`, so the last in-window entry on the leaf walk (t0) wins.
+        // Without a target, window starts at min(thread, boundary start), so t0 is in-window
+        // and wins as the last in-window user entry on the leaf-first walk.
         assert_eq!(
             pi_uncaptured_fork_entry(&listing, &boundary, None, 1_767_225_600_000).as_deref(),
             Some("t0")

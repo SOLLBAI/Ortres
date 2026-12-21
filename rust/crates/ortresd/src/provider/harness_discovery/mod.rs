@@ -13,6 +13,8 @@
 //! `extensionRoots` takes `join` as a closure exactly like the TS
 //! signature, so platform path joining stays with the caller.
 
+pub mod newest_extensions;
+
 /// `HarnessDiscovery` service name (line 33).
 pub const HARNESS_DISCOVERY_SERVICE_NAME: &str = "ortres/provider/HarnessDiscovery";
 
