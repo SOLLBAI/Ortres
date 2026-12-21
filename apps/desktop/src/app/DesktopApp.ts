@@ -427,6 +427,13 @@ const startup = Effect.gen(function* () {
   }
   const userDataPath = yield* appIdentity.resolveUserDataPath;
   yield* electronApp.setPath("userData", userDataPath);
+  // Electron keys this lock on userData. Without it a second launch starts its own backend,
+  // finds the home locked by ours, and shows "This Ortres home is unavailable".
+  if (!(yield* electronApp.requestSingleInstanceLock)) {
+    yield* logStartupInfo("another instance is running; handing off to it");
+    yield* electronApp.exit(0);
+    return yield* Effect.never;
+  }
   yield* logStartupInfo("runtime logging configured", { logDir: environment.logDir });
   yield* desktopSettings.load;
 
