@@ -347,14 +347,23 @@ mod tests {
             {"type": "text", "text": "first"},
             {"type": "text", "text": "second"}
         ]);
+    fn mcp_nested_content_without_structured_content_keeps_envelope() {
         let result = json!({
             "content": content,
             "structuredContent": {"content": content},
             "details": {"server": "t3-code", "tool": "preview_snapshot"},
         });
+        // MCP results unwrap only structuredContent, so the missing inner field clears structured
+        // and the content envelope is kept instead of collapsing to text.
         assert_eq!(
             pi_tool_output(&result, "mcp__t3-code__preview_snapshot"),
             Some(json!({"content": content}))
+            Some(json!({
+                "content": [
+                    {"type": "text", "text": "first"},
+                    {"type": "text", "text": "second"}
+                ]
+            }))
         );
     }
 

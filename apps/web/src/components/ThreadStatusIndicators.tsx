@@ -40,6 +40,7 @@ import {
   type MouseEvent,
   type ReactElement,
 } from "react";
+import { STATUS_PALETTE } from "../lib/statusPalette";
 import { cn } from "../lib/utils";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
 
@@ -735,8 +736,8 @@ export function terminalStatusFromRunningIds(
   }
   return {
     label: resolve(msg("Terminal process running")),
-    colorClass: "text-teal-600 dark:text-teal-300/90",
-    pulse: true,
+    colorClass: STATUS_PALETTE.running.textClass,
+    pulse: STATUS_PALETTE.running.pulse,
   };
 }
 

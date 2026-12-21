@@ -95,6 +95,8 @@ pub mod provider_cursor {
     #[path = "server_cursor_agent_sdk/mod.rs"]
     pub mod server_cursor_agent_sdk;
     pub mod server_cursor_sdk;
+    #[path = "server_cursor_usage_accounts.rs"]
+    pub mod server_cursor_usage_accounts;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
     pub mod server_skills;
@@ -194,6 +196,8 @@ pub mod server_notification;
 pub mod server_opencode_acp;
 #[path = "provider_pi/server_rpc.rs"]
 pub mod server_rpc;
+#[path = "provider_muse/server_sdk.rs"]
+pub mod server_sdk;
 #[path = "provider_acp/server_session_config.rs"]
 pub mod server_session_config;
 #[path = "provider_pi/server_status.rs"]

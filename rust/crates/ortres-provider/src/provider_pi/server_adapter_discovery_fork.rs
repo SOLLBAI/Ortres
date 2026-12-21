@@ -805,6 +805,8 @@ mod tests {
         );
         // Without a target, the window starts at min(thread, boundary start); t0 and u1 are
         // both in-window, so the earliest in-window user entry t0 wins.
+        // Without a target, window starts at min(thread, boundary start), so t0 is in-window
+        // and wins as the last in-window user entry on the leaf-first walk.
         assert_eq!(
             pi_uncaptured_fork_entry(&listing, &boundary, None, 1_767_225_600_000).as_deref(),
             Some("t0")
