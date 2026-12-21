@@ -167,6 +167,7 @@ mod forge {
         #[path = "server_forgejo_cli/mod.rs"]
         pub mod server_forgejo_cli;
         pub mod server_forgejo_required_checks;
+        pub mod shared_definition;
         pub mod shared_icon;
     }
     pub mod source_control_cursor_origin {
