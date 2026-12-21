@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+#![allow(clippy::type_complexity)]
 
 //! Port of `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts` lines 1553–2020 (part 5 of 5).
 //!
@@ -23,13 +24,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{
-    AcpRegistryAgent, AcpRegistryBinaryTarget, AcpRegistryError, MAX_ARCHIVE_BYTES,
-    resolve_acp_registry_platform_target_candidates,
-};
+use super::{AcpRegistryAgent, AcpRegistryBinaryTarget, AcpRegistryError, MAX_ARCHIVE_BYTES};
 
 /// `AcpRegistryDistributionPreference` accepted literals.
 pub type AcpRegistryDistributionPreference = &'static str;
@@ -75,26 +72,21 @@ pub fn resolve_acp_registry_distribution(
     preference: &str,
     platform_target: Option<&str>,
 ) -> Option<ResolvedAcpRegistryDistribution> {
-    let binary = resolve_acp_registry_platform_target_candidates(
-        platform_target.map(|target| match target {
-            "windows-aarch64" => "windows-aarch64",
-            "windows-x86_64" => "windows-x86_64",
-            "linux-x64" => "linux-x64",
-            "linux-aarch64" => "linux-aarch64",
-            "darwin-x64" => "darwin-x64",
-            "darwin-aarch64" => "darwin-aarch64",
-            other => other,
-        }),
-    )
-    .iter()
-    .find_map(|candidate| {
-        agent
-            .distribution
-            .binary
-            .as_ref()
-            .and_then(|binary| binary.get(*candidate))
-    })
-    .cloned();
+    let platform_candidates: Vec<&str> = match platform_target {
+        Some("windows-aarch64") => vec!["windows-aarch64", "windows-x86_64"],
+        Some(other) => vec![other],
+        None => Vec::new(),
+    };
+    let binary = platform_candidates
+        .iter()
+        .find_map(|candidate| {
+            agent
+                .distribution
+                .binary
+                .as_ref()
+                .and_then(|binary| binary.get(*candidate))
+        })
+        .cloned();
     let candidates: Vec<&str> = if preference == "auto" {
         vec!["binary", "npx", "uvx"]
     } else {
@@ -165,7 +157,9 @@ pub fn normalize_registry_command_path(command: &str) -> Option<Vec<String>> {
         || (normalized.len() >= 2
             && normalized.as_bytes()[0].is_ascii_alphabetic()
             && normalized.as_bytes()[1] == b':')
-        || segments.iter().any(|segment| segment == "." || segment == "..")
+        || segments
+            .iter()
+            .any(|segment| segment == "." || segment == "..")
     {
         return None;
     }
@@ -188,28 +182,23 @@ pub fn binary_paths(
     agent_install_root: &dyn Fn(&AcpRegistryAgent) -> String,
 ) -> Option<BinaryPaths> {
     let command_segments = normalize_registry_command_path(&target.cmd)?;
-    let matched_platform_target = resolve_acp_registry_platform_target_candidates(
-        platform_target.map(|target| match target {
-            "windows-aarch64" => "windows-aarch64",
-            "windows-x86_64" => "windows-x86_64",
-            "linux-x64" => "linux-x64",
-            "linux-aarch64" => "linux-aarch64",
-            "darwin-x64" => "darwin-x64",
-            "darwin-aarch64" => "darwin-aarch64",
-            other => other,
-        }),
-    )
-    .iter()
-    .find(|candidate| {
-        agent
-            .distribution
-            .binary
-            .as_ref()
-            .and_then(|binary| binary.get(**candidate))
-            .is_some_and(|found| found == target)
-    })
-    .map(|candidate| (*candidate).to_string())
-    .or_else(|| platform_target.map(str::to_string))?;
+    let platform_candidates: Vec<&str> = match platform_target {
+        Some("windows-aarch64") => vec!["windows-aarch64", "windows-x86_64"],
+        Some(other) => vec![other],
+        None => Vec::new(),
+    };
+    let matched_platform_target = platform_candidates
+        .iter()
+        .find(|candidate| {
+            agent
+                .distribution
+                .binary
+                .as_ref()
+                .and_then(|binary| binary.get(**candidate))
+                .is_some_and(|found| found == target)
+        })
+        .map(|candidate| (*candidate).to_string())
+        .or_else(|| platform_target.map(str::to_string))?;
     let install_root = join_path(&[&agent_install_root(agent), &matched_platform_target]);
     let executable_path = {
         let mut parts = vec![install_root.as_str()];
@@ -296,7 +285,12 @@ pub fn search_rank(agent: &AcpRegistryAgent, query: &str) -> Option<i64> {
     }
     let id = agent.id.to_lowercase();
     let name = agent.name.to_lowercase();
-    let authors = agent.authors.clone().unwrap_or_default().join(" ").to_lowercase();
+    let authors = agent
+        .authors
+        .clone()
+        .unwrap_or_default()
+        .join(" ")
+        .to_lowercase();
     let description = agent.description.to_lowercase();
     let terms: Vec<&str> = normalized.split_whitespace().collect();
     if id == normalized || name == normalized {
@@ -316,7 +310,10 @@ pub fn search_rank(agent: &AcpRegistryAgent, query: &str) -> Option<i64> {
     {
         return Some(20);
     }
-    if terms.iter().all(|term| id.contains(term) || name.contains(term)) {
+    if terms
+        .iter()
+        .all(|term| id.contains(term) || name.contains(term))
+    {
         return Some(30);
     }
     if terms.iter().all(|term| authors.contains(term)) {
@@ -339,12 +336,12 @@ pub async fn assert_executable_in_root(
     make_executable: bool,
     platform: &str,
 ) -> Result<String, AcpRegistryError> {
-    let root_real = real_path(root).await.map_err(|cause| {
-        install_error_with_cause("archive_invalid", cause.clone(), cause)
-    })?;
-    let executable_real = real_path(executable_path).await.map_err(|cause| {
-        install_error_with_cause("archive_invalid", cause.clone(), cause)
-    })?;
+    let root_real = real_path(root)
+        .await
+        .map_err(|cause| install_error_with_cause("archive_invalid", cause.clone(), cause))?;
+    let executable_real = real_path(executable_path)
+        .await
+        .map_err(|cause| install_error_with_cause("archive_invalid", cause.clone(), cause))?;
     let relative = relative_path(&root_real, &executable_real);
     if relative == ".."
         || relative.starts_with("../")
@@ -358,9 +355,9 @@ pub async fn assert_executable_in_root(
     }
     // chmod follows symlinks, so only change the mode once the real path is known to be inside.
     if make_executable && platform != "win32" {
-        chmod(&executable_real, 0o755).await.map_err(|cause| {
-            install_error_with_cause("archive_invalid", cause.clone(), cause)
-        })?;
+        chmod(&executable_real, 0o755)
+            .await
+            .map_err(|cause| install_error_with_cause("archive_invalid", cause.clone(), cause))?;
     }
     let Some((is_file, mode)) = stat(&executable_real).await else {
         return Err(install_error(
@@ -434,16 +431,28 @@ pub struct InstallBinaryDeps {
                 String,
                 Vec<String>,
                 Option<usize>,
-            ) -> Pin<Box<dyn Future<Output = Result<String, AcpRegistryError>> + Send>>
+            )
+                -> Pin<Box<dyn Future<Output = Result<String, AcpRegistryError>> + Send>>
             + Send
             + Sync,
     >,
-    pub real_path: Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync>,
-    pub chmod: Arc<dyn Fn(&str, u32) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>,
+    pub real_path: Arc<
+        dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync,
+    >,
+    pub chmod: Arc<
+        dyn Fn(&str, u32) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync,
+    >,
     pub stat: Arc<
         dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<(bool, u32)>> + Send>> + Send + Sync,
     >,
     pub tar_command: Arc<dyn Fn() -> String + Send + Sync>,
+}
+
+pub fn install_binary_unsupported_detail(platform: &str, architecture: &str) -> AcpRegistryError {
+    install_error(
+        "unsupported_platform",
+        format!("ACP Registry does not support platform {platform}-{architecture}."),
+    )
 }
 
 /// `installBinary` (lines 1543–1741): download, verify, extract, activate.
@@ -456,15 +465,13 @@ pub async fn install_binary(
     architecture: &str,
     platform_target: Option<&str>,
     agent_install_root: &dyn Fn(&AcpRegistryAgent) -> String,
-    acquire_lock: &dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), AcpRegistryError>> + Send>>,
+    acquire_lock: &dyn Fn(
+        String,
+    )
+        -> Pin<Box<dyn Future<Output = Result<(), AcpRegistryError>> + Send>>,
 ) -> Result<String, AcpRegistryError> {
     if platform_target.is_none() {
-        return Err(install_error(
-            "unsupported_platform",
-            format!(
-                "ACP Registry does not support platform {platform}-{architecture}."
-            ),
-        ));
+        return Err(install_binary_unsupported_detail(platform, architecture));
     }
     let Some(paths) = binary_paths(agent, target, platform_target, agent_install_root) else {
         return Err(install_error(
@@ -474,10 +481,6 @@ pub async fn install_binary(
                 agent.id, target.cmd
             ),
         ));
-    };
-    let real_path = |path: &str| {
-        let future = (deps.real_path)(path);
-        async move { future.await }
     };
     let assert_in_root = |root: &str, executable: &str, make_executable: bool| {
         let real_path_ref = deps.real_path.clone();
@@ -515,13 +518,15 @@ pub async fn install_binary(
     }
 
     let parent_dir = dirname_of(&paths.install_root).to_string();
-    (deps.make_directory)(parent_dir.clone()).await.map_err(|cause| {
-        install_error_with_cause(
-            "install_failed",
-            format!("Could not create ACP Registry cache for {}.", agent.id),
-            cause,
-        )
-    })?;
+    (deps.make_directory)(parent_dir.clone())
+        .await
+        .map_err(|cause| {
+            install_error_with_cause(
+                "install_failed",
+                format!("Could not create ACP Registry cache for {}.", agent.id),
+                cause,
+            )
+        })?;
     let lock_path = format!("{}.lock", paths.install_root);
     acquire_lock(lock_path.clone()).await.map_err(|cause| {
         if is_acp_registry_error_value(&cause) {
@@ -542,18 +547,20 @@ pub async fn install_binary(
         if (deps.file_exists)(&paths.executable_path).await {
             return assert_in_root(&paths.install_root, &paths.executable_path, false).await;
         }
-        let temporary_root = (deps.make_temp_directory)(
-            parent_dir.clone(),
-            &format!(".{}-install-", agent.id),
-        )
-        .await
-        .map_err(|cause| {
-            install_error_with_cause("install_failed", format!("Could not install ACP Registry agent {}.", agent.id), cause)
-        })?;
+        let temporary_root =
+            (deps.make_temp_directory)(parent_dir.clone(), &format!(".{}-install-", agent.id))
+                .await
+                .map_err(|cause| {
+                    install_error_with_cause(
+                        "install_failed",
+                        format!("Could not install ACP Registry agent {}.", agent.id),
+                        cause,
+                    )
+                })?;
         let extraction_root = join_path(&[&temporary_root, "extracted"]);
-        (deps.make_directory)(extraction_root.clone()).await.map_err(|cause| {
-            install_error_with_cause("install_failed", cause.clone(), cause)
-        })?;
+        (deps.make_directory)(extraction_root.clone())
+            .await
+            .map_err(|cause| install_error_with_cause("install_failed", cause.clone(), cause))?;
         let kind = archive_kind(&target.archive);
         let archive_path = join_path(&[&temporary_root, archive_file_name(kind)]);
         let (status, bytes) = match tokio::time::timeout(
@@ -616,16 +623,18 @@ pub async fn install_binary(
                 ));
             }
         }
-        (deps.write_file)(archive_path.clone(), bytes).await.map_err(|cause| {
-            install_error_with_cause(
-                "download_failed",
-                format!(
-                    "Could not save ACP Registry agent {} {}.",
-                    agent.id, agent.version
-                ),
-                cause,
-            )
-        })?;
+        (deps.write_file)(archive_path.clone(), bytes)
+            .await
+            .map_err(|cause| {
+                install_error_with_cause(
+                    "download_failed",
+                    format!(
+                        "Could not save ACP Registry agent {} {}.",
+                        agent.id, agent.version
+                    ),
+                    cause,
+                )
+            })?;
 
         if kind == ArchiveKind::Raw {
             let target_path = {
@@ -635,10 +644,14 @@ pub async fn install_binary(
             };
             (deps.make_directory)(dirname_of(&target_path).to_string())
                 .await
-                .map_err(|cause| install_error_with_cause("install_failed", cause.clone(), cause))?;
+                .map_err(|cause| {
+                    install_error_with_cause("install_failed", cause.clone(), cause)
+                })?;
             (deps.rename)(archive_path.clone(), target_path)
                 .await
-                .map_err(|cause| install_error_with_cause("install_failed", cause.clone(), cause))?;
+                .map_err(|cause| {
+                    install_error_with_cause("install_failed", cause.clone(), cause)
+                })?;
         } else {
             let tar_command = if platform_target == Some("windows-aarch64")
                 && paths.platform_target == "windows-x86_64"
@@ -649,14 +662,8 @@ pub async fn install_binary(
                 "tar".to_string()
             };
             let list_args: Option<Vec<String>> = match kind {
-                ArchiveKind::TarGz => Some(vec![
-                    "-tzf".to_string(),
-                    archive_path.clone(),
-                ]),
-                ArchiveKind::TarBz2 => Some(vec![
-                    "-tjf".to_string(),
-                    archive_path.clone(),
-                ]),
+                ArchiveKind::TarGz => Some(vec!["-tzf".to_string(), archive_path.clone()]),
+                ArchiveKind::TarBz2 => Some(vec!["-tjf".to_string(), archive_path.clone()]),
                 ArchiveKind::Zip => {
                     if platform == "win32" {
                         Some(vec!["-tf".to_string(), archive_path.clone()])
@@ -801,7 +808,11 @@ pub fn compatible_distribution(
             format!(
                 "ACP Registry agent {} has no {} distribution for {platform}-{architecture}.",
                 agent.id,
-                if preference == "auto" { "compatible" } else { preference }
+                if preference == "auto" {
+                    "compatible"
+                } else {
+                    preference
+                }
             ),
         )
     })
@@ -846,15 +857,10 @@ pub async fn search(
     ) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>,
     host_environment: &std::collections::HashMap<String, String>,
 ) -> AcpRegistrySearchResult {
-    let mut ranked: Vec<(
-        AcpRegistryAgent,
-        ResolvedAcpRegistryDistribution,
-        i64,
-    )> = Vec::new();
+    let mut ranked: Vec<(AcpRegistryAgent, ResolvedAcpRegistryDistribution, i64)> = Vec::new();
     let mut manager_availability: HashMap<String, bool> = HashMap::new();
     for agent in agents {
-        let Some(distribution) =
-            resolve_acp_registry_distribution(agent, "auto", platform_target)
+        let Some(distribution) = resolve_acp_registry_distribution(agent, "auto", platform_target)
         else {
             continue;
         };
@@ -865,8 +871,9 @@ pub async fn search(
             let available = match manager_availability.get(package_manager) {
                 Some(existing) => *existing,
                 None => {
-                    let available =
-                        resolve_executable(package_manager, host_environment).await.is_some();
+                    let available = resolve_executable(package_manager, host_environment)
+                        .await
+                        .is_some();
                     manager_availability.insert(package_manager.to_string(), available);
                     available
                 }
@@ -880,8 +887,10 @@ pub async fn search(
     ranked.sort_by(|left, right| {
         (left.2 - right.2)
             .cmp(&0)
-            .then_with(|| compare_text(&left.0.name.to_lowercase(), &right.0.name.to_lowercase()))
-            .then_with(|| compare_text(&left.0.id, &right.0.id))
+            .then_with(|| {
+                compare_text(&left.0.name.to_lowercase(), &right.0.name.to_lowercase()).cmp(&0)
+            })
+            .then_with(|| compare_text(&left.0.id, &right.0.id).cmp(&0))
     });
     let limit = input.limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
     AcpRegistrySearchResult {
@@ -934,29 +943,38 @@ pub async fn prepare(
     architecture: &str,
     with_install_permit: &dyn Fn(
         &str,
-    ) -> Pin<Box<dyn Future<Output = Result<(), AcpRegistryError>> + Send>>,
+    ) -> Pin<
+        Box<dyn Future<Output = Result<(), AcpRegistryError>> + Send>,
+    >,
     install_binary_fn: &dyn Fn(
         &AcpRegistryAgent,
         &AcpRegistryBinaryTarget,
-    ) -> Pin<Box<dyn Future<Output = Result<String, AcpRegistryError>> + Send>>,
+    ) -> Pin<
+        Box<dyn Future<Output = Result<String, AcpRegistryError>> + Send>,
+    >,
     ensure_global_package: &dyn Fn(
         &AcpRegistryAgent,
         &str,
         &str,
-    ) -> Pin<Box<dyn Future<Output = Result<(), AcpRegistryError>> + Send>>,
+    ) -> Pin<
+        Box<dyn Future<Output = Result<(), AcpRegistryError>> + Send>,
+    >,
     reserve_prepared_binary: &dyn Fn(&str) -> Pin<Box<dyn Future<Output = ()> + Send>>,
 ) -> Result<AcpRegistryPrepareResult, AcpRegistryError> {
     let agent = find_agent(registry, agent_id)?;
-    let distribution = compatible_distribution(
-        &agent,
-        "auto",
-        platform_target,
-        platform,
-        architecture,
-    )?;
+    let distribution =
+        compatible_distribution(&agent, "auto", platform_target, platform, architecture)?;
     if distribution.kind == "binary" {
         // Only explicit command overrides may use PATH copies with different ACP capabilities.
-        let target = distribution.binary_target.clone().expect("binary target");
+        let Some(target) = distribution.binary_target.clone() else {
+            return Err(install_error(
+                "unsupported_distribution",
+                format!(
+                    "ACP Registry agent {} has no compatible distribution for {platform}-{architecture}.",
+                    agent.id
+                ),
+            ));
+        };
         let agent_clone = agent.clone();
         let agent_id_for_permit = agent.id.clone();
         with_install_permit(&agent_id_for_permit).await?;
@@ -1011,25 +1029,25 @@ pub struct InspectDeps {
             + Send
             + Sync,
     >,
-    pub follow_updated_extension: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = String> + Send>> + Send + Sync,
-    >,
-    pub resolve_executable: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync,
-    >,
-    pub load_registry_agents: Arc<
-        dyn Fn() -> Pin<Box<dyn Future<Output = Vec<AcpRegistryAgent>> + Send>> + Send + Sync,
-    >,
+    pub follow_updated_extension:
+        Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = String> + Send>> + Send + Sync>,
+    pub resolve_executable:
+        Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync>,
+    pub load_registry_agents:
+        Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Vec<AcpRegistryAgent>> + Send>> + Send + Sync>,
     pub file_exists: Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>,
     pub assert_in_root: Arc<
-        dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<String, AcpRegistryError>> + Send>>
+        dyn Fn(
+                String,
+                String,
+            )
+                -> Pin<Box<dyn Future<Output = Result<String, AcpRegistryError>> + Send>>
             + Send
             + Sync,
     >,
     pub consume_prepared_binary_reservation: Arc<dyn Fn(&str) + Send + Sync>,
-    pub has_installed_binary_version: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync,
-    >,
+    pub has_installed_binary_version:
+        Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>,
 }
 
 /// `inspect` (lines 1885–2015): status matrix for m3-native / local / registry settings.
@@ -1042,9 +1060,11 @@ pub async fn inspect(
     if settings.source == "m3-native" {
         let executable = (deps.resolve_m3_agent_host)(settings).await;
         return Ok(match executable {
-            None => AcpRegistryInspection::MissingLocalRunner {
-                version: serde_json::Value::Null.into(),
+            None => AcpRegistryInspection::MissingRunner {
+                agent_id: None,
+                version: None,
                 distribution: "local".to_string(),
+                runner: None,
             },
             Some(_) => AcpRegistryInspection::Ready {
                 agent_id: "m3-native".to_string(),
@@ -1055,7 +1075,8 @@ pub async fn inspect(
         });
     }
     if settings.source == "local" {
-        let command = (deps.follow_updated_extension)(settings.command_path.trim().to_string()).await;
+        let command =
+            (deps.follow_updated_extension)(settings.command_path.trim().to_string()).await;
         if command.is_empty() {
             return Ok(AcpRegistryInspection::Unconfigured);
         }
@@ -1065,9 +1086,11 @@ pub async fn inspect(
             // Platform check is applied by the caller wiring (validateLocalExecutable needs platform).
         }
         return Ok(match executable {
-            None => AcpRegistryInspection::MissingLocalRunner {
-                version: serde_json::Value::Null.into(),
+            None => AcpRegistryInspection::MissingRunner {
+                agent_id: None,
+                version: None,
                 distribution: "local".to_string(),
+                runner: None,
             },
             Some(_) => AcpRegistryInspection::Ready {
                 agent_id: settings.command_path.trim().to_string(),
@@ -1082,7 +1105,11 @@ pub async fn inspect(
         return Ok(AcpRegistryInspection::Unconfigured);
     }
     let agents = (deps.load_registry_agents)().await;
-    let Some(agent) = agents.iter().find(|candidate| candidate.id == agent_id).cloned() else {
+    let Some(agent) = agents
+        .iter()
+        .find(|candidate| candidate.id == agent_id)
+        .cloned()
+    else {
         return Ok(AcpRegistryInspection::NotFound {
             agent_id: agent_id.to_string(),
         });
@@ -1115,16 +1142,21 @@ pub async fn inspect(
             }
         } else {
             AcpRegistryInspection::MissingRunner {
-                agent_id: agent_id.to_string(),
-                version: agent.version.clone(),
+                agent_id: Some(agent_id.to_string()),
+                version: Some(serde_json::Value::String(agent.version.clone())),
                 distribution: distribution.kind.to_string(),
-                runner: command_override.to_string(),
+                runner: Some(command_override.to_string()),
             }
         });
     }
 
     if distribution.kind == "binary" {
-        let target = distribution.binary_target.clone().expect("binary target");
+        let Some(target) = distribution.binary_target.clone() else {
+            return Ok(AcpRegistryInspection::Unsupported {
+                agent_id: agent_id.to_string(),
+                version: agent.version.clone(),
+            });
+        };
         let Some(paths) = binary_paths(&agent, &target, platform_target, agent_install_root) else {
             return Ok(AcpRegistryInspection::Unsupported {
                 agent_id: agent_id.to_string(),
@@ -1142,22 +1174,19 @@ pub async fn inspect(
             });
         }
         if exists {
-            (deps.assert_in_root)(
-                paths.install_root.clone(),
-                paths.executable_path.clone(),
-            )
-            .await
-            .map_err(|cause| {
-                if is_acp_registry_error_value(&cause) {
-                    cause
-                } else {
-                    install_error_with_cause(
-                        "install_failed",
-                        format!("Could not validate cached ACP Registry agent {}.", agent.id),
-                        cause.detail.clone(),
-                    )
-                }
-            })?;
+            (deps.assert_in_root)(paths.install_root.clone(), paths.executable_path.clone())
+                .await
+                .map_err(|cause| {
+                    if is_acp_registry_error_value(&cause) {
+                        cause
+                    } else {
+                        install_error_with_cause(
+                            "install_failed",
+                            format!("Could not validate cached ACP Registry agent {}.", agent.id),
+                            cause.detail.clone(),
+                        )
+                    }
+                })?;
         }
         return Ok(AcpRegistryInspection::Ready {
             agent_id: agent_id.to_string(),
@@ -1168,7 +1197,9 @@ pub async fn inspect(
     }
 
     let runner = package_manager_for(distribution.kind).unwrap_or("npm");
-    let available = (deps.resolve_executable)(runner.to_string()).await.is_some();
+    let available = (deps.resolve_executable)(runner.to_string())
+        .await
+        .is_some();
     Ok(if available {
         AcpRegistryInspection::Ready {
             agent_id: agent_id.to_string(),
@@ -1178,10 +1209,10 @@ pub async fn inspect(
         }
     } else {
         AcpRegistryInspection::MissingRunner {
-            agent_id: agent_id.to_string(),
-            version: agent.version.clone(),
+            agent_id: Some(agent_id.to_string()),
+            version: Some(serde_json::Value::String(agent.version.clone())),
             distribution: distribution.kind.to_string(),
-            runner: runner.to_string(),
+            runner: Some(runner.to_string()),
         }
     })
 }
@@ -1205,16 +1236,13 @@ pub enum AcpRegistryInspection {
     },
     #[serde(rename = "missing_runner")]
     MissingRunner {
-        #[serde(rename = "agentId")]
-        agent_id: String,
-        version: String,
-        distribution: String,
-        runner: String,
-    },
-    #[serde(rename = "missing_runner")]
-    MissingLocalRunner {
+        #[serde(rename = "agentId", default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
+        #[serde(default)]
         version: Option<serde_json::Value>,
         distribution: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runner: Option<String>,
     },
     #[serde(rename = "unprepared")]
     Unprepared {
@@ -1229,7 +1257,11 @@ pub enum AcpRegistryInspection {
         agent_id: String,
         version: Option<String>,
         distribution: String,
-        #[serde(rename = "documentationUrl", default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            rename = "documentationUrl",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
         documentation_url: Option<String>,
     },
 }
@@ -1282,7 +1314,10 @@ mod tests {
         assert_eq!(find_agent(&agents, " codex ").expect("found").id, "codex");
         let error = find_agent(&agents, "missing").expect_err("not found");
         assert_eq!(error.reason, "agent_not_found");
-        assert_eq!(error.detail, "ACP Registry does not contain agent 'missing'.");
+        assert_eq!(
+            error.detail,
+            "ACP Registry does not contain agent 'missing'."
+        );
 
         let unsupported = compatible_distribution(
             &test_agent("x", "X"),
@@ -1297,14 +1332,9 @@ mod tests {
             unsupported.detail,
             "ACP Registry agent x has no compatible distribution for linux-x64."
         );
-        let platformless = compatible_distribution(
-            &test_agent("x", "X"),
-            "auto",
-            None,
-            "aix",
-            "ppc64",
-        )
-        .expect_err("platform");
+        let platformless =
+            compatible_distribution(&test_agent("x", "X"), "auto", None, "aix", "ppc64")
+                .expect_err("platform");
         assert_eq!(platformless.reason, "unsupported_platform");
     }
 
@@ -1321,9 +1351,21 @@ mod tests {
         let mut other = test_agent("other", "Other Tool");
         other.distribution.npx = codex.distribution.npx.clone();
         let agents = vec![codex, other];
-        let manager_missing = Arc::new(|_: &str, _: &std::collections::HashMap<String, String>| {
-            Box::pin(async { None })
-        }) as Arc<dyn Fn(&str, &std::collections::HashMap<String, String>) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync>;
+        let manager_missing = Arc::new(
+            |_: &str,
+             _: &std::collections::HashMap<String, String>|
+             -> Pin<Box<dyn Future<Output = Option<String>> + Send>> {
+                Box::pin(async { None })
+            },
+        )
+            as Arc<
+                dyn Fn(
+                        &str,
+                        &std::collections::HashMap<String, String>,
+                    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>
+                    + Send
+                    + Sync,
+            >;
         let result = search(
             &agents,
             &AcpRegistrySearchInput {
@@ -1331,16 +1373,28 @@ mod tests {
                 limit: None,
             },
             None,
-            &manager_missing,
+            &*manager_missing,
             &std::collections::HashMap::new(),
         )
         .await;
         // npm unavailable -> package-manager distributions filtered out.
         assert!(result.agents.is_empty());
 
-        let manager_ok = Arc::new(|_: &str, _: &std::collections::HashMap<String, String>| {
-            Box::pin(async { Some("/usr/bin/npm".to_string()) })
-        }) as Arc<dyn Fn(&str, &std::collections::HashMap<String, String>) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync>;
+        let manager_ok = Arc::new(
+            |_: &str,
+             _: &std::collections::HashMap<String, String>|
+             -> Pin<Box<dyn Future<Output = Option<String>> + Send>> {
+                Box::pin(async { Some("/usr/bin/npm".to_string()) })
+            },
+        )
+            as Arc<
+                dyn Fn(
+                        &str,
+                        &std::collections::HashMap<String, String>,
+                    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>
+                    + Send
+                    + Sync,
+            >;
         let result = search(
             &agents,
             &AcpRegistrySearchInput {
@@ -1348,7 +1402,7 @@ mod tests {
                 limit: Some(1),
             },
             None,
-            &manager_ok,
+            &*manager_ok,
             &std::collections::HashMap::new(),
         )
         .await;
@@ -1374,17 +1428,24 @@ mod tests {
             resolve_m3_agent_host: Arc::new(|_| Box::pin(async { None })),
             follow_updated_extension: Arc::new(|command| Box::pin(async move { command })),
             resolve_executable: Arc::new(|_| Box::pin(async { Some("/bin/x".to_string()) })),
-            load_registry_agents: Arc::new(|| Box::pin(async { vec![test_agent("codex", "Codex")] })),
+            load_registry_agents: Arc::new(|| {
+                Box::pin(async { vec![test_agent("codex", "Codex")] })
+            }),
             file_exists: Arc::new(|_| Box::pin(async { false })),
             assert_in_root: Arc::new(|_, _| Box::pin(async { Ok("/bin/x".to_string()) })),
             consume_prepared_binary_reservation: Arc::new(|_| {}),
             has_installed_binary_version: Arc::new(|_| Box::pin(async { false })),
         };
         let install_root = |_: &AcpRegistryAgent| "/installs/codex".to_string();
-        let unconfigured = inspect(&deps, &AcpRegistrySettings {
-            agent_id: "  ".to_string(),
-            ..settings("remote")
-        }, None, &install_root)
+        let unconfigured = inspect(
+            &deps,
+            &AcpRegistrySettings {
+                agent_id: "  ".to_string(),
+                ..settings("remote")
+            },
+            None,
+            &install_root,
+        )
         .await
         .expect("inspect");
         assert_eq!(unconfigured, AcpRegistryInspection::Unconfigured);
@@ -1392,33 +1453,55 @@ mod tests {
         let m3_missing = inspect(&deps, &settings("m3-native"), None, &install_root)
             .await
             .expect("inspect");
-        assert!(matches!(m3_missing, AcpRegistryInspection::MissingLocalRunner { .. }));
+        assert!(matches!(
+            m3_missing,
+            AcpRegistryInspection::MissingRunner { .. }
+        ));
 
-        let not_found = inspect(&deps, &AcpRegistrySettings {
-            agent_id: "ghost".to_string(),
-            ..settings("remote")
-        }, None, &install_root)
+        let not_found = inspect(
+            &deps,
+            &AcpRegistrySettings {
+                agent_id: "ghost".to_string(),
+                ..settings("remote")
+            },
+            None,
+            &install_root,
+        )
         .await
         .expect("inspect");
         assert_eq!(
             not_found,
-            AcpRegistryInspection::NotFound { agent_id: "ghost".to_string() }
+            AcpRegistryInspection::NotFound {
+                agent_id: "ghost".to_string()
+            }
         );
 
         let unsupported = inspect(&deps, &settings("remote"), None, &install_root)
             .await
             .expect("inspect");
-        assert!(matches!(unsupported, AcpRegistryInspection::Unsupported { .. }));
+        assert!(matches!(
+            unsupported,
+            AcpRegistryInspection::Unsupported { .. }
+        ));
     }
 
     #[test]
     fn local_executable_validation_rejects_batch_wrappers_on_windows() {
         let error = validate_local_executable("tool.cmd", "win32").expect_err("batch");
         assert_eq!(error.reason, "runner_unavailable");
-        assert!(error.detail.contains("Local ACP commands launch without a shell."), "{}", error.detail);
+        assert!(
+            error
+                .detail
+                .contains("Local ACP commands launch without a shell."),
+            "{}",
+            error.detail
+        );
         assert!(validate_local_executable("tool.cmd", "linux").is_ok());
         assert!(validate_local_executable("tool.exe", "win32").is_ok());
-        assert_eq!(install_binary_unsupported_detail("aix", "ppc64").detail, "ACP Registry does not support platform aix-ppc64.");
+        assert_eq!(
+            install_binary_unsupported_detail("aix", "ppc64").detail,
+            "ACP Registry does not support platform aix-ppc64."
+        );
         assert_eq!(DEFAULT_SEARCH_LIMIT, 20);
     }
 }
