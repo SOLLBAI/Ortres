@@ -244,7 +244,11 @@ pub fn cancelled_turn_item_work(item: &TurnItem, resume_id: Option<&str>) -> Opt
             ..
         } => {
             let native_id = if origin == "provider_native" {
-                resume_id.or_else(|| native_item_ref.as_ref().and_then(|r| r.native_id.as_deref()))
+                resume_id.or_else(|| {
+                    native_item_ref
+                        .as_ref()
+                        .and_then(|r| r.native_id.as_deref())
+                })
             } else {
                 None
             };
@@ -297,9 +301,9 @@ pub fn cancelled_turn_item_work(item: &TurnItem, resume_id: Option<&str>) -> Opt
             input,
             ..
         } => {
-            let monitor = input.as_object().is_some_and(|object| {
-                object.get("persistent") == Some(&Value::Bool(true))
-            });
+            let monitor = input
+                .as_object()
+                .is_some_and(|object| object.get("persistent") == Some(&Value::Bool(true)));
             Some(Work {
                 kind: if monitor {
                     WorkKind::Monitor
@@ -504,7 +508,9 @@ pub struct PendingStoppedDelegatedTasksInput<'a> {
 /// Delegated tasks a Stop on this provider thread interrupted, until a turn requested after they
 /// ended completes. A run's turn start reads tasks after its request, but can record startedAt
 /// later. A fresh context starts a new provider thread, so it never inherits the note.
-pub fn pending_stopped_delegated_tasks(input: &PendingStoppedDelegatedTasksInput<'_>) -> Vec<Subagent> {
+pub fn pending_stopped_delegated_tasks(
+    input: &PendingStoppedDelegatedTasksInput<'_>,
+) -> Vec<Subagent> {
     let stopped_run_ids: HashSet<&str> = input
         .runs
         .iter()
@@ -532,10 +538,9 @@ pub fn pending_stopped_delegated_tasks(input: &PendingStoppedDelegatedTasksInput
         .filter(|run| {
             run.provider_thread_id.as_deref() == input.provider_thread_id
                 && !input.compaction_message_ids.contains(&run.user_message_id)
-                && input
-                    .attempts
-                    .iter()
-                    .any(|attempt| attempt.run_id == run.id && completed_attempt_ids.contains(attempt.id.as_str()))
+                && input.attempts.iter().any(|attempt| {
+                    attempt.run_id == run.id && completed_attempt_ids.contains(attempt.id.as_str())
+                })
         })
         .map(|run| epoch_millis(&run.requested_at))
         .collect();
@@ -544,7 +549,10 @@ pub fn pending_stopped_delegated_tasks(input: &PendingStoppedDelegatedTasksInput
         .iter()
         .filter(|task| {
             task.origin == "app_owned"
-                && task.run_id.as_ref().is_some_and(|id| stopped_run_ids.contains(id.as_str()))
+                && task
+                    .run_id
+                    .as_ref()
+                    .is_some_and(|id| stopped_run_ids.contains(id.as_str()))
                 && task.status == "interrupted"
                 && task.cancelled_run_id.is_none()
                 && task
@@ -552,9 +560,9 @@ pub fn pending_stopped_delegated_tasks(input: &PendingStoppedDelegatedTasksInput
                     .as_ref()
                     .is_some_and(|d| d.state == "disposed")
                 && task.completed_at.is_some()
-                && !told_run_requests
-                    .iter()
-                    .any(|&requested| requested > epoch_millis(task.completed_at.as_deref().unwrap_or("")))
+                && !told_run_requests.iter().any(|&requested| {
+                    requested > epoch_millis(task.completed_at.as_deref().unwrap_or(""))
+                })
         })
         .cloned()
         .collect()
@@ -589,11 +597,12 @@ fn parse_iso_millis(iso: &str) -> Option<u64> {
         0
     };
     let days = days_from_civil(year, month, day)?;
-    Some(
-        (days as u64)
-            .checked_mul(86_400_000)?
-            .checked_add((hour as u64) * 3_600_000 + (minute as u64) * 60_000 + (second as u64) * 1000 + millis as u64)?,
-    )
+    Some((days as u64).checked_mul(86_400_000)?.checked_add(
+        (hour as u64) * 3_600_000
+            + (minute as u64) * 60_000
+            + (second as u64) * 1000
+            + millis as u64,
+    )?)
 }
 
 fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
@@ -620,7 +629,11 @@ pub fn stopped_delegated_tasks_note(tasks: &[Subagent]) -> String {
         };
         lines.push(format!(
             "- {}",
-            label_with_id(label_source, "delegated task", &format!(" (task {})", task.id))
+            label_with_id(
+                label_source,
+                "delegated task",
+                &format!(" (task {})", task.id)
+            )
         ));
     }
     if omitted > 0 {
@@ -673,9 +686,9 @@ pub fn is_restart_note_source_for_turns(
     provider_turns: &[ProviderTurnState],
 ) -> bool {
     is_note_source(source, &|attempt_id: Option<&str>| {
-        provider_turns
-            .iter()
-            .any(|turn| Some(turn.run_attempt_id.as_str()) == attempt_id && turn.status == "cancelled")
+        provider_turns.iter().any(|turn| {
+            Some(turn.run_attempt_id.as_str()) == attempt_id && turn.status == "cancelled"
+        })
     })
 }
 
@@ -738,14 +751,20 @@ mod tests {
         let emoji_label = cancelled_roster_task_work(&emoji).label;
         assert!(emoji_label.is_char_boundary(emoji_label.len()));
 
-        assert!(!is_awaited_work(&cancelled_roster_task_work(&task("command", "shell-2"))));
+        assert!(!is_awaited_work(&cancelled_roster_task_work(&task(
+            "command", "shell-2"
+        ))));
         let mut awaited_task = task("command", "tests");
         awaited_task.awaited = true;
         assert!(is_awaited_work(&cancelled_roster_task_work(&awaited_task)));
-        assert!(!is_awaited_work(&cancelled_roster_task_work(&task("monitor", "watchdog"))));
+        assert!(!is_awaited_work(&cancelled_roster_task_work(&task(
+            "monitor", "watchdog"
+        ))));
         let mut awaited_monitor = task("monitor", "ci");
         awaited_monitor.awaited = true;
-        assert!(is_awaited_work(&cancelled_roster_task_work(&awaited_monitor)));
+        assert!(is_awaited_work(&cancelled_roster_task_work(
+            &awaited_monitor
+        )));
 
         let codex_command = TurnItem::CommandExecution {
             id: "item-2".to_string(),
@@ -756,12 +775,16 @@ mod tests {
             monitor: false,
             completion_wake: None,
         };
-        assert!(!is_awaited_work(&cancelled_turn_item_work(&codex_command, None).expect("work")));
+        assert!(!is_awaited_work(
+            &cancelled_turn_item_work(&codex_command, None).expect("work")
+        ));
         let awaited_command = TurnItem::CommandExecution {
             completion_wake: Some("always".to_string()),
             ..codex_command.clone()
         };
-        assert!(is_awaited_work(&cancelled_turn_item_work(&awaited_command, None).expect("work")));
+        assert!(is_awaited_work(
+            &cancelled_turn_item_work(&awaited_command, None).expect("work")
+        ));
 
         let claude_subagent = TurnItem::Subagent {
             id: "item-1".to_string(),
@@ -776,7 +799,9 @@ mod tests {
             prompt: String::new(),
         };
         assert_eq!(
-            cancelled_turn_item_work(&claude_subagent, None).expect("work").label,
+            cancelled_turn_item_work(&claude_subagent, None)
+                .expect("work")
+                .label,
             "Review (id agent-1; resume it with SendMessage to 'agent-1')"
         );
 
@@ -812,7 +837,9 @@ mod tests {
             prompt: String::new(),
         };
         assert_eq!(
-            cancelled_turn_item_work(&null_native, None).expect("work").label,
+            cancelled_turn_item_work(&null_native, None)
+                .expect("work")
+                .label,
             "Lost"
         );
     }
@@ -886,13 +913,18 @@ mod tests {
             })
         };
 
-        assert_eq!(pending(&[spawning.clone()], claude_thread), vec![stopped.clone()]);
+        assert_eq!(
+            pending(&[spawning.clone()], claude_thread),
+            vec![stopped.clone()]
+        );
         assert_eq!(
             pending(&[spawning.clone()], codex_thread),
             Vec::<Subagent>::new()
         );
         assert_eq!(
-            stopped_delegated_tasks_note(&[stopped.clone()]).split('\n').nth(1),
+            stopped_delegated_tasks_note(&[stopped.clone()])
+                .split('\n')
+                .nth(1),
             Some("- Build A (task stopped)")
         );
         let racing = Run {
@@ -905,7 +937,10 @@ mod tests {
             delegated_completion: None,
             restart_cancelled_background_work: None,
         };
-        assert_eq!(pending(&[spawning.clone(), racing.clone()], claude_thread), vec![stopped.clone()]);
+        assert_eq!(
+            pending(&[spawning.clone(), racing.clone()], claude_thread),
+            vec![stopped.clone()]
+        );
         let later_claude = Run {
             id: "run:3".to_string(),
             provider_thread_id: Some(claude_thread.to_string()),
@@ -917,7 +952,10 @@ mod tests {
             restart_cancelled_background_work: None,
         };
         assert_eq!(
-            pending(&[spawning.clone(), racing.clone(), later_claude], claude_thread),
+            pending(
+                &[spawning.clone(), racing.clone(), later_claude],
+                claude_thread
+            ),
             Vec::<Subagent>::new()
         );
         let later_codex = Run {
@@ -941,13 +979,17 @@ mod tests {
         let entries: Vec<Work> = (0..12)
             .map(|i| work(WorkKind::Shell, &format!("job {i}")))
             .collect();
-        let note = restart_cancelled_background_work_note(&entries, BackgroundWorkLossCause::ServerRestart);
+        let note = restart_cancelled_background_work_note(
+            &entries,
+            BackgroundWorkLossCause::ServerRestart,
+        );
         let lines: Vec<&str> = note.split('\n').collect();
         assert_eq!(lines.len(), 12);
         assert!(lines[0].starts_with("Note: the Ortres server restarted,"));
         assert_eq!(lines[1], "- shell: job 0");
         assert_eq!(lines[11], "- and 2 more");
-        let provider_note = restart_cancelled_background_work_note(&entries, BackgroundWorkLossCause::ProviderExit);
+        let provider_note =
+            restart_cancelled_background_work_note(&entries, BackgroundWorkLossCause::ProviderExit);
         assert!(provider_note.starts_with("Note: the agent runtime process exited,"));
     }
 
