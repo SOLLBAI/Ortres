@@ -443,6 +443,44 @@ describe("team MCP tools", () => {
     }),
   );
 
+  it.effect("team_send posts a message, and refuses a reply to a message it cannot find", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        ...doc(),
+        messages: { "team-1": [{ id: "agent-mxm1p66i-12-t891f", role: "agent", text: "Which?" }] },
+      });
+      const sent = yield* harness.call(
+        "team_send",
+        { message: "@Manager fix/csv", reply: "#m2t891f" },
+        WORKER_THREAD_ID,
+      );
+      expect(sent.message).toContain("Posted to the team chat");
+      const error = (yield* harness.call(
+        "team_send",
+        { message: "main", reply: "m000000" },
+        WORKER_THREAD_ID,
+      )) as unknown as { readonly code: string; readonly message: string };
+      expect(error).toMatchObject({ code: "invalid_request" });
+      expect(error.message).toContain("m000000");
+    }),
+  );
+
+  it.effect("team_send hands out @name: lines like team_handoff, with the same checks", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const sent = yield* harness.call("team_send", {
+        message: "Report the PR link.\n@Worker: fix the CSV export",
+      });
+      expect(sent.message).toContain("Worker");
+      expect(sent.message).toContain("as a task");
+      const error = (yield* harness.call("team_send", {
+        message: "Go.\n@Worker: fix the export\n@Worker: fix the login",
+      })) as unknown as { readonly code: string; readonly message: string };
+      expect(error).toMatchObject({ code: "invalid_request" });
+      expect(error.message).toContain("one task per member");
+    }),
+  );
+
   const takenByWorker = (): TeamDocument => ({
     ...doc(),
     tasks: [

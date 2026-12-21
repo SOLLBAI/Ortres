@@ -95,6 +95,8 @@ pub mod provider_cursor {
     #[path = "server_cursor_agent_sdk/mod.rs"]
     pub mod server_cursor_agent_sdk;
     pub mod server_cursor_sdk;
+    #[path = "server_cursor_usage_accounts.rs"]
+    pub mod server_cursor_usage_accounts;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
     pub mod server_skills;
@@ -134,6 +136,18 @@ pub mod runtime_instructions;
 pub mod semver;
 #[path = "provider_acp/server_acp_session_router/mod.rs"]
 pub mod server_acp_session_router;
+#[path = "provider_pi/server_adapter_discovery_fork.rs"]
+pub mod server_adapter_discovery_fork;
+#[path = "provider_pi/server_adapter_driver.rs"]
+pub mod server_adapter_driver;
+#[path = "provider_pi/server_adapter_extension_ui.rs"]
+pub mod server_adapter_extension_ui;
+#[path = "provider_pi/server_adapter_prompt_resolution.rs"]
+pub mod server_adapter_prompt_resolution;
+#[path = "provider_pi/server_adapter_session_events.rs"]
+pub mod server_adapter_session_events;
+#[path = "provider_pi/server_adapter_stream.rs"]
+pub mod server_adapter_stream;
 #[path = "provider_pi/server_adapter_tool_output.rs"]
 pub mod server_adapter_tool_output;
 #[path = "provider_core/server_attachment_prompt.rs"]
@@ -182,6 +196,8 @@ pub mod server_notification;
 pub mod server_opencode_acp;
 #[path = "provider_pi/server_rpc.rs"]
 pub mod server_rpc;
+#[path = "provider_muse/server_sdk.rs"]
+pub mod server_sdk;
 #[path = "provider_acp/server_session_config.rs"]
 pub mod server_session_config;
 #[path = "provider_pi/server_status.rs"]

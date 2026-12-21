@@ -13,6 +13,7 @@ import { useEffect, useState } from "react";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "~/contextMenuSource";
 import { readLocalApi } from "~/localApi";
 import { useQuietThreadShell } from "~/state/entities";
+import { statusDotClass, STATUS_PALETTE } from "~/lib/statusPalette";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -26,10 +27,10 @@ import { formatElapsed, type TeamSession } from "./workspaceChat";
 type SessionActivity = "running" | "needs-you" | "failed" | "paused" | "idle" | "none";
 
 const ACTIVITY_DOT: Readonly<Record<SessionActivity, string>> = {
-  running: "bg-success motion-safe:animate-status-pulse",
-  "needs-you": "bg-warning",
-  failed: "bg-error",
-  paused: "bg-muted-foreground/60",
+  running: statusDotClass("running"),
+  "needs-you": statusDotClass("needs-you"),
+  failed: statusDotClass("failed"),
+  paused: statusDotClass("idle"),
   idle: "bg-muted-foreground/40",
   none: "border border-muted-foreground/50 bg-transparent",
 };
@@ -226,7 +227,7 @@ function SessionRow({
               <span
                 className={cn(
                   "max-w-[60%] shrink-0 truncate text-3xs font-medium",
-                  activity === "running" && "text-success-foreground",
+                  activity === "running" && STATUS_PALETTE.running.textClass,
                 )}
               >
                 {session.name}
