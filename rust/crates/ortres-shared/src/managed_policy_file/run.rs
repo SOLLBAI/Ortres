@@ -27,7 +27,10 @@ pub struct CommandOutput {
 
 /// `ChildProcessSpawner.spawn` equivalent: runs a command, returns stdout + exit code.
 pub type SpawnFn = Arc<
-    dyn Fn(String, Vec<String>) -> Pin<Box<dyn Future<Output = Result<CommandOutput, String>> + Send>>
+    dyn Fn(
+            String,
+            Vec<String>,
+        ) -> Pin<Box<dyn Future<Output = Result<CommandOutput, String>> + Send>>
         + Send
         + Sync,
 >;
@@ -104,7 +107,11 @@ pub struct ManagedPolicyDocument {
     pub organization: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_url: Option<Value>,
-    #[serde(rename = "supportUrl", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "supportUrl",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub support_url_camel: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<Value>,
@@ -133,7 +140,10 @@ impl RegistryValue {
 
     pub fn with_name(&self, name: String) -> Self {
         match self {
-            Self::RegSz { data, .. } => Self::RegSz { name, data: data.clone() },
+            Self::RegSz { data, .. } => Self::RegSz {
+                name,
+                data: data.clone(),
+            },
             Self::RegDword { data, .. } => Self::RegDword { name, data: *data },
             Self::Other { .. } => Self::Other { name },
         }
@@ -192,7 +202,11 @@ pub fn windows_policy_values() -> Vec<(&'static str, &'static str, Vec<&'static 
             "string",
             vec!["limits", "updates", "feedUrl"],
         ),
-        ("AllowNightly", "boolean", vec!["limits", "updates", "allowNightly"]),
+        (
+            "AllowNightly",
+            "boolean",
+            vec!["limits", "updates", "allowNightly"],
+        ),
     ]
 }
 
@@ -200,7 +214,10 @@ pub fn windows_policy_values() -> Vec<(&'static str, &'static str, Vec<&'static 
 pub fn windows_policy_lists() -> Vec<(&'static str, Vec<&'static str>)> {
     vec![
         ("Clients", vec!["limits", "clients"]),
-        ("AllowedDrivers", vec!["limits", "providers", "allowedDrivers"]),
+        (
+            "AllowedDrivers",
+            vec!["limits", "providers", "allowedDrivers"],
+        ),
     ]
 }
 
@@ -318,9 +335,7 @@ pub fn windows_policy_document(
             ));
         };
         if !enabled {
-            disabled.push(
-                windows_policy_group_path(value.value.name()).unwrap_or_default(),
-            );
+            disabled.push(windows_policy_group_path(value.value.name()).unwrap_or_default());
         } else if windows_policy_lists()
             .iter()
             .any(|(name, _)| *name == value.value.name())
@@ -371,8 +386,9 @@ pub fn windows_policy_document(
         if windows_policy_group_path(&name).is_some() {
             continue;
         }
-        let Some((_, field_type, field_path)) =
-            policy_values.iter().find(|(candidate, _, _)| *candidate == name)
+        let Some((_, field_type, field_path)) = policy_values
+            .iter()
+            .find(|(candidate, _, _)| *candidate == name)
         else {
             return WindowsPolicyDocumentResult::Error(format!(
                 "{name} is not an Ortres policy value"
@@ -419,7 +435,10 @@ pub fn windows_policy_document(
         }
     }
     // Policies set to Disabled leave values behind that restrict nothing.
-    if document_value.as_object().is_some_and(|object| object.len() == 1) {
+    if document_value
+        .as_object()
+        .is_some_and(|object| object.len() == 1)
+    {
         return WindowsPolicyDocumentResult::Document(None);
     }
     // The schema would name `["organization"]`, which an admin cannot map to a Group Policy setting.
@@ -519,9 +538,7 @@ pub struct SourcedPolicy {
 pub struct PlatformPolicyDeps {
     pub spawn: SpawnFn,
     pub read_machine_key: Arc<
-        dyn Fn(
-                String,
-            ) -> Pin<Box<dyn Future<Output = Result<Option<RegistryKey>, String>> + Send>>
+        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Option<RegistryKey>, String>> + Send>>
             + Send
             + Sync,
     >,
@@ -543,13 +560,21 @@ pub async fn read_platform_policy(
         if !exists {
             return Ok(None);
         }
-        let converted = run(&deps.spawn, PLUTIL, &["-convert", "json", "-o", "-", path], std::time::Duration::from_secs(10))
-            .await
-            .map_err(|cause| {
-                ManagedPolicyFileError::with_cause(path, "the profile cannot be read", cause)
-            })?;
+        let converted = run(
+            &deps.spawn,
+            PLUTIL,
+            &["-convert", "json", "-o", "-", path],
+            std::time::Duration::from_secs(10),
+        )
+        .await
+        .map_err(|cause| {
+            ManagedPolicyFileError::with_cause(path, "the profile cannot be read", cause)
+        })?;
         if converted.exit_code != 0 {
-            return Err(ManagedPolicyFileError::new(path, "the profile cannot be read"));
+            return Err(ManagedPolicyFileError::new(
+                path,
+                "the profile cannot be read",
+            ));
         }
         let document = decode_document_value(path, &unwrap_forced(&converted.stdout))?;
         return Ok(Some(SourcedPolicy {
@@ -609,9 +634,12 @@ pub async fn read_platform_policy(
                 ));
             }
             let RegistryValue::RegSz { data, .. } = &json else {
-                return Err(refuse("its Policy value is not a string (REG_SZ)".to_string()));
+                return Err(refuse(
+                    "its Policy value is not a string (REG_SZ)".to_string(),
+                ));
             };
-            let document = decode_document_value(path, &decode_json_exit(data).unwrap_or(Value::Null))?;
+            let document =
+                decode_document_value(path, &decode_json_exit(data).unwrap_or(Value::Null))?;
             return Ok(Some(SourcedPolicy {
                 source: path.to_string(),
                 document,
@@ -643,15 +671,10 @@ pub async fn read_platform_policy(
                     "{subkey}\\{first} is not an Ortres policy key"
                 )));
             }
-            values.extend(
-                checkboxes
-                    .values
-                    .iter()
-                    .map(|value| PolicyRegistryValue {
-                        value: value.clone(),
-                        key: list.clone(),
-                    }),
-            );
+            values.extend(checkboxes.values.iter().map(|value| PolicyRegistryValue {
+                value: value.clone(),
+                key: list.clone(),
+            }));
         }
         let built = windows_policy_document(&values, known_drivers);
         let document = match built {
@@ -682,15 +705,22 @@ pub fn read_managed_policy_file(
     deps: &PlatformPolicyDeps,
     path: &str,
 ) -> Result<Option<Value>, ManagedPolicyFileError> {
-    let exists = (deps.file_exists)(path)
-        .map_err(|cause| ManagedPolicyFileError::with_cause(path, "the file cannot be checked", cause))?;
+    let exists = (deps.file_exists)(path).map_err(|cause| {
+        ManagedPolicyFileError::with_cause(path, "the file cannot be checked", cause)
+    })?;
     if !exists {
         return Ok(None);
     }
-    let raw = (deps.read_file)(path)
-        .map_err(|cause| ManagedPolicyFileError::with_cause(path, "the file cannot be read", cause))?;
-    let parsed = decode_json_exit(&raw)
-        .map_err(|cause| ManagedPolicyFileError::with_cause(path, "it is not valid JSON or does not match the policy schema", cause))?;
+    let raw = (deps.read_file)(path).map_err(|cause| {
+        ManagedPolicyFileError::with_cause(path, "the file cannot be read", cause)
+    })?;
+    let parsed = decode_json_exit(&raw).map_err(|cause| {
+        ManagedPolicyFileError::with_cause(
+            path,
+            "it is not valid JSON or does not match the policy schema",
+            cause,
+        )
+    })?;
     Ok(Some(decode_document_value(path, &parsed)?))
 }
 
@@ -710,9 +740,7 @@ pub async fn read_managed_policy(
     if let (Some(platform_policy), Some(_)) = (&platform_policy, &file) {
         return Err(ManagedPolicyFileError::new(
             &platform_policy.source,
-            format!(
-                "a policy file at {file_path} also exists; deploy the policy one way"
-            ),
+            format!("a policy file at {file_path} also exists; deploy the policy one way"),
         ));
     }
     Ok(match platform_policy {
@@ -766,7 +794,10 @@ mod tests {
             value("Organization", "Acme"),
             dword("Connect", 1),
             value("MaxRuntimeMode", "supervised"),
-            value("Settings", r#"{"textGenerationModelSelection":{"instanceId":"i","model":"m"}}"#),
+            value(
+                "Settings",
+                r#"{"textGenerationModelSelection":{"instanceId":"i","model":"m"}}"#,
+            ),
             list_value("Clients", "desktop", 1),
             list_value("Clients", "remote", 0),
             list_value("AllowedDrivers", "codex", 1),
@@ -777,8 +808,14 @@ mod tests {
         };
         assert_eq!(document["organization"], serde_json::json!("Acme"));
         assert_eq!(document["limits"]["connect"], serde_json::json!(true));
-        assert_eq!(document["limits"]["maxRuntimeMode"], serde_json::json!("supervised"));
-        assert_eq!(document["limits"]["clients"], serde_json::json!(["desktop"]));
+        assert_eq!(
+            document["limits"]["maxRuntimeMode"],
+            serde_json::json!("supervised")
+        );
+        assert_eq!(
+            document["limits"]["clients"],
+            serde_json::json!(["desktop"])
+        );
         assert_eq!(
             document["limits"]["providers"]["allowedDrivers"],
             serde_json::json!(["codex"])
@@ -811,7 +848,13 @@ mod tests {
         );
         // Disabled groups suppress their lists; an all-disabled policy sets nothing.
         assert_eq!(
-            windows_policy_document(&[dword("AllowedDrivers", 0), list_value("AllowedDrivers", "codex", 1)], &["codex"]),
+            windows_policy_document(
+                &[
+                    dword("AllowedDrivers", 0),
+                    list_value("AllowedDrivers", "codex", 1)
+                ],
+                &["codex"]
+            ),
             WindowsPolicyDocumentResult::Document(None)
         );
         assert_eq!(
@@ -825,12 +868,16 @@ mod tests {
         );
         // Registry names ignore case at the policy key.
         let cased = windows_policy_document(&[value("organization", "Acme")], &[]);
-        assert!(matches!(cased, WindowsPolicyDocumentResult::Document(Some(_))));
+        assert!(matches!(
+            cased,
+            WindowsPolicyDocumentResult::Document(Some(_))
+        ));
     }
 
     #[test]
     fn unwrap_forced_reads_both_profile_shapes() {
-        let direct = unwrap_forced(r#"{"organization":"Acme","PayloadUUID":"u","_manualProfile":{}}"#);
+        let direct =
+            unwrap_forced(r#"{"organization":"Acme","PayloadUUID":"u","_manualProfile":{}}"#);
         assert_eq!(direct["organization"], serde_json::json!("Acme"));
         assert!(direct.get("PayloadUUID").is_none());
 
@@ -841,7 +888,10 @@ mod tests {
         assert!(mcx.get("PayloadType").is_none());
 
         // Garbage stays the raw string for the strict decoder to reject downstream.
-        assert_eq!(unwrap_forced("not json"), Value::String("not json".to_string()));
+        assert_eq!(
+            unwrap_forced("not json"),
+            Value::String("not json".to_string())
+        );
         // Excess keys beside the wrapper decode as a plain document.
         let excess = unwrap_forced(r#"{"Forced":[{"mcx_preference_settings":{"a":1}}],"extra":1}"#);
         assert_eq!(excess["extra"], serde_json::json!(1));
@@ -855,40 +905,74 @@ mod tests {
             &["limits", "providers", "instances"],
             serde_json::json!({"a": 1}),
         );
-        assert_eq!(document["limits"]["providers"]["instances"]["a"], serde_json::json!(1));
+        assert_eq!(
+            document["limits"]["providers"]["instances"]["a"],
+            serde_json::json!(1)
+        );
 
         assert_eq!(
-            dword_boolean(&RegistryValue::RegDword { name: "x".into(), data: 0 }),
+            dword_boolean(&RegistryValue::RegDword {
+                name: "x".into(),
+                data: 0
+            }),
             Some(false)
         );
         assert_eq!(
-            dword_boolean(&RegistryValue::RegDword { name: "x".into(), data: 1 }),
+            dword_boolean(&RegistryValue::RegDword {
+                name: "x".into(),
+                data: 1
+            }),
             Some(true)
         );
         assert_eq!(
-            dword_boolean(&RegistryValue::RegDword { name: "x".into(), data: 2 }),
+            dword_boolean(&RegistryValue::RegDword {
+                name: "x".into(),
+                data: 2
+            }),
             None
         );
         assert_eq!(
-            dword_boolean(&RegistryValue::RegSz { name: "x".into(), data: "1".into() }),
+            dword_boolean(&RegistryValue::RegSz {
+                name: "x".into(),
+                data: "1".into()
+            }),
             None
         );
-        assert_eq!(decode_json_exit("{\"a\":1}").expect("json")["a"], serde_json::json!(1));
+        assert_eq!(
+            decode_json_exit("{\"a\":1}").expect("json")["a"],
+            serde_json::json!(1)
+        );
         assert!(decode_json_exit("oops").is_err());
     }
 
     #[test]
     fn managed_paths_and_error_messages_match_ts() {
-        assert_eq!(managed_policy_path("darwin"), "/Library/Application Support/T3Code/policy.json");
-        assert_eq!(managed_policy_path("win32"), "C:\\Program Files\\T3Code\\policy.json");
+        assert_eq!(
+            managed_policy_path("darwin"),
+            "/Library/Application Support/T3Code/policy.json"
+        );
+        assert_eq!(
+            managed_policy_path("win32"),
+            "C:\\Program Files\\T3Code\\policy.json"
+        );
         assert_eq!(managed_policy_path("linux"), "/etc/t3code/policy.json");
-        assert_eq!(WINDOWS_POLICY_KEY, "HKLM\\SOFTWARE\\Policies\\T3Tools\\T3Code");
-        assert_eq!(MACOS_MANAGED_PREFERENCES_PATH, "/Library/Managed Preferences/com.t3tools.t3code.plist");
-        let error = ManagedPolicyFileError::new("/etc/t3code/policy.json", "the file cannot be read");
+        assert_eq!(
+            WINDOWS_POLICY_KEY,
+            "HKLM\\SOFTWARE\\Policies\\T3Tools\\T3Code"
+        );
+        assert_eq!(
+            MACOS_MANAGED_PREFERENCES_PATH,
+            "/Library/Managed Preferences/com.t3tools.t3code.plist"
+        );
+        let error =
+            ManagedPolicyFileError::new("/etc/t3code/policy.json", "the file cannot be read");
         assert_eq!(
             error.message(),
             "Ortres cannot use the managed policy at /etc/t3code/policy.json: the file cannot be read. It will not start until an administrator fixes this."
         );
-        assert_eq!(MANAGED_POLICY_CLIENTS, ["desktop", "local-browser", "remote"]);
+        assert_eq!(
+            MANAGED_POLICY_CLIENTS,
+            ["desktop", "local-browser", "remote"]
+        );
     }
 }
