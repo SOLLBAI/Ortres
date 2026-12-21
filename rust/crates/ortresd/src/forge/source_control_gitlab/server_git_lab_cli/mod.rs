@@ -498,13 +498,13 @@ mod tests {
 
     #[test]
     fn decode_error_details_and_messages() {
-        let context = DecodeContext {
+        let decode_context = DecodeContext {
             command: "glab",
             cwd: "/ws".to_string(),
             cause: None,
         };
         let list = GitLabCliError::ListDecode(GitLabMergeRequestListDecodeError {
-            context: context.clone(),
+            context: decode_context.clone(),
         });
         assert_eq!(list.detail(), "GitLab CLI returned invalid MR list JSON.");
         assert_eq!(
@@ -512,7 +512,7 @@ mod tests {
             "GitLab CLI failed in listMergeRequests: GitLab CLI returned invalid MR list JSON."
         );
         let decoded = GitLabCliError::MergeRequestDecode(GitLabMergeRequestDecodeError {
-            context: context.clone(),
+            context: decode_context.clone(),
             reference: "42".to_string(),
         });
         assert_eq!(
@@ -520,7 +520,7 @@ mod tests {
             "GitLab CLI failed in getMergeRequest: GitLab CLI returned invalid merge request JSON."
         );
         let repo = GitLabCliError::RepositoryDecode(GitLabRepositoryDecodeError {
-            context: context.clone(),
+            context: decode_context.clone(),
             operation: "getRepositoryCloneUrls",
             repository: Some("group/project".to_string()),
         });
@@ -529,14 +529,14 @@ mod tests {
             "GitLab CLI failed in getRepositoryCloneUrls: GitLab CLI returned invalid repository JSON."
         );
         let namespace = GitLabCliError::NamespaceDecode(GitLabNamespaceDecodeError {
-            context: context.clone(),
+            context: decode_context.clone(),
             namespace_path: "group".to_string(),
         });
         assert_eq!(
             namespace.message(),
             "GitLab CLI failed in createRepository: GitLab CLI returned invalid namespace JSON."
         );
-        let body = GitLabCliError::BodyRead(GitLabMergeRequestBodyReadError { context });
+        let body = GitLabCliError::BodyRead(GitLabMergeRequestBodyReadError { context: context() });
         assert_eq!(
             body.detail(),
             "The merge request description could not be read."
