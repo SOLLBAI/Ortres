@@ -328,9 +328,12 @@ pub async fn read_open_code_catalog_model(
         Ok(Ok(data)) => Some(data),
         _ => None,
     };
-    let entry = response
-        .as_ref()
-        .and_then(|data| catalog_model_from_provider_list(data, provider_id, model_id));
+    // `if (response?.data === undefined) return undefined` before the cache set:
+    // failed/timed-out reads are never cached.
+    let Some(data) = &response else {
+        return None;
+    };
+    let entry = catalog_model_from_provider_list(data, provider_id, model_id);
     if let Some(cache) = cache {
         cache.insert(key, entry.clone());
     }
