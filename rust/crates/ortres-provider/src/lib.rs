@@ -225,6 +225,8 @@ mod provider_noname {
 mod provider_opencode {
     pub mod server_gateway;
     pub mod server_mcp_server_name;
+    #[path = "server_open_code2_catalog.rs"]
+    pub mod server_open_code2_catalog;
     #[path = "server_open_code_runtime/mod.rs"]
     pub mod server_open_code_runtime;
     #[path = "server_open_code_runtime_environment.rs"]

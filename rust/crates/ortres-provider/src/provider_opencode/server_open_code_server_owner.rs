@@ -310,10 +310,7 @@ impl OpenCodeServerOwner {
         F: FnOnce(OpenCodeServerProcess) -> Fut,
         Fut: Future<Output = Result<A, E>>,
     {
-        let server = self
-            .acquire_server()
-            .await
-            .map_err(TreeError::Runtime)?;
+        let server = self.acquire_server().await.map_err(TreeError::Runtime)?;
         // Watch exits for the lifetime of the owner (once per acquisition is
         // enough: the watcher no-ops when no longer current).
         let server_for_watch = server.clone();
