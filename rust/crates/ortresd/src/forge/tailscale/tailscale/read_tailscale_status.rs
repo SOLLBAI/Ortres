@@ -20,10 +20,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::forge::tailscale::tailscale::{
-    DEFAULT_TAILSCALE_SERVE_PORT, TAILSCALE_KILL_GRACE, TAILSCALE_SERVE_TIMEOUT, TailscaleCommandError,
-    TailscaleCommandExitError, TailscaleCommandOutputError, TailscaleCommandSpawnError,
-    TailscaleCommandTimeoutError, TailscaleStatus, TAILSCALE_STATUS_TIMEOUT, parse_tailscale_status,
-    read_tailscale_output, stderr_diagnostic_of, tailscale_command_for_platform,
+    DEFAULT_TAILSCALE_SERVE_PORT, TAILSCALE_KILL_GRACE, TAILSCALE_SERVE_TIMEOUT,
+    TAILSCALE_STATUS_TIMEOUT, TailscaleCommandError, TailscaleCommandExitError,
+    TailscaleCommandOutputError, TailscaleCommandSpawnError, TailscaleCommandTimeoutError,
+    TailscaleStatus, parse_tailscale_status, read_tailscale_output, stderr_diagnostic_of,
+    tailscale_command_for_platform,
 };
 use crate::process_runner::ChildProcessSpawner;
 
@@ -39,19 +40,25 @@ pub async fn read_tailscale_status(
         &["status".to_string(), "--json".to_string()],
     )
     .await?;
-    parse_tailscale_status(&raw).map_err(|error| TailscaleCommandError::Output(TailscaleCommandOutputError {
-        tag: "TailscaleCommandOutputError",
-        executable: tailscale_command_for_platform(platform).to_string(),
-        subcommand: "status".to_string(),
-        argument_count: 2,
-        cause: serde_json::json!({ "message": error.message() }),
-    }))
+    parse_tailscale_status(&raw).map_err(|error| {
+        TailscaleCommandError::Output(TailscaleCommandOutputError {
+            tag: "TailscaleCommandOutputError",
+            executable: tailscale_command_for_platform(platform).to_string(),
+            subcommand: "status".to_string(),
+            argument_count: 2,
+            cause: serde_json::json!({ "message": error.message() }),
+        })
+    })
 }
 
 /// `TailscaleExitNodeJson` (lines 311–323).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TailscaleExitNodeJson {
-    #[serde(rename = "ExitNodeStatus", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "ExitNodeStatus",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub exit_node_status: Option<Option<ExitNodeStatusJson>>,
     #[serde(rename = "Peer", default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<Option<std::collections::BTreeMap<String, PeerJson>>>,
@@ -89,23 +96,33 @@ pub struct TailscaleExitNode {
  * `ExitNodeStatus` is present only while an exit node is in use, but it has no
  * name. The name comes from the peer marked `ExitNode: true`.
  */
-pub fn parse_tailscale_exit_node(raw_status_json: &str) -> Result<Option<TailscaleExitNode>, String> {
+pub fn parse_tailscale_exit_node(
+    raw_status_json: &str,
+) -> Result<Option<TailscaleExitNode>, String> {
     let parsed = decode_tailscale_exit_node_json(raw_status_json)?;
     let status = parsed.exit_node_status.flatten();
     let Some(status) = status else {
         return Ok(None);
     };
-    let peer = parsed
-        .peer
-        .flatten()
-        .as_ref()
-        .and_then(|peers| peers.values().find(|candidate| candidate.exit_node == Some(Some(Value::Bool(true)))));
+    let peer = parsed.peer.flatten().as_ref().and_then(|peers| {
+        peers
+            .values()
+            .find(|candidate| candidate.exit_node == Some(Some(Value::Bool(true))))
+    });
     // The DNS label is the tailnet machine name; HostName is the OS name and ignores renames.
-    let dns_label = match peer.and_then(|peer| peer.dns_name.as_ref()).and_then(|value| value.as_ref()).and_then(Value::as_str) {
+    let dns_label = match peer
+        .and_then(|peer| peer.dns_name.as_ref())
+        .and_then(|value| value.as_ref())
+        .and_then(Value::as_str)
+    {
         Some(text) => text.split('.').next().unwrap_or("").to_string(),
         None => String::new(),
     };
-    let host_name = match peer.and_then(|peer| peer.host_name.as_ref()).and_then(|value| value.as_ref()).and_then(Value::as_str) {
+    let host_name = match peer
+        .and_then(|peer| peer.host_name.as_ref())
+        .and_then(|value| value.as_ref())
+        .and_then(Value::as_str)
+    {
         Some(text) => text.trim().to_string(),
         None => String::new(),
     };
@@ -150,7 +167,11 @@ pub async fn read_tailscale_exit_node(
 pub struct TailscalePrefsJson {
     #[serde(rename = "RunSSH", default, skip_serializing_if = "Option::is_none")]
     pub run_ssh: Option<Option<Value>>,
-    #[serde(rename = "WantRunning", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "WantRunning",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub want_running: Option<Option<Value>>,
 }
 
@@ -250,21 +271,19 @@ pub async fn run_tailscale_command(
             }
             Ok::<String, Value>(String::from_utf8_lossy(&bytes).into_owned())
         };
-        let ((), stderr, exit_code) = tokio::try_join!(
-            drain,
-            collect,
-            async { child.exit_code().await }
-        )
-        .map_err(|cause| {
-            let (executable, subcommand, argument_count) = context();
-            TailscaleCommandError::Output(TailscaleCommandOutputError {
-                tag: "TailscaleCommandOutputError",
-                executable,
-                subcommand,
-                argument_count,
-                cause,
-            })
-        })?;
+        let ((), stderr, exit_code) =
+            tokio::try_join!(drain, collect, async { child.exit_code().await }).map_err(
+                |cause| {
+                    let (executable, subcommand, argument_count) = context();
+                    TailscaleCommandError::Output(TailscaleCommandOutputError {
+                        tag: "TailscaleCommandOutputError",
+                        executable,
+                        subcommand,
+                        argument_count,
+                        cause,
+                    })
+                },
+            )?;
         if exit_code != 0 {
             let (executable, subcommand, argument_count) = context();
             return Err(TailscaleCommandError::Exit(TailscaleCommandExitError {
@@ -342,11 +361,15 @@ pub async fn ensure_tailscale_serve(
 ) -> Result<(), EnsureServeError> {
     // Without the capability `tailscale serve` prints an enablement notice and exits 0, or blocks on
     // it, having configured nothing either way.
-    let status = read_tailscale_status(Arc::clone(&spawner), platform).await.ok();
+    let status = read_tailscale_status(Arc::clone(&spawner), platform)
+        .await
+        .ok();
     if let Some(status) = &status
         && status.https_serve_enabled == Some(false)
     {
-        return Err(EnsureServeError::HttpsDisabled(TailscaleServeHttpsDisabledError));
+        return Err(EnsureServeError::HttpsDisabled(
+            TailscaleServeHttpsDisabledError,
+        ));
     }
     let serve_port = serve_port.unwrap_or(DEFAULT_TAILSCALE_SERVE_PORT);
     let local_host = local_host.unwrap_or("127.0.0.1");
@@ -479,9 +502,7 @@ pub fn reaches(hostname: &str, bind_host: &str) -> Option<Reachability> {
         let parts: Vec<&str> = rest.split(':').collect();
         if parts.len() == 2
             && parts.iter().all(|part| {
-                !part.is_empty()
-                    && part.len() <= 4
-                    && part.chars().all(|c| c.is_ascii_hexdigit())
+                !part.is_empty() && part.len() <= 4 && part.chars().all(|c| c.is_ascii_hexdigit())
             })
         {
             let high = u32::from_str_radix(parts[0], 16).unwrap_or(0);
@@ -503,7 +524,11 @@ pub fn reaches(hostname: &str, bind_host: &str) -> Option<Reachability> {
             None
         };
     }
-    let effective = if address == "0.0.0.0" { "127.0.0.1" } else { &address };
+    let effective = if address == "0.0.0.0" {
+        "127.0.0.1"
+    } else {
+        &address
+    };
     if effective == bind_host {
         Some(Reachability::Exact)
     } else {
@@ -566,10 +591,16 @@ mod tests {
 
     #[test]
     fn ssh_enabled_requires_run_ssh_and_not_stopped() {
-        assert!(parse_tailscale_ssh_enabled(r#"{"RunSSH":true,"WantRunning":true}"#).expect("prefs"));
+        assert!(
+            parse_tailscale_ssh_enabled(r#"{"RunSSH":true,"WantRunning":true}"#).expect("prefs")
+        );
         assert!(parse_tailscale_ssh_enabled(r#"{"RunSSH":true}"#).expect("prefs"));
-        assert!(!parse_tailscale_ssh_enabled(r#"{"RunSSH":true,"WantRunning":false}"#).expect("prefs"));
-        assert!(!parse_tailscale_ssh_enabled(r#"{"RunSSH":false,"WantRunning":true}"#).expect("prefs"));
+        assert!(
+            !parse_tailscale_ssh_enabled(r#"{"RunSSH":true,"WantRunning":false}"#).expect("prefs")
+        );
+        assert!(
+            !parse_tailscale_ssh_enabled(r#"{"RunSSH":false,"WantRunning":true}"#).expect("prefs")
+        );
         assert!(parse_tailscale_ssh_enabled("oops").is_err());
     }
 
@@ -647,14 +678,23 @@ mod tests {
     fn reaches_matches_bind_hosts() {
         assert_eq!(reaches("127.0.0.1", "127.0.0.1"), Some(Reachability::Exact));
         assert_eq!(reaches("0.0.0.0", "127.0.0.1"), Some(Reachability::Exact));
-        assert_eq!(reaches("::ffff:7f00:1", "127.0.0.1"), Some(Reachability::Exact));
+        assert_eq!(
+            reaches("::ffff:7f00:1", "127.0.0.1"),
+            Some(Reachability::Exact)
+        );
         assert_eq!(reaches("::", "::1"), Some(Reachability::Either));
         assert_eq!(reaches("::", "0.0.0.0"), None);
-        assert_eq!(reaches("localhost", "127.0.0.1"), Some(Reachability::Either));
+        assert_eq!(
+            reaches("localhost", "127.0.0.1"),
+            Some(Reachability::Either)
+        );
         assert_eq!(reaches("box.1", "127.0.0.1"), Some(Reachability::Either));
         assert_eq!(reaches("10.0.0.1", "127.0.0.1"), None);
         assert_eq!(expand_proxy("3000"), "http://127.0.0.1:3000");
-        assert_eq!(expand_proxy("https+insecure://box:8443"), "https://box:8443");
+        assert_eq!(
+            expand_proxy("https+insecure://box:8443"),
+            "https://box:8443"
+        );
         assert_eq!(expand_proxy("localhost:3000"), "http://localhost:3000");
         assert_eq!(expand_proxy("unix:/tmp/sock"), "unix:/tmp/sock");
     }
