@@ -1,3 +1,4 @@
+import { teamMessageRef } from "@ortres/shared/teamWork";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -5,6 +6,7 @@ import {
   handoffTurnText,
   inboxTurn,
   markStopRequested,
+  nextStepMembers,
   repliesTurnText,
   reportBackTurn,
   stoppedWorkTakenBy,
@@ -157,9 +159,11 @@ describe("talking along workflow links", () => {
     expect(reply).toMatchObject({ senderId: "three", recipientId: "two", replyToId: "req-3" });
     expect(reply?.kind).toBeUndefined();
     const asker = done.agents.find((agent) => agent.id === "two")!;
-    expect(asker.pendingReplies).toEqual([{ fromName: "3", text: "Tests written: 4 passing." }]);
+    expect(asker.pendingReplies).toEqual([
+      { fromName: "3", text: "Tests written: 4 passing.", messageId: reply!.id },
+    ]);
     expect(repliesTurnText(asker.pendingReplies, "next question")).toBe(
-      "[Replies to you in the team chat since your last turn]\n\n@3:\nTests written: 4 passing.\n\nnext question",
+      `[Replies to you in the team chat since your last turn]\n\n#${teamMessageRef(reply!.id)} @3:\nTests written: 4 passing.\n\nnext question`,
     );
 
     // Its next request hears them and clears the inbox.
@@ -428,7 +432,7 @@ describe("talking along workflow links", () => {
     expect(wake?.text).toContain("still working: @2");
     // While others still work, the wake can wait for more replies, and may stay out of the chat.
     expect(wake?.stillWorking).toBe(true);
-    expect(wake?.text).toContain("call the team_silent tool");
+    expect(wake?.text).toContain("end your turn without writing anything");
 
     // Woken, the manager only hands out more work: its note stays in its session.
     const leadNoting = startGroupRequest(threeDone, {
@@ -1067,5 +1071,27 @@ describe("the team's state in a wake (#775)", () => {
     );
     expect(lines).toContain("Paused by the user (do not hand them work): @paused.");
     expect(lines).not.toContain("@busy");
+  });
+});
+
+describe("handing finished work on along the workflow", () => {
+  const withReviewer = (): AgentsWorkspaceState => ({
+    ...running("lead"),
+    agents: [member("lead", "1"), member("two", "2"), member("rev", "Reviewer")],
+    edges: [link("lead", "two"), { ...link("two", "lead"), kind: "result" }, link("two", "rev")],
+  });
+
+  it("names the linked reviewer as a member's next step, not the manager or whoever asked", () => {
+    expect(nextStepMembers(withReviewer(), "two").map((agent) => agent.id)).toEqual(["rev"]);
+    expect(nextStepMembers(withReviewer(), "two", ["rev"])).toEqual([]);
+    expect(nextStepMembers(withReviewer(), "lead")).toEqual([]);
+  });
+
+  it("tells the member to hand its result on to the next step, then report back", () => {
+    const text = handoffTurnText("1", "Fix #12", true, [], undefined, ["Reviewer"]);
+    expect(text).toContain("the workflow's next step is @Reviewer");
+    expect(text).toContain("team_send");
+    expect(text).toContain("then reply to @1 with the result only.");
+    expect(handoffTurnText("1", "Fix #12", true)).toContain("Reply to @1 with the result only.");
   });
 });
