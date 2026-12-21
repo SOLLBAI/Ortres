@@ -694,10 +694,8 @@ fn is_change_request_authority_of_project(canonical_key: &str, link: &ChangeRequ
     let (identity_host, _) = split_host_port(identity_host);
     let (link_host, _) = split_host_port(&link.host);
     identity_host.eq_ignore_ascii_case(&link_host)
-        || canonical_repository_key(canonical_key).is_some()
-            && canonical_repository_key(canonical_key)
-                .unwrap()
-                .starts_with("dev.azure.com/")
+        || canonical_repository_key(canonical_key)
+            .is_some_and(|key| key.starts_with("dev.azure.com/"))
 }
 
 fn canonical_repository_path_pub(key: &str) -> String {
