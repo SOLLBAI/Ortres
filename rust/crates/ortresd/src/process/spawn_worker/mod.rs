@@ -392,6 +392,20 @@ impl WorkerChild {
         }
     }
 
+    fn sync_stream(&mut self, fd: i64) {
+        let stream = self
+            .stdio
+            .get(fd as usize)
+            .and_then(|entry| entry.as_ref())
+            .cloned();
+        match fd {
+            0 => self.stdin = stream,
+            1 => self.stdout = stream,
+            2 => self.stderr = stream,
+            _ => {}
+        }
+    }
+
     /// `#relay(fd)` read side: deletes the paused mark and resumes the worker stream.
     pub fn read(&mut self, fd: i64) {
         if self.paused.remove(&fd) {
@@ -452,6 +466,7 @@ impl WorkerChild {
                 paused: true,
             });
         }
+        self.sync_stream(fd);
     }
 
     /// `onEof` (lines 250–253).
@@ -459,6 +474,7 @@ impl WorkerChild {
         if let Some(Some(stream)) = self.stdio.get_mut(fd as usize) {
             stream.readable_ended = true;
         }
+        self.sync_stream(fd);
     }
 
     /// `onFinished` (lines 255–259).
@@ -487,6 +503,7 @@ impl WorkerChild {
         if let Some(Some(stream)) = self.stdio.get_mut(fd as usize) {
             stream.destroyed = true;
         }
+        self.sync_stream(fd);
         let _ = error;
     }
 
@@ -527,41 +544,27 @@ impl WorkerChild {
         self.exited = true;
         self.exit_code = code;
         self.signal_code = signal;
-        if let Some(stdin) = &mut self.stdin {
+        if let Some(Some(stdin)) = self.stdio.first_mut() {
             stdin.destroyed = true;
         }
+        self.sync_stream(0);
     }
 
     /// `abandon` (lines 300–306): ends output readers; destroys writable ends.
     pub fn abandon(&mut self) {
-        let writable: Vec<i64> = self
-            .stdio
-            .iter()
-            .enumerate()
-            .filter_map(|(fd, entry)| {
-                entry.as_ref().and_then(|stream| {
-                    if stream.readable_ended {
-                        None
-                    } else {
-                        Some(fd as i64)
-                    }
-                })
-            })
-            .collect();
-        for fd in 0..self.stdio.len() as i64 {
+        for (fd, stream) in self.stdio.iter_mut().enumerate() {
+            let Some(stream) = stream else {
+                continue;
+            };
             if fd == 0 {
-                if let Some(Some(stream)) = self.stdio.get_mut(fd as usize) {
-                    stream.destroyed = true;
-                }
-            } else if writable.contains(&fd)
-                && let Some(Some(stream)) = self.stdio.get_mut(fd as usize)
-            {
+                stream.destroyed = true;
+            } else {
                 stream.readable_ended = true;
             }
         }
-        for slot in self.stdio.iter_mut().flatten() {
-            slot.readable_ended = true;
-        }
+        self.sync_stream(0);
+        self.sync_stream(1);
+        self.sync_stream(2);
     }
 }
 
@@ -615,7 +618,8 @@ mod tests {
         assert!(WORKER_SOURCE.contains("write after exit"));
         assert!(WORKER_SOURCE.contains("write after end"));
         assert!(!WORKER_SOURCE.contains("spawnSync"));
-        assert!(WORKER_SOURCE.contains("Get-CimInstance Win32_Process"));
+        assert!(WORKER_SOURCE.contains("parentPort.on(\"message\""));
+        assert!(WORKER_SOURCE.contains("child.stdio?.forEach"));
     }
 
     #[test]
