@@ -66,7 +66,10 @@ mod tests {
             .await;
         let answer = handler(&json!({ "threadId": "thread-1" }), &stops).await;
         let stop = answer.get("stop").expect("stop");
-        assert_eq!(stop.get("serverId").and_then(Value::as_str), Some("server-1"));
+        assert_eq!(
+            stop.get("serverId").and_then(Value::as_str),
+            Some("server-1")
+        );
         assert_eq!(stop.get("model").and_then(Value::as_str), Some("gpt-5"));
         assert_eq!(stop.get("reason").and_then(Value::as_str), Some("loop"));
         assert_eq!(

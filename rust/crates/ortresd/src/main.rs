@@ -308,6 +308,7 @@ mod server_activation;
 mod server_azure_cli_launcher;
 #[path = "forge/source_control_azure_devops/server_azure_dev_ops_blob_zip.rs"]
 mod server_azure_dev_ops_blob_zip;
+mod server_get_thread_inference_stop;
 #[path = "forge/source_control_github/server_git_hub_auth_status.rs"]
 mod server_git_hub_auth_status;
 #[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
@@ -317,7 +318,6 @@ mod server_git_hub_pull_request_json;
 mod server_lifecycle_events;
 #[path = "forge/source_control_core/server_pull_request_utils.rs"]
 mod server_pull_request_utils;
-mod server_get_thread_inference_stop;
 mod server_refresh_usage_rates;
 mod server_settings;
 #[path = "forge/source_control_core/server_source_control_host.rs"]

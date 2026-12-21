@@ -194,8 +194,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             .and_then(Value::as_str)
                             .is_some_and(|id| !id.is_empty() && is_untrimmed(id))
                     }),
-                    Some(GET_THREAD_INFERENCE_STOP) => payload
-                        .is_some_and(crate::server_get_thread_inference_stop::is_valid_input),
+                    Some(GET_THREAD_INFERENCE_STOP) => {
+                        payload.is_some_and(crate::server_get_thread_inference_stop::is_valid_input)
+                    }
                     _ => false,
                 }
         }
@@ -736,6 +737,7 @@ pub fn router(
     let contents_files = files.clone();
     let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
+    let inference_stop_scopes = scopes.clone();
     let usage_scopes = scopes.clone();
     let usage_summary_scopes = scopes.clone();
     let usage_summary_settings = state.settings.clone();
@@ -1566,8 +1568,8 @@ pub fn router(
             }
             .boxed()
         })
-        .unary(GET_THREAD_INFERENCE_STOP, move |payload, _| {
-            let scopes = inference_scopes.clone();
+        .unary(GET_THREAD_INFERENCE_STOP, move |_, _| {
+            let scopes = inference_stop_scopes.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 // Forwarded until Rust records stops: a fresh local instance would always answer null.
