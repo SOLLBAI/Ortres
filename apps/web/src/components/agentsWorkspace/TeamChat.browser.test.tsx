@@ -10,6 +10,13 @@ import { createAgent } from "./workspaceData";
 
 const environmentId = "environment-1" as EnvironmentId;
 
+// The request cards read the live thread; their own tests cover them.
+vi.mock("./MemberRequests", () => ({
+  MemberRequests: ({ threadId, agentName }: { threadId: string; agentName: string }) => (
+    <p>{`Requests from ${agentName} in ${threadId}`}</p>
+  ),
+}));
+
 it("hints without a tag and inserts a command for the tagged agent", async () => {
   const backend = createAgent({
     name: "Backend",
@@ -843,4 +850,22 @@ it("keeps the draft box as tall as its unsent draft after the chat comes back", 
   const restored = second.getByRole("textbox");
   await expect.element(restored).toHaveValue("line one\nline two\nline three");
   expect((restored.element() as HTMLTextAreaElement).offsetHeight).toBe(typed);
+});
+
+it("shows a lone agent's approval above the composer while it waits", async () => {
+  const solo = createAgent({ name: "Scout" });
+  await using _screen = await render(
+    <TeamChat
+      members={[solo]}
+      leader={solo}
+      messages={[]}
+      onSendMessage={() => {}}
+      onOpenTasks={() => {}}
+      onOpenAgent={() => {}}
+      environmentId={environmentId}
+      gitCwd="/workspace"
+      waitingAgent={{ threadId: "thread-scout", name: "Scout" }}
+    />,
+  );
+  await expect.element(page.getByText("Requests from Scout in thread-scout")).toBeVisible();
 });

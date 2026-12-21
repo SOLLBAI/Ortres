@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { CheckpointScopeId, CommandId, GitCommandError, RunId, ThreadId } from "@ortres/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -93,6 +94,7 @@ const makeWorker = (
     Layer.provide(
       Layer.mergeAll(
         finalization,
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
         Layer.mock(ProviderSessions.ProviderSessionManagerV2)({}),
         Layer.mock(ProviderTurnControl.ProviderTurnControlServiceV2)({}),
         Layer.mock(CheckpointRollback.CheckpointRollbackServiceV2)({}),

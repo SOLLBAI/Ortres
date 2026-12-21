@@ -117,6 +117,7 @@ import {
 } from "./groupChat";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
+import { workspaceAgentProfileFields } from "./agentProfileLink";
 import { useRetiredTeamSessions } from "./useRetiredTeamSessions";
 import { managerSettings, managerWakeDelaySeconds } from "./managerPackage";
 import {
@@ -512,6 +513,10 @@ export function useAgentsWorkspace(input: {
     reportFailure: false,
   });
   const readStatusRef = useRef(readStatus);
+  const createAgentProfile = useAtomCommand(serverEnvironment.createAgentProfile, {
+    reportFailure: false,
+  });
+  const createAgentProfileRef = useRef(createAgentProfile);
   // `useAtomCommand` returns a fresh function per render; keep the commands out
   // of effect dependencies so a render cannot restart a load or a save timer.
   const getTeamWorkspaceRef = useRef(getTeamWorkspace);
@@ -524,6 +529,7 @@ export function useAgentsWorkspace(input: {
     claimTeamWorkspaceRequestRef.current = claimTeamWorkspaceRequest;
     releaseTeamWorkspaceRequestRef.current = releaseTeamWorkspaceRequest;
     startThreadTurnRef.current = startThreadTurn;
+    createAgentProfileRef.current = createAgentProfile;
     setThreadTagRef.current = setThreadTag;
     interruptThreadTurnRef.current = interruptThreadTurn;
     deleteThreadRef.current = deleteThread;
@@ -1181,6 +1187,19 @@ export function useAgentsWorkspace(input: {
    * Kicks one member out of its team. The agent survives as a standalone agent; the shared
    * mutation refuses a busy team or a leader/deputy, so the menu is not the only guard.
    */
+  /** Deletes threads for good, here and in their provider's own history. */
+  const deleteThreadsWithHistory = useCallback(
+    (threadIds: ReadonlyArray<string>) => {
+      for (const threadId of threadIds) {
+        void deleteThreadRef.current({
+          environmentId: input.environmentId as never,
+          input: { threadId: threadId as never, deleteProviderHistory: true },
+        });
+      }
+    },
+    [input.environmentId],
+  );
+
   const removeAgentFromTeam = useCallback((agentId: string) => {
     writeState.current((current) => removeAgentFromTeamInState(current, agentId).state);
     setSelectedIds((current) => {
@@ -1405,7 +1424,8 @@ export function useAgentsWorkspace(input: {
       /** The session was compacted: send the member's identity and team rules again. */
       reintroduce?: boolean;
     }) => {
-      const { agent, group, threadId, firstTurn, turnMessageId, at } = input;
+      const { group, threadId, firstTurn, turnMessageId, at } = input;
+      let { agent } = input;
       const fail = (reason: string) =>
         writeState.current((latest) =>
           settleGroupRequest(latest, {
@@ -1554,6 +1574,25 @@ export function useAgentsWorkspace(input: {
           movedToSharedFolder = hookInput.workspaceRoot;
         }
       }
+      if (group === null && agent.profileId === undefined && input.raw !== true) {
+        // A lone agent starts its work sessions as its profile, so its chat needs one first.
+        const created = await createAgentProfileRef.current({
+          environmentId,
+          input: workspaceAgentProfileFields(agent),
+        });
+        if (created._tag === "Success") {
+          const profileId = created.value.profile.id;
+          agent = { ...agent, profileId };
+          const linked = (latest: AgentsWorkspaceState) => ({
+            ...latest,
+            agents: latest.agents.map((candidate) =>
+              candidate.id === agent.id ? { ...candidate, profileId } : candidate,
+            ),
+          });
+          stateRef.current = linked(stateRef.current);
+          writeState.current(linked);
+        }
+      }
       const current = stateRef.current;
       const members =
         group === null
@@ -1571,14 +1610,17 @@ export function useAgentsWorkspace(input: {
       if (input.raw === true) {
         turnText = input.replies ? `${input.replies}\n\n${input.text}` : input.text;
       } else if (group === null) {
-        turnText = standaloneTurnText({
+        const turn = standaloneTurnText({
           agent,
           text: input.text,
           firstTurn,
           heading: input.heading,
           carryover: input.carryover,
           replies: input.replies,
+          previousGuideKey: agent.sessionRosterKey,
         });
+        turnText = turn.text;
+        rosterKey = turn.guideKey;
       } else {
         const turn = sessionTurnText({
           agent,
@@ -3406,6 +3448,7 @@ export function useAgentsWorkspace(input: {
     saveNow,
     addAgent,
     removeAgents,
+    deleteThreadsWithHistory,
     removeAgentFromTeam,
     duplicateAgents,
     addEdge,

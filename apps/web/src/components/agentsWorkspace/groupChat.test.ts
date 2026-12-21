@@ -1026,7 +1026,7 @@ describe("sessionTurnOutcome", () => {
       agent: { ...agent(), name: "Solo", role: "" },
       text: "Hello",
       firstTurn: true,
-    });
+    }).text;
     expect(brief).toContain("You are @Solo.");
     expect(brief).not.toContain("You are @Solo,");
   });
@@ -1608,10 +1608,33 @@ describe("standalone agent requests", () => {
   });
 
   it("tells the standalone session it is a direct chat, not a team", () => {
-    const text = standaloneTurnText({ agent: solo(), text: "Hello", firstTurn: true });
+    const text = standaloneTurnText({ agent: solo(), text: "Hello", firstTurn: true }).text;
     expect(text).toContain("@Solo");
     expect(text).toContain("The user writes to you from your chat.");
     expect(text).not.toContain("team chat");
+  });
+
+  it("tells an agent with a profile how to start work sessions, once per profile", () => {
+    const withProfile = { ...solo(), profileId: "profile-solo" };
+    const first = standaloneTurnText({ agent: withProfile, text: "Hello", firstTurn: true });
+    expect(first.text).toContain('agentProfile: "profile-solo"');
+    expect(first.guideKey).toBe("profile:profile-solo");
+
+    const later = standaloneTurnText({
+      agent: withProfile,
+      text: "Again",
+      firstTurn: false,
+      previousGuideKey: first.guideKey,
+    });
+    expect(later.text).not.toContain("t3_thread_launch");
+
+    // A chat that started before the agent had a profile learns it on its next message.
+    const relinked = standaloneTurnText({ agent: withProfile, text: "Again", firstTurn: false });
+    expect(relinked.text).toContain('agentProfile: "profile-solo"');
+
+    const noProfile = standaloneTurnText({ agent: solo(), text: "Hello", firstTurn: true });
+    expect(noProfile.text).not.toContain("t3_thread_launch");
+    expect(noProfile.guideKey).toBeUndefined();
   });
 });
 

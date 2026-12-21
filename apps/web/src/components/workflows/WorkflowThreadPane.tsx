@@ -63,7 +63,12 @@ export default function WorkflowThreadPane({
   return <ConnectedWorkflowThreadPane threadRef={threadRef} />;
 }
 
-function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+/** A thread's full chat inside another page, composer included. */
+export function ConnectedWorkflowThreadPane({
+  threadRef,
+}: {
+  readonly threadRef: ScopedThreadRef;
+}) {
   const gt = useGT();
   const openThreadPage = useOpenThreadPage();
   const shell = useQuietThreadShell(threadRef);

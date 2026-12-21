@@ -9,6 +9,7 @@ import { act, render } from "../../../test/render";
 import { isMacPlatform } from "../../lib/utils";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { ThreadChipOpenContext } from "../threadChipOpen";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
 
 const HERE = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("here"));
@@ -265,4 +266,40 @@ it("opens a linked machine's thread directly once this client is connected to it
   );
   await expect.element(screen.getByText("Fix the build")).toBeVisible();
   await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
+});
+
+it("opens the thread in place when the page offers to, and as a page when it declines", async () => {
+  const { reply, registry } = setup();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const environmentId = EnvironmentId.make("environment");
+  let handled = true;
+  const openInPlace = vi.fn(() => handled);
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <ThreadChipOpenContext value={openInPlace}>
+        <MarkdownThreadLink
+          environmentId={environmentId}
+          link={{ environmentId, threadId: ThreadId.make("session") }}
+          label={null}
+        />
+      </ThreadChipOpenContext>
+    </RegistryContext>,
+  );
+  await act(() =>
+    registry.set(
+      reply,
+      AsyncResult.success({ session: { title: "Login review", projectId: null } }),
+    ),
+  );
+  const link = screen.getByRole("link", { name: "Thread, Login review" });
+  const start = screen.router?.state.location.pathname;
+  await link.click();
+  expect(openInPlace).toHaveBeenCalledWith({ environmentId, threadId: "session" });
+  expect(screen.router?.state.location.pathname).toBe(start);
+
+  handled = false;
+  await link.click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/environment/session"),
+  );
 });

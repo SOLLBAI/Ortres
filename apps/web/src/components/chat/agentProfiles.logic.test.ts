@@ -2,6 +2,7 @@ import type { AgentProfile, AgentProfileId } from "@ortres/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  agentProfileChangedSince,
   agentProfilePrefill,
   resolveAgentProfileHint,
   selectableAgentProfiles,
@@ -47,5 +48,13 @@ describe("agent profile helpers", () => {
       id: "gone",
     });
     expect(resolveAgentProfileHint("gone" as AgentProfileId, null)).toBeNull();
+  });
+});
+
+describe("agentProfileChangedSince", () => {
+  it("is true only for an edit after the thread's last message", () => {
+    const profile = { updatedAt: "2026-12-21T10:00:00.000Z" };
+    expect(agentProfileChangedSince(profile, "2026-12-21T09:59:00.000Z")).toBe(true);
+    expect(agentProfileChangedSince(profile, "2026-12-21T10:01:00.000Z")).toBe(false);
   });
 });

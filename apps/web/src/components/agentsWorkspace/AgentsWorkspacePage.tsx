@@ -32,7 +32,7 @@ import { lastUsedProjectKeySchema } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useOpenProjectFolder } from "~/hooks/useOpenProjectFolder";
 import { cn } from "~/lib/utils";
-import { useProjects } from "~/state/entities";
+import { useProjects, useQuietThreadShell } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { openAddProjectDialogWith } from "../AddProjectDialog";
 import { Button } from "../ui/button";
@@ -95,7 +95,6 @@ import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
 import { groupActivityEvents } from "./teamActivity";
 import { conversationHeaderTabs } from "./conversationTabs";
-import { restoreRemovedAgentWithFreeName } from "./workspaceState";
 import { queuedTasks } from "./taskQueue";
 import {
   orderRowsByProject,
@@ -111,12 +110,18 @@ import type { WorkspaceTask } from "./types";
 import { teamAccessState } from "./executionMode";
 import { boardCards } from "./taskCards";
 import { withoutLeadingMention } from "./teamChatMentions";
+import { AgentSessionPane, type AgentSessionView } from "./AgentSessionPane";
+import { useSyncAgentProfile } from "./useSyncAgentProfile";
+import { ThreadChipOpenContext } from "../threadChipOpen";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { agentOwnedThreadIds } from "./agentSessions";
+import { environmentThreadShells } from "~/state/threads";
+import { scopeThreadRef } from "@ortres/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@ortres/contracts";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
 type MiddleTab = "chat" | "workflow" | "tasks";
 type MobilePane = "list" | "chat";
-
-const AGENT_UNDO_TTL_MS = 60 * 60 * 1000;
 
 const TASK_COLUMNS = [
   ["queued", msg("Queued")],
@@ -268,13 +273,6 @@ function AgentsWorkspaceLayout({
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   /** The team whose name the user asked to edit from an undo toast. */
   const [renameTeamId, setRenameTeamId] = useState<string | null>(null);
-  /**
-   * Standalone agents deleted this visit, with the workspace each was in, for the undo window.
-   * They wait under "Recently deleted" with the deleted teams, not in a toast of their own.
-   */
-  const [deletedAgents, setDeletedAgents] = useState<
-    ReadonlyArray<{ agent: WorkspaceAgent; before: AgentsWorkspaceState; deletedAt: string }>
-  >([]);
   /** Applies Mermaid code to the open team: new nodes join as members, links are replaced. */
   const applyTeamMermaid = (code: string) => {
     if (activeGroup === null || isGroupDeleted(activeGroup) || !workspace.canOperate) return;
@@ -322,6 +320,7 @@ function AgentsWorkspaceLayout({
   const openAgentChat = (id: string) => {
     sessionOpening.clear();
     setViewedSessionAgentId(null);
+    setAgentSessionView(null);
     selectConversation({ kind: "agent", id });
     setMiddleTab("chat");
     // The sessions box lives in the list pane; opening one has to show the chat on phones.
@@ -332,6 +331,8 @@ function AgentsWorkspaceLayout({
    * composer: the team page is for watching, the team chat for talking.
    */
   const [viewedSessionAgentId, setViewedSessionAgentId] = useState<string | null>(null);
+  /** A lone agent's session in the main pane, or the blank chat that starts one. */
+  const [agentSessionView, setAgentSessionView] = useState<AgentSessionView | null>(null);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   const {
     project,
@@ -456,6 +457,7 @@ function AgentsWorkspaceLayout({
         status: candidate.status,
         favorite: candidate.favorite ?? false,
         groupId: candidate.groupId,
+        profileId: candidate.profileId,
         sessions: teamSessions(
           [candidate],
           visibleState.tasks,
@@ -514,19 +516,6 @@ function AgentsWorkspaceLayout({
   );
 
   const deletedRows = useMemo<ReadonlyArray<DeletedConversationRow>>(() => {
-    const agentRows = deletedAgents.map(({ agent: removed, deletedAt }) => ({
-      key: `agent:${removed.id}`,
-      kind: "agent" as const,
-      id: removed.id,
-      name: removed.name,
-      avatar: removed.avatar,
-      subtitle: [removed.role, removed.providerLabel].filter(Boolean).join(" • "),
-      color: removed.color,
-      status: removed.status,
-      favorite: removed.favorite ?? false,
-      groupId: null,
-      deletedAt,
-    }));
     const groupRows = state.groups
       .filter((group) => isGroupDeleted(group))
       .toSorted((left, right) => Date.parse(right.deletedAt!) - Date.parse(left.deletedAt!))
@@ -551,18 +540,8 @@ function AgentsWorkspaceLayout({
             : { lastMessageAt: message.at, lastMessageRole: message.role }),
         };
       });
-    return [...agentRows, ...groupRows].toSorted(
-      (left, right) => Date.parse(right.deletedAt) - Date.parse(left.deletedAt),
-    );
-  }, [
-    deletedAgents,
-    gt,
-    state.agents,
-    state.groups,
-    state.groupRequests,
-    state.messages,
-    state.tasks,
-  ]);
+    return groupRows;
+  }, [gt, state.agents, state.groups, state.groupRequests, state.messages, state.tasks]);
 
   const selectedKey = conversation === null ? null : `${conversation.kind}:${conversation.id}`;
 
@@ -637,6 +616,7 @@ function AgentsWorkspaceLayout({
       sessionOpening.clear();
     }
     selectConversation({ kind: "group", id: member.groupId });
+    setAgentSessionView(null);
     setViewedSessionAgentId(member.id);
     setMobilePane("chat");
   };
@@ -695,10 +675,54 @@ function AgentsWorkspaceLayout({
     }
     sessionOpening.clear();
     setViewedSessionAgentId(null);
+    setAgentSessionView(null);
     selectConversation({ kind: row.kind, id: row.id });
     setMiddleTab("chat");
     setMobilePane("chat");
   };
+  const openAgentSessionView = (agentId: string, view: AgentSessionView) => {
+    sessionOpening.clear();
+    setViewedSessionAgentId(null);
+    selectConversation({ kind: "agent", id: agentId });
+    setAgentSessionView(view);
+    setMobilePane("chat");
+  };
+  // Read from the quiet shell, so the chat follows the full thread only while the agent waits.
+  const agentShell = useQuietThreadShell(
+    agent?.threadId === undefined
+      ? null
+      : scopeThreadRef(project.environmentId, agent.threadId as ThreadId),
+  );
+  const agentWaiting =
+    agentShell !== null && (agentShell.hasPendingApprovals || agentShell.hasPendingUserInput);
+  // A session the agent started and linked in its chat opens here, beside the chat.
+  const openAgentSessionChip =
+    agent === null || agent.profileId === undefined
+      ? null
+      : (ref: { readonly environmentId: string; readonly threadId: string }) => {
+          const shell = appAtomRegistry.get(
+            environmentThreadShells.quietThreadShellAtom(
+              scopeThreadRef(ref.environmentId as EnvironmentId, ref.threadId as ThreadId),
+            ),
+          );
+          if (shell === null || shell.agentProfileId !== agent.profileId) return false;
+          openAgentSessionView(agent.id, {
+            kind: "thread",
+            environmentId: shell.environmentId,
+            threadId: shell.id,
+          });
+          return true;
+        };
+  // A new session runs on the server that holds the agent's profile: this project's.
+  const sessionProjects = projectChoices.filter(
+    (choice) => choice.project.environmentId === project.environmentId,
+  );
+  const sessionProjectTitle = (shell: { environmentId: string; projectId: string }) =>
+    projectChoices.find(
+      (choice) =>
+        choice.project.environmentId === shell.environmentId &&
+        choice.project.id === shell.projectId,
+    )?.title ?? null;
 
   /**
    * Agent details opens in the create form's window over the team view, on the Settings tab
@@ -719,6 +743,7 @@ function AgentsWorkspaceLayout({
     );
     setAgentDetails({ agentId, tab });
   };
+  const syncAgentProfile = useSyncAgentProfile(project.environmentId);
   const openEditAgent = (agentId: string) => openAgentDetails(agentId, "settings");
   const detailsAgent =
     agentDetails === null
@@ -839,63 +864,27 @@ function AgentsWorkspaceLayout({
   const deleteAgent = async (candidate: WorkspaceAgent) => {
     if (readOnly || candidate.groupId !== null) return;
     const confirmed = await (requestConfirmDialog(
-      gt("Delete {name} and its tasks?", { name: candidate.name }),
+      gt(
+        "Delete {name}? Its chat and work sessions are deleted too, with their history in its provider. This can't be undone.",
+        { name: candidate.name },
+      ),
       {
         variant: "destructive",
         initialFocus: "cancel",
       },
     ) ?? false);
     if (!confirmed) return;
-    const before = state;
+    // Read once here: the page does not follow every thread to keep this list.
+    const shells = appAtomRegistry
+      .get(environmentThreadShells.quietThreadShellsAtom)
+      .filter((shell) => shell.environmentId === project.environmentId);
+    const threadIds = agentOwnedThreadIds(candidate, state.agents, shells);
     workspace.removeAgents([candidate.id]);
-    setDeletedAgents((current) => [
-      ...current.filter((entry) => entry.agent.id !== candidate.id),
-      { agent: candidate, before, deletedAt: new Date().toISOString() },
-    ]);
+    workspace.deleteThreadsWithHistory(threadIds);
     if (conversation?.kind === "agent" && conversation.id === candidate.id) {
       selectConversation(null);
     }
   };
-
-  const undoDeleteAgent = (agentId: string) => {
-    const entry = deletedAgents.find((candidate) => candidate.agent.id === agentId);
-    if (entry === undefined) return;
-    const { agent, before } = entry;
-    let renamedTo: string | null = null;
-    workspace.setState((current) => {
-      const restored = restoreRemovedAgentWithFreeName(current, before, agent.id);
-      renamedTo = restored.renamedTo;
-      return restored.state;
-    });
-    setDeletedAgents((current) => current.filter((candidate) => candidate.agent.id !== agentId));
-    if (renamedTo === null) return;
-    toastManager.add({
-      type: "success",
-      title: gt('Restored as "{name}" because the name is in use.', { name: renamedTo }),
-      actionProps: {
-        children: gt("Rename"),
-        onClick: () => openEditAgent(agent.id),
-      },
-    });
-  };
-
-  // Each deleted agent leaves "Recently deleted" when its undo window ends.
-  useEffect(() => {
-    if (deletedAgents.length === 0) return;
-    const nextExpiry = Math.min(
-      ...deletedAgents.map((entry) => Date.parse(entry.deletedAt) + AGENT_UNDO_TTL_MS),
-    );
-    const timer = setTimeout(
-      () => {
-        const now = Date.now();
-        setDeletedAgents((current) =>
-          current.filter((entry) => Date.parse(entry.deletedAt) + AGENT_UNDO_TTL_MS > now),
-        );
-      },
-      Math.max(0, nextExpiry - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [deletedAgents]);
 
   /** Sends a task the deputy handed out to its member's session, as a team-chat request. */
   const sendTeamTask = (task: WorkspaceTask) => {
@@ -1008,14 +997,7 @@ function AgentsWorkspaceLayout({
               if (!readOnly) workspace.updateAgent(id, { status: "running" });
             }}
             deletedRows={deletedRows}
-            onUndoDelete={
-              readOnly
-                ? undefined
-                : (id) => {
-                    if (deletedAgents.some((entry) => entry.agent.id === id)) undoDeleteAgent(id);
-                    else undoTeam(id);
-                  }
-            }
+            onUndoDelete={readOnly ? undefined : undoTeam}
             onEditAgent={readOnly ? undefined : openEditAgent}
             onDeleteAgent={
               readOnly
@@ -1058,6 +1040,20 @@ function AgentsWorkspaceLayout({
                   }
             }
             onRemoveFromTeam={readOnly ? undefined : (id) => workspace.removeAgentFromTeam(id)}
+            projectTitle={sessionProjectTitle}
+            selectedSessionThreadId={
+              agentSessionView?.kind === "thread" ? agentSessionView.threadId : null
+            }
+            onOpenAgentSession={(row, shell) =>
+              openAgentSessionView(row.id, {
+                kind: "thread",
+                environmentId: shell.environmentId,
+                threadId: shell.id,
+              })
+            }
+            onNewAgentSession={
+              readOnly ? undefined : (row) => openAgentSessionView(row.id, { kind: "new" })
+            }
             readOnly={readOnly}
           />
         </div>
@@ -1121,6 +1117,19 @@ function AgentsWorkspaceLayout({
               onCreateTeam={() => openCreate("type=team")}
               onBrowse={() => openCreate("type=team&template=software-dev")}
               readOnly={readOnly}
+            />
+          ) : agentSessionView !== null && agent !== null ? (
+            <AgentSessionPane
+              agent={agent}
+              view={agentSessionView}
+              projects={sessionProjects}
+              defaultProjectKey={selectedProjectKey}
+              modelLabel={modelLabelForSlug(providerOptions, agent.providerInstanceId, agent.model)}
+              onBack={() => openAgentChat(agent.id)}
+              onStarted={(environmentId, threadId) =>
+                setAgentSessionView({ kind: "thread", environmentId, threadId })
+              }
+              onLinkProfile={(profileId) => workspace.updateAgent(agent.id, { profileId })}
             />
           ) : (
             <>
@@ -1397,7 +1406,7 @@ function AgentsWorkspaceLayout({
               )}
 
               {viewedSession === null && middleTab === "chat" ? (
-                <>
+                <ThreadChipOpenContext value={openAgentSessionChip}>
                   <TeamChat
                     key={selectedKey ?? "chat"}
                     draftKey={selectedKey ?? "chat"}
@@ -1469,6 +1478,11 @@ function AgentsWorkspaceLayout({
                             onUnsend: (messageId) =>
                               workspace.unsendGroupMessage(activeGroup.id, messageId),
                           }
+                        : undefined
+                    }
+                    waitingAgent={
+                      agent !== null && agent.threadId !== undefined && agentWaiting && !readOnly
+                        ? { threadId: agent.threadId, name: agent.name }
                         : undefined
                     }
                     working={
@@ -1547,7 +1561,7 @@ function AgentsWorkspaceLayout({
                         : undefined
                     }
                   />
-                </>
+                </ThreadChipOpenContext>
               ) : null}
 
               {viewedSession === null && middleTab === "workflow" ? (
@@ -1700,6 +1714,7 @@ function AgentsWorkspaceLayout({
             onUpdate={(patch) => {
               if (readOnly) return;
               workspace.updateAgent(agentDetails.agentId, patch);
+              if (detailsAgent !== null) void syncAgentProfile(detailsAgent, patch);
             }}
             onClose={() => setAgentDetails(null)}
             providers={providers}

@@ -31,6 +31,17 @@ export type AgentProfileHint =
   | { readonly kind: "profile"; readonly profile: AgentProfile }
   | { readonly kind: "missing"; readonly id: AgentProfileId };
 
+/**
+ * Whether the profile changed after the thread's last message. The server reads the profile at
+ * every turn, so the change applies from the next message.
+ */
+export function agentProfileChangedSince(
+  profile: Pick<AgentProfile, "updatedAt">,
+  lastMessageAt: string,
+): boolean {
+  return Date.parse(profile.updatedAt) > Date.parse(lastMessageAt);
+}
+
 export function resolveAgentProfileHint(
   profileId: AgentProfileId,
   profiles: ReadonlyArray<AgentProfile> | null,

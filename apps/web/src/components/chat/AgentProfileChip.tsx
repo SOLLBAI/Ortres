@@ -7,7 +7,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { resolveAgentProfileHint } from "./agentProfiles.logic";
 import { useAgentProfiles } from "./useAgentProfiles";
 
-/** A thread's fixed agent profile. A profile deleted since shows its id, muted. */
+/** A thread's fixed agent profile. A profile deleted since shows as a deleted agent, muted. */
 export function AgentProfileChip(props: {
   environmentId: EnvironmentId;
   profileId: AgentProfileId;
@@ -19,10 +19,10 @@ export function AgentProfileChip(props: {
   const hint = resolveAgentProfileHint(props.profileId, useAgentProfiles(props.environmentId));
   if (hint === null) return null;
   const missing = hint.kind === "missing";
-  const name = missing ? hint.id : hint.profile.name;
+  const name = missing ? gt("Deleted agent") : hint.profile.name;
   const icon = missing ? undefined : hint.profile.icon;
   const description = missing
-    ? gt("This agent profile no longer exists.")
+    ? gt("Its sessions stay; new messages run without its instructions.")
     : hint.profile.description?.trim() || null;
   const chip = (
     <span

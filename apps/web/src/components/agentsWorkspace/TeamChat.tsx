@@ -139,6 +139,7 @@ export function TeamChat({
   onAddProject,
   projectLocked = false,
   working,
+  waitingAgent,
   interrupted,
   queue,
   draftKey = "chat",
@@ -197,6 +198,8 @@ export function TeamChat({
   onAddProject?: (() => void) | undefined;
   /** The folder is shown but cannot change here (a lone agent's chat). */
   projectLocked?: boolean;
+  /** A lone agent's own session while it waits on an approval or an answer. */
+  waitingAgent?: { readonly threadId: string; readonly name: string } | undefined;
   /** Members whose sessions are running now, each with Stop; absent hides the bar. */
   working?:
     | {
@@ -794,6 +797,14 @@ export function TeamChat({
                 />
               ),
             )}
+        {waitingAgent === undefined || environmentId === undefined ? null : (
+          <MemberRequests
+            className="mb-2"
+            environmentId={environmentId}
+            threadId={waitingAgent.threadId}
+            agentName={waitingAgent.name}
+          />
+        )}
         {queue === undefined || queue.count === 0 ? null : (
           <button
             type="button"

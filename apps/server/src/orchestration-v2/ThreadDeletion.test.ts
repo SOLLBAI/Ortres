@@ -4,6 +4,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   ProjectId,
@@ -305,5 +306,67 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
         { type: "attachment.cleanup", attachmentIds: ["shared_file"] },
       ],
     );
+  }).pipe(Effect.provide(IdAllocator.layer)),
+);
+
+it.effect("deletes the provider's own copies only when asked, and only confirmed ones", () =>
+  Effect.gen(function* () {
+    const providerThread = (
+      id: string,
+      nativeThreadRef: OrchestrationV2ProviderThread["nativeThreadRef"],
+    ): OrchestrationV2ProviderThread => ({
+      id: ProviderThreadId.make(id),
+      driver,
+      providerInstanceId,
+      providerSessionId: null,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef,
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      pendingBackgroundTasks: [],
+      contextUsage: null,
+      nativeMetadata: null,
+      goal: null,
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const projection = {
+      ...makeProjection(),
+      providerThreads: [
+        providerThread("provider-thread:a", { driver, nativeId: "native-a", strength: "strong" }),
+        // A replacement session for the same conversation names the same native thread.
+        providerThread("provider-thread:b", { driver, nativeId: "native-a", strength: "strong" }),
+        providerThread("provider-thread:guess", { driver, nativeId: "native-g", strength: "weak" }),
+        providerThread("provider-thread:none", null),
+      ],
+    };
+    const deleteNative = (deleteProviderHistory: boolean | undefined) =>
+      planThreadDeletion({
+        command: {
+          ...command,
+          ...(deleteProviderHistory === undefined ? {} : { deleteProviderHistory }),
+        },
+        projection,
+        attachmentIds: [],
+        now: deletedAt,
+        idAllocator,
+      }).pipe(
+        Effect.map((plan) =>
+          plan.effects
+            .map((effect) => effect.request)
+            .filter((request) => request.type === "provider-thread.delete-native"),
+        ),
+      );
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+
+    assert.deepEqual(yield* deleteNative(undefined), []);
+    assert.deepEqual(yield* deleteNative(true), [
+      { type: "provider-thread.delete-native", providerInstanceId, nativeThreadId: "native-a" },
+    ]);
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
