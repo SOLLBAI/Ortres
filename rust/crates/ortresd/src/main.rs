@@ -3,6 +3,8 @@ mod active_threads;
 #[path = "project/agent_session_json.rs"]
 mod agent_session_json;
 mod agent_sessions;
+#[path = "provider/antigravity_auth_support/mod.rs"]
+mod antigravity_auth_support;
 #[path = "provider/antigravity_callback.rs"]
 mod antigravity_callback;
 #[path = "provider/antigravity_cli_release.rs"]
@@ -91,6 +93,8 @@ mod forge {
     }
     pub mod source_control_azure_devops {
         pub mod server_azure_dev_ops_change_request_template;
+        #[path = "server_azure_dev_ops_cli/mod.rs"]
+        pub mod server_azure_dev_ops_cli;
         #[path = "server_azure_dev_ops_issue_json/mod.rs"]
         pub mod server_azure_dev_ops_issue_json;
         #[path = "server_azure_dev_ops_issue_json/to_reactions.rs"]
@@ -137,8 +141,16 @@ mod forge {
         pub mod server_git_lab_merge_request_json_decode_json_result;
         #[path = "server_git_lab_merge_request_json/effect_result.rs"]
         pub mod server_git_lab_merge_request_json_effect_result;
+        #[path = "server_git_lab_merge_request_json/pull_request_actor.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_actor;
         #[path = "server_git_lab_merge_request_json/pull_request_checks_state.rs"]
         pub mod server_git_lab_merge_request_json_pull_request_checks_state;
+        #[path = "server_git_lab_merge_request_json/pull_request_conversation_thread.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_conversation_thread;
+        #[path = "server_git_lab_merge_request_json/pull_request_label.rs"]
+        pub mod server_git_lab_merge_request_json_pull_request_label;
+        #[path = "server_git_lab_merge_request_json/raw_user.rs"]
+        pub mod server_git_lab_merge_request_json_raw_user;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
@@ -162,6 +174,7 @@ mod forge {
         pub mod registry;
     }
     pub mod secret_provider_onepassword {
+        pub mod server_driver;
         pub mod shared_definition;
     }
 }
@@ -237,6 +250,8 @@ mod preview_agent_activity;
 mod process_runner;
 #[path = "preview/server_browser_contexts.rs"]
 mod server_browser_contexts;
+#[path = "process/spawn_worker/mod.rs"]
+mod spawn_worker;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
@@ -297,6 +312,8 @@ mod provider {
     pub mod provider_compatibility;
     #[path = "provider_maintenance_command_coordinator.rs"]
     pub mod provider_maintenance_command_coordinator;
+    #[path = "provider_status_cache.rs"]
+    pub mod provider_status_cache;
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     #[path = "unavailable_provider_snapshot.rs"]
@@ -349,8 +366,12 @@ mod server_git_hub_pull_request_api;
 mod server_git_hub_pull_request_json;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_check.rs"]
 mod server_git_hub_pull_request_json_pull_request_check;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_comment.rs"]
+mod server_git_hub_pull_request_json_pull_request_comment;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_label.rs"]
 mod server_git_hub_pull_request_json_pull_request_label;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/unset_timestamp.rs"]
+mod server_git_hub_pull_request_json_unset_timestamp;
 mod server_lifecycle_events;
 #[path = "forge/source_control_core/server_pull_request_utils.rs"]
 mod server_pull_request_utils;
@@ -462,6 +483,8 @@ mod workflows {
 }
 #[path = "workspace/host_drive_path.rs"]
 mod host_drive_path;
+#[path = "workspace/known_workspaces.rs"]
+mod known_workspaces;
 mod workspace;
 #[path = "workspace/workspace_paths.rs"]
 mod workspace_paths;
