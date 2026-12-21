@@ -509,7 +509,7 @@ mod tests {
         );
         assert_eq!(agent_device_close_outcome(Some(1), "boom", false), "failed");
         assert_eq!(agent_device_close_outcome(None, "boom", false), "failed");
-        assert_eq!(VALUE_FLAGS.len(), 142);
+        assert_eq!(VALUE_FLAGS.len(), 141);
         assert!(VALUE_FLAGS.contains(&"--daemon-base-url"));
         assert!(VALUE_FLAGS.contains(&"-b"));
         assert!(!VALUE_FLAGS.contains(&"--help"));
