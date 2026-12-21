@@ -174,6 +174,7 @@ mod forge {
         pub mod registry;
     }
     pub mod secret_provider_onepassword {
+        pub mod server_driver;
         pub mod shared_definition;
     }
 }
