@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err)]
 
 //! Port of `packages/tailscale/src/tailscale.ts` lines 307–607 (part 2 of 5).
 //!
@@ -21,9 +21,9 @@ use serde_json::Value;
 
 use crate::forge::tailscale::tailscale::{
     DEFAULT_TAILSCALE_SERVE_PORT, TAILSCALE_KILL_GRACE, TAILSCALE_SERVE_TIMEOUT,
-    TAILSCALE_STATUS_TIMEOUT, TailscaleCommandError, TailscaleCommandExitError,
-    TailscaleCommandOutputError, TailscaleCommandSpawnError, TailscaleCommandTimeoutError,
-    TailscaleStatus, parse_tailscale_status, read_tailscale_output, stderr_diagnostic_of,
+    TailscaleCommandError, TailscaleCommandExitError, TailscaleCommandOutputError,
+    TailscaleCommandSpawnError, TailscaleCommandTimeoutError, TailscaleStatus,
+    parse_tailscale_status, read_tailscale_output, stderr_diagnostic_of,
     tailscale_command_for_platform,
 };
 use crate::process_runner::ChildProcessSpawner;
@@ -104,7 +104,8 @@ pub fn parse_tailscale_exit_node(
     let Some(status) = status else {
         return Ok(None);
     };
-    let peer = parsed.peer.flatten().as_ref().and_then(|peers| {
+    let peers = parsed.peer.flatten();
+    let peer = peers.as_ref().and_then(|peers| {
         peers
             .values()
             .find(|candidate| candidate.exit_node == Some(Some(Value::Bool(true))))
@@ -432,7 +433,9 @@ pub async fn disable_tailscale_serve(
         ambiguous: None,
         owner: None,
     };
-    let args = tailscale_serve_off_args(&route).expect("non-foreground route");
+    let Some(args) = tailscale_serve_off_args(&route) else {
+        return Ok(());
+    };
     run_tailscale_command(spawner, platform, &args, TAILSCALE_SERVE_TIMEOUT).await
 }
 
@@ -449,7 +452,9 @@ pub async fn disable_tailscale_serve_tcp(
         ambiguous: None,
         owner: None,
     };
-    let args = tailscale_serve_off_args(&route).expect("non-foreground route");
+    let Some(args) = tailscale_serve_off_args(&route) else {
+        return Ok(());
+    };
     run_tailscale_command(spawner, platform, &args, TAILSCALE_SERVE_TIMEOUT).await
 }
 
@@ -562,6 +567,7 @@ pub fn expand_proxy(proxy: &str) -> String {
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::forge::tailscale::tailscale::TAILSCALE_STATUS_TIMEOUT;
 
     // TS exit-node / prefs branches (part-2 slice)
     #[test]
