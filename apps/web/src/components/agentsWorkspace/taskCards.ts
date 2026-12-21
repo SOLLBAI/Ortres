@@ -1,4 +1,5 @@
 import { cardReference } from "@ortres/shared/teamWork";
+import { msg } from "gt-react";
 
 import type { AgentsWorkspaceState, TeamCard, WorkspaceTask } from "./types";
 
@@ -13,12 +14,9 @@ function taskGroupId(
 }
 
 /**
- * Gives every team task a stable card number (`#N`) on its team's board, counted per team and
- * never reused. A retry or take-over (`supersedes`) keeps the card of the task it takes over, so
- * the board shows one card with a new assignee. A task handed on from another (`parentTaskId`)
- * is a child of that task's card; tasks handed out together with a shared brief (`cardBatch`)
- * are children of one parent card for the brief, such as five members each building a variant
- * of one UI. Work that names a card of its team (`card #5`) goes on that card. Idempotent: a state whose tasks all have cards comes back unchanged.
+ * Gives every team task a stable, never reused card number (`#N`). A retry or take-over keeps its
+ * card; work handed on (`parentTaskId`) or under one shared brief (`cardBatch`) is a child card;
+ * work naming `card #N` joins that card. Idempotent: numbered states come back unchanged.
  */
 export function withTaskCards<
   S extends Pick<AgentsWorkspaceState, "agents" | "groups" | "tasks" | "cards">,
@@ -107,4 +105,112 @@ export function withTaskCards<
         : group,
     ),
   };
+}
+
+/** Where a card stands on the team's board, left to right. */
+export type CardStage = "todo" | "working" | "checking" | "needs-you" | "done";
+
+export const CARD_STAGE_LABEL: Readonly<Record<CardStage, string>> = {
+  todo: msg("To do"),
+  working: msg("Working"),
+  checking: msg("Checking"),
+  "needs-you": msg("Needs you"),
+  done: msg("Done"),
+};
+
+/** A card on the team's board, as the team chat has moved it. */
+export interface BoardCard {
+  readonly number: number;
+  readonly title: string;
+  readonly stage: CardStage;
+  /** The newest task on the card; absent for a parent card that is no task itself. */
+  readonly task?: WorkspaceTask;
+  /** Who checks the work while the card is in Checking. */
+  readonly reviewerId?: string;
+  readonly parent?: number;
+  readonly children: ReadonlyArray<number>;
+}
+
+const waitingInQueue = (task: WorkspaceTask) =>
+  task.queue !== undefined && task.status === "queued";
+
+/**
+ * A card's stage from the tasks on it, oldest first, so the board follows the team chat: work
+ * handed with `card #N` to a member new to the card by someone who finished it is a review
+ * (Checking); handed back to someone who worked on it, it is Working again; a review that ends
+ * without handing it back leaves it Done; a stopped or failed run needs the user.
+ */
+function taskCardStage(tasks: ReadonlyArray<WorkspaceTask>): {
+  readonly stage: CardStage;
+  readonly reviewerId?: string;
+} {
+  const openIndex = tasks.findLastIndex(
+    (task) => task.status === "running" || task.status === "queued",
+  );
+  if (openIndex === -1) {
+    const last = tasks.at(-1);
+    return { stage: last?.status === "completed" ? "done" : "needs-you" };
+  }
+  const open = tasks[openIndex]!;
+  if (waitingInQueue(open)) return { stage: "todo" };
+  const earlier = tasks.slice(0, openIndex);
+  const review =
+    open.assignedBy !== undefined &&
+    earlier.some((task) => task.agentId === open.assignedBy && task.status === "completed") &&
+    !earlier.some((task) => task.agentId === open.agentId);
+  if (review) return { stage: "checking", reviewerId: open.agentId };
+  return { stage: open.status === "running" ? "working" : "todo" };
+}
+
+/** A parent card stands where its least finished child does. */
+const STAGE_ORDER: ReadonlyArray<CardStage> = ["needs-you", "checking", "working", "todo", "done"];
+
+/** The cards on a team's board, by number, each with the stage the team chat moved it to. */
+export function boardCards(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "cards">,
+  groupId: string,
+): ReadonlyMap<number, BoardCard> {
+  const onCard = new Map<number, WorkspaceTask[]>();
+  for (const task of state.tasks) {
+    if (task.card === undefined || taskGroupId(state, task) !== groupId) continue;
+    onCard.set(task.card, [...(onCard.get(task.card) ?? []), task]);
+  }
+  const children = new Map<number, number[]>();
+  const addChild = (parent: number | undefined, child: number) => {
+    if (parent === undefined || parent === child) return;
+    const list = children.get(parent) ?? [];
+    if (!list.includes(child)) list.push(child);
+    children.set(parent, list);
+  };
+  for (const [number, tasks] of onCard) addChild(tasks[0]!.cardParent, number);
+  const parents = (state.cards ?? []).filter((card) => card.groupId === groupId);
+  for (const card of parents) addChild(card.parent, card.number);
+
+  const out = new Map<number, BoardCard>();
+  for (const [number, tasks] of onCard) {
+    const { stage, reviewerId } = taskCardStage(tasks);
+    out.set(number, {
+      number,
+      title: tasks[0]!.title,
+      stage,
+      task: tasks.at(-1)!,
+      ...(reviewerId === undefined ? {} : { reviewerId }),
+      ...(tasks[0]!.cardParent === undefined ? {} : { parent: tasks[0]!.cardParent }),
+      children: children.get(number) ?? [],
+    });
+  }
+  for (const card of parents) {
+    const stages = (children.get(card.number) ?? []).flatMap((child) => {
+      const stage = out.get(child)?.stage;
+      return stage === undefined ? [] : [stage];
+    });
+    out.set(card.number, {
+      number: card.number,
+      title: card.title,
+      stage: STAGE_ORDER.find((stage) => stages.includes(stage)) ?? "todo",
+      ...(card.parent === undefined ? {} : { parent: card.parent }),
+      children: children.get(card.number) ?? [],
+    });
+  }
+  return out;
 }
