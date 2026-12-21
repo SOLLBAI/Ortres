@@ -1,0 +1,30 @@
+[
+  {
+    "name": "posix-worktree",
+    "method": "orchestration.getWorktreeThreadIds",
+    "payload": {
+      "worktreePath": "/srv/p"
+    }
+  },
+  {
+    "name": "posix-worktree-trailing-slash",
+    "method": "orchestration.getWorktreeThreadIds",
+    "payload": {
+      "worktreePath": "/srv/p/"
+    }
+  },
+  {
+    "name": "posix-worktree-case-sensitive",
+    "method": "orchestration.getWorktreeThreadIds",
+    "payload": {
+      "worktreePath": "/SRV/P"
+    }
+  },
+  {
+    "name": "missing-worktree",
+    "method": "orchestration.getWorktreeThreadIds",
+    "payload": {
+      "worktreePath": "/srv/missing"
+    }
+  }
+]
