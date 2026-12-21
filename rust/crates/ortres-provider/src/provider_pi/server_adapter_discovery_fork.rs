@@ -276,12 +276,8 @@ pub fn walk_pi_branch(
     let mut visited: HashSet<String> = HashSet::new();
     let mut user_entry_ids: Vec<String> = Vec::new();
     let mut current: Option<String> = leaf_id.map(str::to_string);
-    // `while (current !== null && current !== stopAt)`: with no stop, walking
-    // off the root (current = null) does NOT count as reached.
-    let mut reached_stop = stop_at.is_some() && current.as_deref() == stop_at;
     while let Some(id) = current.clone() {
         if Some(id.as_str()) == stop_at {
-            reached_stop = true;
             break;
         }
         let Some(entry) = entries.get(&id) else {
@@ -299,7 +295,8 @@ pub fn walk_pi_branch(
     Some(PiBranchWalk {
         entry_count: visited.len(),
         user_entry_ids,
-        reached_stop,
+        // TS: `reachedStop: current === stopAt` (both null counts as reached).
+        reached_stop: current.as_deref() == stop_at,
     })
 }
 
@@ -413,15 +410,16 @@ pub fn pi_uncaptured_fork_entry(
     if !walk.reached_stop {
         return None;
     }
-    // Walk order is leaf-first (reverse chronological); the first in-window
-    // user entry is the earliest boundary candidate.
+    // TS loop assigns `earliest` on every in-window entry (leaf-first walk),
+    // so the last in-window user entry wins.
+    let mut earliest: Option<String> = None;
     for id in &walk.user_entry_ids {
         let timestamp = listing.entries.get(id)?.timestamp?;
         if timestamp >= from && timestamp <= to {
-            return Some(id.clone());
+            earliest = Some(id.clone());
         }
     }
-    None
+    earliest
 }
 
 /// `piForkEntry` (lines 4347–4370): entry boundaries resolve directly;
@@ -685,7 +683,8 @@ mod tests {
         let walk = walk_pi_branch(&entries, Some("e3"), None).expect("walk");
         assert_eq!(walk.entry_count, 3);
         assert_eq!(walk.user_entry_ids, ["e3", "e1"]);
-        assert!(!walk.reached_stop);
+        // TS: walking off the root with no stop gives current === stopAt (null).
+        assert!(walk.reached_stop);
         let stopped = walk_pi_branch(&entries, Some("e3"), Some("e1")).expect("walk");
         assert_eq!(stopped.entry_count, 2);
         assert!(stopped.reached_stop);
@@ -807,11 +806,11 @@ mod tests {
             pi_uncaptured_fork_entry(&listing, &boundary, Some(&target), 0).as_deref(),
             Some("u1")
         );
-        // Without a target, window starts at min(thread, boundary start) and u1 still wins
-        // as the last in-window user entry on the leaf walk.
+        // Without a target, window starts at min(thread, boundary start); the TS loop
+        // keeps assigning `earliest`, so the last in-window entry on the leaf walk (t0) wins.
         assert_eq!(
             pi_uncaptured_fork_entry(&listing, &boundary, None, 1_767_225_600_000).as_deref(),
-            Some("u1")
+            Some("t0")
         );
         // Stop entry missing from the tree → undefined.
         let mut missing_target = turn(1, Some("gone"), "strong");
