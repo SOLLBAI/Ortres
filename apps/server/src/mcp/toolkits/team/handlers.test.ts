@@ -443,6 +443,28 @@ describe("team MCP tools", () => {
     }),
   );
 
+  it.effect("team_send posts a message, and refuses a reply to a message it cannot find", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        ...doc(),
+        messages: { "team-1": [{ id: "agent-mxm1p66i-12-t891f", role: "agent", text: "Which?" }] },
+      });
+      const sent = yield* harness.call(
+        "team_send",
+        { message: "@Manager fix/csv", reply: "#m2t891f" },
+        WORKER_THREAD_ID,
+      );
+      expect(sent.message).toContain("Posted to the team chat");
+      const error = (yield* harness.call(
+        "team_send",
+        { message: "main", reply: "m000000" },
+        WORKER_THREAD_ID,
+      )) as unknown as { readonly code: string; readonly message: string };
+      expect(error).toMatchObject({ code: "invalid_request" });
+      expect(error.message).toContain("m000000");
+    }),
+  );
+
   const takenByWorker = (): TeamDocument => ({
     ...doc(),
     tasks: [

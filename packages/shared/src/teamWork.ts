@@ -125,3 +125,26 @@ export function isCancelOnlyTask(task: string): boolean {
   }
   return false;
 }
+
+/**
+ * The short id a team chat message is shown with to agents (`m4f2a9c`), so `team_send` can answer
+ * one with `reply` without copying its text. Taken from the end of the message id, where its
+ * random part is.
+ */
+export function teamMessageRef(messageId: string): string {
+  return `m${messageId
+    .replace(/[^a-z0-9]/gi, "")
+    .slice(-6)
+    .toLowerCase()}`;
+}
+
+/** The message a `reply` names, matched with or without its `#`; null when none or several do. */
+export function findTeamMessageByRef<M extends { readonly id: string }>(
+  messages: ReadonlyArray<M>,
+  ref: string,
+): M | null {
+  const wanted = ref.trim().replace(/^#/, "").toLowerCase();
+  if (wanted === "") return null;
+  const found = messages.filter((message) => teamMessageRef(message.id) === wanted);
+  return found.length === 1 ? found[0]! : null;
+}

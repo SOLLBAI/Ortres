@@ -70,6 +70,38 @@ const TeamSilentTool = Tool.make("team_silent", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
+// Like team_handoff, the call only records the message; the web team chat posts it when the
+// caller's turn ends, and routes it to the members it @mentions.
+const TeamSendTool = Tool.make("team_send", {
+  description:
+    "In an agent team chat, post a message to the team chat, like a person in a group chat. Write @name (exactly as in the roster) for each member who should get it; each one mentioned is told, a free one right away and a busy one with its next turn. You may mention only members linked to you in the team's workflow (the manager may mention anyone, or @all for every member). Set `reply` to the id of the message you answer (shown as `#m…` in front of messages you receive) to quote it; leave it out for a new message. Send results, questions and blockers with it; no greetings or acknowledgements. Outside a team chat it does nothing.",
+  parameters: Schema.Struct({
+    message: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)).annotate({
+      description: "The message. @name each member who should get it.",
+    }),
+    reply: Schema.optional(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40)).annotate({
+        description: "The id of the message this answers, such as `m4f2a9c`.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({ message: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    TeamWorkspaceService.TeamWorkspaceService,
+  ],
+})
+  .annotate(Tool.Title, "Send a message to the team chat")
+  // It changes nothing on disk, so read-only sandboxes and plan mode may use it.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
+
 const TeamCancelTool = Tool.make("team_cancel", {
   description:
     "Team manager only: stop the session of members that are working now (or wait for Continue after a stop): their current run is interrupted in their own session. Use it for work handed to the wrong member or to two members, or when the user asks you to stop members or to hand their work out again. It does not touch the queue: team_queue_remove takes out tasks still waiting. The runs end when your turn ends and the group sees your reason; each cancelled task becomes stopped, with the work so far kept. In the same turn you may queue that work again (team_queue_add), even for the same member; it starts once the member is free. Outside a team chat it does nothing.",
@@ -444,6 +476,7 @@ export const TeamWorkflowApplyTool = Tool.make("t3_team_workflow_apply", {
 
 export const TeamToolkit = Toolkit.make(
   TeamHandoffTool,
+  TeamSendTool,
   TeamSilentTool,
   TeamCancelTool,
   TeamQueueAddTool,

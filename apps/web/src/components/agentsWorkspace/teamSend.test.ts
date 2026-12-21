@@ -1,0 +1,346 @@
+import { findTeamMessageByRef, teamMessageRef } from "@ortres/shared/teamWork";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  inboxTurn,
+  mentionTurns,
+  repliesBlock,
+  settleGroupRequest,
+  startGroupRequest,
+  workspaceMessageText,
+  type SessionTurnView,
+} from "./groupChat";
+import { runSends } from "./teamSend";
+import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceEdge, WorkspaceGroup } from "./types";
+
+const AT = "2026-01-01T10:00:00.000Z";
+const member = (id: string, name: string) =>
+  ({
+    id,
+    name,
+    role: "",
+    groupId: "team",
+    status: "idle",
+    progress: 0,
+    currentTask: "",
+    parentId: null,
+    instructions: "",
+  }) as unknown as WorkspaceAgent;
+const link = (source: string, target: string) =>
+  ({
+    id: `${source}-${target}`,
+    source,
+    target,
+    kind: "delegation",
+    condition: "always",
+  }) as WorkspaceEdge;
+const team: WorkspaceGroup = {
+  id: "team",
+  name: "Team",
+  color: "#5b8cff",
+  leaderId: "lead",
+  deputyId: "lead",
+  ownerIsUser: true,
+  collapsed: false,
+};
+
+/** The manager "lead" is linked to "two"; "two" to "three"; "four" is linked to nobody. */
+function running(agentId: string, depth = 0): AgentsWorkspaceState {
+  return startGroupRequest(
+    {
+      version: 1,
+      projectId: "p",
+      agents: [member("lead", "1"), member("two", "2"), member("three", "3"), member("four", "4")],
+      groups: [team],
+      edges: [link("lead", "two"), link("two", "three")],
+      tasks: [],
+      messages: { team: [] },
+      events: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      updatedAt: AT,
+    },
+    { groupId: "team", agentId, text: "go", requestId: "req", at: AT, threadId: "t", depth },
+  );
+}
+
+function ids() {
+  let id = 0;
+  return () => `id-${(id += 1)}`;
+}
+
+const notes = (state: AgentsWorkspaceState) =>
+  (state.messages.team ?? [])
+    .filter((message) => message.role === "system")
+    .map((message) => workspaceMessageText(message.text));
+const pending = (state: AgentsWorkspaceState, id: string) =>
+  state.agents.find((agent) => agent.id === id)?.pendingReplies;
+
+describe("team message ids", () => {
+  it("shows a message by a short id and finds it again with or without #", () => {
+    const messages = [{ id: "agent-mxm1p66i-12-t891f" }, { id: "agent-mxm1p66i-13-a2b3c" }];
+    expect(teamMessageRef(messages[0]!.id)).toBe("m2t891f");
+    expect(findTeamMessageByRef(messages, "m2t891f")).toBe(messages[0]);
+    expect(findTeamMessageByRef(messages, "#M2T891F")).toBe(messages[0]);
+    expect(findTeamMessageByRef(messages, "m000000")).toBeNull();
+  });
+});
+
+describe("reading team_send calls", () => {
+  it("keeps the calls the server accepted, with their reply ids", () => {
+    const view: SessionTurnView = {
+      runs: [],
+      messages: [],
+      turnItems: [
+        {
+          runId: "r",
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "t3-code_team_send",
+          input: { message: " @3 please review ", reply: "m2t891f" },
+        },
+        {
+          runId: "r",
+          type: "dynamic_tool",
+          status: "failed",
+          toolName: "mcp__t3-code__team_send",
+          input: { message: "refused" },
+        },
+        {
+          runId: "other",
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "t3-code.team_send",
+          input: { message: "another run" },
+        },
+      ],
+    };
+    expect(runSends(view, "r")).toEqual([{ message: "@3 please review", reply: "m2t891f" }]);
+  });
+});
+
+describe("routing team_send messages by @mention", () => {
+  it("tells linked members it mentions and says who it could not reach", () => {
+    const settled = settleGroupRequest(running("two"), {
+      requestId: "req",
+      succeeded: true,
+      text: "",
+      sends: [{ message: "@3 please review the branch, @4 too" }],
+      at: AT,
+      newId: ids(),
+    });
+
+    const posted = (settled.messages.team ?? []).find(
+      (message) => message.role === "agent" && message.text.startsWith("@3 please"),
+    );
+    expect(posted).toMatchObject({ senderId: "two", visibility: "group" });
+    expect(pending(settled, "three")).toEqual([
+      {
+        fromName: "2",
+        text: "@3 please review the branch, @4 too",
+        messageId: posted!.id,
+        mention: { depth: 1 },
+      },
+    ]);
+    expect(pending(settled, "four")).toBeUndefined();
+    expect(notes(settled)).toEqual(["Not told: @2 is not linked to @4 in the team workflow."]);
+    // A run that only sent messages keeps its empty last message in its session.
+    const final = (settled.messages.team ?? []).find((message) => message.final);
+    expect(final?.visibility).toBe("session");
+  });
+
+  it("lets the manager reach every member with @all", () => {
+    const settled = settleGroupRequest(running("lead"), {
+      requestId: "req",
+      succeeded: true,
+      text: "",
+      sends: [{ message: "@all the release is frozen until Friday" }],
+      at: AT,
+      newId: ids(),
+    });
+    for (const id of ["two", "three", "four"]) {
+      expect(pending(settled, id)).toHaveLength(1);
+    }
+    expect(pending(settled, "lead")).toBeUndefined();
+    expect(notes(settled)).toEqual([]);
+  });
+
+  it("keeps the manager's answer to the user in the chat, and its @names are not mentions", () => {
+    const settled = settleGroupRequest(running("lead"), {
+      requestId: "req",
+      succeeded: true,
+      text: "Asked @2 to check the branch; @3 already reviewed it.",
+      sends: [{ message: "@2 check fix/csv builds" }],
+      at: AT,
+      newId: ids(),
+    });
+    const final = (settled.messages.team ?? []).find((message) => message.final);
+    expect(final?.visibility).toBe("group");
+    expect(pending(settled, "two")).toHaveLength(1);
+    expect(pending(settled, "three")).toBeUndefined();
+  });
+
+  it("ignores @all from a member that is not the manager", () => {
+    const settled = settleGroupRequest(running("two"), {
+      requestId: "req",
+      succeeded: true,
+      text: "",
+      sends: [{ message: "@all hello" }],
+      at: AT,
+      newId: ids(),
+    });
+    expect(pending(settled, "three")).toBeUndefined();
+    expect(pending(settled, "four")).toBeUndefined();
+  });
+
+  it("quotes the message it answers and tells its sender", () => {
+    const asked = settleGroupRequest(running("lead"), {
+      requestId: "req",
+      succeeded: true,
+      text: "",
+      sends: [{ message: "@2 which branch has the fix?" }],
+      at: AT,
+      newId: ids(),
+    });
+    const question = (asked.messages.team ?? []).find((message) =>
+      message.text.startsWith("@2 which"),
+    )!;
+    const answering = startGroupRequest(asked, {
+      groupId: "team",
+      agentId: "two",
+      text: "answer it",
+      requestId: "req-2",
+      at: AT,
+      threadId: "t2",
+      hidden: true,
+    });
+    const answered = settleGroupRequest(answering, {
+      requestId: "req-2",
+      succeeded: true,
+      text: "",
+      sends: [{ message: "fix/csv-export", reply: `#${teamMessageRef(question.id)}` }],
+      at: AT,
+      newId: () => `answer-${Math.random().toString(36).slice(2)}`,
+    });
+    const reply = (answered.messages.team ?? []).find(
+      (message) => message.text === "fix/csv-export",
+    );
+    expect(reply).toMatchObject({ replyToId: question.id, recipientId: "lead" });
+    expect(pending(answered, "lead")).toEqual([
+      expect.objectContaining({ text: "fix/csv-export", messageId: reply!.id }),
+    ]);
+  });
+
+  it("reports a hand-off through team_send and keeps the run's last message in its session", () => {
+    const handed = settleGroupRequest(running("lead"), {
+      requestId: "req",
+      succeeded: true,
+      text: "```tasks\n@2: fix the export\n```",
+      at: AT,
+      newId: ids(),
+    });
+    const task = handed.tasks.find((candidate) => candidate.assignedBy === "lead")!;
+    const working = startGroupRequest(handed, {
+      groupId: "team",
+      agentId: "two",
+      text: task.title,
+      requestId: "req-2",
+      at: AT,
+      threadId: "t2",
+      handoff: { fromAgentId: "lead", taskId: task.id },
+      depth: 1,
+    });
+    const done = settleGroupRequest(working, {
+      requestId: "req-2",
+      succeeded: true,
+      text: "Let me write the summary now.",
+      sends: [
+        { message: "Export fixed on fix/csv, commit abc123.", reply: teamMessageRef("req-2") },
+      ],
+      at: AT,
+      newId: () => `done-${Math.random().toString(36).slice(2)}`,
+    });
+
+    expect(done.tasks.find((candidate) => candidate.id === task.id)).toMatchObject({
+      status: "completed",
+      result: "Export fixed on fix/csv, commit abc123.",
+    });
+    expect(pending(done, "lead")).toEqual([
+      expect.objectContaining({ fromName: "2", text: "Export fixed on fix/csv, commit abc123." }),
+    ]);
+    const final = (done.messages.team ?? []).find(
+      (message) => message.requestId === "req-2" && message.final,
+    );
+    expect(final?.visibility).toBe("session");
+  });
+
+  it("still forwards the last message when no team_send reports to whoever asked", () => {
+    const handed = settleGroupRequest(running("lead"), {
+      requestId: "req",
+      succeeded: true,
+      text: "```tasks\n@2: fix the export\n```",
+      at: AT,
+      newId: ids(),
+    });
+    const task = handed.tasks.find((candidate) => candidate.assignedBy === "lead")!;
+    const working = startGroupRequest(handed, {
+      groupId: "team",
+      agentId: "two",
+      text: task.title,
+      requestId: "req-2",
+      at: AT,
+      threadId: "t2",
+      handoff: { fromAgentId: "lead", taskId: task.id },
+      depth: 1,
+    });
+    const done = settleGroupRequest(working, {
+      requestId: "req-2",
+      succeeded: true,
+      text: "Fixed on fix/csv.",
+      sends: [{ message: "@3 can you review fix/csv?" }],
+      at: AT,
+      newId: () => `done-${Math.random().toString(36).slice(2)}`,
+    });
+    expect(pending(done, "lead")).toEqual([expect.objectContaining({ text: "Fixed on fix/csv." })]);
+    expect(pending(done, "three")).toEqual([
+      expect.objectContaining({ text: "@3 can you review fix/csv?" }),
+    ]);
+    const final = (done.messages.team ?? []).find(
+      (message) => message.requestId === "req-2" && message.final,
+    );
+    expect(final?.visibility).toBe("group");
+  });
+
+  it("does not wake mentioned members past the team's hand-off limit", () => {
+    const settled = settleGroupRequest(running("two", 99), {
+      requestId: "req",
+      succeeded: true,
+      text: "",
+      sends: [{ message: "@3 again" }],
+      at: AT,
+      newId: ids(),
+    });
+    expect(pending(settled, "three")).toBeUndefined();
+    expect(notes(settled).some((note) => note.startsWith("Not told: this request"))).toBe(true);
+  });
+});
+
+describe("waking a mentioned member", () => {
+  it("wakes a free member with the mention and its message id", () => {
+    const settled = settleGroupRequest(running("two"), {
+      requestId: "req",
+      succeeded: true,
+      text: "",
+      sends: [{ message: "@3 please review" }],
+      at: AT,
+      newId: ids(),
+    });
+    const turns = mentionTurns(settled, "req");
+    expect(turns).toEqual([
+      expect.objectContaining({ agentId: "three", depth: 1, stillWorking: false }),
+    ]);
+    expect(turns[0]!.text).toMatch(/^\[@2 mentioned you in the team chat\]/);
+    expect(inboxTurn(settled, "three", "team")?.agentId).toBe("three");
+    const replies = pending(settled, "three")!;
+    expect(repliesBlock(replies)).toContain(`#${teamMessageRef(replies[0]!.messageId!)} @2:`);
+  });
+});

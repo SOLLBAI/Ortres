@@ -3723,6 +3723,8 @@
   "2b53dfe95a69bcae": "Você parou @{name}.",
   "fa236bad459a09f3": "Você parou @{name}; @{manager} foi informado.",
   "01633dd268fa30ec": "@{name} parou antes de terminar ({status}).",
+  "5fa712aef283e5f5": "Não avisado: @{from} não está vinculado a {names} no fluxo de trabalho da equipe.",
+  "b014092177c17dd4": "Não avisado: esta solicitação já passou por {count} repasses, o limite da equipe, então {names} não foram acordados.",
   "d7b87eef2fcb767d": "Somente o gerente da equipe pode enfileirar tarefas.",
   "1b1d3531c8bba8c7": "{name} distribuiu trabalho.",
   "9feec7e98f3757ea": "{name} terminou sem resposta por escrito.",

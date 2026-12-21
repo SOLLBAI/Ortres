@@ -3,6 +3,7 @@ import { decodeOptions, msg } from "gt-react";
 import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@ortres/contracts";
 
 import { membersLinkedInWorkflow } from "@ortres/shared/teamPlanning";
+import { findTeamMessageByRef, teamMessageRef } from "@ortres/shared/teamWork";
 import {
   memberHasWorkOut,
   memberHeldAfterFailure,
@@ -33,6 +34,7 @@ import {
 import { retireSession } from "./retiredSessions";
 import { CANCEL_TOOL, runCancels, type TeamCancel } from "./teamCancel";
 import { mentionedMemberIds } from "./teamChatMentions";
+import { MENTION_ALL, SEND_TOOL, runSends, type TeamSend } from "./teamSend";
 import { isGroupDeleted } from "./teamDeletion";
 import {
   applyMermaidWorkflow,
@@ -657,7 +659,7 @@ export function inboxTurn(
       agentId,
       text: [
         `[${names} mentioned you in the team chat]`,
-        "Act on it only if it needs you: answer a question, or do the work if it is yours along the workflow. If nothing here needs you, call the team_silent tool and write nothing else. No acknowledgements.",
+        "Act on it only if it needs you: answer a question, or do the work if it is yours along the workflow. Answer with the team_send tool, `reply` set to the id in front of the message. If nothing here needs you, call the team_silent tool and write nothing else. No acknowledgements.",
       ].join("\n"),
       depth: Math.max(...pending.map((reply) => reply.mention?.depth ?? 0)),
       stillWorking: false,
@@ -1260,14 +1262,18 @@ export function preparedTurn(
 export function turnHeading(input: {
   readonly fromName: string | undefined;
   readonly hidden: boolean;
+  /** The chat message the turn carries, shown by its short id for team_send's `reply`. */
+  readonly messageId?: string;
 }): string | undefined {
+  const ref = input.messageId === undefined ? "" : ` (#${teamMessageRef(input.messageId)})`;
   // Model prompt text, like the other turn texts here; the chat UI never shows it.
   const [fromMember, fromApp] = [
-    `Message from @${input.fromName ?? ""} in the team chat`,
+    `Message from @${input.fromName ?? ""} in the team chat${ref}`,
     "From the team chat",
   ];
   if (input.fromName !== undefined) return fromMember;
-  return input.hidden ? fromApp : undefined;
+  if (input.hidden) return fromApp;
+  return ref === "" ? undefined : `Message in the team chat${ref}`;
 }
 
 /** What a member's session is told when another agent asks it something in the team chat. */
@@ -1277,9 +1283,11 @@ export function handoffTurnText(
   isManager = false,
   /** Who is further up this task's chain, above `fromName` (chainAbove). */
   furtherUp: ReadonlyArray<string> = [],
+  /** The hand-off's chat message, so the member can answer it with team_send's `reply`. */
+  messageId?: string,
 ): string {
   return [
-    `[@${fromName}${isManager ? ", the team manager," : ""} asked you in the team chat]`,
+    `[${messageId === undefined ? "" : `#${teamMessageRef(messageId)} `}@${fromName}${isManager ? ", the team manager," : ""} asked you in the team chat]`,
     task,
     `Reply to @${fromName} with the result only.`,
     ...(furtherUp.length === 0
@@ -1309,12 +1317,21 @@ export function repliesTurnText(
  * labelled message, so the user's (or a teammate's) words never read as the end of a reply.
  */
 export function repliesBlock(
-  replies: ReadonlyArray<{ readonly fromName: string; readonly text: string }> | undefined,
+  replies:
+    | ReadonlyArray<{
+        readonly fromName: string;
+        readonly text: string;
+        readonly messageId?: string;
+      }>
+    | undefined,
 ): string {
   if (replies === undefined || replies.length === 0) return "";
   return [
     "[Replies to you in the team chat since your last turn]",
-    ...replies.map((reply) => `@${reply.fromName}:\n${reply.text.trim()}`),
+    ...replies.map(
+      (reply) =>
+        `${reply.messageId === undefined ? "" : `#${teamMessageRef(reply.messageId)} `}@${reply.fromName}:\n${reply.text.trim()}`,
+    ),
   ].join("\n\n");
 }
 
@@ -1388,6 +1405,7 @@ export type SessionTurnOutcome =
       readonly queueOps: ReadonlyArray<QueueOp>;
       /** Its team_cancel calls: members whose runs end with this turn. */
       readonly cancels: ReadonlyArray<TeamCancel>;
+      readonly sends: ReadonlyArray<TeamSend>;
       /** A take-over turn edited files or ran a write command instead of handing the work on. */
       readonly overstepped?: true;
       /** The run is still going but looping (SILENT_LOOP, workAfterHandoff): settle and stop it. */
@@ -1657,6 +1675,7 @@ function hasPendingTeamTools(view: SessionTurnView, runId: string): boolean {
       item.status !== "failed" &&
       (HANDOFF_TOOL.test(item.toolName ?? "") ||
         QUEUE_TOOL_NAME.test(item.toolName ?? "") ||
+        SEND_TOOL.test(item.toolName ?? "") ||
         CANCEL_TOOL.test(item.toolName ?? "")),
   );
 }
@@ -1677,6 +1696,7 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
       !HANDOFF_TOOL.test(name) &&
       !QUEUE_TOOL_NAME.test(name) &&
       !SILENT_TOOL.test(name) &&
+      !SEND_TOOL.test(name) &&
       !CANCEL_TOOL.test(name)
     ) {
       return true;
@@ -1919,6 +1939,7 @@ export function sessionTurnOutcome(
   const refusedHandoffs = runRefusedHandoffs(view, run.id);
   const queueOps = runQueueOps(view, run.id);
   const cancels = runCancels(view, run.id);
+  const sends = runSends(view, run.id);
   // A take-over turn that hands nothing on and edits or commits is doing the work itself.
   const overstepped =
     options.takeover === true &&
@@ -1941,6 +1962,7 @@ export function sessionTurnOutcome(
       silent: true,
       queueOps,
       cancels,
+      sends,
       stopRun: true,
       stopReason: TEAM_SILENT_STOP_REASON,
       ...overstepped,
@@ -1960,6 +1982,7 @@ export function sessionTurnOutcome(
       silent: runIsSilent(view, run.id),
       queueOps,
       cancels,
+      sends,
       stopRun: true,
       stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
       ...overstepped,
@@ -1976,6 +1999,7 @@ export function sessionTurnOutcome(
       silent: runIsSilent(view, run.id),
       queueOps,
       cancels,
+      sends,
       ...overstepped,
     };
   }
@@ -2138,6 +2162,8 @@ export function settleGroupRequest(
     readonly refusedHandoffs?: ReadonlyArray<TeamHandoff>;
     /** The run called team_silent: its answer stays in its session and goes to no one. */
     readonly silent?: boolean;
+    /** The run's team_send messages, posted to the team chat and routed to whom they mention. */
+    readonly sends?: ReadonlyArray<TeamSend>;
     /** The manager's team_queue_* calls; anyone else's are refused with a note. */
     readonly queueOps?: ReadonlyArray<QueueOp>;
     /** A take-over turn edited files or committed instead of handing the work on. */
@@ -2477,6 +2503,34 @@ export function settleGroupRequest(
   // and reports the user needed.
   // Only an answered run can be silent; a stopped one always shows what it did.
   const silent = input.silent === true && input.succeeded;
+  // A member's team_send messages, each posted as its own chat message and told to whom it
+  // mentions. One answering the hand-off, or naming the member who asked, is the run's report;
+  // then the run's own last message stays in its session, as it does when the run sent messages
+  // and wrote nothing else. Otherwise the last message goes out as before.
+  const sendPosts: ReadonlyArray<WorkspaceMessage> = input.succeeded
+    ? (input.sends ?? []).map((send) => {
+        const answered = send.reply === undefined ? null : findTeamMessageByRef(log, send.reply);
+        return {
+          id: input.newId(),
+          role: "agent" as const,
+          text: send.message,
+          at: input.at,
+          senderId: request.agentId,
+          recipientId: answered?.senderId ?? null,
+          ...(answered === null ? {} : { replyToId: answered.id }),
+          visibility: "group" as const,
+        };
+      })
+    : [];
+  const asker = askedBy === null ? undefined : others.find((member) => member.id === askedBy);
+  const reports = sendPosts.filter(
+    (post) =>
+      post.replyToId === request.messageId ||
+      (asker !== undefined && mentionedMemberIds(post.text, [asker]).length > 0),
+  );
+  // The answer whoever asked hears, and the task's result.
+  const answer = reports.length > 0 ? reports.map((post) => post.text).join("\n\n") : input.text;
+  const sentInstead = reports.length > 0 || (sendPosts.length > 0 && input.text.trim() === "");
   const final: WorkspaceMessage | null = stoppedRun
     ? null
     : {
@@ -2488,43 +2542,60 @@ export function settleGroupRequest(
         recipientId: askedBy,
         requestId: request.messageId,
         replyToId: request.messageId,
-        visibility: silent ? "session" : "group",
+        visibility: silent || sentInstead ? "session" : "group",
         final: true,
         ...(autoApply ? { workflowApplied: true } : {}),
       };
-  // Like a person in a group chat, a posted reply tells every member it @mentions, besides whoever
-  // asked; only members linked to the sender in the workflow (or above it on its task) are told.
-  const mentioned =
-    final === null || silent || !input.succeeded || group === undefined
-      ? []
-      : mentionedMemberIds(input.text, others).filter(
-          (id) => id !== askedBy && !assigned.some((task) => task.agentId === id),
-        );
-  const mentionTooDeep = mentioned.length > 0 && depth > limit;
-  const mentionTold = mentionTooDeep ? [] : mentioned.filter((id) => reachableIds.has(id));
-  const mentionNames = (ids: ReadonlyArray<string>) =>
-    ids.map((id) => `@${others.find((member) => member.id === id)?.name ?? id}`).join(", ");
-  const notLinked = mentioned.filter((id) => !reachableIds.has(id));
+  // Like a person in a group chat, a team_send message tells every member it @mentions, and the
+  // sender of the message it answers. A member reaches only members linked to it in the
+  // workflow (or above it on its task); the manager reaches everyone, and `@all` is every member.
+  // The last message's @names stay text: it often names members only to report on them.
+  const isManager = group?.deputyId === request.agentId;
+  const told = new Map<string, { readonly messageIds: string[]; readonly texts: string[] }>();
+  const notLinkedIds = new Set<string>();
+  for (const post of sendPosts) {
+    const targets = new Set(
+      isManager && MENTION_ALL.test(post.text)
+        ? others.map((member) => member.id)
+        : mentionedMemberIds(post.text, others),
+    );
+    if (post.recipientId != null) targets.add(post.recipientId);
+    for (const id of targets) {
+      // Whoever asked already hears the report; a member handed a task here gets the task.
+      if (id === request.agentId || (id === askedBy && reports.includes(post))) continue;
+      if (assigned.some((task) => task.agentId === id)) continue;
+      if (!others.some((member) => member.id === id)) continue;
+      if (!reachableIds.has(id)) {
+        notLinkedIds.add(id);
+        continue;
+      }
+      const entry = told.get(id) ?? { messageIds: [], texts: [] };
+      entry.messageIds.push(post.id);
+      entry.texts.push(post.text);
+      told.set(id, entry);
+    }
+  }
+  const mentionTooDeep = told.size > 0 && depth > limit;
+  const mentionTold = mentionTooDeep ? new Map<string, never>() : told;
+  const mentionNames = (ids: Iterable<string>) =>
+    [...ids].map((id) => `@${others.find((member) => member.id === id)?.name ?? id}`).join(", ");
   const mentionNotes: ReadonlyArray<WorkspaceMessage> = [
-    ...(notLinked.length === 0
+    ...(notLinkedIds.size === 0
       ? []
       : [
           note(
             msg("Not told: @{from} is not linked to {names} in the team workflow.", {
               from: sender?.name ?? "",
-              names: mentionNames(notLinked),
+              names: mentionNames(notLinkedIds),
             }),
           ),
         ]),
-    ...(mentionTooDeep && notLinked.length < mentioned.length
+    ...(mentionTooDeep
       ? [
           note(
             msg(
               "Not told: this request already went through {count} hand-offs, the team's limit, so {names} were not woken.",
-              {
-                count: limit,
-                names: mentionNames(mentioned.filter((id) => reachableIds.has(id))),
-              },
+              { count: limit, names: mentionNames(told.keys()) },
             ),
           ),
         ]
@@ -2565,7 +2636,7 @@ export function settleGroupRequest(
             progress: input.succeeded ? 100 : task.progress,
             finishedAt: input.at,
             // The partial text is work left for a taker, not this task's answer.
-            result: stoppedRun ? "" : input.text,
+            result: stoppedRun ? "" : answer,
             ...(stoppedRun && workSoFar.trim() !== "" ? { workSoFar } : {}),
           }
         : task;
@@ -2633,23 +2704,39 @@ export function settleGroupRequest(
               : replies.map((reply, index) => (index === unread ? stoppedReply : reply)),
         };
       }
-      if (candidate.id === askedBy && input.succeeded && assigned.length === 0 && !silent) {
+      if (
+        candidate.id === askedBy &&
+        input.succeeded &&
+        assigned.length === 0 &&
+        (!silent || reports.length > 0)
+      ) {
         // The asker hears the reply with its next turn, not with a turn of its own.
+        const reportId = reports.at(-1)?.id ?? final?.id;
         return {
           ...candidate,
           pendingReplies: [
             ...(candidate.pendingReplies ?? []),
-            { fromName: replier?.name ?? "", text: input.text },
+            {
+              fromName: replier?.name ?? "",
+              text: answer,
+              ...(reportId === undefined ? {} : { messageId: reportId }),
+            },
           ],
         };
       }
-      if (mentionTold.includes(candidate.id)) {
+      const mention = mentionTold.get(candidate.id);
+      if (mention !== undefined) {
         // Read with its next turn, or woken for it when free (see mentionTurns).
         return {
           ...candidate,
           pendingReplies: [
             ...(candidate.pendingReplies ?? []),
-            { fromName: replier?.name ?? "", text: input.text, mention: { depth } },
+            ...mention.texts.map((text, index) => ({
+              fromName: replier?.name ?? "",
+              text,
+              messageId: mention.messageIds[index]!,
+              mention: { depth },
+            })),
           ],
         };
       }
@@ -2689,6 +2776,7 @@ export function settleGroupRequest(
       [request.groupId]: [
         ...log,
         ...(final === null ? [] : [final]),
+        ...sendPosts,
         ...stopNote,
         ...stoppedNote,
         ...notSent,
@@ -3083,6 +3171,7 @@ function teamRules(input: {
         ? "Hand work out only when it is worth it: small or single tasks (reading the project, answering, a short look, a change to a few files) you do yourself; split work across members only when it is large and its parts can run at the same time. Never bring members in just to keep them busy."
         : "A task you can do yourself, do yourself: hand part of it on only when that part is large and someone you may hand to fits it better."
     }`,
+    `- To tell members something (a question, a blocker, or finished work for the next step in the workflow), call the team_send tool: @name each member who should get it${input.isDeputy ? ", or @all for every member" : "; you may mention only members you may hand work to, and whoever asked you"}. Set \`reply\` to the id shown in front of the message you answer (such as #m4f2a9c) instead of quoting it.`,
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",
     "- When you hand work off, do not do it yourself in the same reply; just say whom you asked. When someone asks you, reply to them with the result only.",
   ].join("\n");

@@ -827,6 +827,7 @@ describe("sessionTurnOutcome", () => {
       silent: false,
       queueOps: [],
       cancels: [],
+      sends: [],
     });
   });
 
@@ -856,6 +857,7 @@ describe("sessionTurnOutcome", () => {
       silent: false,
       queueOps: [],
       cancels: [],
+      sends: [],
     });
   });
 
@@ -1065,6 +1067,7 @@ describe("sessionTurnOutcome", () => {
       silent: false,
       queueOps: [],
       cancels: [],
+      sends: [],
     });
   });
 
@@ -1143,6 +1146,7 @@ describe("sessionTurnOutcome", () => {
       silent: true,
       queueOps: [],
       cancels: [],
+      sends: [],
       stopRun: true,
       stopReason: TEAM_SILENT_STOP_REASON,
     };
@@ -1200,6 +1204,7 @@ describe("sessionTurnOutcome", () => {
       silent: false,
       queueOps: [],
       cancels: [],
+      sends: [],
       stopRun: true,
       stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
     });

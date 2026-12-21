@@ -3725,6 +3725,8 @@
   "2b53dfe95a69bcae": "Du hast bei {name} aufgehört.",
   "fa236bad459a09f3": "Du hast @{name} gestoppt; @{manager} wurde gesagt.",
   "01633dd268fa30ec": "@{name} hat angehalten, bevor es fertig war ({status}).",
+  "5fa712aef283e5f5": "Nicht benachrichtigt: @{from} ist im Team-Workflow nicht mit {names} verbunden.",
+  "b014092177c17dd4": "Nicht benachrichtigt: Diese Anfrage hat bereits {count} Übergaben durchlaufen, das Limit des Teams, daher wurden {names} nicht geweckt.",
   "d7b87eef2fcb767d": "Nur der Teammanager kann Aufgaben in die Warteschlange stellen.",
   "1b1d3531c8bba8c7": "{name} verteilte Arbeit.",
   "9feec7e98f3757ea": "{name} ohne schriftliche Antwort beendet.",

@@ -16,6 +16,7 @@ import {
 import type { RunFailure } from "./stoppedRecovery";
 import type { QueueOp } from "./taskQueue";
 import type { TeamCancel } from "./teamCancel";
+import type { TeamSend } from "./teamSend";
 import type { WorkspaceGroupRequest } from "./types";
 
 type Settle = (
@@ -32,6 +33,7 @@ type Settle = (
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
     cancels?: ReadonlyArray<TeamCancel>;
+    sends?: ReadonlyArray<TeamSend>;
     overstepped?: boolean;
     stopRun?: boolean;
     /** Why the team chat ended the run, for the session's interrupt label. */
@@ -211,6 +213,7 @@ function GroupSessionWatcher({
         silent: outcome.silent,
         queueOps: outcome.queueOps,
         cancels: outcome.cancels,
+        sends: outcome.sends,
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.stopRun === true ? { stopRun: true } : {}),
         ...(outcome.stopReason === undefined ? {} : { stopReason: outcome.stopReason }),
@@ -218,9 +221,12 @@ function GroupSessionWatcher({
         worktreeBranch,
         text:
           outcome.text ||
-          (outcome.handoffs.length > 0
-            ? gt("{name} handed out work.", { name: agentName })
-            : gt("{name} finished without a written answer.", { name: agentName })),
+          // Its team_send messages are the answer; settleGroupRequest keeps this one out of the chat.
+          (outcome.sends.length > 0
+            ? ""
+            : outcome.handoffs.length > 0
+              ? gt("{name} handed out work.", { name: agentName })
+              : gt("{name} finished without a written answer.", { name: agentName })),
       });
       return;
     }

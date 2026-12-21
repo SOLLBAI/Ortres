@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { isCancelOnlyTask } from "@ortres/shared/teamWork";
+import { findTeamMessageByRef, isCancelOnlyTask } from "@ortres/shared/teamWork";
 
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
@@ -475,6 +475,43 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
   };
 });
 
+const send = Effect.fn("team.send")(function* (input: {
+  readonly message: string;
+  readonly reply?: string | undefined;
+}) {
+  const refusal = yield* Effect.gen(function* () {
+    const caller = yield* readCaller();
+    if (caller.caller === undefined) return "team_send does nothing outside a team chat.";
+    const store = yield* TeamWorkspaceService.TeamWorkspaceService;
+    const result = yield* store.get({ projectId: caller.caller.projectId });
+    const doc = parseTeamDocument(result.state);
+    const member = doc === null ? null : memberForThread(doc, caller.caller.id);
+    if (doc === null || member === null) {
+      return "This session is not a member of a team, so team_send did nothing.";
+    }
+    if (input.reply === undefined) return null;
+    const raw = doc.messages?.[member.group.id];
+    const messages = Array.isArray(raw)
+      ? raw.filter(
+          (entry): entry is { readonly id: string } =>
+            typeof entry === "object" && entry !== null && typeof entry.id === "string",
+        )
+      : [];
+    return findTeamMessageByRef(messages, input.reply) === null
+      ? `Not sent: no message in this team chat has the id ${input.reply}. Copy the id shown in front of the message you answer, or leave \`reply\` out.`
+      : null;
+  }).pipe(
+    Effect.orElseSucceed(
+      () => "team_send did nothing because the team workspace could not be read.",
+    ),
+  );
+  if (refusal !== null) return yield* invalid(refusal);
+  return {
+    message:
+      "Posted to the team chat when your turn ends; every member you mentioned and may reach is told. End your turn unless you have more to do.",
+  };
+});
+
 /**
  * How long team_silent holds its answer in a team member's session: the team chat ends the turn
  * on the call, so the harness has no result to give the model for another step. Under MCP client
@@ -526,6 +563,7 @@ const cancel = Effect.fn("team.cancel")(function* (input: {
 
 const handlers = {
   team_handoff: McpToolAccess.actsAsCaller(handoff),
+  team_send: McpToolAccess.actsAsCaller(send),
   team_silent: McpToolAccess.actsAsCaller(silent),
   team_cancel: McpToolAccess.actsAsCaller(cancel),
   team_queue_add: McpToolAccess.actsAsCaller((input) =>

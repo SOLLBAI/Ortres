@@ -52,6 +52,8 @@ export interface WorkspaceAgent {
   readonly pendingReplies?: ReadonlyArray<{
     readonly fromName: string;
     readonly text: string;
+    /** The chat message it came in, so the member can answer it with team_send's `reply`. */
+    readonly messageId?: string;
     /** It reached this member as an @mention, not as a reply to work it handed out. */
     readonly mention?: { readonly depth: number };
   }>;

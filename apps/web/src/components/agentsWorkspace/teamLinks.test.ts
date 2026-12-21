@@ -1,3 +1,4 @@
+import { teamMessageRef } from "@ortres/shared/teamWork";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -157,9 +158,11 @@ describe("talking along workflow links", () => {
     expect(reply).toMatchObject({ senderId: "three", recipientId: "two", replyToId: "req-3" });
     expect(reply?.kind).toBeUndefined();
     const asker = done.agents.find((agent) => agent.id === "two")!;
-    expect(asker.pendingReplies).toEqual([{ fromName: "3", text: "Tests written: 4 passing." }]);
+    expect(asker.pendingReplies).toEqual([
+      { fromName: "3", text: "Tests written: 4 passing.", messageId: reply!.id },
+    ]);
     expect(repliesTurnText(asker.pendingReplies, "next question")).toBe(
-      "[Replies to you in the team chat since your last turn]\n\n@3:\nTests written: 4 passing.\n\nnext question",
+      `[Replies to you in the team chat since your last turn]\n\n#${teamMessageRef(reply!.id)} @3:\nTests written: 4 passing.\n\nnext question`,
     );
 
     // Its next request hears them and clears the inbox.
