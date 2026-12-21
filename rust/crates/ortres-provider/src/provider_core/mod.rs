@@ -1,4 +1,5 @@
 pub mod client;
+pub mod selection_transition;
 pub mod server_adapter_driver;
 pub mod server_app_context;
 pub mod server_compatibility;
@@ -11,6 +12,7 @@ pub mod server_maintenance;
 pub mod server_mcp_scope;
 pub mod server_mcp_tool_profile;
 pub mod server_model_catalog;
+pub mod server_provider_adapter;
 pub mod server_provider_auth_flow;
 pub mod server_provider_continuation_requests;
 pub mod server_provider_event_loggers;

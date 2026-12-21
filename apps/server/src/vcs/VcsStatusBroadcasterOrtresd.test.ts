@@ -70,6 +70,7 @@ const layerOrtresd = (handlers: BranchHandlers) =>
         "internal.vcs.refreshPullRequestStatus": () => Effect.die(deferral),
         "internal.vcs.refreshAfterCheckout": () =>
           handlers.refreshAfterCheckout ?? Effect.die(deferral),
+        "internal.lifecycle.publish": () => Effect.succeed(null),
         "internal.vcs.nodeRequests": () => Stream.never,
         "internal.vcs.answer": () => Effect.succeed(null),
       }),

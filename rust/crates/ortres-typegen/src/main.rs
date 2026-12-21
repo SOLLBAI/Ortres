@@ -56,6 +56,10 @@ fn main() -> Result<ExitCode> {
         entries.sort();
         let module_name = module_file(module);
         let standalone = (module == &"server").then(|| rust.join("schema/types"));
+        // Standalone schemas live under `schema/types/<module>/` and generate
+        // into that module only, so server and preview types never mix.
+        let standalone = matches!(*module, "server" | "preview")
+            .then(|| rust.join(format!("schema/types/{module_name}")));
         let generated =
             generate(&rust, &entries, standalone.as_deref()).with_context(|| module.to_string())?;
         files.push((out.join(format!("{module_name}.rs")), generated.code));
@@ -275,6 +279,7 @@ fn generate(rust: &Path, methods: &[(String, bool)], standalone: Option<&Path>) 
         .flat_map(|found| found.types.iter().cloned())
         .collect();
     // Standalone named schemas (`schema/types/<Name>.json`): each file stem is the type name.
+    // Standalone named schemas (`schema/types/<module>/<Name>.json`): each file stem is the type name.
     if let Some(dir) = standalone
         && dir.exists()
     {

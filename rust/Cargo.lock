@@ -1291,6 +1291,8 @@ checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -1830,6 +1832,7 @@ name = "ortres-orchestration"
 version = "0.1.0"
 dependencies = [
  "futures",
+ "ortres-client",
  "ortres-shared",
  "ortres-store",
  "pretty_assertions",
@@ -1949,6 +1952,7 @@ dependencies = [
  "axum",
  "fff-search",
  "futures",
+ "getrandom 0.3.4",
  "hex",
  "hmac",
  "icu_collator",
