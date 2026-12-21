@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+#![allow(clippy::type_complexity)]
 
 //! Port of `apps/server/src/orchestration-v2/CommandOutputHub.ts` (307 lines).
 //!
@@ -15,18 +16,25 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use ortres_client::terminal_output::{
-    TERMINAL_OUTPUT_TAIL_CHARS, TerminalOutputState, append_terminal_output,
-    empty_terminal_output, normalize_terminal_output, terminal_output_resume_text,
+use ortres_client::command_output::{
+    TERMINAL_OUTPUT_TAIL_CHARS, TerminalOutputState, append_terminal_output, empty_terminal_output,
+    normalize_terminal_output, terminal_output_resume_text,
 };
 
-/// Output bypasses orchestration events; expanded rows receive tails, coalesced appends, then persisted output.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+// Output bypasses orchestration events; expanded rows receive tails, coalesced appends, then persisted output.
 
 /// Fastest a subscriber receives frames while output flows.
 pub const COMMAND_OUTPUT_FRAME_INTERVAL_MS: u64 = 100;
@@ -41,7 +49,7 @@ pub const MAX_FINISHED_COMMANDS: usize = 16;
 pub const MAX_FINAL_SOURCE_CHARS: usize = TERMINAL_OUTPUT_TAIL_CHARS * 4;
 
 /// `Subscriber` (lines 43–49).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Subscriber {
     pub pending_append: String,
     pub needs_replace: bool,
@@ -174,6 +182,9 @@ impl<V> OrderedMap<V> {
     pub fn len(&self) -> usize {
         self.entries.len()
     }
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
     pub fn keys(&self) -> impl Iterator<Item = &String> {
         self.entries.iter().map(|(key, _)| key)
     }
@@ -191,14 +202,15 @@ pub fn set_bounded<V: Clone>(
     key: &str,
     value: V,
     max: usize,
-    on_evict: &dyn Fn(&str),
+    mut on_evict: impl FnMut(&str),
 ) {
     map.remove(key);
     map.insert(key.to_string(), value);
     if map.len() <= max {
         return;
     }
-    if let Some(oldest) = map.keys().next().cloned() {
+    let oldest = map.keys().next().cloned();
+    if let Some(oldest) = oldest {
         map.remove(&oldest);
         on_evict(&oldest);
     }
@@ -221,18 +233,15 @@ pub struct HubDeps {
         dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<i64, String>> + Send>> + Send + Sync,
     >,
     pub stream_turn_item_updates: Arc<
-        dyn Fn(
-                String,
-                i64,
-                String,
-            ) -> Pin<Box<dyn Future<Output = Vec<TurnItem>> + Send>>
+        dyn Fn(String, i64, String) -> Pin<Box<dyn Future<Output = Vec<TurnItem>> + Send>>
             + Send
             + Sync,
     >,
     pub get_turn_item: Arc<
         dyn Fn(
                 CommandOutputTarget,
-            ) -> Pin<Box<dyn Future<Output = Result<Option<TurnItem>, String>> + Send>>
+            )
+                -> Pin<Box<dyn Future<Output = Result<Option<TurnItem>, String>> + Send>>
             + Send
             + Sync,
     >,
@@ -267,8 +276,7 @@ pub struct CommandOutputHub {
     deps: Arc<HubDeps>,
     tails: Arc<Mutex<OrderedMap<TerminalOutputState>>>,
     finished: Arc<Mutex<OrderedMap<TerminalOutputState>>>,
-    subscribers:
-        Arc<Mutex<HashMap<String, Arc<Mutex<Vec<Arc<Mutex<SubscriberState>>>>>>>>>,
+    subscribers: Arc<Mutex<HashMap<String, Arc<Mutex<Vec<Arc<Mutex<SubscriberState>>>>>>>>,
 }
 
 impl CommandOutputHub {
@@ -289,31 +297,27 @@ impl CommandOutputHub {
 
     fn wake_all(&self, key: &str, chunk: &str) {
         let subscribers = {
-            let guard = self.subscribers.lock().expect("subscribers lock");
+            let guard = lock(&self.subscribers);
             guard
                 .get(key)
-                .map(|list| list.lock().expect("subscriber list").clone())
+                .map(|list| lock(list).clone())
                 .unwrap_or_default()
         };
         for subscriber in &subscribers {
             {
-                let mut state = subscriber.lock().expect("subscriber lock");
+                let mut state = lock(subscriber);
                 if !state.inner.needs_replace {
                     state.inner.pending_append.push_str(chunk);
-                    if state.inner.pending_append.chars().count() > COMMAND_OUTPUT_MAX_APPEND_CHARS {
+                    if state.inner.pending_append.chars().count() > COMMAND_OUTPUT_MAX_APPEND_CHARS
+                    {
                         state.inner.needs_replace = true;
                         state.inner.overflowed = true;
                         state.inner.pending_append.clear();
                     }
                 }
             }
-            let wake = subscriber
-                .lock()
-                .expect("subscriber lock")
-                .inner
-                .wake
-                .clone();
-            wake.notify_waiters();
+            let wake = lock(subscriber).inner.wake.clone();
+            wake.notify_one();
         }
     }
 
@@ -324,28 +328,34 @@ impl CommandOutputHub {
         }
         let key = command_key(&input.target);
         {
-            let mut tails = self.tails.lock().expect("tails lock");
+            let mut tails = lock(&self.tails);
             let current = tails
                 .get(&key)
                 .cloned()
                 .unwrap_or_else(empty_terminal_output);
-            let tail = append_terminal_output(current, &input.chunk);
+            let tail = append_terminal_output(&current, &input.chunk, TERMINAL_OUTPUT_TAIL_CHARS);
             let subscribers = Arc::clone(&self.subscribers);
-            set_bounded(&mut tails, &key, tail, MAX_LIVE_COMMANDS, &move |oldest: &str| {
-                // Eviction invalidates viewers' state; resync on their next frame.
-                let affected = {
-                    let guard = subscribers.lock().expect("subscribers lock");
-                    guard
-                        .get(oldest)
-                        .map(|list| list.lock().expect("subscriber list").clone())
-                        .unwrap_or_default()
-                };
-                for subscriber in &affected {
-                    let mut state = subscriber.lock().expect("subscriber lock");
-                    state.inner.needs_replace = true;
-                    state.inner.pending_append.clear();
-                }
-            });
+            set_bounded(
+                &mut tails,
+                &key,
+                tail,
+                MAX_LIVE_COMMANDS,
+                move |oldest: &str| {
+                    // Eviction invalidates viewers' state; resync on their next frame.
+                    let affected = {
+                        let guard = lock(&subscribers);
+                        guard
+                            .get(oldest)
+                            .map(|list| lock(list).clone())
+                            .unwrap_or_default()
+                    };
+                    for subscriber in &affected {
+                        let mut state = lock(subscriber);
+                        state.inner.needs_replace = true;
+                        state.inner.pending_append.clear();
+                    }
+                },
+            );
         }
         self.wake_all(&key, &input.chunk);
     }
@@ -353,29 +363,19 @@ impl CommandOutputHub {
     /// `finish` (lines 145–152).
     pub fn finish(&self, target: &CommandOutputTarget) {
         let key = command_key(target);
-        let mut tails = self.tails.lock().expect("tails lock");
+        let mut tails = lock(&self.tails);
         let Some(tail) = tails.get(&key).cloned() else {
             return;
         };
         tails.remove(&key);
         drop(tails);
-        let mut finished = self.finished.lock().expect("finished lock");
-        set_bounded(&mut finished, &key, tail, MAX_FINISHED_COMMANDS, &|_| {});
+        let mut finished = lock(&self.finished);
+        set_bounded(&mut finished, &key, tail, MAX_FINISHED_COMMANDS, |_| {});
     }
 
     fn tail_for(&self, key: &str) -> Option<TerminalOutputState> {
-        self.tails
-            .lock()
-            .expect("tails lock")
-            .get(key)
-            .cloned()
-            .or_else(|| {
-                self.finished
-                    .lock()
-                    .expect("finished lock")
-                    .get(key)
-                    .cloned()
-            })
+        let tail = lock(&self.tails).get(key).cloned();
+        tail.or_else(|| lock(&self.finished).get(key).cloned())
     }
 
     /// `subscribe` (lines 154–298): yields frames until the command settles.
@@ -388,25 +388,22 @@ impl CommandOutputHub {
             inner: Subscriber::new(),
         }));
         {
-            let mut subscribers = self.subscribers.lock().expect("subscribers lock");
-            subscribers
-                .entry(key.clone())
-                .or_default()
-                .lock()
-                .expect("subscriber list")
-                .push(Arc::clone(&subscriber));
+            let mut subscribers = lock(&self.subscribers);
+            let list = subscribers.entry(key.clone()).or_default();
+            lock(list).push(Arc::clone(&subscriber));
         }
         let cleanup = {
             let subscribers = Arc::clone(&self.subscribers);
             let key = key.clone();
             let subscriber = Arc::clone(&subscriber);
             move || {
-                let mut guard = subscribers.lock().expect("subscribers lock");
+                let mut guard = lock(&subscribers);
                 if let Some(list) = guard.get(&key) {
-                    list.lock()
-                        .expect("subscriber list")
-                        .retain(|entry| !Arc::ptr_eq(entry, &subscriber));
-                    let empty = list.lock().expect("subscriber list").is_empty();
+                    let empty = {
+                        let mut entries = lock(list);
+                        entries.retain(|entry| !Arc::ptr_eq(entry, &subscriber));
+                        entries.is_empty()
+                    };
                     if empty {
                         guard.remove(&key);
                     }
@@ -427,10 +424,10 @@ impl CommandOutputHub {
         // Persisted items provide settlement and final output; snapshot-only providers (ACP, Pi) also stream here.
         let mut snapshot_output: Option<String> = None;
         let mut settled: Option<TurnItem> = None;
-        let mut observe = |item: Option<&TurnItem>,
-                           snapshot_output: &mut Option<String>,
-                           settled: &mut Option<TurnItem>,
-                           subscriber: &Arc<Mutex<SubscriberState>>|
+        let observe = |item: Option<&TurnItem>,
+                       snapshot_output: &mut Option<String>,
+                       settled: &mut Option<TurnItem>,
+                       subscriber: &Arc<Mutex<SubscriberState>>|
          -> bool {
             let Some(item) = item else {
                 return false;
@@ -445,9 +442,9 @@ impl CommandOutputHub {
             } else {
                 return false;
             }
-            let mut state = subscriber.lock().expect("subscriber lock");
+            let mut state = lock(subscriber);
             state.inner.needs_replace = true;
-            state.inner.wake.notify_waiters();
+            state.inner.wake.notify_one();
             true
         };
 
@@ -488,30 +485,15 @@ impl CommandOutputHub {
                 "No such command.",
             ));
         };
-        observe(
-            Some(&item),
-            &mut snapshot_output,
-            &mut settled,
-            subscriber,
-        );
-        subscriber
-            .lock()
-            .expect("subscriber lock")
-            .inner
-            .wake
-            .notify_waiters();
+        observe(Some(&item), &mut snapshot_output, &mut settled, subscriber);
+        lock(subscriber).inner.wake.notify_one();
 
         let mut frames: Vec<CommandOutputFrame> = Vec::new();
         let mut last_frame_at: Option<i64> = None;
         let mut throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
 
         loop {
-            let wake = subscriber
-                .lock()
-                .expect("subscriber lock")
-                .inner
-                .wake
-                .clone();
+            let wake = lock(subscriber).inner.wake.clone();
             wake.notified().await;
             let now = (self.deps.now_ms)();
             if let Some(last) = last_frame_at
@@ -545,14 +527,10 @@ impl CommandOutputHub {
                 }
                 break;
             }
-            let needs_replace = subscriber
-                .lock()
-                .expect("subscriber lock")
-                .inner
-                .needs_replace;
+            let needs_replace = lock(subscriber).inner.needs_replace;
             if needs_replace || tail.is_none() {
                 let overflowed_now = {
-                    let mut state = subscriber.lock().expect("subscriber lock");
+                    let mut state = lock(subscriber);
                     let overflowed = state.inner.overflowed;
                     state.inner.needs_replace = false;
                     state.inner.overflowed = false;
@@ -584,7 +562,7 @@ impl CommandOutputHub {
                 continue;
             }
             let text = {
-                let mut state = subscriber.lock().expect("subscriber lock");
+                let mut state = lock(subscriber);
                 std::mem::take(&mut state.inner.pending_append)
             };
             if text.is_empty() {
@@ -622,10 +600,7 @@ fn command_output_error(
 
 pub fn is_work_active(status: &str) -> bool {
     // isOrchestrationV2WorkActive (contracts): only settled statuses are inactive.
-    !matches!(
-        status,
-        "completed" | "failed" | "cancelled" | "interrupted"
-    )
+    !matches!(status, "completed" | "failed" | "cancelled" | "interrupted")
 }
 
 #[cfg(test)]
@@ -675,10 +650,10 @@ mod tests {
 
         let mut map: OrderedMap<i64> = OrderedMap::new();
         let mut evicted: Vec<String> = Vec::new();
-        set_bounded(&mut map, "a", 1, 2, &|key| evicted.push(key.to_string()));
-        set_bounded(&mut map, "b", 2, 2, &|key| evicted.push(key.to_string()));
-        set_bounded(&mut map, "a", 3, 2, &|key| evicted.push(key.to_string()));
-        set_bounded(&mut map, "c", 4, 2, &|key| evicted.push(key.to_string()));
+        set_bounded(&mut map, "a", 1, 2, |key| evicted.push(key.to_string()));
+        set_bounded(&mut map, "b", 2, 2, |key| evicted.push(key.to_string()));
+        set_bounded(&mut map, "a", 3, 2, |key| evicted.push(key.to_string()));
+        set_bounded(&mut map, "c", 4, 2, |key| evicted.push(key.to_string()));
         assert_eq!(map.len(), 2);
         assert_eq!(map.get("a"), Some(&3));
         assert_eq!(map.get("b"), None);
@@ -696,7 +671,11 @@ mod tests {
         let huge = format!("{}\n{}", "x".repeat(300_000), "tail-content");
         let (text, truncated) = persisted_command_output(Some(&huge));
         assert!(truncated);
-        assert!(text.ends_with("tail-content"), "{}…", &text[text.len() - 20..]);
+        assert!(
+            text.ends_with("tail-content"),
+            "{}…",
+            &text[text.len() - 20..]
+        );
         assert!(!text.starts_with("xxxx"), "newline cut happened");
     }
 
@@ -752,9 +731,7 @@ mod tests {
         let frames = hub.subscribe(target()).await.expect("frames");
         assert_eq!(frames.len(), 1);
         match &frames[0] {
-            CommandOutputFrame::Replace {
-                text, running, ..
-            } => {
+            CommandOutputFrame::Replace { text, running, .. } => {
                 assert_eq!(text, "done\n");
                 assert!(!running);
             }
@@ -771,7 +748,9 @@ mod tests {
         })
         .await;
         hub.finish(&target());
-        let tail = hub.tail_for(&command_key(&target())).expect("finished tail");
+        let tail = hub
+            .tail_for(&command_key(&target()))
+            .expect("finished tail");
         assert!(tail.text.contains("partial"));
         assert!(is_work_active("running"));
         assert!(!is_work_active("completed"));
