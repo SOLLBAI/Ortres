@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+#![allow(clippy::type_complexity)]
 
 //! Port of `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts` lines 606–1093 (part 3 of 5).
 //!
@@ -19,13 +20,30 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::{
-    ACP_REGISTRY_URL, AcpRegistryAgent, AcpRegistryError, AcpRegistryErrorReason, MAX_REGISTRY_BYTES,
-    decode_json, decode_registry_agent, decode_registry_index_envelope, https_url,
+    ACP_REGISTRY_URL, AcpRegistryAgent, AcpRegistryError, MAX_REGISTRY_BYTES, decode_json,
+    decode_registry_agent, decode_registry_index_envelope, https_url,
 };
+
+/// `AcpRegistryErrorReason` literals used by this slice (part 1 keeps `reason` as the wire string).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcpRegistryErrorReason {
+    RegistryUnavailable,
+    InstallFailed,
+    ArchiveInvalid,
+}
+
+impl AcpRegistryErrorReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RegistryUnavailable => "registry_unavailable",
+            Self::InstallFailed => "install_failed",
+            Self::ArchiveInvalid => "archive_invalid",
+        }
+    }
+}
 
 /// `validateArchiveEntries` (lines 606–612).
 pub fn validate_archive_entries(output: &str) -> bool {
@@ -57,7 +75,7 @@ impl ArchiveKind {
         }
     }
 
-    pub fn from_str(value: &str) -> Option<Self> {
+    pub fn from_name(value: &str) -> Option<Self> {
         Some(match value {
             "raw" => Self::Raw,
             "tar_bz2" => Self::TarBz2,
@@ -123,7 +141,12 @@ pub fn search_rank(agent: &AcpRegistryAgent, query: &str) -> Option<i64> {
     }
     let id = agent.id.to_lowercase();
     let name = agent.name.to_lowercase();
-    let authors = agent.authors.clone().unwrap_or_default().join(" ").to_lowercase();
+    let authors = agent
+        .authors
+        .clone()
+        .unwrap_or_default()
+        .join(" ")
+        .to_lowercase();
     let description = agent.description.to_lowercase();
     let terms: Vec<&str> = normalized.split_whitespace().collect();
     if id == normalized || name == normalized {
@@ -143,7 +166,10 @@ pub fn search_rank(agent: &AcpRegistryAgent, query: &str) -> Option<i64> {
     {
         return Some(20);
     }
-    if terms.iter().all(|term| id.contains(term) || name.contains(term)) {
+    if terms
+        .iter()
+        .all(|term| id.contains(term) || name.contains(term))
+    {
         return Some(30);
     }
     if terms.iter().all(|term| authors.contains(term)) {
@@ -168,8 +194,35 @@ pub struct AcpRegistryCatalogOptions {
 /// `AcpRegistryIndex` (`decodeRegistryText` return).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AcpRegistryIndex {
-    pub version: i64,
+    pub version: String,
     pub agents: Vec<AcpRegistryAgent>,
+}
+
+/// copied from part 2 (`normalizeRegistryCommandPath`, lines 592-604).
+pub fn normalize_registry_command_path(command: &str) -> Option<Vec<String>> {
+    let trimmed = command.trim();
+    let normalized = trimmed.replace('\\', "/");
+    let normalized = normalized
+        .strip_prefix("./")
+        .map(str::to_string)
+        .unwrap_or(normalized);
+    let segments: Vec<String> = normalized
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_string)
+        .collect();
+    if segments.is_empty()
+        || normalized.starts_with('/')
+        || (normalized.len() >= 2
+            && normalized.as_bytes()[0].is_ascii_alphabetic()
+            && normalized.as_bytes()[1] == b':')
+        || segments
+            .iter()
+            .any(|segment| segment == "." || segment == "..")
+    {
+        return None;
+    }
+    Some(segments)
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -180,7 +233,9 @@ pub fn sha256_hex(data: &[u8]) -> String {
 /// Filesystem slice for the catalog (`FileSystem` + `Path` surfaces this slice uses).
 pub struct CatalogFsDeps {
     pub read_file_string: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync,
+        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
+            + Send
+            + Sync,
     >,
     pub read_directory: Arc<
         dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>>
@@ -206,20 +261,23 @@ pub struct CatalogFsDeps {
             + Send
             + Sync,
     >,
-    pub read_link: Arc<
-        dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync,
-    >,
+    pub read_link:
+        Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync>,
 }
 
 /// HTTP slice (`HttpClient.execute` equivalent).
 pub type HttpGetFn = Arc<
-    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<HttpResponse, String>> + Send>> + Send + Sync,
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<HttpResponse, String>> + Send>>
+        + Send
+        + Sync,
 >;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HttpResponse {
     pub status: u16,
-    pub body: Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<Vec<u8>, String>> + Send>> + Send + Sync>,
+    pub body: Arc<
+        dyn Fn() -> Pin<Box<dyn Future<Output = Result<Vec<u8>, String>> + Send>> + Send + Sync,
+    >,
 }
 
 /// Spawner slice (`ChildProcessSpawner.spawn` equivalent).
@@ -230,7 +288,12 @@ pub struct CommandOutput {
 }
 
 pub type SpawnFn = Arc<
-    dyn Fn(String, Vec<String>, Option<String>, Option<HashMap<String, String>>) -> Pin<Box<dyn Future<Output = Result<CommandOutput, String>> + Send>>
+    dyn Fn(
+            String,
+            Vec<String>,
+            Option<String>,
+            Option<HashMap<String, String>>,
+        ) -> Pin<Box<dyn Future<Output = Result<CommandOutput, String>> + Send>>
         + Send
         + Sync,
 >;
@@ -242,9 +305,11 @@ pub struct MakeCatalogDeps {
     pub platform: String,
     pub architecture: String,
     pub host_environment: HashMap<String, String>,
-    pub resolve_executable: Arc<dyn Fn(&str, &str, &HashMap<String, String>) -> Option<String> + Send + Sync>,
+    pub resolve_executable:
+        Arc<dyn Fn(&str, &str, &HashMap<String, String>) -> Option<String> + Send + Sync>,
     pub extension_location: Arc<dyn Fn(&str) -> Option<ExtensionLocation> + Send + Sync>,
-    pub updated_extension_binary_candidates: Arc<dyn Fn(&str, &[String]) -> Vec<String> + Send + Sync>,
+    pub updated_extension_binary_candidates:
+        Arc<dyn Fn(&str, &[String]) -> Vec<String> + Send + Sync>,
     pub now_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
     pub now_iso: Arc<dyn Fn() -> String + Send + Sync>,
     pub fs: Arc<CatalogFsDeps>,
@@ -277,29 +342,34 @@ pub struct AcpRegistryCatalogService {
     pub spawn: SpawnFn,
 }
 
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const REGISTRY_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub const REGISTRY_SEARCH_MAX_AGE_MS: i64 = 5 * 60 * 1_000;
 pub const MAX_COMMAND_OUTPUT_BYTES: usize = 1024 * 1024;
 pub const MAX_COMMAND_ERROR_TAIL_CHARS: usize = 4_000;
 
-pub fn registry_error(reason: AcpRegistryErrorReason, detail: impl Into<String>) -> AcpRegistryError {
+pub fn registry_error(
+    reason: AcpRegistryErrorReason,
+    detail: impl Into<String>,
+) -> AcpRegistryError {
     AcpRegistryError {
-        reason,
+        reason: reason.as_str().to_string(),
         detail: detail.into(),
-        cause: None,
     }
 }
 
 pub fn registry_error_with_cause(
     reason: AcpRegistryErrorReason,
     detail: impl Into<String>,
-    cause: impl Into<String>,
+    _cause: impl Into<String>,
 ) -> AcpRegistryError {
-    AcpRegistryError {
-        reason,
-        detail: detail.into(),
-        cause: Some(cause.into()),
-    }
+    registry_error(reason, detail)
+}
+
+fn lock_mutex<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl AcpRegistryCatalogService {
@@ -324,11 +394,7 @@ impl AcpRegistryCatalogService {
         let agent_install_root: Arc<dyn Fn(&AcpRegistryAgent) -> String + Send + Sync> = {
             let installs = installs_directory.clone();
             Arc::new(move |agent: &AcpRegistryAgent| {
-                join_path(&[
-                    &installs,
-                    &agent.id,
-                    &encode_uri_component(&agent.version),
-                ])
+                join_path(&[&installs, &agent.id, &encode_uri_component(&agent.version)])
             })
         };
         let package_install_root: Arc<dyn Fn(&AcpRegistryAgent, &str) -> String + Send + Sync> = {
@@ -336,7 +402,11 @@ impl AcpRegistryCatalogService {
             Arc::new(move |agent: &AcpRegistryAgent, distribution: &str| {
                 join_path(&[
                     &agent_install_root(agent),
-                    if distribution == "npx" { "npm" } else { "python" },
+                    if distribution == "npx" {
+                        "npm"
+                    } else {
+                        "python"
+                    },
                 ])
             })
         };
@@ -403,7 +473,7 @@ impl AcpRegistryCatalogService {
         for entry in entries {
             let path = join_path(&[&parent, &entry]);
             if (self.deps.fs.remove)(path.clone(), true).await.is_err() {
-                tracing::warn!("Could not remove leftover ACP agent temp files.");
+                eprintln!("Could not remove leftover ACP agent temp files.");
             }
         }
     }
@@ -443,24 +513,19 @@ impl AcpRegistryCatalogService {
         is_absolute_path(command)
     }
 
-    pub fn with_install_permit<'a>(
-        &'a self,
-        agent_id: &'a str,
-    ) -> impl std::future::Future<Output = tokio::sync::SemaphorePermit<'a>> + Send + 'a {
-        async move {
-            let semaphore = {
-                let mut permits = self.install_permits.lock().expect("permits lock");
+    pub async fn with_install_permit(
+        &self,
+        agent_id: &str,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, tokio::sync::AcquireError> {
+        let semaphore = {
+            let mut permits = lock_mutex(&self.install_permits);
+            Arc::clone(
                 permits
                     .entry(agent_id.to_string())
-                    .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(1)))
-                    .clone()
-            };
-            // Leak the Arc so the permit's lifetime ties to `self`'s semaphore map via the guard below.
-            // SAFETY of the workaround is avoided by leaking only for the call duration through Box::leak on the Arc.
-            let leaked: &'static tokio::sync::Semaphore = Box::leak(Box::new((*semaphore).clone()));
-            let _ = leaked;
-            semaphore.acquire_owned().await.expect("permit")
-        }
+                    .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(1))),
+            )
+        };
+        semaphore.acquire_owned().await
     }
 
     /// `reservePreparedBinary` (lines 820–829).
@@ -468,10 +533,7 @@ impl AcpRegistryCatalogService {
         let now = (self.deps.now_ms)();
         if let Ok(mut reservations) = self.prepared_binary_reservations.lock() {
             reservations.retain(|_, expires_at| *expires_at > now);
-            reservations.insert(
-                agent_id.to_string(),
-                now + PREPARED_BINARY_RESERVATION_MS,
-            );
+            reservations.insert(agent_id.to_string(), now + PREPARED_BINARY_RESERVATION_MS);
         }
     }
 
@@ -500,36 +562,37 @@ impl AcpRegistryCatalogService {
 
     /// `assertHttpsUrl` (lines 855–864).
     pub fn assert_https_url(&self, value: &str, detail: &str) -> Result<String, AcpRegistryError> {
-        https_url(value)
-            .map(|_| value.to_string())
-            .map_err(|_| registry_error(AcpRegistryErrorReason::RegistryUnavailable, detail.to_string()))
+        https_url(value).map(|_| value.to_string()).map_err(|_| {
+            registry_error(
+                AcpRegistryErrorReason::RegistryUnavailable,
+                detail.to_string(),
+            )
+        })
     }
 
     /// `decodeRegistryText` (lines 866–898).
     pub fn decode_registry_text(&self, text: &str) -> Result<AcpRegistryIndex, AcpRegistryError> {
-        let decoded = decode_json(text).map_err(|cause| {
-            registry_error_with_cause(
+        let decoded = decode_json(text).ok_or_else(|| {
+            registry_error(
                 AcpRegistryErrorReason::RegistryUnavailable,
                 "ACP Registry returned invalid JSON.",
-                cause.to_string(),
             )
         })?;
-        let envelope = decode_registry_index_envelope(&decoded).map_err(|cause| {
-            registry_error_with_cause(
+        let envelope = decode_registry_index_envelope(&decoded).ok_or_else(|| {
+            registry_error(
                 AcpRegistryErrorReason::RegistryUnavailable,
                 "ACP Registry returned an invalid index.",
-                cause.to_string(),
             )
         })?;
         let total = envelope.agents.len();
         let agents: Vec<AcpRegistryAgent> = envelope
             .agents
             .iter()
-            .filter_map(|candidate| decode_registry_agent(candidate))
+            .filter_map(decode_registry_agent)
             .collect();
         let discarded = total - agents.len();
         if discarded > 0 {
-            tracing::warn!(discarded, "ignored invalid ACP Registry entries");
+            eprintln!("ignored invalid ACP Registry entries: {discarded}");
         }
         Ok(AcpRegistryIndex {
             version: envelope.version,
@@ -560,11 +623,7 @@ impl AcpRegistryCatalogService {
                 text,
             )
             .map_err(|error| error.to_string())?;
-            (self.deps.fs.rename)(
-                temporary_path.clone(),
-                self.registry_cache_path.clone(),
-            )
-            .await
+            (self.deps.fs.rename)(temporary_path.clone(), self.registry_cache_path.clone()).await
         };
         let _ = write.await;
         let _ = (self.deps.fs.remove)(temporary_path, false).await;
@@ -647,10 +706,15 @@ impl AcpRegistryCatalogService {
 
     /// `refreshRegistry` (lines 982–1009).
     pub async fn refresh_registry(&self) -> Result<AcpRegistryIndex, AcpRegistryError> {
-        let observed_revision = self.registry_revision.lock().expect("lock").clone();
-        let _permit = self.registry_semaphore.acquire().await.expect("semaphore");
-        let current_revision = *self.registry_revision.lock().expect("lock");
-        if let Some(current) = self.registry_ref.lock().expect("lock").clone()
+        let observed_revision = *lock_mutex(&self.registry_revision);
+        let _permit = self.registry_semaphore.acquire().await.map_err(|_| {
+            registry_error(
+                AcpRegistryErrorReason::RegistryUnavailable,
+                "ACP Registry returned an invalid index.",
+            )
+        })?;
+        let current_revision = *lock_mutex(&self.registry_revision);
+        if let Some(current) = lock_mutex(&self.registry_ref).clone()
             && current_revision != observed_revision
         {
             return Ok(current);
@@ -663,17 +727,20 @@ impl AcpRegistryCatalogService {
             },
         };
         let (registry, fetched) = outcome?;
-        *self.registry_ref.lock().expect("lock") = Some(registry.clone());
-        *self.registry_fetched_at_ms.lock().expect("lock") =
-            if fetched { Some((self.deps.now_ms)()) } else { None };
-        *self.registry_revision.lock().expect("lock") += 1;
+        *lock_mutex(&self.registry_ref) = Some(registry.clone());
+        *lock_mutex(&self.registry_fetched_at_ms) = if fetched {
+            Some((self.deps.now_ms)())
+        } else {
+            None
+        };
+        *lock_mutex(&self.registry_revision) += 1;
         Ok(registry)
     }
 
     /// `recentRegistry` (lines 1011–1025).
     pub async fn recent_registry(&self) -> Result<AcpRegistryIndex, AcpRegistryError> {
-        let current = self.registry_ref.lock().expect("lock").clone();
-        let fetched_at_ms = *self.registry_fetched_at_ms.lock().expect("lock");
+        let current = lock_mutex(&self.registry_ref).clone();
+        let fetched_at_ms = *lock_mutex(&self.registry_fetched_at_ms);
         let now = (self.deps.now_ms)();
         // A clock moved back makes the stamp untrustworthy, so it counts as stale.
         if let (Some(current), Some(fetched)) = (current, fetched_at_ms)
@@ -687,17 +754,18 @@ impl AcpRegistryCatalogService {
 
     /// `loadRegistry` (lines 1027–1035).
     pub async fn load_registry(&self) -> Result<AcpRegistryIndex, AcpRegistryError> {
-        if let Some(current) = self.registry_ref.lock().expect("lock").clone() {
+        if let Some(current) = lock_mutex(&self.registry_ref).clone() {
             return Ok(current);
         }
         if let Some(cached) = self.read_cached_registry().await {
-            *self.registry_ref.lock().expect("lock") = Some(cached.clone());
+            *lock_mutex(&self.registry_ref) = Some(cached.clone());
             return Ok(cached);
         }
         self.refresh_registry().await
     }
 
     /// `runCommand` (lines 1037–1093): collects stdout (bounded), stderr tail, exit code.
+    #[allow(clippy::too_many_arguments)]
     pub async fn run_command(
         &self,
         command: &str,
@@ -716,7 +784,7 @@ impl AcpRegistryCatalogService {
             Some(resolved) => (resolved.clone(), args.to_vec()),
             None => (command.to_string(), args.to_vec()),
         };
-        let timeout_duration = timeout.unwrap_or_else(|| crate::provider_acp_registry::server_acp_registry_support::DEFAULT_TIMEOUT);
+        let timeout_duration = timeout.unwrap_or(DEFAULT_TIMEOUT);
         let run = (self.spawn)(
             resolved_command.clone(),
             resolved_args,
@@ -784,11 +852,16 @@ fn is_absolute_path(path: &str) -> bool {
         || path.starts_with("\\\\")
 }
 
+fn dirname_of(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(0) => "/",
+        Some(at) => &path[..at],
+        None => ".",
+    }
+}
+
 fn basename_of(path: &str) -> String {
-    path.rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
-        .to_string()
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
 }
 
 fn join_path(parts: &[&str]) -> String {
@@ -808,8 +881,18 @@ fn encode_uri_component(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*'
-            | b'\'' | b'(' | b')' => out.push(byte as char),
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -835,8 +918,14 @@ mod tests {
     #[test]
     fn archive_kinds_follow_the_url_suffix() {
         assert_eq!(archive_kind("https://x.test/a.tar.gz"), ArchiveKind::TarGz);
-        assert_eq!(archive_kind("https://x.test/a.TGZ?dl=1"), ArchiveKind::TarGz);
-        assert_eq!(archive_kind("https://x.test/a.tar.bz2"), ArchiveKind::TarBz2);
+        assert_eq!(
+            archive_kind("https://x.test/a.TGZ?dl=1"),
+            ArchiveKind::TarGz
+        );
+        assert_eq!(
+            archive_kind("https://x.test/a.tar.bz2"),
+            ArchiveKind::TarBz2
+        );
         assert_eq!(archive_kind("https://x.test/a.tbz2"), ArchiveKind::TarBz2);
         assert_eq!(archive_kind("https://x.test/a.zip"), ArchiveKind::Zip);
         assert_eq!(archive_kind("https://x.test/a.bin"), ArchiveKind::Raw);
@@ -880,8 +969,8 @@ mod tests {
     #[test]
     fn command_path_normalization_matches_part2_rules() {
         assert_eq!(
-            normalize_registry_command_path("bin/codex").as_deref(),
-            Some(vec!["bin", "codex"])
+            normalize_registry_command_path("bin/codex"),
+            Some(vec!["bin".to_string(), "codex".to_string()])
         );
         assert_eq!(normalize_registry_command_path("../escape"), None);
         assert_eq!(
@@ -901,9 +990,7 @@ mod tests {
                 Ok(HttpResponse {
                     status: 200,
                     body: Arc::new(|| {
-                        Box::pin(async {
-                            Ok(br#"{"version":1,"agents":[]}"#.to_vec())
-                        })
+                        Box::pin(async { Ok(br#"{"version":"1","agents":[]}"#.to_vec()) })
                     }),
                 })
             })
@@ -930,7 +1017,9 @@ mod tests {
             now_iso: Arc::new(|| "2026-01-01T00:00:00Z".to_string()),
             fs: Arc::new(CatalogFsDeps {
                 read_file_string: Arc::new(|path| {
-                    Box::pin(async move { std::fs::read_to_string(path).map_err(|e| e.to_string()) })
+                    Box::pin(
+                        async move { std::fs::read_to_string(path).map_err(|e| e.to_string()) },
+                    )
                 }),
                 read_directory: Arc::new(|dir| {
                     Box::pin(async move {
@@ -965,9 +1054,12 @@ mod tests {
                     })
                 }),
                 make_temp_directory: Arc::new(|dir, prefix| {
+                    let prefix = prefix.to_string();
                     Box::pin(async move {
                         let candidate = format!("{dir}/{prefix}{}", std::process::id());
-                        std::fs::create_dir_all(&candidate).map(|_| candidate).map_err(|e| e.to_string())
+                        std::fs::create_dir_all(&candidate)
+                            .map(|_| candidate)
+                            .map_err(|e| e.to_string())
                     })
                 }),
                 read_link: Arc::new(|path| {
@@ -993,10 +1085,10 @@ mod tests {
         )
         .await;
         let registry = service.fetch_registry().await.expect("fetch");
-        assert_eq!(registry.version, 1);
+        assert_eq!(registry.version, "1");
         let cached_path = cache_dir.join("acp-registry/registry.json");
         assert!(cached_path.exists(), "cache written");
         let recent = service.recent_registry().await.expect("recent");
-        assert_eq!(recent.version, 1);
+        assert_eq!(recent.version, "1");
     }
 }
