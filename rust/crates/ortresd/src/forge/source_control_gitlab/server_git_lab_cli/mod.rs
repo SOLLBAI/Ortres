@@ -536,7 +536,7 @@ mod tests {
             namespace.message(),
             "GitLab CLI failed in createRepository: GitLab CLI returned invalid namespace JSON."
         );
-        let body = GitLabCliError::BodyRead(GitLabMergeRequestBodyReadError { context: context() });
+        let body = GitLabCliError::BodyRead(GitLabMergeRequestBodyReadError { context });
         assert_eq!(
             body.detail(),
             "The merge request description could not be read."
