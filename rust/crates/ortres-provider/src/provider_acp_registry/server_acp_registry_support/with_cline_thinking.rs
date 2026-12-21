@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::type_complexity)]
 
 //! Port of `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts` lines 2021–2286 (part 6 of 5).
 //!
@@ -48,26 +48,21 @@ pub fn resolve_acp_registry_distribution(
     preference: &str,
     platform_target: Option<&str>,
 ) -> Option<ResolvedAcpRegistryDistribution> {
-    let binary = super::resolve_acp_registry_platform_target_candidates(
-        platform_target.map(|target| match target {
-            "windows-aarch64" => "windows-aarch64",
-            "windows-x86_64" => "windows-x86_64",
-            "linux-x64" => "linux-x64",
-            "linux-aarch64" => "linux-aarch64",
-            "darwin-x64" => "darwin-x64",
-            "darwin-aarch64" => "darwin-aarch64",
-            other => other,
-        }),
-    )
-    .iter()
-    .find_map(|candidate| {
-        agent
-            .distribution
-            .binary
-            .as_ref()
-            .and_then(|binary| binary.get(*candidate))
-    })
-    .cloned();
+    let candidates = match platform_target {
+        None => Vec::new(),
+        Some("windows-aarch64") => vec!["windows-aarch64", "windows-x86_64"],
+        Some(target) => vec![target],
+    };
+    let binary = candidates
+        .iter()
+        .find_map(|candidate| {
+            agent
+                .distribution
+                .binary
+                .as_ref()
+                .and_then(|binary| binary.get(*candidate))
+        })
+        .cloned();
     let candidates: Vec<&str> = if preference == "auto" {
         vec!["binary", "npx", "uvx"]
     } else {
@@ -145,7 +140,11 @@ pub fn compatible_distribution(
             detail: format!(
                 "ACP Registry agent {} has no {} distribution for {platform}-{architecture}.",
                 agent.id,
-                if preference == "auto" { "compatible" } else { preference }
+                if preference == "auto" {
+                    "compatible"
+                } else {
+                    preference
+                }
             ),
         }
     })
@@ -248,7 +247,10 @@ pub struct PackageInstallReceipt {
 /// Injected slices for `resolveWithRegistry`/`resolve`.
 pub struct ResolveDeps {
     pub resolve_executable: Arc<
-        dyn Fn(String, HashMap<String, String>) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>
+        dyn Fn(
+                String,
+                HashMap<String, String>,
+            ) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>
             + Send
             + Sync,
     >,
@@ -258,22 +260,22 @@ pub struct ResolveDeps {
                 String,
                 String,
                 HashMap<String, String>,
-            ) -> Pin<Box<dyn Future<Output = Result<PackageInstallReceipt, AcpRegistryError>> + Send>>
-            + Send
+            ) -> Pin<
+                Box<dyn Future<Output = Result<PackageInstallReceipt, AcpRegistryError>> + Send>,
+            > + Send
             + Sync,
     >,
     pub install_binary: Arc<
         dyn Fn(
                 AcpRegistryAgent,
                 AcpRegistryBinaryTarget,
-            ) -> Pin<Box<dyn Future<Output = Result<String, AcpRegistryError>> + Send>>
+            )
+                -> Pin<Box<dyn Future<Output = Result<String, AcpRegistryError>> + Send>>
             + Send
             + Sync,
     >,
     pub with_install_permit: Arc<
-        dyn Fn(
-                String,
-            ) -> Pin<Box<dyn Future<Output = Result<(), AcpRegistryError>> + Send>>
+        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), AcpRegistryError>> + Send>>
             + Send
             + Sync,
     >,
@@ -282,15 +284,18 @@ pub struct ResolveDeps {
         dyn Fn(
                 String,
                 HashMap<String, String>,
-            ) -> Pin<Box<dyn Future<Output = Result<HashMap<String, String>, AcpRegistryError>> + Send>>
-            + Send
+            ) -> Pin<
+                Box<dyn Future<Output = Result<HashMap<String, String>, AcpRegistryError>> + Send>,
+            > + Send
             + Sync,
     >,
-    pub follow_updated_extension: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = String> + Send>> + Send + Sync,
-    >,
+    pub follow_updated_extension:
+        Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = String> + Send>> + Send + Sync>,
     pub resolve_m3_agent_host: Arc<
-        dyn Fn(AcpRegistrySettings, HashMap<String, String>) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>
+        dyn Fn(
+                AcpRegistrySettings,
+                HashMap<String, String>,
+            ) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>
             + Send
             + Sync,
     >,
@@ -366,14 +371,15 @@ pub async fn resolve_with_registry(
         architecture,
     )?;
 
-    let mut command: String;
+    let command: String;
     let mut args: Vec<String>;
     let mut command_bin_directory: Option<String> = None;
     let effective_environment = environment.unwrap_or_else(|| host_environment.clone());
     let command_override = settings.command_path.trim();
     if !command_override.is_empty() {
         let Some(resolved_override) =
-            (deps.resolve_executable)(command_override.to_string(), effective_environment.clone()).await
+            (deps.resolve_executable)(command_override.to_string(), effective_environment.clone())
+                .await
         else {
             return Err(AcpRegistryError {
                 reason: "runner_unavailable".to_string(),
@@ -398,7 +404,15 @@ pub async fn resolve_with_registry(
         args = distribution.args.clone();
         command_bin_directory = Some(installed.bin_directory);
     } else {
-        let target = distribution.binary_target.clone().expect("binary target");
+        let Some(target) = distribution.binary_target.clone() else {
+            return Err(AcpRegistryError {
+                reason: "unsupported_distribution".to_string(),
+                detail: format!(
+                    "ACP Registry agent {} has no binary distribution for {platform}-{architecture}.",
+                    agent.id
+                ),
+            });
+        };
         (deps.with_install_permit)(agent.id.clone()).await?;
         command = (deps.install_binary)(agent.clone(), target).await?;
         (deps.consume_prepared_binary_reservation)(&agent.id);
@@ -412,14 +426,11 @@ pub async fn resolve_with_registry(
         None => base_spawn_environment,
         Some(directory) => with_preferred_path(&base_spawn_environment, directory, platform),
     };
-    let spawn_environment = if runtime_temp_dir.is_some()
+    let spawn_environment = if let Some(runtime_temp_dir) = runtime_temp_dir
         && UNPACKING_AGENT_IDS.contains(&agent.id.as_str())
     {
-        (deps.acquire_runtime_temp_environment)(
-            runtime_temp_dir.expect("runtime temp").to_string(),
-            path_environment,
-        )
-        .await?
+        (deps.acquire_runtime_temp_environment)(runtime_temp_dir.to_string(), path_environment)
+            .await?
     } else {
         path_environment
     };
@@ -454,7 +465,12 @@ fn resolve_absolute_command(command: &str, platform: &str) -> String {
         return command.to_string();
     }
     let root = path_root(command);
-    format!("{}{}{}", resolve_path(&root), path_separator(platform), &command[root.len()..])
+    format!(
+        "{}{}{}",
+        resolve_path(&root),
+        path_separator(platform),
+        &command[root.len()..]
+    )
 }
 
 fn path_root(path: &str) -> String {
@@ -481,13 +497,17 @@ fn is_absolute_path(path: &str) -> bool {
 }
 
 fn resolve_path(path: &str) -> String {
-    use std::path::{Component, Path, PathBuf};
+    use std::path::{Path, PathBuf};
     let candidate = Path::new(path);
     if candidate.is_absolute() {
-        normalize_components(candidate).to_string_lossy().into_owned()
+        normalize_components(candidate)
+            .to_string_lossy()
+            .into_owned()
     } else {
         let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        normalize_components(&base.join(candidate)).to_string_lossy().into_owned()
+        normalize_components(&base.join(candidate))
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -524,8 +544,11 @@ pub async fn resolve(
     runtime_temp_dir: Option<&str>,
 ) -> Result<ResolvedAcpRegistryAgent, AcpRegistryError> {
     if settings.source == "m3-native" {
-        let env = environment.clone().unwrap_or_else(|| host_environment.clone());
-        let Some(command) = (deps.resolve_m3_agent_host)(settings.clone(), env.clone()).await else {
+        let env = environment
+            .clone()
+            .unwrap_or_else(|| host_environment.clone());
+        let Some(command) = (deps.resolve_m3_agent_host)(settings.clone(), env.clone()).await
+        else {
             return Err(AcpRegistryError {
                 reason: "runner_unavailable".to_string(),
                 detail: format!(
@@ -548,19 +571,22 @@ pub async fn resolve(
         });
     }
     if settings.source == "local" {
-        let executable = (deps.follow_updated_extension)(settings.command_path.trim().to_string()).await;
+        let executable =
+            (deps.follow_updated_extension)(settings.command_path.trim().to_string()).await;
         if executable.is_empty() {
             return Err(AcpRegistryError {
                 reason: "agent_not_configured".to_string(),
                 detail: "Local ACP provider requires an executable.".to_string(),
             });
         }
-        let env = environment.clone().unwrap_or_else(|| host_environment.clone());
+        let env = environment
+            .clone()
+            .unwrap_or_else(|| host_environment.clone());
         let Some(command) = (deps.resolve_executable)(executable.clone(), env.clone()).await else {
             return Err(AcpRegistryError {
                 reason: "runner_unavailable".to_string(),
-                detail:
-                    "Local ACP executable is not available on this environment's PATH.".to_string(),
+                detail: "Local ACP executable is not available on this environment's PATH."
+                    .to_string(),
             });
         };
         validate_local_executable(&command, platform)?;
@@ -656,13 +682,10 @@ pub struct UninstallDeps {
     >,
     pub exists: Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>,
     pub consume_prepared_binary_reservation: Arc<dyn Fn(&str) + Send + Sync>,
-    pub has_prepared_binary_reservation: Arc<
-        dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync,
-    >,
+    pub has_prepared_binary_reservation:
+        Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>,
     pub with_install_permit: Arc<
-        dyn Fn(
-                String,
-            ) -> Pin<Box<dyn Future<Output = Result<(), AcpRegistryError>> + Send>>
+        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), AcpRegistryError>> + Send>>
             + Send
             + Sync,
     >,
@@ -682,7 +705,7 @@ pub async fn uninstall_managed_binary(
     settings: &ProviderSettingsSnapshot,
     agent_id_input: &str,
 ) -> Result<AcpRegistryManagedBinaryUninstallResult, AcpRegistryError> {
-    let safe_agent_id = decode_bounded_agent_id(agent_id_input).map_err(|cause| AcpRegistryError {
+    let safe_agent_id = decode_bounded_agent_id(agent_id_input).map_err(|_| AcpRegistryError {
         reason: "install_failed".to_string(),
         detail: "ACP Registry managed binary uninstall received an invalid agent ID.".to_string(),
     })?;
@@ -725,27 +748,28 @@ pub async fn uninstall_managed_binary(
 
     let remove = async {
         let mut removed = false;
-        for version in (deps.read_directory)(agent_root.clone()).await.map_err(|e| e)? {
+        for version in (deps.read_directory)(agent_root.clone()).await? {
             let version_root = join_path(&[&agent_root, &version]);
-            for entry in (deps.read_directory)(version_root.clone()).await.map_err(|e| e)? {
+            for entry in (deps.read_directory)(version_root.clone()).await? {
                 if !is_platform_target_name(&entry) {
                     continue;
                 }
-                (deps.remove)(join_path(&[&version_root, &entry]), true)
-                    .await
-                    .map_err(|e| e)?;
+                (deps.remove)(join_path(&[&version_root, &entry]), true).await?;
                 removed = true;
             }
-            if (deps.read_directory)(version_root.clone()).await.map_err(|e| e)?.is_empty() {
-                (deps.remove)(version_root, true).await.map_err(|e| e)?;
+            if (deps.read_directory)(version_root.clone())
+                .await?
+                .is_empty()
+            {
+                (deps.remove)(version_root, true).await?;
             }
         }
-        if (deps.read_directory)(agent_root.clone()).await.map_err(|e| e)?.is_empty() {
-            (deps.remove)(agent_root.clone(), true).await.map_err(|e| e)?;
+        if (deps.read_directory)(agent_root.clone()).await?.is_empty() {
+            (deps.remove)(agent_root.clone(), true).await?;
         }
         Ok::<bool, String>(removed)
     };
-    let removed = remove.await.map_err(|cause| AcpRegistryError {
+    let removed = remove.await.map_err(|_| AcpRegistryError {
         reason: "install_failed".to_string(),
         detail: format!(
             "Could not remove managed binaries for ACP Registry agent {safe_agent_id}."
@@ -872,15 +896,7 @@ mod tests {
             ..Default::default()
         };
         let error = resolve(
-            &deps,
-            &settings,
-            "/ws",
-            None,
-            &host_env,
-            "linux",
-            "x64",
-            None,
-            None,
+            &deps, &settings, "/ws", None, &host_env, "linux", "x64", None, None,
         )
         .await
         .expect_err("blank agent id");
@@ -895,15 +911,7 @@ mod tests {
             ..Default::default()
         };
         let error = resolve(
-            &deps,
-            &settings,
-            "/ws",
-            None,
-            &host_env,
-            "linux",
-            "x64",
-            None,
-            None,
+            &deps, &settings, "/ws", None, &host_env, "linux", "x64", None, None,
         )
         .await
         .expect_err("missing m3 host");
@@ -919,15 +927,7 @@ mod tests {
             ..Default::default()
         };
         let error = resolve(
-            &deps,
-            &local,
-            "/ws",
-            None,
-            &host_env,
-            "linux",
-            "x64",
-            None,
-            None,
+            &deps, &local, "/ws", None, &host_env, "linux", "x64", None, None,
         )
         .await
         .expect_err("blank local command");
