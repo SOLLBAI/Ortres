@@ -40,7 +40,11 @@ pub const MAINTENANCE_CAPABILITIES_CACHE_TTL: Duration = Duration::from_secs(360
 pub fn compact_env(input: &HashMap<String, Option<String>>) -> HashMap<String, String> {
     input
         .iter()
-        .filter_map(|(key, value)| value.as_ref().map(|resolved| (key.clone(), resolved.clone())))
+        .filter_map(|(key, value)| {
+            value
+                .as_ref()
+                .map(|resolved| (key.clone(), resolved.clone()))
+        })
         .collect()
 }
 
@@ -48,10 +52,7 @@ pub fn compact_env(input: &HashMap<String, Option<String>>) -> HashMap<String, S
 pub fn read_command_lookup_env(env: &HashMap<String, String>) -> HashMap<String, String> {
     let mut compacted: HashMap<String, Option<String>> = HashMap::new();
     for key in ["PATH", "Path", "path", "PATHEXT"] {
-        compacted.insert(
-            key.to_string(),
-            env.get(key).cloned(),
-        );
+        compacted.insert(key.to_string(), env.get(key).cloned());
     }
     compact_env(&compacted)
 }
@@ -84,10 +85,18 @@ pub struct PackageManagedProviderMaintenanceDefinition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NativeUpdate {
     pub args: Vec<String>,
-    #[serde(rename = "isCommandPath", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "isCommandPath",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub is_command_path: Option<bool>,
     /// The updater cannot detect installs outside `isCommandPath`, so leave those manual-only.
-    #[serde(rename = "requiresCommandPath", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "requiresCommandPath",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub requires_command_path: Option<bool>,
 }
 
@@ -187,13 +196,29 @@ pub struct ProviderMaintenanceCapabilities {
     #[serde(rename = "packageName")]
     pub package_name: Option<String>,
     pub update: Option<ProviderMaintenanceCommandAction>,
-    #[serde(rename = "latestVersion", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "latestVersion",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub latest_version: Option<Option<String>>,
-    #[serde(rename = "lookupLatestVersion", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "lookupLatestVersion",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub lookup_latest_version: Option<()>,
-    #[serde(rename = "installPath", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "installPath",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub install_path: Option<String>,
-    #[serde(rename = "manualCommand", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "manualCommand",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub manual_command: Option<String>,
 }
 
@@ -208,9 +233,14 @@ pub fn default_platform() -> String {
 }
 
 /// `makeProviderMaintenanceCapabilities` (lines 131–166).
-pub fn make_provider_maintenance_capabilities(input: MakeCapabilitiesInput) -> ProviderMaintenanceCapabilities {
+pub fn make_provider_maintenance_capabilities(
+    input: MakeCapabilitiesInput,
+) -> ProviderMaintenanceCapabilities {
     let platform = input.platform.unwrap_or_else(default_platform);
-    let update = match (input.update_executable.as_deref(), input.update_lock_key.as_deref()) {
+    let update = match (
+        input.update_executable.as_deref(),
+        input.update_lock_key.as_deref(),
+    ) {
         (Some(executable), Some(lock_key)) => {
             let command = input.update_command.unwrap_or_else(|| {
                 let mut parts = vec![quote_update_executable(executable, &platform)];
@@ -391,7 +421,11 @@ pub fn is_mise_command_path(command_path: &str, env: &HashMap<String, String>) -
     let normalized = normalize_command_path(command_path);
     let dir = |root: Option<&String>, segments: &[&str]| -> Option<String> {
         root.map(|root| {
-            let mut parts = vec![normalize_command_path(root).trim_end_matches('/').to_string()];
+            let mut parts = vec![
+                normalize_command_path(root)
+                    .trim_end_matches('/')
+                    .to_string(),
+            ];
             parts.extend(segments.iter().map(|segment| (*segment).to_string()));
             parts.join("/")
         })
@@ -439,9 +473,7 @@ pub fn is_winget_claude_command_path(command_path: &str) -> bool {
     let normalized = normalize_command_path(command_path);
     // ^[a-z]:\/(?:users\/[^/]+\/appdata\/local\/microsoft|program files(?: \(x86\))?)\/winget\/(?:links|packages\/anthropic\.claudecode_[^/]+)\/claude\.exe$
     let rest = match normalized.get(2..3) {
-        Some(":") if normalized.len() > 3 && normalized.as_bytes()[2] == b':' => {
-            &normalized[3..]
-        }
+        Some(":") if normalized.len() > 3 && normalized.as_bytes()[2] == b':' => &normalized[3..],
         _ => return false,
     };
     let rest = rest.strip_prefix('/').unwrap_or(rest);
@@ -459,7 +491,8 @@ pub fn is_winget_claude_command_path(command_path: &str) -> bool {
         return false;
     };
     let after_user = &after_microsoft[user_end + 1..];
-    let Some(after_appdata) = strip_prefix_case_insensitive(after_user, "appdata/local/microsoft") else {
+    let Some(after_appdata) = strip_prefix_case_insensitive(after_user, "appdata/local/microsoft")
+    else {
         return false;
     };
     is_winget_tail(after_appdata)
@@ -480,7 +513,9 @@ fn is_winget_tail(rest: &str) -> bool {
     if let Some(after_links) = strip_prefix_case_insensitive(after_winget, "links/") {
         return after_links.eq_ignore_ascii_case("claude.exe");
     }
-    let Some(after_packages) = strip_prefix_case_insensitive(after_winget, "packages/anthropic.claudecode_") else {
+    let Some(after_packages) =
+        strip_prefix_case_insensitive(after_winget, "packages/anthropic.claudecode_")
+    else {
         return false;
     };
     let Some(end) = after_packages.find('/') else {
@@ -501,13 +536,25 @@ mod tests {
     #[test]
     fn shell_words_quote_only_when_needed() {
         assert_eq!(quote_shell_word("codex", "linux"), "codex");
-        assert_eq!(quote_shell_word("/usr/local/bin/codex", "linux"), "/usr/local/bin/codex");
+        assert_eq!(
+            quote_shell_word("/usr/local/bin/codex", "linux"),
+            "/usr/local/bin/codex"
+        );
         assert_eq!(quote_shell_word("my tool", "linux"), "'my tool'");
         assert_eq!(quote_shell_word("a'b", "linux"), r#"'a'\''b'"#);
         assert_eq!(quote_shell_word("a'b", "win32"), "'a''b'");
-        assert_eq!(quote_shell_word("a\u{2019}b", "win32"), "'a\u{2019}\u{2019}b'");
-        assert_eq!(quote_shell_word(r"C:\Tools\codex.exe", "win32"), r"C:\Tools\codex.exe");
-        assert_eq!(quote_shell_word(r"C:\Tools\codex.exe", "linux"), r"'C:\Tools\codex.exe'");
+        assert_eq!(
+            quote_shell_word("a\u{2019}b", "win32"),
+            "'a\u{2019}\u{2019}b'"
+        );
+        assert_eq!(
+            quote_shell_word(r"C:\Tools\codex.exe", "win32"),
+            r"C:\Tools\codex.exe"
+        );
+        assert_eq!(
+            quote_shell_word(r"C:\Tools\codex.exe", "linux"),
+            r"'C:\Tools\codex.exe'"
+        );
         assert_eq!(
             quote_update_executable(r"C:\My Tools\codex.exe", "win32"),
             r"& 'C:\My Tools\codex.exe'"
@@ -535,11 +582,18 @@ mod tests {
         });
         let action = make_targeted_provider_update_action(&capabilities, "1.2.3").expect("action");
         assert_eq!(action.args[2], "@openai/codex@1.2.3");
-        assert!(action.command.contains("@openai/codex@1.2.3"), "{}", action.command);
-        assert_eq!(make_targeted_provider_update_action(&capabilities, "1.2"), None);
+        assert!(
+            action.command.contains("@openai/codex@1.2.3"),
+            "{}",
+            action.command
+        );
+        assert_eq!(
+            make_targeted_provider_update_action(&capabilities, "1.2"),
+            None
+        );
         // pnpm resolves @latest via latestVersion pinning.
-        let resolved = resolve_latest_provider_update_action(&capabilities, Some("1.2.3"))
-            .expect("resolved");
+        let resolved =
+            resolve_latest_provider_update_action(&capabilities, Some("1.2.3")).expect("resolved");
         assert_eq!(resolved.args[2], "@openai/codex@1.2.3");
         // Non-pnpm lock keys keep the built command untouched.
         let mut other = capabilities.clone();
@@ -582,7 +636,10 @@ mod tests {
         assert_eq!(manual.latest_version, Some(Some(None)));
         assert_eq!(manual.lookup_latest_version, Some(()));
         assert_eq!(manual.install_path.as_deref(), Some("/opt/codex"));
-        assert_eq!(manual.manual_command.as_deref(), Some("npm i -g @openai/codex@latest"));
+        assert_eq!(
+            manual.manual_command.as_deref(),
+            Some("npm i -g @openai/codex@latest")
+        );
     }
 
     #[test]
@@ -595,7 +652,10 @@ mod tests {
             PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,
             "Install the update now or review provider settings."
         );
-        assert_eq!(MAINTENANCE_CAPABILITIES_CACHE_TTL, Duration::from_secs(3600));
+        assert_eq!(
+            MAINTENANCE_CAPABILITIES_CACHE_TTL,
+            Duration::from_secs(3600)
+        );
 
         let mut env: HashMap<String, Option<String>> = HashMap::new();
         env.insert("PATH".to_string(), Some("/usr/bin".to_string()));
@@ -607,37 +667,67 @@ mod tests {
             HashMap::from([("PATH".to_string(), "/usr/bin".to_string())]);
         assert_eq!(read_command_lookup_env(&source).len(), 1);
         assert!(read_command_lookup_env(&HashMap::new()).is_empty());
-        assert_eq!(non_empty_string(Some("  padded  ")).as_deref(), Some("padded"));
+        assert_eq!(
+            non_empty_string(Some("  padded  ")).as_deref(),
+            Some("padded")
+        );
         assert_eq!(non_empty_string(Some("  ")), None);
         assert_eq!(non_empty_string(None), None);
 
-        assert!(is_vite_plus_global_command_path("/home/u/.vite-plus/bin/vp"));
-        assert!(is_vite_plus_global_command_path("/home/u/.local/share/vite-plus/bin/vp"));
-        assert!(is_vite_plus_global_command_path(r"C:\Users\u\AppData\Local\vite-plus\bin\vp.exe"));
+        assert!(is_vite_plus_global_command_path(
+            "/home/u/.vite-plus/bin/vp"
+        ));
+        assert!(is_vite_plus_global_command_path(
+            "/home/u/.local/share/vite-plus/bin/vp"
+        ));
+        assert!(is_vite_plus_global_command_path(
+            r"C:\Users\u\AppData\Local\vite-plus\bin\vp.exe"
+        ));
         assert!(!is_vite_plus_global_command_path("/home/u/bin/vp"));
         assert!(is_bun_global_command_path("/home/u/.bun/bin/bun"));
-        assert!(is_yarn_global_command_path("/opt/yarn/global/node_modules/.bin/yarn"));
-        assert!(is_yarn_global_command_path("/opt/yarn/data/global/node_modules/yarn"));
+        assert!(is_yarn_global_command_path(
+            "/opt/yarn/global/node_modules/.bin/yarn"
+        ));
+        assert!(is_yarn_global_command_path(
+            "/opt/yarn/data/global/node_modules/yarn"
+        ));
         assert!(is_nix_store_command_path("/nix/store/abc-codex/bin/codex"));
         assert!(!is_nix_store_command_path("/usr/bin/codex"));
-        assert!(is_winget_claude_command_path(r"C:\Users\u\AppData\Local\Microsoft\WinGet\Links\claude.exe"));
-        assert!(is_winget_claude_command_path(r"C:\Users\u\AppData\Local\Microsoft\WinGet\Packages\Anthropic.ClaudeCode_1.0\claude.exe"));
-        assert!(!is_winget_claude_command_path(r"C:\Users\u\AppData\Local\Microsoft\WinGet\Links\codex.exe"));
-        assert!(!is_winget_claude_command_path("C:/Users/u/AppData/Local/Microsoft/WinGet/Links/claude.exe.bak"));
+        assert!(is_winget_claude_command_path(
+            r"C:\Users\u\AppData\Local\Microsoft\WinGet\Links\claude.exe"
+        ));
+        assert!(is_winget_claude_command_path(
+            r"C:\Users\u\AppData\Local\Microsoft\WinGet\Packages\Anthropic.ClaudeCode_1.0\claude.exe"
+        ));
+        assert!(!is_winget_claude_command_path(
+            r"C:\Users\u\AppData\Local\Microsoft\WinGet\Links\codex.exe"
+        ));
+        assert!(!is_winget_claude_command_path(
+            "C:/Users/u/AppData/Local/Microsoft/WinGet/Links/claude.exe.bak"
+        ));
     }
 
     #[test]
     fn mise_path_detection_covers_owned_and_env_roots() {
         let env: HashMap<String, String> =
             HashMap::from([("MISE_DATA_DIR".to_string(), "/data/mise".to_string())]);
-        assert!(is_mise_command_path("/home/u/.local/share/mise/installs/codex/1/bin/codex", &env));
-        assert!(!is_mise_command_path("/data/mise/installs/node/20/bin/node", &env));
+        assert!(is_mise_command_path(
+            "/home/u/.local/share/mise/installs/codex/1/bin/codex",
+            &env
+        ));
+        assert!(!is_mise_command_path(
+            "/data/mise/installs/node/20/bin/node",
+            &env
+        ));
         assert!(is_mise_command_path("/data/mise/shims/codex", &env));
         assert!(is_mise_command_path("/data/mise/i/codex/1/bin/codex", &env));
         assert!(!is_mise_command_path("/usr/local/bin/codex", &env));
         assert!(is_mise_executable_path("/usr/bin/mise"));
         assert!(is_mise_executable_path(r"C:\Tools\mise.exe"));
         assert!(!is_mise_executable_path("/usr/bin/mise-tools"));
-        assert_eq!(normalize_command_path(r"C:\Tools\Codex.EXE"), "c:/tools/codex.exe");
+        assert_eq!(
+            normalize_command_path(r"C:\Tools\Codex.EXE"),
+            "c:/tools/codex.exe"
+        );
     }
 }
