@@ -91,7 +91,10 @@ mod tests {
             Some("https://app.t3.codes/welcome?code=secret#agents:a-b_1"),
             "nonce-1",
         );
-        assert!(page.contains("<title>You&#39;re signed in · Ortres</title>"), "{page}");
+        assert!(
+            page.contains("<title>You&#39;re signed in · Ortres</title>"),
+            "{page}"
+        );
         assert!(page.contains(
             "<meta http-equiv=\"refresh\" content=\"1;url=https://app.t3.codes/welcome#agents:a-b_1\">"
         ));
@@ -102,7 +105,9 @@ mod tests {
         assert!(page.contains("background:#ecfdf5"));
         assert!(page.contains("color:#059669"));
         assert!(page.contains("<path d=\"m5 12 4 4L19 6\"/>"));
-        assert!(page.contains("<script nonce=\"nonce-1\">history.replaceState(null,\"\",\"/auth/callback\");</script>"));
+        assert!(page.contains(
+            "<script nonce=\"nonce-1\">history.replaceState(null,\"\",\"/auth/callback\");</script>"
+        ));
     }
 
     #[test]
@@ -116,12 +121,11 @@ mod tests {
 
     #[test]
     fn failure_keeps_destination_link_without_refresh() {
-        let page = codex_auth_callback_page(
-            false,
-            Some("ortres://app/welcome?x=1"),
-            "nonce-3",
+        let page = codex_auth_callback_page(false, Some("ortres://app/welcome?x=1"), "nonce-3");
+        assert!(
+            page.contains("<title>Sign-in couldn&#39;t finish · Ortres</title>"),
+            "{page}"
         );
-        assert!(page.contains("<title>Sign-in couldn&#39;t finish · Ortres</title>"), "{page}");
         assert!(!page.contains("http-equiv=\"refresh\""));
         assert!(page.contains("<p>Return to Ortres and try signing in again.</p>"));
         assert!(page.contains("<a href=\"ortres://app/welcome\">Return to Ortres</a>"));
@@ -141,7 +145,10 @@ mod tests {
     #[test]
     fn escapes_html_in_title_destination_and_nonce() {
         let page = codex_auth_callback_page(false, None, "\"><script>alert(1)</script>");
-        assert!(page.contains("nonce=\"&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;\""), "{page}");
+        assert!(
+            page.contains("nonce=\"&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;\""),
+            "{page}"
+        );
         assert!(!page.contains("\"><script>alert(1)</script>"));
         assert_eq!(escape_html("&<>\"'"), "&amp;&lt;&gt;&quot;&#39;");
     }
