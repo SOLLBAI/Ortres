@@ -3095,7 +3095,7 @@ export function agentSessionGuide(profileId: string): string {
   return [
     "Work sessions: this chat is for talking with the user. For a task that changes or studies a project, start a work session as yourself instead of doing it here:",
     `call \`t3_thread_launch\` with \`agentProfile: "${profileId}"\`, a short \`title\`, and the full task in \`message\`. Omit \`projectId\` for this chat's project; for another, take its id from \`t3_project_list\`.`,
-    "Then reply with one line saying what you started, with the session's `link`. Answer questions and small requests here without a session.",
+    "After it returns, reply with one line saying what you started, ending with the `link` value from its result copied exactly; it is a Markdown link the user clicks to open the session. Answer questions and small requests here without a session.",
   ].join(" ");
 }
 
