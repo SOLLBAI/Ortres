@@ -190,13 +190,13 @@ mod provider_noname {
 }
 mod provider_opencode {
     pub mod server_gateway;
-    #[path = "server_v2_open_code2_client.rs"]
-    pub mod server_v2_open_code2_client;
     pub mod server_mcp_server_name;
     pub mod server_open_code_server_ledger;
     pub mod server_provider_error_message;
     pub mod server_tool_items;
     pub mod server_usage_limits;
+    #[path = "server_v2_open_code2_client.rs"]
+    pub mod server_v2_open_code2_client;
     pub mod server_v2_usage_limits;
     pub mod settings;
 }

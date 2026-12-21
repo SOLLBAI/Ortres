@@ -175,7 +175,7 @@ pub enum DecodedStreamEvent {
 }
 
 /// `decodeEnvelope` result.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventEnvelope {
     #[serde(rename = "type")]
     pub event_type: String,
@@ -203,7 +203,10 @@ pub fn decode_envelope(data: &str) -> Option<EventEnvelope> {
         }
         _ => None,
     };
-    if object.get("data").is_some_and(|d| !d.is_object() && !d.is_null()) {
+    if object
+        .get("data")
+        .is_some_and(|d| !d.is_object() && !d.is_null())
+    {
         // `Schema.Struct({ data: optional(Struct(...)) })` rejects non-object data.
         return None;
     }
@@ -239,12 +242,10 @@ pub fn undecodable(data: &str) -> (DecodedStreamEvent, Option<String>) {
         && let Some(session_id) = session_id
     {
         return (
-            DecodedStreamEvent::Unreadable(OpenCode2StreamEvent::Start(
-                OpenCode2UnreadableStart {
-                    event_type: "unreadable.execution.started".to_string(),
-                    session_id,
-                },
-            )),
+            DecodedStreamEvent::Unreadable(OpenCode2StreamEvent::Start(OpenCode2UnreadableStart {
+                event_type: "unreadable.execution.started".to_string(),
+                session_id,
+            })),
             Some(event_type),
         );
     }
@@ -252,7 +253,10 @@ pub fn undecodable(data: &str) -> (DecodedStreamEvent, Option<String>) {
 }
 
 /// `decodeEvent` + `undecodable` pipeline for one SSE frame.
-pub fn decode_stream_frame(data: &str, is_protocol_event: impl Fn(&Value) -> bool) -> DecodedStreamEvent {
+pub fn decode_stream_frame(
+    data: &str,
+    is_protocol_event: impl Fn(&Value) -> bool,
+) -> DecodedStreamEvent {
     if let Ok(value) = serde_json::from_str::<Value>(data)
         && is_protocol_event(&value)
     {
@@ -270,8 +274,7 @@ pub fn basic_authorization(password: &str) -> String {
 }
 
 fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let first = chunk[0];
@@ -329,7 +332,11 @@ fn legacy_metadata_recent(message: &Value) -> Option<String> {
 
 /// `fillCompactionRecent`: fills a migrated compaction's missing `recent` field.
 pub fn fill_compaction_recent(message: &Value) -> Value {
-    if is_compaction_with_recent(message) && !message.as_object().is_some_and(|o| o.contains_key("recent")) {
+    if is_compaction_with_recent(message)
+        && !message
+            .as_object()
+            .is_some_and(|o| o.contains_key("recent"))
+    {
         let recent = legacy_metadata_recent(message).unwrap_or_default();
         match message {
             Value::Object(object) => {
@@ -371,8 +378,7 @@ pub fn is_message_list_url(url: &str) -> bool {
     }
     let after = &rest[session_end..];
     after.starts_with("/message")
-        && (after.len() == "/message".len()
-            || after["/message".len()..].starts_with(['?', '#']))
+        && (after.len() == "/message".len() || after["/message".len()..].starts_with(['?', '#']))
 }
 
 /// `HttpClient.execute` equivalent injected into the client.
@@ -409,7 +415,10 @@ impl OpenCode2Api {
     }
 
     /// `imageJobs(sessionID)`: native image jobs scoped to the session.
-    pub async fn image_jobs(&self, session_id: &str) -> Result<Vec<NativeImageJob>, OpenCode2ImageError> {
+    pub async fn image_jobs(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<NativeImageJob>, OpenCode2ImageError> {
         let params = vec![
             ("sessionID".to_string(), session_id.to_string()),
             ("kind".to_string(), "image".to_string()),
@@ -554,8 +563,18 @@ fn encode_uri_component(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*'
-            | b'\'' | b'(' | b')' => out.push(byte as char),
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -634,9 +653,8 @@ mod tests {
         assert!(!is_execution_end("session.execution.started"));
         assert!(!is_execution_end(""));
 
-        let (event, logged) = undecodable(
-            r#"{"type":"session.execution.succeeded","data":{"sessionID":"ses_1"}}"#,
-        );
+        let (event, logged) =
+            undecodable(r#"{"type":"session.execution.succeeded","data":{"sessionID":"ses_1"}}"#);
         assert_eq!(
             event,
             DecodedStreamEvent::Unreadable(OpenCode2StreamEvent::Terminal(
@@ -691,7 +709,10 @@ mod tests {
         assert_eq!(items.len(), 1);
         let job = decode_image_job(&items[0]).expect("job");
         assert_eq!(job.session_id, "s1");
-        assert_eq!(decode_image_job(&serde_json::json!({"kind": "shell"})), None);
+        assert_eq!(
+            decode_image_job(&serde_json::json!({"kind": "shell"})),
+            None
+        );
         assert!(decode_jobs(r#"{"other":[]}"#).is_err());
     }
 
@@ -699,9 +720,15 @@ mod tests {
     fn timeous_and_message_list_url() {
         assert_eq!(SILENT_STREAM_TIMEOUT, Duration::from_secs(45));
         assert_eq!(SUBSCRIPTION_TIMEOUT, Duration::from_secs(10));
-        assert!(is_message_list_url("https://host/api/session/ses_1/message"));
-        assert!(is_message_list_url("https://host/api/session/ses_1/message?limit=10"));
-        assert!(!is_message_list_url("https://host/api/session/ses_1/messages"));
+        assert!(is_message_list_url(
+            "https://host/api/session/ses_1/message"
+        ));
+        assert!(is_message_list_url(
+            "https://host/api/session/ses_1/message?limit=10"
+        ));
+        assert!(!is_message_list_url(
+            "https://host/api/session/ses_1/messages"
+        ));
         assert!(!is_message_list_url("https://host/api/other/message"));
     }
 
