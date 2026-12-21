@@ -11,7 +11,13 @@ import {
   type TeamEdgeKind,
   type TeamMemberStatus,
 } from "@ortres/shared/teamPlanning";
-import { memberHasWorkOut, memberHeldAfterFailure, sameTeamWork } from "@ortres/shared/teamWork";
+import {
+  memberHasWorkOut,
+  memberHeldAfterFailure,
+  cardReference,
+  sameCardWork,
+  sameTeamWork,
+} from "@ortres/shared/teamWork";
 import {
   delegationManagers,
   layoutWorkflowNodes,
@@ -87,6 +93,10 @@ export interface TeamDocumentTask {
   readonly dependsOn?: ReadonlyArray<string>;
   readonly expectedOutput?: string;
   readonly parentTodoId?: string;
+  /** Its card number on the team's board (`#N`). */
+  readonly card?: number;
+  /** The manager or the user took the card back to To do (team_task_return). */
+  readonly returned?: boolean;
   readonly queue?: TeamBriefTaskQueue;
 }
 
@@ -805,10 +815,9 @@ const workHeadline = (task: string) => {
 };
 
 /**
- * Why these hand-offs give work a member already runs, or the same work twice, or null when none
- * do. A held run (interrupted, waiting for Continue) does not count: handing it on is a take-over.
- * Neither does the caller's own run: a manager's take-over turn carries the stopped member's task,
- * and handing that work on is what the turn is for.
+ * Why these hand-offs give a board card (`card #5`) a member already holds, or one card to two
+ * members; null when none do. Look-alike work is a card of its own; a held run and the caller's
+ * own run do not count, since handing those on is a take-over.
  */
 export function handoffDuplicateRefusal(
   doc: TeamDocument,
@@ -820,7 +829,7 @@ export function handoffDuplicateRefusal(
     tasks.some((other, otherIndex) => otherIndex < index && sameTeamWork(other.task, entry.task)),
   );
   if (twice !== undefined) {
-    return `Not sent: this call gives the same work ("${workHeadline(twice.task)}") to more than one member. Nothing was handed out. One member per task: call team_handoff again with that work for a single member.`;
+    return `Not sent: this call gives card #${cardReference(twice.task)} ("${workHeadline(twice.task)}") to more than one member. Nothing was handed out. One member per card: give it to a single member, or make each member's part a card of its own by not naming the card.`;
   }
   const requests = Array.isArray(doc.groupRequests)
     ? (doc.groupRequests as ReadonlyArray<RunningRequest>)
@@ -828,21 +837,27 @@ export function handoffDuplicateRefusal(
   const members = new Map(
     doc.agents.filter((agent) => agent.groupId === group.id).map((agent) => [agent.id, agent]),
   );
+  // A held run (interrupted, waiting for Continue) does not hold its card: handing it on is a
+  // take-over.
+  const held = new Set(
+    requests
+      .filter((request) => request.status === "running" && request.interrupted !== undefined)
+      .map((request) => request.agentId),
+  );
   for (const entry of tasks) {
-    const owner = requests.find(
-      (request) =>
-        request.status === "running" &&
-        request.interrupted === undefined &&
-        typeof request.agentId === "string" &&
-        request.agentId !== callerAgentId &&
-        members.has(request.agentId) &&
-        handoffName(members.get(request.agentId)!.name) !== handoffName(entry.to) &&
-        typeof request.text === "string" &&
-        sameTeamWork(request.text, entry.task),
+    const owner = doc.tasks.find(
+      (task) =>
+        (task.status === "running" || task.status === "queued") &&
+        (task as { readonly queue?: unknown }).queue === undefined &&
+        task.agentId !== callerAgentId &&
+        !held.has(task.agentId) &&
+        members.has(task.agentId) &&
+        handoffName(members.get(task.agentId)!.name) !== handoffName(entry.to) &&
+        sameCardWork(task, entry.task),
     );
     if (owner === undefined) continue;
-    const name = members.get(owner.agentId as string)!.name;
-    return `Not sent: ${name} is already working on "${workHeadline(entry.task)}". Nothing was handed out. One member per task: wait for ${name}'s reply instead of handing the same work to someone else. Hand out other work, or call team_silent if nothing else needs doing.`;
+    const name = members.get(owner.agentId)!.name;
+    return `Not sent: ${name} already holds card #${cardReference(entry.task)} ("${workHeadline(owner.title)}"). Nothing was handed out. One member per card: wait for ${name}'s reply instead of handing that card to someone else. Hand out other work, or end your turn without writing anything if nothing else needs doing.`;
   }
   return null;
 }
@@ -903,6 +918,55 @@ export function queueKeyCheck(
  * Why a manager's team_cancel would do nothing, or null when every named member has a run to end.
  * Only the manager cancels, and only a member of its own team that is working or held.
  */
+/** The tasks on one of a team's board cards, oldest first. */
+function cardTasks(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  card: number,
+): ReadonlyArray<TeamDocumentTask> {
+  const inGroup = new Set(
+    doc.agents.filter((agent) => agent.groupId === group.id).map((agent) => agent.id),
+  );
+  return doc.tasks.filter(
+    (task) => task.card === card && (task.queue?.groupId === group.id || inGroup.has(task.agentId)),
+  );
+}
+
+/** Why cards a call names cannot be used: none of them may be missing from the team's board. */
+export function missingCardRefusal(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  tool: string,
+  cards: ReadonlyArray<number>,
+): string | null {
+  const missing = [...new Set(cards)].filter((card) => cardTasks(doc, group, card).length === 0);
+  if (missing.length === 0) return null;
+  return `Nothing was sent: ${missing.map((card) => `card #${card}`).join(", ")} ${missing.length === 1 ? "is" : "are"} not on the team's board. Put the work in To do first (team_queue_add), then ${tool} it by the number your queue summary shows.`;
+}
+
+/**
+ * Why a manager cannot take cards back to To do: only the manager may, and each card must be on
+ * the board, handed to a member, and not already back in To do.
+ */
+export function returnRefusal(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  memberId: string,
+  cards: ReadonlyArray<number>,
+): string | null {
+  if (managerIdOf(group) !== memberId) return "Only the team manager can return a card.";
+  const missing = missingCardRefusal(doc, group, "hand", cards);
+  if (missing !== null) return missing;
+  const inTodo = [...new Set(cards)].filter((card) => {
+    const latest = cardTasks(doc, group, card).at(-1);
+    return latest === undefined || latest.queue !== undefined || latest.returned === true;
+  });
+  if (inTodo.length > 0) {
+    return `Nothing was returned: ${inTodo.map((card) => `card #${card}`).join(", ")} ${inTodo.length === 1 ? "is" : "are"} already in To do with nobody on it. Hand it out with team_send \`tasks\`.`;
+  }
+  return null;
+}
+
 export function cancelRefusal(
   doc: TeamDocument,
   group: TeamDocumentGroup,

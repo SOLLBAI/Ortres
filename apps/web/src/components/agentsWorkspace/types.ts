@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import { STATUS_PALETTE, type StatusTone } from "../../lib/statusPalette";
 
 /** The role badge a team member carries: the AI manager, or the leader of a team you don't own. */
 export type TeamMemberBadge = "manager" | "leader";
@@ -49,7 +50,14 @@ export interface WorkspaceAgent {
   /** Sessions it left for a new one, oldest first; archived once idle (see retiredSessions). */
   readonly pastSessions?: ReadonlyArray<WorkspacePastSession>;
   /** Replies to its hand-offs posted since its last turn; they go in front of the next one. */
-  readonly pendingReplies?: ReadonlyArray<{ readonly fromName: string; readonly text: string }>;
+  readonly pendingReplies?: ReadonlyArray<{
+    readonly fromName: string;
+    readonly text: string;
+    /** The chat message it came in, so the member can answer it with team_send's `reply`. */
+    readonly messageId?: string;
+    /** It reached this member as an @mention, not as a reply to work it handed out. */
+    readonly mention?: { readonly depth: number };
+  }>;
   /**
    * Tasks whose results it already heard in a final-summary turn, so a late reply to the same
    * round does not build that summary again (see inboxTurn).
@@ -135,6 +143,8 @@ export interface WorkspaceGroup {
   readonly managerInvolvement?: ManagerInvolvement;
   /** Each member's session works in its own git worktree, removed when its part is done. */
   readonly memberWorktrees?: boolean;
+  /** The last card number given out on this team's board (see taskCards). */
+  readonly cardCount?: number;
   /** Each task handed to a member starts a new session, so context does not pile up. */
   readonly newSessionPerTask?: boolean;
   /** Times a stopped member is told to continue in its own session first (see managerPackage). */
@@ -169,6 +179,8 @@ export interface WorkspaceTask {
   readonly result: string;
   /** A stopped task's partial text, kept apart from `result` (which only holds an answer). */
   readonly workSoFar?: string;
+  /** Taken back to To do by the manager or the user (team_task_return): nobody is on its card. */
+  readonly returned?: boolean;
   /** The agent (the deputy) that handed this task to `agentId`; absent for the user's requests. */
   readonly assignedBy?: string;
   /** How many rounds deep this task is from the user's message (the team's round limit). */
@@ -197,6 +209,15 @@ export interface WorkspaceTask {
   readonly worktree?: boolean;
   /** The project to-do/backlog item this team task belongs to. */
   readonly parentTodoId?: string;
+  /**
+   * The task's card number on the team's board (`#N`), stable for good: a retry or take-over keeps
+   * it (see taskCards).
+   */
+  readonly card?: number;
+  /** The card this one is part of: the task it was handed on from, or a shared hand-out. */
+  readonly cardParent?: number;
+  /** Set on tasks handed out together with a shared brief, which gets a parent card of its own. */
+  readonly cardBatch?: { readonly key: string; readonly title: string };
   /** Set on a task the manager queued (taskQueue); `agentId` is the manager until it is taken. */
   readonly queue?: {
     readonly groupId: string;
@@ -204,6 +225,11 @@ export interface WorkspaceTask {
     readonly key: string;
     /** Members who may take it; absent means any member. */
     readonly pool?: ReadonlyArray<string>;
+    /**
+     * Waits in the pool until someone hands it out (`card #N`, team_queue_send or the user): the
+     * queue never gives it to a free member by itself.
+     */
+    readonly manual?: boolean;
     /** Members who may not take it, even when the pool is open. */
     readonly exclude?: ReadonlyArray<string>;
     /** Keys of queued tasks that must be done first. */
@@ -380,6 +406,16 @@ export interface WorkspaceTombstones {
   readonly proposals?: ReadonlyArray<string>;
 }
 
+/** A parent card on a team's board that is no task itself, such as a shared hand-out brief. */
+export interface TeamCard {
+  readonly number: number;
+  readonly groupId: string;
+  readonly title: string;
+  /** The cardBatch key of the tasks under it. */
+  readonly key: string;
+  readonly parent?: number;
+}
+
 export interface AgentsWorkspaceState {
   readonly version: 1;
   readonly projectId: string;
@@ -387,6 +423,8 @@ export interface AgentsWorkspaceState {
   readonly edges: ReadonlyArray<WorkspaceEdge>;
   readonly groups: ReadonlyArray<WorkspaceGroup>;
   readonly tasks: ReadonlyArray<WorkspaceTask>;
+  /** Board cards that are not a task of their own: the shared brief of a hand-out (taskCards). */
+  readonly cards?: ReadonlyArray<TeamCard>;
   /** A manager's task plans and workflows waiting for the user's approval. */
   readonly proposals?: ReadonlyArray<WorkspaceProposal>;
   readonly tombstones?: WorkspaceTombstones;
@@ -423,16 +461,30 @@ export const TASK_STATUS_LABELS: Record<WorkspaceTask["status"], string> = {
   stopped: msg("Stopped"),
 };
 
-export const AGENT_STATUS_TONES: Record<AgentStatus, string> = {
-  idle: "#8b98b8",
-  planning: "#7c9cff",
-  running: "#40c4ff",
-  waiting: "#f2b84b",
-  blocked: "#ff6b7a",
-  attention: "#f2b84b",
-  completed: "#53d69a",
-  failed: "#ff5c5c",
-  paused: "#b085ff",
+/** Where each agent status sits in the shared status palette (see statusPalette). */
+export const AGENT_STATUS_TONE: Readonly<Record<AgentStatus, StatusTone>> = {
+  idle: "idle",
+  planning: "running",
+  running: "running",
+  waiting: "needs-you",
+  blocked: "failed",
+  attention: "needs-you",
+  completed: "done",
+  failed: "failed",
+  paused: "idle",
+};
+
+/** Each agent status's theme color, for inline styles (canvas dots, pills, progress bars). */
+export const AGENT_STATUS_TONES: Readonly<Record<AgentStatus, string>> = {
+  idle: STATUS_PALETTE[AGENT_STATUS_TONE.idle].cssColor,
+  planning: STATUS_PALETTE[AGENT_STATUS_TONE.planning].cssColor,
+  running: STATUS_PALETTE[AGENT_STATUS_TONE.running].cssColor,
+  waiting: STATUS_PALETTE[AGENT_STATUS_TONE.waiting].cssColor,
+  blocked: STATUS_PALETTE[AGENT_STATUS_TONE.blocked].cssColor,
+  attention: STATUS_PALETTE[AGENT_STATUS_TONE.attention].cssColor,
+  completed: STATUS_PALETTE[AGENT_STATUS_TONE.completed].cssColor,
+  failed: STATUS_PALETTE[AGENT_STATUS_TONE.failed].cssColor,
+  paused: STATUS_PALETTE[AGENT_STATUS_TONE.paused].cssColor,
 };
 
 export const EDGE_COLORS: Record<EdgeKind, string> = {
