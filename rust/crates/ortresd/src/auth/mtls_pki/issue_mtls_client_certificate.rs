@@ -157,7 +157,7 @@ pub fn write_secret_file(file_path: &str, contents: &str) -> Result<(), String> 
     write_file_with_mode(file_path, contents, 0o600)
 }
 
-pub fn write_file_with_mode(file_path: &str, contents: &str, _mode: u32) -> Result<(), String> {
+pub fn write_file_with_mode(file_path: &str, contents: &str, mode: u32) -> Result<(), String> {
     ortres_shared::atomic_write::write_file_string_atomically(
         std::path::Path::new(file_path),
         contents,
@@ -168,6 +168,8 @@ pub fn write_file_with_mode(file_path: &str, contents: &str, _mode: u32) -> Resu
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(file_path, std::fs::Permissions::from_mode(mode));
     }
+    #[cfg(not(unix))]
+    let _ = mode;
     Ok(())
 }
 
