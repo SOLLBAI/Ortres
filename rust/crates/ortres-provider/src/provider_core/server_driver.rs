@@ -114,6 +114,35 @@ pub struct ProviderDriver<Config, R = (), UsageR = ()> {
     requirements: PhantomData<fn() -> (R, UsageR)>,
 }
 
+impl<Config, R, UsageR> ProviderDriver<Config, R, UsageR> {
+    /// Construct a driver (the phantom `requirements` field is set here).
+    pub fn new(
+        driver_kind: String,
+        metadata: ProviderDriverMetadata,
+        config_schema: serde_json::Value,
+        default_config: Box<dyn Fn() -> Config + Send + Sync>,
+        create: Box<
+            dyn Fn(
+                    ProviderDriverCreateInput<Config>,
+                )
+                    -> BoxFuture<'static, Result<ProviderInstance, ProviderDriverError>>
+                + Send
+                + Sync,
+        >,
+        usage: Option<Box<dyn Any + Send + Sync>>,
+    ) -> Self {
+        Self {
+            driver_kind,
+            metadata,
+            config_schema,
+            default_config,
+            create,
+            usage,
+            requirements: PhantomData,
+        }
+    }
+}
+
 pub type AnyProviderDriver<R = (), UsageR = serde_json::Value> =
     ProviderDriver<serde_json::Value, R, UsageR>;
 

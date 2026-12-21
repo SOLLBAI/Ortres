@@ -4,20 +4,9 @@
 
 use serde::Deserialize;
 
-fn trim_optional_string(value: Option<&str>) -> Option<String> {
-    value.and_then(|v| {
-        let t = v.trim();
-        if t.is_empty() {
-            None
-        } else {
-            Some(t.to_string())
-        }
-    })
-}
+use crate::server_pull_request_utils::{to_iso_utc, trim_optional_string};
 
-fn to_iso_utc(value: &str) -> String {
-    value.trim().to_string()
-}
+pub mod decode_pull_request_json;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RawUser {
