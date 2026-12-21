@@ -138,10 +138,7 @@ pub fn is_same_line_over_indented_code(
 
 /// Parses recovered code text with an inline prefix so block-looking first lines stay inline,
 /// while blocks after blank lines remain blocks.
-pub fn parse_recovered_markdown(
-    value: &str,
-    parser: &impl MarkdownParser,
-) -> RecoveredMarkdown {
+pub fn parse_recovered_markdown(value: &str, parser: &impl MarkdownParser) -> RecoveredMarkdown {
     let source = format!("{INLINE_PARSE_PREFIX}{value}");
     let document = parser.parse(&source);
     let fallback = || RecoveredMarkdown {
@@ -386,7 +383,10 @@ impl LeadingWhitespaceSource {
             end = self.chars.len();
         }
         let typed: String = self.chars.get(cursor..end).unwrap_or(&[]).iter().collect();
-        if typed.chars().all(|character| matches!(character, ' ' | '\t')) {
+        if typed
+            .chars()
+            .all(|character| matches!(character, ' ' | '\t'))
+        {
             typed
         } else {
             String::new()
@@ -405,7 +405,10 @@ impl LeadingWhitespaceSource {
                 break;
             };
             let ending_length = if character == '\r' {
-                if value.get(index + 1..).is_some_and(|rest| rest.starts_with('\n')) {
+                if value
+                    .get(index + 1..)
+                    .is_some_and(|rest| rest.starts_with('\n'))
+                {
                     2
                 } else {
                     1
@@ -650,11 +653,7 @@ mod tests {
             Some(&item),
             "-       for (;;) {}"
         ));
-        assert!(!is_same_line_over_indented_code(
-            &code,
-            Some(&item),
-            "`"
-        ));
+        assert!(!is_same_line_over_indented_code(&code, Some(&item), "`"));
         assert!(!is_same_line_over_indented_code(
             &code,
             Some(&ast_node("root", None, None, None, None)),
@@ -683,13 +682,7 @@ mod tests {
                     Some(1),
                     Some(0),
                     Some(vec![
-                        ast_node(
-                            "text",
-                            Some(source),
-                            Some(1),
-                            Some(0),
-                            None,
-                        ),
+                        ast_node("text", Some(source), Some(1), Some(0), None),
                         ast_node("strong", Some("first"), Some(1), None, None),
                     ]),
                 ),
@@ -711,10 +704,7 @@ mod tests {
             recovered.blocks[0].children.as_ref().unwrap()[1].r#type,
             "strong"
         );
-        assert_eq!(
-            value_as_str(&recovered.blocks[1]),
-            Some("second")
-        );
+        assert_eq!(value_as_str(&recovered.blocks[1]), Some("second"));
     }
 
     #[test]
@@ -773,9 +763,7 @@ mod tests {
             })
         );
         assert_eq!(
-            value_as_str(
-                &recovered.blocks[0].children.as_ref().unwrap()[0]
-            ),
+            value_as_str(&recovered.blocks[0].children.as_ref().unwrap()[0]),
             Some("for (const step of rest.steps) {\n        if (step) {}")
         );
     }
@@ -792,13 +780,7 @@ mod tests {
                         None,
                         Some(1),
                         Some(0),
-                        Some(vec![ast_node(
-                            "text",
-                            Some(source),
-                            Some(1),
-                            Some(0),
-                            None,
-                        )]),
+                        Some(vec![ast_node("text", Some(source), Some(1), Some(0), None)]),
                     ),
                     MarkdownAstNode {
                         r#type: "list".to_owned(),
@@ -901,7 +883,9 @@ mod tests {
             ..MarkdownAstNode::default()
         };
         let file = MarkdownFile {
-            value: Some(Value::String("-       for\n- ```\n-\n      const".to_owned())),
+            value: Some(Value::String(
+                "-       for\n- ```\n-\n      const".to_owned(),
+            )),
         };
 
         let normalize = remark_normalize_list_item_indentation(&parser);
@@ -921,7 +905,13 @@ mod tests {
         let parser = FnParser(|_: &str| MarkdownAstNode::default());
         let original = MarkdownAstNode {
             r#type: "root".to_owned(),
-            children: Some(vec![ast_node("code", Some("    x"), Some(1), Some(0), None)]),
+            children: Some(vec![ast_node(
+                "code",
+                Some("    x"),
+                Some(1),
+                Some(0),
+                None,
+            )]),
             ..MarkdownAstNode::default()
         };
         let mut tree = original.clone();
