@@ -1415,7 +1415,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
                     showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
                     showNewBadge={model.badge === "new"}
-                    unavailable={model.isUnavailable === true || model.unavailableReason !== undefined}
+                    unavailable={
+                      model.isUnavailable === true || model.unavailableReason !== undefined
+                    }
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}
                     onToggleFavorite={toggleFavorite}

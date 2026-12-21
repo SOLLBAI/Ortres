@@ -342,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn identical_structured_text_collapses_to_text() {
+    fn mcp_nested_content_without_structured_content_keeps_envelope() {
         let result = json!({
             "content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}],
             "structuredContent": {"content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}]},
@@ -354,6 +354,15 @@ mod tests {
             Some(
                 json!({"content": [{"type": "text", "text": "first"}, {"type": "text", "text": "second"}]})
             )
+        // MCP results unwrap only structuredContent, so the missing inner field clears structured
+        // and the content envelope is kept instead of collapsing to text.
+        assert_eq!(
+            Some(json!({
+                "content": [
+                    {"type": "text", "text": "first"},
+                    {"type": "text", "text": "second"}
+                ]
+            }))
         );
     }
 
