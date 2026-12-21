@@ -357,10 +357,10 @@ mod server_git_hub_auth_status;
 mod server_git_hub_pull_request_api;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json.rs"]
 mod server_git_hub_pull_request_json;
-#[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_comment.rs"]
-mod server_git_hub_pull_request_json_pull_request_comment;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_check.rs"]
 mod server_git_hub_pull_request_json_pull_request_check;
+#[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_comment.rs"]
+mod server_git_hub_pull_request_json_pull_request_comment;
 #[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_label.rs"]
 mod server_git_hub_pull_request_json_pull_request_label;
 mod server_lifecycle_events;
