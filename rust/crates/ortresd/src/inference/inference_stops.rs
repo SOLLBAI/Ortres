@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 //! `InferenceStops` from `apps/server/src/inference/InferenceStops.ts`.
 
+use serde::Serialize;
 use tokio::sync::Mutex;
 
 // Long enough for a harness's automatic retries of the stopped request, short of a user's next turn.
@@ -8,7 +9,8 @@ pub const RETRY_REFUSAL_MS: f64 = 60_000.0;
 pub const MAX_REMEMBERED: usize = 200;
 
 /// `InferenceStopReason`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum InferenceStopReason {
     Loop,
     ReasoningLimit,
@@ -16,7 +18,8 @@ pub enum InferenceStopReason {
 }
 
 /// `InferenceThreadStop`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InferenceThreadStop {
     pub server_id: String,
     pub model: String,
