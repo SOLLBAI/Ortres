@@ -212,6 +212,8 @@ mod mcp_apps {
     #[path = "mcp_app_snapshot.rs"]
     pub mod mcp_app_snapshot;
 }
+#[path = "process/external_launcher/mod.rs"]
+mod external_launcher;
 #[path = "mcp/toolkits/attachment/input.rs"]
 mod mcp_attachment_input;
 mod mcp_tools;
