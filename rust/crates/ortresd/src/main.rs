@@ -90,6 +90,8 @@ mod forge {
         pub mod errors;
     }
     pub mod tailscale {
+        #[path = "tailscale/dialed_host_port.rs"]
+        pub mod dialed_host_port;
         #[path = "tailscale/read_tailscale_status.rs"]
         pub mod read_tailscale_status;
         #[allow(clippy::module_inception)]
