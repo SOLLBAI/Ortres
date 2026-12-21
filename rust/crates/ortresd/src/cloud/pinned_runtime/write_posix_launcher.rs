@@ -25,7 +25,25 @@ use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use super::{PINNED_RUNTIME_DIR, is_exact_service_version, pinned_runtime_versions_dir};
+use super::{PINNED_RUNTIME_DIR, pinned_runtime_versions_dir};
+use crate::cloud::service_protocol::is_exact_service_version;
+
+type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+type StringResultFuture<T> = BoxFuture<Result<T, String>>;
+type MakeTempFile = Arc<dyn Fn(String, &str) -> StringResultFuture<String> + Send + Sync>;
+type WriteFileString = Arc<dyn Fn(String, String) -> StringResultFuture<()> + Send + Sync>;
+type Chmod = Arc<dyn Fn(&str, u32) -> StringResultFuture<()> + Send + Sync>;
+type Link = Arc<dyn Fn(String, String) -> StringResultFuture<()> + Send + Sync>;
+type Rename = Arc<dyn Fn(String, String) -> StringResultFuture<()> + Send + Sync>;
+type Remove = Arc<dyn Fn(String, bool) -> StringResultFuture<()> + Send + Sync>;
+type ReadFileString = Arc<dyn Fn(String) -> StringResultFuture<String> + Send + Sync>;
+type Exists = Arc<dyn Fn(&str) -> BoxFuture<bool> + Send + Sync>;
+type RealPath = Arc<dyn Fn(&str) -> StringResultFuture<String> + Send + Sync>;
+type ReadDirectory = Arc<dyn Fn(String) -> StringResultFuture<Vec<String>> + Send + Sync>;
+type ReadLink = Arc<dyn Fn(&str) -> BoxFuture<Option<String>> + Send + Sync>;
+type StatMtimeMs = Arc<dyn Fn(&str) -> BoxFuture<Option<i64>> + Send + Sync>;
+type RunProcess =
+    Arc<dyn Fn(String, Vec<String>) -> StringResultFuture<ProcessRunOutput> + Send + Sync>;
 
 /// `PINNED_RUNTIME_LAUNCHERS_FILE` (part 1 carried locally, #2305).
 pub const PINNED_RUNTIME_LAUNCHERS_FILE: &str = "launchers.txt";
@@ -45,54 +63,18 @@ pub fn posix_launcher_script(executable: &str) -> String {
 
 /// Filesystem slice for launcher writes/target discovery.
 pub struct LauncherFsDeps {
-    pub make_temp_file: Arc<
-        dyn Fn(String, &str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub write_file_string: Arc<
-        dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub chmod: Arc<
-        dyn Fn(&str, u32) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync,
-    >,
-    pub link: Arc<
-        dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub rename: Arc<
-        dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub remove: Arc<
-        dyn Fn(String, bool) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub read_file_string: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub exists: Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>,
-    pub real_path: Arc<
-        dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync,
-    >,
-    pub read_directory: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub read_link: Arc<
-        dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync,
-    >,
-    pub stat_mtime_ms: Arc<
-        dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<i64>> + Send>> + Send + Sync,
-    >,
+    pub make_temp_file: MakeTempFile,
+    pub write_file_string: WriteFileString,
+    pub chmod: Chmod,
+    pub link: Link,
+    pub rename: Rename,
+    pub remove: Remove,
+    pub read_file_string: ReadFileString,
+    pub exists: Exists,
+    pub real_path: RealPath,
+    pub read_directory: ReadDirectory,
+    pub read_link: ReadLink,
+    pub stat_mtime_ms: StatMtimeMs,
     pub platform: String,
     pub environment: std::collections::HashMap<String, String>,
     pub home: String,
@@ -167,10 +149,7 @@ fn normalize_components(path: &Path) -> PathBuf {
 }
 
 /// Where the `t3` launchers written by the install scripts and `t3 update` point.
-pub async fn shell_launcher_targets(
-    deps: &LauncherFsDeps,
-    base_dir: &str,
-) -> Vec<String> {
+pub async fn shell_launcher_targets(deps: &LauncherFsDeps, base_dir: &str) -> Vec<String> {
     let platform = deps.platform.as_str();
     let launcher_name = if platform == "win32" { "t3.cmd" } else { "t3" };
     let launchers_file = join_path(&[base_dir, PINNED_RUNTIME_DIR, PINNED_RUNTIME_LAUNCHERS_FILE]);
@@ -330,22 +309,9 @@ pub fn posix_launcher_target(raw: &str) -> Option<String> {
 
 /// Process slice for `runningExecutables`.
 pub struct RunningDeps {
-    pub read_directory: Arc<
-        dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<String>, String>> + Send>>
-            + Send
-            + Sync,
-    >,
-    pub read_link: Arc<
-        dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync,
-    >,
-    pub run_process: Arc<
-        dyn Fn(
-                String,
-                Vec<String>,
-            ) -> Pin<Box<dyn Future<Output = Result<ProcessRunOutput, String>> + Send>>
-            + Send
-            + Sync,
-    >,
+    pub read_directory: ReadDirectory,
+    pub read_link: ReadLink,
+    pub run_process: RunProcess,
     pub windows_powershell_path: String,
 }
 
@@ -357,10 +323,7 @@ pub struct ProcessRunOutput {
 
 /// Resolved executables rather than command lines: a server started through the `t3` symlink
 /// shows up as `t3 serve`, possibly from another T3 home that runs this home's runtimes.
-pub async fn running_executables(
-    deps: &RunningDeps,
-    platform: &str,
-) -> Option<String> {
+pub async fn running_executables(deps: &RunningDeps, platform: &str) -> Option<String> {
     if platform == "linux" {
         let pids = (deps.read_directory)("/proc".to_string()).await.ok()?;
         let mut executables: Vec<String> = Vec::new();
@@ -484,7 +447,9 @@ pub async fn select_unused_runtimes(
         let sentinel = (deps.read_file_string)(sentinel_path.clone()).await.ok();
         let completed_at = (deps.stat_mtime_ms)(&sentinel_path).await;
         if !is_link
-            && sentinel.as_deref().is_some_and(|text| text.trim() == version.as_str())
+            && sentinel
+                .as_deref()
+                .is_some_and(|text| text.trim() == version.as_str())
             && completed_at.is_some_and(|completed_at| completed_at < settled_before)
         {
             completed.push(version.clone());
@@ -560,7 +525,7 @@ pub async fn select_unused_runtimes(
         match (deps.remove)(target.clone(), true).await {
             Ok(()) => {}
             Err(cause) => {
-                tracing::warn!(version = %version, %cause, "Could not remove an unused t3 runtime.");
+                eprintln!("Could not remove an unused t3 runtime (version {version}): {cause}");
                 continue;
             }
         }
@@ -569,7 +534,7 @@ pub async fn select_unused_runtimes(
                 pruned.insert(target);
             }
             Err(cause) => {
-                tracing::warn!(version = %version, %cause, "Could not remove an unused t3 runtime.");
+                eprintln!("Could not remove an unused t3 runtime (version {version}): {cause}");
             }
         }
     }
@@ -601,7 +566,7 @@ where
                 }
             }
             Err(cause) => {
-                tracing::warn!(%target, %cause, "Could not remove an unused t3 runtime.");
+                eprintln!("Could not remove an unused t3 runtime ({target}): {cause}");
             }
         }
     }
@@ -618,6 +583,8 @@ mod tests {
         let root = directory.to_string_lossy().into_owned();
         LauncherFsDeps {
             make_temp_file: Arc::new(|dir, prefix| {
+                let dir = dir.to_string();
+                let prefix = prefix.to_string();
                 Box::pin(async move {
                     let path = format!("{dir}/{prefix}{}", std::process::id());
                     std::fs::write(&path, "").map_err(|e| e.to_string())?;
@@ -686,12 +653,18 @@ mod tests {
                         metadata
                             .modified()
                             .ok()
-                            .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+                            .and_then(|modified| {
+                                modified.duration_since(std::time::UNIX_EPOCH).ok()
+                            })
                             .map(|duration| duration.as_millis() as i64)
                     })
                 })
             }),
-            platform: if cfg!(windows) { "win32".to_string() } else { "linux".to_string() },
+            platform: if cfg!(windows) {
+                "win32".to_string()
+            } else {
+                "linux".to_string()
+            },
             environment: std::collections::HashMap::new(),
             home: root.clone(),
         }
@@ -703,24 +676,13 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let deps = fs_deps(directory.path());
         let launcher = directory.path().join("t3");
-        write_posix_launcher(
-            &deps,
-            &launcher.to_string_lossy(),
-            "/opt/t3",
-            false,
-        )
-        .await
-        .expect("write");
+        write_posix_launcher(&deps, &launcher.to_string_lossy(), "/opt/t3", false)
+            .await
+            .expect("write");
         let body = std::fs::read_to_string(&launcher).expect("read");
         assert!(body.contains("/opt/t3"), "{body}");
         // Exclusive link onto an existing file fails.
-        let error = write_posix_launcher(
-            &deps,
-            &launcher.to_string_lossy(),
-            "/opt/t3",
-            true,
-        )
-        .await;
+        let error = write_posix_launcher(&deps, &launcher.to_string_lossy(), "/opt/t3", true).await;
         assert!(error.is_err(), "exclusive onto existing must fail");
     }
 
@@ -781,7 +743,15 @@ mod tests {
     #[tokio::test]
     async fn running_executables_reads_proc() {
         let deps = RunningDeps {
-            read_directory: Arc::new(|_| Box::pin(async { Ok(vec!["self".to_string(), "1234".to_string(), "abc".to_string()]) })),
+            read_directory: Arc::new(|_| {
+                Box::pin(async {
+                    Ok(vec![
+                        "self".to_string(),
+                        "1234".to_string(),
+                        "abc".to_string(),
+                    ])
+                })
+            }),
             read_link: Arc::new(|path| {
                 let path = path.to_string();
                 Box::pin(async move {
@@ -792,7 +762,14 @@ mod tests {
                     }
                 })
             }),
-            run_process: Arc::new(|_, _| Box::pin(async { Ok(ProcessRunOutput { stdout: String::new(), exit_code: 1 }) })),
+            run_process: Arc::new(|_, _| {
+                Box::pin(async {
+                    Ok(ProcessRunOutput {
+                        stdout: String::new(),
+                        exit_code: 1,
+                    })
+                })
+            }),
             windows_powershell_path: "powershell.exe".to_string(),
         };
         let executables = running_executables(&deps, "linux").await.expect("some");
@@ -811,7 +788,14 @@ mod tests {
         let running = RunningDeps {
             read_directory: Arc::new(|_| Box::pin(async { Ok(Vec::new()) })),
             read_link: Arc::new(|_| Box::pin(async { None })),
-            run_process: Arc::new(|_, _| Box::pin(async { Ok(ProcessRunOutput { stdout: String::new(), exit_code: 1 }) })),
+            run_process: Arc::new(|_, _| {
+                Box::pin(async {
+                    Ok(ProcessRunOutput {
+                        stdout: String::new(),
+                        exit_code: 1,
+                    })
+                })
+            }),
             windows_powershell_path: "powershell.exe".to_string(),
         };
         // Sentinel mtime is "now", inside the grace window, so nothing is pruned yet.
@@ -819,8 +803,15 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock")
             .as_millis() as i64;
-        let pruned = select_unused_runtimes(&deps, &running, &base.to_string_lossy(), &[], &[], now_ms - 2 * 3_600_000)
-            .await;
+        let pruned = select_unused_runtimes(
+            &deps,
+            &running,
+            &base.to_string_lossy(),
+            &[],
+            &[],
+            now_ms - 2 * 3_600_000,
+        )
+        .await;
         // With an old `now` the settledBefore is in the past relative to the sentinel, still not pruned:
         // completedAt < settledBefore requires completedAt older than (now - grace); sentinel is now.
         assert!(pruned.is_empty(), "{pruned:?}");
