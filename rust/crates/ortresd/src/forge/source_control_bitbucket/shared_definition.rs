@@ -592,8 +592,9 @@ mod tests {
             "ssh.bitbucket.org/Workspace/Repo.git",
             "altssh.bitbucket.org/Workspace/Repo.git",
         ] {
-            let canonical = repository_key_from_remote(&remote_key.to_lowercase())
-                .unwrap_or_else(|| with_canonical_key(&remote_key.to_lowercase()));
+            let key = remote_key.to_lowercase();
+            let canonical = repository_key_from_remote(&key)
+                .unwrap_or_else(|| key.strip_suffix(".git").map(str::to_string).unwrap_or(key));
             assert_eq!(canonical, "bitbucket.org/workspace/repo", "{remote_key}");
             assert!(definition.is_change_request_in_repository(&canonical, &link));
         }
