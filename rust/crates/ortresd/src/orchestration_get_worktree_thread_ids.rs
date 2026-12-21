@@ -33,7 +33,28 @@ pub fn answer(connection: &Connection, worktree_path: &str) -> Option<Value> {
         .iter()
         .map(|thread| thread.get("id")?.as_str().map(str::to_owned))
         .collect::<Option<Vec<String>>>()?;
+    // The worktree predicate skips malformed payloads, so an empty result may hide the one
+    // that belongs to this worktree; hand back when any active payload cannot be decoded.
+    if thread_ids.is_empty() && has_undecodable_active_payload(connection)? {
+        return None;
+    }
     Some(json!({ "threadIds": thread_ids }))
+}
+
+fn has_undecodable_active_payload(connection: &Connection) -> Option<bool> {
+    connection
+        .query_row(
+            "SELECT EXISTS (
+                 SELECT 1
+                 FROM orchestration_v2_projection_threads
+                 WHERE deleted_at IS NULL
+                   AND archived_at IS NULL
+                   AND json_valid(payload_json) = 0
+             )",
+            [],
+            |row| row.get(0),
+        )
+        .ok()
 }
 
 #[cfg(test)]
