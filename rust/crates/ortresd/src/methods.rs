@@ -48,6 +48,7 @@ const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const GET_SETTINGS: &str = "server.getSettings";
+const SERVER_PROBE: &str = "server.probe";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
 const SUBSCRIBE_SERVER_LIFECYCLE: &str = "subscribeServerLifecycle";
@@ -93,7 +94,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_DIFF_FILE_CONTENTS) => {
                         payload.is_some_and(is_valid_diff_file_contents)
                     }
-                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS) => {
+                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS | SERVER_PROBE) => {
                         payload.is_some_and(Value::is_object)
                     }
                     Some(SUBSCRIBE_SERVER_LIFECYCLE) => payload.is_some_and(Value::is_object),
@@ -804,6 +805,7 @@ pub fn router(
     let scan_settings = state.settings.clone();
     let get_settings_scopes = scopes.clone();
     let get_settings_source = state.settings.clone();
+    let probe_scopes = scopes.clone();
     let branch_scopes = scopes.clone();
     let branch_vcs = state.vcs.clone();
     let status_scopes = scopes.clone();
@@ -1457,6 +1459,16 @@ pub fn router(
             }
             .boxed()
         })
+        .unary(SERVER_PROBE, move |_, _| {
+            let scopes = probe_scopes.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                Ok(json!({
+                    "serverTime": crate::provider::unavailable_provider_snapshot::now_iso()
+                }))
+            }
+            .boxed()
+        })
         .unary(GET_SETTINGS, move |_, _| {
             let scopes = get_settings_scopes.clone();
             let settings = get_settings_source.clone();
@@ -1756,6 +1768,17 @@ mod tests {
             .map(|payload| payload.remove("headRef"));
         assert!(!is_local(&request(missing), &session));
         assert!(may_hand_back(GET_DIFF_FILE_CONTENTS));
+    }
+
+    #[test]
+    fn probe_takes_object_payloads_only() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": SERVER_PROBE, "payload": payload, "headers": [] });
+        assert!(is_local(&request(json!({})), &session));
+        assert!(is_local(&request(json!({ "extra": 1 })), &session));
+        assert!(!is_local(&request(json!(null)), &session));
+        assert!(!is_local(&request(json!([])), &session));
+        assert!(!may_hand_back(SERVER_PROBE));
     }
 
     #[test]
