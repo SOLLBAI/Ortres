@@ -172,7 +172,7 @@ function selfAppliedManager(
 }
 
 /** The document without one member's own work: its status and its tasks. */
-function withoutMember(doc: TeamDocument, memberId: string): TeamDocument {
+export function withoutMember(doc: TeamDocument, memberId: string): TeamDocument {
   return {
     ...doc,
     agents: doc.agents.map((agent) =>

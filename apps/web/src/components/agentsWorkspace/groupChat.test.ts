@@ -566,10 +566,28 @@ describe("deputy workflows", () => {
     expect(settled.messages.team?.at(-1)).toMatchObject({ final: true, workflowApplied: true });
   });
 
-  it("leaves the workflow to the user's button in Ask me first", () => {
+  it("leaves the workflow to the user's button in Ask me first, and says so", () => {
     const settled = settle(led("ask"));
     expect(settled.edges).toEqual([]);
-    expect(settled.messages.team?.at(-1)?.workflowApplied).toBeUndefined();
+    const log = settled.messages.team ?? [];
+    expect(log.find((message) => message.final === true)?.workflowApplied).toBeUndefined();
+    expect(log.at(-1)).toMatchObject({ role: "system" });
+    expect(log.at(-1)?.text).toContain("only proposed: press Apply workflow");
+  });
+
+  it("names the lines it could not read when a drawn workflow is not applied", () => {
+    const settled = settleGroupRequest(led("decide"), {
+      requestId: "req-1",
+      succeeded: true,
+      text: reply.replace("  n2 ==> n1", "  n2 ==> n1\n  this is not mermaid"),
+      at: LATER,
+      newId: () => "final-1",
+    });
+    expect(settled.edges).toEqual([]);
+    const last = settled.messages.team?.at(-1);
+    expect(last).toMatchObject({ role: "system" });
+    expect(last?.text).toContain("was not applied");
+    expect(last?.text).toContain("this is not mermaid");
   });
 
   it("tells the deputy whether its workflow is applied or only proposed", () => {

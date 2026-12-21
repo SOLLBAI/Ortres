@@ -3712,6 +3712,8 @@
   "f387195463d2226c": "Konnte nicht beendet werden: {task}",
   "16cd30e7ce402614": "@{name} hat {task} nicht bekommen: die Sitzung konnte nicht starten. Gib die Aufgabe erneut aus.",
   "3f389fdfab354039": "Die Sitzung konnte nicht starten.",
+  "0a15956dac6d0bb9": "Der von {name} gezeichnete Workflow wurde nicht angewendet: Diese Zeilen konnten nicht gelesen werden: {lines}. Fordere ihn erneut mit korrigierten Zeilen an.",
+  "bd023b042efa4afc": "Der von {name} gezeichnete Workflow ist nur ein Vorschlag: Klicke darunter auf „Workflow anwenden“, um ihn auf die Team-Arbeitsfläche zu übernehmen.",
   "d5984887d9c98d14": "Nicht ausgehändigt: Kein Teammitglied wird {names} genannt.",
   "a7a9024f2b2d6508": "Nicht ausgehändigt: @{from} ist im Team-Workflow nicht mit {names} verknüpft.",
   "10ecc439768bad9b": "Nicht ausgehändigt: {names} hat in dieser Antwort bereits eine Aufgabe erhalten. Verteilen Sie eine Aufgabe pro Mitglied; Stellen Sie den Rest in die Warteschlange oder verteilen Sie ihn, wenn die Mitglieder Bericht erstatten.",

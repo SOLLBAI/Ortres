@@ -351,20 +351,48 @@ describe("team MCP tools", () => {
         expect(refused.message).toContain("Worker is working");
         expect((yield* live.read()).edges).toHaveLength(1);
 
-        // The manager's own turn is no exemption when the document marks it as working.
+        // The manager calls the tool inside its own turn, so its own run and task do not lock it.
         const ownTurnDoc = doc();
         const ownTurn = yield* makeHarness({
           ...ownTurnDoc,
           agents: ownTurnDoc.agents.map((agent) =>
             agent.id === "m" ? { ...agent, status: "running" as const } : agent,
           ),
+          tasks: [
+            {
+              id: "task-own",
+              agentId: "m",
+              title: "Design the workflow",
+              status: "running",
+              progress: 0,
+              startedAt: at,
+              finishedAt: null,
+              result: "",
+            },
+          ],
         });
-        const ownRefused = (yield* ownTurn.call("t3_team_workflow_apply", {
+        expect(
+          yield* ownTurn.call("t3_team_workflow_apply", {
+            mermaid: `flowchart LR
+          m["Manager"] -->|delegates| w["Worker"]
+          m -->|delegates| o["Other"]`,
+          }),
+        ).toMatchObject({ status: "applied" });
+        // Another member marked working in the document still locks it.
+        const busyDoc = doc();
+        const busy = yield* makeHarness({
+          ...busyDoc,
+          agents: busyDoc.agents.map((agent) =>
+            agent.id === "w" ? { ...agent, status: "running" as const } : agent,
+          ),
+        });
+        const busyRefused = (yield* busy.call("t3_team_workflow_apply", {
           mermaid: `flowchart LR
           m["Manager"] -->|delegates| w["Worker"]
           m -->|delegates| o["Other"]`,
-        })) as unknown as { readonly code: string };
-        expect(ownRefused).toMatchObject({ code: "invalid_request" });
+        })) as unknown as { readonly code: string; readonly message: string };
+        expect(busyRefused).toMatchObject({ code: "invalid_request" });
+        expect(busyRefused.message).toContain("Worker is working");
 
         // With every member idle the same edit succeeds.
         const idle = yield* makeHarness();

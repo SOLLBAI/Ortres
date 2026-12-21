@@ -37,7 +37,7 @@ import {
 import { DeferredComposerCommandMenuLayer } from "../chat/ComposerCommandMenuLayer";
 import { useComposerMenuItems } from "../chat/useComposerMenuItems";
 import { useProviderWorkspaceSnapshotRefresh } from "../chat/useProviderWorkspaceSnapshotRefresh";
-import { extractMermaidBlock } from "./workflowMermaid";
+import { appliableMermaid } from "./workflowMermaid";
 import { insertTeamCommand } from "./teamCommandInsertion";
 import { composerDraft, rememberComposerDraft } from "./composerDrafts";
 import { useChatScroll } from "./useChatScroll";
@@ -727,12 +727,12 @@ export function TeamChat({
                           <T>Applied to the team workflow</T>
                         </p>
                       ) : onApplyMermaid !== undefined &&
-                        extractMermaidBlock(message.text) !== null ? (
+                        appliableMermaid(message.text) !== null ? (
                         <Button
                           size="xs"
                           variant="outline"
                           className="mt-1"
-                          onClick={() => onApplyMermaid(extractMermaidBlock(message.text)!)}
+                          onClick={() => onApplyMermaid(appliableMermaid(message.text)!)}
                         >
                           <WorkflowIcon className="size-3.5" />
                           <T>Apply workflow</T>
