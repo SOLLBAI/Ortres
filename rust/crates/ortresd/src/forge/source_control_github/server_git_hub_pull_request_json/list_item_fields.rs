@@ -12,57 +12,103 @@
 
 use serde::{Deserialize, Serialize};
 
+fn deserialize_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
 /// `ListItemFields` (lines 95–115).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ListItemFields {
     pub number: i64,
     pub title: String,
     pub url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub author: Option<Option<ActorFields>>,
     #[serde(rename = "headRefName")]
     pub head_ref_name: String,
     #[serde(rename = "baseRefName")]
     pub base_ref_name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub state: Option<Option<String>>,
-    #[serde(rename = "isDraft", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "isDraft",
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub is_draft: Option<Option<bool>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub mergeable: Option<Option<String>>,
     #[serde(
         rename = "reviewDecision",
         default,
+        deserialize_with = "deserialize_nullable",
         skip_serializing_if = "Option::is_none"
     )]
     pub review_decision: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub additions: Option<Option<i64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub deletions: Option<Option<i64>>,
     #[serde(rename = "createdAt")]
     pub created_at: String,
     #[serde(rename = "updatedAt")]
     pub updated_at: String,
-    #[serde(rename = "mergedAt", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "mergedAt",
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub merged_at: Option<Option<String>>,
     #[serde(
         rename = "reviewRequests",
         default,
+        deserialize_with = "deserialize_nullable",
         skip_serializing_if = "Option::is_none"
     )]
     pub review_requests: Option<Option<Vec<ReviewRequestFields>>>,
     #[serde(
         rename = "latestReviews",
         default,
+        deserialize_with = "deserialize_nullable",
         skip_serializing_if = "Option::is_none"
     )]
     pub latest_reviews: Option<Option<Vec<LatestReviewFields>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub labels: Option<Option<Vec<LabelFields>>>,
     #[serde(
         rename = "statusCheckRollup",
         default,
+        deserialize_with = "deserialize_nullable",
         skip_serializing_if = "Option::is_none"
     )]
     pub status_check_rollup: Option<Option<Vec<CheckFields>>>,
@@ -72,9 +118,17 @@ pub struct ListItemFields {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LabelFields {
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub color: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub description: Option<Option<String>>,
 }
 
@@ -87,33 +141,63 @@ pub struct ActorFields {
         skip_serializing_if = "Option::is_none"
     )]
     pub typename: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub login: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub name: Option<Option<String>>,
-    #[serde(rename = "avatarUrl", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "avatarUrl",
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub avatar_url: Option<Option<String>>,
 }
 
 /// `ReviewRequestFields` (referenced by `ListItemFields.reviewRequests`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ReviewRequestFields {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub login: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub slug: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub name: Option<Option<String>>,
 }
 
 /// `LatestReviewFields` (referenced by `ListItemFields.latestReviews`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct LatestReviewFields {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub state: Option<Option<String>>,
     #[serde(
         rename = "isMinimized",
         default,
+        deserialize_with = "deserialize_nullable",
         skip_serializing_if = "Option::is_none"
     )]
     pub is_minimized: Option<Option<bool>>,
@@ -122,45 +206,87 @@ pub struct LatestReviewFields {
 /// `CheckFields` (referenced by `ListItemFields.statusCheckRollup`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CheckFields {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub name: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub context: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub status: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub conclusion: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub state: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub description: Option<Option<String>>,
     #[serde(
         rename = "detailsUrl",
         default,
+        deserialize_with = "deserialize_nullable",
         skip_serializing_if = "Option::is_none"
     )]
     pub details_url: Option<Option<String>>,
-    #[serde(rename = "targetUrl", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "targetUrl",
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub target_url: Option<Option<String>>,
     #[serde(
         rename = "workflowName",
         default,
+        deserialize_with = "deserialize_nullable",
         skip_serializing_if = "Option::is_none"
     )]
     pub workflow_name: Option<Option<String>>,
-    #[serde(rename = "workflowRun", default)]
+    #[serde(
+        rename = "workflowRun",
+        default,
+        deserialize_with = "deserialize_nullable"
+    )]
     pub workflow_run: Option<Option<WorkflowRunFields>>,
-    #[serde(rename = "startedAt", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "startedAt",
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub started_at: Option<Option<String>>,
     #[serde(
         rename = "completedAt",
         default,
+        deserialize_with = "deserialize_nullable",
         skip_serializing_if = "Option::is_none"
     )]
     pub completed_at: Option<Option<String>>,
     #[serde(
         rename = "isRequired",
         default,
+        deserialize_with = "deserialize_nullable",
         skip_serializing_if = "Option::is_none"
     )]
     pub is_required: Option<Option<bool>>,
