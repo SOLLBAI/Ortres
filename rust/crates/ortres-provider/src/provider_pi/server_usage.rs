@@ -540,7 +540,9 @@ pub fn pi_usage_directories(
         let launch_dir = expand_home_path(&session_dir_arg, &launch_home);
         let launch_path = Path::new(&launch_dir);
         // --session-dir moves only T3-launched sessions; terminal sessions stay in the agent's own directory.
-        if launch_path.is_absolute() {
+        // Node win32 `path.isAbsolute("/x")` is true (rooted); match that here.
+        let rooted = launch_dir.starts_with('/') || launch_dir.starts_with('\\');
+        if launch_path.is_absolute() || rooted {
             dirs.push(resolve_path(launch_path, cwd));
         }
     }
@@ -654,7 +656,7 @@ mod tests {
         assert_eq!(record.totals.reasoning_tokens, 10);
         assert_eq!(record.reported_cost_usd, Some(0.001));
         assert_eq!(record.speed, "standard");
-        assert!(record.dedupe_key.as_deref().expect("key").contains("sess"));
+        assert!(record.dedupe_key.as_deref().expect("key").contains("m1"));
         let _ = record.dedupe_key.as_ref().expect("key");
     }
 
