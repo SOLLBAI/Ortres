@@ -405,7 +405,10 @@ export const flows = [
         }),
         "orchestration.dispatchCommand(runtime-request.respond)",
       );
-      record("approval.respond", responded);
+      // Absolute sequences include events that race with the response, so they differ by timing.
+      record("approval.respond", {
+        hasSequence: Number.isInteger(responded.sequence) && responded.sequence > 0,
+      });
 
       const run = await waitForRun(context.client, ids.approvalThreadId, 1);
       record("approval.run", { ordinal: run.ordinal, status: run.status });
