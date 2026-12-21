@@ -13,6 +13,7 @@
 //! `extensionRoots` takes `join` as a closure exactly like the TS
 //! signature, so platform path joining stays with the caller.
 
+pub mod newest_extensions;
 pub mod scan_desktop_apps;
 
 /// `HarnessDiscovery` service name (line 33).
