@@ -16,9 +16,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub mod with_cline_thinking;
 pub mod package_command_candidates;
 pub mod validate_archive_entries;
+pub mod with_cline_thinking;
 
 /// `ACP_REGISTRY_URL` (line 63).
 pub const ACP_REGISTRY_URL: &str =
