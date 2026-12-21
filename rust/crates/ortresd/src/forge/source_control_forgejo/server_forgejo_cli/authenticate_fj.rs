@@ -188,8 +188,8 @@ impl ForgejoCli {
                     )
                     .with_cause(serde_json::to_string(&cause).unwrap_or_default())
                 })?;
-            if host.is_some() {
-                let host_lower = host.unwrap().to_lowercase();
+            if let Some(host) = host {
+                let host_lower = host.to_lowercase();
                 let mut matching_urls: Vec<String> = Vec::new();
                 for line in result.stdout.lines() {
                     // Partial clones append the promisor filter, e.g. `(fetch) [blob:none]`.
@@ -284,19 +284,15 @@ impl ForgejoCli {
         let mut login = select_login(&fj_logins);
         let mut command = "fj";
         if login.is_none()
-            && fj_logins.iter().any(|item| {
-                remote.is_none()
-                    || match_forgejo_login(
-                        std::slice::from_ref(item),
-                        remote.as_ref().unwrap(),
-                        if remote.as_ref().unwrap().ssh {
-                            requested_host
-                        } else {
-                            None
-                        },
-                        match_host_only,
-                    )
-                    .is_some()
+            && fj_logins.iter().any(|item| match remote.as_ref() {
+                Some(remote) => match_forgejo_login(
+                    std::slice::from_ref(item),
+                    remote,
+                    if remote.ssh { requested_host } else { None },
+                    match_host_only,
+                )
+                .is_some(),
+                None => true,
             })
         {
             let available = self
@@ -540,7 +536,7 @@ impl ForgejoCli {
             "api".to_owned(),
             "--include".to_owned(),
             "--host".to_owned(),
-            repository.baseUrl_for_args(),
+            repository.base_url_for_args(),
             "--method".to_owned(),
             method.unwrap_or("GET").to_owned(),
         ];
@@ -588,7 +584,7 @@ impl ForgejoCli {
             };
             let mut error = ForgejoCliError::new("gt", cwd, &detail);
             if status_value != 0 {
-                error = error.with_http_status(i64::from(status_value));
+                error = error.with_http_status(status_value);
             }
             error.reason = match status_value {
                 401 => Some("authentication".to_owned()),
@@ -622,7 +618,7 @@ pub struct ResolvedTarget {
 }
 
 impl ResolvedTarget {
-    fn baseUrl_for_args(&self) -> String {
+    fn base_url_for_args(&self) -> String {
         self.base_url.clone()
     }
 }
