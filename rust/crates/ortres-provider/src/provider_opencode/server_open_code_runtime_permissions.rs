@@ -319,6 +319,28 @@ pub fn permission_action(rules: &[PermissionRule], permission: &str) -> String {
         .unwrap_or_else(|| "ask".to_string())
 }
 
+/// Path-aware effective action: the last rule whose pattern matches decides
+/// (`*` matches anything; `prefix/*` matches under `prefix/`).
+pub fn permission_action_for_path(
+    rules: &[PermissionRule],
+    permission: &str,
+    path: &str,
+) -> String {
+    rules
+        .iter()
+        .rev()
+        .find(|rule| {
+            (rule.permission == permission || rule.permission == "*")
+                && (rule.pattern == "*"
+                    || rule
+                        .pattern
+                        .strip_suffix("/*")
+                        .is_some_and(|prefix| path.starts_with(prefix)))
+        })
+        .map(|rule| rule.action.clone())
+        .unwrap_or_else(|| "ask".to_string())
+}
+
 /// Permission reply passthrough (adapter line 4460): decision → SDK reply.
 pub fn permission_reply(decision: &str) -> OpenCodePermissionReply {
     to_open_code_permission_reply(decision)
@@ -492,7 +514,11 @@ mod tests {
         assert!(rules.iter().any(|rule| rule.pattern == "/other/*"));
         assert!(!rules.iter().any(|rule| rule.pattern.contains("glob*path")));
         assert_eq!(
-            action(&rules, "external_directory"),
+            permission_action_for_path(&rules, "external_directory", "/other/file.txt"),
+            "allow"
+        );
+        assert_eq!(
+            permission_action_for_path(&rules, "external_directory", "/globpath/file.txt"),
             "ask",
             "glob root still asks via fallback"
         );

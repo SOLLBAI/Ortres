@@ -326,7 +326,9 @@ pub fn resolve_open_code_variant(
     catalog_entry: Option<&OpenCodeCatalogModelEntry>,
 ) -> Option<String> {
     let variant = variant?;
-    model?;
+    if model.is_none() {
+        return Some(variant.to_string());
+    }
     match catalog_entry {
         Some(entry) if !entry.variants.contains(variant) => None,
         _ => Some(variant.to_string()),
