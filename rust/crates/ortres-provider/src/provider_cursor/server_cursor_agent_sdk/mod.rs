@@ -61,16 +61,12 @@ impl CursorAgentSdkRunnerError {
 pub fn cursor_sdk_failure_message(error: &CursorAgentSdkRunnerError) -> String {
     match sdk_error_reason(Some(&error.cause)) {
         None => error.message(),
-        Some(reason) => format!(
-            "Cursor Agent SDK {} failed: {}",
-            error.method, reason
-        ),
+        Some(reason) => format!("Cursor Agent SDK {} failed: {}", error.method, reason),
     }
 }
 
 // The SDK maps backend details to codes like PRO_USER_USAGE_LIMIT or RATE_LIMITED, without a status.
-pub const CURSOR_USAGE_LIMIT_CODE: &str =
-    r"^(?:resource_exhausted|rate_limited(?:_changeable)?|\w*_usage_limit|\w*_rate_limit(?:_exceeded)?)$";
+pub const CURSOR_USAGE_LIMIT_CODE: &str = r"^(?:resource_exhausted|rate_limited(?:_changeable)?|\w*_usage_limit|\w*_rate_limit(?:_exceeded)?)$";
 
 fn is_usage_limit_code(code: &str) -> bool {
     // Regex-free equivalent of CURSOR_USAGE_LIMIT_CODE (case-insensitive).
@@ -83,14 +79,18 @@ fn is_usage_limit_code(code: &str) -> bool {
     }
     if let Some(prefix) = lowered.strip_suffix("_usage_limit")
         && !prefix.is_empty()
-        && prefix.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && prefix
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
         return true;
     }
     for suffix in ["_rate_limit_exceeded", "_rate_limit"] {
         if let Some(prefix) = lowered.strip_suffix(suffix)
             && !prefix.is_empty()
-            && prefix.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && prefix
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
         {
             return true;
         }
@@ -122,10 +122,7 @@ pub fn is_cursor_usage_limit_error(
     };
     error.name.as_deref() == Some("RateLimitError")
         || error.status == Some(429)
-        || error
-            .code
-            .as_deref()
-            .is_some_and(is_usage_limit_code)
+        || error.code.as_deref().is_some_and(is_usage_limit_code)
 }
 
 pub const GENERIC_SDK_ERROR_CODES: [&str; 3] = ["", "error", "unknown"];
@@ -195,7 +192,7 @@ pub struct CursorBackgroundShellRef {
 }
 
 /// `CursorBackgroundShellEvent`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub enum CursorBackgroundShellEvent {
     Started {
         id: String,
@@ -215,6 +212,10 @@ pub enum CursorBackgroundShellEvent {
     },
 }
 
+type SteerFn = Arc<
+    dyn Fn(String) -> std::future::Ready<Result<Value, CursorAgentSdkRunnerError>> + Send + Sync,
+>;
+
 /// `CursorAgentSdkRun`.
 pub struct CursorAgentSdkRun {
     pub run_id: String,
@@ -222,7 +223,7 @@ pub struct CursorAgentSdkRun {
     pub wait: std::future::Ready<Result<Value, CursorAgentSdkRunnerError>>,
     pub cancel: std::future::Ready<Result<(), CursorAgentSdkRunnerError>>,
     /// Absent on test doubles that never steer. The live runner always sets it.
-    pub steer: Option<Arc<dyn Fn(String) -> std::future::Ready<Result<Value, CursorAgentSdkRunnerError>> + Send + Sync>>,
+    pub steer: Option<SteerFn>,
 }
 
 /// `CursorContextUsage`.
@@ -254,13 +255,17 @@ pub fn decode_cursor_checkpoint(value: &Value) -> Option<CursorCheckpoint> {
     serde_json::from_value(value.clone()).ok()
 }
 
+type ReadContextUsageFn = Arc<
+    dyn Fn() -> std::future::Ready<Result<Option<CursorContextUsage>, CursorAgentSdkRunnerError>>
+        + Send
+        + Sync,
+>;
+
 /// `CursorAgentSdkSession` (effect methods as futures).
 pub struct CursorAgentSdkSession {
     pub agent_id: String,
     /// Context fill at the latest checkpoint, if Cursor saved one. Absent on test doubles.
-    pub read_context_usage: Option<
-        Arc<dyn Fn() -> std::future::Ready<Result<Option<CursorContextUsage>, CursorAgentSdkRunnerError>> + Send + Sync>,
-    >,
+    pub read_context_usage: Option<ReadContextUsageFn>,
     /// False once an out-of-process worker has terminated or started closing; absent on in-process sessions.
     pub is_alive: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
@@ -277,23 +282,28 @@ pub struct CursorAgentSdkTextGenerateInput {
     pub state_root: String,
 }
 
+type TextGenerateFn = Arc<
+    dyn Fn(
+            CursorAgentSdkTextGenerateInput,
+        ) -> std::future::Ready<Result<Value, CursorAgentSdkRunnerError>>
+        + Send
+        + Sync,
+>;
+
 /// `CursorAgentSdkRunner` (`Context.Service`): open/assertComplete/textGenerate.
 pub struct CursorAgentSdkRunner {
     pub open: Arc<
-        dyn Fn(CursorAgentSdkOpenInput) -> std::future::Ready<Result<CursorAgentSdkSession, CursorAgentSdkRunnerError>>
+        dyn Fn(
+                CursorAgentSdkOpenInput,
+            )
+                -> std::future::Ready<Result<CursorAgentSdkSession, CursorAgentSdkRunnerError>>
             + Send
             + Sync,
     >,
     pub assert_complete:
         Arc<dyn Fn() -> std::future::Ready<Result<(), CursorAgentSdkRunnerError>> + Send + Sync>,
     /// Absent on in-process test doubles; the out-of-process runner provides it.
-    pub text_generate: Option<
-        Arc<
-            dyn Fn(CursorAgentSdkTextGenerateInput) -> std::future::Ready<Result<Value, CursorAgentSdkRunnerError>>
-                + Send
-                + Sync,
-        >,
-    >,
+    pub text_generate: Option<TextGenerateFn>,
 }
 
 /// `CursorAgentSdkLoggedAgentOptions`.
@@ -315,15 +325,35 @@ pub struct CursorAgentSdkLoggedAgentOptions {
 pub struct LoggedAgentLocalOptions {
     #[serde(rename = "hasCwd", default, skip_serializing_if = "Option::is_none")]
     pub has_cwd: Option<bool>,
-    #[serde(rename = "autoReview", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "autoReview",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub auto_review: Option<bool>,
-    #[serde(rename = "settingSources", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "settingSources",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub setting_sources: Option<Value>,
-    #[serde(rename = "sandboxEnabled", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "sandboxEnabled",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub sandbox_enabled: Option<bool>,
-    #[serde(rename = "enableAgentRetries", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "enableAgentRetries",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub enable_agent_retries: Option<bool>,
-    #[serde(rename = "hasCustomTools", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "hasCustomTools",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub has_custom_tools: Option<bool>,
 }
 
@@ -334,13 +364,25 @@ pub struct CursorAgentSdkLoggedSendOptions {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
-    #[serde(rename = "hasMcpServers", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "hasMcpServers",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub has_mcp_servers: Option<bool>,
-    #[serde(rename = "mcpServerNames", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "mcpServerNames",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub mcp_server_names: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<LoggedSendLocalOptions>,
-    #[serde(rename = "idempotencyKey", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "idempotencyKey",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub idempotency_key: Option<String>,
 }
 
@@ -348,7 +390,11 @@ pub struct CursorAgentSdkLoggedSendOptions {
 pub struct LoggedSendLocalOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub force: Option<bool>,
-    #[serde(rename = "hasCustomTools", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "hasCustomTools",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub has_custom_tools: Option<bool>,
 }
 
@@ -496,7 +542,14 @@ mod tests {
         ] {
             assert!(is_usage_limit_code(code), "{code}");
         }
-        for code in ["", "error", "unknown", "rate_limit", "usage_limit", "auth_failed"] {
+        for code in [
+            "",
+            "error",
+            "unknown",
+            "rate_limit",
+            "usage_limit",
+            "auth_failed",
+        ] {
             assert!(!is_usage_limit_code(code), "{code}");
         }
         assert!(is_cursor_usage_limit_error(
@@ -513,7 +566,10 @@ mod tests {
                 ..Default::default()
             }),
         ));
-        assert!(!is_cursor_usage_limit_error(None, Some(&SdkErrorShape::default())));
+        assert!(!is_cursor_usage_limit_error(
+            None,
+            Some(&SdkErrorShape::default())
+        ));
         assert!(!is_cursor_usage_limit_error(None, None));
     }
 
@@ -535,7 +591,10 @@ mod tests {
             status: None,
             name: None,
         };
-        assert_eq!(sdk_error_reason_detailed(&generic).as_deref(), Some("failed"));
+        assert_eq!(
+            sdk_error_reason_detailed(&generic).as_deref(),
+            Some("failed")
+        );
         let in_message = SdkErrorShape {
             message: Some("error PRO_USER_USAGE_LIMIT here".to_string()),
             code: Some("PRO_USER_USAGE_LIMIT".to_string()),
@@ -547,7 +606,10 @@ mod tests {
             Some("error PRO_USER_USAGE_LIMIT here")
         );
         assert_eq!(sdk_error_reason_detailed(&SdkErrorShape::default()), None);
-        assert_eq!(sdk_error_reason(Some("  padded  ")).as_deref(), Some("padded"));
+        assert_eq!(
+            sdk_error_reason(Some("  padded  ")).as_deref(),
+            Some("padded")
+        );
     }
 
     #[test]
@@ -558,7 +620,10 @@ mod tests {
         .expect("checkpoint");
         assert_eq!(checkpoint.token_details.used_tokens, 10);
         assert_eq!(checkpoint.token_details.max_tokens, 200);
-        assert_eq!(decode_cursor_checkpoint(&serde_json::json!({ "other": 1 })), None);
+        assert_eq!(
+            decode_cursor_checkpoint(&serde_json::json!({ "other": 1 })),
+            None
+        );
         assert_eq!(decode_cursor_checkpoint(&serde_json::json!(null)), None);
     }
 
@@ -570,11 +635,17 @@ mod tests {
             r#"{"type":"agent.open","direction":"outgoing","stage":"decoded","operation":"create","options":{"model":"gpt-5","hasName":true}}"#,
         )
         .expect("event");
-        assert!(matches!(event, CursorAgentSdkProtocolLogEvent::AgentOpen { .. }));
+        assert!(matches!(
+            event,
+            CursorAgentSdkProtocolLogEvent::AgentOpen { .. }
+        ));
         let started: CursorAgentSdkProtocolLogEvent = serde_json::from_str(
             r#"{"type":"run.started","direction":"incoming","stage":"decoded","runId":"r1","agentId":"a1"}"#,
         )
         .expect("event");
-        assert!(matches!(started, CursorAgentSdkProtocolLogEvent::RunStarted { .. }));
+        assert!(matches!(
+            started,
+            CursorAgentSdkProtocolLogEvent::RunStarted { .. }
+        ));
     }
 }
