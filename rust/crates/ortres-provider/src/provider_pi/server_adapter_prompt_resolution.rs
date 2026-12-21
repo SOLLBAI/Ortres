@@ -453,7 +453,7 @@ mod tests {
         assert_eq!(payload.message, "look [3 attachments]");
         assert_eq!(payload.images.len(), 1, "only the image is inlined");
         assert_eq!(payload.images[0].mime_type, "image/png");
-        assert_eq!(payload.images[0].data_base64, "iVBQ");
+        assert_eq!(payload.images[0].data_base64, "iVBO");
     }
 
     // TS: sendPrompt correlation ids + compaction holding (lines 743-755).
