@@ -1,79 +1,67 @@
 # Contributing
 
-Ortres is a project built by and for the community of agentic devs pushing the absolute limits of
-modern AI tools.
+Ortres is building the orchestration layer that turns separate AI coding harnesses into one team:
+a manager splits the work, members on different harnesses build in parallel, and each task goes to the
+cheapest agent that can do it well. We are a small team and we want more developers. If that sounds
+like fun, you are welcome here.
 
-That said, it is also ours.
+Reviewing still takes us more time than writing code, so the rules below keep each PR easy to review
+and keep two people from building the same thing.
 
-Ortres is built and maintained by a small team with a clear vision. We are explicitly NOT INTERESTED
-in new feature addition PRs from people outside of said team, with a small
-[exception for vouched contributors](#vouched-features).
+## Where to start
 
-We are much more bottlenecked by review capacity than we are creativity, tokens or code. It takes more
-effort to review a PR than it does to create one in the vast majority of cases.
+- **Pick an issue.** Look for [`good first issue`](https://github.com/SOLLBAI/Ortres/labels/good%20first%20issue),
+  [`help wanted`](https://github.com/SOLLBAI/Ortres/labels/help%20wanted) or a `difficulty: …` label
+  ([`easy`](https://github.com/SOLLBAI/Ortres/labels/difficulty%3A%20easy),
+  [`medium`](https://github.com/SOLLBAI/Ortres/labels/difficulty%3A%20medium),
+  [`hard`](https://github.com/SOLLBAI/Ortres/labels/difficulty%3A%20hard)). Issues labeled
+  `difficulty: very-hard` are kept by the team.
+- **Claim it.** Comment on the issue before you start so nobody else picks it up. If someone already
+  claimed it and has been quiet for a week, ask in the issue.
+- **Bring your own idea.** [Open an issue](https://github.com/SOLLBAI/Ortres/issues/new) that says what
+  problem it solves. Start building once a maintainer agrees in the issue.
+- **Fix a bug you hit.** Small fixes for obvious bugs need no issue.
 
-If you're looking for things to contribute, here's my advice: Don't.
+Coding agents are welcome. Ortres itself is built by a team of agents; you are responsible for what your
+agent submits, the same as for your own code.
 
-Ortres has far too many people trying to contribute. If you're looking for a fun first project to
-land some PRs in, look elsewhere. Your work will almost certainly be closed.
-
-So who should contribute? Daily users hitting specific bugs that haven't been addressed by us in a
-meaningful way.
-
-Things we are explicitly NOT interested in (and we will auto close):
-
-- New features (vouched contributors have [an exception](#vouched-features))
-- UI overhauls
-- New providers
-- Architecture overhauls (extensions, plugins, new connection methods)
-- New source control methods and providers
-- Different auth methods
-- Support for additional platforms (I already regret Windows ARM)
-
-In case we haven't made this clear: The reason to contribute is fixing bugs. If you want anything from
-the list above that the [vouched exception](#vouched-features) does not cover, the "issues" and "discussion" tabs are there for a reason :)
-
-Now that all of this has been said, let's discuss the best practices when contributing to Ortres.
-
-## The best way to help
-
-Help us find things we can close.
+You can also help by closing things:
 
 - **Duplicates.** Comment with a link to the original issue or PR.
 - **Fixed bugs.** If an open issue no longer happens on the latest release, say so and give the version.
 - **Dead PRs.** If a PR is superseded or abandoned, link what replaced it.
 
-A +1 on an existing PR is ALWAYS better than another PR. Search the open PRs before you start. If one
-covers your bug, react to it, test it, and comment with what you saw.
-
-Report bugs in issues. Put feature requests in
-[Ideas discussions](https://github.com/SOLLBAI/Ortres/discussions/categories/ideas).
+A +1 on an existing PR is always better than another PR. Search the open PRs before you start.
 
 ## Rules for a PR
 
 These rules apply to every PR from outside the team, drafts included. The team is the logins in
 [.github/TRIAGE_EXEMPTIONS.td](.github/TRIAGE_EXEMPTIONS.td). A PR that follows the rules can still be
-closed. We do not owe a review or a merge.
+closed, but we will say why.
 
 <a id="prior-approval"></a>
 
-### Fix a bug
+### Start from an issue or a bug
 
-A PR must fix a bug. A crash, a regression, and a real performance problem are bugs. A change to how
-the product behaves is a feature, even when the PR calls it a fix.
+A PR does one of these:
 
-A small fix for an obvious bug needs no issue. For a larger fix, link the issue that shows the bug.
+- fixes a bug (a crash, a regression and a real performance problem are bugs);
+- closes an issue labeled `good first issue`, `help wanted` or `difficulty: easy`, `medium` or `hard`;
+- builds something a maintainer agreed to in an issue. Link the comment.
 
-A maintainer can ask you to open a PR that is not a bug fix. Link the request.
+For a small fix of an obvious bug, no issue is needed. For anything larger, link the issue.
+
+Agree on these in an issue before you build them, or the PR is closed: UI overhauls, new providers,
+architecture changes (extensions, plugins, new connection methods), new source control providers, new
+auth methods, and new platforms.
 
 <a id="vouched-features"></a>
 
 Vouched contributors in [.github/VOUCHED.td](.github/VOUCHED.td) can also open a small, focused
-feature PR without a request. Everything else on the list above is still closed: UI overhauls, new
-providers, architecture overhauls, source control, auth, and platforms.
+feature PR without an issue. The list above still needs agreement first.
 
-You can have 3 of these feature PRs open. A fourth is closed. Get one merged or closed, then open it
-again. Bug fix PRs do not count.
+You can have 3 of these unrequested feature PRs open. A fourth is closed. Get one merged or closed,
+then open it again. Bug fixes and PRs for an issue do not count.
 
 <a id="one-problem"></a>
 

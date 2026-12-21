@@ -71,13 +71,16 @@ from evidence you could not access. Do not run untrusted PR code merely to decid
 Read the guide's linked sections before applying these checks. Inspect enough source to substantiate
 scope and behavioral claims; leave the full correctness, security, and performance audit to code review.
 
-- Under [fix a bug](../../../CONTRIBUTING.md#prior-approval), identify the actual failure and
-  intended behavior. A feature, or anything on the guide's not-interested list, warrants closure
-  unless a maintainer in the trusted exemption list asked for that PR. Inspect the request and the
-  direction and scope it covers. A link, label, or acknowledgment alone is not a request.
+- Under [start from an issue or a bug](../../../CONTRIBUTING.md#prior-approval), identify the actual
+  failure and intended behavior, or the issue the PR closes. A PR is eligible when it fixes a bug,
+  closes an issue labeled `good first issue`, `help wanted` or `difficulty: easy`/`medium`/`hard`, or
+  builds what a maintainer in the trusted exemption list agreed to in an issue. Inspect that agreement
+  and the direction and scope it covers; a link or acknowledgment alone is not agreement. Anything on
+  the guide's needs-agreement list without that agreement, and any other unrequested feature, warrants
+  closure.
   Under [vouched features](../../../CONTRIBUTING.md#vouched-features), a small, focused feature is
   eligible when the author has a `github:<login>` entry in the trusted `VOUCHED.td`; `-github:`
-  lines denounce. This only lifts the bug-fix rule for plain features. The rest of the not-interested
+  lines denounce. This only lifts the issue-or-bug rule for plain features. The rest of the needs-agreement
   list and every other rule still apply, and it grants no review bypass. The author can have 3 such
   feature PRs open. Count the author's other open PRs that were last opened or reopened before this one (lower PR
   number breaks a tie) and are features
