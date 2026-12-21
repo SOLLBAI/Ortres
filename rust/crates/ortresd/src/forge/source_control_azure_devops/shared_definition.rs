@@ -748,15 +748,11 @@ fn change_request_close_command_matches(input: &str) -> bool {
     false
 }
 
-static CHANGE_REQUEST_REFERENCE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)^https://(?:dev\.azure\.com/[^/\s]+(?:/[^/\s]+)?|[^/\s]+\.visualstudio\.com(?:/DefaultCollection)?(?:/[^/\s]+)?)/_git/[^/\s]+/pullrequest/(\d+)(?:[/?#].*)?$",
-    )
-    .ok()
-});
+static CHANGE_REQUEST_REFERENCE_PATTERN: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(&format!("(?i){CHANGE_REQUEST_REFERENCE}")).ok());
 
 pub fn is_change_request_reference(url: &str) -> bool {
-    CHANGE_REQUEST_REFERENCE
+    CHANGE_REQUEST_REFERENCE_PATTERN
         .as_ref()
         .is_some_and(|pattern| pattern.is_match(url))
 }
