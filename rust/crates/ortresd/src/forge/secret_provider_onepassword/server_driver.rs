@@ -117,7 +117,7 @@ pub async fn read_together(
     let separator = format!("__t3-secret-{separator_uuid}__");
     let template: String = references
         .iter()
-        .map(|reference| format!("{{ {reference} }}{separator}"))
+        .map(|reference| format!("{{{{ {reference} }}}}{separator}"))
         .collect();
     write_template(template).await.ok()?;
     let result = run_one_password(
