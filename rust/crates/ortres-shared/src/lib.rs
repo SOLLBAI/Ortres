@@ -1,4 +1,5 @@
 pub mod agent_awareness;
+pub mod agent_scope;
 pub mod app_image_runtime_env;
 pub mod app_links;
 pub mod array;
