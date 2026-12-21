@@ -259,10 +259,7 @@ impl Definition {
         if !segments[3].chars().all(|c| c.is_ascii_digit()) || segments[3].is_empty() {
             return None;
         }
-        let fragment = url
-            .find('#')
-            .map(|at| &url[at..])
-            .unwrap_or("");
+        let fragment = url.find('#').map(|at| &url[at..]).unwrap_or("");
         let query = url
             .find('?')
             .map(|at| {
@@ -357,7 +354,9 @@ impl Definition {
         let mut words = input.split_whitespace();
         if words.next().is_some_and(|w| w.eq_ignore_ascii_case("gh"))
             && words.next().is_some_and(|w| w.eq_ignore_ascii_case("pr"))
-            && words.next().is_some_and(|w| w.eq_ignore_ascii_case("checkout"))
+            && words
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case("checkout"))
         {
             let rest = words.collect::<Vec<_>>().join(" ");
             let trimmed = rest.trim();
@@ -446,13 +445,14 @@ fn parse_url(value: &str) -> Option<ParsedUrl> {
         Some((_, host)) => host,
         None => authority,
     };
+    let hostport = hostport.to_ascii_lowercase();
     if hostport.is_empty() {
         return None;
     }
     let hostname = hostport
         .split_once(':')
         .map(|(host, _)| host)
-        .unwrap_or(hostport)
+        .unwrap_or(hostport.as_str())
         .to_string();
     let pathname = match rest[auth_end..].find(['?', '#']) {
         Some(at) => &rest[auth_end..auth_end + at],
@@ -470,7 +470,7 @@ fn parse_url(value: &str) -> Option<ParsedUrl> {
 fn remote_web_origin(host: &str, remote_url: Option<&str>) -> Option<String> {
     if let Some(remote_url) = remote_url
         && let Some(parsed) = parse_url(remote_url)
-        && parsed.host.eq_ignore_ascii_case(host)
+        && (parsed.hostname.eq_ignore_ascii_case(host) || parsed.host.eq_ignore_ascii_case(host))
     {
         return Some(parsed.origin);
     }
@@ -503,7 +503,12 @@ fn parse_change_request_path(parsed: &ParsedUrl) -> Option<ChangeRequestLink> {
         host: parsed.hostname.to_lowercase(),
         repository: repository_display.to_lowercase(),
         number,
-        repository_url: format!("{}://{}/{}", parsed.protocol.trim_end_matches(':'), parsed.host, repository_display),
+        repository_url: format!(
+            "{}://{}/{}",
+            parsed.protocol.trim_end_matches(':'),
+            parsed.host,
+            repository_display
+        ),
     })
 }
 
@@ -542,7 +547,12 @@ fn parse_commit_path(parsed: &ParsedUrl) -> Option<CommitLink> {
         host: parsed.host.clone(),
         repository: repository_display.to_lowercase(),
         commit: commit.to_string(),
-        repository_url: format!("{}://{}/{}", parsed.protocol.trim_end_matches(':'), parsed.host, repository_display),
+        repository_url: format!(
+            "{}://{}/{}",
+            parsed.protocol.trim_end_matches(':'),
+            parsed.host,
+            repository_display
+        ),
     })
 }
 
@@ -573,10 +583,7 @@ fn is_change_request_reference(url: &str) -> bool {
     !segments[3].is_empty() && segments[3].chars().all(|c| c.is_ascii_digit())
 }
 
-fn is_change_request_in_project_repository(
-    identity_key: &str,
-    link: &ChangeRequestLink,
-) -> bool {
+fn is_change_request_in_project_repository(identity_key: &str, link: &ChangeRequestLink) -> bool {
     let Some((host, repository)) = identity_key.split_once('/') else {
         return false;
     };
@@ -588,8 +595,18 @@ fn encode_uri_component(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*'
-            | b'\'' | b'(' | b')' => out.push(byte as char),
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -660,7 +677,13 @@ mod tests {
         ] {
             assert_eq!(
                 definition
-                    .change_request_url("github.acme.test", "platform/api", 9, Some(remote_url), None)
+                    .change_request_url(
+                        "github.acme.test",
+                        "platform/api",
+                        9,
+                        Some(remote_url),
+                        None
+                    )
                     .as_deref(),
                 Some("https://github.acme.test/platform/api/pull/9"),
                 "{remote_url}"
@@ -739,7 +762,10 @@ mod tests {
     fn recognises_shell_creates() {
         let definition = Definition::new();
         for command in ["gh pr create --fill", "gh pr new --fill"] {
-            assert!(definition.is_change_request_create_command(command), "{command}");
+            assert!(
+                definition.is_change_request_create_command(command),
+                "{command}"
+            );
         }
         assert!(!definition.is_change_request_create_command("gh pr view 7"));
         assert!(definition.is_change_request_close_command("gh pr merge 7"));
@@ -767,7 +793,9 @@ mod tests {
     #[test]
     fn recognises_github_remotes() {
         let definition = Definition::new();
-        let cloud = definition.recognize_remote("github.com", "github.com").expect("cloud");
+        let cloud = definition
+            .recognize_remote("github.com", "github.com")
+            .expect("cloud");
         assert_eq!(cloud.kind, "github");
         assert_eq!(cloud.name, "GitHub");
         assert_eq!(cloud.base_url, "https://github.com");
@@ -810,7 +838,9 @@ mod tests {
         let helper = Definition::new();
         assert_eq!(helper.checkout_command(7), "gh pr checkout 7");
         assert_eq!(
-            helper.checkout_command_argument("gh pr checkout 7").as_deref(),
+            helper
+                .checkout_command_argument("gh pr checkout 7")
+                .as_deref(),
             Some("7")
         );
         assert_eq!(
@@ -820,7 +850,9 @@ mod tests {
         assert_eq!(helper.change_request_actions().len(), 11);
         assert_eq!(helper.change_request_actions_when_unreported().len(), 4);
         assert_eq!(
-            helper.author_profile_url("octocat", "https://github.com/acme/web").as_deref(),
+            helper
+                .author_profile_url("octocat", "https://github.com/acme/web")
+                .as_deref(),
             Some("https://github.com/octocat")
         );
         assert_eq!(
