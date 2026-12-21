@@ -287,6 +287,19 @@ mod tests {
     }
 
     #[test]
+    fn matches_effect_for_supported_timestamp_inputs() {
+        for (input, expected) in [
+            ("2026-06-17", "2026-06-17T00:00:00.000Z"),
+            ("2026-06", "2026-06-01T00:00:00.000Z"),
+            ("2026-06-17T14:00:00+02:00", "2026-06-17T12:00:00.000Z"),
+            ("2026-02-30", "2026-03-02T00:00:00.000Z"),
+            ("not a date", "not a date"),
+        ] {
+            assert_eq!(to_iso_utc(input), expected, "{input}");
+        }
+    }
+
+    #[test]
     fn trims_and_strips_heads_prefix_from_ref_names() {
         assert_eq!(
             normalize_ref_name("  refs/heads/feature/login  "),
