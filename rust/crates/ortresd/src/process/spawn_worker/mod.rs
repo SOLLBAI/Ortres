@@ -15,9 +15,7 @@
 //! closures (`post_to_worker`, `spawn_sync`); Effects become futures.
 
 use std::collections::{HashMap, HashSet};
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -87,21 +85,11 @@ impl SerializedError {
 #[serde(tag = "type")]
 pub enum FromWorker {
     #[serde(rename = "spawn")]
-    Spawn {
-        id: i64,
-        pid: Option<i64>,
-    },
+    Spawn { id: i64, pid: Option<i64> },
     #[serde(rename = "error")]
-    Error {
-        id: i64,
-        error: SerializedError,
-    },
+    Error { id: i64, error: SerializedError },
     #[serde(rename = "data")]
-    Data {
-        id: i64,
-        fd: i64,
-        data: Vec<u8>,
-    },
+    Data { id: i64, fd: i64, data: Vec<u8> },
     #[serde(rename = "written")]
     Written {
         id: i64,
@@ -327,7 +315,7 @@ pub struct WorkerChild {
     pub exited: bool,
     pub kills_tree: bool,
     writes: HashMap<i64, Vec<WriteCallback>>,
-    finals: HashMap<i64, Arc<dyn Fn(Option<String>) + Send + Sync>>,
+    finals: HashMap<i64, WriteCallback>,
     paused: HashSet<i64>,
     worker: Arc<WorkerHandle>,
     id: i64,
@@ -375,7 +363,7 @@ impl WorkerChild {
                 child.stdio.push(None);
                 continue;
             }
-            let stream = child.relay(fd as i64);
+            let stream = Self::relay(fd as i64);
             if fd == 0 {
                 child.stdin = Some(stream.clone());
             } else if fd == 1 {
@@ -393,6 +381,15 @@ impl WorkerChild {
 
     pub fn id(&self) -> i64 {
         self.id
+    }
+
+    fn relay(fd: i64) -> RelayStream {
+        RelayStream {
+            fd,
+            readable_ended: false,
+            destroyed: false,
+            buffer: Vec::new(),
+        }
     }
 
     /// `#relay(fd)` read side: deletes the paused mark and resumes the worker stream.
@@ -423,7 +420,7 @@ impl WorkerChild {
     }
 
     /// `#relay(fd)` final side.
-    pub fn write_final(&mut self, fd: i64, callback: Arc<dyn Fn(Option<String>) + Send + Sync>) {
+    pub fn write_final(&mut self, fd: i64, callback: WriteCallback) {
         self.finals.insert(fd, callback);
         (self.worker.post)(ToWorker::End { id: self.id, fd });
     }
@@ -438,7 +435,11 @@ impl WorkerChild {
 
     /// `onData` (lines 241–248).
     pub fn on_data(&mut self, fd: i64, data: &[u8]) {
-        let Some(stream) = self.stdio.get_mut(fd as usize).and_then(|entry| entry.as_mut()) else {
+        let Some(stream) = self
+            .stdio
+            .get_mut(fd as usize)
+            .and_then(|entry| entry.as_mut())
+        else {
             return;
         };
         stream.buffer.extend_from_slice(data);
@@ -469,10 +470,13 @@ impl WorkerChild {
 
     /// `onWritten` (lines 261–264).
     pub fn on_written(&mut self, fd: i64, error: Option<SerializedError>) {
-        let callback = self
-            .writes
-            .get_mut(&fd)
-            .and_then(|pending| if pending.is_empty() { None } else { Some(pending.remove(0)) });
+        let callback = self.writes.get_mut(&fd).and_then(|pending| {
+            if pending.is_empty() {
+                None
+            } else {
+                Some(pending.remove(0))
+            }
+        });
         if let Some(callback) = callback {
             callback(error.map(|serialized| to_error(&serialized)));
         }
@@ -565,6 +569,7 @@ impl WorkerChild {
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     fn handle() -> (Arc<WorkerHandle>, Arc<Mutex<Vec<ToWorker>>>) {
         let posts: Arc<Mutex<Vec<ToWorker>>> = Arc::new(Mutex::new(Vec::new()));
@@ -609,18 +614,14 @@ mod tests {
         assert!(WORKER_SOURCE.contains("serialize(error)"));
         assert!(WORKER_SOURCE.contains("write after exit"));
         assert!(WORKER_SOURCE.contains("write after end"));
-        assert!(WORKER_SOURCE.contains("spawnSync") == false);
+        assert!(!WORKER_SOURCE.contains("spawnSync"));
         assert!(WORKER_SOURCE.contains("Get-CimInstance Win32_Process"));
     }
 
     #[test]
     fn worker_child_relays_data_flow_and_writes() {
         let (handle, posts) = handle();
-        let mut child = WorkerChild::new(
-            handle,
-            5,
-            &[Some("pipe"), Some("pipe"), Some("ignore")],
-        );
+        let mut child = WorkerChild::new(handle, 5, &[Some("pipe"), Some("pipe"), Some("ignore")]);
         assert!(child.stdin.is_some());
         assert!(child.stdout.is_some());
         assert!(child.stderr.is_none());
@@ -634,7 +635,11 @@ mod tests {
         let posted = posts.lock().expect("lock");
         assert!(posted.iter().any(|message| matches!(
             message,
-            ToWorker::Flow { paused: true, fd: 1, .. }
+            ToWorker::Flow {
+                paused: true,
+                fd: 1,
+                ..
+            }
         )));
         drop(posted);
 
@@ -642,18 +647,37 @@ mod tests {
         let posted = posts.lock().expect("lock");
         assert!(posted.iter().any(|message| matches!(
             message,
-            ToWorker::Flow { paused: false, fd: 1, .. }
+            ToWorker::Flow {
+                paused: false,
+                fd: 1,
+                ..
+            }
         )));
         drop(posted);
 
-        let mut seen: Vec<String> = Vec::new();
-        child.write(0, b"input", Arc::new(move |error| {
-            seen.push(error.unwrap_or_else(|| "ok".to_string()));
-        }));
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_callback = Arc::clone(&seen);
+        child.write(
+            0,
+            b"input",
+            Arc::new(move |error| {
+                seen_callback
+                    .lock()
+                    .expect("lock")
+                    .push(error.unwrap_or_else(|| "ok".to_string()));
+            }),
+        );
         child.on_written(0, None);
-        assert_eq!(seen, ["ok"]);
+        assert_eq!(
+            seen.lock().expect("lock").as_slice(),
+            ["ok".to_string()].as_slice()
+        );
         child.on_written(0, Some(SerializedError::new("EPIPE")));
-        assert_eq!(seen, ["ok"], "no pending callback is a no-op");
+        assert_eq!(
+            seen.lock().expect("lock").as_slice(),
+            ["ok".to_string()].as_slice(),
+            "no pending callback is a no-op"
+        );
     }
 
     #[test]
@@ -698,10 +722,21 @@ mod tests {
             .worker
             .closed
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        let mut errors: Vec<String> = Vec::new();
-        closed_child.write(0, b"x", Arc::new(move |error| {
-            errors.push(error.expect("epipe"));
-        }));
-        assert_eq!(errors, ["write EPIPE"]);
+        let errors: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let errors_callback = Arc::clone(&errors);
+        closed_child.write(
+            0,
+            b"x",
+            Arc::new(move |error| {
+                errors_callback
+                    .lock()
+                    .expect("lock")
+                    .push(error.expect("epipe"));
+            }),
+        );
+        assert_eq!(
+            errors.lock().expect("lock").as_slice(),
+            ["write EPIPE".to_string()].as_slice()
+        );
     }
 }
