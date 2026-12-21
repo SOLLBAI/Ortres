@@ -35,10 +35,13 @@ pub const T3_PI_MCP_EXTENSION_PATH_ENV: &str = "T3_PI_MCP_EXTENSION_PATH";
 /// `T3_PI_TOOL_PROFILE_ENV`.
 pub const T3_PI_TOOL_PROFILE_ENV: &str = "T3_PI_TOOL_PROFILE";
 
-/// `PI_T3_MCP_EXTENSION_SOURCE` materialize content. The full TS extension
-/// source (mcpExtensionSource.ts) is not ported yet; materialization only
-/// needs a stable body, and the atomicity tests compare against this const.
-pub const PI_T3_MCP_EXTENSION_SOURCE: &str = "";
+/// `PI_T3_MCP_EXTENSION_SOURCE` materialize content: the completed template
+/// from the `mcpExtensionSource` port (slice 15, building on #2178 part 1).
+/// Materialization calls `pi_t3_mcp_extension_source()`; this const is kept
+/// for the filename/env free surface slice 2 established.
+pub fn pi_t3_mcp_extension_source_content() -> String {
+    crate::provider_pi_mcp_extension_source::pi_t3_mcp_extension_source()
+}
 
 const RESERVED_PI_LAUNCH_ARGUMENTS: &[&str] = &[
     "--continue",
@@ -332,8 +335,9 @@ fn unique_staging_dir(parent: &str) -> io::Result<String> {
 pub fn materialize_pi_t3_mcp_extension(cache_dir: &str) -> io::Result<String> {
     std::fs::create_dir_all(cache_dir)?;
     let dest = pi_t3_mcp_extension_dest_path(cache_dir);
+    let source = pi_t3_mcp_extension_source_content();
     let existing = std::fs::read_to_string(&dest).ok();
-    if existing.as_deref() != Some(PI_T3_MCP_EXTENSION_SOURCE) {
+    if existing.as_deref() != Some(source.as_str()) {
         // Concurrent pi launches read this file: stage it in a per-call directory
         // and rename so readers and other writers never see a partial file.
         let staging_dir = unique_staging_dir(cache_dir)?;
@@ -342,7 +346,7 @@ pub fn materialize_pi_t3_mcp_extension(cache_dir: &str) -> io::Result<String> {
             staging_dir.replace('\\', "/"),
             PI_T3_MCP_EXTENSION_FILENAME
         );
-        let result = std::fs::write(&staging, PI_T3_MCP_EXTENSION_SOURCE).and_then(|()| {
+        let result = std::fs::write(&staging, &source).and_then(|()| {
             let mut last_error = None;
             for _ in 0..=3 {
                 match std::fs::rename(&staging, &dest) {
@@ -1059,7 +1063,11 @@ mod tests {
         let dest = materialize_pi_t3_mcp_extension(directory.path().to_string_lossy().as_ref())
             .expect("materialize");
         let contents = std::fs::read_to_string(&dest).expect("read back");
-        assert_eq!(contents, PI_T3_MCP_EXTENSION_SOURCE);
+        assert_eq!(contents, pi_t3_mcp_extension_source_content());
+        assert!(
+            contents.contains("registerTools"),
+            "completed template materialized"
+        );
         // Re-materializing with a stale file restores the full source.
         std::fs::write(&dest, "partial").expect("corrupt");
         let dest2 =
@@ -1071,7 +1079,7 @@ mod tests {
             .expect("re-materialize");
         assert_eq!(
             std::fs::read_to_string(&dest3).expect("read back 2"),
-            PI_T3_MCP_EXTENSION_SOURCE
+            pi_t3_mcp_extension_source_content()
         );
     }
 }
