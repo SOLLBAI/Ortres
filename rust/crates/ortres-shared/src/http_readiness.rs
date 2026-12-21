@@ -474,9 +474,13 @@ mod tests {
         assert_eq!(error.cause["kind"], "overall-timeout");
         assert_eq!(error.cause["baseUrl"], server.base_url);
         assert_eq!(error.cause["timeoutMs"], 30);
-        assert_eq!(
-            error.cause["lastFailure"]["attempt"].as_u64(),
-            Some(error.attempt)
+        // The overall timeout can cut the final probe short before its failure is recorded, so the
+        // last recorded failure may be the previous attempt.
+        let last_attempt = error.cause["lastFailure"]["attempt"].as_u64();
+        assert!(
+            last_attempt == Some(error.attempt) || last_attempt == Some(error.attempt - 1),
+            "last failure attempt {last_attempt:?} vs error attempt {}",
+            error.attempt
         );
         assert_eq!(error.cause["lastFailure"]["cause"], json!({}));
     }
