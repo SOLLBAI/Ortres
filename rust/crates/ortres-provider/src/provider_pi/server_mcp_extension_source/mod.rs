@@ -101,15 +101,19 @@ fn json_string(value: &str) -> String {
 }
 
 fn json_string_array(values: &[&str]) -> String {
-    let items: Vec<Value> = values.iter().map(|v| Value::String((*v).to_string())).collect();
+    let items: Vec<Value> = values
+        .iter()
+        .map(|v| Value::String((*v).to_string()))
+        .collect();
     serde_json::to_string(&items).unwrap_or_default()
 }
 
 /// `PI_T3_MCP_EXTENSION_SOURCE`: the embedded Pi extension, assembled from the
 /// same interpolated inputs as the TS template literal.
 pub fn pi_t3_mcp_extension_source() -> String {
-    let gateway = crate::provider_pi::server_gateway_extension_source::PI_T3_GATEWAY_PROVIDER_SNIPPET;
-    let compaction = crate::provider_pi::server_cache_compaction_extension_source::PI_T3_CACHE_COMPACTION_SNIPPET;
+    let gateway = crate::server_gateway_extension_source::PI_T3_GATEWAY_PROVIDER_SNIPPET;
+    let compaction =
+        crate::server_cache_compaction_extension_source::PI_T3_CACHE_COMPACTION_SNIPPET;
     format!(
         r#"import {{ stripFrontmatter, type ExtensionAPI, type ExtensionContext }} from "@earendil-works/pi-coding-agent";
 import * as NodeCrypto from "node:crypto";
@@ -571,21 +575,34 @@ mod tests {
     #[test]
     fn extension_source_interpolates_inputs() {
         let source = pi_t3_mcp_extension_source();
-        assert!(source.contains("const URL_ENV = \"T3_MCP_URL\";"), "url env");
-        assert!(source.contains("const TOKEN_ENV = \"T3_MCP_BEARER_TOKEN\";"), "token env");
+        assert!(
+            source.contains("const URL_ENV = \"T3_MCP_URL\";"),
+            "url env"
+        );
+        assert!(
+            source.contains("const TOKEN_ENV = \"T3_MCP_BEARER_TOKEN\";"),
+            "token env"
+        );
         assert!(source.contains("const RUNTIME_MODE_ENV = \"T3_PI_RUNTIME_MODE\";"));
         assert!(source.contains("const EXTENSION_PATH_ENV = \"T3_PI_MCP_EXTENSION_PATH\";"));
         assert!(source.contains("const TOOL_PROFILE_ENV = \"T3_PI_TOOL_PROFILE\";"));
         assert!(source.contains("\"orchestrator_capabilities\""));
         assert!(source.contains("\"t3_worktree_list\""));
         assert!(source.contains("const PROTOCOL = \"2025-06-18\";"));
-        assert!(source.contains("const READ_ONLY_TOOLS = new Set([\"read\", \"grep\", \"find\", \"ls\"]);"));
+        assert!(
+            source.contains(
+                "const READ_ONLY_TOOLS = new Set([\"read\", \"grep\", \"find\", \"ls\"]);"
+            )
+        );
         assert!(source.contains("const FILE_CHANGE_TOOLS = new Set([\"edit\",\"write\"]);"));
         assert!(source.contains("function toolInputSummary"));
         assert!(source.contains("MCP SSE response had no JSON-RPC payload."));
         assert!(source.contains("registerT3GatewayProvider(pi);"));
         assert!(source.contains("registerT3CacheCompaction(pi);"));
-        assert!(source.contains("t3-code MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing."));
+        assert!(
+            source
+                .contains("t3-code MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing.")
+        );
         assert!(source.contains("was declined in Ortres."));
         assert!(!source.contains("{url_env}"));
     }
