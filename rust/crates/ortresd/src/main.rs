@@ -423,6 +423,8 @@ mod task_detail;
 mod task_folder;
 #[path = "tasks/task_rollup.rs"]
 mod task_rollup;
+#[path = "team/team_document/mod.rs"]
+mod team_document;
 #[path = "team/team_move.rs"]
 mod team_move;
 mod team_workspace;
