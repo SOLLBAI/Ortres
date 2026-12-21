@@ -842,7 +842,7 @@ export function handoffDuplicateRefusal(
     );
     if (owner === undefined) continue;
     const name = members.get(owner.agentId as string)!.name;
-    return `Not sent: ${name} is already working on "${workHeadline(entry.task)}". Nothing was handed out. One member per task: wait for ${name}'s reply instead of handing the same work to someone else. Hand out other work, or call team_silent if nothing else needs doing.`;
+    return `Not sent: ${name} is already working on "${workHeadline(entry.task)}". Nothing was handed out. One member per task: wait for ${name}'s reply instead of handing the same work to someone else. Hand out other work, or end your turn without writing anything if nothing else needs doing.`;
   }
   return null;
 }
