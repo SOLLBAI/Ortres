@@ -387,7 +387,7 @@ mod tests {
     #[test]
     fn formats_durations_like_effect() {
         assert_eq!(format_duration(Duration::ZERO), "0");
-        assert_eq!(format_duration(Duration::from_secs(90)), "90s");
+        assert_eq!(format_duration(Duration::from_secs(90)), "1m 30s");
         assert_eq!(format_duration(Duration::from_millis(300)), "300ms");
         assert_eq!(format_duration(Duration::new(1, 1_000_001)), "1s 1ms 1ns");
         assert_eq!(
@@ -598,7 +598,7 @@ mod tests {
         assert_eq!(
             error.detail.as_deref(),
             Some(
-                "The agent asked to sign in (\"kilo-login\") and did not finish within 90s. Sign in to it in a terminal, then try again."
+                "The agent asked to sign in (\"kilo-login\") and did not finish within 1m 30s. Sign in to it in a terminal, then try again."
             )
         );
     }
