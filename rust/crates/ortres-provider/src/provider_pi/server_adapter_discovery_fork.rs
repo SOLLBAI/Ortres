@@ -292,12 +292,10 @@ pub fn walk_pi_branch(
         }
         current = entry.parent_id.clone();
     }
-    // TS: `reachedStop: current === stopAt`; a null stop matches walking off the root.
-    let reached_stop = current.as_deref() == stop_at;
     Some(PiBranchWalk {
         entry_count: visited.len(),
         user_entry_ids,
-        reached_stop,
+        reached_stop: current.as_deref() == stop_at,
     })
 }
 
@@ -411,8 +409,7 @@ pub fn pi_uncaptured_fork_entry(
     if !walk.reached_stop {
         return None;
     }
-    // Walk order is leaf-first; the last in-window user entry is the earliest boundary candidate.
-    let mut earliest = None;
+    let mut earliest: Option<String> = None;
     for id in &walk.user_entry_ids {
         let timestamp = listing.entries.get(id)?.timestamp?;
         if timestamp >= from && timestamp <= to {
@@ -805,8 +802,8 @@ mod tests {
             pi_uncaptured_fork_entry(&listing, &boundary, Some(&target), 0).as_deref(),
             Some("u1")
         );
-        // Without a target, window starts at min(thread, boundary start); the leaf walk
-        // includes both u1 and t0, so the last in-window user entry (t0) wins.
+        // Without a target, window starts at min(thread, boundary start), so t0 is in-window
+        // and wins as the last in-window user entry on the leaf-first walk.
         assert_eq!(
             pi_uncaptured_fork_entry(&listing, &boundary, None, 1_767_225_600_000).as_deref(),
             Some("t0")
