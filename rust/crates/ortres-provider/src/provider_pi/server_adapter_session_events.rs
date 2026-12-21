@@ -122,7 +122,11 @@ pub fn classify_session_event(
         }
         return SessionRoute::UnsolicitedActivity;
     }
-    if event_type.starts_with("t3.") || event_type == "response" || has_active_turn {
+    if event_type.starts_with("t3.")
+        || event_type == "response"
+        || has_active_turn
+        || interactive_ui_request
+    {
         return SessionRoute::Dispatch;
     }
     SessionRoute::PassThrough
