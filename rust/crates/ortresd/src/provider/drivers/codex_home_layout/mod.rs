@@ -3,6 +3,9 @@
 
 //! Port of `apps/server/src/provider/Drivers/CodexHomeLayout.ts` lines 1-340.
 
+#[path = "ensure_shadow_auth_is_private.rs"]
+pub mod ensure_shadow_auth_is_private;
+
 use std::fmt;
 use std::fs;
 use std::io;
@@ -255,7 +258,11 @@ pub enum LinkState {
 }
 
 fn is_not_symlink_error(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::InvalidInput || error.raw_os_error() == Some(22)
+    let not_symlink =
+        error.kind() == io::ErrorKind::InvalidInput || error.raw_os_error() == Some(22);
+    #[cfg(windows)]
+    let not_symlink = not_symlink || error.raw_os_error() == Some(4390);
+    not_symlink
 }
 
 struct ShadowInput<'a> {
