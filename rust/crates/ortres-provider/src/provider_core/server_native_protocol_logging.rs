@@ -24,7 +24,7 @@ pub fn structural_protocol_method(value: &str) -> String {
     }
 }
 
-fn error_tag(record: &BTreeMap<String, Value>) -> String {
+fn error_tag(record: &serde_json::Map<String, Value>) -> String {
     // `errorTag` from @ortres/shared/errorTag; payloads here only reach it with
     // a string `_tag`, so the tag itself is the reported value.
     record
