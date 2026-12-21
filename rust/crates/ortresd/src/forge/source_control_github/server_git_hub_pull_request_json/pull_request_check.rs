@@ -117,7 +117,8 @@ mod tests {
                 format!("\"{value}\"")
             );
             assert_eq!(
-                serde_json::from_str::<PullRequestChecksState>(&format!("\"{value}\"")).expect("decode"),
+                serde_json::from_str::<PullRequestChecksState>(&format!("\"{value}\""))
+                    .expect("decode"),
                 state
             );
         }
@@ -138,7 +139,8 @@ mod tests {
             assert_eq!(PullRequestCheckStatus::from_str(value), Some(status));
             assert_eq!(status.as_str(), value);
             assert_eq!(
-                serde_json::from_str::<PullRequestCheckStatus>(&format!("\"{value}\"")).expect("decode"),
+                serde_json::from_str::<PullRequestCheckStatus>(&format!("\"{value}\""))
+                    .expect("decode"),
                 status
             );
         }
@@ -168,7 +170,17 @@ mod tests {
         let encoded = serde_json::to_string(&check).expect("encodes");
         assert!(encoded.contains(r#""status":"success""#), "{encoded}");
         assert!(!encoded.contains("required"), "{encoded}");
-        assert!(serde_json::from_str::<PullRequestCheck>(r#"{"name":"x","status":"bogus","description":null,"url":null}"#).is_err());
-        assert!(serde_json::from_str::<PullRequestCheck>(r#"{"status":"success","description":null,"url":null}"#).is_err());
+        assert!(
+            serde_json::from_str::<PullRequestCheck>(
+                r#"{"name":"x","status":"bogus","description":null,"url":null}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<PullRequestCheck>(
+                r#"{"status":"success","description":null,"url":null}"#
+            )
+            .is_err()
+        );
     }
 }
