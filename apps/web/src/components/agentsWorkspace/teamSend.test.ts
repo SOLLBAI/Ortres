@@ -1,4 +1,4 @@
-import { findTeamMessageByRef, teamMessageRef } from "@ortres/shared/teamWork";
+import { findTeamMessageByRef, teamMessageRef, teamSendTasks } from "@ortres/shared/teamWork";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -342,5 +342,69 @@ describe("waking a mentioned member", () => {
     expect(inboxTurn(settled, "three", "team")?.agentId).toBe("three");
     const replies = pending(settled, "three")!;
     expect(repliesBlock(replies)).toContain(`#${teamMessageRef(replies[0]!.messageId!)} @2:`);
+  });
+});
+
+describe("handing out work with team_send", () => {
+  it("reads one task per @name: line, each with the shared brief", () => {
+    expect(
+      teamSendTasks(
+        [
+          "Fix each issue on its own branch, open a PR, and report its link.",
+          "@Kilo Code 2: #12 'CSV export drops rows'",
+          "- @Kilo Code 3: #13 'Login loops'",
+          "@all: nothing here is a task",
+          "```",
+          "@4: inside a code block",
+          "```",
+        ].join("\n"),
+      ),
+    ).toEqual({
+      brief:
+        "Fix each issue on its own branch, open a PR, and report its link.\n@all: nothing here is a task\n```\n@4: inside a code block\n```",
+      tasks: [
+        expect.objectContaining({ to: "Kilo Code 2" }),
+        expect.objectContaining({ to: "Kilo Code 3" }),
+      ],
+    });
+    const { tasks } = teamSendTasks("Report the PR link.\n@2: #12 'CSV export'");
+    expect(tasks).toEqual([{ to: "2", task: "#12 'CSV export'\n\nReport the PR link." }]);
+    expect(teamSendTasks("@2 can you look?").tasks).toEqual([]);
+  });
+
+  it("hands each line to its member as a task, without also telling them as a mention", () => {
+    const settled = settleGroupRequest(running("lead"), {
+      requestId: "req",
+      succeeded: true,
+      text: "",
+      sends: [{ message: "Open a PR for each and report its link.\n@2: #12 'CSV export'" }],
+      at: AT,
+      newId: ids(),
+    });
+    expect(settled.tasks.filter((task) => task.assignedBy === "lead")).toEqual([
+      expect.objectContaining({
+        agentId: "two",
+        title: "#12 'CSV export'\n\nOpen a PR for each and report its link.",
+      }),
+    ]);
+    expect(pending(settled, "two")).toBeUndefined();
+    expect(notes(settled)).toEqual([]);
+  });
+
+  it("refuses a line for a member the sender is not linked to", () => {
+    const settled = settleGroupRequest(running("two"), {
+      requestId: "req",
+      succeeded: true,
+      text: "",
+      sends: [{ message: "Be brief.\n@3: write the tests\n@4: review it" }],
+      at: AT,
+      newId: ids(),
+    });
+    expect(settled.tasks.filter((task) => task.assignedBy === "two")).toEqual([
+      expect.objectContaining({ agentId: "three" }),
+    ]);
+    expect(notes(settled)).toEqual([
+      "Not handed out: @2 is not linked to @4 in the team workflow.",
+    ]);
   });
 });
