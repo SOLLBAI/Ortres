@@ -506,7 +506,6 @@ pub async fn make_pi_rpc_connection(
     command.stderr(std::process::Stdio::piped());
     #[cfg(unix)]
     if platform != "win32" {
-        use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
     let mut child = command
