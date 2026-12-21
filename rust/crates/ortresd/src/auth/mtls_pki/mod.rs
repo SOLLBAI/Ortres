@@ -6,6 +6,7 @@ use std::net::IpAddr;
 use std::path::Path;
 
 pub mod sign_x509_certificate;
+pub mod issue_mtls_client_certificate;
 
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
