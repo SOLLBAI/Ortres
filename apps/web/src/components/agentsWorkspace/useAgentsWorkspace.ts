@@ -154,6 +154,7 @@ import {
   COMPACT_COMMAND,
   COMPACTED_STATUS,
   continueTurnText,
+  continuesAfterProcessLoss,
   holdInterruptedRequest,
   joinUnfinishedReply,
   recoveryStep,
@@ -2026,6 +2027,7 @@ export function useAgentsWorkspace(input: {
         /** The stopped session's worktree, which a new session carries on in. */
         worktree?: { readonly path: string; readonly branch: string | null } | undefined;
         byUser?: boolean;
+        processLost?: boolean;
       },
     ) => {
       const at = nowIso();
@@ -2041,6 +2043,7 @@ export function useAgentsWorkspace(input: {
         failure: stopped.failure,
         workSoFar: stopped.text,
         ...(stopped.byUser === true ? { byUser: true } : {}),
+        ...(stopped.processLost === true ? { processLost: true } : {}),
         newId,
       });
       if (resumed === null) return;
@@ -2528,6 +2531,8 @@ export function useAgentsWorkspace(input: {
         worktreeBranch?: string | null;
         /** The provider error that stopped the run. */
         failure?: RunFailure;
+        /** The server or the agent's process died under the run; nobody stopped it. */
+        processLost?: boolean;
       },
       harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
     ) => {
@@ -2640,6 +2645,26 @@ export function useAgentsWorkspace(input: {
         stoppedAgent !== undefined &&
         stoppedGroup !== undefined
       ) {
+        if (
+          continuesAfterProcessLoss({
+            group: stoppedGroup,
+            request: running,
+            processLost: outcome.processLost === true,
+            heldTeam,
+          })
+        ) {
+          void resumeGroupRequest(
+            requestId,
+            { kind: "continue" },
+            {
+              status: outcome.status,
+              text: outcome.workSoFar ?? outcome.text,
+              worktree: stoppedWorktree,
+              processLost: true,
+            },
+          );
+          return;
+        }
         // Held since the app started: the run waits for Continue like an interrupted one,
         // instead of being retried or moved to a backup model by itself.
         if (waitsForContinue(outcome.status, outcome.failure) || heldTeam) {

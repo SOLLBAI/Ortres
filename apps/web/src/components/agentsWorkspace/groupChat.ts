@@ -1411,6 +1411,8 @@ export interface SessionTurnView {
     readonly id: string;
     readonly userMessageId: string;
     readonly status: string;
+    /** Unset for a run that never left the queue. */
+    readonly startedAt?: unknown;
     /** A queued run the server holds (after a restart) until a client message resumes it. */
     readonly queueHeld?: boolean | undefined;
   }>;
@@ -1466,6 +1468,8 @@ export type SessionTurnOutcome =
       readonly text: string;
       /** The provider error that ended the run, when it reported one. */
       readonly failure?: RunFailure;
+      /** The server or the agent's process died under the run; nobody stopped it. */
+      readonly processLost?: boolean;
     }
   /**
    * The message waits in the session's queue. `held`: the server holds the queue (it does after
@@ -1886,10 +1890,25 @@ export function sessionTurnOutcome(
       kind: "failed",
       status: run.status,
       text,
+      ...(processLostRun(view, run) ? { processLost: true } : {}),
       ...(failure === undefined ? {} : { failure }),
     };
   }
   return { kind: "pending" };
+}
+
+/**
+ * Whether a started run ended because the server or the agent's process died. A Stop the server
+ * did not live to finish ends the run as cancelled too, but leaves its interrupt request.
+ */
+function processLostRun(view: SessionTurnView, run: SessionTurnView["runs"][number]): boolean {
+  return (
+    run.status === "cancelled" &&
+    run.startedAt != null &&
+    !(view.turnItems ?? []).some(
+      (item) => item.runId === run.id && item.type === "run_interrupt_request",
+    )
+  );
 }
 
 /** The provider error that ended a run: its last `error` turn item. */

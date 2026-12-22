@@ -5,6 +5,37 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+# No tests in here; without this, `cargo test` compiles the crate a second time.
+test = false
+doctest = false
+
+# One feature per RPC group. All of them together need over 13 GB to compile, and several agent
+# worktrees building at once ran machines out of memory, so a crate asks for the groups it uses.
+[features]
+all = [
+  "filesystem",
+  "orchestration",
+  "peer-links",
+  "preview",
+  "projects",
+  "pull-requests",
+  "server",
+  "vcs",
+]
+filesystem = []
+orchestration = []
+peer-links = []
+preview = []
+projects = []
+pull-requests = []
+server = []
+vcs = []
+
+[[test]]
+name = "roundtrip"
+required-features = ["all"]
+
 [lints]
 workspace = true
 

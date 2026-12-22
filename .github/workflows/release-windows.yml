@@ -63,6 +63,7 @@ jobs:
         id: version
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           INPUT_BUMP: ${{ inputs.bump || 'patch' }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PRERELEASE: ${{ github.event_name == 'push' && 'true' || inputs.prerelease }}
@@ -88,10 +89,17 @@ jobs:
               version="$version-beta.1"
             fi
           fi
+          # A release written by hand has a tag and notes but no installer yet: fill it in.
+          existing=false
           if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
-            echo "::error::Tag v$version already exists. Pick another version."
-            exit 1
+            installers="$(gh release view "v$version" --json assets --jq '[.assets[] | select(.name | endswith(".exe"))] | length' || echo none)"
+            if [[ "$installers" != "0" ]]; then
+              echo "::error::Tag v$version already exists and is not a release waiting for its installer. Pick another version."
+              exit 1
+            fi
+            existing=true
           fi
+          echo "existing=$existing" >> "$GITHUB_OUTPUT"
           prerelease=false
           if [[ "$version" == *-* ]]; then
             prerelease=true
@@ -201,8 +209,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          EXISTING: ${{ steps.version.outputs.existing }}
         run: |
           set -euo pipefail
+          if [[ "$EXISTING" == "true" ]]; then
+            gh release upload "$TAG" release/*.exe
+            exit 0
+          fi
           flags=(--title "Ortres $TAG" --target "$GITHUB_SHA" --generate-notes)
           if [[ "$PRERELEASE" == "true" ]]; then
             flags+=(--prerelease)

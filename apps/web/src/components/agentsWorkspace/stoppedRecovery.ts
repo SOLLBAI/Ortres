@@ -187,6 +187,8 @@ export function resumeStoppedRequest(
     readonly workSoFar?: string;
     /** The user pressed Continue: it does not use up the team's own tries. */
     readonly byUser?: boolean;
+    /** The run lost its process: counted apart, since the member did not fail. */
+    readonly processLost?: boolean;
     readonly newId: () => string;
   },
 ): {
@@ -242,7 +244,10 @@ export function resumeStoppedRequest(
     threadId,
     turnMessageId: input.turnMessageId,
     // Compacting is not a try of its own; the continue after it is.
-    attempt: (request.attempt ?? 0) + (step.kind === "compact" || input.byUser === true ? 0 : 1),
+    attempt:
+      (request.attempt ?? 0) +
+      (step.kind === "compact" || input.byUser === true || input.processLost === true ? 0 : 1),
+    ...(input.processLost === true ? { processLosses: (request.processLosses ?? 0) + 1 } : {}),
     ...(input.failure === undefined ? {} : { lastFailure: failureKey(input.failure) }),
     ...(step.kind === "compact"
       ? { compaction: "running" as const, stoppedWork: input.workSoFar ?? "" }
@@ -387,6 +392,29 @@ export function backupModelBadge(
  */
 export function waitsForContinue(status: string, failure: RunFailure | undefined): boolean {
   return (status === "interrupted" || status === "cancelled") && failure === undefined;
+}
+
+/** Enough for a bad night, and an end to a run that itself keeps taking the server down. */
+const MAX_PROCESS_LOSS_CONTINUES = 5;
+
+/**
+ * Whether the team continues a run whose process died, instead of waiting for the user: the
+ * server came back while the app stayed open, so an unattended team keeps working. A team that
+ * turned continuing off, or was not let go since the app opened, still waits.
+ */
+export function continuesAfterProcessLoss(input: {
+  readonly group: WorkspaceGroup;
+  readonly request: Pick<WorkspaceGroupRequest, "processLosses" | "stopRequested">;
+  readonly processLost: boolean;
+  readonly heldTeam: boolean;
+}): boolean {
+  return (
+    input.processLost &&
+    !input.heldTeam &&
+    input.request.stopRequested !== true &&
+    managerSettings(input.group).retryStopped > 0 &&
+    (input.request.processLosses ?? 0) < MAX_PROCESS_LOSS_CONTINUES
+  );
 }
 
 /** What the asker hears when the user stops a member, which now waits for Continue or Dismiss. */

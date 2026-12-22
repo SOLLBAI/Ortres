@@ -76,11 +76,11 @@ jobs:
         working-directory: rust
         run: cargo clippy --locked --workspace --all-targets --keep-going --exclude ortres-types -- -D warnings
 
-      # ortres-types is generated code (~4 MB of Rust) that no other crate
-      # depends on. Compiling it in the dev profile takes more than 8 GB of
-      # RAM, more than a standard runner has: the Linux runner was shut down
-      # and Windows swapped until the timeout. Its one round-trip test runs
-      # locally with `cargo test --workspace`.
+      # ortres-types is generated code (~9 MB of Rust), split into features so
+      # other crates compile only the part they use. Its one round-trip test
+      # needs all of it, and more RAM than a standard runner has: the Linux
+      # runner was shut down and Windows swapped until the timeout. It runs
+      # locally with `cargo test -p ortres-types --features all`.
       #
       # On windows-latest %TEMP% is the 8.3 short path C:\Users\RUNNER~1\...,
       # and tests that compare a temp path with its canonical form fail. The

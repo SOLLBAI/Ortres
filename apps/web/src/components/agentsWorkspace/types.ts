@@ -370,6 +370,8 @@ export interface WorkspaceGroupRequest {
   readonly unfinishedReply?: string;
   /** It moved to a new session on the same model after its old one could not go on. */
   readonly freshSession?: boolean;
+  /** Times the team continued it by itself after the server or its process died under it. */
+  readonly processLosses?: number;
   /** The run was interrupted (the app closed mid-run) and waits for the user to press Continue. */
   readonly interrupted?: {
     readonly status: string;

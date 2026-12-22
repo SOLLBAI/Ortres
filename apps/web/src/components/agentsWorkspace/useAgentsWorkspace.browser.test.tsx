@@ -738,6 +738,35 @@ async function withRunningTeam(projectId: string) {
   return { screen, api, requestOf, repliesTo, interrupted };
 }
 
+it("continues a member by itself when the server died under its run, once the team was let go", async () => {
+  resetTeamMocks();
+  const team = await withRunningTeam("project-process-lost");
+  await using _screen = team.screen;
+  const lost = (turnMessageId: string) =>
+    team.api().settleGroupSessionRequest("req-member", {
+      succeeded: false,
+      text: "",
+      workSoFar: "member half done",
+      status: "cancelled",
+      processLost: true,
+      turnMessageId,
+    });
+  // The app just opened: nothing starts until the user says so.
+  lost("turn-member");
+  await vi.waitFor(() => expect(team.requestOf("member")?.interrupted).toBeDefined());
+  expect(mock.startTurn).not.toHaveBeenCalled();
+
+  team.api().continueInterrupted(["req-member"]);
+  await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalledTimes(1));
+  // The server dies again while the app stays open.
+  lost(team.requestOf("member")!.turnMessageId!);
+  await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalledTimes(2));
+  const turn = mock.startTurn.mock.calls[1]?.[0] as { input: { threadId: string } };
+  expect(turn.input.threadId).toBe("thread-member");
+  expect(team.requestOf("member")?.interrupted).toBeUndefined();
+  expect(team.requestOf("member")?.status).toBe("running");
+});
+
 it("one member's Stop ends its run as stopped and tells the manager, with no Continue", async () => {
   const team = await withRunningTeam("project-stop-one");
   await using _screen = team.screen;
