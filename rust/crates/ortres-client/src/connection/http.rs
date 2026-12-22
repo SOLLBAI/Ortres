@@ -229,6 +229,49 @@ impl EnvironmentHttp {
         body.ok_or_else(|| failed("the file is too large".to_owned()))
     }
 
+    /// Sends a file to a path the server issued. The path is its own credential, so no token goes
+    /// along, and an error names only the endpoint.
+    pub async fn upload(
+        &self,
+        relative_url: &str,
+        content_type: &str,
+        bytes: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<(), HttpError> {
+        let shown = self
+            .endpoint
+            .url(&["api", "attachments", "upload"])
+            .to_string();
+        let segments: Vec<&str> = relative_url
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .collect();
+        let exchange = self
+            .client
+            .post(self.endpoint.url(&segments))
+            .header(reqwest::header::CONTENT_TYPE, content_type)
+            .body(bytes)
+            .send();
+        let response = tokio::time::timeout(timeout, exchange)
+            .await
+            .map_err(|_| HttpError::Timeout {
+                url: shown.clone(),
+                timeout_ms: timeout.as_millis(),
+            })?
+            .map_err(|error| HttpError::Fetch {
+                url: shown.clone(),
+                cause: root_cause(&error.without_url()),
+            })?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(HttpError::UndeclaredStatus {
+                url: shown,
+                status: response.status().as_u16(),
+            })
+        }
+    }
+
     async fn descriptor_within(&self, timeout: Duration) -> Result<Value, HttpError> {
         let url = self.endpoint.url(&[".well-known", "t3", "environment"]);
         self.send(Method::GET, url, false, timeout).await

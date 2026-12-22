@@ -50,6 +50,7 @@ impl Window {
                 server: Some(&self.server),
                 i18n: &i18n,
                 tokens: &tokens(Theme::Dark),
+                preferences: &crate::views::settings::ClientSettings::default(),
                 screen: &screen,
             };
             self.timeline.show(ui, &context);

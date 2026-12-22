@@ -19,6 +19,8 @@ pub mod codex_file_citations;
 pub mod codex_markdown_directives;
 pub mod command_output;
 pub mod composer_context_legacy;
+pub mod composer_inline_tokens;
+pub mod composer_trigger;
 pub mod connect_auth;
 pub mod database_migration_log;
 pub mod delimited_preview;

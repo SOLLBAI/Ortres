@@ -129,7 +129,7 @@ fn split_whitespace_runs(text: &str) -> impl Iterator<Item = &str> {
     text.split(is_js_space).filter(|token| !token.is_empty())
 }
 
-fn nfc(text: &str) -> String {
+pub fn nfc(text: &str) -> String {
     ComposingNormalizerBorrowed::new_nfc()
         .normalize(text)
         .into_owned()

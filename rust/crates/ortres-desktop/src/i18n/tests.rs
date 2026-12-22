@@ -8,6 +8,7 @@ use super::*;
 /// Strings of this app that the web app's catalogs do not hold; they show in English. An entry
 /// leaves this list when the catalogs gain it.
 const NOT_IN_CATALOGS: &[&str] = &[
+    "Changed {count} files",
     "Disconnected",
     "Not connected to a server",
     "Select a thread",

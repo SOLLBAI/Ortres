@@ -340,7 +340,7 @@ fn decode_uri_component(value: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn safe_decode_uri_component(value: &str) -> String {
+pub(crate) fn safe_decode_uri_component(value: &str) -> String {
     decode_uri_component(value).unwrap_or_else(|| value.to_string())
 }
 
@@ -400,7 +400,7 @@ fn parse_file_url_href(href: &str) -> Option<(String, String)> {
     Some((path_part.to_string(), hash.to_string()))
 }
 
-fn parse_markdown_file_link(href: &str) -> bool {
+pub(crate) fn parse_markdown_file_link(href: &str) -> bool {
     let normalized = normalize_markdown_link_destination(href);
     if normalized.is_empty() || normalized.starts_with('#') || normalized.starts_with("//") {
         return false;
@@ -438,7 +438,7 @@ fn parse_markdown_file_link(href: &str) -> bool {
     false
 }
 
-fn starts_with_scheme_or_root(path: &str) -> bool {
+pub(crate) fn starts_with_scheme_or_root(path: &str) -> bool {
     if path.starts_with('/') || path.starts_with('\\') {
         return true;
     }
