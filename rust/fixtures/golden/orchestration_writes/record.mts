@@ -319,6 +319,11 @@ for (const [name, operations] of Object.entries(scenarios)) {
       const sink = yield* EventSink.EventSinkV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const { sql, dump } = yield* makeDump;
+      // The migrations stamp these with the real time before anything recorded here runs.
+      yield* sql.unsafe("UPDATE effect_sql_migrations SET created_at = '2026-05-01 00:00:00'");
+      yield* sql.unsafe(
+        "UPDATE orchestration_v2_projection_metadata SET updated_at = '2026-05-01T00:00:00.000Z'",
+      );
       let before = yield* dump;
       schema ??= {
         statements: (yield* sql.unsafe(

@@ -12,7 +12,9 @@ Recorded from Node's `EventSink` and `EffectOutbox` for the test
 from the contracts, so a new event type or field is covered by recording again. Record again after
 every migration that changes these tables, too.
 
-The clock is fixed, so no column is masked. Two tables are left out,
+The clock is fixed, so no column is masked. The two times the migrations themselves fill in,
+`effect_sql_migrations.created_at` and the first `orchestration_v2_projection_metadata.updated_at`,
+are set to a fixed time before recording starts. Two tables are left out,
 `orchestration_v2_message_search_data` and `orchestration_v2_message_search_idx`: they hold index
 pages whose layout depends on the SQLite version. `message_search_index` is compared instead: the
 terms each message is indexed under.
