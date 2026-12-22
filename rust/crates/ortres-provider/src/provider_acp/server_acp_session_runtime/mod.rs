@@ -40,3 +40,6 @@ mod session;
 pub use session::{AcpSession, AcpSessionOptions};
 
 mod stop;
+
+mod pool;
+pub use pool::{AcpSharedProcessPool, AcpSharedSession};

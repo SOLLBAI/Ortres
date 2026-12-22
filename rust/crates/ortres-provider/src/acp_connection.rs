@@ -210,8 +210,16 @@ impl AcpConnection {
         self.send(frame).await
     }
 
-    pub async fn shutdown(&self) {
+    pub fn is_active(&self) -> bool {
+        self.closed.borrow().is_none()
+    }
+
+    pub(crate) fn request_shutdown(&self) {
         self.stop.send_replace(true);
+    }
+
+    pub async fn shutdown(&self) {
+        self.request_shutdown();
         self.closed().await;
     }
 
