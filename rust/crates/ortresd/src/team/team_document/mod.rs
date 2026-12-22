@@ -352,10 +352,9 @@ fn allowed_contacts_of(
 }
 
 fn tasks_of_team(doc: &TeamDocument, group_id: &str) -> Vec<TeamBriefTask> {
-    let member_ids: std::collections::HashSet<&str> = members_of(doc, group_id)
-        .iter()
-        .map(|m| m.id.as_str())
-        .collect();
+    let members = members_of(doc, group_id);
+    let member_ids: std::collections::HashSet<&str> =
+        members.iter().map(|m| m.id.as_str()).collect();
     doc.tasks
         .iter()
         .filter(|task| member_ids.contains(task.agent_id.as_str()))
@@ -441,7 +440,7 @@ pub fn build_brief(
                     .unwrap_or_else(|| id.clone())
             })
             .collect();
-        format!("{}: {}", issue_code_label(issue.code), names.join(", "))
+        format!("{}: {}", issue_code_label(&issue.code), names.join(", "))
     })
     .collect();
 
@@ -482,7 +481,7 @@ fn edge_kind(kind: &TeamEdgeKind) -> WorkflowEdgeKind {
     }
 }
 
-fn issue_code_label(code: WorkflowIssueCode) -> &'static str {
+fn issue_code_label(code: &WorkflowIssueCode) -> &'static str {
     match code {
         WorkflowIssueCode::UnboundedLoop => "unbounded-loop",
         WorkflowIssueCode::TooDeep => "too-deep",

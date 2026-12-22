@@ -53,9 +53,7 @@ fn frontmatter_block(contents: &str) -> Option<String> {
     // Non-greedy body up to the first "\n---" followed by "\n" or end of input.
     let mut search_from = 0usize;
     loop {
-        let Some(at) = rest[search_from..].find("\n---") else {
-            return None;
-        };
+        let at = rest[search_from..].find("\n---")?;
         let at = search_from + at;
         let after_dashes = at + 4;
         let ends_at_line_end = rest.as_bytes().get(after_dashes).is_none()
@@ -616,7 +614,7 @@ pub fn windows_environment_value(
     environment
         .iter()
         .find(|(candidate, _)| candidate.to_lowercase() == key)
-        .and_then(|(_, value)| Some(value.trim().to_string()))
+        .map(|(_, value)| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }
 
