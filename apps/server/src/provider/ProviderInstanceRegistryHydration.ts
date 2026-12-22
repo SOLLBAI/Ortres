@@ -154,7 +154,7 @@ const commandOnPath = (command: string) =>
     Effect.orElseSucceed(() => false),
   );
 
-/** CLI agents that start off until their command is found on this machine. */
+/** CLI agents that a configured instance without an on/off choice can use on this machine. */
 const LOCAL_AGENT_DETECTORS: ReadonlyArray<LocalAgentDetector> = [
   { driver: ProviderDriverKind.make("pi"), found: commandOnPath("pi") },
   { driver: ProviderDriverKind.make("omp"), found: commandOnPath("omp") },
@@ -165,13 +165,12 @@ const LOCAL_AGENT_DETECTORS: ReadonlyArray<LocalAgentDetector> = [
 ];
 
 /**
- * CLI agents start off like other optional drivers, so settings-only fallbacks never pick one
- * that is missing. One found on this machine is switched on, unless its instance was explicitly
- * enabled or disabled here: a configured instance without an explicit flag follows detection and
- * keeps its settings when it is switched on.
+ * CLI agents start off, even when this machine has the CLI and a login for it: the user connects
+ * each one. An instance the user configured before it had an on/off flag is switched on when its
+ * CLI is found, so an update does not turn it off.
  */
-export const seedLocalAgentInstances = Effect.fn(
-  "ProviderInstanceRegistryHydration.seedLocalAgentInstances",
+export const enableConfiguredLocalAgents = Effect.fn(
+  "ProviderInstanceRegistryHydration.enableConfiguredLocalAgents",
 )(function* (detectors: ReadonlyArray<LocalAgentDetector> = LOCAL_AGENT_DETECTORS) {
   const serverSettings = yield* Settings.ServerSettingsService;
   const configured = (yield* serverSettings.getSettings).providerInstances;
@@ -183,8 +182,8 @@ export const seedLocalAgentInstances = Effect.fn(
       return false;
     }
     const existing = configured[instanceId];
-    if (existing === undefined) return true;
     return (
+      existing !== undefined &&
       existing.enabled === undefined &&
       providerInstanceConfigEnabledFlag(existing.config) === undefined
     );
@@ -198,8 +197,7 @@ export const seedLocalAgentInstances = Effect.fn(
     yield* serverSettings.updateProviderInstance({
       operation: "upsert",
       instanceId,
-      instance:
-        existing === undefined ? { driver, enabled: true } : { ...existing, driver, enabled: true },
+      instance: { ...existing, driver, enabled: true },
     });
   }
 });
@@ -303,7 +301,7 @@ export const layer: Layer.Layer<
     yield* seedDevReplayInstance().pipe(
       Effect.catchCause((cause) => Effect.logWarning("Dev replay agent unavailable", cause)),
     );
-    yield* seedLocalAgentInstances().pipe(
+    yield* enableConfiguredLocalAgents().pipe(
       Effect.catchCause((cause) => Effect.logWarning("Local agent discovery failed", cause)),
     );
     yield* refreshMissingLocalAgentPaths().pipe(
