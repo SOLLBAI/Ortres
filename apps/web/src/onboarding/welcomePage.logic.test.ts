@@ -16,6 +16,7 @@ import {
   groupWelcomeAgents,
   turnedOnInstance,
   welcomeOffersPhone,
+  welcomeAgentState,
 } from "./welcomePage.logic";
 
 function provider(name: string, overrides: Partial<ServerProvider> = {}): ServerProvider {
@@ -117,6 +118,22 @@ describe("groupWelcomeAgents", () => {
     expect(names(groups.available)).toEqual(["Pi"]);
     expect(groups.readyCount).toBe(0);
     expect(groups.checking).toBe(false);
+  });
+
+  it("offers to turn on an agent that is off, not to install one that may be there", () => {
+    const off = provider("Codex", {
+      enabled: false,
+      installed: false,
+      status: "disabled",
+      auth: { status: "unknown" },
+    });
+    const settings = { providerInstances: {}, projectSettingsOverrides: {} };
+    expect(welcomeAgentState(off, settings)).toBe("disabled");
+    expect(groupWelcomeAgents([off], settings, nameOf, allowAll)).toMatchObject({
+      checking: false,
+      found: [],
+      available: [off],
+    });
   });
 
   it("leaves out agents the computer's policy does not allow, ready or not", () => {
