@@ -181,6 +181,54 @@ impl EnvironmentHttp {
         self.send(Method::GET, url, true, timeout).await
     }
 
+    /// Reads a file behind the signed `relativeUrl` of `assets.createUrl`. That URL is the
+    /// credential, so no token goes with it and no error names it.
+    pub async fn asset(
+        &self,
+        relative_url: &str,
+        max_bytes: usize,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, HttpError> {
+        let shown = self.endpoint.url(&["api", "assets"]).to_string();
+        let failed = |cause: String| HttpError::Fetch {
+            url: shown.clone(),
+            cause,
+        };
+        let url = self
+            .endpoint
+            .url(&[])
+            .join(relative_url)
+            .ok()
+            .filter(|url| url.as_str().starts_with(&format!("{shown}/")))
+            .ok_or_else(|| failed("not an asset URL".to_owned()))?;
+        let read = async {
+            let mut response = self.client.get(url).send().await?;
+            let status = response.status();
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await? {
+                if body.len() + chunk.len() > max_bytes {
+                    return Ok((status, None));
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok::<_, reqwest::Error>((status, Some(body)))
+        };
+        let (status, body) = tokio::time::timeout(timeout, read)
+            .await
+            .map_err(|_| HttpError::Timeout {
+                url: shown.clone(),
+                timeout_ms: timeout.as_millis(),
+            })?
+            .map_err(|error| failed(root_cause(&error.without_url())))?;
+        if !status.is_success() {
+            return Err(HttpError::UndeclaredStatus {
+                url: shown.clone(),
+                status: status.as_u16(),
+            });
+        }
+        body.ok_or_else(|| failed("the file is too large".to_owned()))
+    }
+
     async fn descriptor_within(&self, timeout: Duration) -> Result<Value, HttpError> {
         let url = self.endpoint.url(&[".well-known", "t3", "environment"]);
         self.send(Method::GET, url, false, timeout).await
