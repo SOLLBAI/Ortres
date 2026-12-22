@@ -38,8 +38,8 @@ pub struct AcpSessionRuntime {
     pub child: Child,
     pub connection: AcpConnection,
     pub initialize_result: Value,
-    protocol_v2: bool,
-    startup_timeout: Duration,
+    pub(super) protocol_v2: bool,
+    pub(super) startup_timeout: Duration,
 }
 
 impl AcpSessionRuntime {
@@ -81,7 +81,7 @@ impl AcpSessionRuntime {
     }
 }
 
-async fn startup_request(
+pub(super) async fn startup_request(
     connection: &AcpConnection,
     method: &'static str,
     params: Value,
