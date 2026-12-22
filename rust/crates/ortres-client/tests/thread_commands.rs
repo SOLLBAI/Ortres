@@ -19,6 +19,8 @@ fn turn() -> StartTurn {
         title_seed: "chào".to_owned(),
         model_selection: json!({"instanceId": "codex", "model": "m"}),
         mode: ComposerDispatchMode::Auto,
+        context: Vec::new(),
+        fresh_context: false,
     }
 }
 

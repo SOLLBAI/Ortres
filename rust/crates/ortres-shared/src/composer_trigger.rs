@@ -1,12 +1,32 @@
-//! `@`-mention detection and the Markdown links mentions become, from
-//! `packages/shared/src/composerTrigger.ts`. The `/`, `$` and `#` triggers are not ported.
-//! Offsets are UTF-8 byte offsets.
+//! The `@`, `/`, `$` and `#` menus of the message box and the Markdown links mentions become,
+//! from `packages/shared/src/composerTrigger.ts`. Offsets are UTF-8 byte offsets.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::codex_file_citations::{parse_markdown_file_link, starts_with_scheme_or_root};
+use crate::js_text::js_trim;
 
-/// The `path` kind of `ComposerTrigger`.
+static PULL_REQUEST: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{N}_-]*)?$").ok());
+static CURRENCY_SYMBOL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^\p{Sc}").ok());
+static CURRENCY_AMOUNT: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$").ok());
+static SLASH_COMMAND: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^/[A-Za-z0-9_:-]+(?:\s|$)").ok());
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComposerTriggerKind {
+    Path,
+    PullRequest,
+    SlashCommand,
+    Skill,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PathTrigger {
+pub struct ComposerTrigger {
+    pub kind: ComposerTriggerKind,
     pub query: String,
     /// `rangeStart`
     pub range_start: usize,
@@ -66,18 +86,73 @@ pub fn serialize_composer_file_link(path: &str) -> String {
     format!("[{label}]({prefix}{destination})")
 }
 
-/// `detectComposerTrigger`, for a word that starts with `@`.
-pub fn detect_path_trigger(text: &str, cursor: usize) -> Option<PathTrigger> {
+fn is_whitespace(ch: char) -> bool {
+    matches!(ch, ' ' | '\n' | '\t' | '\r')
+}
+
+fn is_match(pattern: &LazyLock<Option<Regex>>, text: &str) -> bool {
+    pattern.as_ref().is_some_and(|regex| regex.is_match(text))
+}
+
+/// The length of the currency symbol `text` starts with.
+pub fn currency_symbol_len(text: &str) -> Option<usize> {
+    CURRENCY_SYMBOL
+        .as_ref()?
+        .find(text)
+        .map(|found| found.end())
+}
+
+/// `detectComposerTrigger`
+pub fn detect_composer_trigger(text: &str, cursor: usize) -> Option<ComposerTrigger> {
     let before = text.get(..cursor)?;
-    let range_start = before
-        .rfind([' ', '\n', '\t', '\r'])
-        .map_or(0, |index| index + 1);
-    let query = before[range_start..].strip_prefix('@')?;
-    Some(PathTrigger {
-        query: query.to_owned(),
+    let range_start = before.rfind(is_whitespace).map_or(0, |index| index + 1);
+    let token = &before[range_start..];
+    let trigger = |kind, query: &str, range_start| {
+        Some(ComposerTrigger {
+            kind,
+            query: query.to_owned(),
+            range_start,
+            range_end: cursor,
+        })
+    };
+    if let Some(query) = token.strip_prefix('/') {
+        // A second slash or backslash makes the whole word a path, even when the caret precedes it.
+        let end = text[cursor..]
+            .find(is_whitespace)
+            .map_or(text.len(), |index| cursor + index);
+        let is_path = text[range_start + 1..end].contains(['/', '\\']);
+        return (!is_path)
+            .then(|| trigger(ComposerTriggerKind::SlashCommand, query, range_start))
+            .flatten();
+    }
+    let symbol = currency_symbol_len(token);
+    if symbol.is_none()
+        && !token.starts_with('@')
+        && let Some(found) = PULL_REQUEST
+            .as_ref()
+            .and_then(|regex| regex.captures(token))
+    {
+        let query = found.get(1).map_or("", |query| query.as_str());
+        let start = cursor - query.len() - 1;
+        return trigger(ComposerTriggerKind::PullRequest, query, start);
+    }
+    if let Some(symbol) = symbol {
+        let query = &token[symbol..];
+        // `$5` and `$10k` are money, not skills.
+        return (!is_match(&CURRENCY_AMOUNT, query))
+            .then(|| trigger(ComposerTriggerKind::Skill, query, range_start))
+            .flatten();
+    }
+    trigger(
+        ComposerTriggerKind::Path,
+        token.strip_prefix('@')?,
         range_start,
-        range_end: cursor,
-    })
+    )
+}
+
+/// `isSlashCommand`, for a message without attachments.
+pub fn is_slash_command(text: &str) -> bool {
+    is_match(&SLASH_COMMAND, js_trim(text))
 }
 
 #[cfg(test)]
@@ -109,20 +184,138 @@ mod tests {
         }
     }
 
+    fn at_end(text: &str) -> Option<ComposerTrigger> {
+        detect_composer_trigger(text, text.len())
+    }
+
+    fn found(text: &str) -> Option<(ComposerTriggerKind, String, usize)> {
+        at_end(text).map(|trigger| (trigger.kind, trigger.query, trigger.range_start))
+    }
+
     #[test]
     fn finds_the_mention_the_cursor_is_in() {
-        let trigger = |text: &str| detect_path_trigger(text, text.len());
+        use ComposerTriggerKind::Path;
         assert_eq!(
-            trigger("Please check @src/com"),
-            Some(PathTrigger {
-                query: "src/com".to_owned(),
-                range_start: 13,
-                range_end: 21
-            })
+            found("Please check @src/com"),
+            Some((Path, "src/com".to_owned(), 13))
         );
-        assert_eq!(trigger("xem\n@").unwrap().query, "");
-        assert_eq!(trigger("mail a@b.c"), None);
-        assert_eq!(trigger("@src done"), None);
-        assert_eq!(detect_path_trigger("@src done", 3).unwrap().query, "sr");
+        assert_eq!(found("xem\n@"), Some((Path, String::new(), 4)));
+        assert_eq!(found("mail a@b.c"), None);
+        assert_eq!(found("@src done"), None);
+        assert_eq!(detect_composer_trigger("@src done", 3).unwrap().query, "sr");
+    }
+
+    // TS: "keeps the path in %j out of the slash menu"
+    #[test]
+    fn keeps_paths_out_of_the_slash_menu() {
+        for (text, cursor) in [
+            ("Run /tmp/build.sh", 17),
+            ("/etc/hosts", 10),
+            ("Use /etc/hosts now", 7),
+            ("cmd /foo\\bar", 12),
+            ("/Windows\\System32", 17),
+        ] {
+            assert_eq!(detect_composer_trigger(text, cursor), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn detects_slash_commands_anywhere_in_the_text() {
+        use ComposerTriggerKind::SlashCommand;
+        for (text, start) in [
+            ("/model", 0),
+            ("Question\n/MODEL", 9),
+            ("Use /", 4),
+            ("Use /review", 4),
+        ] {
+            let query = text[start + 1..].to_owned();
+            assert_eq!(found(text), Some((SlashCommand, query, start)));
+        }
+        for text in [
+            "/Model opus",
+            "Use/review",
+            "https://example.com/review",
+            "Use /review ",
+        ] {
+            assert_eq!(found(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn keeps_brackets_outside_the_pull_request_range() {
+        for (prefix, query, suffix) in [
+            ("", "", ""),
+            ("Compare ", "8737", ""),
+            ("Compare (", "", ")"),
+            ("Compare(", "fix-name", ")"),
+            ("((", "fix_name", "))"),
+            ("[", "8737", "]"),
+            ("{", "8737", "}"),
+            ("【", "修正", "】"),
+        ] {
+            let text = format!("{prefix}#{query}");
+            let trigger = detect_composer_trigger(&format!("{text}{suffix}"), text.len());
+            assert_eq!(
+                trigger,
+                Some(ComposerTrigger {
+                    kind: ComposerTriggerKind::PullRequest,
+                    query: query.to_owned(),
+                    range_start: prefix.len(),
+                    range_end: text.len(),
+                })
+            );
+        }
+        for text in [
+            "# Heading",
+            "issue#123",
+            "https://example.com/#123",
+            "(#123)",
+            "[issue#123",
+            "[#_fix",
+            "]#123",
+        ] {
+            assert_eq!(found(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn keeps_explicit_completion_before_a_number_sign() {
+        use ComposerTriggerKind::{Path, Skill};
+        assert_eq!(found("Use @src/(#1"), Some((Path, "src/(#1".to_owned(), 4)));
+        assert_eq!(
+            found("Use $review(#1"),
+            Some((Skill, "review(#1".to_owned(), 4))
+        );
+    }
+
+    #[test]
+    fn detects_skills_but_not_amounts() {
+        use ComposerTriggerKind::Skill;
+        for prefix in ["$", "€", "𑿝"] {
+            assert_eq!(
+                found(&format!("Use {prefix}review")),
+                Some((Skill, "review".to_owned(), 4))
+            );
+        }
+        for text in ["$", "$1password", "$2fa"] {
+            assert_eq!(found(text), Some((Skill, text[1..].to_owned(), 0)));
+        }
+        for text in [
+            "budget $9.99",
+            "only $.99",
+            "about €20",
+            "raise $10k",
+            "$1,000",
+            "£2e6",
+            "raise $10k.",
+        ] {
+            assert_eq!(found(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn tells_a_command_from_a_path() {
+        assert!(is_slash_command(" /context all") && is_slash_command("/compact"));
+        assert!(!is_slash_command("/src/a.ts") && !is_slash_command("see /compact"));
     }
 }

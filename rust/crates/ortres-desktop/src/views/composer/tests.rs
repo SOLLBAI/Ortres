@@ -7,24 +7,30 @@ use eframe::egui::{
     OutputCommand, Panel, PointerButton, Pos2, RawInput, Rect, Shape, Vec2, ViewportId,
 };
 use ortres_client::connection::RpcError;
-use ortres_client::thread_commands::CommandError;
+use ortres_client::thread_commands::{CommandError, QueuedAction};
 use ortres_shared::composer_trigger::serialize_composer_file_link;
 use serde_json::json;
 
-use super::menu::{Entry, SearchTarget};
+use super::backend::EditSubmission;
+use super::menu::{Catalog, Entry, ListTarget, NumberTarget, SearchTarget};
 use super::*;
 use crate::i18n::I18n;
 use crate::window_shell::{Theme, tokens};
 
 type Work = Box<dyn FnOnce() + Send>;
 
-struct FakeBackend {
-    connected: bool,
+pub struct FakeBackend {
+    pub connected: bool,
     local: bool,
-    config: Arc<Value>,
-    sent: RefCell<Vec<(Submission, Mailbox)>>,
+    pub config: Arc<Value>,
+    pub sent: RefCell<Vec<(Submission, Mailbox)>>,
     stops: RefCell<Vec<(StopTurn, Mailbox)>>,
     searches: RefCell<Vec<(SearchTarget, Mailbox)>>,
+    pub scans: RefCell<Vec<(Catalog, i64, Mailbox)>>,
+    pub lists: RefCell<Vec<(ListTarget, Mailbox)>>,
+    pub numbers: RefCell<Vec<(NumberTarget, Mailbox)>>,
+    pub queued: RefCell<Vec<(String, QueuedAction, Mailbox)>>,
+    pub edits: RefCell<Vec<(EditSubmission, Mailbox)>>,
     /// Work waits here while set.
     held_work: Option<RefCell<Vec<Work>>>,
 }
@@ -48,6 +54,23 @@ impl Backend for FakeBackend {
     fn search(&self, target: SearchTarget, mailbox: Mailbox) {
         self.searches.borrow_mut().push((target, mailbox));
     }
+    fn scan(&self, catalog: Catalog, requested_at: i64, mailbox: Mailbox) {
+        self.scans
+            .borrow_mut()
+            .push((catalog, requested_at, mailbox));
+    }
+    fn list_pull_requests(&self, target: ListTarget, mailbox: Mailbox) {
+        self.lists.borrow_mut().push((target, mailbox));
+    }
+    fn pull_request(&self, target: NumberTarget, mailbox: Mailbox) {
+        self.numbers.borrow_mut().push((target, mailbox));
+    }
+    fn queued(&self, _key: DraftKey, run_id: String, action: QueuedAction, mailbox: Mailbox) {
+        self.queued.borrow_mut().push((run_id, action, mailbox));
+    }
+    fn save_edit(&self, edit: EditSubmission, mailbox: Mailbox) {
+        self.edits.borrow_mut().push((edit, mailbox));
+    }
     fn run_blocking(&self, work: Work) {
         match &self.held_work {
             Some(held) => held.borrow_mut().push(work),
@@ -56,16 +79,16 @@ impl Backend for FakeBackend {
     }
 }
 
-struct Window {
-    ctx: egui::Context,
-    composer: Composer,
-    backend: FakeBackend,
-    screen: Screen,
+pub struct Window {
+    pub ctx: egui::Context,
+    pub composer: Composer,
+    pub backend: FakeBackend,
+    pub screen: Screen,
     i18n: I18n,
     time: f64,
 }
 
-fn thread(id: &str) -> Screen {
+pub fn thread(id: &str) -> Screen {
     Screen::Thread {
         environment_id: "env".to_owned(),
         thread_id: id.to_owned(),
@@ -82,15 +105,15 @@ fn key_event(key: Key, modifiers: Modifiers, pressed: bool, repeat: bool) -> Eve
     }
 }
 
-fn press(key: Key) -> Event {
+pub fn press(key: Key) -> Event {
     key_event(key, Modifiers::NONE, true, false)
 }
 
-fn release(key: Key) -> Event {
+pub fn release(key: Key) -> Event {
     key_event(key, Modifiers::NONE, false, false)
 }
 
-fn text(text: &str) -> Event {
+pub fn text(text: &str) -> Event {
     Event::Text(text.to_owned())
 }
 
@@ -118,7 +141,7 @@ impl DroppedFile for Dropped {
 }
 
 impl Window {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let mut window = Self {
             ctx: egui::Context::default(),
             composer: Composer::default(),
@@ -137,6 +160,11 @@ impl Window {
                 sent: RefCell::default(),
                 stops: RefCell::default(),
                 searches: RefCell::default(),
+                scans: RefCell::default(),
+                lists: RefCell::default(),
+                numbers: RefCell::default(),
+                queued: RefCell::default(),
+                edits: RefCell::default(),
                 held_work: None,
             },
             screen: thread("a"),
@@ -178,8 +206,9 @@ impl Window {
                 if let Some(opened) = &mut composer.opened
                     && opened.info.model_selection.is_none()
                 {
-                    opened.info.model_selection = Some(json!({"model": "m"}));
-                    opened.info.can_steer = true;
+                    let info = Arc::make_mut(&mut opened.info);
+                    info.model_selection = Some(json!({"model": "m"}));
+                    info.can_steer = true;
                     opened.cwd = Some("/work".to_owned());
                 }
                 composer.show_open(ui, &cx, Some(backend));
@@ -197,7 +226,7 @@ impl Window {
     }
 
     /// Runs the frames egui asks for right away.
-    fn settle(&mut self) -> FullOutput {
+    pub fn settle(&mut self) -> FullOutput {
         for _ in 0..20 {
             let output = self.events(Vec::new());
             if output.viewport_output[&ViewportId::ROOT].repaint_delay > Duration::ZERO {
@@ -207,16 +236,17 @@ impl Window {
         panic!("keeps repainting");
     }
 
-    fn feed(&mut self, events: Vec<Event>) {
+    pub fn feed(&mut self, events: Vec<Event>) {
         self.events(events);
         self.settle();
     }
 
-    fn chord(&mut self, key: Key, modifiers: Modifiers) {
+    pub fn chord(&mut self, key: Key, modifiers: Modifiers) {
         self.run(RawInput {
             events: vec![key_event(key, modifiers, true, false)],
             ..RawInput::default()
         });
+        self.events(vec![key_event(key, modifiers, false, false)]);
         self.settle();
     }
 
@@ -228,7 +258,7 @@ impl Window {
         self.settle();
     }
 
-    fn click(&mut self, id: impl std::hash::Hash + std::fmt::Debug) {
+    pub fn click(&mut self, id: impl std::hash::Hash + std::fmt::Debug) {
         let pos = self
             .ctx
             .read_response(Id::unique(id))
@@ -261,24 +291,24 @@ impl Window {
         frame.expect("the box")
     }
 
-    fn wait(&mut self, seconds: f64) {
+    pub fn wait(&mut self, seconds: f64) {
         self.time += seconds;
         self.settle();
     }
 
-    fn key(&self) -> DraftKey {
+    pub fn key(&self) -> DraftKey {
         self.composer.opened.as_ref().unwrap().key.clone()
     }
 
-    fn draft(&self) -> &Draft {
+    pub fn draft(&self) -> &Draft {
         &self.composer.drafts[&self.key()]
     }
 
-    fn info(&mut self) -> &mut ThreadInfo {
-        &mut self.composer.opened.as_mut().unwrap().info
+    pub fn info(&mut self) -> &mut ThreadInfo {
+        Arc::make_mut(&mut self.composer.opened.as_mut().unwrap().info)
     }
 
-    fn notice(&self) -> String {
+    pub fn notice(&self) -> String {
         self.draft()
             .notice
             .as_ref()
@@ -286,14 +316,14 @@ impl Window {
             .unwrap_or_default()
     }
 
-    fn sent(&self) -> Vec<String> {
+    pub fn sent(&self) -> Vec<String> {
         let sent = self.backend.sent.borrow();
         sent.iter()
             .map(|(message, _)| message.text.clone())
             .collect()
     }
 
-    fn answer_send(&mut self, result: Result<(), CommandError>) {
+    pub fn answer_send(&mut self, result: Result<(), CommandError>) {
         let (submission, mailbox) = self.backend.sent.borrow_mut().remove(0);
         mailbox.post(Reply::Sent {
             key: submission.key,
@@ -318,7 +348,7 @@ impl Window {
     }
 }
 
-fn shows(output: &FullOutput, wanted: &str) -> bool {
+pub fn shows(output: &FullOutput, wanted: &str) -> bool {
     output.shapes.iter().any(|clipped| {
         matches!(&clipped.shape, Shape::Text(shape) if shape.galley.text().contains(wanted))
     })
@@ -628,7 +658,7 @@ fn dropped_files_attach_and_a_folder_becomes_a_link() {
     let expected = serialize_composer_file_link(&folder.join("thư mục").to_string_lossy());
     {
         let sent = window.backend.sent.borrow();
-        assert_eq!(sent[0].0.text, ATTACHMENTS_ONLY_TEXT);
+        assert_eq!(sent[0].0.text, ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
         assert_eq!(sent[0].0.title_seed, "File: ghi chú.txt");
         assert_eq!(*sent[0].0.attachments[0].bytes, b"abc");
     }
@@ -698,7 +728,11 @@ fn nothing_is_lost_while_disconnected() {
 
 #[test]
 fn commands_of_the_web_app_and_overlong_prompts_are_not_sent() {
-    for prompt in ["/side hỏi", "/clear", &"a".repeat(MAX_INPUT_CHARS + 2)] {
+    for prompt in [
+        "/side hỏi",
+        "/usage-limits",
+        &"a".repeat(MAX_INPUT_CHARS + 2),
+    ] {
         let mut window = Window::new();
         let chord = Modifiers::CTRL | Modifiers::SHIFT | Modifiers::COMMAND;
         window.chord(Key::V, chord);

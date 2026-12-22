@@ -124,7 +124,7 @@ fn strip_ascii_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     }
 }
 
-fn is_compact_command(text: &str) -> bool {
+pub fn is_compact_command(text: &str) -> bool {
     let trimmed = js_trim(text);
     let Some(rest) = strip_ascii_prefix_ci(trimmed, "/compact") else {
         return false;

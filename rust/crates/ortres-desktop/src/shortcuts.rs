@@ -59,6 +59,8 @@ impl When {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WhenContext {
     pub editable_focus: bool,
+    /// Only the message box asks with this set.
+    pub composer_focus: bool,
     pub right_panel_open: bool,
 }
 
@@ -67,6 +69,7 @@ impl WhenContext {
         match name {
             "true" | "isDesktop" => true,
             "editableFocus" => self.editable_focus,
+            "composerFocus" => self.composer_focus,
             "rightPanelOpen" => self.right_panel_open,
             _ => false,
         }
@@ -332,6 +335,18 @@ impl Shortcuts {
         &self.bindings
     }
 
+    /// The command this key runs, whether or not this window has it.
+    pub fn command(
+        &self,
+        key: Key,
+        physical_key: Option<Key>,
+        modifiers: Modifiers,
+        context: &WhenContext,
+    ) -> Option<&str> {
+        let event = shortcut_event(key, physical_key, modifiers);
+        resolve_command(&event, &self.bindings, context)
+    }
+
     /// Takes over a new configuration. A disconnect keeps the bindings already read.
     pub fn read(&mut self, config: Option<Arc<Value>>) {
         let Some(config) = config else { return };
@@ -357,6 +372,7 @@ impl Shortcuts {
         // As the web app: shortcuts run while a field has focus unless their `when` says not.
         let context = WhenContext {
             editable_focus: ctx.text_edit_focused(),
+            composer_focus: false,
             right_panel_open: state.right_panel_open,
         };
         let mut actions = Vec::new();

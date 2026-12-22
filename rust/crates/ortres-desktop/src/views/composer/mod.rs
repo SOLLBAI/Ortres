@@ -2,14 +2,24 @@
 
 mod attachments;
 mod backend;
+mod commands;
 mod draft;
 mod draw;
 mod editor;
+mod history;
 mod intake;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod live_tests;
 mod menu;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod menu_tests;
+mod queue;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod queue_tests;
+mod queue_view;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
@@ -18,7 +28,7 @@ mod thread_info;
 use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
 
-use eframe::egui::{Context, Id, TextureHandle, Ui, ViewportCommand};
+use eframe::egui::{Context, Galley, Id, TextureHandle, Ui, ViewportCommand};
 use ortres_client::composer_dispatch::{
     ActiveTurnComposerAction, ComposerDispatchMode, is_clear_composer_command,
     is_usage_limits_command, parse_side_chat_command, resolve_composer_dispatch_mode,
@@ -26,10 +36,13 @@ use ortres_client::composer_dispatch::{
 use ortres_client::composer_list_continuation::{
     ComposerListEdit, list_continuation_for_enter, list_indent_for_tab, list_outdent_for_tab,
 };
+use ortres_client::composer_pull_requests::repository_selector;
 use ortres_client::store::{OpenThread, Row, ThreadState};
 use ortres_client::thread_commands::StopTurn;
 use ortres_client::thread_title::derive_thread_title_seed;
-use ortres_shared::composer_trigger::detect_path_trigger;
+use ortres_shared::composer_context_references::{
+    ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, composer_context_references_to_labels,
+};
 use ortres_shared::js_text::{en_us_integer, js_trim};
 use serde_json::Value;
 
@@ -37,9 +50,12 @@ use self::attachments::{MAX_FILE_BYTES, Source};
 use self::backend::{Backend, DraftKey, Mailbox, Reply, Submission, not_connected, send_failure};
 use self::draft::{Draft, Notice};
 use self::editor::{EventRouter, KeyAction, Situation};
+use self::history::Recalled;
 use self::menu::Menu;
+use self::queue::{Editing, QueueView};
 use self::thread_info::ThreadInfo;
 use super::{Action, ViewContext};
+use crate::shortcuts::Shortcuts;
 use crate::unported::Screen;
 use crate::views::settings::{FOLLOW_UP_BEHAVIOR, SEND_SHORTCUT};
 
@@ -47,7 +63,6 @@ use crate::views::settings::{FOLLOW_UP_BEHAVIOR, SEND_SHORTCUT};
 const MAX_INPUT_CHARS: usize = 120_000;
 /// `STOP_PENDING_MAX_MS`
 const STOP_PENDING_SECONDS: f64 = 10.0;
-const ATTACHMENTS_ONLY_TEXT: &str = "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]";
 
 /// A stop the server has not carried out yet.
 struct Stopping {
@@ -62,8 +77,9 @@ struct Opened {
     key: DraftKey,
     thread: Option<OpenThread>,
     seen: Option<Arc<ThreadState>>,
-    info: ThreadInfo,
+    info: Arc<ThreadInfo>,
     cwd: Option<String>,
+    repository: Option<String>,
     /// The shell's lists `cwd` came from.
     projects: Option<Arc<Vec<Row>>>,
 }
@@ -93,6 +109,18 @@ pub struct Composer {
     textures: HashMap<u64, TextureHandle>,
     send_shortcut: SendShortcut,
     follow_up: ActiveTurnComposerAction,
+    /// The queued message being rewritten, by thread; it survives going to another one.
+    editing: HashMap<DraftKey, Editing>,
+    /// The queued message a request is out for.
+    busy_run: Option<String>,
+    queue_view: QueueView,
+    recalled: Option<Recalled>,
+    /// The text as last laid out, to see which line the caret is on.
+    galley: Option<Arc<Galley>>,
+    shortcuts: Shortcuts,
+    /// Puts the caret back into the box after a click elsewhere.
+    focus_box: bool,
+    height: f32,
 }
 
 impl Default for Composer {
@@ -112,12 +140,30 @@ impl Default for Composer {
             textures: HashMap::new(),
             send_shortcut: SendShortcut::Enter,
             follow_up: ActiveTurnComposerAction::Steer,
+            editing: HashMap::new(),
+            busy_run: None,
+            queue_view: QueueView::default(),
+            recalled: None,
+            galley: None,
+            shortcuts: Shortcuts::default(),
+            focus_box: false,
+            height: 0.0,
         }
     }
 }
 
+fn still_sending() -> Notice {
+    Notice::info("Still sending your previous message.")
+        .then("Send again once it goes through or fails.")
+}
+
 fn editor_id(key: &DraftKey) -> Id {
     Id::unique(("composer", &key.0, &key.1))
+}
+
+fn now_ms() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |since| since.as_millis() as i64)
 }
 
 fn utf16_len(text: &str) -> usize {
@@ -186,15 +232,18 @@ impl Composer {
         if self.opened.as_ref().is_some_and(|opened| opened.key == key) {
             return;
         }
-        ui.memory_mut(|memory| memory.request_focus(editor_id(&key)));
         self.drafts.retain(|_, draft| !draft.is_disposable());
         self.router = EventRouter::default();
-        self.menu = Menu::default();
+        self.menu.reset();
         self.paste_inline = None;
+        self.recalled = None;
+        self.queue_view = QueueView::default();
         self.opened = Some(Opened {
             key,
             ..Opened::default()
         });
+        let id = editor_id(&self.active_key());
+        ui.memory_mut(|memory| memory.request_focus(id));
     }
 
     /// Reads the thread again only after it changed.
@@ -225,15 +274,17 @@ impl Composer {
             return;
         }
         if let Some(projection) = &state.projection {
-            opened.info = ThreadInfo::read(projection);
+            opened.info = Arc::new(ThreadInfo::read(projection, state.history.has_more));
         }
-        opened.cwd = opened.info.worktree_path.clone().or_else(|| {
-            let project = projects
-                .as_ref()?
-                .iter()
-                .find(|project| project.id() == opened.info.project_id)?;
-            project.str("workspaceRoot").map(str::to_owned)
+        let project = projects.as_ref().and_then(|projects| {
+            let mut projects = projects.iter();
+            projects.find(|project| project.id() == opened.info.project_id)
         });
+        let root = || project?.str("workspaceRoot").map(str::to_owned);
+        opened.cwd = opened.info.worktree_path.clone().or_else(root);
+        opened.repository = project
+            .and_then(|project| project.get("repositoryIdentity"))
+            .and_then(repository_selector);
         opened.seen = Some(state);
         opened.projects = projects;
     }
@@ -246,32 +297,39 @@ impl Composer {
     }
 
     fn show_open(&mut self, ui: &mut Ui, cx: &ViewContext<'_>, backend: Option<&dyn Backend>) {
-        let Some(key) = self.opened.as_ref().map(|opened| opened.key.clone()) else {
+        if self.opened.is_none() {
             return;
-        };
+        }
         let ctx = ui.ctx().clone();
-        let id = editor_id(&key);
+        self.shortcuts.read(backend.and_then(Backend::config));
         self.take_replies(&ctx, backend);
+        self.settle_edit(&ctx);
+        self.take_queue_shortcuts(&ctx, &self.active_key(), backend);
+        let key = self.active_key();
         self.take_dropped_files(&ctx, &key, backend);
-        self.handle_events(&ctx, &key, backend);
+        self.handle_events(&ctx, cx, &key, backend);
         let now = ctx.input(|input| input.time);
         self.settle_stop(&ctx, now);
-        self.draw(ui, cx, &key, backend);
-        self.track_menu(&ctx, &key, id, now);
+        self.draw(ui, cx, backend);
+        self.track_menu(&ctx, cx, &self.active_key(), backend);
         if let Some(backend) = backend {
-            self.menu.poll(backend, &self.mailbox(&ctx), now);
+            let mailbox = self.mailbox(&ctx);
+            self.menu.poll(backend, &mailbox, now, now_ms());
         }
     }
 
-    fn info(&self) -> ThreadInfo {
+    fn info(&self) -> Arc<ThreadInfo> {
         self.opened
             .as_ref()
-            .map(|opened| opened.info.clone())
+            .map(|opened| Arc::clone(&opened.info))
             .unwrap_or_default()
     }
 
     fn take_replies(&mut self, ctx: &Context, backend: Option<&dyn Backend>) {
         while let Ok(reply) = self.replies.try_recv() {
+            let Some(reply) = self.menu.receive(reply, now_ms()) else {
+                continue;
+            };
             match reply {
                 Reply::Sent { key, result } => {
                     let draft = self.drafts.entry(key.clone()).or_default();
@@ -281,7 +339,15 @@ impl Composer {
                             draft.notice.take_if(|notice| !notice.is_error);
                         }
                         Err(error) => {
-                            draft.restore_failed(send_failure(error));
+                            let compacting = draft
+                                .sending
+                                .as_ref()
+                                .is_some_and(|outgoing| outgoing.is_compaction);
+                            draft.restore_failed(if compacting {
+                                Notice::error("Failed to compact context.").then(error.to_string())
+                            } else {
+                                send_failure(error)
+                            });
                             editor::reset(ctx, editor_id(&key), &draft.text);
                         }
                     }
@@ -298,9 +364,17 @@ impl Composer {
                         );
                     }
                 }
-                Reply::Found { target, result } => self
-                    .menu
-                    .receive(target, result.map_err(|error| error.to_string())),
+                Reply::Queued {
+                    key,
+                    run_id,
+                    action,
+                    result,
+                } => self.take_queued(key, &run_id, &action, result),
+                Reply::Edited { key, result } => self.take_edited(ctx, &key, result, backend),
+                Reply::Found { .. }
+                | Reply::Scanned { .. }
+                | Reply::PullRequests { .. }
+                | Reply::PullRequest { .. } => {}
             }
         }
     }
@@ -323,23 +397,14 @@ impl Composer {
         }
     }
 
-    fn track_menu(&mut self, ctx: &Context, key: &DraftKey, id: Id, now: f64) {
-        let text = self.drafts.get(key).map_or("", |draft| &draft.text);
-        let range = editor::selection(ctx, id, text);
-        let trigger = (range.is_empty() && ctx.memory(|memory| memory.has_focus(id)))
-            .then(|| detect_path_trigger(text, range.start))
-            .flatten();
-        let cwd = self
-            .opened
-            .as_ref()
-            .and_then(|opened| opened.cwd.as_deref());
-        self.menu.track(trigger, cwd, now);
-    }
-
-    fn situation(&mut self, ctx: &Context, key: &DraftKey) -> Situation {
-        let id = editor_id(key);
-        let now = ctx.input(|input| input.time);
-        self.track_menu(ctx, key, id, now);
+    fn situation(
+        &mut self,
+        ctx: &Context,
+        cx: &ViewContext<'_>,
+        key: &DraftKey,
+        backend: Option<&dyn Backend>,
+    ) -> Situation {
+        self.track_menu(ctx, cx, key, backend);
         Situation {
             menu_open: self.menu.is_open(),
             menu_has_items: self.menu.has_items(),
@@ -351,6 +416,7 @@ impl Composer {
                 }
                 SendShortcut::ModEnter => true,
             },
+            can_recall: self.can_recall(key),
         }
     }
 
@@ -381,7 +447,13 @@ impl Composer {
         self.edited(key);
     }
 
-    fn handle_events(&mut self, ctx: &Context, key: &DraftKey, backend: Option<&dyn Backend>) {
+    fn handle_events(
+        &mut self,
+        ctx: &Context,
+        cx: &ViewContext<'_>,
+        key: &DraftKey,
+        backend: Option<&dyn Backend>,
+    ) {
         let id = editor_id(key);
         if !ctx.memory(|memory| memory.has_focus(id)) {
             let stranded = self.router.take_stranded_text();
@@ -392,7 +464,7 @@ impl Composer {
         }
         ctx.input_mut(|input| self.router.begin(&mut input.events));
         loop {
-            let situation = self.situation(ctx, key);
+            let situation = self.situation(ctx, cx, key, backend);
             let Some(action) = self.router.next_action(situation) else {
                 break;
             };
@@ -426,8 +498,9 @@ impl Composer {
             }
             KeyAction::MenuUp => self.menu.move_highlight(false),
             KeyAction::MenuDown => self.menu.move_highlight(true),
-            KeyAction::MenuAccept => self.accept_mention(ctx, key),
+            KeyAction::MenuAccept => self.accept(ctx, key, backend),
             KeyAction::MenuDismiss => self.menu.dismiss(),
+            KeyAction::History { backward } => self.recall(ctx, key, backward),
             KeyAction::RequestInlinePaste => {
                 self.paste_inline = Some(ctx.input(|input| input.time));
                 ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
@@ -439,27 +512,6 @@ impl Composer {
                 self.attach(ctx, key, vec![source], backend);
             }
         }
-    }
-
-    fn accept_mention(&mut self, ctx: &Context, key: &DraftKey) {
-        let (Some((trigger, insertion)), Some(draft)) =
-            (self.menu.accept(), self.drafts.get_mut(key))
-        else {
-            return;
-        };
-        // `extendReplacementRangeForTrailingSpace`
-        let space = draft.text[trigger.range_end..].starts_with(' ');
-        let range = trigger.range_start..trigger.range_end + usize::from(space);
-        let caret = trigger.range_start + insertion.len();
-        editor::replace(
-            ctx,
-            editor_id(key),
-            &mut draft.text,
-            range,
-            &insertion,
-            caret,
-        );
-        self.edited(key);
     }
 
     fn dispatch_mode(&self, alternate: bool) -> ComposerDispatchMode {
@@ -480,6 +532,12 @@ impl Composer {
         alternate: bool,
         backend: Option<&dyn Backend>,
     ) {
+        if self.editing.values().any(|editing| editing.key == *key) {
+            self.save_edit(ctx, key, alternate, backend);
+            return;
+        }
+        let config = backend.and_then(Backend::config);
+        let can_start_fresh = self.can_start_fresh(config.as_deref());
         let mode = self.dispatch_mode(alternate);
         let mailbox = self.mailbox(ctx);
         let model_selection = self
@@ -492,14 +550,21 @@ impl Composer {
             return;
         }
         let prompt = js_trim(&draft.text).to_owned();
+        let only_text = draft.attachments.is_empty()
+            && draft.preparing.is_empty()
+            && draft.used_contexts().is_empty();
+        if can_start_fresh && only_text && is_clear_composer_command(&prompt) {
+            draft.text.clear();
+            draft.fresh_session = true;
+            draft.notice = None;
+            editor::reset(ctx, editor_id(key), "");
+            return;
+        }
         let refusal = if draft.sending.is_some() {
-            Some(
-                Notice::info("Still sending your previous message.")
-                    .then("Send again once it goes through or fails."),
-            )
+            Some(still_sending())
         } else if parse_side_chat_command(&prompt).is_some() {
             Some(Notice::error("Side chat not started").then(WEB_ONLY_COMMAND))
-        } else if is_clear_composer_command(&prompt) || is_usage_limits_command(&prompt) {
+        } else if is_usage_limits_command(&prompt) {
             Some(Notice::error(WEB_ONLY_COMMAND))
         } else {
             length_notice(&prompt)
@@ -519,31 +584,42 @@ impl Composer {
             draft.held_send = Some(alternate);
             return;
         }
+        let context = draft.used_contexts();
         let outgoing = draft.start_sending();
         editor::reset(ctx, editor_id(key), "");
+        let fresh_context = outgoing.fresh_session && can_start_fresh;
         let names: Vec<(bool, &str)> = outgoing
             .attachments
             .iter()
             .map(|held| (held.is_image, held.name.as_str()))
             .collect();
-        let title_seed = derive_thread_title_seed(&prompt, &names);
+        let title_seed =
+            derive_thread_title_seed(&composer_context_references_to_labels(&prompt), &names);
         let submission = Submission {
             key: key.clone(),
             text: if prompt.is_empty() {
-                ATTACHMENTS_ONLY_TEXT.to_owned()
+                ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.to_owned()
             } else {
                 prompt
             },
             attachments: outgoing.attachments,
             title_seed,
             model_selection,
-            mode,
+            // A fresh session cannot take over the running turn.
+            mode: match mode {
+                ComposerDispatchMode::Steer | ComposerDispatchMode::Restart if fresh_context => {
+                    ComposerDispatchMode::Queue
+                }
+                mode => mode,
+            },
+            context,
+            fresh_context,
         };
         backend.send(submission, mailbox);
     }
 
     fn stop(&mut self, ctx: &Context, key: &DraftKey, backend: Option<&dyn Backend>) {
-        let Some(run_id) = self.info().active_run else {
+        let Some(run_id) = self.info().active_run.clone() else {
             return;
         };
         let Some(backend) = backend.filter(|backend| backend.is_connected()) else {
@@ -558,11 +634,11 @@ impl Composer {
             StopTurn::Run(run_id.clone())
         };
         self.stopping = Some(Stopping {
-            key: key.clone(),
+            key: self.thread_key(),
             run_id,
             since: ctx.input(|input| input.time),
         });
-        backend.stop(key.clone(), stop, self.mailbox(ctx));
+        backend.stop(self.thread_key(), stop, self.mailbox(ctx));
     }
 
     /// Ends the wait once the run is over, or offers Stop again when it does not end.
