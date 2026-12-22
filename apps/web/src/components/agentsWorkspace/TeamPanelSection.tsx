@@ -11,7 +11,7 @@ export function PanelSection({
   children: ReactNode;
 }) {
   return (
-    <section className="border-t-8 border-muted px-4 py-4">
+    <section className="border-t-4 border-muted px-3 py-3">
       {title === undefined ? null : (
         <div className="mb-2 flex min-h-7 items-center justify-between gap-2">
           <h3 className="text-xs font-semibold">{title}</h3>

@@ -5,7 +5,9 @@
 use sha2::{Digest, Sha256};
 
 const T3_CODE_PREFIX: &str = "t3-code-";
-const MAX_SERVER_NAME_LENGTH: usize = 64;
+/// Models see each tool as `<server>_<tool>`, and some providers refuse the whole request when one is
+/// over 64 chars. This leaves 33 for the tool, the length of the longest one.
+const MAX_SERVER_NAME_LENGTH: usize = 30;
 const HASH_PREFIX_LENGTH: usize = 16;
 
 fn sanitize_thread_id(thread_id: &str) -> String {
@@ -22,8 +24,7 @@ fn sanitize_thread_id(thread_id: &str) -> String {
         .collect()
 }
 
-/// The thread's T3 MCP server name on a shared OpenCode server. OpenCode hides tools for names over
-/// 64 chars and rejects names over 100; hash long thread IDs.
+/// The thread's T3 MCP server name on a shared OpenCode server; long thread IDs are hashed.
 pub fn t3_mcp_server_name(thread_id: &str) -> String {
     let name = format!("{T3_CODE_PREFIX}{}", sanitize_thread_id(thread_id));
     if name.encode_utf16().count() <= MAX_SERVER_NAME_LENGTH {
@@ -52,10 +53,10 @@ mod tests {
     }
 
     #[test]
-    fn hashes_names_longer_than_64_utf16_units() {
-        let at_limit = "a".repeat(56);
+    fn hashes_names_longer_than_30_utf16_units() {
+        let at_limit = "a".repeat(22);
         assert_eq!(t3_mcp_server_name(&at_limit), format!("t3-code-{at_limit}"));
-        let over_limit = "a".repeat(57);
-        assert_eq!(t3_mcp_server_name(&over_limit), "t3-code-f13b2d724659eb3b");
+        let over_limit = "a".repeat(23);
+        assert_eq!(t3_mcp_server_name(&over_limit), "t3-code-897d3e95b65f2667");
     }
 }
