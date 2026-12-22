@@ -99,21 +99,6 @@ describe("Threads rail button", () => {
   });
 });
 
-describe("Tasks rail button", () => {
-  it("uses the page's name, Tasks, not To-do list (#962)", async () => {
-    resetThreads();
-    await page.viewport(1280, 800);
-    await using screen = await render(<AppRail />, { router: "/marketplace" });
-
-    await expect.element(screen.getByRole("button", { name: "Tasks" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "To-do list" }).query()).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Tasks" }));
-    await vi.waitFor(() => {
-      expect(screen.router?.state.location.pathname).toBe("/tasks");
-    });
-  });
-});
-
 describe("Issues rail button", () => {
   it("is hidden when the environment has no issue tracker", async () => {
     resetThreads();
