@@ -1009,3 +1009,134 @@ it("a stale save refetches, merges both writers and retries with the newer revis
     expect.arrayContaining(["task", "local-task", "remote-task"]),
   );
 });
+
+/** The member's card from the queue ended as `status`; another card waits in To do. */
+async function withEndedCard(
+  projectId: string,
+  status: "failed" | "stopped",
+  request: Record<string, unknown>,
+) {
+  resetTeamMocks();
+  const base = workspace("Next card", AT);
+  mock.getTeamWorkspace.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      state: JSON.stringify({
+        ...base,
+        groups: [{ ...group, memberWorktrees: false, cardCount: 2 }],
+        agents: [manager, { ...member, threadId: "thread-member", model: "new-model" }],
+        tasks: [
+          {
+            ...base.tasks[0]!,
+            id: "own",
+            agentId: "member",
+            title: "Own card",
+            status,
+            finishedAt: AT,
+            card: 1,
+            queue: { groupId: "team", key: "own" },
+          },
+          { ...base.tasks[0]!, card: 2 },
+        ],
+        groupRequests: [
+          {
+            id: "req-own",
+            groupId: "team",
+            agentId: "member",
+            messageId: "req-own",
+            text: "Own card",
+            status,
+            createdAt: AT,
+            threadId: "thread-member",
+            turnMessageId: "turn-own",
+            handoffTaskId: "own",
+            ...request,
+          },
+        ],
+      }),
+      olderMessages: [],
+    },
+  });
+  const probe: { api: ReturnType<typeof useAgentsWorkspace> | null } = { api: null };
+  function Probe({ onApi }: { onApi: (api: ReturnType<typeof useAgentsWorkspace>) => void }) {
+    const api = useAgentsWorkspace({
+      environmentId: "env",
+      projectId,
+      workspaceRoot: "/repo",
+      isGitRepo: true,
+      gitStatusResolved: true,
+    });
+    useEffect(() => onApi(api));
+    return null;
+  }
+  const screen = await render(
+    <Probe
+      onApi={(api) => {
+        probe.api = api;
+      }}
+    />,
+  );
+  await vi.waitFor(() => expect(probe.api?.state.groupRequests?.length).toBe(1));
+  const statusOf = (id: string) => probe.api!.state.tasks.find((task) => task.id === id)?.status;
+  const turnsFor = (text: string) =>
+    mock.startTurn.mock.calls.filter((call) =>
+      (call[0] as { input: { message: { text: string } } }).input.message.text.includes(text),
+    ).length;
+  return { screen, api: () => probe.api!, statusOf, turnsFor };
+}
+
+it("letting the team go puts a member with a new model back on its failed card, not on a second one", async () => {
+  const team = await withEndedCard("project-own-card", "failed", { failedOn: "kilo\u0000kilo" });
+  await using _screen = team.screen;
+  team.api().queueGroupMessage({ groupId: "team", agentId: "manager", text: "go on" });
+  await vi.waitFor(() => expect(team.turnsFor("Own card")).toBe(1));
+  await vi.waitFor(() => expect(team.turnsFor("go on")).toBe(1));
+  await vi.waitFor(() => expect(team.statusOf("own")).toBe("running"));
+  expect(team.statusOf("task")).toBe("queued");
+  expect(team.turnsFor("Next card")).toBe(0);
+});
+
+it("Retry runs the failed card once and hands the member no second card", async () => {
+  const team = await withEndedCard("project-retry-own", "failed", { failedOn: "kilo\u0000kilo" });
+  await using _screen = team.screen;
+  await expect(team.api().retryFailedRequest("req-own")).resolves.toBe(true);
+  await vi.waitFor(() => expect(team.turnsFor("Own card")).toBe(1));
+  await vi.waitFor(() => expect(team.statusOf("own")).toBe("running"));
+  expect(team.statusOf("task")).toBe("queued");
+  expect(mock.startTurn).toHaveBeenCalledTimes(1);
+});
+
+it("a member the user stopped gets no second card when the team goes on", async () => {
+  const team = await withEndedCard("project-stopped-own", "stopped", { stopRequested: true });
+  await using _screen = team.screen;
+  team.api().queueGroupMessage({ groupId: "team", agentId: "manager", text: "go on" });
+  await vi.waitFor(() => expect(team.turnsFor("go on")).toBe(1));
+  expect(team.statusOf("own")).toBe("stopped");
+  expect(team.statusOf("task")).toBe("queued");
+  // Writing to the member itself carries on with its own card.
+  team.api().queueGroupMessage({ groupId: "team", agentId: "member", text: "continue" });
+  await vi.waitFor(() => expect(team.statusOf("own")).toBe("running"));
+  expect(team.statusOf("task")).toBe("queued");
+});
+
+it("a run waiting for a busy provider counts as being sent, so it is not retired as lost", async () => {
+  resetTeamMocks();
+  const team = await withRunningTeam("project-capacity-wait");
+  await using _screen = team.screen;
+  teamStartupHold.release(startupHoldScope("env", "project-capacity-wait"), "team");
+  expect(team.api().isDeliveringRequest("req-member")).toBe(false);
+  team.api().settleGroupSessionRequest("req-member", {
+    succeeded: false,
+    text: "",
+    status: "failed",
+    failure: {
+      class: "provider_error",
+      code: "-32603",
+      message: "This model is undergoing maintenance. Please try again later.",
+    },
+    turnMessageId: "turn-member",
+  });
+  await vi.waitFor(() => expect(team.api().isDeliveringRequest("req-member")).toBe(true));
+  expect(team.requestOf("member")?.status).toBe("running");
+  expect(mock.startTurn).not.toHaveBeenCalled();
+});

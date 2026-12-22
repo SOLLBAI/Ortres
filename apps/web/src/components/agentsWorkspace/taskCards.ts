@@ -264,9 +264,7 @@ export function takePoolCards(
     // A card handed to a member before: taken over only when nobody is on it any more.
     const onCard = tasks.filter(
       (candidate) =>
-        candidate.card === number &&
-        candidate.queue === undefined &&
-        memberIds.has(candidate.agentId),
+        candidate.card === number && !waitingInQueue(candidate) && memberIds.has(candidate.agentId),
     );
     const latest = onCard.at(-1);
     const first = onCard[0];

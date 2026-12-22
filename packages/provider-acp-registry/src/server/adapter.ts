@@ -17,6 +17,7 @@ import {
   makeKiloContextLimits,
   promptErrorText,
 } from "./kiloContextLimits.ts";
+import { KILO_COMPACT_COMMAND, makeKiloCompactionNormalizer } from "./kiloCompaction.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { M3_NATIVE_SUPPORTS_MULTIPLE_SESSIONS } from "./m3NativeAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
@@ -359,7 +360,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           }
         : AcpProviderCapabilitiesV2,
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
-    compactViaAdvertisedCommand: true,
+    ...(isKilo
+      ? { supportsCompaction: true, normalizeSessionUpdate: makeKiloCompactionNormalizer() }
+      : { compactViaAdvertisedCommand: true }),
     // Inert until the multi-session ACP runtime reads this capability.
     ...(options.settings.source === "m3-native" && M3_NATIVE_SUPPORTS_MULTIPLE_SESSIONS
       ? {
@@ -477,7 +480,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           onAvailableCommandsUpdate: (commands) =>
             runtimeCoordinator.publishAvailableCommands(
               options.instanceId,
-              normalizeAcpRegistryCommands(commands),
+              normalizeAcpRegistryCommands(isKilo ? [...commands, KILO_COMPACT_COMMAND] : commands),
             ),
           // A new Copilot session starts at its own effort, not the one the composer shows.
           ...(isCopilot

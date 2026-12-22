@@ -28,6 +28,13 @@ fragment PullRequestRow on PullRequest {
       name
     }
   }
+  assignees(first: 10) {
+    nodes {
+      login
+      avatarUrl
+      name
+    }
+  }
   headRefName
   baseRefName
   state

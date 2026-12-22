@@ -13,7 +13,7 @@ import {
 } from "@ortres/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { runAtomCommand, squashAtomCommandFailure } from "@ortres/client-runtime/state/runtime";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { T, msg, useGT } from "gt-react";
 
 import { m } from "../../i18n/messages";
@@ -33,7 +33,6 @@ import {
   chosenExecutableInstance,
   enabledHarnessInstance,
   harnessExecutableState,
-  harnessScanOnEnvironmentChange,
   readHiddenHarnesses,
   savedExecutablePath,
   writeHiddenHarnesses,
@@ -42,7 +41,6 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SettingsSection } from "./settingsLayout";
 
 type ScanState =
-  | { readonly status: "idle" }
   | { readonly status: "scanning" }
   | { readonly status: "done"; readonly result: HarnessDiscoveryResult }
   | { readonly status: "failed"; readonly message: string };
@@ -253,6 +251,7 @@ function HarnessRow({
 /**
  * The harnesses a developer already has: CLIs on PATH, agents bundled inside VS Code-family
  * extensions, desktop apps, and config folders. Detection is read-only, so it never starts a tool.
+ * Mount it with the environment as its key: a scan belongs to the machine it ran on.
  */
 export function DetectedHarnessesSection({
   environmentId,
@@ -269,7 +268,7 @@ export function DetectedHarnessesSection({
   const registry = useContext(RegistryContext);
   const settings = useEnvironmentSettings(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
-  const [scan, setScan] = useState<ScanState>({ status: "idle" });
+  const [scan, setScan] = useState<ScanState>({ status: "scanning" });
   const [scanCount, setScanCount] = useState(0);
   const [enabling, setEnabling] = useState<ReadonlySet<string>>(() => new Set());
   const [connecting, setConnecting] = useState<string | null>(null);
@@ -305,28 +304,8 @@ export function DetectedHarnessesSection({
         error instanceof Error ? error.message : gt("The provider settings update failed."),
     });
   };
-  const requestedScan = useRef(false);
-  const scannedEnvironmentId = useRef(environmentId);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the scan when the selected machine changes, then rescans if the developer had asked for one
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scans the machine when the page opens and on Rescan
   useEffect(() => {
-    const action = harnessScanOnEnvironmentChange({
-      scannedEnvironmentId: scannedEnvironmentId.current,
-      environmentId,
-      requested: requestedScan.current,
-    });
-    if (action === "keep") return;
-    scannedEnvironmentId.current = environmentId;
-    setEnabling(new Set());
-    setConnecting(null);
-    setScan(action === "rescan" ? { status: "scanning" } : { status: "idle" });
-  }, [environmentId]);
-
-  // Scans only on request: probing every installed CLI on page open is heavy enough to starve the
-  // connection's keep-alive on a busy machine.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the scan the user asked for
-  useEffect(() => {
-    if (scanCount === 0) return;
     let active = true;
     void runAtomCommand(
       registry,
@@ -429,7 +408,6 @@ export function DetectedHarnessesSection({
     : allHarnesses.filter((harness) => !hidden.has(harness.id));
   const rescanning = scan.status === "scanning";
   const startScan = () => {
-    requestedScan.current = true;
     setScan({ status: "scanning" });
     setScanCount((count) => count + 1);
   };
@@ -438,34 +416,19 @@ export function DetectedHarnessesSection({
     <SettingsSection
       title={gt("Detected on this machine")}
       headerAction={
-        scan.status === "idle" ? undefined : (
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={rescanning}
-            aria-busy={rescanning}
-            onClick={startScan}
-          >
-            <RefreshIcon refreshing={rescanning} />
-            {scan.status === "done" || scan.status === "failed" ? gt("Rescan") : gt("Scan")}
-          </Button>
-        )
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          disabled={rescanning}
+          aria-busy={rescanning}
+          onClick={startScan}
+        >
+          <RefreshIcon refreshing={rescanning} />
+          {gt("Rescan")}
+        </Button>
       }
     >
-      {scan.status === "idle" ? (
-        <div className="flex flex-col items-start gap-2.5 px-3 py-4 sm:px-4">
-          <Button size="sm" onClick={startScan}>
-            <RefreshIcon refreshing={false} />
-            {gt("Scan")}
-          </Button>
-          <p className="text-sm text-muted-foreground">
-            <T>
-              Scan this machine for agent CLIs, VS Code extensions, and desktop apps installed
-              outside Ortres.
-            </T>
-          </p>
-        </div>
-      ) : scan.status === "scanning" ? (
+      {scan.status === "scanning" ? (
         <div className="flex items-center gap-2 px-3 py-4 text-sm text-muted-foreground sm:px-4">
           <Spinner />
           <T>Looking for agent harnesses…</T>

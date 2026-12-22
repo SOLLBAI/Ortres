@@ -374,32 +374,36 @@ const queue =
     });
 
 /**
- * team_queue_edit and team_queue_send name one waiting task by key. A key a member already took
- * changes nothing in the team chat, so the call is refused instead of answering that it will go
- * out; a send to a member the queue holds after a failure says the task waits (queueKeyCheck).
+ * team_queue_edit and team_queue_send name waiting tasks by key. A key a member already took
+ * changes nothing in the team chat, so the whole call is refused instead of answering that it will
+ * go out (the team chat applies all of a call or none of it); a send to a member the queue holds
+ * after a failure says the task waits (queueKeyCheck).
  */
 const keyedQueue =
-  <A extends { readonly key: string }>(
+  <A>(
     describe: (input: A) => string,
-    sendTo?: (input: A) => string,
+    entriesOf: (input: A) => ReadonlyArray<{ readonly key: string; readonly sendTo?: string }>,
   ) =>
   (input: A) =>
     Effect.gen(function* () {
       const refusal = yield* queueRefusal();
       if (refusal !== null) return yield* invalid(refusal);
-      const check = yield* Effect.gen(function* () {
+      const checks = yield* Effect.gen(function* () {
         const caller = yield* readCaller();
-        if (caller.caller === undefined) return null;
+        if (caller.caller === undefined) return [];
         const store = yield* TeamWorkspaceService.TeamWorkspaceService;
         const result = yield* store.get({ projectId: caller.caller.projectId });
         const doc = parseTeamDocument(result.state);
         const member = doc === null ? null : memberForThread(doc, caller.caller.id);
-        if (doc === null || member === null) return null;
-        return queueKeyCheck(doc, member.group, input.key, sendTo?.(input));
-      }).pipe(Effect.orElseSucceed(() => null));
-      if (check?.refusal != null) return yield* invalid(check.refusal);
-      const message = queued(describe(input));
-      return { message: check?.warning == null ? message : `${message} ${check.warning}` };
+        if (doc === null || member === null) return [];
+        return entriesOf(input).map((entry) =>
+          queueKeyCheck(doc, member.group, entry.key, entry.sendTo),
+        );
+      }).pipe(Effect.orElseSucceed(() => []));
+      const refusals = checks.flatMap((check) => check.refusal ?? []);
+      if (refusals.length > 0) return yield* invalid(refusals.join("\n"));
+      const warnings = checks.flatMap((check) => check.warning ?? []);
+      return { message: [queued(describe(input)), ...warnings].join(" ") };
     });
 
 /**
@@ -616,7 +620,10 @@ const handlers = {
     }),
   ),
   team_queue_edit: McpToolAccess.actsAsCaller(
-    keyedQueue((input: { readonly key: string }) => `"${input.key}" changes`),
+    keyedQueue(
+      (input: { readonly key: string }) => `"${input.key}" changes`,
+      (input) => [{ key: input.key }],
+    ),
   ),
   team_queue_remove: McpToolAccess.actsAsCaller(
     queue(
@@ -626,9 +633,9 @@ const handlers = {
   ),
   team_queue_send: McpToolAccess.actsAsCaller(
     keyedQueue(
-      (input: { readonly key: string; readonly to: string }) =>
-        `"${input.key}" goes to ${input.to} next`,
-      (input) => input.to,
+      (input: { readonly tasks: ReadonlyArray<{ readonly key: string; readonly to: string }> }) =>
+        input.tasks.map((entry) => `"${entry.key}" goes to ${entry.to} next`).join("; "),
+      (input) => input.tasks.map((entry) => ({ key: entry.key, sendTo: entry.to })),
     ),
   ),
   t3_team_context: McpToolAccess.readsAsCaller(context),

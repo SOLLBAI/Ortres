@@ -79,6 +79,10 @@ export const Route = createFileRoute("/_chat/pull-requests")({
       typeof raw.author === "string" && raw.author.trim()
         ? raw.author.trim().slice(0, 200)
         : undefined,
+    assignedTo:
+      typeof raw.assignedTo === "string" && raw.assignedTo.trim()
+        ? raw.assignedTo.trim().slice(0, 200)
+        : undefined,
     labels: pullRequestSearchLabels(raw.labels),
   }),
   component: PullRequestsPage,

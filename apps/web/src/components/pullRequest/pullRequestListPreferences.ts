@@ -30,6 +30,7 @@ export interface PullRequestListPreferences {
   readonly review?: NonNullable<PullRequestListFilters["review"]>;
   readonly checks?: NonNullable<PullRequestListFilters["checks"]>;
   readonly author?: string | undefined;
+  readonly assignedTo?: string | undefined;
   readonly labels?: ReadonlyArray<string> | undefined;
   readonly sort?: PullRequestListSort;
 }
@@ -58,6 +59,7 @@ export const CLEARED_PULL_REQUEST_LIST_FILTERS = {
   review: undefined,
   checks: undefined,
   author: undefined,
+  assignedTo: undefined,
   labels: undefined,
 } as const satisfies PullRequestListPreferencePatch;
 
@@ -73,6 +75,7 @@ export const PullRequestListPreferencesSchema = Schema.Struct({
   review: PullRequestListFilters.fields.review,
   checks: PullRequestListFilters.fields.checks,
   author: Schema.optional(BoundedPreference),
+  assignedTo: Schema.optional(BoundedPreference),
   labels: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(10))),
   sort: Schema.optional(PullRequestListSort),
 });
@@ -103,6 +106,7 @@ export function pullRequestListPreferences(
     ...(search.review ? { review: search.review } : {}),
     ...(search.checks ? { checks: search.checks } : {}),
     ...(search.author ? { author: search.author } : {}),
+    ...(search.assignedTo ? { assignedTo: search.assignedTo } : {}),
     ...(search.labels && search.labels.length > 0 ? { labels: search.labels } : {}),
     ...(search.sort && search.sort !== "ready" ? { sort: search.sort } : {}),
   };
@@ -129,10 +133,12 @@ export function writePullRequestListPreferences(
   preferences: PullRequestListPreferences,
   storage?: PreferenceStorage,
 ): void {
+  // The list opens on everyone: a remembered person hides new work without saying so.
+  const { assignedTo: _assignedTo, ...remembered } = preferences;
   try {
     resolvePreferenceStorage(storage)?.setItem(
       PULL_REQUEST_LIST_PREFERENCES_STORAGE_KEY,
-      JSON.stringify(preferences),
+      JSON.stringify(remembered),
     );
   } catch {}
 }

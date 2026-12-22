@@ -28,7 +28,6 @@ describe("normalizeRouteScope", () => {
     expect(normalizeRouteScope("/marketplace")).toBe("/marketplace");
     expect(normalizeRouteScope("/marketplace/some-plugin")).toBe("/marketplace");
     expect(normalizeRouteScope("/agents")).toBe("/agents");
-    expect(normalizeRouteScope("/tasks")).toBe("/tasks");
   });
 
   it("scopes settings and usage by their first segment too", () => {
@@ -42,7 +41,6 @@ describe("customSchemePageTo", () => {
   it("navigates a known scope to its rail destination", () => {
     expect(customSchemePageTo("/marketplace")).toBe("/marketplace");
     expect(customSchemePageTo("/agents")).toBe("/agents");
-    expect(customSchemePageTo("/tasks")).toBe("/tasks");
     expect(customSchemePageTo("/")).toBe("/");
   });
 

@@ -39,6 +39,15 @@ credentials and skills remain managed by the installed agent or its wrapper. Mod
 options come from ACP, including model IDs that contain JSON. Ortres launches the executable directly
 without expanding shell expressions.
 
+### Kilo Code
+
+A Kilo Code command with the single argument `acp` runs on one shared Kilo server instead of one
+process per agent, so several agents use far less memory. Existing threads continue with their
+history. Kilo's own snapshots are off there, because Ortres keeps its own checkpoints.
+
+To go back to one ACP process per agent, set `ORTRES_KILO_ACP=1` in the provider instance's
+environment overrides. Kilo Code added from the Registry always uses ACP.
+
 ## Where agents run
 
 Registry agents always run on the machine that hosts your Ortres server. That stays true when you
@@ -143,3 +152,11 @@ whether it retains session history.
   keeping the registry-declared arguments and environment.
 - **Authentication method** picks a specific method when the agent advertises more than one.
 - **Custom models** adds model IDs the agent does not report.
+
+## Kilo Code context
+
+Kilo summarizes a long session on its own when it nears the model's context window, and you can
+send `/compact` at any time. For a model without `limit.context` in `kilo.jsonc`, Ortres uses the
+window Kilo lists for the same model at another provider, up to 256,000 tokens, or 128,000 when it
+is listed nowhere else. A window you set in `kilo.jsonc` is kept, so set it to the real size: one
+that is too small makes Kilo summarize, and forget details, far too often.

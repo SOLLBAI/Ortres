@@ -48,6 +48,7 @@ export const ForgejoPullRequest = Schema.Struct({
   body: Schema.NullOr(Schema.String),
   html_url: Schema.String,
   user: Schema.NullOr(ForgejoUser),
+  assignees: Schema.optional(Schema.NullOr(Schema.Array(ForgejoUser))),
   state: Schema.String,
   draft: Schema.optional(Schema.Boolean),
   flow: Schema.optional(Schema.Int),
@@ -150,6 +151,7 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
     closedAt: pr.closed_at === null ? null : toIsoUtc(pr.closed_at),
     mergedAt: pr.merged_at === null ? null : toIsoUtc(pr.merged_at),
     reviewRequestLogins: (pr.requested_reviewers ?? []).map((user) => user.login),
+    assignees: (pr.assignees ?? []).flatMap((user) => forgejoActor(user) ?? []),
     labels: (pr.labels ?? []).map((label) => ({
       name: label.name,
       color: label.color ?? null,

@@ -106,6 +106,8 @@ export interface ProviderChangeRequest {
   readonly mergedAt?: string | null;
   readonly updatedAt: string;
   readonly reviewRequestLogins: ReadonlyArray<string>;
+  /** Absent where the host's listing does not name them. */
+  readonly assignees?: ReadonlyArray<PullRequestActor>;
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly reviewDecision?: PullRequestReviewDecision | null | undefined;
   readonly checksState?: PullRequestChecksState | null | undefined;

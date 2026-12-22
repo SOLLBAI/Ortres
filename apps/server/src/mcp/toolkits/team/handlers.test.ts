@@ -519,13 +519,15 @@ describe("team MCP tools", () => {
       Effect.gen(function* () {
         const harness = yield* makeHarness(takenByWorker());
         const error = (yield* harness.call("team_queue_send", {
-          key: "issue-1148-model-rank",
-          to: "Other",
+          tasks: [
+            { key: "new-work", to: "Worker" },
+            { key: "issue-1148-model-rank", to: "Other" },
+          ],
         })) as unknown as { readonly code: string; readonly message: string };
         expect(error).toMatchObject({ code: "invalid_request" });
         expect(error.message).toContain('"issue-1148-model-rank" already left the queue');
         expect(error.message).toContain("Worker took it");
-        expect(error.message).not.toContain("goes to Other next");
+        expect(error.message).not.toContain("next");
       }),
   );
 
@@ -544,8 +546,23 @@ describe("team MCP tools", () => {
   it.effect("team_queue_send still accepts a key queued earlier in the same turn", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
-      const result = yield* harness.call("team_queue_send", { key: "new-work", to: "Other" });
+      const result = yield* harness.call("team_queue_send", {
+        tasks: [{ key: "new-work", to: "Other" }],
+      });
       expect(result.message).toContain('"new-work" goes to Other next');
+    }),
+  );
+
+  it.effect("team_queue_send hands out several cards in one call", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const result = yield* harness.call("team_queue_send", {
+        tasks: [
+          { key: "x-1", to: "Worker" },
+          { key: "x-2", to: "Other" },
+        ],
+      });
+      expect(result.message).toContain('"x-1" goes to Worker next; "x-2" goes to Other next');
     }),
   );
 
@@ -579,8 +596,7 @@ describe("team MCP tools", () => {
         ],
       });
       const result = yield* harness.call("team_queue_send", {
-        key: "issue-1148-model-rank",
-        to: "Other",
+        tasks: [{ key: "issue-1148-model-rank", to: "Other" }],
       });
       expect(result.message).toContain('"issue-1148-model-rank" goes to Other next');
       expect(result.message).toContain("Other's last run failed on the model it still runs");
