@@ -852,6 +852,9 @@ function filterParams(input: {
             resolvePullRequestAuthorFilter(filters.author, input.viewer),
           ] as const,
         ]),
+    ...(filters.assignee === undefined
+      ? []
+      : [["assignee_username", filters.assignee.trim()] as const]),
     ...(filters.draft === undefined
       ? []
       : [["wip", filters.draft === "only" ? "yes" : "no"] as const]),
@@ -890,6 +893,9 @@ function graphqlListQuery(input: {
   const args: ReadonlyArray<readonly [name: string, type: string, value: unknown]> = [
     ["state", "MergeRequestState", stateParam(input.state)],
     ...(author === undefined ? [] : [["authorUsername", "String", author] as const]),
+    ...(filters.assignee === undefined
+      ? []
+      : [["assigneeUsername", "String", filters.assignee.trim()] as const]),
     ...(input.involvement === "reviewing"
       ? [["reviewerUsername", "String", input.viewer] as const]
       : []),

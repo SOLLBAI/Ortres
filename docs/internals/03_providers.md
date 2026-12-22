@@ -31,6 +31,14 @@ The generic ACP integration excludes per-agent branches, private vendor RPC or H
 readers for a vendor CLI's credentials or history. A dedicated driver requires a maintainer's
 explicit decision to own that integration. Existing exceptions establish no precedent.
 
+A local Kilo Code command is such an exception: one ACP process per agent used too much memory, so
+its instance is handed to the OpenCode 1.x driver with a
+[flavor](../../packages/provider-opencode/src/server/flavor.ts). The flavor keeps the ACP driver
+kind and option ids on purpose. Changing either makes existing threads start over from a summary
+and drops saved choices. Kilo also renames parts of OpenCode's protocol, such as the header that
+names a request's folder, and ignores the original silently, so check a renamed part against a real
+Kilo server.
+
 Decline workarounds for agents that violate the ACP spec and ask the author to file an issue with
 the agent's maintainer, including a minimal protocol transcript and the relevant spec section.
 Missing portable capabilities belong upstream in ACP. Vendor-neutral primitives, including shared

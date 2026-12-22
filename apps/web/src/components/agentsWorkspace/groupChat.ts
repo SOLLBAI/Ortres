@@ -27,6 +27,7 @@ import {
 import {
   HELD_STOP_NOTICE,
   failureKey,
+  providerOutOfBalance,
   providerOutOfCapacity,
   releaseBackupModel,
   type RunFailure,
@@ -1096,10 +1097,14 @@ export function takeoverTurnText(input: {
     ? [
         "The provider is overloaded or unavailable right now. Sending the task again at once will most likely fail the same way: give it to a member on another provider, or wait and tell the user.",
       ]
-    : [
-        // A crashed run does not retire the member: its next hand-off starts a fresh session.
-        `@${input.stoppedName} is free again: only this run ended, and its next hand-off starts a new session. You can hand the task back to @${input.stoppedName} or to another free member.`,
-      ];
+    : providerOutOfBalance(input.failure)
+      ? [
+          `The account behind @${input.stoppedName}'s model has no balance left, so its runs fail until someone adds money. Do not send @${input.stoppedName} more work: give the task to a member on another account, or tell the user which account needs a top-up.`,
+        ]
+      : [
+          // A crashed run does not retire the member: its next hand-off starts a fresh session.
+          `@${input.stoppedName} is free again: only this run ended, and its next hand-off starts a new session. You can hand the task back to @${input.stoppedName} or to another free member.`,
+        ];
   return [
     `[@${input.stoppedName} stopped before finishing: ${why}]`,
     ...busyProvider,

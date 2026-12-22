@@ -31,7 +31,6 @@ import {
   LayersIcon,
   PenLineIcon,
   Plug2Icon,
-  UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -42,6 +41,7 @@ import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
 import {
   issueListPreferences,
+  readIssueListPreferences,
   writeIssueListPreferences,
   type IssueListPreferences,
 } from "~/components/issue/issueListPreferences";
@@ -66,6 +66,13 @@ import {
   type ProjectScopeSelection,
 } from "~/components/pullRequest/projectScope";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
+import { AllWorkList } from "./AllWorkList";
+import { workPullRequestTargets, workRowKey } from "./allWork.logic";
+import { AssignedToSelect } from "./AssignedToSelect";
+import { useAllWork } from "./useAllWork";
+import { mergePullRequestLists } from "../pullRequest/pullRequestList.logic";
+import type { PullRequestRowTarget } from "../pullRequest/PullRequestRow";
+import { UNREACHABLE_PHASES } from "../pullRequest/usePullRequestListView";
 import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
@@ -116,6 +123,8 @@ import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
 export interface IssuesSearch extends IssueListPreferences {
+  /** `all` lists pull requests beside the issues. */
+  readonly kinds?: "all" | undefined;
   /** The single project the list is scoped to, chosen from the top-bar selector. */
   readonly environmentId?: EnvironmentId;
   readonly projectId?: ProjectId;
@@ -136,7 +145,6 @@ const STATE_TABS = [
 
 const INVOLVEMENT_TABS = [
   { value: "all", label: msg("Everyone", { $context: "issue filter" }), Icon: UsersIcon },
-  { value: "assigned", label: msg("Assigned to me"), Icon: UserCheckIcon },
   { value: "authored", label: msg("Opened by me"), Icon: PenLineIcon },
   { value: "mentioned", label: msg("Mentioning me"), Icon: AtSignIcon },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueInvolvement>>;
@@ -151,8 +159,12 @@ const SORT_OPTIONS = [
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueListSort>>;
 
 const PAGE_SIZE = 10;
+/** Rows per repository on the All tab, and the most one read of a tracker answers with. */
+const ALL_PAGE_SIZE = 20;
+const ALL_MAX_ROWS = 100;
 const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
+const NO_PAGES: ReadonlyMap<EnvironmentId, HeldIssuePage> = new Map();
 const EMPTY_MAP = new Map<string, string>();
 
 function getShortcutContext() {
@@ -216,6 +228,7 @@ export function IssuesPage() {
   const issuesSupported = useIssuesSupported();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
 
+  const everything = search.kinds === "all";
   const capableEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
   );
@@ -240,23 +253,39 @@ export function IssuesPage() {
   const hiddenProjects = issueProjectKeys(search.hideProjects);
 
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
+  const allFilterKey = JSON.stringify([
+    search.status,
+    search.who,
+    search.environmentId,
+    search.projectId,
+    search.hideProjects,
+    search.host,
+    debouncedQuery,
+    search.label,
+    search.assignee,
+  ]);
+  const [grown, setGrown] = useState({ key: allFilterKey, limit: ALL_PAGE_SIZE });
+  const allLimit = grown.key === allFilterKey ? grown.limit : ALL_PAGE_SIZE;
   const listInput: IssueListInput = {
     state: search.status,
     involvement: search.who,
-    limit: PAGE_SIZE,
+    limit: everything ? allLimit : PAGE_SIZE,
     ...(search.host ? { host: search.host } : {}),
     ...(debouncedQuery ? { query: debouncedQuery } : {}),
     ...(search.label?.length ? { labels: search.label } : {}),
     ...(search.assignee ? { assignee: search.assignee } : {}),
-    ...(search.order ? { sort: search.order } : {}),
+    ...(search.order && !everything ? { sort: search.order } : {}),
   };
+  // One list waits for every server it reads, so a server that is away is left out of it.
+  const reachable = (environment: (typeof environments)[number]) =>
+    !everything || !UNREACHABLE_PHASES.has(environment.connection.phase);
   const everyProjectHidden =
     filterProjects.length > 0 &&
     filterProjects.every((project) => hiddenProjects.has(pullRequestProjectKey(project)));
   const targets = everyProjectHidden
     ? []
     : issueListTargets(
-        capableEnvironments.map((e) => e.environmentId),
+        capableEnvironments.filter(reachable).map((e) => e.environmentId),
         filterProjects,
         search.hideProjects,
         listInput,
@@ -270,12 +299,45 @@ export function IssuesPage() {
             },
       );
   const list = useIssueList(targets);
+  const scopedToProject = filterProjects !== allFilterProjects;
+  const pullRequestTargets =
+    !everything || everyProjectHidden
+      ? []
+      : workPullRequestTargets({
+          environmentIds: environments
+            .filter(
+              (environment) =>
+                environment.serverConfig !== null &&
+                reachable(environment) &&
+                (!scopedToProject ||
+                  filterProjects.some(
+                    (project) => project.environmentId === environment.environmentId,
+                  )),
+            )
+            .map((environment) => environment.environmentId),
+          state: search.status,
+          authoredByMe: search.who === "authored",
+          limit: allLimit,
+          projectId: scopedToProject ? search.projectId : undefined,
+          host: search.host,
+          query: debouncedQuery,
+          labels: search.label,
+          assignee: search.assignee,
+        });
+  const allWork = useAllWork({
+    issues: list,
+    enabled: everything,
+    pullRequestTargets,
+    filterKey: allFilterKey,
+    limit: allLimit,
+  });
   const pollIntervalMs =
     Math.max(0, ...list.answers.map(([, answer]) => answer.poll?.intervalMs ?? 0)) || 45_000;
   // Refreshing a list still loading would cancel it and start over, losing the scopes already read.
   useLiveRefresh(
     () => {
       if (!list.isPending) list.reload();
+      if (everything && !allWork.pullRequests.isPending) allWork.pullRequests.refresh();
     },
     { key: JSON.stringify(targets), intervalMs: pollIntervalMs },
   );
@@ -289,7 +351,10 @@ export function IssuesPage() {
     isEqual: sameIssueListAnswers,
     ready: !list.isPending,
   });
-  const held = holdIssuePages(coalescedAnswers, pages);
+  const held = holdIssuePages(
+    everything ? (allWork.shown?.issues ?? []) : coalescedAnswers,
+    everything ? NO_PAGES : pages,
+  );
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   // One tracker group's button carries on that tracker's scopes only.
@@ -395,6 +460,7 @@ export function IssuesPage() {
   const updateSearch = (patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined }) => {
     const merged = { ...search, ...patch };
     const next: IssuesSearch = {
+      ...(merged.kinds ? { kinds: merged.kinds } : {}),
       who: merged.who ?? search.who,
       status: merged.status ?? search.status,
       ...(merged.environmentId ? { environmentId: merged.environmentId } : {}),
@@ -414,7 +480,12 @@ export function IssuesPage() {
       ...(merged.scope ? { scope: merged.scope } : {}),
       ...(merged.key ? { key: merged.key } : {}),
     };
-    writeIssueListPreferences(issueListPreferences(next));
+    // The All tab always opens unfiltered; only the projects hidden there are remembered.
+    writeIssueListPreferences(
+      everything
+        ? { ...readIssueListPreferences(), hideProjects: next.hideProjects }
+        : issueListPreferences(next),
+    );
     void navigate({ search: next });
   };
 
@@ -537,6 +608,18 @@ export function IssuesPage() {
     },
   );
 
+  const selectPullRequest = useStableCallback((entry: PullRequestRowTarget) => {
+    if (rightPanelRef === null) return;
+    useRightPanelStore.getState().openPullRequest(rightPanelRef, {
+      environmentId: entry.environmentId,
+      projectId: entry.projectId,
+      host: entry.host,
+      repository: entry.repository,
+      number: entry.number,
+    });
+    updateSearch(clearedSelection);
+  });
+
   // A link into the page names an issue before any row was pressed.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the URL-linked issue in the right panel store
   useEffect(() => {
@@ -612,14 +695,77 @@ export function IssuesPage() {
   const showTracker = groups.length > 1;
   const noneAnswered = list.answers.length === 0;
 
+  const allPullRequests = (() => {
+    const needle = debouncedQuery.toLowerCase();
+    const merged = mergePullRequestLists(allWork.shown?.pullRequests ?? []);
+    const searchedOnHost = new Set(
+      merged?.providers.flatMap((provider) => (provider.searchesOnHost ? [provider.host] : [])),
+    );
+    return {
+      providers: merged?.providers ?? [],
+      errors: merged?.errors ?? [],
+      entries: (merged?.entries ?? []).filter(
+        (entry) =>
+          !hiddenProjects.has(
+            pullRequestProjectKey({ environmentId: entry.environmentId, id: entry.projectId }),
+          ) &&
+          // A host that cannot search is narrowed here instead.
+          (needle === "" ||
+            searchedOnHost.has(entry.host) ||
+            entry.title.toLowerCase().includes(needle) ||
+            String(entry.number) === needle.replace(/^#/, "")),
+      ),
+    };
+  })();
+  const allNotices = [
+    ...new Set(
+      [
+        list.error,
+        allWork.pullRequests.error?.message,
+        ...grouped.flatMap((group) => [
+          group.tracker.configured || group.tracker.detail === null
+            ? null
+            : issueTrackerDetailText(group.tracker.detail, resolve),
+          ...group.errors.map((error) => `${error.projectTitle}: ${error.message}`),
+        ]),
+        ...allPullRequests.providers.map((provider) =>
+          provider.configured ? null : provider.detail,
+        ),
+        ...allPullRequests.errors.map((error) => `${error.projectTitle}: ${error.message}`),
+      ].flatMap((notice) => (notice ? [notice] : [])),
+    ),
+  ];
+  const allSelectedKey = (() => {
+    if (!rightPanelState.isOpen || renderedSurface === null || panelEnvironmentId === null)
+      return null;
+    if (renderedSurface.kind === "issue")
+      return `issue ${panelEnvironmentId}:${issueEntryKey({
+        ...renderedSurface,
+        host: renderedSurface.host ?? "",
+        projectId: renderedSurface.projectId as ProjectId,
+      })}`;
+    const entry = allPullRequests.entries.find(
+      (candidate) =>
+        candidate.environmentId === panelEnvironmentId &&
+        candidate.repository === renderedSurface.repository &&
+        candidate.number === renderedSurface.number,
+    );
+    return entry === undefined ? null : workRowKey({ kind: "pull-request", entry });
+  })();
+  const shownAssignees = [
+    ...grouped.flatMap((group) => group.rows.flatMap((row) => row.assignees)),
+    ...allPullRequests.entries.flatMap((entry) => entry.assignees ?? []),
+  ];
+  const refreshing = list.isPending || (everything && allWork.isPending);
+
   const listBody: ReactNode = !issuesSupported ? (
     <PullRequestsUnavailableState
       title={gt("Issues unavailable")}
       error={gt("Update this environment's Ortres server to browse issues.")}
     />
-  ) : noneAnswered && list.isPending ? (
+  ) : noneAnswered && list.isPending && !everything ? (
     <PullRequestListGhost />
-  ) : noneAnswered && list.error ? (
+  ) : noneAnswered && list.error && !everything ? (
     <PullRequestsUnavailableState
       error={list.error}
       onRetry={list.retry}
@@ -641,6 +787,34 @@ export function IssuesPage() {
         </Button>
       </EmptyContent>
     </Empty>
+  ) : everything ? (
+    allWork.shown === null ? (
+      <PullRequestListGhost />
+    ) : (
+      <AllWorkList
+        issues={grouped.flatMap((group) => group.rows)}
+        pullRequests={allPullRequests.entries}
+        issueAnswers={allWork.shown.issues}
+        pullRequestAnswers={allWork.shown.pullRequests}
+        providers={allPullRequests.providers}
+        notices={allNotices}
+        resetKey={`${allFilterKey}:${allWork.shown.limit}`}
+        environmentLabels={environments.length > 1 ? environmentLabels : null}
+        selectedKey={allSelectedKey}
+        growing={allWork.growing}
+        canGrow={allLimit < ALL_MAX_ROWS}
+        onGrow={() =>
+          setGrown({ key: allFilterKey, limit: Math.min(allLimit + ALL_PAGE_SIZE, ALL_MAX_ROWS) })
+        }
+        onRetry={() => {
+          list.retry();
+          allWork.pullRequests.retry();
+        }}
+        onSelectIssue={selectEntry}
+        onSelectPullRequest={selectPullRequest}
+        onActed={() => void allWork.refreshPullRequests()}
+      />
+    )
   ) : groups.length === 0 ? (
     <Empty>
       <EmptyMedia variant="icon">
@@ -784,11 +958,27 @@ export function IssuesPage() {
             reserveNativeControls={!rightPanelState.isOpen}
             className="relative bg-background"
           >
-            <TrackerTabs active="issues" />
-            <WorkspaceBreadcrumb ariaLabel={gt("Issues breadcrumb")}>
+            <TrackerTabs
+              active={everything ? "all" : "issues"}
+              shared={{
+                q: search.q,
+                assignee: search.assignee,
+                environmentId: search.environmentId,
+                projectId: search.projectId,
+              }}
+            />
+            <WorkspaceBreadcrumb
+              ariaLabel={
+                everything ? gt("Pull requests and issues breadcrumb") : gt("Issues breadcrumb")
+              }
+            >
               <WorkspaceBreadcrumbItem current>
                 <h1 className="truncate">
-                  <T context="page title, list of issues">Issues</T>
+                  {everything ? (
+                    <T>Pull requests and issues</T>
+                  ) : (
+                    <T context="page title, list of issues">Issues</T>
+                  )}
                 </h1>
               </WorkspaceBreadcrumbItem>
             </WorkspaceBreadcrumb>
@@ -823,65 +1013,86 @@ export function IssuesPage() {
                 <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
                   <PullRequestSearchInput
                     value={search.q ?? ""}
-                    label={gt("Search issues")}
-                    placeholder={gt("Search issues")}
+                    label={everything ? gt("Search pull requests and issues") : gt("Search issues")}
+                    placeholder={
+                      everything ? gt("Search pull requests and issues") : gt("Search issues")
+                    }
                     busy={
                       (search.q ?? "") !== debouncedQuery ||
-                      (debouncedQuery.length > 0 && list.isPending)
+                      (debouncedQuery.length > 0 && refreshing)
                     }
                     onChange={(q) => updateSearch({ q: q || undefined })}
                     onSubmit={(q) => updateSearch({ q: q || undefined })}
                   />
                 </div>
+                <AssignedToSelect
+                  scopes={filterScopes}
+                  listed={shownAssignees}
+                  value={search.assignee}
+                  mine={search.who === "assigned"}
+                  onChange={(assignee) =>
+                    updateSearch({
+                      assignee,
+                      ...(search.who === "assigned" ? { who: "all" as const } : {}),
+                    })
+                  }
+                />
                 <ProjectScopeSelect
                   options={projectScopeOptions}
                   current={currentProjectScope}
                   onSelect={selectProjectScope}
                 />
-                <PullRequestCompactFilterMenu
-                  label={gt("Sort issues")}
-                  triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
-                  triggerLabel={gt("Sort", { $context: "verb, button that sorts a list" })}
-                  outlined
-                  value={search.order ?? "updated"}
-                  options={resolveFilterOptions(SORT_OPTIONS, resolve)}
-                  onChange={(order) =>
-                    updateSearch({ order: order === "created" ? "created" : undefined })
-                  }
-                />
+                {everything ? null : (
+                  <PullRequestCompactFilterMenu
+                    label={gt("Sort issues")}
+                    triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
+                    triggerLabel={gt("Sort", { $context: "verb, button that sorts a list" })}
+                    outlined
+                    value={search.order ?? "updated"}
+                    options={resolveFilterOptions(SORT_OPTIONS, resolve)}
+                    onChange={(order) =>
+                      updateSearch({ order: order === "created" ? "created" : undefined })
+                    }
+                  />
+                )}
                 <IssueFiltersMenu
                   state={search.status}
                   stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
                   onState={(status) => updateSearch({ status })}
                   involvement={search.who}
-                  involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
+                  involvementOptions={resolveFilterOptions(
+                    everything
+                      ? INVOLVEMENT_TABS.filter((option) => option.value !== "mentioned")
+                      : INVOLVEMENT_TABS,
+                    resolve,
+                  )}
                   onInvolvement={(who) => updateSearch({ who })}
                   scopes={filterScopes}
                   labels={search.label ?? []}
                   onLabels={(label) => updateSearch({ label })}
-                  assignee={search.assignee}
-                  onAssignee={(assignee) => updateSearch({ assignee })}
                   projects={filterProjects}
                   hiddenProjects={hiddenProjects}
                   onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
                 />
-                <SavedViewsMenu
-                  kind={ISSUE_SAVED_VIEWS}
-                  preferences={search}
-                  onApply={(view) =>
-                    // Explicit clears replace the old list scope; the selected issue stays open.
-                    updateSearch({
-                      who: view.who,
-                      status: view.status,
-                      hideProjects: view.hideProjects,
-                      host: view.host,
-                      q: view.q,
-                      label: view.label,
-                      assignee: view.assignee,
-                      order: view.order,
-                    })
-                  }
-                />
+                {everything ? null : (
+                  <SavedViewsMenu
+                    kind={ISSUE_SAVED_VIEWS}
+                    preferences={search}
+                    onApply={(view) =>
+                      // Explicit clears replace the old list scope; the selected issue stays open.
+                      updateSearch({
+                        who: view.who,
+                        status: view.status,
+                        hideProjects: view.hideProjects,
+                        host: view.host,
+                        q: view.q,
+                        label: view.label,
+                        assignee: view.assignee,
+                        order: view.order,
+                      })
+                    }
+                  />
+                )}
                 {hostOptions.length > 1 ? (
                   <FilterMenu
                     label={gt("Filter by tracker")}
@@ -893,11 +1104,16 @@ export function IssuesPage() {
                 <Button
                   size="icon"
                   variant="outline"
-                  aria-label={gt("Refresh issues")}
-                  onClick={list.refresh}
-                  disabled={list.isPending}
+                  aria-label={
+                    everything ? gt("Refresh pull requests and issues") : gt("Refresh issues")
+                  }
+                  onClick={() => {
+                    list.refresh();
+                    if (everything) void allWork.refreshPullRequests();
+                  }}
+                  disabled={refreshing}
                 >
-                  <RefreshIcon size="md" refreshing={list.isPending} />
+                  <RefreshIcon size="md" refreshing={refreshing} />
                 </Button>
               </div>
               {listBody}
