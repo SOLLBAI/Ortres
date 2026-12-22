@@ -44,6 +44,7 @@ pub mod terminal_session;
 pub mod text_paste;
 pub mod thread_sort;
 pub mod thread_tag_filter;
+pub mod thread_visits;
 pub mod workspace_basename_lookup;
 pub mod workspace_status;
 pub mod worktree_setup;

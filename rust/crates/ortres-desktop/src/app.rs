@@ -172,7 +172,12 @@ impl App {
                 screen @ (Screen::Home
                 | Screen::Thread { .. }
                 | Screen::Settings(SettingsSection::Root)),
-            ) => self.screen = screen,
+            ) => {
+                if !matches!(screen, Screen::Thread { .. }) {
+                    self.timeline.close();
+                }
+                self.screen = screen;
+            }
             Action::Open(screen) => {
                 let Some(target) = &self.target else { return };
                 if let Err(error) = open_unported(&target.address, &screen, None) {
