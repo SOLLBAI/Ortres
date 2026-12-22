@@ -327,11 +327,10 @@ describe("CommandPalette open intents", () => {
     );
   });
 
-  it("opens the Agents, Marketplace and Tasks pages", async () => {
+  it("opens the Agents and Marketplace pages", async () => {
     for (const [title, pathname] of [
       ["Open agents", "/agents"],
       ["Open marketplace", "/marketplace"],
-      ["Open tasks", "/tasks"],
     ] as const) {
       setup();
       await using screen = await render(<CommandPalette>{null}</CommandPalette>);

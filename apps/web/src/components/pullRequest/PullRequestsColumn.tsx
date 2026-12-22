@@ -87,6 +87,7 @@ export function PullRequestsColumn({
   onHost,
   searchInput,
   projectScopeSelect,
+  assignedToSelect,
   sortMenu,
   filtersMenu,
   savedViewsMenu,
@@ -112,6 +113,7 @@ export function PullRequestsColumn({
   searchInput: ReactNode;
   /** The remembered project dropdown, beside the search field. */
   projectScopeSelect?: ReactNode;
+  assignedToSelect?: ReactNode;
   sortMenu: ReactNode;
   filtersMenu: ReactNode;
   savedViewsMenu: ReactNode;
@@ -262,6 +264,7 @@ export function PullRequestsColumn({
               <div className="min-w-0 basis-full @lg/pr-list:basis-0 @lg/pr-list:flex-1">
                 {searchInput}
               </div>
+              {assignedToSelect}
               {projectScopeSelect}
               {sortMenu}
               {filtersMenu}

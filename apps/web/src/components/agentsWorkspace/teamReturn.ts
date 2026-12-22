@@ -1,6 +1,7 @@
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
+import { isWaitingInQueue } from "./taskQueue";
 import type { TeamCancel } from "./teamCancel";
 import type { AgentsWorkspaceState, WorkspaceMessage, WorkspaceTask } from "./types";
 
@@ -43,7 +44,7 @@ function holderOf(
     state.agents.filter((agent) => agent.groupId === groupId).map((agent) => agent.id),
   );
   return state.tasks.findLast(
-    (task) => task.card === card && task.queue === undefined && memberIds.has(task.agentId),
+    (task) => task.card === card && !isWaitingInQueue(task) && memberIds.has(task.agentId),
   );
 }
 

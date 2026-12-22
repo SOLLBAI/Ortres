@@ -78,7 +78,6 @@ import {
   FolderPlusIcon,
   MessageSquareDashedIcon,
   LinkIcon,
-  ListTodoIcon,
   MessageSquareIcon,
   LayersIcon,
   PaletteIcon,
@@ -2171,17 +2170,6 @@ function OpenCommandPaletteDialog(props: {
     icon: <StoreIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/marketplace" });
-    },
-  });
-
-  actionItems.push({
-    kind: "action",
-    value: "action:tasks",
-    searchTerms: ["tasks", "task", "to-do list", "todo", "to do", "checklist"],
-    title: gt("Open tasks"),
-    icon: <ListTodoIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      await navigate({ to: "/tasks" });
     },
   });
 

@@ -10,7 +10,10 @@ import {
 import * as IdAllocator from "@ortres/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@ortres/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@ortres/provider-core/server/ProviderEventLoggers";
+import * as ProviderLatestVersions from "@ortres/provider-core/server/ProviderLatestVersions";
+import * as OpenCodeRuntime from "@ortres/provider-opencode/server/OpenCodeRuntime";
 import * as TestProviderHost from "@ortres/provider-testing/TestProviderHost";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { toCustomModelSetting } from "@ortres/shared/model";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
@@ -1061,10 +1064,22 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
+// Only a local `kilo acp` instance runs on OpenCode's core.
+const unusedOpenCodeLayer = Layer.mergeAll(
+  Layer.mock(OpenCodeRuntime.OpenCodeRuntime)({
+    createOpenCodeSdkClient: () => {
+      throw new Error("not used");
+    },
+  }),
+  Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({}),
+  FetchHttpClient.layer,
+);
+
 const driverLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
   Layer.provideMerge(AcpRegistryRuntimeCoordinator.layer),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
+  Layer.provideMerge(unusedOpenCodeLayer),
   Layer.provideMerge(
     Layer.succeed(
       ProviderEventLoggers.ProviderEventLoggers,

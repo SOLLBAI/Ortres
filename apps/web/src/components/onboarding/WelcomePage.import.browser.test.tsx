@@ -686,7 +686,12 @@ it("checks an agent again once its install command finishes in the setup termina
     cwd: "/Users/dev",
     environment: { platform: { os: "darwin" } },
     keybindings: [],
-    settings: { providerInstances: {}, projectSettingsOverrides: {} },
+    settings: {
+      providerInstances: {
+        [readyClaude.instanceId]: { driver: readyClaude.driver, enabled: true },
+      },
+      projectSettingsOverrides: {},
+    },
   });
   appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
     { ...readyClaude, installed: false, status: "error", auth: { status: "unknown" } },

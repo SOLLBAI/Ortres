@@ -246,6 +246,7 @@ function graphqlQuota(remaining: number, resetAt = "2099-08-13T14:00:00Z") {
 
 const rowDefaults = {
   author: null,
+  assignees: { nodes: [] },
   state: "OPEN",
   isDraft: false,
   mergeable: "UNKNOWN",
@@ -2038,6 +2039,39 @@ layer("GitHubPullRequestApi.layer", (it) => {
       });
 
       expect(searchOfCall(0)).toBe('is:pr is:open author:"bilal" sort:updated-desc repo:acme/web');
+    }),
+  );
+
+  it.effect("asks for one person's assigned pull requests and names who each is assigned to", () =>
+    Effect.gen(function* () {
+      const assignee = { login: "hubot", name: null, avatarUrl: "https://avatars/hubot" };
+      mockedExecute.mockReturnValue(
+        Effect.succeed(
+          searchPage([
+            {
+              ...searchItem(1, "acme/web", "2026-07-02T00:00:00Z"),
+              assignees: { nodes: [assignee] },
+            },
+          ]),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const batch = yield* cli.listPullRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "ghe.example",
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+        filters: { assignee: "hubot" },
+      });
+
+      expect(searchOfCall(0)).toBe(
+        'is:pr is:open assignee:"hubot" sort:updated-desc repo:acme/web',
+      );
+      expect(batch.items[0]?.assignees?.map((actor) => actor.login)).toEqual(["hubot"]);
     }),
   );
 

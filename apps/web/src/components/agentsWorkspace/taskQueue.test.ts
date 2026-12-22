@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   inboxTurn,
+  resumableTask,
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
@@ -16,6 +17,7 @@ import {
   queuedTasks,
   queuedTaskText,
   queueSummary,
+  requestsToRetry,
   runQueueOps,
   takeQueuedTask,
   type QueueOp,
@@ -23,7 +25,12 @@ import {
 import { boardCards, withTaskCards } from "./taskCards";
 import { returnTeamCards } from "./teamReturn";
 import type { TeamSend } from "./teamSend";
-import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
+import type {
+  AgentsWorkspaceState,
+  WorkspaceAgent,
+  WorkspaceGroup,
+  WorkspaceGroupRequest,
+} from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
 const member = (id: string, name: string) =>
@@ -1216,5 +1223,151 @@ describe("handing out and returning cards by number", () => {
     });
     expect(back.cancels).toEqual([{ members: ["Fast"], reason: "wrong member" }]);
     expect(back.state.tasks.find((task) => task.id === fastTask.id)?.returned).toBe(true);
+  });
+});
+
+describe("a member that stopped keeps its own card", () => {
+  const at = (minute: number) => `2026-12-22T03:${String(minute).padStart(2, "0")}:00.000Z`;
+  const picked = (state: AgentsWorkspaceState) =>
+    queueDispatch(state, { groupId: "team", managerId: "lead" }).map(({ agent }) => agent.id);
+
+  /** Fast took a card from the queue and is running it; another card waits. */
+  function runningFromQueue() {
+    const queued = withTaskCards(
+      queue(base(), [add("first", { to: ["Fast"] }), add("second", { to: ["Fast"] })]).state,
+    );
+    const first = queuedTasks(queued.tasks, "team")[0]!;
+    const state = startGroupRequest(
+      { ...queued, tasks: takeQueuedTask(queued.tasks, first.id, "fast", at(1)) },
+      {
+        groupId: "team",
+        agentId: "fast",
+        text: "do first",
+        requestId: "req-first",
+        at: at(1),
+        threadId: "t-fast",
+        handoff: { fromAgentId: "lead", taskId: first.id },
+        depth: 1,
+      },
+    );
+    return { state, taskId: first.id, card: first.card! };
+  }
+  const end = (state: AgentsWorkspaceState, mark: Partial<WorkspaceGroupRequest>) =>
+    settleGroupRequest(
+      {
+        ...state,
+        groupRequests: (state.groupRequests ?? []).map((request) => ({ ...request, ...mark })),
+      },
+      {
+        requestId: "req-first",
+        succeeded: false,
+        status: "interrupted",
+        text: "half done",
+        at: at(2),
+        newId: ids(),
+      },
+    );
+
+  it("gives no second card to a member the user stopped on a card from the queue", () => {
+    const { state, taskId } = runningFromQueue();
+    const stopped = end(state, { stopRequested: true });
+    expect(stopped.tasks.find((task) => task.id === taskId)?.status).toBe("stopped");
+    expect(picked(stopped)).toEqual([]);
+  });
+
+  it("gives a member the manager cancelled its next card", () => {
+    const { state } = runningFromQueue();
+    const cancelled = end(state, {
+      stopRequested: true,
+      cancelledBy: { agentId: "lead", reason: "" },
+    });
+    expect(picked(cancelled)).toEqual(["fast"]);
+  });
+
+  it("returns a card that came from the queue, which frees its member", () => {
+    const { state, taskId, card } = runningFromQueue();
+    const { state: back } = returnTeamCards(end(state, { stopRequested: true }), {
+      groupId: "team",
+      returns: [{ cards: [card], reason: "" }],
+      by: null,
+      at: at(3),
+      newId: ids(),
+    });
+    expect(back.tasks.find((task) => task.id === taskId)?.returned).toBe(true);
+    expect(picked(back)).toEqual(["fast"]);
+  });
+
+  it("continues the card the member started last, whatever order the cards were added in", () => {
+    const { state, taskId } = runningFromQueue();
+    const stopped = end(state, { stopRequested: true });
+    const earlier = {
+      id: "earlier",
+      agentId: "fast",
+      title: "done before",
+      status: "completed" as const,
+      progress: 100,
+      startedAt: at(0),
+      finishedAt: at(0),
+      result: "done",
+      assignedBy: "lead",
+    };
+    expect(resumableTask({ ...stopped, tasks: [...stopped.tasks, earlier] }, "fast")?.id).toBe(
+      taskId,
+    );
+  });
+
+  describe("after a provider error and a model change", () => {
+    function failedThenFixed() {
+      const { state, taskId, card } = runningFromQueue();
+      const failed = settleGroupRequest(state, {
+        requestId: "req-first",
+        succeeded: false,
+        failure: { class: "provider_error", code: "402", message: "Insufficient balance." },
+        status: "failed",
+        text: "",
+        at: at(2),
+        newId: ids(),
+      });
+      const fixed = {
+        ...failed,
+        agents: failed.agents.map((agent) =>
+          agent.id === "fast" ? { ...agent, model: "another-model" } : agent,
+        ),
+      };
+      return { failed, fixed, taskId, card };
+    }
+
+    it("goes back to its own card instead of taking a new one", () => {
+      const { failed, fixed } = failedThenFixed();
+      expect(requestsToRetry(failed, "team", "lead")).toEqual([]);
+      expect(requestsToRetry(fixed, "team", "lead").map((request) => request.id)).toEqual([
+        "req-first",
+      ]);
+      expect(picked(fixed)).toEqual([]);
+    });
+
+    it("takes new work when someone else has its card", () => {
+      const { fixed, card } = failedThenFixed();
+      const passedOn = {
+        ...fixed,
+        tasks: [
+          ...fixed.tasks,
+          {
+            id: "taken-over",
+            agentId: "slow",
+            title: "the same card",
+            status: "running" as const,
+            progress: 0,
+            startedAt: at(3),
+            finishedAt: null,
+            result: "",
+            assignedBy: "lead",
+            card,
+          },
+        ],
+      };
+      expect(requestsToRetry(passedOn, "team", "lead")).toEqual([]);
+      expect(picked(passedOn)).toEqual(["fast"]);
+    });
   });
 });
