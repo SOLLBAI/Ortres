@@ -5,7 +5,12 @@
  * than a slow one, instead of the team waiting on the slowest.
  */
 
-import { isCancelOnlyTask, memberHeldAfterFailure, sameCardWork } from "@ortres/shared/teamWork";
+import {
+  isCancelOnlyTask,
+  memberHeldAfterFailure,
+  sameCardWork,
+  teamMemberModelKey,
+} from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
@@ -13,6 +18,7 @@ import type {
   AgentsWorkspaceState,
   ManagerInvolvement,
   WorkspaceAgent,
+  WorkspaceGroupRequest,
   WorkspaceTask,
 } from "./types";
 
@@ -150,6 +156,22 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
 /** A task still waiting in the queue: queued and not yet taken by a member. */
 export const isWaitingInQueue = (task: WorkspaceTask): boolean =>
   task.queue !== undefined && task.status === "queued";
+
+/**
+ * The task a member started last. A task it took from the queue keeps `queue`, and its place in
+ * the list from when it was queued, so neither says which one is newest.
+ */
+export function latestTaskOf(
+  tasks: ReadonlyArray<WorkspaceTask>,
+  agentId: string,
+): WorkspaceTask | undefined {
+  let latest: WorkspaceTask | undefined;
+  for (const task of tasks) {
+    if (task.agentId !== agentId || isWaitingInQueue(task)) continue;
+    if (latest === undefined || task.startedAt >= latest.startedAt) latest = task;
+  }
+  return latest;
+}
 
 const sameKey = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -520,21 +542,77 @@ export function queuedTasks(
 }
 
 /**
- * Which free member takes which waiting task now. A member is free when it is not the manager,
- * is not paused by the user, has no request running, and did not just fail on the model it still
- * runs (memberHeldAfterFailure). Each takes the first task it may: one named for it or for anyone,
- * never one that excludes it.
- */
-/**
  * Whether a member's latest team task was stopped and still waits for the user (Continue, Done or
  * a new hand-off): the queue never gives such a member new work by itself.
  */
-function stoppedByUser(tasks: ReadonlyArray<WorkspaceTask>, agentId: string): boolean {
-  const latest = tasks.findLast((task) => task.agentId === agentId && task.queue === undefined);
+function stoppedByUser(
+  state: Pick<AgentsWorkspaceState, "tasks" | "groupRequests">,
+  agentId: string,
+): boolean {
+  const latest = latestTaskOf(state.tasks, agentId);
   // A card taken back from it (team_task_return) leaves the member free for other work.
-  return latest?.status === "stopped" && latest.returned !== true;
+  if (latest?.status !== "stopped" || latest.returned === true) return false;
+  const request = (state.groupRequests ?? []).findLast(
+    (candidate) => candidate.handoffTaskId === latest.id,
+  );
+  // A run the manager cancelled, or one that was lost, does not wait for the user.
+  return (
+    request === undefined || (request.stopRequested === true && request.cancelledBy === undefined)
+  );
 }
 
+/**
+ * Failed runs to start again now that the user changed their member's model: the member goes back
+ * to its own card, not on to a new one that leaves the failed card behind. A card someone else
+ * worked on since (a take-over) is not taken back.
+ */
+export function requestsToRetry(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
+  groupId: string,
+  managerId: string,
+): ReadonlyArray<WorkspaceGroupRequest> {
+  const requests = state.groupRequests ?? [];
+  return state.agents.flatMap((agent) => {
+    if (agent.groupId !== groupId || agent.id === managerId || agent.pausedByUser === true) {
+      return [];
+    }
+    const own = requests.filter((request) => request.agentId === agent.id);
+    if (own.some((request) => request.status === "running")) return [];
+    const request = own.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1);
+    if (
+      request?.status !== "failed" ||
+      request.failedOn === undefined ||
+      request.failedOn === teamMemberModelKey(agent)
+    ) {
+      return [];
+    }
+    const task = latestTaskOf(state.tasks, agent.id);
+    if (
+      task?.status !== "failed" ||
+      task.id !== request.handoffTaskId ||
+      task.card === undefined ||
+      state.tasks.some(
+        (other) =>
+          other.id !== task.id &&
+          other.card === task.card &&
+          state.agents.some(
+            (candidate) => candidate.id === other.agentId && candidate.groupId === groupId,
+          ) &&
+          other.startedAt >= task.startedAt,
+      )
+    ) {
+      return [];
+    }
+    return [request];
+  });
+}
+
+/**
+ * Which free member takes which waiting task now. A member is free when it is not the manager,
+ * is not paused by the user, has no request running or about to start, has no card of its own to
+ * go back to, and did not just fail on the model it still runs (memberHeldAfterFailure). Each
+ * takes the first task it may: one named for it or for anyone, never one that excludes it.
+ */
 export function queueDispatch(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
   input: {
@@ -542,6 +620,8 @@ export function queueDispatch(
     readonly managerId: string;
     /** The team's hand-off limit; work queued deeper than this is not sent. */
     readonly handoffLimit?: number;
+    /** Members whose next run is being started, before its request is in the state. */
+    readonly starting?: ReadonlySet<string>;
   },
 ): ReadonlyArray<{ readonly agent: WorkspaceAgent; readonly task: WorkspaceTask }> {
   const busy = new Set(
@@ -549,14 +629,18 @@ export function queueDispatch(
       .filter((request) => request.status === "running")
       .map((request) => request.agentId),
   );
+  for (const request of requestsToRetry(state, input.groupId, input.managerId)) {
+    busy.add(request.agentId);
+  }
   const free = state.agents.filter(
     (agent) =>
       agent.groupId === input.groupId &&
+      input.starting?.has(agent.id) !== true &&
       agent.id !== input.managerId &&
       agent.pausedByUser !== true &&
       !busy.has(agent.id) &&
       !memberHeldAfterFailure(state, agent) &&
-      !stoppedByUser(state.tasks, agent.id),
+      !stoppedByUser(state, agent.id),
   );
   const taken = new Set<string>();
   const out: Array<{ agent: WorkspaceAgent; task: WorkspaceTask }> = [];
