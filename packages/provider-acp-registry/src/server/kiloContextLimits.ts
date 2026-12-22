@@ -223,6 +223,7 @@ export const makeKiloContextLimits = Effect.fn("makeKiloContextLimits")(function
   );
   const learned: Record<KiloModelKey, number> = { ...stored.models };
   let unsaved = false;
+  let revision = 0;
   let assumed: ReadonlyMap<KiloModelKey, number> | undefined;
 
   const persist = Effect.gen(function* () {
@@ -238,6 +239,8 @@ export const makeKiloContextLimits = Effect.fn("makeKiloContextLimits")(function
   );
 
   return {
+    /** Changes with every window learned, so an idle shared server restarts with it. */
+    key: Effect.sync(() => String(revision)),
     /**
      * Records the window a provider refusal named for `model`. True when it is news, so the
      * next Kilo process gets it.
@@ -246,6 +249,7 @@ export const makeKiloContextLimits = Effect.fn("makeKiloContextLimits")(function
       if (splitModelKey(model) === undefined || learned[model] === context) return false;
       learned[model] = context;
       unsaved = true;
+      revision += 1;
       return true;
     },
     /** The environment a new Kilo process starts with; empty when the user set the variable. */
