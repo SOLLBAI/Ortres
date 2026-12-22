@@ -1,11 +1,11 @@
 //! `decodeTurnItemPayload` followed by the encode Node does before it sends an item: the stored
 //! `payload_json` is decoded with `OrchestrationV2TurnItemJson` and encoded again, so keys come
-//! in schema field order, undeclared keys are dropped and dates are canonical. Parts whose
-//! schemas are not ported here (message `context`, an image's snapshot `source`, monitor pull
-//! request stamps, numbers JSON can not spell like JavaScript) hand the row back to Node.
+//! in schema field order, undeclared keys are dropped and dates are canonical. A row with a
+//! number serde_json spells unlike JavaScript is handed back to Node.
 
 use serde_json::{Map, Value};
 
+use crate::composer_context::{orchestration_message_context, snap_shot_source};
 use crate::model_selection::normalize_model_selection;
 use crate::payload_scalars::{iso_time, js_trim, provider_slug};
 
@@ -35,7 +35,7 @@ pub fn decode_turn_item_payload(payload_json: &str) -> TurnItemPayload {
     let Ok(parsed) = serde_json::from_str::<Value>(payload_json) else {
         return TurnItemPayload::HandBack;
     };
-    match turn_item(&parsed) {
+    match turn_item(&parsed).and_then(spelled_like_js) {
         Ok(item) => TurnItemPayload::Item(item),
         Err(Fail::Reject) => TurnItemPayload::Rejected,
         Err(Fail::HandBack) => TurnItemPayload::HandBack,
@@ -56,6 +56,14 @@ fn object(value: &Value) -> Result<&Map<String, Value>, Fail> {
 pub(crate) fn string(value: &Value) -> D {
     match value {
         Value::String(_) => Ok(value.clone()),
+        _ => Err(Fail::Reject),
+    }
+}
+
+/// `Schema.String.check(isMaxLength(max))`.
+pub(crate) fn string_max(max: usize) -> impl Fn(&Value) -> D {
+    move |value| match value {
+        Value::String(text) if utf16_len(text) <= max => Ok(value.clone()),
         _ => Err(Fail::Reject),
     }
 }
@@ -249,34 +257,37 @@ pub(crate) fn unknown(value: &Value) -> D {
     }
 }
 
-/// A number spelled as `JSON.stringify` spells it, or a hand back when serde_json would
-/// spell it differently (exponents, integers past 2^53).
+/// The number JavaScript holds: integers past 2^53 round to the nearest double.
 fn js_number(number: &serde_json::Number) -> D {
-    const MAX_EXACT: f64 = 9_007_199_254_740_992.0;
-    if let Some(i) = number.as_i64() {
-        if (i as f64).abs() <= MAX_EXACT {
-            return Ok(Value::from(i));
-        }
-        return Err(Fail::HandBack);
-    }
-    if number.as_u64().is_some() {
-        return Err(Fail::HandBack);
-    }
     let float = number.as_f64().ok_or(Fail::HandBack)?;
-    if !float.is_finite() {
-        return Err(Fail::HandBack);
-    }
-    if float.fract() == 0.0 {
-        if float.abs() <= MAX_EXACT {
-            return Ok(Value::from(float as i64));
-        }
-        return Err(Fail::HandBack);
-    }
-    let spelled = Value::from(float).to_string();
-    if spelled.contains(['e', 'E']) {
-        return Err(Fail::HandBack);
+    if float.fract() == 0.0 && float.abs() <= MAX_EXACT {
+        return Ok(Value::from(float as i64));
     }
     Ok(Value::from(float))
+}
+
+const MAX_EXACT: f64 = 9_007_199_254_740_992.0;
+
+/// `row`, or a hand back when serde_json spells one of its numbers unlike `JSON.stringify`
+/// (exponents, integers past 2^53).
+pub(crate) fn spelled_like_js(row: Value) -> D {
+    fn spelled(value: &Value) -> bool {
+        match value {
+            Value::Number(number) => {
+                number.is_i64()
+                    || number.as_f64().is_some_and(|float| float.fract() != 0.0)
+                        && !number.to_string().contains(['e', 'E'])
+            }
+            Value::Array(items) => items.iter().all(spelled),
+            Value::Object(map) => map.values().all(spelled),
+            _ => true,
+        }
+    }
+    if spelled(&row) {
+        Ok(row)
+    } else {
+        Err(Fail::HandBack)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -341,14 +352,6 @@ impl<'a> Fields<'a> {
             }
             _ => Err(Fail::Reject),
         }
-    }
-
-    /// A key whose presence needs a schema this port leaves to Node.
-    pub(crate) fn hand_back_if_present(&mut self, key: &str) -> Result<&mut Self, Fail> {
-        if self.source.contains_key(key) {
-            return Err(Fail::HandBack);
-        }
-        Ok(self)
     }
 
     pub(crate) fn done(&mut self) -> D {
@@ -507,8 +510,7 @@ fn chat_image_attachment(value: &Value) -> D {
         .required("name", trimmed_max(255))?
         .required("mimeType", image_mime_type)?
         .required("sizeBytes", int_at_least(0, Some(IMAGE_MAX_BYTES)))?
-        // `SnapShotSource` (screen snapshots with accessibility trees) is not ported.
-        .hand_back_if_present("source")?
+        .optional("source", snap_shot_source)?
         .done()
 }
 
@@ -763,6 +765,26 @@ fn optional_child_thread_id(source: &Map<String, Value>) -> Result<Option<Value>
     source.get("childThreadId").map(trimmed).transpose()
 }
 
+fn pull_request_wake_section(value: &Value) -> D {
+    Fields::of(value)?
+        .required("text", string)?
+        .required("outcome", literal(NOTIFICATION_OUTCOME))?
+        .required("summary", trimmed)?
+        .done()
+}
+
+fn monitor_pull_request_stamp(value: &Value) -> D {
+    Fields::of(value)?
+        .required("host", trimmed)?
+        .required("repository", trimmed)?
+        .required("number", positive_int)?
+        .required("watchStartedAt", string)?
+        .required("headSha", nullable(trimmed))?
+        .optional("watchEnded", boolean)?
+        .optional("section", pull_request_wake_section)?
+        .done()
+}
+
 /// `OrchestrationV2NotificationSource`: decoded, then encoded with the legacy shapes first.
 pub(crate) fn notification_source(value: &Value) -> D {
     let source = object(value)?;
@@ -787,13 +809,11 @@ pub(crate) fn notification_source(value: &Value) -> D {
         }
         Some("subagent") => Ok(legacy_subagent_source(optional_child_thread_id(source)?)),
         Some("background_command" | "command") => Ok(kind_only("background_command")),
-        Some("monitor") => {
-            // `MonitorPullRequestStamp` is not ported.
-            if source.contains_key("pullRequest") || source.contains_key("otherPullRequests") {
-                return Err(Fail::HandBack);
-            }
-            Ok(kind_only("monitor"))
-        }
+        Some("monitor") => Fields::of(value)?
+            .tag("kind", "monitor")?
+            .optional("pullRequest", monitor_pull_request_stamp)?
+            .optional("otherPullRequests", array(monitor_pull_request_stamp))?
+            .done(),
         Some("system") => Ok(kind_only("system")),
         // Unknown kinds decode to the fallback `background_task`.
         _ => Ok(kind_only("background_task")),
@@ -827,7 +847,7 @@ fn base_fields(fields: &mut Fields<'_>) -> Result<(), Fail> {
     Ok(())
 }
 
-fn turn_item(value: &Value) -> D {
+pub(crate) fn turn_item(value: &Value) -> D {
     let source = object(value)?;
     let Some(Value::String(kind)) = source.get("type") else {
         return Err(Fail::Reject);
@@ -869,8 +889,7 @@ fn turn_item(value: &Value) -> D {
                 ]),
             )?
             .required("text", string)?
-            // `OrchestrationMessageContext` (composer context records) is not ported.
-            .hand_back_if_present("context")?
+            .optional("context", orchestration_message_context)?
             .required("attachments", array(chat_attachment))?
             .optional("modelSwitch", model_switch)?,
         "assistant_message" => f
@@ -1083,20 +1102,8 @@ mod tests {
     /// Cases this port hands back to Node on purpose, with the reason.
     const HANDED_BACK: &[(&str, &str)] = &[
         (
-            "user_message_context",
-            "message context records are not ported",
-        ),
-        (
             "not_json",
             "serde_json errors are not proof that JSON.parse fails",
-        ),
-        (
-            "notification_monitor_pr",
-            "monitor pull request stamps are not ported",
-        ),
-        (
-            "user_message_image_source",
-            "image snapshot sources are not ported",
         ),
         (
             "dynamic_tool_raw_tiny",

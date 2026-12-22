@@ -5,8 +5,8 @@
 //! text is trimmed, unreadable list members are dropped, a broken JSON column falls back, and a
 //! row the schema rejects is a defect. Objects here are built in the schema's key order.
 
-use crate::js_json;
 use crate::task_rollup::{RollupSource, TaskRollup, build_task_rollups};
+use ortres_shared::js_json;
 use ortres_shared::js_text::js_trim;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, Row, params_from_iter};

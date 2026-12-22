@@ -5,7 +5,6 @@
 //! knows. Node is asked with no transaction open; the save then runs only if the stored document
 //! is still the one Node judged, and asks again otherwise. A save Node cannot judge is refused.
 
-use crate::js_json;
 use crate::methods::is_untrimmed;
 use crate::node_calls::NodeCalls;
 use crate::owned_tables::{Caller, OwnedTables, Written, now_iso, now_millis};
@@ -15,6 +14,7 @@ use crate::team_move::{TeamMoveOutcome, move_team_between_documents};
 use crate::workspace_document::{merged_state, retained_state, workflow_may_differ};
 use ortres_protocol::Failure;
 use ortres_protocol::message::error_defect;
+use ortres_shared::js_json;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;

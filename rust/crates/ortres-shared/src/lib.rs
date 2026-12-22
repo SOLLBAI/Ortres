@@ -44,6 +44,7 @@ pub mod http_readiness;
 pub mod image;
 pub mod image_dimensions;
 pub mod inline_skills;
+pub mod js_json;
 pub mod js_text;
 pub mod keybinding_matching;
 pub mod keyed_coalescing_worker;

@@ -2,18 +2,18 @@
 //! `decodeRunAttemptPayload`, `decodeNodePayload`, `decodeSubagentPayload`,
 //! `decodeMessagePayload` and `decodePlanJson`), each followed by the encode Node does before it
 //! sends the row: keys come in schema field order, undeclared keys are dropped and dates are
-//! canonical. Parts whose schemas are not ported (message `context`, an image's snapshot
-//! `source`, numbers JSON can not spell like JavaScript) hand the row back to Node, like
+//! canonical. A number serde_json spells unlike JavaScript hands the row back to Node, like
 //! `turn_item_payload` does.
 
 use serde_json::Value;
 
+use crate::composer_context::orchestration_message_context;
 use crate::payload_scalars::git_ref_name;
 use crate::turn_item_payload::{
     D, Fail, Fields, NOTIFICATION_OUTCOME, array, array_max, boolean, chat_attachment, date,
     first_of, linked_sender, literal, model_selection, non_empty_string, non_negative_int,
     notification_source, nullable, plan_step, positive_int, provider_ref, record,
-    remote_task_child, slug, string, trimmed, unknown,
+    remote_task_child, slug, spelled_like_js, string, trimmed, unknown,
 };
 
 /// What Node does with one stored projection payload.
@@ -34,7 +34,7 @@ pub(crate) fn decode_payload(payload_json: &str, codec: fn(&Value) -> D) -> Proj
     let Ok(parsed) = serde_json::from_str::<Value>(payload_json) else {
         return ProjectionPayload::HandBack;
     };
-    match codec(&parsed) {
+    match codec(&parsed).and_then(spelled_like_js) {
         Ok(row) => ProjectionPayload::Row(row),
         Err(Fail::Reject) => ProjectionPayload::Rejected,
         Err(Fail::HandBack) => ProjectionPayload::HandBack,
@@ -119,7 +119,7 @@ const TRACKED_FOLDERS_MAX: usize = 128;
 // ---------------------------------------------------------------------------------------------
 // Run
 
-fn restart_cancelled_background_work(value: &Value) -> D {
+pub(crate) fn restart_cancelled_background_work(value: &Value) -> D {
     Fields::of(value)?
         .required("kind", literal(&["subagent", "shell", "monitor", "task"]))?
         .required("label", trimmed)?
@@ -189,7 +189,7 @@ fn workspace_strategy(value: &Value) -> D {
     )
 }
 
-fn run_output(value: &Value) -> D {
+pub(crate) fn run_output(value: &Value) -> D {
     Fields::of(value)?
         .required("value", json)?
         // `IsoDateTime` is a plain string here: only the run's own dates are converted.
@@ -197,7 +197,7 @@ fn run_output(value: &Value) -> D {
         .done()
 }
 
-fn run(value: &Value) -> D {
+pub(crate) fn run(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .required("threadId", trimmed)?
@@ -246,7 +246,7 @@ fn started_modes(value: &Value) -> D {
         .done()
 }
 
-fn run_attempt(value: &Value) -> D {
+pub(crate) fn run_attempt(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .optional("nativeThreadId", string)?
@@ -278,7 +278,7 @@ fn run_attempt(value: &Value) -> D {
         .done()
 }
 
-fn execution_node(value: &Value) -> D {
+pub(crate) fn execution_node(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .required("threadId", trimmed)?
@@ -399,7 +399,7 @@ fn completion_delivery(value: &Value) -> D {
         .done()
 }
 
-fn subagent(value: &Value) -> D {
+pub(crate) fn subagent(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .required("threadId", trimmed)?
@@ -465,7 +465,7 @@ fn message_delegated_completion(value: &Value) -> D {
         .done()
 }
 
-fn conversation_message(value: &Value) -> D {
+pub(crate) fn conversation_message(value: &Value) -> D {
     Fields::of(value)?
         .optional("notification", notification)?
         .required("createdBy", literal(ACTOR))?
@@ -485,8 +485,7 @@ fn conversation_message(value: &Value) -> D {
         .required("nodeId", nullable(trimmed))?
         .required("role", literal(&["user", "assistant", "system"]))?
         .required("text", string)?
-        // `OrchestrationMessageContext` (composer context records) is not ported.
-        .hand_back_if_present("context")?
+        .optional("context", orchestration_message_context)?
         .required("attachments", array(chat_attachment))?
         .required("streaming", boolean)?
         .required("createdAt", date)?
@@ -510,7 +509,7 @@ fn plan_base<'a>(value: &'a Value) -> Result<Fields<'a>, Fail> {
     Ok(fields)
 }
 
-fn plan_artifact(value: &Value) -> D {
+pub(crate) fn plan_artifact(value: &Value) -> D {
     first_of(
         value,
         &[
@@ -568,11 +567,6 @@ mod tests {
             "serde_json errors are not proof that JSON.parse fails",
         ),
         ("run_output_raw_huge", "serde_json spells 1e21 differently"),
-        ("message_context", "message context records are not ported"),
-        (
-            "message_image_source",
-            "image snapshot sources are not ported",
-        ),
     ];
 
     fn decoder(schema: &str) -> fn(&str) -> ProjectionPayload {
