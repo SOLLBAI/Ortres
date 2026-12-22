@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { isKiloAgent, makeKiloCompactionNormalizer } from "./kiloCompaction.ts";
+import { isKiloAcpAgent } from "../settings.ts";
+import { makeKiloCompactionNormalizer } from "./kiloCompaction.ts";
 
 const SESSION = "ses_1";
 type Update = EffectAcpSchema.SessionNotification["update"];
@@ -84,11 +85,11 @@ describe("makeKiloCompactionNormalizer", () => {
   });
 });
 
-describe("isKiloAgent", () => {
+describe("isKiloAcpAgent", () => {
   it("knows Kilo from the registry and as a local binary", () => {
-    const local = { source: "local" as const, commandPath: "C:\\x\\bin\\kilo.exe" };
-    expect(isKiloAgent("", local)).toBe(true);
-    expect(isKiloAgent("kilo", { source: "registry", commandPath: "" })).toBe(true);
-    expect(isKiloAgent("", { ...local, commandPath: "/usr/bin/opencode" })).toBe(false);
+    const local = { source: "local" as const, agentId: "", commandPath: "C:\\x\\bin\\kilo.exe" };
+    expect(isKiloAcpAgent(local)).toBe(true);
+    expect(isKiloAcpAgent({ source: "registry", agentId: "kilo", commandPath: "" })).toBe(true);
+    expect(isKiloAcpAgent({ ...local, commandPath: "/usr/bin/opencode" })).toBe(false);
   });
 });

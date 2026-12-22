@@ -14,7 +14,7 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { AcpRegistrySettings } from "../settings.ts";
+import { isKiloAcpAgent, type AcpRegistrySettings } from "../settings.ts";
 
 function object(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -254,6 +254,7 @@ export type KiloUsageReaderEnv = FileSystem.FileSystem | Path.Path;
 export const kiloUsageReader: ProviderUsageReader<AcpRegistrySettings, KiloUsageReaderEnv> = {
   kind: "scan",
   provider: "kilo",
+  readsInstance: isKiloAcpAgent,
   scan: Effect.fn("kiloUsageReader.scan")(function* ({ instances, windowStartMs }) {
     const roots = new Set<string>();
     for (const instance of instances) {
