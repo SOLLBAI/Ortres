@@ -32,10 +32,13 @@ export function ReplyDelayMenu({
   value,
   onChange,
   disabled = false,
+  inForm = false,
 }: {
   value: number;
   onChange: (seconds: number) => void;
   disabled?: boolean;
+  /** Sits beside its own label in a settings list, instead of under the chat. */
+  inForm?: boolean;
 }) {
   const gt = useGT();
   const label = useDelayLabel();
@@ -44,16 +47,20 @@ export function ReplyDelayMenu({
       <MenuTrigger
         aria-label={gt("Reply after: {delay}", { delay: label(value) })}
         disabled={disabled}
-        render={<Button size="xs" variant="ghost" />}
+        render={<Button size="xs" variant={inForm ? "outline" : "ghost"} />}
       >
-        <ClockIcon className="size-3" />
-        <span className="text-muted-foreground">
-          <T>Send:</T>
-        </span>
+        {inForm ? null : (
+          <>
+            <ClockIcon className="size-3" />
+            <span className="text-muted-foreground">
+              <T>Send:</T>
+            </span>
+          </>
+        )}
         {label(value)}
         <ChevronDownIcon className="size-3 opacity-60" />
       </MenuTrigger>
-      <MenuPopup align="start" side="top" className="w-64">
+      <MenuPopup align={inForm ? "end" : "start"} side={inForm ? "bottom" : "top"} className="w-64">
         <MenuGroup>
           <MenuGroupLabel>{gt("Reply after")}</MenuGroupLabel>
           <p className="px-2 pb-1 text-3xs leading-relaxed text-muted-foreground">

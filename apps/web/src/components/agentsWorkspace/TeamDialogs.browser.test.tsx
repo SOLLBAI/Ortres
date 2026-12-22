@@ -4,8 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { WorkflowDesignerDialog, AddTeamMembersDialog } from "./TeamDialogs";
-import { createAgent } from "./workspaceData";
+import { WorkflowDesignerDialog } from "./TeamDialogs";
 
 it("gives the workflow a near-full-screen window that survives the Mermaid tab", async () => {
   await page.viewport(1366, 768);
@@ -129,71 +128,4 @@ it("asks clearly before Cancel throws changes away, and offers Save when closed"
   expect(onOpenChange).not.toHaveBeenCalledWith(false);
   await userEvent.click(page.getByRole("alertdialog").getByRole("button", { name: "Save" }));
   expect(onSave).toHaveBeenCalledOnce();
-});
-
-it("only offers standalone agents when adding members to a team that already exists", async () => {
-  const onAdd = vi.fn();
-  const standalone = createAgent({
-    name: "Standalone Free",
-    role: "QA Engineer",
-    harness: "Codex",
-  });
-  await using _screen = await render(
-    <AddTeamMembersDialog
-      open
-      onOpenChange={() => {}}
-      teamName="Development Team"
-      agents={[
-        standalone,
-        createAgent({
-          name: "Member Here",
-          role: "QA Engineer",
-          harness: "Codex",
-          groupId: "team-here",
-        }),
-        createAgent({
-          name: "Member Elsewhere",
-          role: "QA Engineer",
-          harness: "Codex",
-          groupId: "team-elsewhere",
-        }),
-      ]}
-      providerOptions={[
-        { id: "codex", label: "Codex", models: [{ slug: "gpt-5", name: "GPT-5" }] },
-      ]}
-      onAdd={onAdd}
-    />,
-  );
-
-  await expect.element(page.getByText("Standalone Free")).toBeVisible();
-  await expect.element(page.getByText("Member Here")).not.toBeInTheDocument();
-  await expect.element(page.getByText("Member Elsewhere")).not.toBeInTheDocument();
-
-  await userEvent.click(page.getByText("Standalone Free"));
-  await userEvent.click(page.getByRole("button", { name: "Add agent" }));
-  expect(onAdd).toHaveBeenLastCalledWith([
-    expect.objectContaining({ kind: "existing", agentId: standalone.id }),
-  ]);
-});
-
-it("numbers a new harness member past the names the team already uses", async () => {
-  await using _screen = await render(
-    <AddTeamMembersDialog
-      open
-      onOpenChange={() => {}}
-      teamName="Development Team"
-      agents={[]}
-      takenNames={["Kilo Code 1", "Kilo Code 2", "Kilo Code 3"]}
-      providerOptions={[
-        { id: "kilo", label: "Kilo Code", models: [{ slug: "kilo-1", name: "Kilo 1" }] },
-      ]}
-      onAdd={() => {}}
-    />,
-  );
-
-  await userEvent.click(page.getByRole("button", { name: "Add a new agent" }));
-  await userEvent.click(page.getByRole("button", { name: "Add to team" }));
-
-  await expect.element(page.getByText("Kilo Code 4")).toBeVisible();
-  await expect.element(page.getByText("Kilo Code 1")).not.toBeInTheDocument();
 });

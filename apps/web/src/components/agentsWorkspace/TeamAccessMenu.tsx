@@ -28,6 +28,7 @@ export function TeamAccessMenu({
   environmentId,
   onChange,
   disabled = false,
+  inForm = false,
 }: {
   /** The level every member runs with, or "mixed" while they differ. */
   value: ExecutionMode | "mixed";
@@ -35,6 +36,8 @@ export function TeamAccessMenu({
   environmentId: string;
   onChange: (mode: ExecutionMode) => void;
   disabled?: boolean;
+  /** Sits beside its own label in a settings list, instead of under the chat. */
+  inForm?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -70,16 +73,18 @@ export function TeamAccessMenu({
       <MenuTrigger
         aria-label={gt("Team access: {mode}", { mode: label })}
         disabled={disabled}
-        render={<Button size="xs" variant="ghost" />}
+        render={<Button size="xs" variant={inForm ? "outline" : "ghost"} />}
       >
         {Icon === undefined ? null : <Icon aria-hidden="true" className="size-3" />}
-        <span className="text-muted-foreground">
-          <T>Access:</T>
-        </span>
+        {inForm ? null : (
+          <span className="text-muted-foreground">
+            <T>Access:</T>
+          </span>
+        )}
         {label}
         <ChevronDownIcon className="size-3 opacity-60" />
       </MenuTrigger>
-      <MenuPopup align="start" side="top" className="w-72">
+      <MenuPopup align={inForm ? "end" : "start"} side={inForm ? "bottom" : "top"} className="w-72">
         <MenuGroup>
           <MenuGroupLabel>{gt("Access for every member of this team")}</MenuGroupLabel>
           <MenuRadioGroup value={value} onValueChange={(next) => pick(next as ExecutionMode)}>

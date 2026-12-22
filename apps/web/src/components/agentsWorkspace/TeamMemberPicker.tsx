@@ -33,24 +33,24 @@ export function TeamMemberPicker({
   providerOptions,
   members,
   onChange,
-  takenNames = [],
   embedded = false,
+  existingOnly = false,
 }: {
   agents: ReadonlyArray<WorkspaceAgent>;
   providerOptions: ReadonlyArray<ProviderOption>;
   members: ReadonlyArray<TeamMemberEntry>;
   onChange: (members: ReadonlyArray<TeamMemberEntry>) => void;
-  /** Names already used by the team being edited; new names stay clear of them. */
-  takenNames?: ReadonlyArray<string>;
   /** Renders without its own section wrapper so it can sit inside an existing section. */
   embedded?: boolean;
+  /** Offers only agents that already exist; the caller has its own way to create one. */
+  existingOnly?: boolean;
 }) {
   const gt = useGT();
   const defaultProvider = providerOptions[0];
   // Only standalone agents can join a team; a member of any team is never offered.
   const standaloneAgents = agents.filter((agent) => agent.groupId === null);
   const [source, setSource] = useState<MemberSource>(
-    standaloneAgents.length > 0 ? "existing" : "harness",
+    existingOnly || standaloneAgents.length > 0 ? "existing" : "harness",
   );
   const [query, setQuery] = useState("");
   const [harnessId, setHarnessId] = useState(defaultProvider?.id ?? "");
@@ -62,16 +62,13 @@ export function TeamMemberPicker({
   const pickedAgentIds = new Set(
     members.flatMap((member) => (member.kind === "existing" ? [member.agentId] : [])),
   );
-  // Names the team already holds, plus the picks in this dialog. Numbering and typed names
-  // both stay clear of them, so two members can never end up sharing one name.
-  const usedNames = [
-    ...takenNames,
-    ...members.flatMap((member) =>
-      member.kind === "harness"
-        ? [member.name]
-        : [agents.find((agent) => agent.id === member.agentId)?.name ?? ""],
-    ),
-  ];
+  // Numbering and typed names both stay clear of the names picked so far, so two members can
+  // never end up sharing one name.
+  const usedNames = members.flatMap((member) =>
+    member.kind === "harness"
+      ? [member.name]
+      : [agents.find((agent) => agent.id === member.agentId)?.name ?? ""],
+  );
   const normalizedQuery = query.trim().toLowerCase();
   const visibleAgents = standaloneAgents.filter(
     (agent) =>
@@ -118,29 +115,31 @@ export function TeamMemberPicker({
 
   const Container = embedded ? "div" : "section";
   return (
-    <Container className="grid gap-2">
-      <div className="flex items-center gap-1 rounded-lg bg-muted/70 p-0.5">
-        {(
-          [
-            ["existing", gt("Add existing agents")],
-            ["harness", gt("Add a new agent")],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className={cn(
-              "flex-1 rounded-md px-2 py-1.5 text-3xs font-medium transition-colors",
-              source === id
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-            onClick={() => setSource(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+    <Container className="@container grid gap-2">
+      {existingOnly ? null : (
+        <div className="flex items-center gap-1 rounded-lg bg-muted/70 p-0.5">
+          {(
+            [
+              ["existing", gt("Add existing agents")],
+              ["harness", gt("Add a new agent")],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={cn(
+                "flex-1 rounded-md px-2 py-1.5 text-3xs font-medium transition-colors",
+                source === id
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              onClick={() => setSource(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {source === "existing" ? (
         <div className="rounded-xl border border-border">
@@ -155,7 +154,9 @@ export function TeamMemberPicker({
           <div className="max-h-64 overflow-y-auto p-1">
             {standaloneAgents.length === 0 ? (
               <p className="px-3 py-4 text-center text-2xs text-muted-foreground">
-                {agents.length === 0 ? (
+                {existingOnly ? (
+                  <T>No agent is free to join. Create a new one below.</T>
+                ) : agents.length === 0 ? (
                   <T>You have no agents yet. Add a harness instead.</T>
                 ) : (
                   <T>All your agents are already in a team. Add a harness instead.</T>
@@ -208,7 +209,7 @@ export function TeamMemberPicker({
           </div>
         </div>
       ) : (
-        <div className="grid gap-2 rounded-xl border border-border p-3 sm:grid-cols-2">
+        <div className="grid gap-2 rounded-xl border border-border p-3 @md:grid-cols-2">
           <label className="grid gap-1">
             <span className={LABEL_CLASS}>
               <T>Runs on</T>
@@ -244,7 +245,7 @@ export function TeamMemberPicker({
               onChange={setHarnessModel}
             />
           </label>
-          <label className="grid gap-1 sm:col-span-2">
+          <label className="grid gap-1 @md:col-span-2">
             <span className={LABEL_CLASS}>
               <T>Name</T>
             </span>
@@ -266,7 +267,7 @@ export function TeamMemberPicker({
               }}
             />
           </label>
-          <div className="flex items-center justify-between gap-2 sm:col-span-2">
+          <div className="flex items-center justify-between gap-2 @md:col-span-2">
             <p className="text-3xs text-muted-foreground">
               <T>No role yet. Roles, skills and MCP servers can be set later.</T>
             </p>

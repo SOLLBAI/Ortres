@@ -7,18 +7,15 @@ import {
   CircleAlertIcon,
   CopyIcon,
   LockIcon,
-  Settings2Icon,
   ListChecksIcon,
   MaximizeIcon,
   MoreHorizontalIcon,
+  PanelRightIcon,
   PencilIcon,
   PauseIcon,
   Pin as PinIcon,
   PlayIcon,
-  RotateCcwIcon,
   Trash2Icon,
-  Undo2Icon,
-  UsersIcon,
   ZoomInIcon,
   ZoomOutIcon,
   WorkflowIcon,
@@ -83,7 +80,7 @@ import { AgentAccessMenu, AgentModelControls } from "./AgentRunControls";
 import { TeamOverview, type OverviewTab } from "./TeamOverview";
 import type { InspectorTab } from "./useAgentsWorkspace";
 import { EditTeamDialog } from "./EditTeamDialog";
-import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
+import { WorkflowDesignerDialog } from "./TeamDialogs";
 import { LegacyWorkflowDesigner } from "./LegacyWorkflowDesigner";
 import { TeamProposalsPanel } from "./TeamProposalsPanel";
 import { TeamTasksPanel } from "./TeamTasksPanel";
@@ -105,9 +102,15 @@ import {
 } from "./otherProjectRows";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
-import { type AgentStatus, type AgentsWorkspaceState, type WorkspaceAgent } from "./types";
+import {
+  type AgentStatus,
+  type AgentsWorkspaceState,
+  type WorkspaceAgent,
+  type WorkspaceGroup,
+} from "./types";
 import type { WorkspaceTask } from "./types";
-import { teamAccessState } from "./executionMode";
+import { teamAccessState, type ExecutionMode } from "./executionMode";
+import type { TeamWorkspace } from "./teamRuntimeRegistry";
 import { boardCards } from "./taskCards";
 import { withoutLeadingMention } from "./teamChatMentions";
 import { AgentSessionPane, type AgentSessionView } from "./AgentSessionPane";
@@ -156,6 +159,27 @@ const teamSubtitle = (gt: ReturnType<typeof useGT>, memberCount: number, taskCou
         "{memberCount, plural, one {{memberCount} member} other {{memberCount} members}} · {taskCount, plural, one {{taskCount} task} other {{taskCount} tasks}}",
         { memberCount, taskCount },
       );
+
+/** The team's shared access level and how a pick reaches every member, for the chat and the panel. */
+function teamAccessControl(
+  workspace: Pick<TeamWorkspace, "updateGroup" | "updateAgent">,
+  group: WorkspaceGroup,
+  members: ReadonlyArray<WorkspaceAgent>,
+  environmentId: string,
+) {
+  return {
+    value: teamAccessState(members, group),
+    memberCount: members.length,
+    environmentId,
+    // Every member follows the team from now on, so ones added later match.
+    onChange: (mode: ExecutionMode) => {
+      workspace.updateGroup(group.id, { defaultExecutionMode: mode });
+      for (const member of members) {
+        workspace.updateAgent(member.id, { executionMode: mode, followsTeamAccess: true });
+      }
+    },
+  };
+}
 
 export function AgentsWorkspacePage({
   requestedConversation = null,
@@ -333,7 +357,6 @@ function AgentsWorkspaceLayout({
   const [viewedSessionAgentId, setViewedSessionAgentId] = useState<string | null>(null);
   /** A lone agent's session in the main pane, or the blank chat that starts one. */
   const [agentSessionView, setAgentSessionView] = useState<AgentSessionView | null>(null);
-  const [addMembersOpen, setAddMembersOpen] = useState(false);
   const {
     project,
     workspace,
@@ -1029,7 +1052,9 @@ function AgentsWorkspaceLayout({
                 ? undefined
                 : (row) => {
                     if (row.kind !== "group") return;
-                    openTeamSettings(row.id);
+                    selectConversation({ kind: "group", id: row.id });
+                    setOverviewOpen(true);
+                    setOverviewTab("settings");
                   }
             }
             onDissolveTeam={
@@ -1196,150 +1221,85 @@ function AgentsWorkspaceLayout({
                   }
                 />
                 <Button
-                  aria-label={gt("Team members")}
+                  aria-label={isGroup ? gt("Team panel") : gt("Agent Details")}
                   aria-pressed={overviewOpen}
                   size="icon-sm"
                   variant="ghost"
                   onClick={() => {
                     setOverviewOpen(!overviewOpen);
                     setFailedMembersOnly(false);
-                    if (isGroup) setOverviewTab("members");
                   }}
                 >
-                  <UsersIcon className="size-4" />
+                  <PanelRightIcon className="size-4" />
                 </Button>
-                <Button
-                  aria-label={gt("Settings")}
-                  size="icon-sm"
-                  variant="ghost"
-                  onClick={() => {
-                    // A team you lead opens its settings in the create-style window.
-                    if (isGroup && activeGroup?.ownerIsUser === true) {
-                      openTeamSettings(activeGroup.id);
-                      return;
-                    }
-                    setOverviewOpen(true);
-                    // Another team sets its workflow in the overview.
-                    if (isGroup) setOverviewTab("workflow");
-                  }}
-                >
-                  <Settings2Icon className="size-4" />
-                </Button>
-                <Menu>
-                  <MenuTrigger
-                    render={
-                      <Button aria-label={gt("More actions")} size="icon-sm" variant="ghost" />
-                    }
-                  >
-                    <MoreHorizontalIcon className="size-4" />
-                  </MenuTrigger>
-                  <MenuPopup align="end">
-                    {isDeleted && activeGroup !== null ? (
-                      deletedExpired ? (
-                        <MenuItem disabled>
-                          <Undo2Icon className="size-3.5" />
-                          <MenuItemLabel>{gt("Deletion window expired")}</MenuItemLabel>
-                        </MenuItem>
-                      ) : (
-                        <MenuItem
-                          onClick={() => {
-                            undoTeam(activeGroup.id);
-                          }}
-                        >
-                          <Undo2Icon className="size-3.5" />
-                          <MenuItemLabel>{gt("Undo deletion")}</MenuItemLabel>
-                        </MenuItem>
-                      )
-                    ) : (
-                      <>
-                        <MenuItem
-                          disabled={readOnly}
-                          onClick={() => {
-                            if (activeGroup !== null) {
-                              const parent =
-                                agent?.id ?? activeGroup.deputyId ?? activeGroup.leaderId;
-                              openCreate(
-                                `type=agent&groupId=${activeGroup.id}${parent ? `&parent=${parent}` : ""}`,
-                              );
-                            } else {
-                              openCreate("type=agent");
-                            }
-                          }}
-                        >
-                          <BotIcon className="size-3.5" />
-                          <MenuItemLabel>{gt("New agent")}</MenuItemLabel>
-                        </MenuItem>
-                        {agent !== null ? (
-                          <MenuItem
-                            disabled={readOnly}
-                            onClick={() => {
-                              openEditAgent(agent.id);
-                            }}
-                          >
-                            <PencilIcon className="size-3.5" />
-                            <MenuItemLabel>{gt("Edit agent")}</MenuItemLabel>
-                          </MenuItem>
-                        ) : null}
-                        {agent !== null ? (
-                          <MenuItem
-                            disabled={readOnly}
-                            aria-pressed={agent.pausedByUser === true}
-                            onClick={() => {
-                              workspace.updateAgent(agent.id, {
-                                pausedByUser: agent.pausedByUser !== true,
-                              });
-                            }}
-                          >
-                            {agent.pausedByUser === true ? (
-                              <PlayIcon className="size-3.5" />
-                            ) : (
-                              <PauseIcon className="size-3.5" />
-                            )}
-                            <MenuItemLabel>
-                              {agent.pausedByUser === true ? gt("Resume") : gt("Pause")}
-                            </MenuItemLabel>
-                          </MenuItem>
-                        ) : null}
-                        {agent !== null ? (
-                          <MenuItem
-                            disabled={readOnly}
-                            onClick={() => {
-                              workspace.duplicateAgents([agent.id]);
-                            }}
-                          >
-                            <CopyIcon className="size-3.5" />
-                            <MenuItemLabel>{gt("Duplicate")}</MenuItemLabel>
-                          </MenuItem>
-                        ) : null}
-                        {viewedSession !== null && viewedFailedRequest !== null ? (
-                          <MenuItem
-                            disabled={readOnly}
-                            onClick={() => {
-                              void workspace.retryFailedRequest(viewedFailedRequest.id);
-                            }}
-                          >
-                            <RotateCcwIcon className="size-3.5" />
-                            <MenuItemLabel>{gt("Retry")}</MenuItemLabel>
-                          </MenuItem>
-                        ) : null}
-                        <MenuSeparator />
-                        <MenuItem
-                          disabled={readOnly}
-                          onClick={() => {
-                            if (activeGroup !== null) {
-                              setDeleteTarget({ id: activeGroup.id, name: activeGroup.name });
-                            } else if (agent !== null) {
-                              void deleteAgent(agent);
-                            }
-                          }}
-                        >
-                          <Trash2Icon className="size-3.5" />
-                          <MenuItemLabel>{gt("Delete")}</MenuItemLabel>
-                        </MenuItem>
-                      </>
-                    )}
-                  </MenuPopup>
-                </Menu>
+                {agent === null ? null : (
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <Button aria-label={gt("More actions")} size="icon-sm" variant="ghost" />
+                      }
+                    >
+                      <MoreHorizontalIcon className="size-4" />
+                    </MenuTrigger>
+                    <MenuPopup align="end">
+                      <MenuItem
+                        disabled={readOnly}
+                        onClick={() => {
+                          openCreate("type=agent");
+                        }}
+                      >
+                        <BotIcon className="size-3.5" />
+                        <MenuItemLabel>{gt("New agent")}</MenuItemLabel>
+                      </MenuItem>
+                      <MenuItem
+                        disabled={readOnly}
+                        onClick={() => {
+                          openEditAgent(agent.id);
+                        }}
+                      >
+                        <PencilIcon className="size-3.5" />
+                        <MenuItemLabel>{gt("Edit agent")}</MenuItemLabel>
+                      </MenuItem>
+                      <MenuItem
+                        disabled={readOnly}
+                        aria-pressed={agent.pausedByUser === true}
+                        onClick={() => {
+                          workspace.updateAgent(agent.id, {
+                            pausedByUser: agent.pausedByUser !== true,
+                          });
+                        }}
+                      >
+                        {agent.pausedByUser === true ? (
+                          <PlayIcon className="size-3.5" />
+                        ) : (
+                          <PauseIcon className="size-3.5" />
+                        )}
+                        <MenuItemLabel>
+                          {agent.pausedByUser === true ? gt("Resume") : gt("Pause")}
+                        </MenuItemLabel>
+                      </MenuItem>
+                      <MenuItem
+                        disabled={readOnly}
+                        onClick={() => {
+                          workspace.duplicateAgents([agent.id]);
+                        }}
+                      >
+                        <CopyIcon className="size-3.5" />
+                        <MenuItemLabel>{gt("Duplicate")}</MenuItemLabel>
+                      </MenuItem>
+                      <MenuSeparator />
+                      <MenuItem
+                        disabled={readOnly}
+                        onClick={() => {
+                          void deleteAgent(agent);
+                        }}
+                      >
+                        <Trash2Icon className="size-3.5" />
+                        <MenuItemLabel>{gt("Delete")}</MenuItemLabel>
+                      </MenuItem>
+                    </MenuPopup>
+                  </Menu>
+                )}
               </header>
 
               {viewedSession !== null ? (
@@ -1533,21 +1493,7 @@ function AgentsWorkspaceLayout({
                     }
                     teamAccess={
                       isGroup && activeGroup !== null && !readOnly
-                        ? {
-                            value: teamAccessState(members, activeGroup),
-                            memberCount: members.length,
-                            environmentId: project.environmentId,
-                            // Every member follows the team from now on, so ones added later match.
-                            onChange: (mode) => {
-                              workspace.updateGroup(activeGroup.id, { defaultExecutionMode: mode });
-                              for (const member of members) {
-                                workspace.updateAgent(member.id, {
-                                  executionMode: mode,
-                                  followsTeamAccess: true,
-                                });
-                              }
-                            },
-                          }
+                        ? teamAccessControl(workspace, activeGroup, members, project.environmentId)
                         : undefined
                     }
                     projectChoices={projectChoices}
@@ -1657,7 +1603,54 @@ function AgentsWorkspaceLayout({
                 onUpdateGroup={
                   readOnly ? undefined : (id, patch) => workspace.updateGroup(id, patch)
                 }
-                onAddMembers={isGroup && !readOnly ? () => setAddMembersOpen(true) : undefined}
+                addMembers={
+                  activeGroup !== null && !readOnly
+                    ? {
+                        agents: visibleState.agents,
+                        onAdd: (entries) => {
+                          const parent =
+                            activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null;
+                          const takenNames = visibleState.agents
+                            .filter((agent) => agent.groupId === activeGroup.id)
+                            .map((agent) => agent.name);
+                          for (const member of buildMembersForTeam(
+                            entries,
+                            visibleState.agents,
+                            parent,
+                            takenNames,
+                          )) {
+                            // A team with an access level set gives it to members added later.
+                            void workspace.addAgent({
+                              ...member,
+                              groupId: activeGroup.id,
+                              ...(activeGroup.defaultExecutionMode === undefined
+                                ? {}
+                                : {
+                                    executionMode: activeGroup.defaultExecutionMode,
+                                    followsTeamAccess: true,
+                                  }),
+                            });
+                          }
+                        },
+                        onCreateNew: () => {
+                          const parent = activeGroup.deputyId ?? activeGroup.leaderId;
+                          openCreate(
+                            `type=agent&groupId=${activeGroup.id}${parent ? `&parent=${parent}` : ""}`,
+                          );
+                        },
+                      }
+                    : undefined
+                }
+                access={
+                  activeGroup === null || readOnly
+                    ? undefined
+                    : teamAccessControl(workspace, activeGroup, members, project.environmentId)
+                }
+                onOpenSettings={
+                  activeGroup === null || readOnly
+                    ? undefined
+                    : () => openTeamSettings(activeGroup.id)
+                }
                 onDesignWorkflow={isGroup && !readOnly ? openDesigner : undefined}
                 workflowLockReason={workflowLockReason}
                 onDissolveTeam={
@@ -1772,40 +1765,6 @@ function AgentsWorkspaceLayout({
           >
             <LegacyWorkflowDesigner scope={workflowScope} />
           </WorkflowDesignerDialog>
-          <AddTeamMembersDialog
-            open={addMembersOpen}
-            onOpenChange={setAddMembersOpen}
-            teamName={activeGroup.name}
-            agents={visibleState.agents}
-            takenNames={visibleState.agents
-              .filter((agent) => agent.groupId === activeGroup.id)
-              .map((agent) => agent.name)}
-            providerOptions={providerOptions}
-            onAdd={(entries) => {
-              const parent = activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null;
-              const takenNames = visibleState.agents
-                .filter((agent) => agent.groupId === activeGroup.id)
-                .map((agent) => agent.name);
-              for (const member of buildMembersForTeam(
-                entries,
-                visibleState.agents,
-                parent,
-                takenNames,
-              )) {
-                // A team with an access level set gives it to members added later.
-                void workspace.addAgent({
-                  ...member,
-                  groupId: activeGroup.id,
-                  ...(activeGroup.defaultExecutionMode === undefined
-                    ? {}
-                    : {
-                        executionMode: activeGroup.defaultExecutionMode,
-                        followsTeamAccess: true,
-                      }),
-                });
-              }
-            }}
-          />
         </>
       ) : null}
       {renameTeam !== null ? (
