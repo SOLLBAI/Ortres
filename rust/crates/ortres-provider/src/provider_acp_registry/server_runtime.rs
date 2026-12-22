@@ -192,4 +192,80 @@ readline.createInterface({input:process.stdin}).on('line', line => {
         );
         Ok(())
     }
+
+    #[tokio::test]
+    #[ignore = "requires installed Kilo and Cline ACP Registry CLI entry points"]
+    async fn real_registry_agents_match_clean_profile_startup() -> Result<(), Box<dyn Error>> {
+        let mut failures = Vec::new();
+        for (name, variable, arg) in [
+            ("Kilo", "ORTRES_TEST_KILO_ENTRY", "acp"),
+            ("Cline", "ORTRES_TEST_CLINE_ENTRY", "--acp"),
+        ] {
+            let directory = tempfile::tempdir()?;
+            let cwd = directory.path().to_string_lossy().into_owned();
+            let profile = directory.path().join("profile");
+            std::fs::create_dir(&profile)?;
+            let profile = profile.to_string_lossy().into_owned();
+            let mut env: std::collections::HashMap<_, _> = std::env::vars().collect();
+            for variable in [
+                "HOME",
+                "USERPROFILE",
+                "APPDATA",
+                "LOCALAPPDATA",
+                "XDG_CONFIG_HOME",
+                "XDG_DATA_HOME",
+                "XDG_CACHE_HOME",
+            ] {
+                env.insert(variable.to_owned(), profile.clone());
+            }
+            let resolved = ResolvedAcpRegistryAgent {
+                agent: None,
+                distribution: "npx".to_owned(),
+                spawn: AcpSpawnInput {
+                    command: "node".to_owned(),
+                    args: vec![std::env::var(variable)?, arg.to_owned()],
+                    cwd: cwd.clone(),
+                    env,
+                    shell: Some(false),
+                },
+            };
+            let session = resolved
+                .start_session(
+                    AcpStartupOptions {
+                        client_info: json!({"name":"Ortres","version":"1"}),
+                        client_capabilities: json!({}),
+                        initialize_meta: None,
+                        startup_timeout: Some(Duration::from_secs(20)),
+                        eager_auth_method: None,
+                    },
+                    &AcpSessionOptions {
+                        cwd,
+                        resume_id: None,
+                        prefer_resume: false,
+                        mcp_servers: vec![],
+                        additional_directories: vec![],
+                        meta: None,
+                        auth_method_id: None,
+                        authenticate_on_required: false,
+                    },
+                )
+                .await;
+            match session {
+                Ok(session) => {
+                    if session.session.id.is_empty() {
+                        failures.push(format!("{name} returned an empty session ID"));
+                    }
+                    session.runtime.stop().await?;
+                }
+                Err(AcpStartupError::Connection(AcpConnectionError::Agent(error)))
+                    if name == "Cline" && error.code == -32000 => {}
+                Err(error) => failures.push(format!("{name}: {error}")),
+            }
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("\n").into())
+        }
+    }
 }
