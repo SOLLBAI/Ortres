@@ -1161,8 +1161,9 @@ mod tests {
             Some("/Library/Application Support/ClaudeCode")
         );
         assert_eq!(
-            claude_managed_directory("win32", &env).as_deref(),
-            Some("C:\\Program Files\\ClaudeCode")
+            claude_managed_directory("win32", &env),
+            // Joined with the host's separator, as `path.join` does.
+            Some(join_path("C:\\Program Files", &["ClaudeCode"]))
         );
         assert_eq!(
             claude_managed_directory("linux", &env).as_deref(),
