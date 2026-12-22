@@ -63,6 +63,21 @@ const CAPACITY_WAITS_MS = [20_000, 45_000, 90_000];
 const ACCESS_BLOCKED =
   /blocked by a (?:gateway|proxy|firewall)|\b403\b|\bforbidden\b|access denied|request (?:was )?blocked|self[ -]signed certificate|certificate (?:has expired|is not trusted)|unable to (?:get|verify) (?:local issuer|the first) certificate|\bECONNRESET\b|\bECONNREFUSED\b|\bETIMEDOUT\b|\bENOTFOUND\b|socket hang up/i;
 
+// Wording for an account that cannot pay. It fails the same way until someone adds money, so
+// continuing, compacting or a new session cannot help.
+const OUT_OF_BALANCE =
+  /insufficient[ _](?:account[ _])?(?:balance|credits?|funds|quota)|(?:out of|not enough|no (?:more|remaining)) (?:credits?|balance|funds)|credit balance is too low|payment required|\b402\b/i;
+
+// Wording that names no cause, which some providers answer an oversized request with. Any other
+// message says what went wrong, and that was not the session's length.
+const UNEXPLAINED =
+  /unexpected error|unknown error|something went wrong|internal (?:server )?error[.!]?$|provider returned error[.!]?$/i;
+
+/** Whether the provider refused the run because the account behind it has no money left. */
+export function providerOutOfBalance(failure: RunFailure | undefined): boolean {
+  return failure !== undefined && OUT_OF_BALANCE.test(failure.message);
+}
+
 /** Whether something in front of the provider refused the request, not the model or session. */
 export function providerAccessBlocked(failure: RunFailure | undefined): boolean {
   return failure !== undefined && ACCESS_BLOCKED.test(failure.message);
@@ -73,18 +88,22 @@ export function providerOutOfCapacity(failure: RunFailure | undefined): boolean 
   return failure !== undefined && OUT_OF_CAPACITY.test(failure.message);
 }
 
-/** A failure with its request id left out, so the same failure twice compares equal. */
-export function failureKey(failure: RunFailure): string {
-  const message = failure.message
+const withoutRequestId = (message: string) =>
+  message
     .replace(/\(?\s*request[_ -]?id\s*[:=]?\s*[\w-]+\s*\)?/gi, "")
     .replace(/\s+/g, " ")
     .trim();
-  return `${failure.class}|${failure.code ?? ""}|${message}`;
+
+/** A failure with its request id left out, so the same failure twice compares equal. */
+export function failureKey(failure: RunFailure): string {
+  return `${failure.class}|${failure.code ?? ""}|${withoutRequestId(failure.message)}`;
 }
+
+const unexplained = (failure: RunFailure) => UNEXPLAINED.test(withoutRequestId(failure.message));
 
 /**
  * Whether a failure looks like the session outgrew the model: the provider says so, or the same
- * error came back right after the member was told to continue. Some providers answer an
+ * unexplained error came back right after the member was told to continue. Some providers answer an
  * oversized request with a generic error (Zenmux: "Internal error: Server encountered an
  * unexpected error"), so a repeat counts as well.
  */
@@ -93,8 +112,17 @@ export function sessionLooksTooLong(
   request: Pick<WorkspaceGroupRequest, "lastFailure">,
 ): boolean {
   if (failure === undefined || NOT_OVERFLOW.has(failure.class)) return false;
-  if (providerOutOfCapacity(failure) || providerAccessBlocked(failure)) return false;
-  return CONTEXT_OVERFLOW.test(failure.message) || request.lastFailure === failureKey(failure);
+  if (
+    providerOutOfCapacity(failure) ||
+    providerAccessBlocked(failure) ||
+    providerOutOfBalance(failure)
+  ) {
+    return false;
+  }
+  return (
+    CONTEXT_OVERFLOW.test(failure.message) ||
+    (unexplained(failure) && request.lastFailure === failureKey(failure))
+  );
 }
 
 /** What to try next for a request whose run ended with `status`, or null to let it fail. */
@@ -134,6 +162,7 @@ export function recoveryStep(input: {
     model: candidate.model,
     newSession: candidate.instanceId !== input.agent.providerInstanceId,
   });
+  if (providerOutOfBalance(failure)) return backup === undefined ? null : switchTo(backup);
   // Refused before the model: go straight to a backup. Without one, wait and try again (a
   // gateway block often lifts after a while); the session itself is fine.
   if (accessBlocked) {
@@ -155,11 +184,12 @@ export function recoveryStep(input: {
       waitMs: CAPACITY_WAITS_MS[Math.min(attempt, CAPACITY_WAITS_MS.length - 1)]!,
     };
   }
-  // A provider error with no continue left: compacting is one more cheap try on the same model.
+  // An unexplained error with no continue left can still be a long session: compact it once.
   if (
     canCompact &&
     !outOfCapacity &&
     failure?.class === "provider_error" &&
+    unexplained(failure) &&
     request.compaction === undefined
   ) {
     return { kind: "compact" };

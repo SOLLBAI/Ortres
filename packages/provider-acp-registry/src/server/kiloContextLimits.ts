@@ -20,9 +20,15 @@ export const KILO_CONFIG_CONTENT_ENV = "KILO_CONFIG_CONTENT";
 /**
  * Kilo compacts a session on its own only for a model whose context window it knows. A model a
  * user adds to `kilo.jsonc` without `limit.context` never compacts: its session grows until the
- * provider refuses it. Such a model gets this window until a refusal names the real one.
+ * provider refuses it. Such a model gets the window another provider lists for it, or this one,
+ * until a refusal names the real one.
  */
 export const KILO_DEFAULT_CONTEXT_TOKENS = 128_000;
+/**
+ * The most Ortres assumes from another provider's listing. Gateways often serve a million-token
+ * model with less, and every step resends the whole session, so a wrong guess stays cheap.
+ */
+export const KILO_MAX_ASSUMED_CONTEXT_TOKENS = 256_000;
 /** The reply budget Kilo asks for by default, kept for models it gets a limit from Ortres. */
 export const KILO_DEFAULT_OUTPUT_TOKENS = 32_000;
 
@@ -66,12 +72,13 @@ export function promptErrorText(error: unknown): string {
 export type KiloModelKey = string;
 
 /**
- * The models `kilo models --verbose` lists without a context window. Each model is a
- * `provider/model` line followed by its JSON, which closes with a `}` line of its own.
+ * The context window of every model `kilo models --verbose` lists, undefined for one Kilo has
+ * none for. Each model is a `provider/model` line followed by its JSON, which closes with a `}`
+ * line of its own.
  */
-export function kiloModelsWithoutContextLimit(listing: string): ReadonlyArray<KiloModelKey> {
+export function kiloModelWindows(listing: string): ReadonlyMap<KiloModelKey, number | undefined> {
   const lines = listing.split(/\r?\n/);
-  const missing: KiloModelKey[] = [];
+  const windows = new Map<KiloModelKey, number | undefined>();
   for (let index = 0; index < lines.length; index += 1) {
     const key = lines[index]?.trim() ?? "";
     if (lines[index + 1] !== "{" || !/^[^\s/]+\/\S+$/.test(key)) continue;
@@ -82,12 +89,43 @@ export function kiloModelsWithoutContextLimit(listing: string): ReadonlyArray<Ki
     try {
       const model = JSON.parse(json) as { readonly limit?: { readonly context?: unknown } };
       const context = model.limit?.context;
-      if (typeof context !== "number" || context <= 0) missing.push(key);
+      windows.set(key, typeof context === "number" && context > 0 ? context : undefined);
     } catch {
       // A model Ortres cannot read keeps whatever Kilo knows of it.
     }
   }
-  return missing;
+  return windows;
+}
+
+/** A model's name without its gateway, vendor and free tier: they do not change the model. */
+function modelName(key: KiloModelKey): string {
+  return key
+    .slice(key.lastIndexOf("/") + 1)
+    .toLowerCase()
+    .replace(/[:_-]free$/, "")
+    .replaceAll("_", ".");
+}
+
+/**
+ * A window for each model Kilo has none for: the smallest one listed for the same model at
+ * another provider, up to KILO_MAX_ASSUMED_CONTEXT_TOKENS, or the default for a model listed
+ * nowhere else.
+ */
+export function assumedKiloWindows(
+  windows: ReadonlyMap<KiloModelKey, number | undefined>,
+): ReadonlyMap<KiloModelKey, number> {
+  const listed = new Map<string, number>();
+  for (const [key, context] of windows) {
+    if (context === undefined) continue;
+    const name = modelName(key);
+    listed.set(name, Math.min(context, listed.get(name) ?? KILO_MAX_ASSUMED_CONTEXT_TOKENS));
+  }
+  const assumed = new Map<KiloModelKey, number>();
+  for (const [key, context] of windows) {
+    if (context !== undefined) continue;
+    assumed.set(key, listed.get(modelName(key)) ?? KILO_DEFAULT_CONTEXT_TOKENS);
+  }
+  return assumed;
 }
 
 function splitModelKey(key: KiloModelKey): readonly [string, string] | undefined {
@@ -101,7 +139,7 @@ function splitModelKey(key: KiloModelKey): readonly [string, string] | undefined
  * provider refusal named for a model, which wins over a guess and over a window Kilo had wrong.
  */
 export function kiloLimitsConfig(input: {
-  readonly withoutLimit: ReadonlyArray<KiloModelKey>;
+  readonly assumed: ReadonlyMap<KiloModelKey, number>;
   readonly learned: Readonly<Record<KiloModelKey, number>>;
 }): string | undefined {
   const providers: Record<string, { models: Record<string, unknown> }> = {};
@@ -118,7 +156,7 @@ export function kiloLimitsConfig(input: {
       },
     };
   };
-  for (const key of input.withoutLimit) add(key, KILO_DEFAULT_CONTEXT_TOKENS);
+  for (const [key, context] of input.assumed) add(key, context);
   for (const [key, context] of Object.entries(input.learned)) add(key, context);
   return Object.keys(providers).length === 0 ? undefined : JSON.stringify({ provider: providers });
 }
@@ -185,7 +223,7 @@ export const makeKiloContextLimits = Effect.fn("makeKiloContextLimits")(function
   );
   const learned: Record<KiloModelKey, number> = { ...stored.models };
   let unsaved = false;
-  let withoutLimit: ReadonlyArray<KiloModelKey> | undefined;
+  let assumed: ReadonlyMap<KiloModelKey, number> | undefined;
 
   const persist = Effect.gen(function* () {
     if (!unsaved) return;
@@ -216,16 +254,16 @@ export const makeKiloContextLimits = Effect.fn("makeKiloContextLimits")(function
     ): Effect.fn.Return<Record<string, string>, never, ChildProcessSpawner.ChildProcessSpawner> {
       yield* persist;
       if (spawn.env?.[KILO_CONFIG_CONTENT_ENV] !== undefined) return {};
-      if (withoutLimit === undefined) {
+      if (assumed === undefined) {
         const listing = yield* readListing(spawn).pipe(
           Effect.scoped,
           Effect.timeoutOption(LISTING_TIMEOUT),
           Effect.map((result) => (result._tag === "Some" ? result.value : undefined)),
           Effect.orElseSucceed(() => undefined),
         );
-        if (listing !== undefined) withoutLimit = kiloModelsWithoutContextLimit(listing);
+        if (listing !== undefined) assumed = assumedKiloWindows(kiloModelWindows(listing));
       }
-      const content = kiloLimitsConfig({ withoutLimit: withoutLimit ?? [], learned });
+      const content = kiloLimitsConfig({ assumed: assumed ?? new Map(), learned });
       const environment: Record<string, string> = {};
       if (content !== undefined) environment[KILO_CONFIG_CONTENT_ENV] = content;
       return environment;

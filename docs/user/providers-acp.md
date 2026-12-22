@@ -143,3 +143,11 @@ whether it retains session history.
   keeping the registry-declared arguments and environment.
 - **Authentication method** picks a specific method when the agent advertises more than one.
 - **Custom models** adds model IDs the agent does not report.
+
+## Kilo Code context
+
+Kilo summarizes a long session on its own when it nears the model's context window, and you can
+send `/compact` at any time. For a model without `limit.context` in `kilo.jsonc`, Ortres uses the
+window Kilo lists for the same model at another provider, up to 256,000 tokens, or 128,000 when it
+is listed nowhere else. A window you set in `kilo.jsonc` is kept, so set it to the real size: one
+that is too small makes Kilo summarize, and forget details, far too often.
