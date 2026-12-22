@@ -1,5 +1,4 @@
-//! JSON as JavaScript reads and writes it.
-//! `JSON.stringify` writes half an emoji, as cut text
+//! JSON as JavaScript reads and writes it. `JSON.stringify` writes half an emoji, as cut text
 //! can end in, as a lone surrogate escape such as `\ud83d`. `JSON.parse` reads it back, but a
 //! Rust string cannot hold it. [`hide`] swaps each for a marker Rust can hold and
 //! [`Hidden::show`] puts it back, so text rewritten through Rust keeps every character.
@@ -24,7 +23,8 @@ fn unit(bytes: &[u8]) -> Option<u32> {
 /// JSON texts whose lone surrogate escapes are markers.
 pub struct Hidden<'a, const N: usize> {
     pub texts: [Cow<'a, str>; N],
-    marked: bool,
+    /// Whether any text holds a marker.
+    pub marked: bool,
 }
 
 impl<const N: usize> Hidden<'_, N> {
@@ -95,13 +95,8 @@ fn mark(text: &str) -> Option<Cow<'_, str>> {
     Some(Cow::Owned(hidden))
 }
 
-/// `JSON.parse`, with half an emoji read as U+FFFD.
-pub fn parse(text: &str) -> Option<Value> {
-    if let Ok(value) = serde_json::from_str(text) {
-        return Some(value);
-    }
-    let hidden = hide([text])?;
-    let [marked] = &hidden.texts;
+/// Marked text with each marker as U+FFFD, as UTF-8 encoders write half an emoji.
+pub fn replace_marks(marked: &str) -> Option<String> {
     let mut readable = String::with_capacity(marked.len());
     for (index, part) in marked.split(OPEN).enumerate() {
         if index == 0 {
@@ -111,7 +106,17 @@ pub fn parse(text: &str) -> Option<Value> {
             readable.push_str(part.split_once(CLOSE)?.1);
         }
     }
-    serde_json::from_str(&readable).ok()
+    Some(readable)
+}
+
+/// `JSON.parse`, with half an emoji read as U+FFFD.
+pub fn parse(text: &str) -> Option<Value> {
+    if let Ok(value) = serde_json::from_str(text) {
+        return Some(value);
+    }
+    let hidden = hide([text])?;
+    let [marked] = &hidden.texts;
+    serde_json::from_str(&replace_marks(marked)?).ok()
 }
 
 /// `String(value)` for a finite number.

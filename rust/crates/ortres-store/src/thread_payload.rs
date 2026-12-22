@@ -74,8 +74,27 @@ fn optional_iso_nullable(obj: &Map<String, Value>, key: &str) -> Option<Option<V
 
 /// `decodeThreadPayload` then encode. `None` when the text is not JSON or Node would reject it.
 pub fn decode_thread_payload(payload_json: &str) -> Option<Value> {
-    let parsed: Value = serde_json::from_str(payload_json).ok()?;
-    let obj = parsed.as_object()?;
+    app_thread(&serde_json::from_str(payload_json).ok()?)
+}
+
+/// `OrchestrationV2ThreadVisitJson` decoded then encoded: read as the thread's own fields.
+pub(crate) fn thread_visit(value: &Value) -> Option<Value> {
+    let obj = value.as_object()?;
+    let mut out = Map::new();
+    let last_visited_at = match obj.get("lastVisitedAt") {
+        None | Some(Value::Null) => Value::Null,
+        Some(v) => Value::String(iso_time(v)?),
+    };
+    out.insert("lastVisitedAt".to_owned(), last_visited_at);
+    if let Some(v) = obj.get("opens") {
+        out.insert("opens".to_owned(), lenient_opens(v));
+    }
+    Some(Value::Object(out))
+}
+
+/// `OrchestrationV2AppThreadJson` decoded then encoded.
+pub(crate) fn app_thread(value: &Value) -> Option<Value> {
+    let obj = value.as_object()?;
 
     let mut out = Map::new();
 
