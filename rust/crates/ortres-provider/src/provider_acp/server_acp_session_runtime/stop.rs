@@ -26,9 +26,48 @@ impl AcpSession {
 
 impl AcpSessionRuntime {
     pub async fn stop(mut self) -> io::Result<()> {
+        let result = stop_child(&mut self.child).await;
         self.connection.shutdown().await;
-        self.child.kill().await
+        result
     }
+}
+
+pub(super) async fn stop_child(child: &mut tokio::process::Child) -> io::Result<()> {
+    if let Some(pid) = child.id() {
+        #[cfg(windows)]
+        crate::server_rpc::terminate_windows_tree(i64::from(pid)).await;
+
+        #[cfg(target_os = "linux")]
+        {
+            use super::process_tree::{
+                AcpPosixOwnershipRoot, capture_posix_ownership_ledger,
+                make_linux_process_tree_controller, terminate_posix_owned_process_tree,
+            };
+            let controller = make_linux_process_tree_controller();
+            let mut ledger = std::collections::BTreeMap::new();
+            let mut root = AcpPosixOwnershipRoot::default();
+            let pid = i64::from(pid);
+            if capture_posix_ownership_ledger(&controller, &mut ledger, pid, Some(&mut root), None)
+                .is_ok()
+                && let Err(error) = terminate_posix_owned_process_tree(
+                    &controller,
+                    pid,
+                    Some(&mut ledger),
+                    Some(&mut root),
+                    None,
+                    None,
+                )
+                .await
+            {
+                child.kill().await?;
+                return Err(io::Error::other(error));
+            }
+        }
+
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let _ = pid;
+    }
+    child.kill().await
 }
 
 #[cfg(test)]

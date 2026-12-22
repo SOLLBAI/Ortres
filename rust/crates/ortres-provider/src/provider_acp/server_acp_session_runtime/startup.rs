@@ -54,7 +54,7 @@ impl AcpSessionRuntime {
             match initialize(&connection, options, startup_timeout).await {
                 Ok(result) => result,
                 Err(error) => {
-                    let _ = child.kill().await;
+                    let _ = super::stop::stop_child(&mut child).await;
                     return Err(error);
                 }
             };
