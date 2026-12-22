@@ -1,20 +1,23 @@
 //! What the timeline draws, row by row. Rebuilt only for the items that changed, so heights
 //! measured for the others stay valid.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use ortres_client::store::{Row, VisibleRow};
+use ortres_client::store::{Row, Rows as Table, ThreadProjection, VisibleRow};
+use ortres_client::timeline::{
+    Activity, Entry, EntryState, Fold, FoldLabel, ToolCallVisibility, entry_states,
+};
 use serde_json::Value;
 
 use super::labels::{self, Line};
 use super::markdown::{split, with_line_breaks};
-use crate::i18n::I18n;
+use crate::i18n::{I18n, msg};
+use crate::views::clock::duration;
 
 const ESTIMATED_MESSAGE_HEIGHT: f32 = 90.0;
 const ESTIMATED_LINE_HEIGHT: f32 = 24.0;
-const ANSWER_MESSAGE_PREFIX: &str = "async-answer:";
 
 /// Names a row across rebuilds: the timeline item and which part of it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -31,11 +34,19 @@ pub enum RowKind {
         /// Who sent it, when not the person at the keyboard.
         author: Option<String>,
     },
-    Assistant,
+    Assistant {
+        /// What the agent sent with a tool, when the item is not a message.
+        text: Option<Arc<str>>,
+    },
     Line(Line),
     /// Work the server left out of the page; a click loads it.
     MoreWork {
         count: u64,
+    },
+    /// Stands for work out of view; a click opens it.
+    Fold {
+        fold: Fold,
+        label: String,
     },
 }
 
@@ -48,6 +59,8 @@ pub struct TimelineRow {
     pub range: Range<usize>,
     pub first: bool,
     pub last: bool,
+    /// When the message was sent or finished, on its last row.
+    pub time: Option<i64>,
     pub height: f32,
     /// `height` is an estimate until this is set.
     pub measured: bool,
@@ -60,7 +73,8 @@ impl TimelineRow {
         let text = match &self.kind {
             RowKind::User {
                 text: Some(text), ..
-            } => text,
+            }
+            | RowKind::Assistant { text: Some(text) } => text,
             _ => self.item.str("text").unwrap_or_default(),
         };
         text.get(self.range.clone()).unwrap_or_default()
@@ -70,71 +84,224 @@ impl TimelineRow {
     fn looks_like(&self, other: &Self) -> bool {
         self.key == other.key
             && self.kind == other.kind
-            && (self.first, self.last) == (other.first, other.last)
+            && (self.first, self.last, self.time) == (other.first, other.last, other.time)
             && self.text() == other.text()
             && self.item.get("attachments") == other.item.get("attachments")
     }
 }
 
+/// What the rows were made from.
+#[derive(Default)]
+struct Source {
+    items: Arc<Vec<VisibleRow>>,
+    /// The other parts of the thread that decide what shows.
+    parts: [Table; 5],
+    thread: Option<Row>,
+    visibility: ToolCallVisibility,
+    language: String,
+}
+
+impl Source {
+    fn of(projection: &ThreadProjection, visibility: ToolCallVisibility, i18n: &I18n) -> Self {
+        Self {
+            items: Arc::clone(&projection.visible_turn_items),
+            parts: [
+                &projection.runs,
+                &projection.attempts,
+                &projection.nodes,
+                &projection.provider_turns,
+                &projection.runtime_requests,
+            ]
+            .map(Arc::clone),
+            thread: Some(projection.thread.clone()),
+            visibility,
+            language: i18n.locale().to_owned(),
+        }
+    }
+
+    fn is(
+        &self,
+        projection: &ThreadProjection,
+        visibility: ToolCallVisibility,
+        i18n: &I18n,
+    ) -> bool {
+        let parts = [
+            &projection.runs,
+            &projection.attempts,
+            &projection.nodes,
+            &projection.provider_turns,
+            &projection.runtime_requests,
+        ];
+        Arc::ptr_eq(&self.items, &projection.visible_turn_items)
+            && self
+                .parts
+                .iter()
+                .zip(parts)
+                .all(|(held, next)| Arc::ptr_eq(held, next))
+            && self
+                .thread
+                .as_ref()
+                .is_some_and(|held| held.is(&projection.thread))
+            && self.visibility == visibility
+            && self.language == i18n.locale()
+    }
+}
+
 #[derive(Default)]
 pub struct Rows {
-    source: Arc<Vec<VisibleRow>>,
+    source: Source,
+    entries: Vec<Entry>,
+    states: Vec<EntryState>,
     pub items: Vec<TimelineRow>,
     /// The end in `items` of each source row; hidden ones have no rows.
     ends: Vec<usize>,
+    /// The folds the reader opened.
+    expanded: HashSet<String>,
+    activity: Activity,
+    stale: bool,
 }
 
 impl Rows {
+    /// Opens with these folds open.
+    pub fn with_expanded(expanded: HashSet<String>) -> Self {
+        Self {
+            expanded,
+            ..Self::default()
+        }
+    }
+
+    pub fn expanded(&self) -> &HashSet<String> {
+        &self.expanded
+    }
+
+    pub fn is_working(&self) -> bool {
+        self.activity.working
+    }
+
+    pub fn toggle(&mut self, fold: &str) {
+        if !self.expanded.remove(fold) {
+            self.expanded.insert(fold.to_owned());
+        }
+        self.stale = true;
+    }
+
+    /// A run the reader stops stays open; the next one closes it.
+    fn follow_activity(&mut self, next: Activity) {
+        if let (Some((run, status)), Some((next_run, next_status))) =
+            (&self.activity.run, &next.run)
+        {
+            if run != next_run {
+                self.expanded.remove(run);
+            } else if status == "running" && next_status == "interrupted" {
+                self.expanded.insert(run.clone());
+            }
+        }
+        self.activity = next;
+    }
+
     fn span(&self, index: usize) -> Range<usize> {
         let start = index.checked_sub(1).map_or(0, |before| self.ends[before]);
         start..self.ends[index]
     }
 
-    /// Follows the thread's rows. Returns whether anything changed.
-    pub fn sync(&mut self, next: &Arc<Vec<VisibleRow>>, i18n: &I18n) -> bool {
-        if Arc::ptr_eq(&self.source, next) {
+    /// Follows the thread. Returns whether anything changed.
+    pub fn sync(
+        &mut self,
+        projection: &ThreadProjection,
+        visibility: ToolCallVisibility,
+        i18n: &I18n,
+    ) -> bool {
+        if !self.stale && self.source.is(projection, visibility, i18n) {
             return false;
         }
-        let previous = std::mem::replace(&mut self.source, Arc::clone(next));
-        let same = previous
+        self.stale = false;
+        self.follow_activity(Activity::read(projection));
+        let previous =
+            std::mem::replace(&mut self.source, Source::of(projection, visibility, i18n));
+        let next = &projection.visible_turn_items;
+        let same_language = previous.language == self.source.language;
+        let previous = previous.items;
+        let is_same = |before: &VisibleRow, after: &VisibleRow| {
+            before.item.is(&after.item) && before.source_item_id == after.source_item_id
+        };
+        let kept_entries = previous
             .iter()
             .zip(next.iter())
-            .take_while(|(before, after)| {
-                before.item.is(&after.item) && before.source_item_id == after.source_item_id
-            })
+            .take_while(|(before, after)| is_same(before, after))
             .count();
-        let kept = same.checked_sub(1).map_or(0, |last| self.ends[last]);
-        let mut held: HashMap<&str, (usize, Range<usize>)> = (same..previous.len())
+        let mut held_at: HashMap<&str, usize> = (kept_entries..previous.len())
+            .map(|index| (&*previous[index].source_item_id, index))
+            .collect();
+        let mut old_entries: Vec<Option<Entry>> = self
+            .entries
+            .split_off(kept_entries)
+            .into_iter()
+            .map(Some)
+            .collect();
+        // Where each row was, when it is still the same item.
+        let mut origins: Vec<Option<(usize, bool)>> =
+            (0..kept_entries).map(|index| Some((index, true))).collect();
+        for row in &next[kept_entries..] {
+            let origin = held_at
+                .remove(&*row.source_item_id)
+                .map(|index| (index, is_same(&previous[index], row)));
+            let entry = origin
+                .filter(|(_, is_same)| *is_same)
+                .and_then(|(index, _)| old_entries[index - kept_entries].take());
+            self.entries.push(entry.unwrap_or_else(|| Entry::read(row)));
+            origins.push(origin);
+        }
+        let states = entry_states(&self.entries, projection, visibility, &self.expanded);
+        let old_states = std::mem::replace(&mut self.states, states);
+
+        let kept = if same_language {
+            (0..kept_entries)
+                .take_while(|index| old_states[*index] == self.states[*index])
+                .count()
+        } else {
+            0
+        };
+        let kept_rows = kept.checked_sub(1).map_or(0, |last| self.ends[last]);
+        let spans: Vec<Range<usize>> = (kept..previous.len())
             .map(|index| {
                 let span = self.span(index);
-                let span = span.start - kept..span.end - kept;
-                (&*previous[index].source_item_id, (index, span))
+                span.start - kept_rows..span.end - kept_rows
             })
             .collect();
-        let mut tail: Vec<Option<TimelineRow>> =
-            self.items.split_off(kept).into_iter().map(Some).collect();
-        self.ends.truncate(same);
-        for row in &next[same..] {
-            let found = held.remove(&*row.source_item_id);
-            let is_answer = row
-                .item
-                .str("messageId")
-                .is_some_and(|id| id.starts_with(ANSWER_MESSAGE_PREFIX));
-            match found {
-                Some((index, span)) if previous[index].item.is(&row.item) && !is_answer => {
-                    self.items
-                        .extend(tail[span].iter_mut().filter_map(Option::take));
-                }
-                found => {
-                    let start = self.items.len();
-                    build(row, next, i18n, &mut self.items);
-                    let span = found.map_or(0..0, |(_, span)| span);
-                    for (built, held) in self.items[start..].iter_mut().zip(&tail[span]) {
-                        let Some(held) = held else { continue };
-                        built.height = held.height;
-                        built.measured = held.measured && built.looks_like(held);
-                        built.bubble = held.bubble;
-                    }
+        let mut tail: Vec<Option<TimelineRow>> = self
+            .items
+            .split_off(kept_rows)
+            .into_iter()
+            .map(Some)
+            .collect();
+        self.ends.truncate(kept);
+        for index in kept..next.len() {
+            let origin = origins[index];
+            let span = origin.map_or(0..0, |(at, _)| spans[at - kept].clone());
+            let is_same = same_language
+                && origin
+                    .is_some_and(|(at, is_same)| is_same && old_states[at] == self.states[index]);
+            if is_same {
+                self.items
+                    .extend(tail[span].iter_mut().filter_map(Option::take));
+            } else {
+                let start = self.items.len();
+                build(
+                    &next[index],
+                    &self.entries[index],
+                    &self.states[index],
+                    i18n,
+                    &mut self.items,
+                );
+                for built in &mut self.items[start..] {
+                    let held = tail[span.clone()]
+                        .iter()
+                        .flatten()
+                        .find(|held| held.key == built.key);
+                    let Some(held) = held else { continue };
+                    built.height = held.height;
+                    built.measured = held.measured && built.looks_like(held);
+                    built.bubble = held.bubble;
                 }
             }
             self.ends.push(self.items.len());
@@ -151,47 +318,6 @@ impl Rows {
     }
 }
 
-/// The rows the web app leaves out of its timeline
-/// (`deriveTimelineEntriesFromVisibleTurnItems`).
-fn is_hidden(item: &Row, all: &[VisibleRow]) -> bool {
-    match item.str("type") {
-        Some("checkpoint") => true,
-        // `turnItemIsWorkspacePreparation`
-        Some("command_execution") => {
-            item.str("input") == Some("Preparing workspace") && item.get("deferredWork").is_none()
-        }
-        Some("error") => {
-            item.str("status") == Some("cancelled")
-                && item.get("deferredWork").is_none()
-                && item
-                    .get("failure")
-                    .is_some_and(|failure| failure["code"] == WORKSPACE_PREPARATION_FAILURE_CODE)
-        }
-        Some("user_message") => {
-            let queued = item.str("inputIntent") == Some("queued_turn")
-                && item.str("status") == Some("pending");
-            let answered = || {
-                let request = item.str("messageId")?.strip_prefix(ANSWER_MESSAGE_PREFIX)?;
-                all.iter()
-                    .find(|row| {
-                        row.item.str("type") == Some("user_input_request")
-                            && row.item.get("runId") == item.get("runId")
-                            && row
-                                .item
-                                .get("questionAnswer")
-                                .is_some_and(|answer| answer["requestId"] == request)
-                    })
-                    .map(|_| ())
-            };
-            queued || answered().is_some()
-        }
-        _ => false,
-    }
-}
-
-/// `ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE`
-const WORKSPACE_PREPARATION_FAILURE_CODE: &str = "workspace_preparation_failed";
-
 fn author(item: &Row, i18n: &I18n) -> Option<String> {
     let has = |key| item.get(key).is_some_and(|value| !value.is_null());
     if has("scheduledTaskId") {
@@ -203,9 +329,58 @@ fn author(item: &Row, i18n: &I18n) -> Option<String> {
     }
 }
 
-fn build(row: &VisibleRow, all: &[VisibleRow], i18n: &I18n, out: &mut Vec<TimelineRow>) {
+/// A fold's header. Its key names the fold: the row it stands before can change.
+fn header(fold: &Fold, item: &Row, i18n: &I18n) -> TimelineRow {
+    let timed = |with: &str, without: &str, ms: Option<i64>| match ms {
+        Some(ms) => i18n.with(with, &[("duration", &duration(ms, i18n))]),
+        None => i18n.t(without),
+    };
+    let label = match fold.label {
+        FoldLabel::Worked(ms) => timed(msg("Worked for {duration}"), msg("Worked"), ms),
+        FoldLabel::Stopped(ms) => timed(
+            msg("You stopped after {duration}"),
+            msg("You stopped this response"),
+            ms,
+        ),
+        FoldLabel::Continued(ms) => timed(msg("Continued for {duration}"), msg("Continued"), ms),
+        FoldLabel::Superseded => i18n.t("Superseded attempt"),
+    };
+    TimelineRow {
+        key: RowKey {
+            item: format!("fold:{}", fold.key).into(),
+            part: 0,
+        },
+        item: item.clone(),
+        kind: RowKind::Fold {
+            fold: fold.clone(),
+            label,
+        },
+        range: 0..0,
+        first: true,
+        last: true,
+        time: None,
+        height: ESTIMATED_LINE_HEIGHT,
+        measured: false,
+        bubble: None,
+    }
+}
+
+fn build(
+    row: &VisibleRow,
+    entry: &Entry,
+    state: &EntryState,
+    i18n: &I18n,
+    out: &mut Vec<TimelineRow>,
+) {
     let item = &row.item;
-    if is_hidden(item, all) {
+    let headers = [&state.turn_fold, &state.attempt_fold];
+    out.extend(
+        headers
+            .into_iter()
+            .flatten()
+            .map(|fold| header(fold, item, i18n)),
+    );
+    if state.hidden {
         return;
     }
     let start = out.len();
@@ -220,6 +395,7 @@ fn build(row: &VisibleRow, all: &[VisibleRow], i18n: &I18n, out: &mut Vec<Timeli
             range,
             first: false,
             last: false,
+            time: None,
             height,
             measured: false,
             bubble: None,
@@ -240,7 +416,18 @@ fn build(row: &VisibleRow, all: &[VisibleRow], i18n: &I18n, out: &mut Vec<Timeli
         }
         Some("assistant_message") => {
             for range in split(text) {
-                push(RowKind::Assistant, range, ESTIMATED_MESSAGE_HEIGHT);
+                push(
+                    RowKind::Assistant { text: None },
+                    range,
+                    ESTIMATED_MESSAGE_HEIGHT,
+                );
+            }
+        }
+        _ if entry.sent_message().is_some() => {
+            let text = entry.sent_message().cloned();
+            for range in split(text.as_deref().unwrap_or_default()) {
+                let text = text.clone();
+                push(RowKind::Assistant { text }, range, ESTIMATED_MESSAGE_HEIGHT);
             }
         }
         _ => {
@@ -260,6 +447,7 @@ fn build(row: &VisibleRow, all: &[VisibleRow], i18n: &I18n, out: &mut Vec<Timeli
         let mut parts = out[start..].iter_mut().rev();
         if let Some(last) = parts.find(|row| !matches!(row.kind, RowKind::MoreWork { .. })) {
             last.last = true;
+            last.time = entry.time_ms().filter(|_| state.has_time);
         }
     }
 }

@@ -25,6 +25,17 @@ pub fn active_run(projection: &ThreadProjection) -> Option<&Row> {
     latest_run(projection.runs.iter().filter(|run| is_active_run(run)))
 }
 
+/// `deriveThreadActivityRun`: the run whose state the thread shows. A queued run the user is
+/// holding back does not count as work in progress.
+pub fn activity_run(projection: &ThreadProjection) -> Option<&Row> {
+    active_run(projection).or_else(|| {
+        latest_run(projection.runs.iter().filter(|run| {
+            !(run_status(run) == "queued" && run.get("queueHeld") == Some(&Value::Bool(true)))
+                && !(run_status(run) == "cancelled" && run.str("startedAt").is_none())
+        }))
+    })
+}
+
 /// `resolveThreadProviderSession`
 pub fn provider_session<'a>(
     projection: &'a ThreadProjection,

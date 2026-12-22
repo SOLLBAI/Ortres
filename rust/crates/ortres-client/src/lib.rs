@@ -51,6 +51,7 @@ pub mod thread_tag_filter;
 pub mod thread_title;
 pub mod thread_visits;
 pub mod thread_workflows;
+pub mod timeline;
 pub mod workspace_basename_lookup;
 pub mod workspace_status;
 pub mod worktree_setup;

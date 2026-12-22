@@ -7,8 +7,8 @@ use ortres_client::composer_dispatch::{
 use ortres_client::composer_pull_requests::PullRequest;
 use ortres_client::store::{Row, ThreadProjection};
 use ortres_client::thread_workflows::{
-    ThreadQueue, active_run, attachments, is_active_run, latest_run, provider_session, run_status,
-    session_steers, turn_supports,
+    ThreadQueue, active_run, activity_run, attachments, is_active_run, provider_session,
+    run_status, session_steers, turn_supports,
 };
 use ortres_shared::js_text::js_trim;
 use serde_json::Value;
@@ -79,13 +79,7 @@ impl ThreadInfo {
     /// `has_more_history` says that older messages are not in the projection.
     pub fn read(projection: &ThreadProjection, has_more_history: bool) -> Self {
         let active_run = active_run(projection);
-        // A queued run the user is holding back does not count as work in progress.
-        let activity = active_run.or_else(|| {
-            latest_run(projection.runs.iter().filter(|run| {
-                !(run_status(run) == "queued" && run.get("queueHeld") == Some(&Value::Bool(true)))
-                    && !(run_status(run) == "cancelled" && run.str("startedAt").is_none())
-            }))
-        });
+        let activity = activity_run(projection);
         let thread = &projection.thread;
         let pending = |kinds: &[&str]| {
             projection.runtime_requests.iter().any(|request| {
