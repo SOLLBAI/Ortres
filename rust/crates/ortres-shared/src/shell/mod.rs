@@ -15,7 +15,6 @@ pub use command_resolution_cache_max_entries::{
 };
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -116,7 +115,7 @@ pub fn can_execute_file(file_path: &str) -> bool {
     }
     #[cfg(not(unix))]
     {
-        Path::new(file_path).is_file()
+        std::path::Path::new(file_path).is_file()
     }
 }
 
@@ -964,7 +963,7 @@ mod tests {
     #[test]
     #[allow(clippy::unwrap_used)]
     fn captures_values_when_the_profile_replaces_path_and_a_debug_trap_echoes_commands() {
-        if !Path::new("/bin/bash").exists() {
+        if !std::path::Path::new("/bin/bash").exists() {
             return;
         }
         let home = std::env::temp_dir().join(format!("t3-bash-env-{}", std::process::id()));

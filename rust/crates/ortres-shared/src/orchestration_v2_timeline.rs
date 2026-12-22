@@ -85,7 +85,7 @@ pub fn create_orchestration_v2_turn_item_visibility(
     runs: &[TimelineRun],
     attempts: &[TimelineRunAttempt],
     items: &[TimelineTurnItem],
-) -> impl Fn(&TimelineTurnItem) -> bool + 'static {
+) -> impl Fn(&TimelineTurnItem) -> bool + use<> {
     let mut statuses: HashMap<String, String> = HashMap::new();
     for run in runs {
         if run.status == "rolled_back" || is_held_run(run) {

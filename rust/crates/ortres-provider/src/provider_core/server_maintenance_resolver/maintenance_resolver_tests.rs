@@ -55,6 +55,8 @@ type Calls = Arc<Mutex<Vec<Vec<String>>>>;
 struct Scripted {
     platform: String,
     environment: HashMap<String, String>,
+    /// Real paths to report without a symbolic link, which Windows may not allow.
+    links: HashMap<String, String>,
     calls: Calls,
     on_spawn: Box<OnSpawn>,
 }
@@ -64,6 +66,7 @@ impl Scripted {
         Self {
             platform: HostResolverServices.host_platform(),
             environment: env(&[("PATH", "")]),
+            links: HashMap::new(),
             calls: Calls::default(),
             on_spawn: Box::new(on_spawn),
         }
@@ -76,6 +79,11 @@ impl Scripted {
 
     fn host_path(mut self, path: &str) -> Self {
         self.environment = env(&[("PATH", path)]);
+        self
+    }
+
+    fn link(mut self, link: &str, target: &str) -> Self {
+        self.links.insert(link.to_string(), target.to_string());
         self
     }
 
@@ -113,7 +121,10 @@ impl ResolverServices for Scripted {
         HostResolverServices.read_file_string(path)
     }
     fn real_path(&self, path: &str) -> Option<String> {
-        HostResolverServices.real_path(path)
+        self.links
+            .get(path)
+            .cloned()
+            .or_else(|| HostResolverServices.real_path(path))
     }
     fn spawn(
         &self,
@@ -326,26 +337,19 @@ fn write_executable(path: &str) {
     write_file(path, "#!/bin/sh\n");
 }
 
-/// False where the host does not allow symbolic links, as `symlinksSupported`.
-fn symlink(target: &str, link: &str) -> bool {
+#[cfg(unix)]
+fn symlink(target: &str, link: &str) {
     std::fs::create_dir_all(Path::new(link).parent().unwrap()).unwrap();
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, link).unwrap();
-        true
-    }
-    #[cfg(windows)]
-    {
-        std::os::windows::fs::symlink_file(target, link).is_ok()
-    }
+    std::os::unix::fs::symlink(target, link).unwrap();
 }
 
-/// `None` where the host does not allow symbolic links.
-fn link_into_package(root: &str, name: &str, package_dir: &str) -> Option<String> {
+#[cfg(unix)]
+fn link_into_package(root: &str, name: &str, package_dir: &str) -> String {
     let target = at(root, &format!("{package_dir}/bin/{name}.js"));
     write_executable(&target);
     let link = at(root, &format!("bin/{name}"));
-    symlink(&target, &link).then_some(link)
+    symlink(&target, &link);
+    link
 }
 
 fn installed_package_tool() -> ServerProvider {
@@ -568,7 +572,7 @@ async fn does_not_offer_a_vite_plus_update_npms_release_age_policy_will_not_inst
 async fn keeps_configured_npm_registries_latest_versions_apart_for_one_install() {
     let (_dir, root) = temp_dir();
     write_executable(&at(&root, "npm-bin/npm"));
-    let binary = link_into_package(&root, "package-tool", NPM_PACKAGE_DIR).unwrap();
+    let binary = link_into_package(&root, "package-tool", NPM_PACKAGE_DIR);
     let versions = ProviderLatestVersions::new();
     let mut probes = 0;
     let first = "https://user:private-token@first.example.test";
@@ -596,12 +600,12 @@ async fn keeps_configured_npm_registries_latest_versions_apart_for_one_install()
     assert_eq!(probes, 2);
 }
 
+// Windows runs no command without an extension, so TS offers no update for this link there.
+#[cfg(unix)]
 #[tokio::test]
 async fn pins_npm_updates_to_the_owning_global_prefix_and_the_providers_path() {
     let (_dir, root) = temp_dir();
-    let Some(link) = link_into_package(&root, "package-tool", NPM_PACKAGE_DIR) else {
-        return;
-    };
+    let link = link_into_package(&root, "package-tool", NPM_PACKAGE_DIR);
     // A version manager's Node, which only the provider's settings put on PATH.
     let provider_env = env(&[("PATH", &at(&root, "bin"))]);
     let resolved = resolve(
@@ -947,7 +951,7 @@ async fn updates_through_vp_only_for_the_install_the_shim_runs() {
         }
         let shim = at(&vp_home, "bin/package-tool");
         write_executable(&shim);
-        link_into_package(&at(&root, "npm"), "package-tool", NPM_PACKAGE_DIR).unwrap();
+        link_into_package(&at(&root, "npm"), "package-tool", NPM_PACKAGE_DIR);
         let path = format!("{}:{}", at(&vp_home, "bin"), at(&root, "npm/bin"));
         let mut variables = env(&[("PATH", &path)]);
         if set_vp_home {
@@ -1030,12 +1034,12 @@ async fn proves_windows_npm_ownership_from_the_package_manifest_beside_the_shim(
     assert_eq!(posix.capabilities.update, None);
 }
 
+// Windows runs no command without an extension, so TS offers no update for this link there.
+#[cfg(unix)]
 #[tokio::test]
 async fn switches_to_pnpm_updates_when_the_real_path_lives_in_pnpms_global_store() {
     let (_dir, root) = temp_dir();
-    let Some(link) = link_into_package(&root, "package-tool", PNPM_PACKAGE_DIR) else {
-        return;
-    };
+    let link = link_into_package(&root, "package-tool", PNPM_PACKAGE_DIR);
     let plain = "pnpm add -g @example/package-tool@latest";
     for (version, command) in [
         (
@@ -1072,7 +1076,7 @@ async fn advertises_what_pnpm_would_install() {
         if npm_output.is_some() {
             write_executable(&at(&bin, "npm"));
         }
-        let link = link_into_package(&root, "package-tool", PNPM_PACKAGE_DIR).unwrap();
+        let link = link_into_package(&root, "package-tool", PNPM_PACKAGE_DIR);
         let (services, calls) = Scripted::new(move |_, args| match args[0].as_str() {
             "view" => prints(npm_output.unwrap_or_default()),
             "outdated" => Answer::Exit(outdated.to_string(), exit_code),
@@ -1123,7 +1127,7 @@ async fn advertises_what_npm_would_install() {
         let (_dir, root) = temp_dir();
         let npm = at(&root, "npm-bin/npm");
         write_executable(&npm);
-        let link = link_into_package(&root, "package-tool", NPM_PACKAGE_DIR).unwrap();
+        let link = link_into_package(&root, "package-tool", NPM_PACKAGE_DIR);
         // The updater's npm comes from the provider's PATH.
         let (services, calls) = Scripted::new(move |_, args| {
             if args[0] == "outdated" {
@@ -1157,7 +1161,7 @@ async fn advertises_what_npm_would_install() {
 async fn asks_npm_about_every_provider_package_installed_into_the_same_global_prefix() {
     let (_dir, root) = temp_dir();
     write_executable(&at(&root, "npm-bin/npm"));
-    let binary = link_into_package(&root, "package-tool", NPM_PACKAGE_DIR).unwrap();
+    let binary = link_into_package(&root, "package-tool", NPM_PACKAGE_DIR);
     write_file(
         &at(&root, "lib/node_modules/@example/other-tool/package.json"),
         "{}",
@@ -1355,6 +1359,8 @@ fn assert_npm_prefix(resolved: &ResolvedMaintenance, prefix: &str) {
     );
 }
 
+// Windows runs no command without an extension, so TS offers no update for this link there.
+#[cfg(unix)]
 #[tokio::test]
 async fn prefers_npm_ownership_over_the_node_keg_the_package_lives_under() {
     let (_dir, root) = temp_dir();
@@ -1362,9 +1368,7 @@ async fn prefers_npm_ownership_over_the_node_keg_the_package_lives_under() {
     let target = at(&keg, &format!("{NPM_PACKAGE_DIR}/bin/package-tool.js"));
     write_executable(&target);
     let link = at(&root, "bin/package-tool");
-    if !symlink(&target, &link) {
-        return;
-    }
+    symlink(&target, &link);
     let services = no_spawn().done();
     let resolved = resolve(&services, &package_tool(), &link, env(&[("PATH", "")])).await;
     assert_npm_prefix(&resolved, &keg);
@@ -1732,6 +1736,8 @@ async fn falls_back_to_the_providers_own_updater_when_no_installer_is_proven() {
 
 #[cfg(unix)]
 mod mise {
+    use pretty_assertions::assert_eq;
+
     use super::*;
 
     #[derive(Clone, Default)]
@@ -2019,7 +2025,7 @@ mod mise {
     async fn updates_an_npm_global_under_mises_node_with_npm_even_when_mise_runs_it() {
         let fixture = Fixture::new(Options::default());
         let prefix = at(&fixture.root, "mise/installs/node/22.0.0");
-        let binary = link_into_package(&prefix, "package-tool", NPM_PACKAGE_DIR).unwrap();
+        let binary = link_into_package(&prefix, "package-tool", NPM_PACKAGE_DIR);
         // mise resolves the npm global through its Node; no `package-tool` tool is installed.
         let services = mise_spawner(&binary, Latest::Empty, json!({})).done();
         let resolver = mise_tool(None, None);
@@ -2111,13 +2117,13 @@ mod mise {
     }
 }
 
+// Windows runs no command without an extension, so TS offers no update for this link there.
+#[cfg(unix)]
 #[tokio::test]
 async fn updates_yarn_global_installs_with_yarn() {
     let (_dir, root) = temp_dir();
     let package_dir = ".config/yarn/global/node_modules/@example/package-tool";
-    let Some(link) = link_into_package(&root, "package-tool", package_dir) else {
-        return;
-    };
+    let link = link_into_package(&root, "package-tool", package_dir);
     let services = no_spawn().done();
     let resolved = resolve(&services, &package_tool(), &link, env(&[("PATH", "")])).await;
     assert_eq!(
@@ -2130,6 +2136,39 @@ async fn updates_yarn_global_installs_with_yarn() {
         targeted.args,
         ["global", "add", "@example/package-tool@2.0.0"]
     );
+}
+
+/// Not in the TS tests, whose links have no extension; the expected values are what the TS returns.
+#[tokio::test]
+async fn windows_updates_a_linked_command_only_when_it_has_an_executable_extension() {
+    for (package_dir, command) in [
+        (
+            ".config/yarn/global/node_modules/@example/package-tool",
+            Some("yarn global add @example/package-tool@latest"),
+        ),
+        (
+            PNPM_PACKAGE_DIR,
+            Some("pnpm add -g @example/package-tool@latest"),
+        ),
+        (NPM_PACKAGE_DIR, None),
+    ] {
+        let (_dir, root) = temp_dir();
+        let target = at(&root, &format!("{package_dir}/bin/package-tool.js"));
+        for extension in ["", ".cmd"] {
+            let link = at(&root, &format!("bin/package-tool{extension}"));
+            write_executable(&link);
+            let services = no_spawn().on("win32").link(&link, &target).done();
+            let resolved = resolve(&services, &package_tool(), &link, env(&[("PATH", "")])).await;
+            if extension.is_empty() {
+                assert_eq!(resolved.capabilities.update, None, "{package_dir}");
+            } else if let Some(command) = command {
+                assert_eq!(update(&resolved).command, command);
+            } else {
+                assert_npm_prefix(&resolved, &root.replace('\\', "/"));
+            }
+            std::fs::remove_file(&link).unwrap();
+        }
+    }
 }
 
 async fn assert_volta(services: &Services, volta_home: &str, shim: &str, owned: bool) {
@@ -2150,6 +2189,8 @@ async fn assert_volta(services: &Services, volta_home: &str, shim: &str, owned: 
     }
 }
 
+// Windows runs no command without an extension, so TS offers no update for this link there.
+#[cfg(unix)]
 #[tokio::test]
 async fn updates_volta_installs_only_when_volta_has_the_package() {
     let (_dir, root) = temp_dir();
@@ -2157,9 +2198,8 @@ async fn updates_volta_installs_only_when_volta_has_the_package() {
     let shim = at(&volta_home, "bin/volta-shim");
     write_executable(&shim);
     let link = at(&volta_home, "bin/package-tool");
-    if symlink(&shim, &link) {
-        assert_volta(&no_spawn().done(), &volta_home, &link, true).await;
-    }
+    symlink(&shim, &link);
+    assert_volta(&no_spawn().done(), &volta_home, &link, true).await;
 }
 
 #[tokio::test]

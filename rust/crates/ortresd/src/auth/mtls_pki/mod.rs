@@ -5,8 +5,10 @@
 use std::net::IpAddr;
 use std::path::Path;
 
+pub mod ensure_local_mtls_pki;
 pub mod issue_mtls_client_certificate;
 pub mod sign_x509_certificate;
+pub mod x509_certificate;
 
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
@@ -39,8 +41,19 @@ pub struct MtlsClientRecord {
     pub fingerprint256: String,
     pub created_at: String,
     pub expires_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    // An explicit null is a damaged registry, not an unrevoked client.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_string"
+    )]
     pub revoked_at: Option<String>,
+}
+
+fn present_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -548,6 +561,9 @@ mod tests {
         assert_eq!(decoded, file);
         assert!(decode_registry_json("{\"version\":2,\"clients\":[]}").is_err());
         assert!(decode_registry_json("not json").is_err());
+        assert!(
+            decode_registry_json(&encoded.replace("\"2026-02-01T00:00:00.000Z\"", "null")).is_err()
+        );
     }
 
     #[test]

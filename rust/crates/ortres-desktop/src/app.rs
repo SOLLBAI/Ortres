@@ -1,0 +1,301 @@
+//! The egui window over [`WindowShell`]: title bar, sidebar, content and right panel.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use eframe::egui::{
+    self, Align, CentralPanel, Color32, FontData, FontDefinitions, FontFamily, Frame, Layout,
+    Margin, Panel, RichText, Stroke, ViewportBuilder, Visuals,
+};
+
+use crate::window_shell::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, Theme, WindowShell, tokens};
+
+const APP_NAME: &str = "Ortres";
+const INITIAL_SIZE: [f32; 2] = [1280.0, 800.0];
+
+// The web app's font stacks, as files the systems ship.
+const UI_FONTS: &[&str] = &[
+    "C:/Windows/Fonts/segoeui.ttf",
+    "/System/Library/Fonts/SFNS.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+];
+const MONO_FONTS: &[&str] = &[
+    "C:/Windows/Fonts/consola.ttf",
+    "/System/Library/Fonts/SFNSMono.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+];
+
+pub fn run() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_title(APP_NAME)
+            .with_inner_size(INITIAL_SIZE)
+            .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        APP_NAME,
+        options,
+        Box::new(|creation| Ok(Box::new(App::new(&creation.egui_ctx)))),
+    )
+}
+
+fn install_font(fonts: &mut FontDefinitions, family: FontFamily, paths: &[&str]) {
+    let Some((path, bytes)) = paths
+        .iter()
+        .find_map(|path| Some((*path, std::fs::read(Path::new(path)).ok()?)))
+    else {
+        return;
+    };
+    fonts
+        .font_data
+        .insert(path.to_string(), Arc::new(FontData::from_owned(bytes)));
+    fonts
+        .families
+        .entry(family)
+        .or_default()
+        .insert(0, path.to_string());
+}
+
+fn color(hex: &str) -> Color32 {
+    Color32::from_hex(hex).unwrap_or(Color32::PLACEHOLDER)
+}
+
+fn visuals(theme: Theme) -> Visuals {
+    let tokens = tokens(theme);
+    let mut visuals = match theme {
+        Theme::Light => Visuals::light(),
+        Theme::Dark => Visuals::dark(),
+    };
+    visuals.override_text_color = Some(color(tokens.foreground));
+    visuals.panel_fill = color(tokens.background);
+    visuals.window_fill = color(tokens.card);
+    visuals.hyperlink_color = color(tokens.accent);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, color(tokens.border));
+    visuals
+}
+
+fn egui_theme(theme: Theme) -> egui::Theme {
+    match theme {
+        Theme::Light => egui::Theme::Light,
+        Theme::Dark => egui::Theme::Dark,
+    }
+}
+
+pub struct App {
+    shell: WindowShell,
+    right_panel_open: bool,
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context) -> Self {
+        let mut fonts = FontDefinitions::default();
+        install_font(&mut fonts, FontFamily::Proportional, UI_FONTS);
+        install_font(&mut fonts, FontFamily::Monospace, MONO_FONTS);
+        ctx.set_fonts(fonts);
+        for theme in [Theme::Light, Theme::Dark] {
+            ctx.set_visuals_of(egui_theme(theme), visuals(theme));
+        }
+        let [width, height] = INITIAL_SIZE;
+        let mut shell = WindowShell::new(Theme::Light, width, height);
+        shell.set_theme_choice(None, ctx.system_theme() == Some(egui::Theme::Dark));
+        shell.set_right_panel_open(false);
+        ctx.set_theme(egui_theme(shell.theme()));
+        Self {
+            shell,
+            right_panel_open: false,
+        }
+    }
+
+    fn title_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_centered(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .selectable_label(self.right_panel_open, "Panel")
+                    .on_hover_text("Toggle right panel")
+                    .clicked()
+                {
+                    self.right_panel_open = !self.right_panel_open;
+                    self.shell.set_right_panel_open(self.right_panel_open);
+                }
+                let label = match self.shell.theme() {
+                    Theme::Light => "Dark",
+                    Theme::Dark => "Light",
+                };
+                if ui.button(label).on_hover_text("Toggle theme").clicked() {
+                    self.shell.toggle_theme();
+                    ui.ctx().set_theme(egui_theme(self.shell.theme()));
+                }
+            });
+        });
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        if let Some(system) = ui.ctx().system_theme() {
+            self.shell.set_system_theme(system == egui::Theme::Dark);
+            ui.ctx().set_theme(egui_theme(self.shell.theme()));
+        }
+        let size = ui.max_rect().size();
+        self.shell.resize(size.x, size.y);
+        let layout = self.shell.layout();
+        let tokens = self.shell.tokens();
+        let background = Frame::new()
+            .fill(color(tokens.background))
+            .inner_margin(Margin::same(12));
+        let side = background.fill(color(tokens.card));
+
+        Panel::top("title-bar")
+            .exact_size(layout.titlebar_height)
+            .frame(side.inner_margin(Margin::symmetric(12, 0)))
+            .show(ui, |ui| self.title_bar(ui));
+        Panel::left("sidebar")
+            .exact_size(layout.sidebar.width)
+            .resizable(false)
+            .frame(side)
+            .show(ui, |ui| {
+                ui.label(RichText::new("Projects").color(color(tokens.muted)).small());
+            });
+        if let Some(panel) = layout.right_panel {
+            Panel::right("right-panel")
+                .exact_size(panel.width)
+                .resizable(false)
+                .frame(side)
+                .show(ui, |_ui| {});
+        }
+        CentralPanel::default().frame(background).show(ui, |ui| {
+            ui.centered_and_justified(|ui| {
+                ui.label(RichText::new("Not connected to a server").color(color(tokens.muted)));
+            });
+        });
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2, ViewportId};
+
+    fn frame(ctx: &egui::Context, app: &mut App) -> egui::FullOutput {
+        frame_with(ctx, app, Vec::new())
+    }
+
+    fn frame_with(ctx: &egui::Context, app: &mut App, events: Vec<Event>) -> egui::FullOutput {
+        let input = RawInput {
+            events,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.show(ui));
+        output.textures_delta.clear();
+        output
+    }
+
+    #[test]
+    fn stops_repainting_when_nothing_changes() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        for _ in 0..5 {
+            frame(&ctx, &mut app);
+        }
+        let output = frame(&ctx, &mut app);
+        let delay = output.viewport_output[&ViewportId::ROOT].repaint_delay;
+        assert_eq!(delay, Duration::MAX);
+    }
+
+    #[test]
+    fn every_theme_color_is_a_valid_hex_value() {
+        for theme in [Theme::Light, Theme::Dark] {
+            let tokens = tokens(theme);
+            for hex in [
+                tokens.background,
+                tokens.foreground,
+                tokens.card,
+                tokens.border,
+                tokens.muted,
+                tokens.accent,
+            ] {
+                assert!(Color32::from_hex(hex).is_ok(), "{hex}");
+            }
+        }
+    }
+
+    #[test]
+    fn sidebar_fills_the_height_below_the_title_bar() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        frame(&ctx, &mut app);
+        let output = frame(&ctx, &mut app);
+        let card = color(app.shell.tokens().card);
+        let sidebar = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.fill == card && rect.rect.top() > 0.0 => {
+                    Some(rect.rect)
+                }
+                _ => None,
+            });
+        let sidebar = sidebar.expect("sidebar");
+        // The separator line takes the last point of the width.
+        assert_eq!((sidebar.width(), sidebar.bottom()), (263.0, 800.0));
+    }
+
+    fn click_text(ctx: &egui::Context, app: &mut App, text: &str) {
+        let output = frame(ctx, app);
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(shape) if shape.galley.text() == text => {
+                    Some(shape.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("text on screen");
+        for pressed in [true, false] {
+            let button = Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame_with(ctx, app, vec![Event::PointerMoved(pos), button]);
+        }
+    }
+
+    #[test]
+    fn title_bar_buttons_toggle_the_theme_and_the_right_panel() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        frame(&ctx, &mut app);
+        assert_eq!(app.shell.theme(), Theme::Light);
+        click_text(&ctx, &mut app, "Dark");
+        assert_eq!(app.shell.theme(), Theme::Dark);
+        assert_eq!(ctx.theme(), egui::Theme::Dark);
+        click_text(&ctx, &mut app, "Light");
+        assert_eq!(app.shell.theme(), Theme::Light);
+        click_text(&ctx, &mut app, "Panel");
+        assert!(app.shell.layout().right_panel.is_some());
+        click_text(&ctx, &mut app, "Panel");
+        assert!(app.shell.layout().right_panel.is_none());
+    }
+
+    #[test]
+    fn draws_vietnamese_with_real_glyphs() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        frame(&ctx, &mut app);
+        let text = "Tiếng Việt: đường, ơ, ư, ữ, ặ, ỹ";
+        let font = egui::FontId::proportional(14.0);
+        assert!(ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, text)));
+    }
+}
