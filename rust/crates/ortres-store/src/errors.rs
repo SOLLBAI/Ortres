@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// `PersistenceErrorCorrelation`: one optional correlation field per union member.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,6 +170,22 @@ pub fn to_persistence_sql_error(
     }
 }
 
+/// A failed statement as node:sqlite throws it.
+pub fn sqlite_error_cause(error: &rusqlite::Error) -> Value {
+    match error {
+        rusqlite::Error::SqliteFailure(failure, message) => {
+            let errcode = failure.extended_code.get();
+            let errstr = rusqlite::ffi::code_to_str(errcode);
+            json!({
+                "message": message.as_deref().unwrap_or(errstr),
+                "errcode": errcode,
+                "errstr": errstr,
+            })
+        }
+        error => json!({ "message": error.to_string() }),
+    }
+}
+
 /// `toPersistenceDecodeError(operation)(cause)`.
 pub fn to_persistence_decode_error(
     operation: &str,
@@ -194,7 +210,6 @@ mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
     use rusqlite::Connection;
-    use serde_json::json;
 
     #[test]
     fn names_a_real_sqlite_condition_without_copying_query_data() {

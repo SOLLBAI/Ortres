@@ -27,21 +27,54 @@ use crate::event_store::{
 /// The untyped failure these effects end with; the service wraps it in `EventSinkWriteError`.
 pub type WriteCause = Box<dyn Error + Send + Sync>;
 
+/// What a committed write announces. Plain data, so a provider batch can hold it back until its own
+/// commit.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Publication {
+    pub cancelled_effect_ids: Vec<String>,
+    /// How many effects the write queued.
+    pub effect_count: usize,
+    pub stored_events: Vec<OrchestrationV2StoredEvent>,
+    pub project_event: Option<ApplicationProjectEvent>,
+}
+
+impl Publication {
+    pub async fn deliver(
+        self,
+        effect_outbox: &dyn EffectOutboxV2Shape,
+        event_store: &dyn EventStoreV2Shape,
+    ) {
+        if !self.cancelled_effect_ids.is_empty() {
+            effect_outbox
+                .signal_cancellations(self.cancelled_effect_ids)
+                .await;
+        }
+        if self.effect_count > 0 {
+            effect_outbox
+                .notify_available(Some(self.effect_count as u64))
+                .await;
+        }
+        let events: Vec<_> = self
+            .stored_events
+            .into_iter()
+            .chain(self.project_event)
+            .collect();
+        if !events.is_empty() {
+            event_store.publish_committed(events).await;
+        }
+    }
+}
+
 /// What these effects use from the rest of `layerBase`.
 pub trait EventSinkContext: Send + Sync {
-    /// Runs `transaction` in one SQL transaction, then `publish` with its result, in commit order.
-    /// Waits only for queued provider snapshots of `thread_ids`.
-    fn commit_then_publish<T, Transaction, Publish, Published>(
+    /// Runs `transaction` in one SQL transaction, then delivers the publication of its result, in
+    /// commit order. Waits only for queued provider snapshots of `thread_ids`.
+    fn commit_then_publish<T: Send>(
         &self,
         thread_ids: Vec<String>,
-        transaction: Transaction,
-        publish: Publish,
-    ) -> impl Future<Output = Result<T, WriteCause>> + Send
-    where
-        T: Clone + Send + Sync,
-        Transaction: Future<Output = Result<T, WriteCause>> + Send,
-        Publish: FnOnce(T) -> Published + Send,
-        Published: Future<Output = ()> + Send;
+        transaction: impl Future<Output = Result<T, WriteCause>> + Send,
+        publication: impl FnOnce(&T) -> Publication + Send,
+    ) -> impl Future<Output = Result<T, WriteCause>> + Send;
 
     /// `sql.withTransaction`.
     fn with_transaction<T: Send>(
@@ -72,11 +105,6 @@ pub trait EventSinkContext: Send + Sync {
         events: Vec<OrchestrationV2DomainEvent>,
         includes_run: impl Fn(&str) -> bool + Send + Sync,
     ) -> impl Future<Output = Result<Vec<OrchestrationV2DomainEvent>, WriteCause>> + Send;
-
-    fn publish_stored_events(
-        &self,
-        events: Vec<OrchestrationV2StoredEvent>,
-    ) -> impl Future<Output = ()> + Send;
 
     /// `ProjectStore.apply`.
     fn apply_project_event(
@@ -200,6 +228,15 @@ pub struct CommitRejectedCommandInput {
     pub error: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommitRejectedProjectCommandInput {
+    pub command_id: String,
+    pub project_id: String,
+    pub command_type: String,
+    pub rejected_at: String,
+    pub error: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct CommitProjectCommandInput {
     pub command_id: String,
@@ -216,7 +253,6 @@ pub struct CommitProjectCommandResult {
 }
 
 /// `commitCommandEffect`'s transaction result.
-#[derive(Clone)]
 struct CommandCommit {
     receipt: CommandReceiptV2,
     stored_events: Vec<OrchestrationV2StoredEvent>,
@@ -283,19 +319,6 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
         Ok(stored_events)
     }
 
-    async fn notify_and_publish(
-        &self,
-        effect_count: usize,
-        stored_events: Vec<OrchestrationV2StoredEvent>,
-    ) {
-        if effect_count > 0 {
-            self.effect_outbox
-                .notify_available(Some(effect_count as u64))
-                .await;
-        }
-        self.context.publish_stored_events(stored_events).await;
-    }
-
     fn native_thread_owned(&self, imported: &UnlessNativeThreadOwned) -> Result<bool, WriteCause> {
         let Some(native_thread_ref) = &imported.native_thread_ref else {
             return Ok(false);
@@ -355,7 +378,11 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
                     self.effect_outbox.enqueue(input.effects).await?;
                     Ok(committed)
                 },
-                |committed| self.notify_and_publish(effect_count, committed),
+                |committed: &Vec<OrchestrationV2StoredEvent>| Publication {
+                    effect_count,
+                    stored_events: committed.clone(),
+                    ..Default::default()
+                },
             )
             .await
     }
@@ -430,11 +457,10 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
                         stored_events,
                     })
                 },
-                |result: ConditionalWriteResult| async move {
-                    if result.committed {
-                        self.notify_and_publish(effect_count, result.stored_events)
-                            .await;
-                    }
+                |result: &ConditionalWriteResult| Publication {
+                    effect_count: if result.committed { effect_count } else { 0 },
+                    stored_events: result.stored_events.clone(),
+                    ..Default::default()
                 },
             )
             .await
@@ -463,12 +489,9 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
                         stored_events,
                     })
                 },
-                |result: ConditionalWriteResult| async move {
-                    if result.committed {
-                        self.context
-                            .publish_stored_events(result.stored_events)
-                            .await;
-                    }
+                |result: &ConditionalWriteResult| Publication {
+                    stored_events: result.stored_events.clone(),
+                    ..Default::default()
                 },
             )
             .await
@@ -746,14 +769,15 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
             .commit_then_publish(
                 thread_ids,
                 self.commit_command_transaction(input),
-                |result: CommandCommit| async move {
-                    self.effect_outbox
-                        .signal_cancellations(result.cancelled_effect_ids)
-                        .await;
-                    if result.committed {
-                        self.notify_and_publish(effect_count, result.stored_events)
-                            .await;
-                    }
+                |result: &CommandCommit| Publication {
+                    cancelled_effect_ids: result.cancelled_effect_ids.clone(),
+                    effect_count: if result.committed { effect_count } else { 0 },
+                    stored_events: if result.committed {
+                        result.stored_events.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    project_event: None,
                 },
             )
             .await?;
@@ -795,7 +819,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
     }
 
     /// `existingProjectReceipt`.
-    pub(super) fn existing_project_receipt(
+    fn existing_project_receipt(
         &self,
         command_id: &str,
     ) -> Result<ProjectCommandReceiptV2, WriteCause> {
@@ -839,10 +863,9 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
                     })?;
                     Ok((receipt, Some(event)))
                 },
-                |(_, event): (_, Option<ApplicationProjectEvent>)| async move {
-                    if let Some(event) = event {
-                        self.event_store.publish_committed(vec![event]).await;
-                    }
+                |(_, event): &(_, Option<ApplicationProjectEvent>)| Publication {
+                    project_event: event.clone(),
+                    ..Default::default()
                 },
             )
             .await?;
@@ -850,6 +873,35 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
             receipt,
             committed: event.is_some(),
         })
+    }
+
+    /// `commitRejectedProjectCommandEffect`.
+    pub async fn commit_rejected_project_command_effect(
+        &self,
+        input: CommitRejectedProjectCommandInput,
+    ) -> Result<ProjectCommandReceiptV2, WriteCause> {
+        self.context
+            .with_transaction(async {
+                let sequence = self.event_store.latest_application_sequence().await?;
+                let receipt = ProjectCommandReceiptV2 {
+                    command_id: input.command_id,
+                    project_id: input.project_id,
+                    command_type: input.command_type,
+                    accepted_at: input.rejected_at,
+                    result_sequence: receipt_sequence(sequence),
+                    status: CommandReceiptV2Status::Rejected,
+                    error: Some(input.error),
+                };
+                let inserted = self.receipts(|receipts| {
+                    receipts.insert_if_absent(&AnyCommandReceiptV2::Project(receipt.clone()))
+                })?;
+                if inserted {
+                    Ok(receipt)
+                } else {
+                    self.existing_project_receipt(&receipt.command_id)
+                }
+            })
+            .await
     }
 }
 
@@ -951,7 +1003,7 @@ mod tests {
         }
 
         fn publish_committed(&self, events: Vec<Value>) -> BoxFuture<'static, ()> {
-            self.call(format!("publish-project:{}", events.len()));
+            self.call(format!("publish:{}", events.len()));
             Box::pin(async {})
         }
     }
@@ -1045,21 +1097,18 @@ mod tests {
     }
 
     impl EventSinkContext for TestContext {
-        async fn commit_then_publish<T, Transaction, Publish, Published>(
+        async fn commit_then_publish<T: Send>(
             &self,
             thread_ids: Vec<String>,
-            transaction: Transaction,
-            publish: Publish,
-        ) -> Result<T, WriteCause>
-        where
-            T: Clone + Send + Sync,
-            Transaction: Future<Output = Result<T, WriteCause>> + Send,
-            Publish: FnOnce(T) -> Published + Send,
-            Published: Future<Output = ()> + Send,
-        {
+            transaction: impl Future<Output = Result<T, WriteCause>> + Send,
+            publication: impl FnOnce(&T) -> Publication + Send,
+        ) -> Result<T, WriteCause> {
             self.world.call(format!("commit:{}", thread_ids.join(",")));
             let committed = self.with_transaction(transaction).await?;
-            publish(committed.clone()).await;
+            let event_store = layer_base(Arc::new(self.world.clone()));
+            publication(&committed)
+                .deliver(&self.world, &event_store)
+                .await;
             Ok(committed)
         }
 
@@ -1112,10 +1161,6 @@ mod tests {
                 includes_run("other")
             ));
             Ok(events)
-        }
-
-        async fn publish_stored_events(&self, events: Vec<Value>) {
-            self.world.call(format!("publish:{}", events.len()));
         }
 
         async fn apply_project_event(&self, _: &Value) -> Result<(), WriteCause> {
@@ -1275,7 +1320,7 @@ mod tests {
         assert!(!replayed.committed);
         assert_eq!(replayed.receipt, committed.receipt);
         assert_eq!(replayed.stored_events, committed.stored_events);
-        assert_eq!(world.take_calls(), ["commit:thread,thread", "signal:0"]);
+        assert_eq!(world.take_calls(), ["commit:thread,thread"]);
     }
 
     #[tokio::test]
@@ -1478,7 +1523,7 @@ mod tests {
         assert_eq!(first.receipt.result_sequence, 1);
         assert_eq!(
             world.take_calls(),
-            ["commit:", "apply-project", "publish-project:1"]
+            ["commit:", "apply-project", "publish:1"]
         );
         let replayed = sink
             .commit_project_command_effect(input.clone())
@@ -1501,5 +1546,26 @@ mod tests {
             error.unwrap_err().to_string(),
             "Command thread-command was already used by a thread command."
         );
+    }
+
+    #[tokio::test]
+    async fn keeps_the_first_receipt_of_a_rejected_project_command() {
+        let (sink, _) = sink();
+        let mut input = CommitRejectedProjectCommandInput {
+            command_id: "command".to_owned(),
+            project_id: "project".to_owned(),
+            command_type: "project.create".to_owned(),
+            rejected_at: NOW.to_owned(),
+            error: "first".to_owned(),
+        };
+        let first = sink
+            .commit_rejected_project_command_effect(input.clone())
+            .await
+            .unwrap();
+        assert_eq!(first.status, CommandReceiptV2Status::Rejected);
+        assert_eq!(first.error.as_deref(), Some("first"));
+        input.error = "second".to_owned();
+        let second = sink.commit_rejected_project_command_effect(input).await;
+        assert_eq!(second.unwrap(), first);
     }
 }

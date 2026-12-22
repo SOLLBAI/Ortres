@@ -17,9 +17,11 @@ use serde_json::{Value, json};
 use crate::domain_event::THREAD_PAYLOAD_EVENT_TYPES;
 use crate::message_search_index::readable_search_text;
 use crate::projection_provider_payloads::{provider_thread, provider_turn};
+use crate::projection_run_payloads::subagent;
 use crate::thread_payload::app_thread;
 use crate::thread_projection_window::is_inline_work_output;
 use crate::thread_pull_requests::{ChangeRequestHosts, updated_thread_pull_requests};
+use crate::turn_item_payload::{D, turn_item};
 
 pub const ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION: i64 = 2;
 
@@ -86,6 +88,54 @@ impl fmt::Display for ProjectionStoreApplyEventError {
 }
 
 impl std::error::Error for ProjectionStoreApplyEventError {}
+
+fn encode_payload(payload: &Value, codec: fn(&Value) -> D) -> Option<String> {
+    js_json::stringify(&codec(payload).ok()?).ok()
+}
+
+/// `encodeProviderThreadPayload`. `None` for a payload its schema refuses.
+pub fn encode_provider_thread_payload(payload: &Value) -> Option<String> {
+    encode_payload(payload, provider_thread)
+}
+
+/// `encodeTurnItemPayload`.
+pub fn encode_turn_item_payload(payload: &Value) -> Option<String> {
+    encode_payload(payload, turn_item)
+}
+
+/// `encodeSubagentPayload`.
+pub fn encode_subagent_payload(payload: &Value) -> Option<String> {
+    encode_payload(payload, subagent)
+}
+
+/// `recordProjectedSequence` (`EventSink.ts`).
+pub fn record_projected_sequence(
+    connection: &Connection,
+    sequence: i64,
+    now: &str,
+) -> rusqlite::Result<()> {
+    connection
+        .prepare_cached(
+            "INSERT INTO orchestration_v2_projection_metadata (
+               projection_name,
+               schema_version,
+               last_sequence,
+               updated_at
+             )
+             VALUES ('thread-projections', ?1, ?2, ?3)
+             ON CONFLICT(projection_name)
+             DO UPDATE SET
+               schema_version = excluded.schema_version,
+               last_sequence = excluded.last_sequence,
+               updated_at = excluded.updated_at",
+        )?
+        .execute(params![
+            ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+            sequence,
+            now
+        ])?;
+    Ok(())
+}
 
 type Applied<T = ()> = Result<T, ApplyCause>;
 
@@ -786,7 +836,7 @@ fn existing_payload(
     connection: &Connection,
     sql: &str,
     next: &Value,
-    codec: fn(&Value) -> crate::turn_item_payload::D,
+    codec: fn(&Value) -> D,
 ) -> Applied<Option<Value>> {
     let id = text(next, "id");
     let Some(stored) = stored_payload(connection, sql, id)? else {

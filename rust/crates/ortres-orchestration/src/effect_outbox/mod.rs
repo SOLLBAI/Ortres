@@ -1,16 +1,19 @@
 #![allow(dead_code)]
 
-//! Port of `apps/server/src/orchestration-v2/EffectOutbox.ts` lines 1–300.
+//! `apps/server/src/orchestration-v2/EffectOutbox.ts`: types here, SQL in [`sql`].
 
 pub mod row_to_effect;
+pub mod sql;
 
 use std::future::Future;
 use std::pin::Pin;
 
+use ortres_shared::js_json;
+use ortres_store::model_selection::normalize_model_selection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The 17 request shapes of `OrchestrationEffectRequestV2`, tagged by `type`.
+/// The 18 request shapes of `OrchestrationEffectRequestV2`, tagged by `type`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum OrchestrationEffectRequestV2 {
@@ -30,6 +33,11 @@ pub enum OrchestrationEffectRequestV2 {
         detail: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         revoke_mcp_credential: Option<bool>,
+    },
+    #[serde(rename = "provider-thread.delete-native", rename_all = "camelCase")]
+    ProviderThreadDeleteNative {
+        provider_instance_id: String,
+        native_thread_id: String,
     },
     #[serde(
         rename = "provider-session.apply-model-selection",
@@ -118,9 +126,10 @@ pub enum OrchestrationEffectRequestV2 {
     },
 }
 
-pub const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS: [&str; 10] = [
+pub const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS: [&str; 11] = [
     "provider-runtime.continue",
     "provider-session.detach",
+    "provider-thread.delete-native",
     "provider-thread.rollback",
     "checkpoint.capture",
     "scheduled-tasks.cleanup",
@@ -320,7 +329,28 @@ pub struct EffectRow {
 
 /// `encodeRequest`: `Schema.encodeSync(Schema.fromJsonString(OrchestrationEffectRequestV2))`.
 pub fn encode_request(request: &OrchestrationEffectRequestV2) -> Result<String, serde_json::Error> {
-    serde_json::to_string(request)
+    let mut encoded = serde_json::to_value(request)?;
+    if let Some(model_selection) = encoded.get_mut("modelSelection") {
+        *model_selection = normalize_model_selection(model_selection)
+            .ok_or_else(|| serde::ser::Error::custom("Invalid model selection."))?;
+    }
+    // The fields kept as JSON, in schema order.
+    for (field, keys) in [
+        ("subagent", ["id", "nativeTaskId"]),
+        (
+            "sessionTransition",
+            ["type", "replacementProviderSessionId"],
+        ),
+        ("kind", ["type", "messageId"]),
+    ] {
+        if let Some(Value::Object(value)) = encoded.get_mut(field) {
+            *value = keys
+                .into_iter()
+                .filter_map(|key| value.remove_entry(key))
+                .collect();
+        }
+    }
+    js_json::stringify(&encoded)
 }
 
 /// `decodeRequest`: `Schema.decodeUnknownEffect(Schema.fromJsonString(OrchestrationEffectRequestV2))`.
@@ -343,6 +373,7 @@ mod tests {
             [
                 "provider-runtime.continue",
                 "provider-session.detach",
+                "provider-thread.delete-native",
                 "provider-thread.rollback",
                 "checkpoint.capture",
                 "scheduled-tasks.cleanup",
@@ -427,11 +458,12 @@ mod tests {
         let samples = [
             json!({"type": "provider-runtime.continue", "sourceRunId": "run-1", "processLossCount": 2, "cause": "provider_exit"}),
             json!({"type": "provider-session.detach", "providerSessionId": "ps-1", "detail": "bye", "revokeMcpCredential": true}),
-            json!({"type": "provider-session.apply-model-selection", "providerSessionId": "ps-1", "providerThreadId": "pt-1", "modelSelection": {"model": "m"}}),
+            json!({"type": "provider-thread.delete-native", "providerInstanceId": "codex", "nativeThreadId": "n1"}),
+            json!({"type": "provider-session.apply-model-selection", "providerSessionId": "ps-1", "providerThreadId": "pt-1", "modelSelection": {"instanceId": "codex", "model": "m"}}),
             json!({"type": "provider-session.apply-thread-title", "title": "Title"}),
             json!({"type": "provider-turn.start", "runId": "run-1"}),
             json!({"type": "provider-turn.interrupt", "providerSessionId": "ps-1", "providerThreadId": "pt-1", "providerTurnId": "turn-1", "subagent": {"id": "n1", "nativeTaskId": "t1"}}),
-            json!({"type": "provider-turn.steer", "providerSessionId": "ps-1", "providerThreadId": "pt-1", "providerTurnId": "turn-1", "messageId": "m1", "modelSelection": {"model": "m"}, "steerFollowUpAfterRunOrdinal": 3}),
+            json!({"type": "provider-turn.steer", "providerSessionId": "ps-1", "providerThreadId": "pt-1", "providerTurnId": "turn-1", "messageId": "m1", "modelSelection": {"instanceId": "codex", "model": "m"}, "steerFollowUpAfterRunOrdinal": 3}),
             json!({"type": "provider-turn.restart", "providerSessionId": "ps-1", "providerThreadId": "pt-1", "providerTurnId": "turn-1", "interruptedAttemptId": "a1", "runId": "run-1", "sessionTransition": {"type": "replace", "replacementProviderSessionId": "ps-2"}}),
             json!({"type": "runtime-request.respond", "providerSessionId": "ps-1", "requestId": "r1", "decision": "approve", "feedback": "ok", "answers": {"q": "a"}}),
             json!({"type": "provider-thread.rollback", "restoreFiles": true, "providerThreadId": "pt-1", "checkpointId": "c1", "scopeId": "s1"}),
@@ -443,7 +475,7 @@ mod tests {
             json!({"type": "thread-title.generate", "kind": {"type": "initial", "messageId": "m1"}}),
             json!({"type": "delegated-tasks.stop", "reason": "stopped"}),
         ];
-        assert_eq!(samples.len(), 17);
+        assert_eq!(samples.len(), 18);
         for sample in samples {
             let encoded = serde_json::to_string(&sample).expect("encode sample");
             let decoded = decode_request(&encoded).expect("decode request");
