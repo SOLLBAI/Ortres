@@ -24,6 +24,8 @@
 //! registrations, agent-start/skill/service-tier/instruction/permission hooks)
 //! is carried verbatim.
 
+pub mod follows_public_tool;
+
 use serde_json::Value;
 
 pub const PI_T3_MCP_EXTENSION_FILENAME: &str = "pi-t3-mcp-extension.ts";

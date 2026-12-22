@@ -22,6 +22,9 @@
 //! The `@opencode-ai/sdk/v2` client is external; the slice carries the
 //! request/error surface over injected callables with the same shapes.
 
+pub mod resolve_open_code_variant;
+pub mod squashed;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::time::Duration;
@@ -377,7 +380,7 @@ pub fn parse_open_code_model_slug(slug: Option<&str>) -> Option<ParsedOpenCodeMo
 }
 
 /// `DEFAULT_VARIANT_CHOICE_ID` selection value (`openCodeVariant`, lines 398–401).
-pub const DEFAULT_VARIANT_CHOICE_ID: &str = "default";
+pub const DEFAULT_VARIANT_CHOICE_ID: &str = "t3:default";
 
 /// `openCodeVariant` (lines 398–401).
 pub fn open_code_variant(variant: Option<&str>) -> Option<String> {
