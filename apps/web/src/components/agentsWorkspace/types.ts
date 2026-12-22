@@ -112,6 +112,22 @@ export interface WorkspaceEdge {
  */
 export type ManagerInvolvement = "low" | "balanced" | "high";
 
+/** One short instruction the user set for the whole team. */
+export interface TeamRule {
+  readonly id: string;
+  readonly text: string;
+  /** The member that added it when the user asked in the chat; absent when typed in the panel. */
+  readonly addedBy?: string;
+}
+
+/** A Markdown file of rules: sent in full to every member, or by name for them to open. */
+export interface TeamRuleFile {
+  readonly id: string;
+  readonly name: string;
+  readonly content: string;
+  readonly sending: "always" | "when-needed";
+}
+
 export interface WorkspaceGroup {
   readonly id: string;
   readonly name: string;
@@ -157,6 +173,11 @@ export interface WorkspaceGroup {
   }>;
   /** A manager's plan or workflow waits for the user's approval before it is applied. */
   readonly requireApproval?: boolean;
+  /** The user's rules for this team, sent to every member (see teamUserRules). */
+  readonly rules?: ReadonlyArray<TeamRule>;
+  readonly ruleFiles?: ReadonlyArray<TeamRuleFile>;
+  /** False stops members from adding rules, even when asked in the chat. */
+  readonly rulesFromChat?: boolean;
   readonly favorite?: boolean;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
   readonly avatar?: string | undefined;
@@ -294,6 +315,8 @@ export interface WorkspaceMessage {
   readonly visibility?: "group" | "session";
   /** The ```mermaid workflow in this answer was applied to the team when it arrived. */
   readonly workflowApplied?: boolean;
+  /** The team rule this system line announces, so the chat can undo or edit it. */
+  readonly ruleId?: string;
   /** Waiting, with the user's other messages to the same agent, to be sent as one request. */
   readonly pending?: boolean;
 }

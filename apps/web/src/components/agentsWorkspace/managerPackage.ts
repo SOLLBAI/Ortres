@@ -71,6 +71,23 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   defaultExecutionMode: null,
 };
 
+/**
+ * When the manager checks with the user, as one choice. "Ask me first" also holds its plans and
+ * workflows for approval; a team saved with approval on shows as that choice.
+ */
+export function plansPolicy(
+  settings: Pick<WorkspaceGroup, "decidePolicy" | "requireApproval">,
+): DeputyDecisionPolicy {
+  return settings.requireApproval === true
+    ? "ask"
+    : (settings.decidePolicy ?? MANAGER_DEFAULTS.decidePolicy);
+}
+
+export const plansPatch = (decidePolicy: DeputyDecisionPolicy) => ({
+  decidePolicy,
+  requireApproval: decidePolicy === "ask",
+});
+
 export const MANAGER_WAKE_DELAY_CHOICES: ReadonlyArray<number> = [0, 15, 30, 60];
 
 /** The team's wait before a member's reply wakes the manager (see managerWakeDelaySeconds). */

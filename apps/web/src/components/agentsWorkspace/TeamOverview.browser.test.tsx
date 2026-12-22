@@ -34,7 +34,6 @@ function overview(
       agent={null}
       members={[]}
       leader={null}
-      edges={[]}
       tasks={[]}
       events={[]}
       providerOptions={[]}
@@ -49,9 +48,28 @@ function overview(
   );
 }
 
+function RulesHarness() {
+  const [current, setCurrent] = useState<WorkspaceGroup>({ ...group, ownerIsUser: true });
+  return (
+    <TeamOverview
+      group={current}
+      agent={null}
+      members={[]}
+      leader={null}
+      tasks={[]}
+      events={[]}
+      providerOptions={[]}
+      onOpenAgent={onOpenAgent}
+      onClose={() => {}}
+      onUpdateAgent={() => {}}
+      onUpdateRules={(update) => setCurrent((team) => ({ ...team, ...update(team) }))}
+    />
+  );
+}
+
 describe("team overview", () => {
-  it("changes common settings in the Settings tab and opens the window for the rest", async () => {
-    await page.viewport(1280, 800);
+  it("asks two separate questions about permissions and opens the settings window", async () => {
+    await page.viewport(1280, 1000);
     const onUpdateGroup = vi.fn();
     const onOpenSettings = vi.fn();
     const onDissolveTeam = vi.fn();
@@ -61,7 +79,6 @@ describe("team overview", () => {
         agent={null}
         members={[]}
         leader={null}
-        edges={[]}
         tasks={[]}
         events={[]}
         providerOptions={[]}
@@ -71,28 +88,74 @@ describe("team overview", () => {
         onUpdateGroup={onUpdateGroup}
         onOpenSettings={onOpenSettings}
         onDissolveTeam={onDissolveTeam}
+        access={{
+          value: "autonomous",
+          memberCount: 2,
+          environmentId: "environment-1",
+          onChange: () => {},
+        }}
       />,
     );
 
-    // Deleting the team is not one click away while looking at its members.
-    expect(screen.getByRole("button", { name: "Delete team" }).query()).toBeNull();
-    await userEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    await expect.element(screen.getByText("What members can do without asking")).toBeVisible();
+    expect(screen.getByText("Require my approval").query()).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: "Manager mode: Ask when unsure" }));
     await userEvent.click(page.getByRole("menuitemradio", { name: /^Ask me first/ }));
-    expect(onUpdateGroup).toHaveBeenLastCalledWith("team-1", { decidePolicy: "ask" });
+    expect(onUpdateGroup).toHaveBeenLastCalledWith("team-1", {
+      decidePolicy: "ask",
+      requireApproval: true,
+    });
 
-    await userEvent.click(screen.getByRole("button", { name: "Rounds: Up to 6" }));
-    await userEvent.click(page.getByRole("menuitemradio", { name: "Up to 10" }));
-    expect(onUpdateGroup).toHaveBeenLastCalledWith("team-1", { handoffLimit: 10 });
-
-    await userEvent.click(screen.getByRole("switch", { name: "Require my approval" }));
-    expect(onUpdateGroup).toHaveBeenLastCalledWith("team-1", { requireApproval: true });
-
-    await userEvent.click(screen.getByRole("button", { name: "All settings" }));
+    await userEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
     await userEvent.click(screen.getByRole("button", { name: "Delete team" }));
     expect(onDissolveTeam).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds, edits and removes rules on the Rules page", async () => {
+    await page.viewport(1280, 1000);
+    await using screen = await render(<RulesHarness />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Rules", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Add a rule" }));
+    await userEvent.fill(screen.getByRole("textbox", { name: "Rule" }), "Reply in Vietnamese");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.fill(screen.getByRole("textbox", { name: "Rule" }), "reply in vietnamese");
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("The team already has this rule.");
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit rule 1" }));
+    await userEvent.fill(screen.getByRole("textbox", { name: "Rule" }), "Reply in English");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Reply in English")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Back to team" }));
+    await expect.element(screen.getByText("Rules (1)")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Rules (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove rule 1" }));
+    await expect.element(screen.getByText(/Give the team its first rule/)).toBeVisible();
+  });
+
+  it("uploads a Markdown rule file and refuses anything else", async () => {
+    await page.viewport(1280, 1000);
+    await using screen = await render(<RulesHarness />);
+    await userEvent.click(screen.getByRole("button", { name: "Rules", exact: true }));
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    await userEvent.upload(input, [
+      new File(["# Style\nUse tabs."], "style.md", { type: "text/markdown" }),
+      new File(["x"], "photo.png", { type: "image/png" }),
+    ]);
+
+    await expect.element(screen.getByText("style.md")).toBeVisible();
+    await expect.element(screen.getByText("Always sent")).toBeVisible();
+    expect(screen.getByText("photo.png", { exact: true }).query()).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for style.md" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Read when needed" }));
+    await expect.element(screen.getByText("Read when needed")).toBeVisible();
   });
 
   it("adds an agent inside the panel and returns to the members", async () => {
@@ -104,7 +167,6 @@ describe("team overview", () => {
         agent={null}
         members={[createAgent({ name: "Member", groupId: "team-1" })]}
         leader={null}
-        edges={[]}
         tasks={[]}
         events={[]}
         providerOptions={[]}
@@ -138,7 +200,6 @@ describe("failed members filter (#956)", () => {
           createAgent({ name: "Healthy Member", status: "idle", groupId: "team-1" }),
         ]}
         leader={null}
-        edges={[]}
         tasks={[]}
         events={[]}
         providerOptions={[]}
@@ -211,7 +272,6 @@ describe("edit team", () => {
         members={[]}
         leader={null}
         teams={teams}
-        edges={[]}
         tasks={[]}
         events={[]}
         providerOptions={[]}
@@ -310,7 +370,6 @@ describe("team manager", () => {
         agent={null}
         members={[manager, other]}
         leader={manager}
-        edges={[]}
         tasks={[]}
         events={[]}
         providerOptions={[]}
@@ -339,7 +398,6 @@ describe("team manager", () => {
         agent={null}
         members={[manager, other]}
         leader={manager}
-        edges={[]}
         tasks={[]}
         events={[]}
         providerOptions={[]}
@@ -371,7 +429,6 @@ describe("team manager", () => {
         agent={null}
         members={[manager, other]}
         leader={manager}
-        edges={[]}
         tasks={[]}
         events={[]}
         providerOptions={[]}
@@ -396,7 +453,6 @@ describe("team manager", () => {
         agent={null}
         members={[manager, other]}
         leader={manager}
-        edges={[]}
         tasks={[]}
         events={[]}
         providerOptions={[]}
@@ -432,7 +488,6 @@ describe("member actions", () => {
         agent={null}
         members={[manager, other]}
         leader={manager}
-        edges={[]}
         tasks={[]}
         events={[]}
         providerOptions={[]}
@@ -472,7 +527,6 @@ describe("member actions", () => {
         agent={null}
         members={[manager, failedMember]}
         leader={manager}
-        edges={[]}
         tasks={[]}
         events={[]}
         providerOptions={[
@@ -517,7 +571,6 @@ describe("member actions", () => {
         agent={null}
         members={[manager, other]}
         leader={manager}
-        edges={[]}
         tasks={[]}
         events={[]}
         providerOptions={[]}
@@ -539,7 +592,7 @@ describe("member actions", () => {
 });
 
 describe("team workflow lock", () => {
-  it("disables Design workflow with a reason while the team works", async () => {
+  it("disables Workflow with a reason while the team works", async () => {
     const onDesignWorkflow = vi.fn();
     const reason = teamWorkflowLockReason([{ id: "a", status: "running" }], []);
     await using screen = await render(
@@ -549,8 +602,7 @@ describe("team workflow lock", () => {
       }),
     );
 
-    await userEvent.click(screen.getByRole("tab", { name: "Workflow" }));
-    await expect.element(screen.getByRole("button", { name: "Design workflow" })).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "Workflow" })).toBeDisabled();
     await expect
       .element(
         screen.getByText(
@@ -560,7 +612,7 @@ describe("team workflow lock", () => {
       .toBeVisible();
   });
 
-  it("allows Design workflow once the work finishes", async () => {
+  it("allows Workflow once the work finishes", async () => {
     const onDesignWorkflow = vi.fn();
     const reason = teamWorkflowLockReason([{ id: "a", status: "completed" }], []);
     await using screen = await render(
@@ -570,8 +622,7 @@ describe("team workflow lock", () => {
       }),
     );
 
-    await userEvent.click(screen.getByRole("tab", { name: "Workflow" }));
-    const button = screen.getByRole("button", { name: "Design workflow" });
+    const button = screen.getByRole("button", { name: "Workflow" });
     await expect.element(button).toBeEnabled();
     await userEvent.click(button);
     expect(onDesignWorkflow).toHaveBeenCalledTimes(1);

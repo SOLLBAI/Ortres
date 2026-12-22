@@ -38,6 +38,8 @@ import {
   MANAGER_INVOLVEMENT_CHOICES,
   MANAGER_WAKE_DELAY_CHOICES,
   RETRY_STOPPED_CHOICES,
+  plansPatch,
+  plansPolicy,
   type ManagerSettings,
 } from "./managerPackage";
 import { REPLY_DELAY_CHOICES } from "./replyBatching";
@@ -159,16 +161,10 @@ export function ManagerSettingsPanel({
         <SettingsGroup title={gt("Decisions")} hint={gt("How far the manager goes on its own.")}>
           <Field label={gt("How much the manager decides before asking you")}>
             <DeputyPolicyPicker
-              value={value.decidePolicy}
-              onChange={(decidePolicy) => onChange({ decidePolicy })}
+              value={plansPolicy(value)}
+              onChange={(policy) => onChange(plansPatch(policy))}
             />
           </Field>
-          <ToggleRow
-            title={gt("Require my approval")}
-            hint={gt("Plans and workflows wait for you before they are applied.")}
-            checked={value.requireApproval}
-            onChange={(requireApproval) => onChange({ requireApproval })}
-          />
         </SettingsGroup>
       ) : null}
 

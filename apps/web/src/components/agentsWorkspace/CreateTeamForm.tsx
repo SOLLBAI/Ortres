@@ -33,9 +33,9 @@ const LABEL_CLASS = "text-xs font-medium text-foreground";
 function managerSummary(manager: ManagerSettings, gt: ReturnType<typeof useGT>) {
   const policy =
     manager.decidePolicy === "decide"
-      ? gt("asks first")
+      ? gt("works independently")
       : manager.decidePolicy === "ask"
-        ? gt("works independently")
+        ? gt("asks first")
         : gt("asks when unsure");
   return gt("{policy} · up to {count} rounds · {worktrees}", {
     policy,

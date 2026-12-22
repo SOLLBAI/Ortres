@@ -473,7 +473,46 @@ export const TeamWorkflowApplyTool = Tool.make("t3_team_workflow_apply", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
+const TeamRuleAddTool = Tool.make("team_rule_add", {
+  ...shared,
+  description:
+    "Add a rule every member of your team follows from now on. Only when the user asks for something to be remembered or always done by the team; never on your own idea, and not for an instruction about the current task only. Write it as one short sentence that makes sense without the chat. The user sees it in the chat and can undo it.",
+  parameters: Schema.Struct({
+    rule: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).annotate({
+      description: "The rule, in the user's language, such as `Run the tests before saying done`.",
+    }),
+  }),
+  success: Schema.Struct({ message: Schema.String }),
+})
+  .annotate(Tool.Title, "Add a team rule")
+  // It changes nothing on disk; the team chat saves the rule when the turn ends.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
+
+const TeamRuleReadTool = Tool.make("team_rule_read", {
+  ...shared,
+  description:
+    "Read one of the team's rule files in full. The files are listed with your team's rules; read one before work it covers.",
+  parameters: Schema.Struct({
+    file: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
+      description: "The file's name, exactly as listed.",
+    }),
+  }),
+  success: Schema.Struct({ name: Schema.String, content: Schema.String }),
+})
+  .annotate(Tool.Title, "Read a team rule file")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
+
 export const TeamToolkit = Toolkit.make(
+  TeamRuleAddTool,
+  TeamRuleReadTool,
   TeamSendTool,
   TeamCancelTool,
   TeamTaskReturnTool,

@@ -218,6 +218,45 @@ describe("team MCP tools", () => {
     }),
   );
 
+  it.effect("any member may add a rule, unless the user turned that off or it exists", () =>
+    Effect.gen(function* () {
+      const withGroup = (patch: Partial<TeamDocument["groups"][number]>) => {
+        const initial = doc();
+        return { ...initial, groups: initial.groups.map((group) => ({ ...group, ...patch })) };
+      };
+      const open = yield* makeHarness(withGroup({ rules: [{ text: "Run the tests" }] }));
+      expect(
+        yield* open.call("team_rule_add", { rule: "Reply in Vietnamese" }, WORKER_THREAD_ID),
+      ).toHaveProperty("message", expect.stringContaining("Added"));
+      expect(yield* open.call("team_rule_add", { rule: "run the  tests" })).toMatchObject({
+        code: "invalid_request",
+      });
+      const off = yield* makeHarness(withGroup({ rulesFromChat: false }));
+      expect(yield* off.call("team_rule_add", { rule: "Reply in Vietnamese" })).toMatchObject({
+        code: "invalid_request",
+      });
+    }),
+  );
+
+  it.effect("a member reads a rule file by name and is told the names otherwise", () =>
+    Effect.gen(function* () {
+      const initial = doc();
+      const harness = yield* makeHarness({
+        ...initial,
+        groups: initial.groups.map((group) => ({
+          ...group,
+          ruleFiles: [{ name: "release.md", content: "Tag first." }],
+        })),
+      });
+      expect(
+        yield* harness.call("team_rule_read", { file: "Release.md" }, WORKER_THREAD_ID),
+      ).toEqual({ name: "release.md", content: "Tag first." });
+      expect(yield* harness.call("team_rule_read", { file: "other.md" })).toMatchObject({
+        message: expect.stringContaining("release.md"),
+      });
+    }),
+  );
+
   it.effect("a valid plan is written once and a retry duplicates nothing", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

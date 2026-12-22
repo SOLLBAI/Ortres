@@ -37,6 +37,7 @@ import {
 import { DeferredComposerCommandMenuLayer } from "../chat/ComposerCommandMenuLayer";
 import { useComposerMenuItems } from "../chat/useComposerMenuItems";
 import { useProviderWorkspaceSnapshotRefresh } from "../chat/useProviderWorkspaceSnapshotRefresh";
+import { RuleAddedCard, type ChatTeamRules } from "./RuleAddedCard";
 import { appliableMermaid } from "./workflowMermaid";
 import { insertTeamCommand } from "./teamCommandInsertion";
 import { composerDraft, rememberComposerDraft } from "./composerDrafts";
@@ -148,6 +149,7 @@ export function TeamChat({
   composerControls,
   footerControls,
   teamAccess,
+  rules,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   /** The team's board cards, so a `card #N` in a message shows where that card stands. */
@@ -221,6 +223,8 @@ export function TeamChat({
         readonly onDismiss: (requestId: string) => void;
       }
     | undefined;
+  /** The team's rules, for the cards that announce one added from the chat. */
+  rules?: ChatTeamRules | undefined;
   /** Keeps each conversation's unsent draft across tab switches and sessions. */
   draftKey?: string;
   /** Tasks still waiting in the team's queue, with a shortcut to the Tasks tab. */
@@ -580,6 +584,16 @@ export function TeamChat({
                   message.replyToId === undefined || sentAfter.get(message.id) === message.replyToId
                     ? undefined
                     : messageById.get(message.replyToId);
+                if (message.ruleId !== undefined) {
+                  return (
+                    <RuleAddedCard
+                      key={message.id}
+                      text={workspaceMessageText(message.text)}
+                      ruleId={message.ruleId}
+                      rules={rules}
+                    />
+                  );
+                }
                 if (message.role === "system") {
                   return (
                     <p key={message.id} className="text-center text-4xs text-muted-foreground">

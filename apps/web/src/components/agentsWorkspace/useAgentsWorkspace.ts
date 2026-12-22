@@ -207,6 +207,7 @@ import {
   type WorkspaceSaveScheduler,
 } from "./workspaceSave";
 import { applyTeamCancels, type TeamCancel } from "./teamCancel";
+import { addRulesFromChat } from "./teamUserRules";
 import { TEAM_CARD_RETURNED_REASON, returnTeamCards, type TeamReturn } from "./teamReturn";
 import type { TeamSend } from "./teamSend";
 import { withTaskCards } from "./taskCards";
@@ -2249,7 +2250,13 @@ export function useAgentsWorkspace(input: {
   );
 
   const updateGroup = useCallback(
-    (id: string, patch: Partial<WorkspaceGroup>) => {
+    (
+      id: string,
+      change: Partial<WorkspaceGroup> | ((group: WorkspaceGroup) => Partial<WorkspaceGroup>),
+    ) => {
+      const target = stateRef.current.groups.find((group) => group.id === id);
+      if (target === undefined) return;
+      const patch = typeof change === "function" ? change(target) : change;
       writeState.current((current) => {
         const before = teamManagerId(current.groups.find((group) => group.id === id));
         const next = enforceTeamManagers({
@@ -2529,6 +2536,8 @@ export function useAgentsWorkspace(input: {
         cancels?: ReadonlyArray<TeamCancel>;
         /** The run's team_task_return calls. */
         returns?: ReadonlyArray<TeamReturn>;
+        /** Rules the run was asked to remember for the team. */
+        rules?: ReadonlyArray<string>;
         /** The run's team_send messages. */
         sends?: ReadonlyArray<TeamSend>;
         /** A take-over turn edited files or committed instead of handing the work on. */
@@ -2800,7 +2809,16 @@ export function useAgentsWorkspace(input: {
         harness: harness ?? null,
       });
       if (settled === cancelled.state) return;
-      const next = settled;
+      const next =
+        outcome.succeeded && running !== undefined && (outcome.rules ?? []).length > 0
+          ? addRulesFromChat(settled, {
+              groupId: running.groupId,
+              agentId: running.agentId,
+              rules: outcome.rules ?? [],
+              at: nowIso(),
+              newId,
+            })
+          : settled;
       stateRef.current = next;
       writeState.current(next);
       for (const target of cancelled.stop) {

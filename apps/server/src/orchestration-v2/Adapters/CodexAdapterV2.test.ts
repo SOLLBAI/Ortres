@@ -2926,6 +2926,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 "team_queue_edit",
                 "team_queue_remove",
                 "team_queue_send",
+                "team_rule_add",
+                "team_rule_read",
               ],
             },
             "mcp_servers.t3-code-direct": {
@@ -2942,6 +2944,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 "team_queue_edit",
                 "team_queue_remove",
                 "team_queue_send",
+                "team_rule_add",
+                "team_rule_read",
               ],
               omit_tools_from: ["code_mode", "deferred"],
             },

@@ -20,7 +20,9 @@ export function useDeputyPolicyOptions() {
     {
       value: "ask",
       label: gt("Ask me first"),
-      hint: gt("The manager asks you before answering questions that change the plan."),
+      hint: gt(
+        "The manager asks before it changes the plan. Plans and workflows wait for your OK.",
+      ),
     },
   ] as const satisfies ReadonlyArray<{
     value: DeputyDecisionPolicy;

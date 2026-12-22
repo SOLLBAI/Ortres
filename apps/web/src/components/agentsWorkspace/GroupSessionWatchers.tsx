@@ -25,6 +25,7 @@ type Settle = (
     queueOps?: ReadonlyArray<QueueOp>;
     cancels?: ReadonlyArray<TeamCancel>;
     returns?: ReadonlyArray<TeamReturn>;
+    rules?: ReadonlyArray<string>;
     sends?: ReadonlyArray<TeamSend>;
     overstepped?: boolean;
     stopRun?: boolean;
@@ -149,6 +150,7 @@ function GroupSessionWatcher({
         queueOps: outcome.queueOps,
         cancels: outcome.cancels,
         returns: outcome.returns,
+        rules: outcome.rules,
         sends: outcome.sends,
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.stopRun === true ? { stopRun: true } : {}),
