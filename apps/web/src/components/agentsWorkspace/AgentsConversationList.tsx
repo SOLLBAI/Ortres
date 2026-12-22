@@ -298,7 +298,7 @@ export function AgentsConversationList({
     if (!readOnly && !elsewhere && row.kind === "group" && onDissolveTeam !== undefined) {
       items.push({
         id: "dissolve",
-        label: gt("Dissolve team"),
+        label: gt("Delete team"),
         icon: "trash",
         destructive: true,
         separatorBefore: true,

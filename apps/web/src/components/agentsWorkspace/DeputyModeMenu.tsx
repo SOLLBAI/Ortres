@@ -22,10 +22,13 @@ export function DeputyModeMenu({
   value,
   onChange,
   disabled = false,
+  inForm = false,
 }: {
   value: DeputyDecisionPolicy;
   onChange: (policy: DeputyDecisionPolicy) => void;
   disabled?: boolean;
+  /** Sits beside its own label in a settings list, instead of under the chat. */
+  inForm?: boolean;
 }) {
   const gt = useGT();
   const options = useDeputyPolicyOptions();
@@ -35,16 +38,20 @@ export function DeputyModeMenu({
       <MenuTrigger
         aria-label={gt("Manager mode: {mode}", { mode: current.label })}
         disabled={disabled}
-        render={<Button size="xs" variant="ghost" />}
+        render={<Button size="xs" variant={inForm ? "outline" : "ghost"} />}
       >
-        <ShieldIcon className="size-3" />
-        <span className="text-muted-foreground">
-          <T>Manager:</T>
-        </span>
+        {inForm ? null : (
+          <>
+            <ShieldIcon className="size-3" />
+            <span className="text-muted-foreground">
+              <T>Manager:</T>
+            </span>
+          </>
+        )}
         {current.label}
         <ChevronDownIcon className="size-3 opacity-60" />
       </MenuTrigger>
-      <MenuPopup align="start" side="top" className="w-72">
+      <MenuPopup align={inForm ? "end" : "start"} side={inForm ? "bottom" : "top"} className="w-72">
         <MenuGroup>
           <MenuGroupLabel>{gt("Manager mode")}</MenuGroupLabel>
           <MenuRadioGroup

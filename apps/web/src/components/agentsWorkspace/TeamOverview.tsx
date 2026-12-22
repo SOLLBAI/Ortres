@@ -1,11 +1,12 @@
 import type { EnvironmentId } from "@ortres/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
+  ArrowDownIcon,
   CheckIcon,
   ChevronRightIcon,
-  CircleHelpIcon,
   CrownIcon,
   ImageUpIcon,
+  Maximize2Icon,
   MoreHorizontalIcon,
   PencilIcon,
   RotateCcwIcon,
@@ -16,21 +17,13 @@ import {
   WorkflowIcon,
   XIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, type ComponentProps } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
-import {
-  Menu,
-  MenuItem,
-  MenuItemLabel,
-  MenuPopup,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { AddTeamMembers } from "./AddTeamMembers";
 import { MemberRoleBadge } from "./MemberRoleBadge";
 import { EditTeamDialog } from "./EditTeamDialog";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
@@ -38,7 +31,6 @@ import { ProviderModelLabel } from "./ProviderModelLabel";
 import type { ProviderOption } from "./agentForm";
 import type { InspectorTab } from "./useAgentsWorkspace";
 import { agentHarnessLabel, modelLabelForSlug, modelOptionLabel } from "./agentModelLabels";
-import { AGENT_STATUS_TONES } from "./types";
 import type {
   WorkspaceAgent,
   WorkspaceEdge,
@@ -47,9 +39,10 @@ import type {
   WorkspaceTask,
 } from "./types";
 import { agentRemovalBlock, type RemoveAgentFromTeamBlock } from "./teamWorkspace";
-import { teamStatus } from "./workspaceChat";
+import { TeamPanelSettings, type TeamPanelAccess } from "./TeamPanelSettings";
+import { workflowLevels } from "./workflowLevels";
 
-type OverviewTab = "members" | "workflow";
+type OverviewTab = "members" | "workflow" | "settings";
 export type { OverviewTab };
 
 const EDGE_KIND_MESSAGES: Record<WorkspaceEdge["kind"], string> = {
@@ -109,100 +102,99 @@ function MemberRow({
   const models = provider?.models ?? [];
   const failed = member.status === "failed";
   return (
-    <div className="flex items-center gap-1 rounded-lg pe-1 transition-colors hover:bg-accent/60">
-      <button
-        type="button"
-        disabled={disabled}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left disabled:pointer-events-none disabled:opacity-60"
-        onClick={onOpen}
-      >
-        <AgentAvatar name={member.name} color={member.color} avatar={member.avatar} size="sm" />
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1">
-            <span className="truncate text-xs font-medium">{member.name}</span>
-            {isLeader ? (
-              <MemberRoleBadge badge="leader" />
-            ) : isDeputy ? (
-              <MemberRoleBadge badge="manager" />
-            ) : null}
-            {member.pausedByUser === true ? (
-              <span className="rounded-full bg-muted px-1.5 py-px text-4xs font-medium text-muted-foreground">
-                <T>Paused</T>
-              </span>
-            ) : null}
+    <div>
+      <div className="flex items-center gap-1 rounded-lg pe-1 transition-colors hover:bg-accent/60">
+        <button
+          type="button"
+          disabled={disabled}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left disabled:pointer-events-none disabled:opacity-60"
+          onClick={onOpen}
+        >
+          <AgentAvatar name={member.name} color={member.color} avatar={member.avatar} size="sm" />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1">
+              <span className="truncate text-xs font-medium">{member.name}</span>
+              {isLeader ? (
+                <MemberRoleBadge badge="leader" />
+              ) : isDeputy ? (
+                <MemberRoleBadge badge="manager" />
+              ) : null}
+              {member.pausedByUser === true ? (
+                <span className="rounded-full bg-muted px-1.5 py-px text-4xs font-medium text-muted-foreground">
+                  <T>Paused</T>
+                </span>
+              ) : null}
+            </span>
+            <span className="block truncate text-3xs text-muted-foreground">
+              <ProviderModelLabel provider={provider} model={model} />
+            </span>
           </span>
-          <span className="block truncate text-3xs text-muted-foreground">
-            <ProviderModelLabel provider={provider} model={model} />
-          </span>
-        </span>
-        <StatusPill status={member.status} />
-      </button>
-      {onEdit === undefined &&
-      onRetry === undefined &&
-      onChangeModel === undefined &&
-      onRemove === undefined &&
-      onMakeManager === undefined ? null : (
-        <Menu>
-          <MenuTrigger
-            aria-label={gt("Actions for {name}", { name: member.name })}
-            render={<Button size="icon-sm" variant="ghost" />}
-          >
-            <MoreHorizontalIcon className="size-3.5" />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            {onEdit === undefined ? null : (
-              <MenuItem onClick={onEdit}>
-                <PencilIcon className="size-3.5" />
-                <T>Edit agent</T>
-              </MenuItem>
-            )}
-            {!failed || onRetry === undefined ? null : (
-              <MenuItem onClick={onRetry}>
-                <RotateCcwIcon className="size-3.5" />
-                <T>Retry</T>
-              </MenuItem>
-            )}
-            {!failed || onChangeModel === undefined || models.length === 0 ? null : (
-              <MenuSub>
-                <MenuSubTrigger>
+          <StatusPill status={member.status} />
+        </button>
+        {onEdit === undefined && onRemove === undefined && onMakeManager === undefined ? null : (
+          <Menu>
+            <MenuTrigger
+              aria-label={gt("Actions for {name}", { name: member.name })}
+              render={<Button size="icon-sm" variant="ghost" />}
+            >
+              <MoreHorizontalIcon className="size-3.5" />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {onEdit === undefined ? null : (
+                <MenuItem onClick={onEdit}>
                   <PencilIcon className="size-3.5" />
-                  <MenuItemLabel>
-                    <T>Change model</T>
-                  </MenuItemLabel>
-                </MenuSubTrigger>
-                <MenuSubPopup>
-                  {models.map((option) => (
-                    <MenuItem key={option.slug} onClick={() => onChangeModel(option.slug)}>
-                      {option.slug === member.model ? (
-                        <CheckIcon className="size-3.5" />
-                      ) : (
-                        <span className="size-3.5" aria-hidden="true" />
-                      )}
-                      {modelOptionLabel(option)}
-                    </MenuItem>
-                  ))}
-                </MenuSubPopup>
-              </MenuSub>
-            )}
-            {onMakeManager === undefined ? null : (
-              <MenuItem onClick={onMakeManager}>
-                <ShieldIcon className="size-3.5" />
-                <T>Make manager</T>
-              </MenuItem>
-            )}
-            {onRemove === undefined ? null : (
-              <MenuItem disabled={removalBlock !== null} variant="destructive" onClick={onRemove}>
-                <UngroupIcon className="size-3.5" />
-                <T>Remove from team</T>
-              </MenuItem>
-            )}
-            {removalBlock === null ? null : (
-              <p className="px-2 pb-1 text-3xs text-muted-foreground">
-                {removalBlockMessage(removalBlock, gt)}
-              </p>
-            )}
-          </MenuPopup>
-        </Menu>
+                  <T>Edit agent</T>
+                </MenuItem>
+              )}
+              {onMakeManager === undefined ? null : (
+                <MenuItem onClick={onMakeManager}>
+                  <ShieldIcon className="size-3.5" />
+                  <T>Make manager</T>
+                </MenuItem>
+              )}
+              {onRemove === undefined ? null : (
+                <MenuItem disabled={removalBlock !== null} variant="destructive" onClick={onRemove}>
+                  <UngroupIcon className="size-3.5" />
+                  <T>Remove from team</T>
+                </MenuItem>
+              )}
+              {removalBlock === null ? null : (
+                <p className="px-2 pb-1 text-3xs text-muted-foreground">
+                  {removalBlockMessage(removalBlock, gt)}
+                </p>
+              )}
+            </MenuPopup>
+          </Menu>
+        )}
+      </div>
+      {!failed || (onRetry === undefined && onChangeModel === undefined) ? null : (
+        <div className="flex gap-1.5 ps-11 pb-2">
+          {onRetry === undefined ? null : (
+            <Button size="xs" variant="outline" onClick={onRetry}>
+              <RotateCcwIcon className="size-3" />
+              <T>Retry</T>
+            </Button>
+          )}
+          {onChangeModel === undefined || models.length === 0 ? null : (
+            <Menu>
+              <MenuTrigger render={<Button size="xs" variant="outline" />}>
+                <T>Change model</T>
+              </MenuTrigger>
+              <MenuPopup align="start">
+                {models.map((option) => (
+                  <MenuItem key={option.slug} onClick={() => onChangeModel(option.slug)}>
+                    {option.slug === member.model ? (
+                      <CheckIcon className="size-3.5" />
+                    ) : (
+                      <span className="size-3.5" aria-hidden="true" />
+                    )}
+                    {modelOptionLabel(option)}
+                  </MenuItem>
+                ))}
+              </MenuPopup>
+            </Menu>
+          )}
+        </div>
       )}
     </div>
   );
@@ -221,7 +213,9 @@ export function TeamOverview({
   onClose,
   onOpenAgent,
   onUpdateGroup,
-  onAddMembers,
+  addMembers,
+  access,
+  onOpenSettings,
   onDesignWorkflow,
   workflowLockReason = null,
   onDissolveTeam,
@@ -259,8 +253,14 @@ export function TeamOverview({
   onUpdateAgent: (id: string, patch: Partial<WorkspaceAgent>) => void;
   /** Updates the team itself, such as its avatar or which member manages it. */
   onUpdateGroup?: ((id: string, patch: Partial<WorkspaceGroup>) => void) | undefined;
-  /** Opens the add-agents dialog for this team. */
-  onAddMembers?: (() => void) | undefined;
+  /** Who can join this team, and what adding them does; omitted when members cannot be added. */
+  addMembers?:
+    | Pick<ComponentProps<typeof AddTeamMembers>, "agents" | "onAdd" | "onCreateNew">
+    | undefined;
+  /** The access level all members share, as under the team chat. */
+  access?: TeamPanelAccess | undefined;
+  /** Opens the window with every team setting. */
+  onOpenSettings?: (() => void) | undefined;
   /** Opens the drag-and-drop workflow designer for this team. */
   onDesignWorkflow?: (() => void) | undefined;
   /** Why the workflow cannot be edited while the team works; null when it can. */
@@ -301,9 +301,13 @@ export function TeamOverview({
   const [localFailedOnly, setLocalFailedOnly] = useState(false);
   const failedOnly = controlledFailedOnly ?? localFailedOnly;
   const setFailedOnly = onFailedOnlyChange ?? setLocalFailedOnly;
+  const failedMembers = members.filter((member) => member.status === "failed");
+  // A failed member waits for the user, so it comes first.
   const visibleMembers = failedOnly
-    ? members.filter((member) => member.status === "failed")
-    : members;
+    ? failedMembers
+    : [...failedMembers, ...members.filter((member) => member.status !== "failed")];
+  const [adding, setAdding] = useState(false);
+  const levels = workflowLevels(members, edges);
   const [teamDialog, setTeamDialog] = useState<{ readonly selectName: boolean } | null>(null);
   const [teamEditSession, setTeamEditSession] = useState(0);
   const openTeamDialog = (selectName: boolean) => {
@@ -315,14 +319,67 @@ export function TeamOverview({
 
   const isTeam = group !== null;
   const canEditTeam = isTeam && group !== null && onUpdateGroup !== undefined && !readOnly;
-  const status = isTeam ? teamStatus(members, undefined, tasks) : (agent?.status ?? "idle");
+  const teamAvatar = (
+    <AgentAvatar
+      name={subject.name}
+      color={subject.color}
+      avatar={subject.avatar}
+      size="sm"
+      square
+    />
+  );
 
   return (
     <aside className="flex min-h-0 w-[340px] shrink-0 flex-col border-s border-border bg-background">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
-        <span className="min-w-0 flex-1 truncate text-xs font-semibold">
-          {isTeam ? <T>Team Overview</T> : <T>Agent Details</T>}
-        </span>
+        {isTeam ? (
+          <>
+            {canEditTeam ? (
+              <button
+                type="button"
+                aria-label={gt("Change team avatar")}
+                className="group relative shrink-0 cursor-pointer rounded-lg focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
+                onClick={() => openTeamDialog(false)}
+              >
+                {teamAvatar}
+                <span className="pointer-events-none absolute inset-0 grid place-items-center rounded-lg bg-background/60 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                  <ImageUpIcon className="size-3.5 text-foreground" />
+                </span>
+              </button>
+            ) : (
+              teamAvatar
+            )}
+            <div className="flex min-w-0 flex-1">
+              {canEditTeam ? (
+                <button
+                  type="button"
+                  aria-label={gt("Rename team")}
+                  className="flex max-w-full min-w-0 items-center gap-1.5 rounded-md text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
+                  onClick={() => openTeamDialog(true)}
+                >
+                  <span className="truncate text-xs font-semibold">{subject.name}</span>
+                  <PencilIcon className="size-3 shrink-0 text-muted-foreground" />
+                </button>
+              ) : (
+                <span className="truncate text-xs font-semibold">{subject.name}</span>
+              )}
+            </div>
+            {readOnly || onOpenSettings === undefined ? null : (
+              <Button
+                aria-label={gt("Open team settings window")}
+                size="icon-sm"
+                variant="ghost"
+                onClick={onOpenSettings}
+              >
+                <Maximize2Icon className="size-4" />
+              </Button>
+            )}
+          </>
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-xs font-semibold">
+            <T>Agent Details</T>
+          </span>
+        )}
         <Button aria-label={gt("Close overview")} size="icon-sm" variant="ghost" onClick={onClose}>
           <XIcon className="size-4" />
         </Button>
@@ -345,124 +402,79 @@ export function TeamOverview({
       ) : null}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="border-b border-border p-3">
-          <div className="flex items-start gap-2.5">
-            {canEditTeam ? (
-              <button
-                type="button"
-                aria-label={gt("Change team avatar")}
-                className="group relative cursor-pointer rounded-xl focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
-                onClick={() => openTeamDialog(false)}
-              >
-                <AgentAvatar
-                  name={subject.name}
-                  color={subject.color}
-                  avatar={subject.avatar}
-                  size="lg"
-                  square={isTeam}
-                />
-                <span className="pointer-events-none absolute inset-0 grid place-items-center rounded-xl bg-background/60 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-100">
-                  <ImageUpIcon className="size-5 text-foreground" />
-                </span>
-              </button>
-            ) : (
-              <AgentAvatar
-                name={subject.name}
-                color={subject.color}
-                avatar={subject.avatar}
-                size="lg"
-                square={isTeam}
-              />
-            )}
-            <div className="min-w-0 flex-1">
-              {canEditTeam ? (
-                <button
-                  type="button"
-                  aria-label={gt("Rename team")}
-                  className="group/name flex max-w-full min-w-0 items-center gap-1.5 rounded-md text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
-                  onClick={() => openTeamDialog(true)}
-                >
-                  <span className="truncate text-sm font-semibold">{subject.name}</span>
-                  <PencilIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/name:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-100" />
-                </button>
-              ) : (
-                <p className="truncate text-sm font-semibold">{subject.name}</p>
-              )}
-              <p className="mt-0.5 line-clamp-2 text-3xs leading-relaxed text-muted-foreground">
-                {isTeam
-                  ? group?.description || gt("A coordinated team of agents.")
-                  : agent?.description || agent?.specialization || gt("Specialist agent")}
-              </p>
+        {agent === null || isTeam ? null : (
+          <div className="border-b border-border p-3">
+            <div className="flex items-start gap-2.5">
+              <AgentAvatar name={agent.name} color={agent.color} avatar={agent.avatar} size="lg" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold">{agent.name}</p>
+                <p className="mt-0.5 line-clamp-2 text-3xs leading-relaxed text-muted-foreground">
+                  {agent.description || agent.specialization || gt("Specialist agent")}
+                </p>
+              </div>
+              <StatusPill status={agent.status} />
             </div>
-            <StatusPill status={status} />
-            {isTeam && members.some((member) => member.status === "waiting") ? (
-              <span
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-3xs font-medium"
-                style={{
-                  color: AGENT_STATUS_TONES.waiting,
-                  backgroundColor: `color-mix(in srgb, ${AGENT_STATUS_TONES.waiting} 14%, transparent)`,
-                }}
-              >
-                <CircleHelpIcon className="size-3" />
-                <T>Needs your decision</T>
+            <div className="mt-3 flex items-center gap-2 text-3xs text-muted-foreground">
+              <span className="truncate">{agent.providerLabel}</span>
+              <span aria-hidden>•</span>
+              <span className="truncate">
+                {modelLabelForSlug(providerOptions, agent.providerInstanceId, agent.model) ||
+                  agent.harness}
               </span>
-            ) : null}
-          </div>
-          <div className="mt-3 flex items-center gap-2 text-3xs text-muted-foreground">
-            {isTeam ? (
-              <>
-                <span>{gt("{count} members", { count: members.length })}</span>
-              </>
-            ) : (
-              <>
-                <span className="truncate">{agent?.providerLabel}</span>
-                <span aria-hidden>•</span>
-                <span className="truncate">
-                  {agent
-                    ? modelLabelForSlug(providerOptions, agent.providerInstanceId, agent.model) ||
-                      agent.harness
-                    : null}
-                </span>
-              </>
-            )}
-          </div>
-          {isTeam ? null : (
+            </div>
             <Button
               className="mt-3 w-full"
-              disabled={readOnly || agent === null}
+              disabled={readOnly}
               size="sm"
               variant="outline"
-              onClick={() => {
-                if (agent !== null) onOpenAgent(agent.id, "settings");
-              }}
+              onClick={() => onOpenAgent(agent.id, "settings")}
             >
               <T>Details and settings</T>
               <ChevronRightIcon className="size-3.5" />
             </Button>
-          )}
-        </div>
+          </div>
+        )}
 
         {isTeam ? (
           <>
             <div className="p-2.5">
               <SegmentedTabs
                 value={tab}
-                onChange={setTab}
+                onChange={(next) => {
+                  setAdding(false);
+                  setTab(next);
+                }}
                 tabs={[
                   { id: "members", label: gt("Members") },
                   { id: "workflow", label: gt("Workflow") },
+                  { id: "settings", label: gt("Settings") },
                 ]}
               />
             </div>
 
-            {tab === "members" ? (
+            {tab === "members" && adding && addMembers !== undefined && !readOnly ? (
+              <AddTeamMembers
+                {...addMembers}
+                providerOptions={providerOptions}
+                onClose={() => setAdding(false)}
+              />
+            ) : tab === "settings" && group !== null ? (
+              <TeamPanelSettings
+                group={group}
+                access={access}
+                disabled={readOnly || onUpdateGroup === undefined}
+                onChange={(patch) => onUpdateGroup?.(group.id, patch)}
+                onOpenAll={readOnly ? undefined : onOpenSettings}
+                onDelete={readOnly ? undefined : onDissolveTeam}
+              />
+            ) : tab === "members" ? (
               <div className="px-2 pb-3">
-                {readOnly || onAddMembers === undefined ? null : (
+                {readOnly || addMembers === undefined ? null : (
                   <Button
                     size="sm"
                     variant="outline"
                     className="mb-1.5 w-full"
-                    onClick={onAddMembers}
+                    onClick={() => setAdding(true)}
                   >
                     <UserPlusIcon className="size-3.5" />
                     <T>Add agent</T>
@@ -604,6 +616,36 @@ export function TeamOverview({
                     )}
                   </div>
                 )}
+                {levels.length === 0 ? null : (
+                  <ol
+                    aria-label={gt("Workflow steps")}
+                    className="flex flex-col items-center gap-1 rounded-lg bg-muted/40 p-3"
+                  >
+                    {levels.map((row, index) => (
+                      <li
+                        key={row.map((member) => member.id).join(":")}
+                        className="flex w-full flex-col items-center gap-1"
+                      >
+                        {index === 0 ? null : (
+                          <ArrowDownIcon
+                            aria-hidden
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                          />
+                        )}
+                        <span className="flex w-full flex-wrap justify-center gap-1.5">
+                          {row.map((member) => (
+                            <span
+                              key={member.id}
+                              className="max-w-36 truncate rounded-md border border-border bg-background px-2 py-1 text-2xs"
+                            >
+                              {member.name}
+                            </span>
+                          ))}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
                 <div className="space-y-1">
                   {edges.map((edge) => {
                     const source = members.find((member) => member.id === edge.source);
@@ -681,20 +723,6 @@ export function TeamOverview({
           </div>
         ) : null}
       </div>
-
-      {isTeam && !readOnly && onDissolveTeam !== undefined ? (
-        <div className="shrink-0 border-t border-border p-2.5">
-          <Button
-            className="w-full"
-            size="sm"
-            variant="destructive-outline"
-            onClick={onDissolveTeam}
-          >
-            <UngroupIcon className="size-3.5" />
-            <T>Dissolve team</T>
-          </Button>
-        </div>
-      ) : null}
 
       {canEditTeam && group !== null ? (
         <EditTeamDialog
