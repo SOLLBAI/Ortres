@@ -6,6 +6,7 @@ import {
   backupInUse,
   continueTurnText,
   failureKey,
+  continuesAfterProcessLoss,
   holdInterruptedRequest,
   joinUnfinishedReply,
   recoveryStep,
@@ -625,6 +626,35 @@ describe("a member run the app or its process cut short", () => {
       waitsForContinue("cancelled", { class: "provider_error", message: "boom", code: null }),
     ).toBe(false);
     expect(waitsForContinue("failed", undefined)).toBe(false);
+  });
+
+  it("continues by itself when the server died under it, until it keeps happening", () => {
+    const run = { processLost: true, heldTeam: false, request: {}, group: team };
+    expect(continuesAfterProcessLoss(run)).toBe(true);
+    expect(continuesAfterProcessLoss({ ...run, processLost: false })).toBe(false);
+    expect(continuesAfterProcessLoss({ ...run, heldTeam: true })).toBe(false);
+    expect(continuesAfterProcessLoss({ ...run, request: { stopRequested: true } })).toBe(false);
+    expect(
+      continuesAfterProcessLoss({ ...run, group: { ...team, retryStopped: 0 } as WorkspaceGroup }),
+    ).toBe(false);
+
+    let state = stateWith({});
+    let continues = 0;
+    while (continuesAfterProcessLoss({ ...run, request: state.groupRequests![0]! })) {
+      state = resumeStoppedRequest(state, {
+        requestId: "req",
+        step: { kind: "continue" },
+        status: "cancelled",
+        at: AT,
+        turnMessageId: `turn-${++continues}`,
+        threadId: undefined,
+        processLost: true,
+        newId: ids(),
+      })!.state;
+    }
+    expect(continues).toBe(5);
+    // The member did not fail, so its own tries are all left.
+    expect(state.groupRequests![0]!.attempt).toBe(0);
   });
 
   it("lists a member once, however many of its requests wait, with one note", () => {

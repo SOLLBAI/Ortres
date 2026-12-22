@@ -871,6 +871,26 @@ describe("sessionTurnOutcome", () => {
     });
   });
 
+  it("tells a run whose process died from one stopped by hand or taken out of the queue", () => {
+    const outcome = (status: string, startedAt: string | null) =>
+      sessionTurnOutcome({ runs: [{ ...run(status), startedAt }], messages: [] }, "turn-msg-1");
+    expect(outcome("cancelled", AT)).toMatchObject({ kind: "failed", processLost: true });
+    expect(outcome("cancelled", null)).not.toHaveProperty("processLost");
+    expect(outcome("interrupted", AT)).not.toHaveProperty("processLost");
+    // The server died before it could finish the user's Stop.
+    const stopping = { ...run("cancelled"), startedAt: AT };
+    expect(
+      sessionTurnOutcome(
+        {
+          runs: [stopping],
+          messages: [],
+          turnItems: [{ runId: stopping.id, type: "run_interrupt_request" }],
+        },
+        "turn-msg-1",
+      ),
+    ).not.toHaveProperty("processLost");
+  });
+
   it("keeps everything a stopped run wrote, as its work so far", () => {
     expect(
       sessionTurnOutcome(

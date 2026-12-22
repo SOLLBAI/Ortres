@@ -34,6 +34,8 @@ type Settle = (
     worktreeBranch?: string | null;
     /** The provider error that stopped the run. */
     failure?: RunFailure;
+    /** The server or the agent's process died under the run; nobody stopped it. */
+    processLost?: boolean;
   },
 ) => void;
 
@@ -171,6 +173,7 @@ function GroupSessionWatcher({
       worktreePath,
       worktreeBranch,
       ...(outcome.failure === undefined ? {} : { failure: outcome.failure }),
+      ...(outcome.processLost === true ? { processLost: true } : {}),
     });
   }, [
     agentName,
