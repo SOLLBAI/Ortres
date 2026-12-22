@@ -7,6 +7,7 @@ import { RpcTest } from "effect/rpc";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
+import * as OrtresdInternalTestkit from "../ortresd/OrtresdInternalTestkit.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const deferral = { _tag: "OrtresdDefer" };
@@ -40,6 +41,7 @@ const layerProxy = (
       ).pipe(
         Layer.provide(
           OrtresdInternal.OrtresdInternalRpcs.toLayer({
+            ...OrtresdInternalTestkit.tableDeferrals,
             "internal.ping": () => Effect.succeed("pong" as const),
             "internal.ticks": () => Stream.empty,
             "internal.vcs.streamBranchStatus": () => Stream.never,

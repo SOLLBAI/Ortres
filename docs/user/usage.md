@@ -8,8 +8,9 @@ On mobile, choose **Usage** in the workspace navigation.
 
 ## Understand your usage
 
-**Usage** combines Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi, Muse Code, and Cursor history
-from your connected environments. It shows token use, cache savings, model breakdowns, and estimated API-equivalent
+**Usage** combines Codex, Claude Code, Grok Build, OpenCode, Kilo Code, Antigravity, Pi, Muse Code, and Cursor
+history from your connected environments. Only providers turned on in **Settings → Providers** count;
+for those, sessions you ran outside Ortres count too. It shows token use, cache savings, model breakdowns, and estimated API-equivalent
 cost, split by token type and by speed. These estimates are not your subscription bill.
 **Premium** is what Fast and Ultrafast requests cost above standard rates. Cost that cannot be
 split, such as a provider-reported cost for a model without public rates, shows as **Other**.
@@ -36,7 +37,9 @@ Cursor reads account usage from Cursor's API for the account you signed in with 
 account counts once across connected environments. T3 does not estimate missing tokens from
 conversation text.
 
-Usage includes each configured account's history, including disabled accounts. Custom homes follow
+While a provider has at least one account turned on, Usage includes the history of all its accounts,
+including disabled ones. Turning off the last one hides the provider's usage until you turn one on
+again. Custom homes follow
 the account's home setting or its `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, or `GROK_HOME` environment
 variable. Pi reads `~/.pi/agent/sessions`, or the `sessions` directory under
 `PI_CODING_AGENT_DIR`. Set `PI_CODING_AGENT_SESSION_DIR` to read a different session directory.

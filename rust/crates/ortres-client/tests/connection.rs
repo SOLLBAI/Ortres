@@ -1,0 +1,330 @@
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+#[allow(dead_code)]
+mod support;
+
+use ortres_client::connection::{AccessToken, ConnectionStatus, RpcError};
+use ortres_client::supervisor::reducer::{ConnectionWakeup, NetworkStatus};
+use serde_json::json;
+use support::{Changes, FakeServer, TOKEN, connect, descriptor, recording, within};
+
+const TICKET: &str = "/api/auth/websocket-ticket/rpc";
+
+#[tokio::test]
+async fn trades_the_token_for_a_ticket_and_connects() {
+    let mut server = FakeServer::start(|_| None).await;
+    let changes = Changes::new();
+    let connection = connect(&server.address, TOKEN, &changes);
+    let mut socket = server.socket().await;
+    assert!(matches!(
+        connection.status(),
+        ConnectionStatus::Connecting { .. }
+    ));
+    assert!(connection.session().is_none());
+    assert!(
+        socket
+            .target
+            .starts_with("/ws?wsTicket=ticket-1&orchestrationProtocol=2&")
+    );
+    assert!(socket.target.ends_with("&frameParts=1"));
+    assert!(!socket.target.contains(TOKEN));
+    socket
+        .configure(json!({"serverTime": "2030-01-01T00:00:00.000Z"}))
+        .await;
+    changes
+        .until(|| connection.status() == ConnectionStatus::Connected)
+        .await;
+
+    let session = connection.session().unwrap();
+    assert_eq!(session.label(), "Test host");
+    assert_eq!(
+        session.server_config().unwrap()["shellThreadFamilies"],
+        true
+    );
+    assert!(connection.server_now_ms() > 1_893_456_000_000.0 - 1_000.0);
+    // The public description must not receive the credential.
+    assert_eq!(
+        server.requests("/.well-known/t3/environment")[0].authorization,
+        None
+    );
+    let ticket = &server.requests(TICKET)[0];
+    assert_eq!(ticket.method, "POST");
+    assert_eq!(ticket.protocol.as_deref(), Some("2"));
+    assert!(
+        !format!(
+            "{:?} {session:?} {:?}",
+            session.http(),
+            AccessToken::new(TOKEN)
+        )
+        .contains(TOKEN)
+    );
+}
+
+#[tokio::test]
+async fn falls_back_to_the_older_ticket_route() {
+    let mut server = FakeServer::start(|request| match request.path() {
+        TICKET => Some((404, json!(null))),
+        "/api/auth/websocket-ticket" => Some((200, json!({"ticket": "old"}))),
+        _ => None,
+    })
+    .await;
+    let changes = Changes::new();
+    let _connection = connect(&server.address, TOKEN, &changes);
+    assert!(server.socket().await.target.contains("wsTicket=old&"));
+}
+
+#[tokio::test]
+async fn replays_a_recorded_unary_call_and_reports_failures() {
+    let mut server = FakeServer::start(|_| None).await;
+    let changes = Changes::new();
+    let connection = connect(&server.address, TOKEN, &changes);
+    let mut socket = server.socket().await;
+    socket.configure(json!({})).await;
+    changes.until(|| connection.session().is_some()).await;
+
+    let recorded = recording("2.ndjson");
+    let (_, request) = recorded
+        .iter()
+        .find(|(out, message)| !out && message["tag"] == "projects.listEntries")
+        .unwrap();
+    let (_, exit) = recorded
+        .iter()
+        .find(|(out, message)| {
+            *out && message["_tag"] == "Exit" && message["requestId"] == request["id"]
+        })
+        .unwrap();
+    let rpc = connection.session().unwrap().rpc().clone();
+    let method = request["tag"].as_str().unwrap().to_owned();
+    let (caller, payload) = (rpc.clone(), request["payload"].clone());
+    let call = tokio::spawn(async move { caller.call(&method, payload).await });
+    let (id, payload) = socket.request(request["tag"].as_str().unwrap()).await;
+    assert_eq!(payload, request["payload"]);
+    socket.exit(&id, exit["exit"].clone()).await;
+    assert_eq!(within(call).await.unwrap().unwrap(), exit["exit"]["value"]);
+
+    let call = tokio::spawn(async move { rpc.call("server.probe", json!({})).await });
+    socket.request("server.probe").await;
+    drop(socket);
+    assert_eq!(within(call).await.unwrap(), Err(RpcError::Disconnected));
+}
+
+#[tokio::test]
+async fn reconnects_after_the_socket_drops() {
+    let mut server = FakeServer::start(|_| None).await;
+    let changes = Changes::new();
+    let connection = connect(&server.address, TOKEN, &changes);
+    let mut socket = server.socket().await;
+    socket.configure(json!({})).await;
+    changes.until(|| connection.session().is_some()).await;
+    let first = connection.state().generation;
+    drop(socket);
+    let mut socket = server.socket().await;
+    socket.configure(json!({})).await;
+    changes
+        .until(|| {
+            connection.status() == ConnectionStatus::Connected
+                && connection.state().generation > first
+        })
+        .await;
+    // A ticket works once, so each socket needs its own.
+    assert_eq!(server.requests(TICKET).len(), 2);
+}
+
+#[tokio::test]
+async fn a_bad_token_waits_for_a_new_one() {
+    let mut server = FakeServer::start(|_| None).await;
+    let changes = Changes::new();
+    let connection = connect(&server.address, "wrong", &changes);
+    changes
+        .until(|| {
+            matches!(
+                connection.status(),
+                ConnectionStatus::AuthenticationNeeded { .. }
+            )
+        })
+        .await;
+    assert_eq!(
+        connection.status(),
+        ConnectionStatus::AuthenticationNeeded {
+            reason: "The environment credential is invalid.".to_owned()
+        }
+    );
+    // No retry is scheduled, so only a signal starts another attempt.
+    assert_eq!(connection.state().retry_at, None);
+    assert_eq!(server.requests(TICKET).len(), 1);
+    connection.set_token(AccessToken::new(TOKEN));
+    let mut socket = server.socket().await;
+    socket.configure(json!({})).await;
+    changes
+        .until(|| connection.status() == ConnectionStatus::Connected)
+        .await;
+    assert_eq!(server.requests(TICKET).len(), 2);
+}
+
+#[tokio::test]
+async fn an_unreachable_server_is_offline_with_a_reason_and_a_retry_time() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let changes = Changes::new();
+    let connection = connect(&address, TOKEN, &changes);
+    changes
+        .until(|| matches!(connection.status(), ConnectionStatus::Offline { .. }))
+        .await;
+    let ConnectionStatus::Offline {
+        reason,
+        retry_at_ms,
+    } = connection.status()
+    else {
+        panic!("not offline");
+    };
+    assert!(
+        reason.starts_with(&format!(
+            "Failed to fetch remote environment endpoint {address}/"
+        )),
+        "{reason}"
+    );
+    assert!(retry_at_ms.is_some());
+    connection.disconnect();
+    changes
+        .until(|| connection.status() == ConnectionStatus::Disconnected)
+        .await;
+}
+
+#[tokio::test]
+async fn refuses_another_protocol_version_and_another_environment() {
+    let server = FakeServer::start(|request| {
+        (request.path() == "/.well-known/t3/environment").then(|| {
+            let mut descriptor = descriptor();
+            descriptor["orchestrationProtocolVersion"] = json!(3);
+            (200, descriptor)
+        })
+    })
+    .await;
+    let changes = Changes::new();
+    let connection = connect(&server.address, TOKEN, &changes);
+    changes
+        .until(|| matches!(connection.status(), ConnectionStatus::Offline { .. }))
+        .await;
+    assert_eq!(
+        connection.status(),
+        ConnectionStatus::Offline {
+            reason: "This client is not supported by this server. Update your app or use a compatible release to connect to Test host.".to_owned(),
+            retry_at_ms: None,
+        }
+    );
+
+    let mut server = FakeServer::start(|_| None).await;
+    let connection = connect(&server.address, TOKEN, &changes);
+    let environment = json!({"environment": {"environmentId": "other"}});
+    server.socket().await.configure(environment).await;
+    changes
+        .until(|| matches!(connection.status(), ConnectionStatus::Offline { .. }))
+        .await;
+    let ConnectionStatus::Offline { reason, .. } = connection.status() else {
+        panic!("not offline");
+    };
+    assert!(reason.contains("(other, not <ID:1>)"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_socket_that_died_during_sleep_is_replaced() {
+    let mut server = FakeServer::start(|_| None).await;
+    let changes = Changes::new();
+    let connection = connect(&server.address, TOKEN, &changes);
+    let mut asleep = server.socket().await;
+    asleep.configure(json!({})).await;
+    changes.until(|| connection.session().is_some()).await;
+    // The host answers HTTP, but nothing answers the probe on this socket.
+    connection.wake(ConnectionWakeup::ApplicationActiveLong);
+    let mut socket = server.socket().await;
+    socket.configure(json!({})).await;
+    changes
+        .until(|| {
+            connection.status() == ConnectionStatus::Connected && connection.state().generation == 2
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_healthy_socket_survives_a_wakeup_and_an_offline_report() {
+    let mut server = FakeServer::start(|_| None).await;
+    let changes = Changes::new();
+    let connection = connect(&server.address, TOKEN, &changes);
+    let mut socket = server.socket().await;
+    socket.configure(json!({})).await;
+    changes.until(|| connection.session().is_some()).await;
+    connection.set_network(NetworkStatus::Offline);
+    connection.retry_now();
+    let (id, _) = socket.request("server.probe").await;
+    socket
+        .exit(
+            &id,
+            json!({"_tag": "Success", "value": {"serverTime": "2031-01-01T00:00:00.000Z"}}),
+        )
+        .await;
+    within(async {
+        while connection.server_now_ms() < 1_924_992_000_000.0 - 1_000.0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    // A second probe on the same socket shows the first answer kept it.
+    connection.wake(ConnectionWakeup::ApplicationActiveLong);
+    let (id, _) = socket.request("server.probe").await;
+    socket
+        .exit(&id, json!({"_tag": "Success", "value": {}}))
+        .await;
+    assert_eq!(connection.state().generation, 1);
+}
+
+#[tokio::test]
+async fn later_config_events_are_merged_into_the_held_config() {
+    let mut server = FakeServer::start(|_| None).await;
+    let changes = Changes::new();
+    let connection = connect(&server.address, TOKEN, &changes);
+    let mut socket = server.socket().await;
+    let (id, _) = socket.request("subscribeServerConfig").await;
+    let environment = json!({"environmentId": descriptor()["environmentId"]});
+    let config = json!({"environment": environment, "settings": {"a": 1}, "providers": [],
+        "inferenceServers": ["kept"], "cwd": "/here"});
+    socket
+        .chunk(
+            &id,
+            json!([{"version": 1, "type": "snapshot", "config": config}]),
+        )
+        .await;
+    changes
+        .until(|| connection.status() == ConnectionStatus::Connected)
+        .await;
+    let session = connection.session().unwrap();
+    let first = session.server_config().unwrap();
+
+    let event = |kind: &str, payload| json!({"version": 1, "type": kind, "payload": payload});
+    socket
+        .chunk(
+            &id,
+            json!([event("settingsUpdated", json!({"settings": {"a": 2}}))]),
+        )
+        .await;
+    changes
+        .until(|| session.server_config().unwrap()["settings"]["a"] == 2)
+        .await;
+    socket
+        .chunk(
+            &id,
+            json!([event(
+                "providerStatuses",
+                json!({"providers": [{"instanceId": "x"}]})
+            )]),
+        )
+        .await;
+    changes
+        .until(|| session.server_config().unwrap()["providers"][0]["instanceId"] == "x")
+        .await;
+    let merged = session.server_config().unwrap();
+    assert_eq!(merged["settings"]["a"], 2);
+    assert_eq!(merged["inferenceServers"], json!(["kept"]));
+    assert_eq!(merged["cwd"], "/here");
+    assert_eq!(first["settings"]["a"], 1);
+}

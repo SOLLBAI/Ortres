@@ -4,6 +4,7 @@
 //! Part 1 holds shared types and mod lines for other parts.
 
 pub mod http_url;
+pub mod source_control_host_settings_schema;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

@@ -351,7 +351,7 @@ fn remote_web_origin(host: &str, remote_url: Option<&str>) -> String {
     if let Some(remote_url) = remote_url
         && let Some(parsed) = parse_url(remote_url)
         && (parsed.protocol == "http:" || parsed.protocol == "https:")
-        && parsed.host.eq_ignore_ascii_case(host)
+        && (parsed.hostname.eq_ignore_ascii_case(host) || parsed.host.eq_ignore_ascii_case(host))
     {
         return parsed.origin;
     }

@@ -562,8 +562,6 @@ pub fn focus_text_target(
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used)]
-
     use super::*;
     use pretty_assertions::assert_eq;
 

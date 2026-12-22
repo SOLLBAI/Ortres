@@ -9,6 +9,7 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
   UsageReadError,
+  resolveProviderInstanceEnabled,
 } from "@ortres/contracts";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -31,6 +32,7 @@ import { formatMalformedUsageWarning } from "@ortres/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
+import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import type { ProviderDriver } from "@ortres/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@ortres/provider-core/server/instanceEnvironment";
 import type {
@@ -335,10 +337,25 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  /**
+   * The instances whose history counts: none unless the driver has one turned on in Ortres. The
+   * CLIs keep history in the user's home whoever runs them, so reading it regardless showed usage
+   * of providers the user never connected.
+   */
   const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
     settings: ServerSettingsValue,
   ) {
+    const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
+    const readsInstance = driver.usage?.readsInstance;
+    const connected = Object.values(deriveProviderInstanceConfigMap(settings)).some(
+      (instance) =>
+        instance.driver === driver.driverKind &&
+        resolveProviderInstanceEnabled(instance) &&
+        (readsInstance === undefined ||
+          Option.exists(decodeConfig(instance.config ?? {}), readsInstance)),
+    );
+    if (!connected) return [];
     const entries: Array<
       readonly [ProviderInstanceId, Pick<ProviderInstanceConfig, "config" | "environment">, boolean]
     > = Object.entries(settings.providerInstances)
@@ -346,7 +363,6 @@ export const make = Effect.gen(function* () {
       .map(([id, instance]) => [ProviderInstanceId.make(id), instance, true] as const);
     // History in the driver's default home stays counted after every instance moves elsewhere; readers dedupe shared directories.
     entries.push([ProviderInstanceId.make(driver.driverKind), {}, false]);
-    const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
       entries,
       Effect.fnUntraced(function* ([instanceId, instance, configured]) {
@@ -766,7 +782,15 @@ export const make = Effect.gen(function* () {
       ({ driver, reader }) =>
         usageInstances(driver, settings).pipe(
           Effect.flatMap((instances) =>
-            reader.scan({ instances, settings, windowStartMs, retentionCutoffMs, awaitRefresh }),
+            instances.length === 0
+              ? Effect.succeed([])
+              : reader.scan({
+                  instances,
+                  settings,
+                  windowStartMs,
+                  retentionCutoffMs,
+                  awaitRefresh,
+                }),
           ),
           Effect.flatMap((sources) =>
             Effect.forEach(sources, ({ volumeId, ...source }) =>

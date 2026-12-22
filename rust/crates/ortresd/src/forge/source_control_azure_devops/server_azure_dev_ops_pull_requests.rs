@@ -253,12 +253,7 @@ pub fn normalize_record(raw: &AzureDevOpsPullRequest) -> NormalizedAzureDevOpsPu
 }
 
 pub fn decode_list_json(raw: &str) -> Result<Vec<NormalizedAzureDevOpsPullRequestRecord>, String> {
-    let page: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-    let values = page
-        .get("value")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
+    let values: Vec<serde_json::Value> = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     let mut records = Vec::new();
     for entry in values {
         if let Ok(pr) = serde_json::from_value::<AzureDevOpsPullRequest>(entry) {
@@ -365,5 +360,16 @@ mod tests {
         assert_eq!(rec.head_sha, Some("abc123".to_string()));
         assert_eq!(rec.state, "open");
         assert!(!rec.is_cross_repository);
+    }
+
+    #[test]
+    fn decode_list_json_reads_a_bare_array() {
+        let records = decode_list_json(
+            r#"[{"pullRequestId":7,"title":"Fix","sourceRefName":"refs/heads/fix","targetRefName":"refs/heads/main","status":"active"},{"pullRequestId":8}]"#,
+        )
+        .expect("list");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].number, 7);
+        assert!(decode_list_json(r#"{"value":[]}"#).is_err());
     }
 }

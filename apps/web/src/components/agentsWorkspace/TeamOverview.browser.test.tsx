@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
 
+import "~/index.css";
+
 import { render } from "../../../test/render";
 import { TeamOverview } from "./TeamOverview";
 import type { WorkspaceAgent, WorkspaceGroup } from "./types";
@@ -48,36 +50,79 @@ function overview(
 }
 
 describe("team overview", () => {
-  it("keeps settings out of the overview; they have their own window", async () => {
+  it("changes common settings in the Settings tab and opens the window for the rest", async () => {
+    await page.viewport(1280, 800);
+    const onUpdateGroup = vi.fn();
+    const onOpenSettings = vi.fn();
+    const onDissolveTeam = vi.fn();
     await using screen = await render(
-      overview(
-        () => {},
-        () => {},
-        { ...group, ownerIsUser: true },
-      ),
+      <TeamOverview
+        group={{ ...group, ownerIsUser: true }}
+        agent={null}
+        members={[]}
+        leader={null}
+        edges={[]}
+        tasks={[]}
+        events={[]}
+        providerOptions={[]}
+        onOpenAgent={onOpenAgent}
+        onClose={() => {}}
+        onUpdateAgent={() => {}}
+        onUpdateGroup={onUpdateGroup}
+        onOpenSettings={onOpenSettings}
+        onDissolveTeam={onDissolveTeam}
+      />,
     );
 
-    expect(screen.getByRole("tab", { name: "Settings" }).query()).toBeNull();
-    await expect
-      .element(screen.getByRole("tab", { name: "Members" }))
-      .toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("What the manager always does").query()).toBeNull();
+    // Deleting the team is not one click away while looking at its members.
+    expect(screen.getByRole("button", { name: "Delete team" }).query()).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "Settings" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Manager mode: Ask when unsure" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: /^Ask me first/ }));
+    expect(onUpdateGroup).toHaveBeenLastCalledWith("team-1", { decidePolicy: "ask" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Rounds: Up to 6" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Up to 10" }));
+    expect(onUpdateGroup).toHaveBeenLastCalledWith("team-1", { handoffLimit: 10 });
+
+    await userEvent.click(screen.getByRole("switch", { name: "Require my approval" }));
+    expect(onUpdateGroup).toHaveBeenLastCalledWith("team-1", { requireApproval: true });
+
+    await userEvent.click(screen.getByRole("button", { name: "All settings" }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Delete team" }));
+    expect(onDissolveTeam).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the dissolve team button at the bottom of the panel", async () => {
-    await page.viewport(1280, 800);
-    const onDissolveTeam = vi.fn();
-    await using screen = await render(overview(onDissolveTeam));
-
-    const panel = screen.container.querySelector("aside");
-    expect(panel).not.toBeNull();
-    const button = screen.getByRole("button", { name: "Dissolve team" });
-    expect(panel!.lastElementChild?.querySelector("button")?.textContent).toContain(
-      "Dissolve team",
+  it("adds an agent inside the panel and returns to the members", async () => {
+    const onAdd = vi.fn();
+    const free = createAgent({ name: "Free Agent" });
+    await using screen = await render(
+      <TeamOverview
+        group={group}
+        agent={null}
+        members={[createAgent({ name: "Member", groupId: "team-1" })]}
+        leader={null}
+        edges={[]}
+        tasks={[]}
+        events={[]}
+        providerOptions={[]}
+        onOpenAgent={onOpenAgent}
+        onClose={() => {}}
+        onUpdateAgent={() => {}}
+        addMembers={{ agents: [free], onAdd }}
+      />,
     );
 
-    await userEvent.click(button);
-    expect(onDissolveTeam).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Add agent" }));
+    await userEvent.click(screen.getByText("Free Agent"));
+    await userEvent.click(screen.getByRole("button", { name: "Add agent" }));
+
+    expect(onAdd).toHaveBeenCalledWith([
+      expect.objectContaining({ kind: "existing", agentId: free.id }),
+    ]);
+    await expect.element(screen.getByText("Member", { exact: true })).toBeVisible();
   });
 });
 
@@ -412,7 +457,7 @@ describe("member actions", () => {
     expect(onOpenAgent).toHaveBeenCalledWith("other", "settings");
   });
 
-  it("offers Retry and Change model on a failed member's actions menu", async () => {
+  it("offers Retry and Change model under a failed member, listed first", async () => {
     const failedMember: WorkspaceAgent = {
       ...other,
       status: "failed",
@@ -452,12 +497,15 @@ describe("member actions", () => {
       />,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Retry" }));
+    const actions = screen.getByRole("button", { name: /^Actions for/ }).elements();
+    expect(actions.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Actions for Olga",
+      "Actions for Mia",
+    ]);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onRetryAgent).toHaveBeenCalledWith(failedMember.id);
 
-    await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Change model" }));
+    await userEvent.click(screen.getByRole("button", { name: "Change model" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Model B" }));
     expect(onChangeModel).toHaveBeenCalledWith(failedMember.id, "model-b");
   });

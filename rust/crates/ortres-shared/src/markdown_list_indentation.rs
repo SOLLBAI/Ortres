@@ -261,7 +261,7 @@ pub fn remark_enable_leading_whitespace<T>(processor: &T) {
     leading_whitespace_processors().insert(processor_key(processor));
 }
 
-fn keeps_leading_whitespace<T>(processor: &T) -> bool {
+pub(crate) fn keeps_leading_whitespace<T>(processor: &T) -> bool {
     leading_whitespace_processors().contains(&processor_key(processor))
 }
 

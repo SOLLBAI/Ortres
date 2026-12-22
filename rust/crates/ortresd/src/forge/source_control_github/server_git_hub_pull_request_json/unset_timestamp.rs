@@ -16,6 +16,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::server_pull_request_checks as checks;
+
 // Part-2 mapper types (`review_events.rs`, #2203) are not on this branch's base,
 // so the shared shapes this part reads are modelled locally below.
 mod shared {
@@ -116,6 +118,10 @@ mod shared {
         pub updated_at: String,
         #[serde(rename = "reviewRequestLogins")]
         pub review_request_logins: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub assignees: Option<Vec<PullRequestActor>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub stack: Option<crate::server_pull_request_provider::PullRequestStackMembership>,
         #[serde(rename = "hasTeamReviewRequest")]
         pub has_team_review_request: bool,
         pub labels: Vec<PullRequestLabel>,
@@ -510,44 +516,36 @@ pub fn to_check_entries(raw: Option<&[RichCheckFields]>) -> Vec<CheckEntry> {
         .collect()
 }
 
-/// `dedupeChecks` from `pullRequestChecks` (#1998): newest per name/workflow.
+/// `dedupeChecks` from `pullRequestChecks`, whose check carries neither `required` nor anything
+/// else to find an entry by, so each one travels with its index in place of the URL.
 fn dedupe_checks(entries: Vec<CheckEntry>) -> Vec<PullRequestCheck> {
-    let mut index_by_key: HashMap<String, usize> = HashMap::new();
-    let mut out: Vec<CheckEntry> = Vec::new();
-    for entry in entries {
-        let key = format!(
-            "{}\u{0}{}",
-            entry.check.name,
-            entry.workflow_name.clone().unwrap_or_default()
-        );
-        if let Some(&index) = index_by_key.get(&key) {
-            let existing_at = out[index].at.clone().unwrap_or_default();
-            let entry_at = entry.at.clone().unwrap_or_default();
-            if entry_at > existing_at {
-                out[index] = entry;
-            }
-        } else {
-            index_by_key.insert(key, out.len());
-            out.push(entry);
-        }
-    }
-    out.into_iter().map(|entry| entry.check).collect()
-}
-
-fn rollup_check_statuses(statuses: &[String]) -> Option<String> {
-    if statuses.is_empty() {
-        return None;
-    }
-    if statuses.iter().any(|s| s == "failure") {
-        return Some("failing".to_string());
-    }
-    if statuses.iter().any(|s| s == "pending") {
-        return Some("pending".to_string());
-    }
-    if statuses.iter().any(|s| s == "action-required") {
-        return Some("action-required".to_string());
-    }
-    Some("passing".to_string())
+    let keyed: Vec<_> = entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            (
+                checks::PullRequestCheck {
+                    name: entry.check.name.clone(),
+                    status: entry.check.status.clone(),
+                    description: None,
+                    url: Some(index.to_string()),
+                },
+                entry.workflow_name.clone(),
+                entry.at.clone(),
+                None,
+            )
+        })
+        .collect();
+    checks::dedupe_checks(&keyed)
+        .into_iter()
+        .filter_map(|kept| {
+            let entry = entries.get(kept.url?.parse::<usize>().ok()?)?;
+            Some(PullRequestCheck {
+                name: kept.name,
+                ..entry.check.clone()
+            })
+        })
+        .collect()
 }
 
 pub fn rollup_checks_state(raw: Option<&[RichCheckFields]>) -> Option<String> {
@@ -558,7 +556,7 @@ pub fn rollup_checks_state(raw: Option<&[RichCheckFields]>) -> Option<String> {
             .filter(|check| is_nameless_check(&check.base))
             .map(|check| to_check_status(&check.base)),
     );
-    rollup_check_statuses(&statuses)
+    checks::rollup_check_statuses(&statuses)
 }
 
 pub fn to_checks(raw: Option<&[RichCheckFields]>) -> Vec<PullRequestCheck> {
@@ -719,6 +717,8 @@ pub struct ListItemFields {
     pub review_requests: Option<Vec<ReviewRequestFields>>,
     pub labels: Option<Vec<LabelFields>>,
     pub status_check_rollup: Option<Vec<RichCheckFields>>,
+    pub assignees: Option<Vec<ActorFields>>,
+    pub stack: Option<crate::server_pull_request_provider::PullRequestStackMembership>,
 }
 
 pub fn to_list_item(raw: &ListItemFields) -> GitHubPullRequestListItem {
@@ -741,6 +741,13 @@ pub fn to_list_item(raw: &ListItemFields) -> GitHubPullRequestListItem {
         created_at: raw.created_at.clone(),
         updated_at: raw.updated_at.clone(),
         review_request_logins: to_review_request_logins(raw.review_requests.as_deref()),
+        assignees: raw.assignees.as_ref().map(|assignees| {
+            assignees
+                .iter()
+                .filter_map(|assignee| to_actor(Some(assignee)))
+                .collect()
+        }),
+        stack: raw.stack.clone(),
         has_team_review_request: has_team_review_request(raw.review_requests.as_deref()),
         labels: to_labels(raw.labels.as_deref()),
         checks_state: rollup_checks_state(raw.status_check_rollup.as_deref()),

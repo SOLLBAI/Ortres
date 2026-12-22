@@ -1,10 +1,11 @@
-//! Read-only access to Ortres's SQLite database while the Node server owns it.
+//! Access to Ortres's SQLite database while the Node server runs beside ortresd.
 //! The rules are in SOLLBAI/Ortres#1021: Node migrates and sets every file pragma,
-//! so this connection only reads, and only once the schema is the one this build knows.
+//! so [`Database`] only reads and [`WritableDatabase`] writes only the tables ortresd
+//! owns, and both open only once the schema is the one this build knows.
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
@@ -23,31 +24,54 @@ pub struct Database {
 impl Database {
     /// Opens `path` read-only. `expected_head` is Node's `BUILD_MIGRATION_HEAD`.
     pub fn open(path: &Path, expected_head: i64) -> Result<Database, OpenError> {
-        // Checked first: SQLite must never create the file Node would then find empty.
-        if !path.is_file() {
-            return Err(OpenError::Missing(path.to_path_buf()));
-        }
-        let connection = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX
-                | OpenFlags::SQLITE_OPEN_URI,
-        )?;
-        // The same as Node's connections (persistence/Sqlite.ts); file pragmas are Node's.
-        connection.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;")?;
-        let found = recorded_head(&connection)?;
-        if found != Some(expected_head) {
-            return Err(OpenError::MigrationHead {
-                expected: expected_head,
-                found,
-            });
-        }
+        let connection = connect(path, expected_head, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         Ok(Database { connection })
     }
 
     pub fn connection(&self) -> &Connection {
         &self.connection
     }
+}
+
+/// The connection that writes the tables ortresd owns.
+pub struct WritableDatabase {
+    connection: Connection,
+}
+
+impl WritableDatabase {
+    /// Opens `path` read-write, never creating it. `expected_head` as in [`Database::open`].
+    pub fn open(path: &Path, expected_head: i64) -> Result<WritableDatabase, OpenError> {
+        let connection = connect(path, expected_head, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        Ok(WritableDatabase { connection })
+    }
+
+    /// A transaction that takes the write lock at once, waiting out Node's, so nothing read
+    /// in it can be overtaken before it commits. Dropped without `commit`, it rolls back.
+    pub fn begin_immediate(&mut self) -> rusqlite::Result<Transaction<'_>> {
+        self.connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+    }
+}
+
+fn connect(path: &Path, expected_head: i64, access: OpenFlags) -> Result<Connection, OpenError> {
+    // Checked first: SQLite must never create the file Node would then find empty.
+    if !path.is_file() {
+        return Err(OpenError::Missing(path.to_path_buf()));
+    }
+    let connection = Connection::open_with_flags(
+        path,
+        access | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    // The same as Node's connections (persistence/Sqlite.ts); file pragmas are Node's.
+    connection.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;")?;
+    let found = recorded_head(&connection)?;
+    if found != Some(expected_head) {
+        return Err(OpenError::MigrationHead {
+            expected: expected_head,
+            found,
+        });
+    }
+    Ok(connection)
 }
 
 fn recorded_head(connection: &Connection) -> rusqlite::Result<Option<i64>> {
@@ -193,5 +217,75 @@ mod tests {
             .expect("count");
         assert_eq!(ids, 1);
         node.execute_batch("COMMIT;").expect("commit");
+    }
+
+    #[test]
+    fn a_writable_database_needs_the_file_and_the_head() {
+        let dir = tempfile::tempdir().expect("dir");
+        let missing = dir.path().join("missing.sqlite");
+        assert!(matches!(
+            WritableDatabase::open(&missing, 1),
+            Err(OpenError::Missing(_))
+        ));
+        assert!(!missing.exists());
+        let path = database_with_head(dir.path(), &[1, 2]);
+        assert!(matches!(
+            WritableDatabase::open(&path, 1),
+            Err(OpenError::MigrationHead {
+                expected: 1,
+                found: Some(2)
+            })
+        ));
+        assert!(WritableDatabase::open(&path, 2).is_ok());
+    }
+
+    #[test]
+    fn a_write_waits_for_another_writer_and_reads_what_it_committed() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = database_with_head(dir.path(), &[1]);
+        let node = writer(&path);
+        node.execute_batch(
+            "CREATE TABLE t (x); INSERT INTO t VALUES (1); BEGIN IMMEDIATE; UPDATE t SET x = 2;",
+        )
+        .expect("write transaction");
+        let mut database = WritableDatabase::open(&path, 1).expect("open beside a writer");
+        let (started, waiting) = std::sync::mpsc::channel();
+        let write = std::thread::spawn(move || {
+            started.send(()).expect("signal");
+            let transaction = database.begin_immediate().expect("begin");
+            let seen: i64 = transaction
+                .query_row("SELECT x FROM t", [], |row| row.get(0))
+                .expect("read");
+            transaction
+                .execute("UPDATE t SET x = x + 10", [])
+                .expect("update");
+            transaction.commit().expect("commit");
+            seen
+        });
+        waiting.recv().expect("started");
+        node.execute_batch("COMMIT;").expect("commit");
+        assert_eq!(write.join().expect("writer"), 2);
+        let stored: i64 = node
+            .query_row("SELECT x FROM t", [], |row| row.get(0))
+            .expect("read");
+        assert_eq!(stored, 12);
+    }
+
+    #[test]
+    fn a_dropped_transaction_writes_nothing() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = database_with_head(dir.path(), &[1]);
+        let node = writer(&path);
+        node.execute_batch("CREATE TABLE t (x);").expect("table");
+        let mut database = WritableDatabase::open(&path, 1).expect("open");
+        let transaction = database.begin_immediate().expect("begin");
+        transaction
+            .execute("INSERT INTO t VALUES (1)", [])
+            .expect("insert");
+        drop(transaction);
+        let count: i64 = node
+            .query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(count, 0);
     }
 }

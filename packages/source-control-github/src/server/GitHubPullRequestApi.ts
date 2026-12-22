@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import {
+  matchesPullRequestAssignee,
   resolvePullRequestAuthorFilter,
   PositiveInt,
   TrimmedNonEmptyString,
@@ -952,6 +953,7 @@ function filterQualifiers(
     ...(filters.author === undefined
       ? []
       : [`author:${qualifierValue(resolvePullRequestAuthorFilter(filters.author, viewer))}`]),
+    ...(filters.assignee === undefined ? [] : [`assignee:${qualifierValue(filters.assignee)}`]),
     ...(filters.draft === undefined ? [] : [`draft:${filters.draft === "only"}`]),
     ...(filters.review === undefined ? [] : [`review:${REVIEW_QUALIFIERS[filters.review]}`]),
     ...(filters.checks === undefined
@@ -977,6 +979,7 @@ function matchesFilters(
     (filters.checks === undefined || item.checksState === filters.checks) &&
     (filters.labels === undefined || filters.labels.every((group) => group.some(holds))) &&
     (filters.excludedLabels === undefined || !filters.excludedLabels.some(holds)) &&
+    matchesPullRequestAssignee(item.assignees, filters.assignee) &&
     (filters.author === undefined ||
       item.author?.login.toLowerCase() ===
         resolvePullRequestAuthorFilter(filters.author, viewer).toLowerCase())

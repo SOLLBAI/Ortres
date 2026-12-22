@@ -9,8 +9,9 @@ This fork (`SOLLBAI/Ortres`) releases through one workflow, `.github/workflows/r
 - **Trigger:** push to the `release` branch, or **Actions → Release Windows → Run workflow**.
   - A push to `release` builds that commit and publishes the next patch as a beta (`v0.1.2-beta.1` → `v0.1.3-beta.1`).
   - A manual run builds any branch and can raise `patch`, `minor`, or `major`, set an exact `version`, and choose whether it is a prerelease (default: yes).
-- **Flow:** resolve the version from existing tags (and fail if the tag already exists) → build the installer → create the tag on the built commit only after the build succeeds → create the GitHub Release with the `.exe` and generated notes. The installer is also kept as a run artifact.
+- **Flow:** resolve the version from existing tags (and fail if the tag already exists, unless its release has no installer yet) → build the installer → create the tag on the built commit only after the build succeeds → create the GitHub Release with the `.exe` and generated notes. For a tag whose release has no installer, the run adds the `.exe` to that release and leaves its tag and notes alone. The installer is also kept as a run artifact.
 - **Ship a build:** `git push origin origin/main:release`.
+- **While repository rules restrict tag creation:** the workflow cannot create the tag, so its last step fails. Create the prerelease by hand first, without an installer, then run the workflow with that exact `version`.
 - **Serialization:** one run at a time (`concurrency: release-windows`), so two pushes never pick the same version.
 
 ### Limits

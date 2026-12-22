@@ -41,13 +41,13 @@ pub async fn read_tailscale_status(
     )
     .await?;
     parse_tailscale_status(&raw).map_err(|error| {
-        TailscaleCommandError::Output(TailscaleCommandOutputError {
+        TailscaleCommandError::Output(Box::new(TailscaleCommandOutputError {
             tag: "TailscaleCommandOutputError",
             executable: tailscale_command_for_platform(platform).to_string(),
             subcommand: "status".to_string(),
             argument_count: 2,
             cause: serde_json::json!({ "message": error.message() }),
-        })
+        }))
     })
 }
 
@@ -153,13 +153,13 @@ pub async fn read_tailscale_exit_node(
     )
     .await?;
     parse_tailscale_exit_node(&raw).map_err(|message| {
-        TailscaleCommandError::Output(TailscaleCommandOutputError {
+        TailscaleCommandError::Output(Box::new(TailscaleCommandOutputError {
             tag: "TailscaleCommandOutputError",
             executable: tailscale_command_for_platform(platform).to_string(),
             subcommand: "status".to_string(),
             argument_count: 2,
             cause: serde_json::json!({ "message": message }),
-        })
+        }))
     })
 }
 
@@ -204,13 +204,13 @@ pub async fn read_tailscale_ssh_enabled(
     )
     .await?;
     parse_tailscale_ssh_enabled(&raw).map_err(|message| {
-        TailscaleCommandError::Output(TailscaleCommandOutputError {
+        TailscaleCommandError::Output(Box::new(TailscaleCommandOutputError {
             tag: "TailscaleCommandOutputError",
             executable: tailscale_command_for_platform(platform).to_string(),
             subcommand: "debug".to_string(),
             argument_count: 2,
             cause: serde_json::json!({ "message": message }),
-        })
+        }))
     })
 }
 
@@ -248,13 +248,13 @@ pub async fn run_tailscale_command(
             .await
             .map_err(|cause| {
                 let (executable, subcommand, argument_count) = context();
-                TailscaleCommandError::Spawn(TailscaleCommandSpawnError {
+                TailscaleCommandError::Spawn(Box::new(TailscaleCommandSpawnError {
                     tag: "TailscaleCommandSpawnError",
                     executable,
                     subcommand,
                     argument_count,
                     cause,
-                })
+                }))
             })?;
         // An unread stdout pipe fills on a long success summary and blocks the child before it exits.
         let drain = async {
@@ -276,27 +276,29 @@ pub async fn run_tailscale_command(
             tokio::try_join!(drain, collect, async { child.exit_code().await }).map_err(
                 |cause| {
                     let (executable, subcommand, argument_count) = context();
-                    TailscaleCommandError::Output(TailscaleCommandOutputError {
+                    TailscaleCommandError::Output(Box::new(TailscaleCommandOutputError {
                         tag: "TailscaleCommandOutputError",
                         executable,
                         subcommand,
                         argument_count,
                         cause,
-                    })
+                    }))
                 },
             )?;
         if exit_code != 0 {
             let (executable, subcommand, argument_count) = context();
-            return Err(TailscaleCommandError::Exit(TailscaleCommandExitError {
-                tag: "TailscaleCommandExitError",
-                executable,
-                subcommand,
-                argument_count,
-                exit_code,
-                stdout_length: None,
-                stderr_length: stderr.encode_utf16().count(),
-                stderr_diagnostic: stderr_diagnostic_of(&stderr),
-            }));
+            return Err(TailscaleCommandError::Exit(Box::new(
+                TailscaleCommandExitError {
+                    tag: "TailscaleCommandExitError",
+                    executable,
+                    subcommand,
+                    argument_count,
+                    exit_code,
+                    stdout_length: None,
+                    stderr_length: stderr.encode_utf16().count(),
+                    stderr_diagnostic: stderr_diagnostic_of(&stderr),
+                },
+            )));
         }
         Ok(())
     };

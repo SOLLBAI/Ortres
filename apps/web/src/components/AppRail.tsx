@@ -2,7 +2,6 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   BotIcon,
   ChartNoAxesColumnIcon,
-  ListTodoIcon,
   MessageSquareIcon,
   PuzzleIcon,
   SettingsIcon,
@@ -18,8 +17,7 @@ import { useVisibleThreadShells } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
 import { AppRailAccountButton } from "./AppRailAccountButton";
 import { resolveLastVisitedChatThread } from "./chatSidebarThread";
-import { readIssueListPreferences } from "./issue/issueListPreferences";
-import { IssueGlyph } from "./issue/issuePresentation";
+import { allWorkSearch } from "./issue/issueListPreferences";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { openM3PluginsManager, useM3PluginsState } from "./m3PluginsStore";
@@ -131,35 +129,16 @@ export function AppRail() {
       ? [
           {
             id: "pull-requests",
-            label: gt("Pull requests"),
+            label: issuesSupported ? gt("Pull requests and issues") : gt("Pull requests"),
             icon: PullRequestGlyph.pullRequest,
-            active: pathname === "/pull-requests",
+            active: pathname === "/pull-requests" || pathname === "/issues",
             onClick: () =>
-              void navigate({
-                to: "/pull-requests",
-                search: readPullRequestListPreferences(),
-              }),
+              issuesSupported
+                ? void navigate({ to: "/issues", search: allWorkSearch() })
+                : void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() }),
           } satisfies RailItem,
         ]
       : []),
-    ...(issuesSupported
-      ? [
-          {
-            id: "issues",
-            label: gt("Issues", { $context: "sidebar link to the list of issues" }),
-            icon: IssueGlyph.issue,
-            active: pathname === "/issues",
-            onClick: () => void navigate({ to: "/issues", search: readIssueListPreferences() }),
-          } satisfies RailItem,
-        ]
-      : []),
-    {
-      id: "todo",
-      label: gt("Tasks"),
-      icon: ListTodoIcon,
-      active: pathname === "/tasks",
-      onClick: () => void navigate({ to: "/tasks" }),
-    },
     {
       id: "usage",
       label: gt("Usage"),

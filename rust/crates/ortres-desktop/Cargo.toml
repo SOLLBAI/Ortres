@@ -5,8 +5,35 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark"] }
+egui_extras = { version = "0.38", default-features = false, features = ["image", "gif", "webp"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "accesskit", "system_fonts"] }
+# Turns on the system clipboard, text and images. eframe's own `clipboard` feature adds a second
+# Linux clipboard crate for the same job.
+egui-winit = { version = "0.38", default-features = false, features = ["arboard"] }
+# egui_extras decodes with this crate but has no switch for JPEG.
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+ortres-client = { path = "../ortres-client" }
+ortres-i18n = { path = "../ortres-i18n" }
+ortres-paths = { path = "../ortres-paths" }
+ortres-shared = { path = "../ortres-shared" }
+jiff = { workspace = true, features = ["tz-system"] }
+miniz_oxide = "0.8"
 serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sys-locale = "0.3"
 thiserror = "2.0"
+uuid = { version = "1", features = ["v4"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync"] }
+# The version eframe uses, which it does not re-export.
+winit = { version = "0.30", default-features = false }
+
+# Linux would need GTK for this; closing the window quits there.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.28", default-features = false }
+
+[build-dependencies]
+miniz_oxide = "0.8"
 
 [lints]
 workspace = true

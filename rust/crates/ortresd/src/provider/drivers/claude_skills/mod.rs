@@ -16,6 +16,12 @@
 //! JS `Path.join` is separator-agnostic, so path building here uses
 //! `PathBuf::push` (platform separator applied on join).
 
+pub mod installed_plugins;
+pub mod resolve_claude_config_dir_path;
+
+#[cfg(test)]
+mod discovery_tests;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -53,9 +59,7 @@ fn frontmatter_block(contents: &str) -> Option<String> {
     // Non-greedy body up to the first "\n---" followed by "\n" or end of input.
     let mut search_from = 0usize;
     loop {
-        let Some(at) = rest[search_from..].find("\n---") else {
-            return None;
-        };
+        let at = rest[search_from..].find("\n---")?;
         let at = search_from + at;
         let after_dashes = at + 4;
         let ends_at_line_end = rest.as_bytes().get(after_dashes).is_none()
@@ -616,7 +620,7 @@ pub fn windows_environment_value(
     environment
         .iter()
         .find(|(candidate, _)| candidate.to_lowercase() == key)
-        .and_then(|(_, value)| Some(value.trim().to_string()))
+        .map(|(_, value)| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }
 
@@ -706,7 +710,8 @@ pub fn find_repository_root(cwd: &str) -> Option<String> {
 pub fn find_plugin_repository_root(cwd: &str) -> Option<String> {
     let root = find_repository_root(cwd)?;
     let root_path = PathBuf::from(&root);
-    let git_file = std::fs::read_to_string(root_path.join(".git")).ok()?;
+    // A `.git` directory is not readable as a file, which makes `root` the answer.
+    let git_file = std::fs::read_to_string(root_path.join(".git")).unwrap_or_default();
     if !js_trim(&git_file).starts_with("gitdir:") {
         return Some(root);
     }
@@ -997,15 +1002,24 @@ pub fn read_skill_settings(
 }
 
 /// `pluginNameKey` (defined in part 2 of the TS file): normalizes a plugin
-/// name for set membership. Lowercase ASCII.
+/// name for set membership.
 pub fn plugin_name_key(name: &str) -> String {
-    name.to_lowercase()
+    use unicode_normalization::UnicodeNormalization;
+    name.nfc().collect::<String>().to_lowercase()
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_name_key_ignores_case_and_how_accents_are_encoded() {
+        assert_eq!(
+            plugin_name_key("Tie\u{302}\u{301}ng"),
+            plugin_name_key("ti\u{1ebf}ng")
+        );
+    }
 
     fn skill(name: &str, extra: &str) -> String {
         format!("---\nname: {name}\n{extra}---\n\n# Body")
@@ -1085,7 +1099,7 @@ mod tests {
         for (value, expected_only, expected_invocable) in [
             ("yes", true, None),
             ("no", false, Some(false)),
-            ("off", false, None),
+            ("off", false, Some(false)),
             ("true", true, None),
             ("false", false, Some(false)),
             ("on", true, None),
@@ -1147,8 +1161,9 @@ mod tests {
             Some("/Library/Application Support/ClaudeCode")
         );
         assert_eq!(
-            claude_managed_directory("win32", &env).as_deref(),
-            Some("C:\\Program Files\\ClaudeCode")
+            claude_managed_directory("win32", &env),
+            // Joined with the host's separator, as `path.join` does.
+            Some(join_path("C:\\Program Files", &["ClaudeCode"]))
         );
         assert_eq!(
             claude_managed_directory("linux", &env).as_deref(),

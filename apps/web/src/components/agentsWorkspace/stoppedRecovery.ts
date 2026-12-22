@@ -63,6 +63,21 @@ const CAPACITY_WAITS_MS = [20_000, 45_000, 90_000];
 const ACCESS_BLOCKED =
   /blocked by a (?:gateway|proxy|firewall)|\b403\b|\bforbidden\b|access denied|request (?:was )?blocked|self[ -]signed certificate|certificate (?:has expired|is not trusted)|unable to (?:get|verify) (?:local issuer|the first) certificate|\bECONNRESET\b|\bECONNREFUSED\b|\bETIMEDOUT\b|\bENOTFOUND\b|socket hang up/i;
 
+// Wording for an account that cannot pay. It fails the same way until someone adds money, so
+// continuing, compacting or a new session cannot help.
+const OUT_OF_BALANCE =
+  /insufficient[ _](?:account[ _])?(?:balance|credits?|funds|quota)|(?:out of|not enough|no (?:more|remaining)) (?:credits?|balance|funds)|credit balance is too low|payment required|\b402\b/i;
+
+// Wording that names no cause, which some providers answer an oversized request with. Any other
+// message says what went wrong, and that was not the session's length.
+const UNEXPLAINED =
+  /unexpected error|unknown error|something went wrong|internal (?:server )?error[.!]?$|provider returned error[.!]?$/i;
+
+/** Whether the provider refused the run because the account behind it has no money left. */
+export function providerOutOfBalance(failure: RunFailure | undefined): boolean {
+  return failure !== undefined && OUT_OF_BALANCE.test(failure.message);
+}
+
 /** Whether something in front of the provider refused the request, not the model or session. */
 export function providerAccessBlocked(failure: RunFailure | undefined): boolean {
   return failure !== undefined && ACCESS_BLOCKED.test(failure.message);
@@ -73,18 +88,22 @@ export function providerOutOfCapacity(failure: RunFailure | undefined): boolean 
   return failure !== undefined && OUT_OF_CAPACITY.test(failure.message);
 }
 
-/** A failure with its request id left out, so the same failure twice compares equal. */
-export function failureKey(failure: RunFailure): string {
-  const message = failure.message
+const withoutRequestId = (message: string) =>
+  message
     .replace(/\(?\s*request[_ -]?id\s*[:=]?\s*[\w-]+\s*\)?/gi, "")
     .replace(/\s+/g, " ")
     .trim();
-  return `${failure.class}|${failure.code ?? ""}|${message}`;
+
+/** A failure with its request id left out, so the same failure twice compares equal. */
+export function failureKey(failure: RunFailure): string {
+  return `${failure.class}|${failure.code ?? ""}|${withoutRequestId(failure.message)}`;
 }
+
+const unexplained = (failure: RunFailure) => UNEXPLAINED.test(withoutRequestId(failure.message));
 
 /**
  * Whether a failure looks like the session outgrew the model: the provider says so, or the same
- * error came back right after the member was told to continue. Some providers answer an
+ * unexplained error came back right after the member was told to continue. Some providers answer an
  * oversized request with a generic error (Zenmux: "Internal error: Server encountered an
  * unexpected error"), so a repeat counts as well.
  */
@@ -93,8 +112,17 @@ export function sessionLooksTooLong(
   request: Pick<WorkspaceGroupRequest, "lastFailure">,
 ): boolean {
   if (failure === undefined || NOT_OVERFLOW.has(failure.class)) return false;
-  if (providerOutOfCapacity(failure) || providerAccessBlocked(failure)) return false;
-  return CONTEXT_OVERFLOW.test(failure.message) || request.lastFailure === failureKey(failure);
+  if (
+    providerOutOfCapacity(failure) ||
+    providerAccessBlocked(failure) ||
+    providerOutOfBalance(failure)
+  ) {
+    return false;
+  }
+  return (
+    CONTEXT_OVERFLOW.test(failure.message) ||
+    (unexplained(failure) && request.lastFailure === failureKey(failure))
+  );
 }
 
 /** What to try next for a request whose run ended with `status`, or null to let it fail. */
@@ -134,6 +162,7 @@ export function recoveryStep(input: {
     model: candidate.model,
     newSession: candidate.instanceId !== input.agent.providerInstanceId,
   });
+  if (providerOutOfBalance(failure)) return backup === undefined ? null : switchTo(backup);
   // Refused before the model: go straight to a backup. Without one, wait and try again (a
   // gateway block often lifts after a while); the session itself is fine.
   if (accessBlocked) {
@@ -155,11 +184,12 @@ export function recoveryStep(input: {
       waitMs: CAPACITY_WAITS_MS[Math.min(attempt, CAPACITY_WAITS_MS.length - 1)]!,
     };
   }
-  // A provider error with no continue left: compacting is one more cheap try on the same model.
+  // An unexplained error with no continue left can still be a long session: compact it once.
   if (
     canCompact &&
     !outOfCapacity &&
     failure?.class === "provider_error" &&
+    unexplained(failure) &&
     request.compaction === undefined
   ) {
     return { kind: "compact" };
@@ -187,6 +217,8 @@ export function resumeStoppedRequest(
     readonly workSoFar?: string;
     /** The user pressed Continue: it does not use up the team's own tries. */
     readonly byUser?: boolean;
+    /** The run lost its process: counted apart, since the member did not fail. */
+    readonly processLost?: boolean;
     readonly newId: () => string;
   },
 ): {
@@ -242,7 +274,10 @@ export function resumeStoppedRequest(
     threadId,
     turnMessageId: input.turnMessageId,
     // Compacting is not a try of its own; the continue after it is.
-    attempt: (request.attempt ?? 0) + (step.kind === "compact" || input.byUser === true ? 0 : 1),
+    attempt:
+      (request.attempt ?? 0) +
+      (step.kind === "compact" || input.byUser === true || input.processLost === true ? 0 : 1),
+    ...(input.processLost === true ? { processLosses: (request.processLosses ?? 0) + 1 } : {}),
     ...(input.failure === undefined ? {} : { lastFailure: failureKey(input.failure) }),
     ...(step.kind === "compact"
       ? { compaction: "running" as const, stoppedWork: input.workSoFar ?? "" }
@@ -387,6 +422,29 @@ export function backupModelBadge(
  */
 export function waitsForContinue(status: string, failure: RunFailure | undefined): boolean {
   return (status === "interrupted" || status === "cancelled") && failure === undefined;
+}
+
+/** Enough for a bad night, and an end to a run that itself keeps taking the server down. */
+const MAX_PROCESS_LOSS_CONTINUES = 5;
+
+/**
+ * Whether the team continues a run whose process died, instead of waiting for the user: the
+ * server came back while the app stayed open, so an unattended team keeps working. A team that
+ * turned continuing off, or was not let go since the app opened, still waits.
+ */
+export function continuesAfterProcessLoss(input: {
+  readonly group: WorkspaceGroup;
+  readonly request: Pick<WorkspaceGroupRequest, "processLosses" | "stopRequested">;
+  readonly processLost: boolean;
+  readonly heldTeam: boolean;
+}): boolean {
+  return (
+    input.processLost &&
+    !input.heldTeam &&
+    input.request.stopRequested !== true &&
+    managerSettings(input.group).retryStopped > 0 &&
+    (input.request.processLosses ?? 0) < MAX_PROCESS_LOSS_CONTINUES
+  );
 }
 
 /** What the asker hears when the user stops a member, which now waits for Continue or Dismiss. */

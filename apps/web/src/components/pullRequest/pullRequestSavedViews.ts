@@ -57,6 +57,7 @@ export function pullRequestSavedViewPatch(
     review: preferences.review,
     checks: preferences.checks,
     author: preferences.author,
+    assignedTo: preferences.assignedTo,
     labels: preferences.labels,
     sort: preferences.sort,
   };

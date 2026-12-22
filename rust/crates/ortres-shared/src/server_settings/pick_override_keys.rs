@@ -19,15 +19,12 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Map, Value};
 
+use crate::project_settings::PROJECT_SCOPED_SERVER_SETTING_KEYS;
+
 /// `knownProjectOverrideKeys = new Set(Object.keys(ProjectSettingsOverrides.fields))`.
-pub const KNOWN_PROJECT_OVERRIDE_KEYS: [&str; 6] = [
-    "enableAgentBrowserAccess",
-    "defaultAutoPull",
-    "defaultProjectScripts",
-    "providerInstances",
-    "textGenerationModelSelection",
-    "sourceControlWriterModelSelection",
-];
+fn is_known_project_override_key(key: &str) -> bool {
+    key == "providerInstances" || PROJECT_SCOPED_SERVER_SETTING_KEYS.contains(&key)
+}
 
 /// `pickOverrideKeys(entry, known)`: keep only known keys (`known=true`) or
 /// only unknown keys (`known=false`).
@@ -36,7 +33,7 @@ pub fn pick_override_keys(entry: Option<&Map<String, Value>>, known: bool) -> Ma
         .map(|entry| {
             entry
                 .iter()
-                .filter(|(key, _)| KNOWN_PROJECT_OVERRIDE_KEYS.contains(&key.as_str()) == known)
+                .filter(|(key, _)| is_known_project_override_key(key) == known)
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect()
         })
@@ -295,10 +292,6 @@ fn deep_merge(base: &Value, patch: &Value) -> Value {
         (Value::Object(base_object), Value::Object(patch_object)) => {
             let mut merged = base_object.clone();
             for (key, patch_value) in patch_object {
-                if patch_value.is_null() {
-                    // deepMerge drops null patch values (settings use per-entry merges for removals).
-                    continue;
-                }
                 let next = match merged.get(key) {
                     Some(base_value) => deep_merge(base_value, patch_value),
                     None => patch_value.clone(),
@@ -403,18 +396,89 @@ pub fn model_preferences_migration_patch(
     )]))
 }
 
+/// The patch keys `applyServerSettingsPatch` takes out of `patchForMerge` and applies by hand.
+const KEYS_LEFT_OUT_OF_MERGE: [&str; 23] = [
+    "migrateModelPreferences",
+    "setModelFavorites",
+    "setModelsHidden",
+    "setProviderModelOrder",
+    "providerModelPreferences",
+    "recordModelUsage",
+    "resetModelUsage",
+    "automaticGitFetchInterval",
+    "providerHealthRefreshInterval",
+    "backgroundActivityProfile",
+    "backgroundActivity",
+    "worktreeCleanup",
+    "usageLimitSources",
+    "inferenceServers",
+    "textGenerators",
+    "secretProviders",
+    "sourceControlHosts",
+    "usagePriceOverrides",
+    "usageModelAliases",
+    "projectSettingsOverrides",
+    "projectAgentBrowserAccessOverrides",
+    "projectAutoPullOverrides",
+    "projectScriptOverrides",
+];
+
+/// The machine's `worktreeCleanup`: a partial custom patch starts from the storage cleanup rules,
+/// then the custom rules already saved.
+fn merge_worktree_cleanup(
+    next: &Map<String, Value>,
+    current: &Map<String, Value>,
+    patch: &Value,
+) -> Value {
+    let is_custom = |policy: &Value| policy.get("mode").and_then(Value::as_str) == Some("custom");
+    if !is_custom(patch) {
+        return patch.clone();
+    }
+    let mut rules: Map<String, Value> = Map::new();
+    if let Some(storage) = next.get("storageCleanup") {
+        for key in [
+            "worktreeKeepWhen",
+            "worktreeAfterDays",
+            "worktreeSettledAfterDays",
+            "worktreeOnMerge",
+            "worktreeOnDelete",
+            "worktreeUnchanged",
+        ] {
+            if let Some(value) = storage.get(key) {
+                rules.insert(key.to_string(), value.clone());
+            }
+        }
+    }
+    let saved = current
+        .get("worktreeCleanup")
+        .filter(|policy| is_custom(policy));
+    for source in [saved, Some(patch)].into_iter().flatten() {
+        if let Some(source) = source.get("rules").and_then(Value::as_object) {
+            rules.extend(source.clone());
+        }
+    }
+    serde_json::json!({ "mode": "custom", "rules": rules })
+}
+
 pub fn apply_server_settings_patch(
     current: &Map<String, Value>,
     raw_patch: &Map<String, Value>,
 ) -> Map<String, Value> {
     let patch = translate_legacy_project_override_patch(current, raw_patch);
+    let mut patch_for_merge = patch.clone();
+    patch_for_merge.retain(|key, _| !KEYS_LEFT_OUT_OF_MERGE.contains(&key.as_str()));
     let mut next = deep_merge(
         &Value::Object(current.clone()),
-        &Value::Object(patch.clone()),
+        &Value::Object(patch_for_merge),
     )
     .as_object()
     .cloned()
     .unwrap_or_default();
+
+    if let Some(cleanup_patch) = patch.get("worktreeCleanup") {
+        let cleanup = merge_worktree_cleanup(&next, current, cleanup_patch);
+        next.insert("worktreeCleanup".to_string(), cleanup);
+    }
 
     // Favorites: patch list, then migration, then per-change upserts/removals.
     let initial_favorites: Option<Vec<Value>> = patch

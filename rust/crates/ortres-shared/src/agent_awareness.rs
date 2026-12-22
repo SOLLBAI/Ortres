@@ -136,7 +136,8 @@ fn background_work_kind_holds_completion(kind: Option<&str>) -> bool {
     matches!(kind, Some("subagent" | "background_task"))
 }
 
-fn background_work_holds_completion(tasks: &[Value]) -> bool {
+/// `backgroundWorkHoldsCompletion`.
+pub fn background_work_holds_completion(tasks: &[Value]) -> bool {
     tasks.iter().any(|task| {
         task.get("awaited").and_then(Value::as_bool) == Some(true)
             || background_work_kind_holds_completion(task.get("kind").and_then(Value::as_str))

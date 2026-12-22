@@ -22,8 +22,10 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type ProviderOptionSelection,
+  ProviderDriverKind,
 } from "@ortres/contracts";
 import { OpenCodeSettings } from "../settings.ts";
+import type { OpenCodeFlavor } from "./flavor.ts";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -198,6 +200,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     readonly interactionMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"];
     readonly attachments?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+    readonly flavor?: OpenCodeFlavor;
   } = {},
 ) {
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
@@ -215,6 +218,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     instanceId,
     settings: OPEN_CODE_TEST_SETTINGS,
     environment: {},
+    ...(turnSettings.flavor === undefined ? {} : { flavor: turnSettings.flavor }),
   }).pipe(
     Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
       connectToOpenCodeServer: () =>
@@ -443,6 +447,61 @@ describe("OpenCodeAdapterV2", () => {
         assert.equal(Object.hasOwn(payload, "variant"), false);
       }
       if (kind === "unset") assert.equal(inventoryCalls, 0);
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
+  it.effect("reads a flavor's own option ids and reports its session errors", () =>
+    Effect.gen(function* () {
+      const nativeEvents = asyncEventStream();
+      const inputs: Array<Record<string, unknown>> = [];
+      const errors: Array<unknown> = [];
+      const harness = yield* makeOpenCodeRuntimeHarness(
+        "flavor",
+        "ses_flavor",
+        {
+          event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+          provider: {
+            list: async () => ({
+              data: { all: [{ id: "free", models: { coder: { variants: { max: {} } } } }] },
+            }),
+          },
+          session: {
+            create: async () => ({ data: { id: "ses_flavor", time: { created: 1, updated: 1 } } }),
+            promptAsync: async (input: Record<string, unknown>) => {
+              inputs.push(input);
+              return { data: true };
+            },
+          },
+        },
+        {},
+        {
+          model: "free/coder",
+          options: [
+            { id: "effort", value: "max" },
+            { id: "mode", value: "ask" },
+          ],
+          flavor: {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            name: "Kilo Code",
+            optionIds: { variant: "effort", agent: "mode" },
+            onSessionError: (error) => errors.push(error),
+          },
+        },
+      );
+      assert.equal(harness.providerThread.driver, "acpRegistry");
+      yield* harness.startTurn();
+      assert.equal(inputs[0]?.variant, "max");
+      assert.equal(inputs[0]?.agent, "ask");
+      yield* Effect.promise(() =>
+        nativeEvents.push({
+          type: "session.error",
+          properties: {
+            sessionID: "ses_flavor",
+            error: { name: "ContextOverflowError", data: { message: "maximum is 200000 tokens" } },
+          },
+        }),
+      );
+      assert.deepEqual(errors, [{ message: "maximum is 200000 tokens", model: "free/coder" }]);
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
@@ -3559,6 +3618,29 @@ describe("OpenCodeAdapterV2", () => {
           }),
           summarize: async (input: unknown) => {
             summarizeCalls.push(input);
+            const sessionID = "native-opencode-compact";
+            const time = { created: 1, completed: 2 };
+            await nativeEvents.push({
+              type: "message.updated",
+              properties: {
+                sessionID,
+                info: { id: "msg_summary", sessionID, role: "assistant", summary: true, time },
+              },
+            });
+            await nativeEvents.push({
+              type: "message.part.updated",
+              properties: {
+                sessionID,
+                part: {
+                  id: "prt_summary",
+                  sessionID,
+                  messageID: "msg_summary",
+                  type: "text",
+                  text: "## Objective",
+                  time: { start: 1, end: 2 },
+                },
+              },
+            });
             return { data: true };
           },
           promptAsync: async () => {
@@ -3581,6 +3663,10 @@ describe("OpenCodeAdapterV2", () => {
         },
       ]);
       assert.equal(promptCalls, 0);
+      assert.isFalse(
+        events.some((event) => event.type === "message.updated"),
+        "the summary written for the model is not a reply",
+      );
       assert.equal(
         events.filter(
           (event) =>
@@ -5268,6 +5354,7 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
   Effect.gen(function* () {
     const password = external ? "settings-password" : "environment-password";
     const requests: string[] = [];
+    const createdIn: unknown[] = [];
     let eventConnected!: () => void;
     const eventRequest = new Promise<void>((resolve) => {
       eventConnected = resolve;
@@ -5286,6 +5373,12 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
               }
               const url = new URL(request.url!, "http://localhost");
               requests.push(url.pathname);
+              if (url.pathname === "/session" && request.method === "POST") {
+                createdIn.push([
+                  request.headers["x-opencode-directory"],
+                  request.headers["x-kilo-directory"],
+                ]);
+              }
               if (url.pathname === "/event") {
                 response.writeHead(200, { "Content-Type": "text/event-stream" });
                 response.write(": connected\n\n");
@@ -5369,6 +5462,9 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
       runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
     });
     assert.include(requests, "/session");
+    // Kilo's server reads its own name for the directory header.
+    const directory = encodeURIComponent(process.cwd());
+    assert.deepEqual(createdIn, [[directory, directory]]);
     yield* Effect.promise(() => eventRequest);
     assert.include(requests, "/event");
     assert.include(requests, "/global/health");

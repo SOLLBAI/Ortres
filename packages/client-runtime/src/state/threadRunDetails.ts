@@ -12,7 +12,10 @@ import {
  */
 export interface ThreadRunDetails {
   readonly runs: ReadonlyArray<
-    Pick<OrchestrationV2Run, "id" | "userMessageId" | "ordinal" | "status" | "queueHeld">
+    Pick<
+      OrchestrationV2Run,
+      "id" | "userMessageId" | "ordinal" | "status" | "startedAt" | "queueHeld"
+    >
   >;
   readonly messages: ReadonlyArray<{
     readonly id: string;
@@ -125,6 +128,7 @@ function runsOf(projection: OrchestrationV2ThreadProjection): ThreadRunDetails["
     userMessageId: run.userMessageId,
     ordinal: run.ordinal,
     status: run.status,
+    startedAt: run.startedAt,
     ...(run.queueHeld === undefined ? {} : { queueHeld: run.queueHeld }),
   }));
 }

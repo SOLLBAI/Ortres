@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Moves one team between workspace documents, ported from
 //! `apps/server/src/team/teamMove.ts`. Documents stay opaque records here, as in the service.
 
@@ -91,13 +90,14 @@ fn field_is(item: &Item, key: &str, expected: &str) -> bool {
 /// key point at the old folder. The old thread is kept as a past session, so it can be archived.
 fn moved_agent(agent: &Item, now: &str) -> Item {
     let mut moved = agent.clone();
+    // `remove` would put the last field in the gap; JavaScript keeps the fields' order.
     let thread_id = moved
-        .remove("threadId")
+        .shift_remove("threadId")
         .and_then(|value| value.as_str().map(str::to_string));
-    moved.remove("sessionRosterKey");
-    moved.remove("keptWorktree");
-    moved.remove("worktreeRemoved");
-    moved.remove("worktree");
+    moved.shift_remove("sessionRosterKey");
+    moved.shift_remove("keptWorktree");
+    moved.shift_remove("worktreeRemoved");
+    moved.shift_remove("worktree");
     let busy = matches!(
         agent.get("status").and_then(Value::as_str),
         Some("running" | "planning")

@@ -20,6 +20,8 @@
 //! `ortres-types` yet, so the fields this part reads/returns are modelled
 //! locally with exact JSON field names. Effects become futures.
 
+pub mod cursor_agent_sdk_protocol_logger;
+
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};

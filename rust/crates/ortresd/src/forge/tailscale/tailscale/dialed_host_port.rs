@@ -262,8 +262,10 @@ pub fn parse_tailscale_serve_routes_to(
     target_host: &str,
     target_port: u32,
 ) -> Option<Vec<TailscaleServeRoute>> {
-    let status = decode_tailscale_serve_status_json(raw_serve_status_json)?;
-    let status = status?;
+    // `null` is a readable status with nothing served.
+    let Some(status) = decode_tailscale_serve_status_json(raw_serve_status_json)? else {
+        return Some(Vec::new());
+    };
     let routes_in = |config: Option<&TailscaleServeConfigJson>,
                      owner: Option<&str>|
      -> Vec<TailscaleServeRoute> {

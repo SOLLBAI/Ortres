@@ -1,0 +1,51 @@
+[
+  {
+    "name": "image-default-type",
+    "method": "attachments.createUploadUrl",
+    "payload": {
+      "name": "screenshot.png",
+      "mimeType": "image/png",
+      "sizeBytes": 6
+    }
+  },
+  {
+    "name": "image-typed-unicode",
+    "method": "attachments.createUploadUrl",
+    "payload": {
+      "type": "image",
+      "name": "ảnh \"1\".webp",
+      "mimeType": "image/webp",
+      "sizeBytes": 10485760
+    }
+  },
+  {
+    "name": "file-uppercase-extension",
+    "method": "attachments.createUploadUrl",
+    "payload": {
+      "type": "file",
+      "name": "report.PDF",
+      "mimeType": "application/pdf",
+      "sizeBytes": 52428800
+    }
+  },
+  {
+    "name": "file-svg-by-mime",
+    "method": "attachments.createUploadUrl",
+    "payload": {
+      "type": "file",
+      "name": "diagram.bin",
+      "mimeType": "image/svg+xml; charset=utf-8",
+      "sizeBytes": 41
+    }
+  },
+  {
+    "name": "file-reserved-part",
+    "method": "attachments.createUploadUrl",
+    "payload": {
+      "type": "file",
+      "name": "x.part",
+      "mimeType": "application/octet-stream",
+      "sizeBytes": 1
+    }
+  }
+]

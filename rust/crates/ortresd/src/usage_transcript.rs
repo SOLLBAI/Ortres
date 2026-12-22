@@ -19,8 +19,10 @@
 //! line the format parser hands back, a name that is not valid Unicode, or a saved position whose
 //! guard starts before the file does.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 
 use ortres_fs::read_file::{is_plain_root, resolve_absolute};
@@ -119,28 +121,66 @@ fn mtime_ms(metadata: &std::fs::Metadata) -> Option<f64> {
     Some(ms)
 }
 
-/// One directory's candidates in readdir order; `None` hands back.
-fn walk(
-    dir: &str,
-    file_name: Option<&str>,
-    failed_paths: &mut u64,
-    out: &mut Vec<String>,
-) -> Option<()> {
+/// How many directories are read at once.
+const WALK_CONCURRENCY: usize = 16;
+/// How many files are stat'ed at once.
+const STAT_CONCURRENCY: usize = 32;
+
+/// `items` mapped by at most `workers` threads, results in the order of `items`.
+fn map_concurrently<T: Sync, R: Send>(
+    items: &[T],
+    workers: usize,
+    map: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some(item) = items.get(index) else {
+                return done;
+            };
+            done.push((index, map(item)));
+        }
+    };
+    let mut done = std::thread::scope(|scope| {
+        // The caller is one of the workers, so a single item costs no thread.
+        let others: Vec<_> = (1..workers.min(items.len()))
+            .filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, work).ok())
+            .collect();
+        let mut done = work();
+        for other in others {
+            match other.join() {
+                Ok(part) => done.extend(part),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        done
+    });
+    done.sort_unstable_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
+/// A directory's entries (name, is a directory) in readdir order, or `Unreadable`.
+enum Listing {
+    Entries(Vec<(String, bool)>),
+    Unreadable,
+}
+
+/// `None` hands back.
+fn read_listing(dir: &str) -> Option<Listing> {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        *failed_paths += 1;
-        return Some(());
+        return Some(Listing::Unreadable);
     };
     let mut named = Vec::new();
     for entry in entries {
         // Node's readdir fails as a whole; it then counts the directory once.
         let Ok(entry) = entry else {
-            *failed_paths += 1;
-            return Some(());
+            return Some(Listing::Unreadable);
         };
         let name = entry.file_name().into_string().ok()?;
         let Ok(kind) = entry.file_type() else {
-            *failed_paths += 1;
-            return Some(());
+            return Some(Listing::Unreadable);
         };
         named.push((name, kind.is_dir()));
     }
@@ -149,10 +189,25 @@ fn walk(
     if !cfg!(windows) {
         named.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
     }
-    for (name, is_dir) in named {
-        let child = join(dir, &name);
-        if is_dir {
-            walk(&child, file_name, failed_paths, out)?;
+    Some(Listing::Entries(named))
+}
+
+/// Appends `dir`'s candidates depth first, so reading order never changes the result.
+fn collect_candidates(
+    dir: &str,
+    listings: &HashMap<String, Listing>,
+    file_name: Option<&str>,
+    failed_paths: &mut u64,
+    out: &mut Vec<String>,
+) {
+    let Some(Listing::Entries(entries)) = listings.get(dir) else {
+        *failed_paths += 1;
+        return;
+    };
+    for (name, is_dir) in entries {
+        let child = join(dir, name);
+        if *is_dir {
+            collect_candidates(&child, listings, file_name, failed_paths, out);
         } else if match file_name {
             Some(file_name) => name == file_name,
             None => name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"),
@@ -160,7 +215,6 @@ fn walk(
             out.push(child);
         }
     }
-    Some(())
 }
 
 /// `listTranscriptFiles(root, sinceMs, { fileName })`; `None` hands back.
@@ -169,12 +223,33 @@ pub fn list_transcript_files(
     since_ms: f64,
     file_name: Option<&str>,
 ) -> Option<TranscriptListing> {
+    // Sibling directories read together, one level of the tree at a time.
+    let mut listings = HashMap::new();
+    let mut level = vec![root.to_string()];
+    while !level.is_empty() {
+        let read = map_concurrently(&level, WALK_CONCURRENCY, |dir| read_listing(dir));
+        let mut below = Vec::new();
+        for (dir, listing) in level.into_iter().zip(read) {
+            let listing = listing?;
+            if let Listing::Entries(entries) = &listing {
+                below.extend(
+                    entries
+                        .iter()
+                        .filter(|(_, is_dir)| *is_dir)
+                        .map(|(name, _)| join(&dir, name)),
+                );
+            }
+            listings.insert(dir, listing);
+        }
+        level = below;
+    }
     let mut failed_paths = 0;
     let mut walked = Vec::new();
-    walk(root, file_name, &mut failed_paths, &mut walked)?;
+    collect_candidates(root, &listings, file_name, &mut failed_paths, &mut walked);
+    let stats = map_concurrently(&walked, STAT_CONCURRENCY, |path| std::fs::metadata(path));
     let mut files = Vec::new();
-    for path in &walked {
-        match std::fs::metadata(path) {
+    for (path, stat) in walked.iter().zip(stats) {
+        match stat {
             Ok(metadata) => {
                 let mtime_ms = mtime_ms(&metadata)?;
                 if mtime_ms >= since_ms {

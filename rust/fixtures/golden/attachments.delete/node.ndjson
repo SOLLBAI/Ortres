@@ -1,0 +1,5 @@
+{"name":"pending-image","method":"attachments.delete","payload":{"attachmentId":"pending-00000000-0000-4000-8000-0000000000dd"},"exit":{}}
+{"name":"pending-again","method":"attachments.delete","payload":{"attachmentId":"pending-00000000-0000-4000-8000-0000000000dd"},"exit":{}}
+{"name":"pending-file-with-text","method":"attachments.delete","payload":{"attachmentId":"pending-00000000-0000-4000-8000-0000000000dd-pdf"},"exit":{}}
+{"name":"thread-owned","method":"attachments.delete","payload":{"attachmentId":"thread-1-00000000-0000-4000-8000-0000000000dd"},"exit":{}}
+{"name":"not-an-id","method":"attachments.delete","payload":{"attachmentId":"nonsense"},"exit":{}}

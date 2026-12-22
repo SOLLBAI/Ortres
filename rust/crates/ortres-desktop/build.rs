@@ -1,0 +1,41 @@
+//! Embeds the web app's catalogs, compressed, so an installed app needs no files beside it.
+//! English is the source text and needs none.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
+    let out = PathBuf::from(std::env::var("OUT_DIR")?);
+    let catalogs = manifest.join("../../../apps/web/src/i18n/translations");
+    println!("cargo::rerun-if-changed={}", catalogs.display());
+    let mut table = String::from("static CATALOGS: &[(&str, &[u8])] = &[\n");
+    if catalogs.is_dir() {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&catalogs)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<_, _>>()?;
+        files.sort();
+        for file in files {
+            let Some(locale) = file.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if locale == "en" || file.extension().is_none_or(|kind| kind != "json") {
+                continue;
+            }
+            let packed = miniz_oxide::deflate::compress_to_vec(&std::fs::read(&file)?, 9);
+            let name = format!("{locale}.deflate");
+            std::fs::write(out.join(&name), packed)?;
+            writeln!(
+                table,
+                "    ({locale:?}, include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}\"))),"
+            )?;
+        }
+    } else if std::env::var("PROFILE")? == "release" {
+        return Err(format!("no translation catalogs at {}", catalogs.display()).into());
+    } else {
+        println!("cargo::warning=no translation catalogs; this build speaks English only");
+    }
+    table.push_str("];\n");
+    std::fs::write(out.join("catalogs.rs"), table)?;
+    Ok(())
+}

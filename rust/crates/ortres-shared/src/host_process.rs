@@ -238,7 +238,8 @@ fn resolve_hostname(host: &str) -> Vec<String> {
     }
 }
 
-fn interface_addresses() -> Vec<String> {
+/// `networkInterfaces()` addresses alone.
+pub fn interface_addresses() -> Vec<String> {
     if let Some(output) = command_stdout("ip", &["-o", "addr", "show"]) {
         return parse_inet_addresses(&output);
     }

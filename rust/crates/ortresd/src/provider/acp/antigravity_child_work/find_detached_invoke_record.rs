@@ -299,13 +299,6 @@ pub async fn find_detached_invoke_record(
         let launch_message = messages.iter().find(|message| {
             detached_launch_call(message, root_session_id)
                 .is_some_and(|call| call.id == native_task_id)
-        })?;
-        // find() above returns None only when no message matches; the TS
-        // `continue`s in that case. Mirror it without borrowing issues:
-        let _ = launch_message;
-        let launch_message = messages.iter().find(|message| {
-            detached_launch_call(message, root_session_id)
-                .is_some_and(|call| call.id == native_task_id)
         });
         let Some(launch_message) = launch_message else {
             continue;
@@ -370,16 +363,58 @@ pub fn decode_inbox_priority_message(raw: &str) -> Option<InboxPriorityMessage> 
     serde_json::from_str(raw).ok()
 }
 
-fn read_tail_lines(path: &Path, size: u64, caps: &[u64]) -> Option<String> {
-    let mut file = std::fs::File::open(path).ok()?;
+/// `O_NOFOLLOW`, which std does not name.
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    any(
+        target_arch = "arm",
+        target_arch = "aarch64",
+        target_arch = "powerpc",
+        target_arch = "powerpc64"
+    )
+))]
+const O_NOFOLLOW: i32 = 0x8000;
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    not(any(
+        target_arch = "arm",
+        target_arch = "aarch64",
+        target_arch = "powerpc",
+        target_arch = "powerpc64"
+    ))
+))]
+const O_NOFOLLOW: i32 = 0x2_0000;
+/// macOS and the BSDs.
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+const O_NOFOLLOW: i32 = 0x100;
+
+/// Opens a file for reading, refusing a link swapped in after its path was checked. Windows has no
+/// such flag, there as in the TS.
+pub(super) fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, O_NOFOLLOW);
+    options.open(path)
+}
+
+fn read_tail_lines(path: &Path, caps: &[u64]) -> Option<String> {
+    let mut file = open_no_follow(path).ok()?;
+    let info = file.metadata().ok()?;
+    let size = info.len();
+    if !info.is_file() || size == 0 {
+        return None;
+    }
     for &cap in caps {
         let start = size.saturating_sub(cap);
         if file.seek(std::io::SeekFrom::Start(start)).is_err() {
             continue;
         }
-        let mut buffer = vec![0_u8; (size - start) as usize];
-        let read = file.read(&mut buffer).ok()?;
-        buffer.truncate(read);
+        let mut buffer = Vec::new();
+        (&mut file)
+            .take(size - start)
+            .read_to_end(&mut buffer)
+            .ok()?;
         let mut end = buffer.len();
         while end > 0 && (buffer[end - 1] == 0x0a || buffer[end - 1] == 0x0d) {
             end -= 1;
@@ -497,14 +532,10 @@ pub async fn read_last_transcript_line(
         "logs",
         "transcript.jsonl",
     ]);
-    let (transcript_path, info) =
+    let (transcript_path, _) =
         antigravity_managed_path(profile_root, &segments_path, "file").await?;
-    if !info.is_file() || info.len() == 0 {
-        return None;
-    }
     let line = read_tail_lines(
         Path::new(&transcript_path),
-        info.len(),
         &[PENDING_REPLY_TAIL_BYTES, super::TRANSCRIPT_BYTE_CAP as u64],
     )?;
     decode_transcript_line(&line)
@@ -706,5 +737,116 @@ mod tests {
         assert_eq!(last.record_type, "SYSTEM_MESSAGE");
         assert!(read_antigravity_pending_reply(&root, session).await);
         assert!(!read_antigravity_pending_reply(&root, "bad_id!").await);
+    }
+
+    #[tokio::test]
+    async fn detects_unread_high_priority_inbox_wakes_and_trailing_waking_system_messages() {
+        use serde_json::json;
+
+        const ROOT: &str = "11111111-1111-4111-8111-111111111111";
+        let profile = tempfile::tempdir().expect("tempdir");
+        let directory = profile.path().to_string_lossy().into_owned();
+        let generated = brain(profile.path(), ROOT).join(".system_generated");
+        let write = |path: &str, body: String| write_file(&generated.join(path), &body);
+        let line = |value: serde_json::Value| format!("{value}\n");
+        let pending = || read_antigravity_pending_reply(&directory, ROOT);
+
+        // Empty profile or invalid session id fails closed.
+        assert!(!pending().await);
+        assert!(!read_antigravity_pending_reply(&directory, "../escape").await);
+
+        // Low-priority unread notices (e.g. cancelled task / server restart) do not wake the agent.
+        write(
+            "messages/low-1.json",
+            json!({ "id": "low-1", "priority": "MESSAGE_PRIORITY_LOW", "sender": "system" })
+                .to_string(),
+        );
+        assert!(!pending().await);
+
+        // An unread high-priority message indicates a queued wake.
+        write(
+            "messages/high-1.json",
+            json!({
+                "id": "high-1",
+                "priority": "MESSAGE_PRIORITY_HIGH",
+                "sender": format!("{ROOT}/task-1"),
+            })
+            .to_string(),
+        );
+        assert!(pending().await);
+
+        // Once marked read in read.json and followed by a completed PLANNER_RESPONSE, nothing is pending.
+        write("messages/read.json", json!({ "high-1": true }).to_string());
+        write(
+            "logs/transcript.jsonl",
+            line(json!({
+                "step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Done.",
+            })),
+        );
+        assert!(!pending().await);
+
+        // A trailing waking SYSTEM_MESSAGE (even past a >64 KiB prefix) means the reply is in flight.
+        let filler = line(json!({
+            "step_index": 0, "type": "GENERIC", "status": "DONE", "content": "x".repeat(8_000),
+        }));
+        let waking = line(json!({
+            "step_index": 2,
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "content": "priority=MESSAGE_PRIORITY_HIGH task-2 finished",
+        }));
+        write(
+            "logs/transcript.jsonl",
+            format!("{}{waking}", filler.repeat(12)),
+        );
+        assert!(pending().await);
+
+        // A low-priority-only trailing SYSTEM_MESSAGE does not hold the turn open.
+        write(
+            "logs/transcript.jsonl",
+            line(json!({
+                "step_index": 3,
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "content": "priority=MESSAGE_PRIORITY_LOW server restart notice",
+            })),
+        );
+        assert!(!pending().await);
+
+        // Corrupt read.json fails closed rather than treating messages as unread.
+        write("messages/read.json", "{not json".to_string());
+        assert!(!pending().await);
+
+        // Symlinked transcript fails closed.
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().expect("tempdir");
+            let external = outside.path().join("transcript.jsonl");
+            write_file(
+                &external,
+                &line(json!({
+                    "step_index": 4,
+                    "type": "SYSTEM_MESSAGE",
+                    "status": "DONE",
+                    "content": "priority=MESSAGE_PRIORITY_HIGH",
+                })),
+            );
+            let transcript = generated.join("logs/transcript.jsonl");
+            std::fs::remove_file(&transcript).expect("remove");
+            std::os::unix::fs::symlink(&external, &transcript).expect("link");
+            assert!(!pending().await);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opens_files_but_not_links_to_them() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let file = directory.path().join("transcript.jsonl");
+        let link = directory.path().join("link.jsonl");
+        std::fs::write(&file, "{}").expect("write");
+        std::os::unix::fs::symlink(&file, &link).expect("link");
+        assert!(open_no_follow(&file).is_ok());
+        assert!(open_no_follow(&link).is_err());
     }
 }

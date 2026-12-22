@@ -42,3 +42,9 @@ builds them, in the empty folder named by `ORTRESD_GOLDEN_REPOS`; the remotes ar
 `../origin.git`, so git's output names no absolute path. Paths are redacted to `<repos>/`.
 `vcs_write::tests::pulls_and_switches_like_node_in_the_recorded_cases` rebuilds the same
 repositories and replays the cases.
+
+## `tasks` and `teamWorkspace`
+
+Each is one sequence of requests over all of the group's write methods, recorded on an empty
+database: later cases depend on what earlier ones stored, so record them again as a whole. Times
+and generated update ids are masked when compared.

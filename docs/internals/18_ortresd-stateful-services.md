@@ -40,6 +40,13 @@ the whole service moves to Rust (and Node consumers are migrated or call Rust ov
 channel, as `VcsStatusBroadcaster` does), or the RPCs stay forwarded until the service moves.
 There is no safe middle state.
 
+A database table can be shared more loosely, because WAL readers in the other process see every
+commit. The task and team workspace tables have one writer, ortresd, which also announces each
+change; Node's services read the file themselves but send every write to ortresd
+([OrtresdTables.ts](../../apps/server/src/ortresd/OrtresdTables.ts)). Which process writes is
+settled once per run: a database ortresd cannot use is Node's until both restart. A write whose
+answer is lost fails and is never repeated, since it may already be stored.
+
 ## State that outlives a process
 
 Terminal history logs and the preview profile catalog are files in the server state directory.

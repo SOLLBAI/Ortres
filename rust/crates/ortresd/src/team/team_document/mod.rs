@@ -13,6 +13,9 @@
 //!
 //! The brief/workflow helpers from those ports are reused directly.
 
+pub mod build_member_brief;
+pub mod workflow_proposal;
+
 use std::collections::HashMap;
 
 use ortres_shared::team_planning::{
@@ -70,6 +73,12 @@ pub struct TeamDocumentAgent {
         skip_serializing_if = "Option::is_none"
     )]
     pub follows_team_access: Option<bool>,
+    #[serde(
+        rename = "pausedByUser",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub paused_by_user: Option<serde_json::Value>,
     pub x: f64,
     pub y: f64,
 }
@@ -109,6 +118,12 @@ pub struct TeamDocumentGroup {
         skip_serializing_if = "Option::is_none"
     )]
     pub default_execution_mode: Option<String>,
+    #[serde(
+        rename = "handoffLimit",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub handoff_limit: Option<serde_json::Value>,
 }
 
 /// `TeamDocumentEdge`.
@@ -167,6 +182,12 @@ pub struct TeamDocumentTask {
         skip_serializing_if = "Option::is_none"
     )]
     pub parent_todo_id: Option<String>,
+    /// Its card number on the team's board (`#N`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<u64>,
+    /// The manager or the user took the card back to To do (`team_task_return`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<ortres_shared::team_planning::TeamBriefTaskQueue>,
 }
@@ -352,10 +373,9 @@ fn allowed_contacts_of(
 }
 
 fn tasks_of_team(doc: &TeamDocument, group_id: &str) -> Vec<TeamBriefTask> {
-    let member_ids: std::collections::HashSet<&str> = members_of(doc, group_id)
-        .iter()
-        .map(|m| m.id.as_str())
-        .collect();
+    let members = members_of(doc, group_id);
+    let member_ids: std::collections::HashSet<&str> =
+        members.iter().map(|m| m.id.as_str()).collect();
     doc.tasks
         .iter()
         .filter(|task| member_ids.contains(task.agent_id.as_str()))
@@ -441,7 +461,7 @@ pub fn build_brief(
                     .unwrap_or_else(|| id.clone())
             })
             .collect();
-        format!("{}: {}", issue_code_label(issue.code), names.join(", "))
+        format!("{}: {}", issue_code_label(&issue.code), names.join(", "))
     })
     .collect();
 
@@ -482,7 +502,7 @@ fn edge_kind(kind: &TeamEdgeKind) -> WorkflowEdgeKind {
     }
 }
 
-fn issue_code_label(code: WorkflowIssueCode) -> &'static str {
+fn issue_code_label(code: &WorkflowIssueCode) -> &'static str {
     match code {
         WorkflowIssueCode::UnboundedLoop => "unbounded-loop",
         WorkflowIssueCode::TooDeep => "too-deep",
@@ -551,6 +571,7 @@ mod tests {
             max_delegation_depth: 3,
             execution_mode: "manual".to_string(),
             follows_team_access: None,
+            paused_by_user: None,
             x: 0.0,
             y: 0.0,
         }
@@ -567,6 +588,7 @@ mod tests {
             require_approval: None,
             max_delegation_depth: None,
             default_execution_mode: None,
+            handoff_limit: None,
         }
     }
 
@@ -619,6 +641,8 @@ mod tests {
                 depends_on: None,
                 expected_output: None,
                 parent_todo_id: None,
+                card: None,
+                returned: None,
                 queue: None,
             }],
             proposals: Some(Vec::new()),
@@ -661,6 +685,8 @@ mod tests {
             depends_on: None,
             expected_output: None,
             parent_todo_id: None,
+            card: None,
+            returned: None,
             queue: None,
         });
         let brief = build_brief(&doc, &group(), &[]);

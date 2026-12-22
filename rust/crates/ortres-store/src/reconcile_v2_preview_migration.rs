@@ -1,5 +1,11 @@
 #![allow(dead_code)]
 
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+
+use crate::migrations::{
+    ApplyMigration, MigrationError, RunMigrationsError, apply_migration, has_ledger,
+};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrationRow {
     pub id: i64,
@@ -56,6 +62,71 @@ pub fn reconciled_v2_preview_history(history: &[MigrationRow]) -> Option<Vec<Mig
             Some(reconciled)
         }
     }
+}
+
+/// `reconcileV2PreviewMigration`: moves a preview's ledger rows to the ids main uses and runs the
+/// migrations main put at 53 and 54. Returns those it ran.
+pub fn reconcile_v2_preview_migration(
+    conn: &Connection,
+    apply: ApplyMigration<'_>,
+) -> Result<Vec<(i64, String)>, RunMigrationsError> {
+    let transaction = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    if !has_ledger(&transaction)? {
+        return Ok(Vec::new());
+    }
+    let history = transaction
+        .prepare("SELECT migration_id, name FROM effect_sql_migrations WHERE migration_id >= 53")?
+        .query_map([], |row| {
+            Ok(MigrationRow {
+                id: row.get(0)?,
+                name: row.get(1)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let preview_id = match v2_preview_id(&history) {
+        None => return Ok(Vec::new()),
+        Some(PreviewId::Invalid) => {
+            return Err(MigrationError {
+                kind: "BadState",
+                message: "Cannot upgrade V2 preview with unexpected later migrations.".to_owned(),
+            }
+            .into());
+        }
+        Some(PreviewId::Id(id)) => id,
+    };
+    let mut executed = Vec::new();
+    if preview_id == 53 {
+        apply_migration(&transaction, apply, 53, "PullRequestFilesViewed")?;
+        executed.push((53, "PullRequestFilesViewed".to_owned()));
+    }
+    apply_migration(
+        &transaction,
+        apply,
+        54,
+        "ProjectionThreadsAutoSettleDisabledAt",
+    )?;
+    executed.push((54, "ProjectionThreadsAutoSettleDisabledAt".to_owned()));
+    // Move the later entry first to avoid a primary-key collision.
+    transaction.execute(
+        "UPDATE effect_sql_migrations SET migration_id = 56 WHERE migration_id = 55 AND name = 'RemoveRedundantProjectionIndexes'",
+        [],
+    )?;
+    transaction.execute(
+        "UPDATE effect_sql_migrations SET migration_id = 55 WHERE migration_id = ?1 AND name = 'OrchestrationV2'",
+        [preview_id],
+    )?;
+    if preview_id == 53 {
+        transaction.execute(
+            "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (53, 'PullRequestFilesViewed')",
+            [],
+        )?;
+    }
+    transaction.execute(
+        "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (54, 'ProjectionThreadsAutoSettleDisabledAt')",
+        [],
+    )?;
+    transaction.commit()?;
+    Ok(executed)
 }
 
 #[cfg(test)]

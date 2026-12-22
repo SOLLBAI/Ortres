@@ -60,6 +60,7 @@ pub mod grok_usage;
 pub mod kiro_cli;
 pub mod mcp_tool_presentation;
 pub mod muse;
+pub mod node_child_process;
 pub mod opencode_usage;
 pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
@@ -80,6 +81,7 @@ pub mod provider_acp_registry {
     pub mod server_learned_model_options;
     pub mod server_mcp_transport;
     pub mod server_omp_acp;
+    pub mod server_probe;
 }
 pub mod provider_adapter_input;
 pub mod provider_core;
@@ -94,6 +96,7 @@ pub mod provider_cursor {
     pub mod server_cursor_account_reader;
     #[path = "server_cursor_agent_sdk/mod.rs"]
     pub mod server_cursor_agent_sdk;
+    pub mod server_cursor_agent_sdk_worker_protocol;
     pub mod server_cursor_sdk;
     #[path = "server_cursor_usage_accounts.rs"]
     pub mod server_cursor_usage_accounts;
@@ -119,15 +122,19 @@ pub mod provider_grok {
     #[path = "server_acp_support.rs"]
     pub mod server_acp_support;
     pub mod server_probe_environment;
+    pub mod server_skills;
     pub mod server_usage_limits;
 }
 pub mod provider_muse {
+    pub mod server_adapter;
+    pub mod server_muse_usage_home;
     pub mod server_usage_limits;
 }
 pub mod provider_omp {
     pub mod client;
     pub mod settings;
 }
+pub mod provider_acp;
 pub mod provider_options;
 pub mod provider_pi;
 #[path = "provider_pi/server_mcp_extension_source/mod.rs"]
@@ -248,6 +255,8 @@ mod provider_opencode {
     pub mod server_open_code_runtime_inventory;
     #[path = "server_open_code_runtime_permissions.rs"]
     pub mod server_open_code_runtime_permissions;
+    #[path = "server_open_code_sdk_client.rs"]
+    pub mod server_open_code_sdk_client;
     pub mod server_open_code_server_ledger;
     #[path = "server_open_code_server_owner.rs"]
     pub mod server_open_code_server_owner;

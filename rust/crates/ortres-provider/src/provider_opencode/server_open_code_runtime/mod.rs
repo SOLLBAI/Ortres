@@ -22,10 +22,14 @@
 //! The `@opencode-ai/sdk/v2` client is external; the slice carries the
 //! request/error surface over injected callables with the same shapes.
 
+pub mod resolve_open_code_variant;
+pub mod squashed;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::time::Duration;
 
+use ortres_shared::js_text::is_js_space;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -343,23 +347,30 @@ pub struct OpenCodeSkill {
     pub location: Option<String>,
 }
 
-/// `parseServerUrlFromOutput` (lines 370–377): the last element is an
-/// unfinished line; a chunk can end mid-URL.
+/// `parseServerUrlFromOutput`: `/server listening on\s+(https?:\/\/[^\s]+)/i` on finished lines.
 pub fn parse_server_url_from_output(output: &str) -> Option<String> {
-    let lines: Vec<&str> = output.split('\n').collect();
-    for line in lines.iter().take(lines.len().saturating_sub(1)) {
-        if let Some(found) = line.to_lowercase().find("server listening on") {
-            let rest = &line[found + "server listening on".len()..];
-            let rest = rest.trim_start();
-            if let Some(url) = rest.split_whitespace().next() {
-                let lowered = url.to_lowercase();
-                if lowered.starts_with("http://") || lowered.starts_with("https://") {
-                    return Some(url.to_string());
-                }
-            }
+    // The last element is an unfinished line; a chunk can end mid-URL.
+    let (finished, _) = output.rsplit_once('\n')?;
+    finished.split('\n').find_map(match_listening_url)
+}
+
+fn match_listening_url(line: &str) -> Option<String> {
+    const MARKER: &str = "server listening on";
+    let lowered = line.to_ascii_lowercase();
+    lowered.match_indices(MARKER).find_map(|(index, _)| {
+        let rest = &line[index + MARKER.len()..];
+        let candidate = rest.trim_start_matches(is_js_space);
+        if candidate.len() == rest.len() {
+            return None;
         }
-    }
-    None
+        let end = candidate.find(is_js_space).unwrap_or(candidate.len());
+        let url = &candidate[..end];
+        let lowered_url = url.to_ascii_lowercase();
+        ["http://", "https://"]
+            .iter()
+            .any(|scheme| lowered_url.starts_with(scheme) && url.len() > scheme.len())
+            .then(|| url.to_owned())
+    })
 }
 
 /// `parseOpenCodeModelSlug` (lines 379–396).
@@ -377,7 +388,7 @@ pub fn parse_open_code_model_slug(slug: Option<&str>) -> Option<ParsedOpenCodeMo
 }
 
 /// `DEFAULT_VARIANT_CHOICE_ID` selection value (`openCodeVariant`, lines 398–401).
-pub const DEFAULT_VARIANT_CHOICE_ID: &str = "default";
+pub const DEFAULT_VARIANT_CHOICE_ID: &str = "t3:default";
 
 /// `openCodeVariant` (lines 398–401).
 pub fn open_code_variant(variant: Option<&str>) -> Option<String> {
@@ -391,7 +402,7 @@ pub fn open_code_variant(variant: Option<&str>) -> Option<String> {
 pub fn open_code_question_id(index: i64, header: &str) -> String {
     let mut slug = String::new();
     let mut in_run = false;
-    for character in header.to_lowercase().chars() {
+    for character in js_trim(header).to_lowercase().chars() {
         if character.is_ascii_alphanumeric() || character == '_' || character == '-' {
             slug.push(character);
             in_run = false;
@@ -714,6 +725,12 @@ mod tests {
     // TS-adjacent: parseServerUrlFromOutput (lines 370-377).
     #[test]
     fn parse_server_url_ignores_unfinished_tail() {
+        // A character that lowercases to more bytes must not shift the URL.
+        assert_eq!(
+            parse_server_url_from_output("İ Server Listening on  HTTP://127.0.0.1:1 ok\n")
+                .as_deref(),
+            Some("HTTP://127.0.0.1:1")
+        );
         let output = "booting\nserver listening on http://127.0.0.1:4096\npartial http://x";
         assert_eq!(
             parse_server_url_from_output(output).as_deref(),
@@ -804,6 +821,7 @@ mod tests {
             "question-2-hello-world"
         );
         assert_eq!(open_code_question_id(1, ""), "question-1");
+        assert_eq!(open_code_question_id(1, "  Stack "), "question-1-stack");
         assert_eq!(open_code_question_id(3, "a_b-c d"), "question-3-a_b-c-d");
     }
 

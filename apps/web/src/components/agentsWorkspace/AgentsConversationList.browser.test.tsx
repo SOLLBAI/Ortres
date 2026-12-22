@@ -456,9 +456,9 @@ it("opens a team's own menu with overview, pin, sessions and dissolve", async ()
     "Edit team",
     "Pin to top",
     "Hide sessions",
-    "Dissolve team",
+    "Delete team",
   ]);
-  await userEvent.click(page.getByRole("menuitem", { name: /Dissolve team/ }));
+  await userEvent.click(page.getByRole("menuitem", { name: /Delete team/ }));
   expect(onDissolveTeam).toHaveBeenCalledWith(expect.objectContaining({ id: "dev" }));
 });
 

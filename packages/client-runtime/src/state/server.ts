@@ -68,7 +68,6 @@ import {
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
-import { PAGE_DATA_IDLE_TTL_MS } from "./threadRetention.ts";
 import {
   applyServerConfigProjection,
   reuseUnchanged,
@@ -1675,11 +1674,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
-    tasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:tasks:live",
-      tag: WS_METHODS.tasksSubscribe,
-      idleTtlMs: PAGE_DATA_IDLE_TTL_MS,
-    }),
     // A cold transcript scan is measured in seconds, so keep the result around
     // long enough that switching windows or re-rendering does not rescan. With
     // nothing to show yet, the server's last scan answers first, then a plain
@@ -2219,38 +2213,6 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.scheduledTasksUpsert,
       scheduler: configScheduler,
       concurrency: configConcurrency,
-    }),
-    createTask: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:tasks:create",
-      tag: WS_METHODS.tasksCreate,
-    }),
-    updateTask: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:tasks:update",
-      tag: WS_METHODS.tasksUpdate,
-    }),
-    setTaskStatus: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:tasks:set-status",
-      tag: WS_METHODS.tasksSetStatus,
-    }),
-    claimTask: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:tasks:claim",
-      tag: WS_METHODS.tasksClaim,
-    }),
-    confirmTask: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:tasks:confirm",
-      tag: WS_METHODS.tasksConfirm,
-    }),
-    assignTask: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:tasks:assign",
-      tag: WS_METHODS.tasksAssign,
-    }),
-    addTaskUpdate: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:tasks:add-update",
-      tag: WS_METHODS.tasksAddUpdate,
-    }),
-    deleteTask: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:tasks:delete",
-      tag: WS_METHODS.tasksDelete,
     }),
     getTeamWorkspace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:team-workspace:get",

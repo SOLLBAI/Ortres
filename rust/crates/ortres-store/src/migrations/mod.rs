@@ -1,17 +1,20 @@
 #![allow(dead_code)]
 
-//! Port of `apps/server/src/persistence/Migrations.ts` lines 1-412: the migration manifest,
-//! V2-preview history checks, and the pending-migration probe.
+//! Port of `apps/server/src/persistence/Migrations.ts`: the migration manifest, V2-preview history
+//! checks, the pending-migration probe and `runMigrations`.
 //!
-//! `makeMigrationLoader`, the `Migrator` runner (`run`), and `runMigrations` are not ported:
-//! they need the Effect SQL `Migrator` and the 144 `Migrations/NNN_*.ts` migration modules,
-//! none of which exist in Rust yet.
+//! The `Migrations/NNN_*.ts` modules themselves are not in Rust, so `run_migrations` takes what
+//! applies one as `ApplyMigration`. Nothing in production can supply that yet.
 
 use std::collections::HashMap;
 
-use rusqlite::Connection;
+use ortres_shared::database_migration_log::{
+    DATABASE_MIGRATION_PROGRESS_MESSAGE, DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+    DATABASE_MIGRATIONS_STARTED_MESSAGE,
+};
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 
-use crate::reconcile_v2_preview_migration::MigrationRow;
+use crate::reconcile_v2_preview_migration::{MigrationRow, reconcile_v2_preview_migration};
 
 /// `migrationEntries`: id and name of every migration; the per-file migration effect is not
 /// generated in Rust yet, so the third tuple element is omitted.
@@ -189,7 +192,7 @@ pub fn skipped_v2_migrations(recorded: &[MigrationRow], through_id: Option<i64>)
     skipped
 }
 
-/// `Migrator.MigrationError` with `kind: "BadState"`.
+/// `Migrator.MigrationError`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrationError {
     pub kind: &'static str,
@@ -204,22 +207,69 @@ impl std::fmt::Display for MigrationError {
 
 impl std::error::Error for MigrationError {}
 
+/// `MigrationError | SqlError`.
+#[derive(Debug)]
+pub enum RunMigrationsError {
+    Migration(MigrationError),
+    Sql(rusqlite::Error),
+}
+
+impl std::fmt::Display for RunMigrationsError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Migration(error) => error.fmt(formatter),
+            Self::Sql(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for RunMigrationsError {}
+
+impl From<MigrationError> for RunMigrationsError {
+    fn from(error: MigrationError) -> Self {
+        Self::Migration(error)
+    }
+}
+
+impl From<rusqlite::Error> for RunMigrationsError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Sql(error)
+    }
+}
+
+/// Runs the migration with this id, inside the caller's transaction.
+pub type ApplyMigration<'a> = &'a dyn Fn(i64, &Connection) -> Result<(), String>;
+
+/// `runMigration`
+pub(crate) fn apply_migration(
+    conn: &Connection,
+    apply: ApplyMigration<'_>,
+    id: i64,
+    name: &str,
+) -> Result<(), MigrationError> {
+    apply(id, conn).map_err(|cause| MigrationError {
+        kind: "Failed",
+        message: format!("Migration \"{id}_{name}\" failed: {cause}"),
+    })
+}
+
+pub(crate) fn has_ledger(conn: &Connection) -> Result<bool, rusqlite::Error> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations')",
+        [],
+        |row| row.get(0),
+    )
+}
+
 /// `assertV2MigrationsCanRun`: reject a ledger whose highest recorded id would skip V2 schema.
 pub fn assert_v2_migrations_can_run(
     conn: &Connection,
     through_id: Option<i64>,
-) -> Result<(), String> {
-    let tables: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    if tables == 0 {
+) -> Result<(), RunMigrationsError> {
+    if !has_ledger(conn)? {
         return Ok(());
     }
-    let recorded = read_recorded(conn).map_err(|error| error.to_string())?;
+    let recorded = read_recorded(conn)?;
     let skipped = skipped_v2_migrations(&recorded, through_id);
     if skipped.is_empty() {
         return Ok(());
@@ -230,18 +280,17 @@ pub fn assert_v2_migrations_can_run(
         skipped.join(", "),
         latest_recorded_id
     );
-    Err(message)
+    Err(MigrationError {
+        kind: "BadState",
+        message,
+    }
+    .into())
 }
 
 /// `hasPendingMigrations`: true when there is no ledger yet, the highest recorded id is below the
 /// latest migration, or a V2 preview row (ids 53/54 named `OrchestrationV2`) remains.
 pub fn has_pending_migrations(conn: &Connection) -> Result<bool, rusqlite::Error> {
-    let tables: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'",
-        [],
-        |row| row.get(0),
-    )?;
-    if tables == 0 {
+    if !has_ledger(conn)? {
         return Ok(true);
     }
     let (latest_id, preview_rows): (Option<i64>, Option<i64>) = conn.query_row(
@@ -267,6 +316,152 @@ fn read_recorded(conn: &Connection) -> Result<Vec<MigrationRow>, rusqlite::Error
         })
     })?;
     rows.collect()
+}
+
+/// A line `runMigrations` logs. The desktop reads the messages from the server's output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MigrationLog {
+    Started,
+    Progress { migration: String, progress: String },
+    Current,
+    Finished { migrations: Vec<String> },
+    Diverged { divergent: Vec<String> },
+}
+
+impl MigrationLog {
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::Started => DATABASE_MIGRATIONS_STARTED_MESSAGE,
+            Self::Progress { .. } => DATABASE_MIGRATION_PROGRESS_MESSAGE,
+            Self::Current => "Database schema is current",
+            Self::Finished { .. } => DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+            Self::Diverged { .. } => {
+                "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name."
+            }
+        }
+    }
+}
+
+/// `run({ loader: makeMigrationLoader(throughId) })`: Effect's `Migrator` over SQLite. Runs the
+/// entries above the highest recorded id, up to `through_id`, in one transaction.
+fn run(
+    conn: &Connection,
+    through_id: i64,
+    apply: ApplyMigration<'_>,
+) -> Result<Vec<(i64, String)>, RunMigrationsError> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS effect_sql_migrations (
+  migration_id integer PRIMARY KEY NOT NULL,
+  created_at datetime NOT NULL DEFAULT current_timestamp,
+  name VARCHAR(255) NOT NULL
+)",
+    )?;
+    let transaction = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let latest = latest_recorded_id(&transaction)?;
+    let required: Vec<(i64, &str)> = MIGRATION_ENTRIES
+        .iter()
+        .copied()
+        .filter(|&(id, _)| id > latest && id <= through_id)
+        .collect();
+    for &(id, name) in &required {
+        let inserted = transaction.execute(
+            "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (?1, ?2)",
+            (id, name),
+        );
+        match inserted {
+            // Another process is already running them.
+            Err(error) if error.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
+                return Ok(Vec::new());
+            }
+            other => other?,
+        };
+    }
+    for &(id, name) in &required {
+        apply_migration(&transaction, apply, id, name)?;
+    }
+    transaction.commit()?;
+    Ok(required
+        .into_iter()
+        .map(|(id, name)| (id, name.to_owned()))
+        .collect())
+}
+
+fn latest_recorded_id(conn: &Connection) -> Result<i64, rusqlite::Error> {
+    conn.query_row(
+        "SELECT COALESCE(MAX(migration_id), 0) FROM effect_sql_migrations",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// `runMigrations`: brings the schema up to date and returns the migrations that ran.
+pub fn run_migrations(
+    conn: &Connection,
+    options: RunMigrationsOptions,
+    apply: ApplyMigration<'_>,
+    log: &mut dyn FnMut(MigrationLog),
+) -> Result<Vec<(i64, String)>, RunMigrationsError> {
+    let through_id = options.to_migration_inclusive;
+    // The desktop waits past its readiness budget until the finished line follows this one.
+    let has_pending = has_pending_migrations(conn)?;
+    if has_pending {
+        log(MigrationLog::Started);
+    }
+    let includes_v2 = through_id.is_none_or(|id| id >= FIRST_V2_MIGRATION_ID);
+    // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
+    let mut executed = if includes_v2 && has_pending {
+        reconcile_v2_preview_migration(conn, apply)?
+    } else {
+        Vec::new()
+    };
+    if includes_v2 {
+        assert_v2_migrations_can_run(conn, through_id)?;
+    }
+    let latest_recorded = if has_ledger(conn)? {
+        latest_recorded_id(conn)?
+    } else {
+        0
+    };
+    let pending: Vec<(i64, &str)> = MIGRATION_ENTRIES
+        .iter()
+        .copied()
+        .filter(|&(id, _)| id > latest_recorded && through_id.is_none_or(|limit| id <= limit))
+        .collect();
+    // One transaction per migration: an index build on a large database can take minutes, and a
+    // restart then resumes after the last finished migration instead of rolling all of them back.
+    for (index, &(id, name)) in pending.iter().enumerate() {
+        if latest_recorded > 0 {
+            log(MigrationLog::Progress {
+                migration: format!("{id}_{name}"),
+                progress: format!("{} of {}", index + 1, pending.len()),
+            });
+        }
+        executed.extend(run(conn, id, apply)?);
+    }
+    log(if executed.is_empty() {
+        MigrationLog::Current
+    } else {
+        MigrationLog::Finished {
+            migrations: executed
+                .iter()
+                .map(|(id, name)| format!("{id}_{name}"))
+                .collect(),
+        }
+    });
+
+    let manifest_names: HashMap<i64, &str> = MIGRATION_MANIFEST.iter().copied().collect();
+    let divergent: Vec<String> = read_recorded(conn)?
+        .into_iter()
+        .filter_map(|row| match manifest_names.get(&row.id) {
+            None => Some(format!("{}:{} (unknown to this build)", row.id, row.name)),
+            Some(expected) if *expected == row.name => None,
+            Some(expected) => Some(format!("{}:{} (this build: {expected})", row.id, row.name)),
+        })
+        .collect();
+    if !divergent.is_empty() {
+        log(MigrationLog::Diverged { divergent });
+    }
+    Ok(executed)
 }
 
 #[cfg(test)]
@@ -384,5 +579,253 @@ mod tests {
         );
         assert!(error.to_string().contains("highest recorded id (55)"));
         assert_v2_migrations_can_run(&conn, Some(54)).unwrap();
+    }
+
+    // The TS tests run the real migration modules. These run the same ledgers over two stand-ins:
+    // 55 makes a V2 table and 107 the table that the failure case makes first.
+    fn stand_in(id: i64, conn: &Connection) -> Result<(), String> {
+        let sql = match id {
+            55 => "CREATE TABLE orchestration_v2_threads (thread_id TEXT)",
+            107 => {
+                "CREATE TABLE orchestration_v2_projection_turn_item_counts (thread_id TEXT, count INTEGER)"
+            }
+            _ => return Ok(()),
+        };
+        conn.execute_batch(sql).map_err(|error| error.to_string())
+    }
+
+    fn migrate(
+        conn: &Connection,
+        to_migration_inclusive: Option<i64>,
+    ) -> Result<Vec<(i64, String)>, RunMigrationsError> {
+        let options = RunMigrationsOptions {
+            to_migration_inclusive,
+        };
+        run_migrations(conn, options, &stand_in, &mut |_| {})
+    }
+
+    fn at(to_migration_inclusive: i64) -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn, Some(to_migration_inclusive)).unwrap();
+        conn
+    }
+
+    fn record(conn: &Connection, id: i64, name: &str) {
+        conn.execute(
+            "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (?1, ?2)",
+            (id, name),
+        )
+        .unwrap();
+    }
+
+    fn manifest(keep: impl Fn(i64) -> bool) -> Vec<(i64, String)> {
+        MIGRATION_MANIFEST
+            .iter()
+            .filter(|(id, _)| keep(*id))
+            .map(|&(id, name)| (id, name.to_owned()))
+            .collect()
+    }
+
+    fn history(conn: &Connection) -> Vec<(i64, String)> {
+        let mut rows = read_recorded(conn).unwrap();
+        rows.sort_by_key(|row| row.id);
+        rows.into_iter().map(|row| (row.id, row.name)).collect()
+    }
+
+    fn v2_table_count(conn: &Connection) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name LIKE 'orchestration_v2_%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    const NEWER_MIGRATION_ID: i64 = LATEST_MIGRATION_ID + 1;
+
+    #[test]
+    fn upgrades_a_fork_database_without_skipping_upstream_migrations() {
+        let conn = Connection::open_in_memory().unwrap();
+        assert_eq!(migrate(&conn, Some(54)).unwrap(), manifest(|id| id <= 54));
+        assert_eq!(migrate(&conn, None).unwrap(), manifest(|id| id >= 55));
+        assert_eq!(history(&conn), manifest(|_| true));
+        assert!(v2_table_count(&conn) > 0);
+    }
+
+    #[test]
+    fn refuses_to_start_when_another_migration_took_a_v2_id() {
+        let conn = at(54);
+        record(&conn, 55, "FutureMainMigration");
+        let before = history(&conn);
+        assert_eq!(migrate(&conn, Some(54)).unwrap(), []);
+        let error = migrate(&conn, None).unwrap_err().to_string();
+        assert!(error.contains("55_OrchestrationV2 (recorded: FutureMainMigration)"));
+        assert_eq!(history(&conn), before);
+        assert_eq!(v2_table_count(&conn), 0);
+    }
+
+    #[test]
+    fn refuses_to_start_when_a_later_id_would_skip_v2_migrations() {
+        let conn = at(54);
+        record(&conn, NEWER_MIGRATION_ID, "FutureMainMigration");
+        let before = history(&conn);
+        let error = migrate(&conn, None).unwrap_err().to_string();
+        for (id, name) in manifest(|id| id >= 55) {
+            assert!(error.contains(&format!("{id}_{name} (recorded: nothing)")));
+        }
+        assert_eq!(history(&conn), before);
+        assert_eq!(v2_table_count(&conn), 0);
+    }
+
+    #[test]
+    fn upgrades_a_database_at_exactly_54_then_rechecks_it_without_a_write_lock() {
+        let conn = at(54);
+        assert_eq!(migrate(&conn, None).unwrap(), manifest(|id| id >= 55));
+        assert_eq!(history(&conn), manifest(|_| true));
+        assert!(v2_table_count(&conn) > 0);
+        // query_only rejects BEGIN IMMEDIATE, which CLI startup would otherwise take on the live database.
+        conn.execute_batch("PRAGMA query_only = ON").unwrap();
+        assert_eq!(migrate(&conn, None).unwrap(), []);
+        assert_eq!(history(&conn), manifest(|_| true));
+    }
+
+    #[test]
+    fn still_starts_with_a_site_local_migration() {
+        for id in [30, 54] {
+            let conn = at(54);
+            conn.execute(
+                "UPDATE effect_sql_migrations SET name = 'SiteLocalMigration' WHERE migration_id = ?1",
+                [id],
+            )
+            .unwrap();
+            assert_eq!(migrate(&conn, None).unwrap(), manifest(|id| id >= 55));
+            assert!(v2_table_count(&conn) > 0);
+        }
+    }
+
+    #[test]
+    fn only_checks_v2_migrations_within_the_requested_limit() {
+        let conn = at(55);
+        record(&conn, 56, "SiteLocalMigration");
+        record(&conn, NEWER_MIGRATION_ID, "NewerV2Migration");
+        let before = history(&conn);
+        assert_eq!(migrate(&conn, Some(55)).unwrap(), []);
+        let error = migrate(&conn, Some(56)).unwrap_err().to_string();
+        assert!(
+            error.contains("56_RemoveRedundantProjectionIndexes (recorded: SiteLocalMigration)")
+        );
+        assert!(!error.contains("57_ScheduledTaskWebhooks"));
+        assert_eq!(history(&conn), before);
+    }
+
+    #[test]
+    fn keeps_the_migrations_that_finished_before_a_later_one_failed() {
+        let conn = at(81);
+        conn.execute_batch(
+            "CREATE TABLE orchestration_v2_projection_turn_item_counts (thread_id TEXT)",
+        )
+        .unwrap();
+        let error = migrate(&conn, None).unwrap_err().to_string();
+        assert!(error.starts_with("Migration \"107_TurnItemCounts\" failed"));
+        assert_eq!(history(&conn), manifest(|id| id <= 106));
+    }
+
+    #[test]
+    fn reapplies_peer_link_migrations_whose_ledger_rows_are_missing() {
+        let conn = at(72);
+        conn.execute(
+            "DELETE FROM effect_sql_migrations WHERE migration_id BETWEEN 70 AND 72",
+            [],
+        )
+        .unwrap();
+        assert_eq!(migrate(&conn, None).unwrap(), manifest(|id| id >= 70));
+        assert_eq!(history(&conn), manifest(|_| true));
+    }
+
+    #[test]
+    fn still_starts_after_a_newer_build_recorded_a_later_v2_migration() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn, None).unwrap();
+        record(&conn, NEWER_MIGRATION_ID, "NewerV2Migration");
+        assert_eq!(migrate(&conn, None).unwrap(), []);
+    }
+
+    #[test]
+    fn registers_every_migration_file() {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../apps/server/src/persistence/Migrations");
+        let mut files: Vec<(i64, String)> = std::fs::read_dir(directory)
+            .unwrap()
+            .filter_map(|entry| {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                let (id, name) = name.strip_suffix(".ts")?.split_once('_')?;
+                let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+                name.bytes()
+                    .all(word)
+                    .then(|| Some((id.parse().ok()?, name.to_owned())))?
+            })
+            .collect();
+        files.sort();
+        assert_eq!(files, manifest(|_| true));
+    }
+
+    #[test]
+    fn logs_the_lines_the_desktop_waits_for() {
+        let conn = at(143);
+        let mut lines = Vec::new();
+        let mut run = |conn: &Connection| {
+            lines.clear();
+            run_migrations(
+                conn,
+                RunMigrationsOptions::default(),
+                &stand_in,
+                &mut |line| {
+                    lines.push(line);
+                },
+            )
+            .unwrap();
+            lines.clone()
+        };
+        let migration = "144_TeamWorkspaceLeases".to_owned();
+        assert_eq!(
+            run(&conn),
+            [
+                MigrationLog::Started,
+                MigrationLog::Progress {
+                    migration: migration.clone(),
+                    progress: "1 of 1".to_owned(),
+                },
+                MigrationLog::Finished {
+                    migrations: vec![migration],
+                },
+            ]
+        );
+        record(&conn, NEWER_MIGRATION_ID, "NewerV2Migration");
+        assert_eq!(
+            run(&conn),
+            [
+                MigrationLog::Current,
+                MigrationLog::Diverged {
+                    divergent: vec!["145:NewerV2Migration (unknown to this build)".to_owned()],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn moves_a_preview_ledger_to_mains_ids() {
+        let conn = at(52);
+        record(&conn, 53, "OrchestrationV2");
+        let executed = migrate(&conn, Some(55)).unwrap();
+        assert_eq!(executed, manifest(|id| id == 53 || id == 54));
+        assert_eq!(history(&conn), manifest(|id| id <= 55));
+
+        let conn = at(52);
+        record(&conn, 53, "OrchestrationV2");
+        record(&conn, 54, "UnknownFork");
+        assert_eq!(
+            migrate(&conn, None).unwrap_err().to_string(),
+            "Cannot upgrade V2 preview with unexpected later migrations."
+        );
     }
 }

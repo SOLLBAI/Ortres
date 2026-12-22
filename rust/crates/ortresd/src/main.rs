@@ -17,6 +17,9 @@ mod antigravity_session_files;
 mod antigravity_skills;
 mod assets;
 mod attach;
+mod attachments_create_upload_url;
+mod attachments_delete;
+mod auth;
 #[path = "auth/desktop_bootstrap_token.rs"]
 mod auth_desktop_bootstrap_token;
 #[path = "auth/dpop.rs"]
@@ -36,15 +39,19 @@ mod auth_transport_security;
 #[path = "auth/utils.rs"]
 mod auth_utils;
 mod cloud {
+    pub mod boot_service;
     #[path = "config.rs"]
     pub mod config;
     #[path = "environment_keys.rs"]
     pub mod environment_keys;
+    pub mod npm_release;
     pub mod pinned_runtime;
     #[path = "pinned_runtime/published_archive.rs"]
     pub mod published_archive;
     #[path = "relay_client_ledger.rs"]
     pub mod relay_client_ledger;
+    pub mod service_launcher_client;
+    pub mod service_preflight;
     #[path = "service_protocol.rs"]
     pub mod service_protocol;
     #[path = "service_selection_lock.rs"]
@@ -92,6 +99,7 @@ mod forge {
     pub mod tailscale {
         #[path = "tailscale/dialed_host_port.rs"]
         pub mod dialed_host_port;
+        pub mod index;
         #[path = "tailscale/read_tailscale_status.rs"]
         pub mod read_tailscale_status;
         #[allow(clippy::module_inception)]
@@ -112,12 +120,14 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod source_control_bitbucket {
+        pub mod server_bitbucket_api;
         pub mod server_bitbucket_pull_request_json;
         pub mod server_bitbucket_pull_requests;
         pub mod shared_definition;
         pub mod shared_icon;
     }
     pub mod source_control_gitcafe {
+        pub mod server_git_cafe_credentials;
         pub mod server_git_cafe_pull_request_json;
         #[path = "server_git_cafe_pull_request_json/repository_on_host.rs"]
         pub mod server_git_cafe_pull_request_json_repository_on_host;
@@ -125,16 +135,26 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod source_control_tanstack_source {
+        pub mod server_tan_stack_source_hosts;
+        pub mod server_tan_stack_source_json;
         #[path = "server_tan_stack_source_listing.rs"]
         pub mod server_tan_stack_source_listing;
         pub mod shared_definition;
         pub mod shared_icon;
     }
     pub mod source_control_github {
+        pub mod server_git_hub_app_access;
+        pub mod server_git_hub_app_sign_in;
         #[path = "server_git_hub_change_request_template.rs"]
         pub mod server_git_hub_change_request_template;
+        pub mod server_git_hub_cli_process;
+        pub mod server_git_hub_credentials;
+        pub mod server_git_hub_issue_json;
+        pub mod server_git_hub_pull_requests;
         #[path = "server_git_hub_quota.rs"]
         pub mod server_git_hub_quota;
+        pub mod server_git_hub_request_policy;
+        pub mod server_git_hub_rest;
         pub mod shared_definition;
         pub mod shared_icon;
         pub mod shared_reference_autolinks;
@@ -175,11 +195,15 @@ mod forge {
         pub mod server_forgejo_change_request_template;
         #[path = "server_forgejo_cli/mod.rs"]
         pub mod server_forgejo_cli;
+        pub mod server_forgejo_issue_tracker;
+        pub mod server_forgejo_pull_request_provider;
         pub mod server_forgejo_required_checks;
+        pub mod server_forgejo_source_control_provider;
         pub mod shared_definition;
         pub mod shared_icon;
     }
     pub mod source_control_cursor_origin {
+        pub mod server_origin_cli;
         pub mod server_origin_pull_requests;
         pub mod shared_definition;
         pub mod shared_icon;
@@ -188,6 +212,7 @@ mod forge {
         #[path = "server_vikunja_api/list_project_users.rs"]
         pub mod list_project_users;
         pub mod server_vikunja_api;
+        pub mod server_vikunja_issue_tracker;
         pub mod shared_issue_url;
     }
     pub mod secret_provider_definitions {
@@ -197,6 +222,7 @@ mod forge {
         pub mod server_driver;
         pub mod shared_definition;
     }
+    pub mod source_control_definitions;
 }
 mod git;
 mod git_branch_run;
@@ -224,6 +250,7 @@ mod inference_image_verdicts;
 mod inference_stops;
 mod internal;
 mod iso;
+mod js_json;
 mod keybinding_shortcut;
 mod keybinding_when;
 mod keybindings_config;
@@ -242,6 +269,7 @@ mod managed_settings;
 mod managed_updates;
 mod marketplace;
 mod mcp_apps {
+    pub mod mcp_app_model_context;
     #[path = "mcp_app_snapshot.rs"]
     pub mod mcp_app_snapshot;
 }
@@ -259,6 +287,7 @@ mod non_blocking_spawner;
 mod older_settled;
 mod orchestration_get_native_child_work;
 mod orchestration_get_worktree_thread_ids;
+mod owned_tables;
 #[path = "auth/payload_signer.rs"]
 mod payload_signer;
 #[path = "preview/pdf_document_navigation.rs"]
@@ -277,6 +306,7 @@ mod project {
     pub mod git_clone_progress;
     #[path = "project_clone_tracker.rs"]
     pub mod project_clone_tracker;
+    pub mod project_favicon_resolver;
     #[path = "t3_project_file_loader.rs"]
     pub mod t3_project_file_loader;
     pub mod worktree_container;
@@ -328,15 +358,23 @@ mod provider {
         pub mod antigravity_usage_reader {
             pub mod usage_candidates;
         }
+        pub mod codex_usage;
     }
+    pub mod codex_fallback_instructions;
+    pub mod codex_managed_home;
     #[path = "document_text.rs"]
     pub mod document_text;
+    pub mod errors;
     #[path = "event_ndjson_logger/mod.rs"]
     pub mod event_ndjson_logger;
+    pub mod managed_release;
+    pub mod model_manifest;
     #[path = "project_settings_override_sweep.rs"]
     pub mod project_settings_override_sweep;
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
+    pub mod provider_credential_store;
+    pub mod provider_instance_registry_mutator;
     #[path = "provider_maintenance_command_coordinator.rs"]
     pub mod provider_maintenance_command_coordinator;
     #[path = "provider_status_cache.rs"]
@@ -450,13 +488,21 @@ mod agent_assets {
 mod subscribe_before_snapshot;
 mod task_detail;
 mod task_folder;
+#[path = "tasks/task_input.rs"]
+mod task_input;
 #[path = "tasks/task_rollup.rs"]
 mod task_rollup;
+#[path = "tasks/task_row.rs"]
+mod task_row;
+#[path = "tasks/task_service.rs"]
+mod task_service;
 #[path = "team/team_document/mod.rs"]
 mod team_document;
 #[path = "team/team_move.rs"]
 mod team_move;
 mod team_workspace;
+#[path = "team/team_workspace_service.rs"]
+mod team_workspace_service;
 mod terminal_history;
 mod terminal_process;
 mod terminal_sanitize;
@@ -495,6 +541,8 @@ mod usage_transcript;
 #[path = "vcs/vcs_automatic_fetch_interval.rs"]
 mod vcs_automatic_fetch_interval;
 mod vcs_branch;
+#[path = "vcs/driver_registry.rs"]
+mod vcs_driver_registry;
 #[path = "vcs/vcs_project_config.rs"]
 mod vcs_project_config;
 mod vcs_status;
@@ -523,6 +571,8 @@ mod host_drive_path;
 #[path = "workspace/known_workspaces.rs"]
 mod known_workspaces;
 mod workspace;
+#[path = "team/workspace_document.rs"]
+mod workspace_document;
 #[path = "workspace/workspace_paths.rs"]
 mod workspace_paths;
 mod worktree_thread_ids;
@@ -576,6 +626,9 @@ fn main() -> anyhow::Result<()> {
         };
         std::process::exit(code);
     }
+    if argv.first().map(String::as_str) == Some("__process-launcher") {
+        std::process::exit(process::process_launcher_worker::run_process_launcher());
+    }
     let args = parse_args(argv.into_iter())?;
     runtime()?.block_on(run(args))
 }
@@ -595,6 +648,7 @@ struct Prepared {
     ortresd_url: String,
     vcs: Arc<vcs_branch::VcsState>,
     lifecycle: server_lifecycle_events::ServerLifecycleEvents,
+    tables: Arc<owned_tables::OwnedTables>,
     servers: tokio::task::JoinSet<std::io::Result<()>>,
 }
 
@@ -609,12 +663,14 @@ async fn prepare() -> anyhow::Result<Prepared> {
     let ortresd_url = internal::url(ortresd_listener.local_addr()?);
     let vcs = Arc::new(vcs_branch::VcsState::default());
     let lifecycle = server_lifecycle_events::layer();
+    let tables = Arc::<owned_tables::OwnedTables>::default();
     let mut servers = tokio::task::JoinSet::new();
     servers.spawn(internal::serve(
         ortresd_listener,
         secret.clone(),
         vcs.clone(),
         lifecycle.clone(),
+        tables.clone(),
     ));
     Ok(Prepared {
         internal_port,
@@ -622,6 +678,7 @@ async fn prepare() -> anyhow::Result<Prepared> {
         ortresd_url,
         vcs,
         lifecycle,
+        tables,
         servers,
     })
 }
@@ -705,6 +762,9 @@ async fn serve(
     vcs.set_git(listen.git_command.clone());
     let collation_ported = ortres_fs::collation::set_node_locale(&listen.collation_locale);
     vcs.set_collation_ported(collation_ported);
+    prepared
+        .tables
+        .set_location(listen.db_path.clone().into(), listen.migration_head);
     let state = Arc::new(AppState {
         upstream_port: prepared.internal_port,
         secret: prepared.secret.clone(),
@@ -734,6 +794,7 @@ async fn serve(
         search_indexes: Arc::default(),
         vcs,
         lifecycle: prepared.lifecycle.clone(),
+        tables: prepared.tables.clone(),
     });
     let app = Router::new()
         .fallback(proxy::handle)
@@ -819,16 +880,20 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 mod antigravity_child_work;
 #[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
 mod checkpoint_untracked_blobs;
+mod cli;
 #[path = "forge/source_control_gitlab/server_git_lab_issue_json/decode_label_events_json.rs"]
 mod decode_label_events_json;
+mod environment_theme;
 mod keybindings_file;
 #[path = "workspace/layout_command_approval_writes.rs"]
 mod layout_command_approval_writes;
 #[path = "workspace/layout_command_approvals.rs"]
 mod layout_command_approvals;
 mod milestones;
+mod os_jank;
 #[path = "terminal/output_protocol.rs"]
 mod output_protocol;
+mod process;
 #[path = "forge/source_control_azure_devops/server_azure_dev_ops_diff.rs"]
 mod server_azure_dev_ops_diff;
 #[path = "forge/source_control_core/server_diff_file_revisions.rs"]
@@ -853,6 +918,8 @@ mod server_issue_tracker;
 mod server_pull_request_checks;
 #[path = "forge/source_control_core/server_pull_request_provider/mod.rs"]
 mod server_pull_request_provider;
+#[path = "forge/secret_provider_core/server_secret_resolver.rs"]
+mod server_secret_resolver;
 #[path = "forge/source_control_tanstack_source/server_tan_stack_source_auth_status.rs"]
 mod server_tan_stack_source_auth_status;
 #[path = "service_launcher/mod.rs"]
@@ -861,6 +928,7 @@ mod service_launcher;
 mod shared_definition;
 #[path = "triage/triage_prompt.rs"]
 mod triage_prompt;
+mod usage;
 #[path = "scheduled_tasks/webhook_filter.rs"]
 mod webhook_filter;
 mod zip_archive;

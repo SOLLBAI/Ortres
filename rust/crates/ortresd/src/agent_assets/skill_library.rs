@@ -5,6 +5,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::antigravity_auth_support::rule_copies_json::{LinkType, create_link};
+
 pub const LIBRARY_DIRECTORY_NAME: &str = "library";
 pub const LIBRARY_SKILLS_DIRECTORY_NAME: &str = "skills";
 pub const SKILL_FILE_NAME: &str = "SKILL.md";
@@ -339,11 +341,10 @@ async fn points_into_library(link_path: &str, library_real: &str) -> bool {
         .parent()
         .unwrap_or_else(|| Path::new(""))
         .join(target);
-    let real = match tokio::fs::canonicalize(&resolved).await {
-        Ok(r) => r,
-        Err(_) => return false,
-    };
-    if is_path_inside(library_real, &real.to_string_lossy()) {
+    // A link whose skill is gone still counts, through the folder it names.
+    if let Ok(real) = tokio::fs::canonicalize(&resolved).await
+        && is_path_inside(library_real, &real.to_string_lossy())
+    {
         return true;
     }
     let parent = resolved.parent().unwrap_or_else(|| Path::new(""));
@@ -439,6 +440,13 @@ async fn link_targets_source(link_path: &str, source_directory: &str) -> bool {
     link_real == source_real
 }
 
+/// A junction on Windows, where a symlink needs a privilege.
+async fn link_skill(source_directory: &str, target: &str) {
+    let (source, target) = (source_directory.to_string(), target.to_string());
+    let _ = tokio::task::spawn_blocking(move || create_link(&target, &source, LinkType::Junction))
+        .await;
+}
+
 pub async fn sync_skills_to_directory(
     base_directory: &str,
     target_directory: &str,
@@ -461,15 +469,7 @@ pub async fn sync_skills_to_directory(
         let target = Path::new(target_directory).join(&skill.name);
         let target_str = target.to_string_lossy().to_string();
         let Ok(stats) = tokio::fs::symlink_metadata(&target).await else {
-            // symlink
-            #[cfg(windows)]
-            {
-                let _ = tokio::fs::symlink_dir(&skill.directory, &target).await;
-            }
-            #[cfg(not(windows))]
-            {
-                let _ = tokio::fs::symlink(&skill.directory, &target).await;
-            }
+            link_skill(&skill.directory, &target_str).await;
             linked.push(skill.name.clone());
             continue;
         };
@@ -494,14 +494,7 @@ pub async fn sync_skills_to_directory(
         if tokio::fs::remove_file(&target).await.is_err() {
             let _ = tokio::fs::remove_dir_all(&target).await;
         }
-        #[cfg(windows)]
-        {
-            let _ = tokio::fs::symlink_dir(&skill.directory, &target).await;
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = tokio::fs::symlink(&skill.directory, &target).await;
-        }
+        link_skill(&skill.directory, &target_str).await;
         linked.push(skill.name.clone());
     }
 

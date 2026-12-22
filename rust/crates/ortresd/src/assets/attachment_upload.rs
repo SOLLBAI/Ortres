@@ -47,17 +47,12 @@ const ATTACHMENT_FILENAME_EXTENSIONS: [&str; 13] = [
 
 /// Attachment kind carried in the claims: `"image"` (default for tokens issued
 /// before file support) or `"file"`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AttachmentUploadType {
+    #[default]
     Image,
     File,
-}
-
-impl Default for AttachmentUploadType {
-    fn default() -> Self {
-        Self::Image
-    }
 }
 
 /// `attachmentUploadClaims` schema (`version: 1`, `kind: "attachment-upload"`).
@@ -351,7 +346,7 @@ fn parse_attachment_id(attachment_id: &str) -> Option<(String, Option<String>)> 
 }
 
 /// `parseThreadSegmentFromAttachmentId` from `attachmentStore.ts`.
-fn parse_thread_segment_from_attachment_id(attachment_id: &str) -> Option<String> {
+pub(crate) fn parse_thread_segment_from_attachment_id(attachment_id: &str) -> Option<String> {
     parse_attachment_id(attachment_id).map(|(segment, _)| segment)
 }
 
@@ -440,7 +435,10 @@ fn resolve_attachment_relative_path(attachments_dir: &str, relative_path: &str) 
 }
 
 /// `resolveAttachmentPathById` from `attachmentStore.ts`.
-fn resolve_attachment_path_by_id(attachments_dir: &str, attachment_id: &str) -> Option<String> {
+pub(crate) fn resolve_attachment_path_by_id(
+    attachments_dir: &str,
+    attachment_id: &str,
+) -> Option<String> {
     let normalized_id = normalize_attachment_relative_path(attachment_id)?;
     if normalized_id.contains('/') || normalized_id.contains('.') {
         return None;
@@ -575,12 +573,9 @@ where
     } else {
         input.name.clone()
     };
-    let attachment_id =
-        create_pending_attachment_id(if attachment_type == AttachmentUploadType::File {
-            Some(&attachment_file_extension(&name))
-        } else {
-            None
-        });
+    let extension =
+        (attachment_type == AttachmentUploadType::File).then(|| attachment_file_extension(&name));
+    let attachment_id = create_pending_attachment_id(extension.as_deref());
     let expires_at = now_ms + ATTACHMENT_UPLOAD_URL_TTL_MS;
     let encoded_payload = base64url_encode(
         encode_attachment_upload_claims(&AttachmentUploadClaims {
@@ -883,7 +878,7 @@ mod tests {
     async fn persists_and_replays_immutable_uploads() {
         let (_directory, attachments_dir) = dir();
         let signer = test_signer();
-        let documents = crate::provider::document_text::make();
+        let documents = crate::provider::document_text::make_echoing();
         let bytes = serde_json::json!({
             "cells": [{ "cell_type": "markdown", "source": ["# Cargo\n", "Violet crates: 19"] }],
         })

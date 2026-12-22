@@ -6,6 +6,7 @@ import {
   backupInUse,
   continueTurnText,
   failureKey,
+  continuesAfterProcessLoss,
   holdInterruptedRequest,
   joinUnfinishedReply,
   recoveryStep,
@@ -394,6 +395,43 @@ describe("a member whose session grew too long for its model", () => {
     ).toBe(false);
   });
 
+  it("does not blame the session's length for a repeated error that names its cause", () => {
+    const named = {
+      class: "provider_error",
+      message: "Internal error: Model deepseek-v4.1-flash is not enabled for this key",
+      code: "-32603",
+    };
+    const step = (request: Parameters<typeof recoveryStep>[0]["request"]) =>
+      recoveryStep({
+        group: { ...team, backupModels: [] },
+        agent: worker,
+        request: { lastFailure: failureKey(named), ...request },
+        status: "failed",
+        failure: named,
+      });
+    expect(step({ attempt: 0 })).toEqual({ kind: "continue" });
+    expect(step({ attempt: 99 })).toBeNull();
+  });
+
+  it("keeps the session of a member whose account has no balance", () => {
+    const broke = (id: string) => ({
+      class: "provider_error",
+      message: `Internal error: Insufficient balance. (request id: ${id})`,
+      code: "-32603",
+    });
+    const step = (group: WorkspaceGroup) =>
+      recoveryStep({
+        group,
+        agent: worker,
+        request: { attempt: 1, lastFailure: failureKey(broke("a")) },
+        status: "failed",
+        failure: broke("b"),
+      });
+    // Only another account helps; without a backup the manager hears why it stopped.
+    expect(step(team)).toMatchObject({ kind: "switch", instanceId: "codex" });
+    expect(step({ ...team, backupModels: [] })).toBeNull();
+  });
+
   it("compacts once, then moves to a new session, then falls back to the usual steps", () => {
     const failure = zenmux("c");
     const step = (request: Parameters<typeof recoveryStep>[0]["request"]) =>
@@ -625,6 +663,35 @@ describe("a member run the app or its process cut short", () => {
       waitsForContinue("cancelled", { class: "provider_error", message: "boom", code: null }),
     ).toBe(false);
     expect(waitsForContinue("failed", undefined)).toBe(false);
+  });
+
+  it("continues by itself when the server died under it, until it keeps happening", () => {
+    const run = { processLost: true, heldTeam: false, request: {}, group: team };
+    expect(continuesAfterProcessLoss(run)).toBe(true);
+    expect(continuesAfterProcessLoss({ ...run, processLost: false })).toBe(false);
+    expect(continuesAfterProcessLoss({ ...run, heldTeam: true })).toBe(false);
+    expect(continuesAfterProcessLoss({ ...run, request: { stopRequested: true } })).toBe(false);
+    expect(
+      continuesAfterProcessLoss({ ...run, group: { ...team, retryStopped: 0 } as WorkspaceGroup }),
+    ).toBe(false);
+
+    let state = stateWith({});
+    let continues = 0;
+    while (continuesAfterProcessLoss({ ...run, request: state.groupRequests![0]! })) {
+      state = resumeStoppedRequest(state, {
+        requestId: "req",
+        step: { kind: "continue" },
+        status: "cancelled",
+        at: AT,
+        turnMessageId: `turn-${++continues}`,
+        threadId: undefined,
+        processLost: true,
+        newId: ids(),
+      })!.state;
+    }
+    expect(continues).toBe(5);
+    // The member did not fail, so its own tries are all left.
+    expect(state.groupRequests![0]!.attempt).toBe(0);
   });
 
   it("lists a member once, however many of its requests wait, with one note", () => {

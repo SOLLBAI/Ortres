@@ -91,7 +91,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 /// `Date.parse` for the `toISOString()` texts the server writes: `YYYY-MM-DDTHH:MM:SS`, an
 /// optional `.` with 1-9 fraction digits (milliseconds are the first three, padded), then `Z`
 /// or `±HH:MM`. Anything else is `None` (JS `NaN`).
-fn parse_iso_millis(value: &str) -> Option<i64> {
+pub(crate) fn parse_iso_millis(value: &str) -> Option<i64> {
     let bytes = value.as_bytes();
     if bytes.len() < 20 {
         return None;

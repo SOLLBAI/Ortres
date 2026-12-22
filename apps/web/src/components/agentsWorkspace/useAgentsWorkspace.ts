@@ -146,6 +146,7 @@ import {
   applyQueueOps,
   managerWakes,
   queueDispatch,
+  requestsToRetry,
   queuedTaskText,
   takeQueuedTask,
   type QueueOp,
@@ -154,6 +155,7 @@ import {
   COMPACT_COMMAND,
   COMPACTED_STATUS,
   continueTurnText,
+  continuesAfterProcessLoss,
   holdInterruptedRequest,
   joinUnfinishedReply,
   recoveryStep,
@@ -1798,6 +1800,8 @@ export function useAgentsWorkspace(input: {
 
   /** Take-over turns for an agent that was busy, per team and agent (see mergeDeferredTurns). */
   const deferredTurns = useRef(new Map<string, ReadonlyArray<DeferredTurn>>());
+  /** Members whose request is being claimed: not running yet, but not free for queued work. */
+  const startingMembers = useRef(new Set<string>());
 
   /** Sends one group request to one member's harness session (see deliverGroupTurn). */
   const sendGroupRequest = useCallback(
@@ -1826,13 +1830,14 @@ export function useAgentsWorkspace(input: {
       reportsTaskIds?: ReadonlyArray<string> | undefined;
     }): Promise<boolean> => {
       const requestId = input.batchedMessageIds?.at(-1) ?? newId();
+      startingMembers.current.add(input.agentId);
       // One client runs each request. If another tab holds the lease, it already dispatched it.
       // Claimed before reading state: a manager's hand-offs are sent together, and a snapshot read
       // before this wait would overwrite the requests the others started meanwhile. Tried twice,
       // since many hand-offs claim at once and one failed call must not drop a task.
-      if (!(await claimGroupRequest(requestId)) && !(await claimGroupRequest(requestId))) {
-        return false;
-      }
+      const claimed = (await claimGroupRequest(requestId)) || (await claimGroupRequest(requestId));
+      startingMembers.current.delete(input.agentId);
+      if (!claimed) return false;
       const at = nowIso();
       const current = stateRef.current;
       const retried =
@@ -2026,6 +2031,7 @@ export function useAgentsWorkspace(input: {
         /** The stopped session's worktree, which a new session carries on in. */
         worktree?: { readonly path: string; readonly branch: string | null } | undefined;
         byUser?: boolean;
+        processLost?: boolean;
       },
     ) => {
       const at = nowIso();
@@ -2041,13 +2047,17 @@ export function useAgentsWorkspace(input: {
         failure: stopped.failure,
         workSoFar: stopped.text,
         ...(stopped.byUser === true ? { byUser: true } : {}),
+        ...(stopped.processLost === true ? { processLost: true } : {}),
         newId,
       });
       if (resumed === null) return;
       stateRef.current = resumed.state;
       writeState.current(resumed.state);
       if (step.kind === "continue" && step.waitMs !== undefined) {
+        // The new turn is not on the server yet; without this it reads as lost and is retired.
+        deliveringRequestsRef.current.add(requestId);
         await new Promise((resolve) => setTimeout(resolve, step.waitMs));
+        deliveringRequestsRef.current.delete(requestId);
         // The user may have stopped it, or another turn may have taken over, while it waited.
         const waited = (stateRef.current.groupRequests ?? []).find(
           (candidate) => candidate.id === requestId,
@@ -2379,9 +2389,13 @@ export function useAgentsWorkspace(input: {
       if (group === undefined || managerId == null || isGroupDeleted(group)) return;
       // Queued work waits while the team is held since the app started.
       if (isTeamHeld(groupId)) return;
+      for (const request of requestsToRetry(current, groupId, managerId)) {
+        if (!startingMembers.current.has(request.agentId)) void retryFailedRequest(request.id);
+      }
       const picks = queueDispatch(current, {
         groupId,
         managerId,
+        starting: startingMembers.current,
         handoffLimit: managerSettings(group).handoffLimit,
       });
       if (picks.length === 0) return;
@@ -2402,7 +2416,7 @@ export function useAgentsWorkspace(input: {
         });
       }
     },
-    [isTeamHeld, sendHandoff],
+    [isTeamHeld, retryFailedRequest, sendHandoff],
   );
 
   /**
@@ -2528,6 +2542,8 @@ export function useAgentsWorkspace(input: {
         worktreeBranch?: string | null;
         /** The provider error that stopped the run. */
         failure?: RunFailure;
+        /** The server or the agent's process died under the run; nobody stopped it. */
+        processLost?: boolean;
       },
       harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
     ) => {
@@ -2640,6 +2656,26 @@ export function useAgentsWorkspace(input: {
         stoppedAgent !== undefined &&
         stoppedGroup !== undefined
       ) {
+        if (
+          continuesAfterProcessLoss({
+            group: stoppedGroup,
+            request: running,
+            processLost: outcome.processLost === true,
+            heldTeam,
+          })
+        ) {
+          void resumeGroupRequest(
+            requestId,
+            { kind: "continue" },
+            {
+              status: outcome.status,
+              text: outcome.workSoFar ?? outcome.text,
+              worktree: stoppedWorktree,
+              processLost: true,
+            },
+          );
+          return;
+        }
         // Held since the app started: the run waits for Continue like an interrupted one,
         // instead of being retried or moved to a backup model by itself.
         if (waitsForContinue(outcome.status, outcome.failure) || heldTeam) {

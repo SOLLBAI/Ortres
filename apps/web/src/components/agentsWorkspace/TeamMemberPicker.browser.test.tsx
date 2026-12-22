@@ -6,6 +6,7 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import type { ProviderOption } from "./agentForm";
+import { newHarnessMember } from "./teamDraft";
 import { TeamMemberPicker } from "./TeamMemberPicker";
 import type { TeamMemberEntry } from "./teamDraft";
 import type { WorkspaceAgent } from "./types";
@@ -120,15 +121,21 @@ it("still adds a harness member with a name", async () => {
   ]);
 });
 
-it("suffixes a typed name that the team already uses", async () => {
+it("suffixes a typed name that another picked member uses", async () => {
   const onChange = vi.fn();
+  const alex = newHarnessMember({
+    name: "Alex",
+    providerInstanceId: "codex",
+    providerLabel: "Codex",
+    model: "gpt-5",
+    index: 0,
+  });
   await using _screen = await render(
     <TeamMemberPicker
       agents={[]}
       providerOptions={providerOptions}
-      members={[]}
+      members={[alex]}
       onChange={onChange}
-      takenNames={["Alex"]}
     />,
   );
 
@@ -137,6 +144,7 @@ it("suffixes a typed name that the team already uses", async () => {
   await userEvent.click(page.getByRole("button", { name: "Add to team" }));
 
   expect(onChange).toHaveBeenLastCalledWith([
+    alex,
     expect.objectContaining({ kind: "harness", name: "Alex 2" }),
   ]);
 });

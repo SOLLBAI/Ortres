@@ -2,25 +2,35 @@
 //! `rust/schema` by `ortres-typegen`. Every struct keeps unknown keys in `extra`,
 //! so reading a value and writing it back never drops data.
 
+#[cfg(feature = "filesystem")]
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 pub mod filesystem;
+#[cfg(feature = "all")]
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 mod methods;
+#[cfg(feature = "orchestration")]
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 pub mod orchestration;
+#[cfg(feature = "peer-links")]
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 pub mod peer_links;
+#[cfg(feature = "preview")]
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 pub mod preview;
+#[cfg(feature = "projects")]
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 pub mod projects;
+#[cfg(feature = "pull-requests")]
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 pub mod pull_requests;
+#[cfg(feature = "server")]
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 pub mod server;
+#[cfg(feature = "vcs")]
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 pub mod vcs;
 
+#[cfg(feature = "all")]
 pub use methods::{METHODS, SKIPPED, roundtrip};
 
 /// The three values a method's schema describes.
@@ -32,6 +42,7 @@ pub enum Part {
     Error,
 }
 
+#[cfg(feature = "all")]
 fn roundtrip_as<T>(value: &serde_json::Value) -> Result<serde_json::Value, serde_json::Error>
 where
     T: serde::de::DeserializeOwned + serde::Serialize,

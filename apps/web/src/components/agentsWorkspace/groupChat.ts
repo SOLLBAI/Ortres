@@ -19,6 +19,7 @@ import { startAgents } from "./orchestration";
 import {
   applyQueueOps,
   isWaitingInQueue,
+  latestTaskOf,
   queueSummary,
   runningWorkOwner,
   runQueueOps,
@@ -27,6 +28,7 @@ import {
 import {
   HELD_STOP_NOTICE,
   failureKey,
+  providerOutOfBalance,
   providerOutOfCapacity,
   releaseBackupModel,
   type RunFailure,
@@ -319,7 +321,7 @@ export function resumableTask(
   state: Pick<AgentsWorkspaceState, "tasks">,
   agentId: string,
 ): WorkspaceTask | null {
-  const latest = state.tasks.filter((task) => task.agentId === agentId).at(-1);
+  const latest = latestTaskOf(state.tasks, agentId);
   if (latest === undefined || latest.assignedBy === undefined || latest.assignedBy === agentId) {
     return null;
   }
@@ -1096,10 +1098,14 @@ export function takeoverTurnText(input: {
     ? [
         "The provider is overloaded or unavailable right now. Sending the task again at once will most likely fail the same way: give it to a member on another provider, or wait and tell the user.",
       ]
-    : [
-        // A crashed run does not retire the member: its next hand-off starts a fresh session.
-        `@${input.stoppedName} is free again: only this run ended, and its next hand-off starts a new session. You can hand the task back to @${input.stoppedName} or to another free member.`,
-      ];
+    : providerOutOfBalance(input.failure)
+      ? [
+          `The account behind @${input.stoppedName}'s model has no balance left, so its runs fail until someone adds money. Do not send @${input.stoppedName} more work: give the task to a member on another account, or tell the user which account needs a top-up.`,
+        ]
+      : [
+          // A crashed run does not retire the member: its next hand-off starts a fresh session.
+          `@${input.stoppedName} is free again: only this run ended, and its next hand-off starts a new session. You can hand the task back to @${input.stoppedName} or to another free member.`,
+        ];
   return [
     `[@${input.stoppedName} stopped before finishing: ${why}]`,
     ...busyProvider,
@@ -1411,6 +1417,8 @@ export interface SessionTurnView {
     readonly id: string;
     readonly userMessageId: string;
     readonly status: string;
+    /** Unset for a run that never left the queue. */
+    readonly startedAt?: unknown;
     /** A queued run the server holds (after a restart) until a client message resumes it. */
     readonly queueHeld?: boolean | undefined;
   }>;
@@ -1466,6 +1474,8 @@ export type SessionTurnOutcome =
       readonly text: string;
       /** The provider error that ended the run, when it reported one. */
       readonly failure?: RunFailure;
+      /** The server or the agent's process died under the run; nobody stopped it. */
+      readonly processLost?: boolean;
     }
   /**
    * The message waits in the session's queue. `held`: the server holds the queue (it does after
@@ -1886,10 +1896,25 @@ export function sessionTurnOutcome(
       kind: "failed",
       status: run.status,
       text,
+      ...(processLostRun(view, run) ? { processLost: true } : {}),
       ...(failure === undefined ? {} : { failure }),
     };
   }
   return { kind: "pending" };
+}
+
+/**
+ * Whether a started run ended because the server or the agent's process died. A Stop the server
+ * did not live to finish ends the run as cancelled too, but leaves its interrupt request.
+ */
+function processLostRun(view: SessionTurnView, run: SessionTurnView["runs"][number]): boolean {
+  return (
+    run.status === "cancelled" &&
+    run.startedAt != null &&
+    !(view.turnItems ?? []).some(
+      (item) => item.runId === run.id && item.type === "run_interrupt_request",
+    )
+  );
 }
 
 /** The provider error that ended a run: its last `error` turn item. */
@@ -2935,7 +2960,7 @@ function teamRules(input: {
         : "A task you can do yourself, do yourself: hand part of it on only when that part is large and someone you may hand to fits it better. Finished work goes on to the next step your workflow links you to (such as a reviewer) without waiting for the manager to send it there."
     }`,
     `- To tell members something (a question, a blocker, or finished work for the next step in the workflow), call the team_send tool: @name each member who should get it${input.isDeputy ? ", or @all for every member" : "; you may mention only members you may hand work to, and whoever asked you"}. Set \`reply\` to the id shown in front of the message you answer (such as #m4f2a9c) instead of quoting it.`,
-    "- Team work lives on the team's board, never in project tasks or issues: do not use project task or issue tools for it. A manager puts the work in To do first (team_queue_add, one card per piece, with the details), then hands a card out with team_send `tasks: [{ card: N, to: name }]` (or team_queue_send by its key); the member gets the card's text and your line. A card queued without `to` waits for that. A manager takes a card back from a member that is stuck, failing or wrong for it with team_task_return (its work so far stays on the card), then hands it to someone else the same way.",
+    "- Team work lives on the team's board, never in project tasks or issues: do not use project task or issue tools for it. A manager puts the work in To do first (team_queue_add, one card per piece, with the details), then hands cards out with team_send `tasks: [{ card: N, to: name }]` (or team_queue_send by their keys), all the cards it hands out now in one call; each member gets the card's text and your line. A card queued without `to` waits for that. A manager takes a card back from a member that is stuck, failing or wrong for it with team_task_return (its work so far stays on the card), then hands it to someone else the same way.",
     "- Every task is a card on the team's board (card #N in your task list). To hand on, retry or review the work of a card, name it in the task as `card #N`: one member holds a card at a time. Work several members do side by side, such as variants of one thing, is a card each; never name one card for all of them.",
     "- The board follows the chat: finished work you hand with `card #N` to someone who checks it (such as a reviewer) moves the card to Checking. A reviewer approves by answering without handing it on (the card is Done), or sends it back by handing `card #N` to whoever did it, with what to fix (Working again).",
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",

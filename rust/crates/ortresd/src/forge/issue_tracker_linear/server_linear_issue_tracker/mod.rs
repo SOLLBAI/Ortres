@@ -13,6 +13,8 @@
 //! The `@ortres/contracts` issue types are not generated into `ortres-types` yet, so
 //! the fields this part reads/returns are modelled locally with exact JSON names.
 
+pub mod involvement_filter;
+
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
