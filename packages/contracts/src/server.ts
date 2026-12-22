@@ -278,6 +278,8 @@ export const ServerProvider = Schema.Struct({
   // server. Null means unknown; absence keeps legacy snapshots on `version`.
   installedVersion: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   status: ServerProviderState,
+  // The first check has not finished, so `installed: false` and no models mean "not known yet".
+  checking: Schema.optionalKey(Schema.Boolean),
   auth: ServerProviderAuth,
   checkedAt: IsoDateTime,
   message: Schema.optional(TrimmedNonEmptyString),

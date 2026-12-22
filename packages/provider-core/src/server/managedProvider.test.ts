@@ -274,7 +274,7 @@ describe("makeManagedServerProvider", () => {
           });
 
           const initial = yield* provider.getSnapshot;
-          assert.deepStrictEqual(initial, initialSnapshot);
+          assert.deepStrictEqual(initial, { ...initialSnapshot, checking: true });
           assert.strictEqual(yield* provider.isAwaitingFirstCheck!, true);
 
           const updatesFiber = yield* Stream.take(provider.streamChanges, 1).pipe(
@@ -319,7 +319,10 @@ describe("makeManagedServerProvider", () => {
 
           yield* TestClock.adjust("10 seconds");
           assert.strictEqual(yield* Ref.get(checkCalls), 0);
-          assert.deepStrictEqual(yield* provider.getSnapshot, initialSnapshot);
+          assert.deepStrictEqual(yield* provider.getSnapshot, {
+            ...initialSnapshot,
+            checking: true,
+          });
           assert.isTrue(yield* provider.isAwaitingFirstCheck!);
 
           yield* Deferred.succeed(serverReady, undefined);

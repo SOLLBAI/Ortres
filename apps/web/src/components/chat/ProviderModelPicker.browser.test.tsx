@@ -294,6 +294,61 @@ it("keeps the provider rail visible and scopes search to the selected provider",
   await expect.element(page.getByRole("option", { name: /Codex model/ })).toBeVisible();
 });
 
+it("shows a just connected provider as loading, then its models without reopening", async () => {
+  const snapshot = (name: string, models: ReadonlyArray<string>) => ({
+    instanceId: ProviderInstanceId.make(name.toLowerCase()),
+    driver: ProviderDriverKind.make("acpRegistry"),
+    displayName: name,
+    enabled: true,
+    version: null,
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: models.map((model) => ({
+      slug: model,
+      name: model,
+      isCustom: false,
+      capabilities: {},
+    })),
+    slashCommands: [],
+    skills: [],
+    ...(models.length > 0
+      ? { installed: true, status: "ready" as const, auth: { status: "authenticated" as const } }
+      : {
+          installed: false,
+          status: "warning" as const,
+          checking: true,
+          auth: { status: "unknown" as const },
+          setup: { canInstall: false, canAuthenticate: true },
+        }),
+  });
+  const picker = (kiloModels: ReadonlyArray<string>) => {
+    const entries = deriveProviderInstanceEntries([
+      snapshot("Codex", ["codex-model"]),
+      snapshot("Kilo", kiloModels),
+    ]);
+    return (
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={entries[0]!.instanceId}
+        model="codex-model"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={new Map(entries.map((entry) => [entry.instanceId, entry.models]))}
+        triggerAriaLabel="Choose model"
+        onInstanceModelChange={() => {}}
+        onOpenProviderSetup={() => {}}
+      />
+    );
+  };
+
+  await using screen = await render(picker([]));
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: "Loading models from Kilo..." }).click();
+  await expect.element(page.getByText("Loading models from Kilo...")).toBeVisible();
+
+  await screen.rerender(picker(["kilo-model"]));
+  await expect.element(page.getByRole("option", { name: /kilo-model/ })).toBeVisible();
+});
+
 it("opens on the active provider when every favorite belongs to a disabled provider", async () => {
   const entries = deriveProviderInstanceEntries(
     ["Codex", "Claude"].map((name) => ({

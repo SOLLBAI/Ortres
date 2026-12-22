@@ -10,6 +10,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "../../i18n/messages";
 import {
+  isProviderInstanceChecking,
   isProviderInstancePickerReady,
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
@@ -21,6 +22,9 @@ function describeUnavailableInstance(
   resolve: MessageResolver,
 ): string {
   const label = entry.displayName;
+  if (isProviderInstanceChecking(entry)) {
+    return resolve(msg("Loading models from {provider}...", { provider: label }));
+  }
   // An unavailable instance (a driver this build lacks or the policy leaves out) says why instead.
   if ((!entry.enabled && entry.isAvailable) || entry.status === "disabled") {
     return resolve(msg("{label}: Disabled in settings.", { label }));
