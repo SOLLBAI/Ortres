@@ -3811,6 +3811,7 @@ dependencies = [
  "notify",
  "ortres-db",
  "ortres-fs",
+ "ortres-orchestration",
  "ortres-paths",
  "ortres-protocol",
  "ortres-shared",

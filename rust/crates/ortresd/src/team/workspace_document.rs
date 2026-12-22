@@ -5,9 +5,9 @@
 //! numbers, key order and unknown fields exactly. A document it cannot rewrite safely is an
 //! error, and nothing is written.
 
-use crate::js_json;
 use crate::provider::drivers::codex_usage::date_parse::date_parse;
 use indexmap::IndexMap;
+use ortres_shared::js_json;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::collections::HashSet;

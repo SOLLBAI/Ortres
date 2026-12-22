@@ -330,7 +330,7 @@ fn extension_status(value: &Value) -> D {
         .done()
 }
 
-fn provider_session(value: &Value) -> D {
+pub(crate) fn provider_session(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .required("driver", slug)?
@@ -431,7 +431,7 @@ fn provider_goal(value: &Value) -> D {
     from_option(normalize_goal(value))
 }
 
-fn provider_thread(value: &Value) -> D {
+pub(crate) fn provider_thread(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .required("driver", slug)?
@@ -532,7 +532,7 @@ fn turn_token_usage(value: &Value) -> D {
     )
 }
 
-fn provider_turn(value: &Value) -> D {
+pub(crate) fn provider_turn(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .required("providerThreadId", trimmed)?
@@ -586,7 +586,7 @@ fn response_capability(value: &Value) -> D {
     )
 }
 
-fn runtime_request(value: &Value) -> D {
+pub(crate) fn runtime_request(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .required("nodeId", trimmed)?
@@ -630,7 +630,7 @@ fn runtime_request(value: &Value) -> D {
 // ---------------------------------------------------------------------------------------------
 // Checkpoints
 
-fn checkpoint_scope(value: &Value) -> D {
+pub(crate) fn checkpoint_scope(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .required("threadId", trimmed)?
@@ -659,7 +659,7 @@ fn checkpoint_file_totals(value: &Value) -> D {
         .done()
 }
 
-fn checkpoint(value: &Value) -> D {
+pub(crate) fn checkpoint(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .required("threadId", trimmed)?
@@ -719,7 +719,7 @@ fn covered_run_ordinals(value: &Value) -> D {
         .done()
 }
 
-fn context_handoff(value: &Value) -> D {
+pub(crate) fn context_handoff(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .optional("transferId", nullable(trimmed))?
@@ -790,7 +790,7 @@ fn context_transfer_resolution(value: &Value) -> D {
     )
 }
 
-fn context_transfer(value: &Value) -> D {
+pub(crate) fn context_transfer(value: &Value) -> D {
     Fields::of(value)?
         .required("id", trimmed)?
         .required(

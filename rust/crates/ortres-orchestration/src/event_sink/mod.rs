@@ -1,15 +1,12 @@
 #![allow(dead_code)]
 
-//! Port of `apps/server/src/orchestration-v2/EventSink.ts` lines 1–469 (part 1). Part 2 (942–1315) is commit_rejected_project_command_effect.rs.
+//! `apps/server/src/orchestration-v2/EventSink.ts`: errors and the provider batch's state here, the
+//! writes in [`write_effect`], and their transactions and SQL in [`sql_context`].
 
-//! Original part 1 continues below: port of lines 1–469.
-
-pub mod commit_rejected_project_command_effect;
+pub mod sql_context;
 pub mod write_effect;
 
-use std::future::Future;
-use std::pin::Pin;
-
+use ortres_store::projection_apply::ProviderBatchProjection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -78,21 +75,15 @@ pub enum EventSinkV2Error {
     Stream(EventSinkStreamError),
 }
 
-type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-/// `ProviderBatchPublication`.
+/// `ProviderBatchPublication`: what a provider batch's writes put off until it commits.
+#[derive(Debug, Clone, Default)]
 pub struct ProviderBatchPublication {
-    pub publish: Vec<BoxFuture<'static, ()>>,
-    /// `ProjectionStore.ProviderBatchProjection` is not ported yet; kept as JSON.
-    pub projection: Value,
+    pub publish: Vec<write_effect::Publication>,
+    pub projection: ProviderBatchProjection,
     /// The projection high-water mark, recorded once before the batch commits.
-    pub projected_sequence: Option<u64>,
-    pub event_count: u64,
+    pub projected_sequence: Option<i64>,
+    pub event_count: usize,
 }
-
-/// `CurrentProviderBatch` Context.Reference marker (default value `undefined`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CurrentProviderBatch;
 
 /// Projecting `provider-thread.updated` also rewrites its app thread's row.
 pub fn projected_thread_ids(events: &[Value]) -> Vec<String> {
@@ -220,19 +211,5 @@ mod tests {
             json!({"threadId": "t3", "type": "run.updated", "payload": {"appThreadId": "ignored"}}),
         ];
         assert_eq!(projected_thread_ids(&events), ["t1", "a1", "t2", "t3"]);
-    }
-
-    #[test]
-    fn publication_and_markers_hold_their_fields() {
-        let publication = ProviderBatchPublication {
-            publish: Vec::new(),
-            projection: json!({"providerThreads": []}),
-            projected_sequence: Some(12),
-            event_count: 4,
-        };
-        assert_eq!(publication.projected_sequence, Some(12));
-        assert_eq!(publication.event_count, 4);
-        assert_eq!(CurrentProviderBatch, CurrentProviderBatch);
-        assert_eq!(EventSinkV2, EventSinkV2);
     }
 }
