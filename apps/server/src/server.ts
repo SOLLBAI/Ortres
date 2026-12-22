@@ -173,6 +173,7 @@ import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
+import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
 import * as OrtresdNodeRequests from "./ortresd/OrtresdNodeRequests.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -632,6 +633,8 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(OrtresdCheckoutGuard.layer),
   // Empty until `OrtresdUsagePlan.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdUsagePlan.layer),
+  // Empty until `OrtresdWorkflowCheck.layerRegister`, next to the runtime, fills it.
+  Layer.provideMerge(OrtresdWorkflowCheck.layer),
   Layer.provideMerge(
     VcsStatusBroadcaster.layerFromEnvironment.pipe(
       Layer.provide(layerGitWorkflow),
@@ -876,6 +879,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdCheckoutGuard.layerRegister,
   // Gives ortresd the usage service's cold state and the live registries' local models.
   OrtresdUsagePlan.layerRegister,
+  // Gives ortresd `workflowWriteRefusal`, which needs the runtime's ThreadManagementService.
+  OrtresdWorkflowCheck.layerRegister,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
 )

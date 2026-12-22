@@ -10,10 +10,12 @@ import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "e
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 
 const SECRET = "sidecar-secret";
 
 const handlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
+  ...OrtresdInternalTestkit.tableDeferrals,
   "internal.ping": () => Effect.succeed("pong" as const),
   "internal.ticks": ({ count }) => Stream.range(0, count - 1),
   "internal.vcs.streamBranchStatus": () => Stream.make({ refName: "main", isRepo: true }),

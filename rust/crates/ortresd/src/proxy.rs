@@ -32,6 +32,8 @@ pub struct AppState {
     pub vcs: Arc<crate::vcs_branch::VcsState>,
     /// The lifecycle log `subscribeServerLifecycle` streams.
     pub lifecycle: crate::server_lifecycle_events::ServerLifecycleEvents,
+    /// The task and team tables, which ortresd writes for Node too.
+    pub tables: Arc<crate::owned_tables::OwnedTables>,
 }
 
 pub async fn handle(

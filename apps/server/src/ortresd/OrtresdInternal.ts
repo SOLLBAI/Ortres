@@ -14,6 +14,27 @@ import {
   ServerLifecycleLegacyThreadMigrationPayload,
   ServerLifecycleReadyPayload,
   ServerLifecycleWelcomePayload,
+  ProjectId,
+  TaskAssignmentInput,
+  TaskClaimInput,
+  TaskConfirmInput,
+  TaskCreateInput,
+  TaskDeleteInput,
+  TaskDeleteResult,
+  TaskError,
+  TaskMutationResult,
+  TaskStatusInput,
+  TaskUpdateActionInput,
+  TaskUpdateInput,
+  TeamWorkspaceClaimRequestInput,
+  TeamWorkspaceClaimRequestResult,
+  TeamWorkspaceError,
+  TeamWorkspaceMoveTeamInput,
+  TeamWorkspaceMoveTeamResult,
+  TeamWorkspaceReleaseRequestInput,
+  TeamWorkspaceReleaseRequestResult,
+  TeamWorkspaceSaveInput,
+  TeamWorkspaceSaveResult,
   VcsBranchStatus,
   VcsRefreshStatusResult,
   VcsStatusInput,
@@ -74,6 +95,8 @@ export const ServerLifecycleEventInput = Schema.Union([
   }),
 ]);
 export type ServerLifecycleEventInput = typeof ServerLifecycleEventInput.Type;
+
+const taskWrite = { success: TaskMutationResult, error: TaskError } as const;
 
 /**
  * Methods ortresd (rust/crates/ortresd/src/internal.rs) serves to this server
@@ -146,6 +169,45 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   Rpc.make("internal.vcs.answer", {
     payload: { id: Schema.Number, exit: NodeAnswerExit },
     success: Schema.Null,
+  }),
+  // The task and team tables, which ortresd writes: see OrtresdTables.ts.
+  Rpc.make("internal.tasks.streamChanges", {
+    // One value once subscribed, then one after each write to the project's tasks.
+    payload: { projectId: ProjectId },
+    success: Schema.Null,
+    stream: true,
+  }),
+  Rpc.make("internal.tasks.create", { payload: TaskCreateInput, ...taskWrite }),
+  Rpc.make("internal.tasks.update", { payload: TaskUpdateInput, ...taskWrite }),
+  Rpc.make("internal.tasks.setStatus", { payload: TaskStatusInput, ...taskWrite }),
+  Rpc.make("internal.tasks.claim", { payload: TaskClaimInput, ...taskWrite }),
+  Rpc.make("internal.tasks.confirm", { payload: TaskConfirmInput, ...taskWrite }),
+  Rpc.make("internal.tasks.assign", { payload: TaskAssignmentInput, ...taskWrite }),
+  Rpc.make("internal.tasks.addUpdate", { payload: TaskUpdateActionInput, ...taskWrite }),
+  Rpc.make("internal.tasks.delete", {
+    payload: TaskDeleteInput,
+    success: TaskDeleteResult,
+    error: TaskError,
+  }),
+  Rpc.make("internal.teamWorkspace.save", {
+    payload: { ...TeamWorkspaceSaveInput.fields, checkWorkflow: Schema.Boolean },
+    success: TeamWorkspaceSaveResult,
+    error: TeamWorkspaceError,
+  }),
+  Rpc.make("internal.teamWorkspace.claimRequest", {
+    payload: TeamWorkspaceClaimRequestInput,
+    success: TeamWorkspaceClaimRequestResult,
+    error: TeamWorkspaceError,
+  }),
+  Rpc.make("internal.teamWorkspace.releaseRequest", {
+    payload: TeamWorkspaceReleaseRequestInput,
+    success: TeamWorkspaceReleaseRequestResult,
+    error: TeamWorkspaceError,
+  }),
+  Rpc.make("internal.teamWorkspace.moveTeam", {
+    payload: TeamWorkspaceMoveTeamInput,
+    success: TeamWorkspaceMoveTeamResult,
+    error: TeamWorkspaceError,
   }),
 ) {}
 

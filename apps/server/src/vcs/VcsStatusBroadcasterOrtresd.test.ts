@@ -19,6 +19,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
+import * as OrtresdInternalTestkit from "../ortresd/OrtresdInternalTestkit.ts";
 import * as VcsStatusBroadcaster from "./VcsStatusBroadcaster.ts";
 
 const deferral = { _tag: "OrtresdDefer" };
@@ -52,6 +53,7 @@ const layerOrtresd = (handlers: BranchHandlers) =>
   ).pipe(
     Layer.provide(
       OrtresdInternal.OrtresdInternalRpcs.toLayer({
+        ...OrtresdInternalTestkit.tableDeferrals,
         "internal.ping": () => Effect.succeed("pong" as const),
         "internal.ticks": () => Stream.empty,
         "internal.vcs.streamBranchStatus": () => handlers.streamBranchStatus,
