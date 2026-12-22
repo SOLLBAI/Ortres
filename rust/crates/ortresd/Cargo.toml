@@ -22,17 +22,33 @@ ortres-db = { path = "../ortres-db" }
 ortres-fs = { path = "../ortres-fs" }
 ortres-paths = { path = "../ortres-paths" }
 ortres-protocol = { path = "../ortres-protocol" }
+ortres-provider = { path = "../ortres-provider" }
 ortres-shared = { path = "../ortres-shared" }
 ortres-store = { path = "../ortres-store" }
 p256.workspace = true
 rusqlite = "0.44"
-reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "http2", "rustls-tls-manual-roots"] }
+reqwest = { version = "0.12", default-features = false, features = [
+  "stream",
+  "json",
+  "http2",
+  "rustls-tls-manual-roots",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 sha2 = "0.10"
 subtle = "2.6"
 tempfile = "3.11"
-tokio = { version = "1", default-features = false, features = ["rt","rt-multi-thread","net","macros","sync","time","process","io-util","signal"] }
+tokio = { version = "1", default-features = false, features = [
+  "rt",
+  "rt-multi-thread",
+  "net",
+  "macros",
+  "sync",
+  "time",
+  "process",
+  "io-util",
+  "signal",
+] }
 tokio-tungstenite = "0.27"
 tracing = "0.1"
 unicode-normalization = "0.1"

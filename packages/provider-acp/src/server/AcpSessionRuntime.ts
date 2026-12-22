@@ -119,6 +119,7 @@ const spawnExtendsEnv = (spawn: AcpSpawnInput): boolean =>
 
 export interface AcpSessionRuntimeOptions {
   readonly spawn: AcpSpawnInput;
+  readonly nativeStdioLauncher?: string;
   readonly cwd: string;
   readonly resumeSessionId?: string;
   readonly resumeMethod?: "load" | "resume";
@@ -1440,7 +1441,15 @@ const spawnAcpConnection = Effect.fnUntraced(function* (
           args: containedSpawnCommand.args,
         })
       : null;
-  const finalSpawnCommand = limitedSpawnCommand ?? containedSpawnCommand;
+  const supervisedSpawnCommand = limitedSpawnCommand ?? containedSpawnCommand;
+  const spawnShell = limitedSpawnCommand === null ? containedSpawnCommand.shell : false;
+  const finalSpawnCommand =
+    options.nativeStdioLauncher && spawnShell !== true
+      ? {
+          command: options.nativeStdioLauncher,
+          args: ["__acp-stdio", supervisedSpawnCommand.command, ...supervisedSpawnCommand.args],
+        }
+      : supervisedSpawnCommand;
   const spawnEnvironment =
     linuxCgroupLease === undefined
       ? options.spawn.env
@@ -1460,7 +1469,7 @@ const spawnAcpConnection = Effect.fnUntraced(function* (
         ...(options.ownDetachedProcessGroup === undefined
           ? {}
           : { detached: options.ownDetachedProcessGroup && hostPlatform !== "win32" }),
-        shell: limitedSpawnCommand === null ? containedSpawnCommand.shell : false,
+        shell: spawnShell,
       }),
     )
     .pipe(

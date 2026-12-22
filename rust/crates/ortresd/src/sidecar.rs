@@ -86,6 +86,7 @@ pub async fn start(
         .env("ORTRES_SIDECAR_PORT", internal_port.to_string())
         .env("ORTRES_SIDECAR_SECRET", secret)
         .env(crate::internal::URL_ENV, ortresd_url)
+        .env("ORTRES_ACP_STDIO_LAUNCHER", std::env::current_exe()?)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())

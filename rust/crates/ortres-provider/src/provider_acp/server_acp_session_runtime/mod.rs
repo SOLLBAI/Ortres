@@ -43,3 +43,6 @@ mod stop;
 
 mod pool;
 pub use pool::{AcpSharedProcessPool, AcpSharedSession};
+
+mod relay;
+pub use relay::relay_stdio;

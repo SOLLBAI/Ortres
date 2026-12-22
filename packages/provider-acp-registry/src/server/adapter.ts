@@ -222,8 +222,14 @@ function makeAcpRegistryRuntime(
               // Without an env of its own the child inherits the host's; keep that.
               ...(baseSpawn.env === undefined ? { extendEnv: true } : {}),
             };
+      const nativeStdioLauncher =
+        settings.source === "registry" &&
+        (settings.agentId === "kilo" || settings.agentId === "cline")
+          ? (yield* HostProcess.Environment).ORTRES_ACP_STDIO_LAUNCHER
+          : undefined;
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
+          ...(nativeStdioLauncher ? { nativeStdioLauncher } : {}),
           ...runtimeInput,
           spawn,
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),

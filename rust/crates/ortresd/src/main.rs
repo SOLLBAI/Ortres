@@ -610,6 +610,28 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> anyhow::Result<Args> {
 }
 
 fn main() -> anyhow::Result<()> {
+    let mut raw_args = std::env::args_os().skip(1);
+    if raw_args.next().is_some_and(|arg| arg == "__acp-stdio") {
+        let command = raw_args
+            .next()
+            .context("__acp-stdio requires an executable")?;
+        let args: Vec<_> = raw_args.collect();
+        let result = runtime()?.block_on(ortres_provider::server_acp_session_runtime::relay_stdio(
+            &command,
+            &args,
+            tokio::io::stdin(),
+            tokio::io::stdout(),
+        ));
+        let code = match result {
+            Ok(status) => status.code().unwrap_or(1),
+            Err(error) => {
+                eprintln!("ACP transport: {error}");
+                1
+            }
+        };
+        // Tokio stdin may still be waiting on a blocking read after the agent exits.
+        std::process::exit(code);
+    }
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if let Some(requested) = attach::requested(&argv) {
         let result = requested
