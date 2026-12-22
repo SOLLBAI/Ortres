@@ -32,6 +32,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@ortres/provider-core/server/ProviderHost";
 import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
+import type { OpenCodeDriverEnv } from "@ortres/provider-opencode/server";
+import { createKiloServeInstance, runsKiloServe } from "./kiloServe.ts";
 import { kiloUsageReader, type KiloUsageReaderEnv } from "./kiloUsage.ts";
 import { makeAcpRegistryTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@ortres/provider-core/server/errors";
@@ -703,6 +705,7 @@ export const checkAcpRegistryProviderReadiness = Effect.fn(
 
 export type AcpRegistryDriverEnv =
   | AcpRegistryAdapterV2DriverEnv
+  | OpenCodeDriverEnv
   | Digest.Digest
   | ProviderHost.ProviderHost;
 
@@ -720,14 +723,9 @@ export const AcpRegistryDriver: ProviderDriver<
   configSchema: AcpRegistrySettings,
   defaultConfig: () => decodeSettings({}),
   usage: kiloUsageReader,
-  create: Effect.fn("AcpRegistryDriver.create")(function* ({
-    instanceId,
-    displayName,
-    accentColor,
-    environment,
-    enabled,
-    config,
-  }) {
+  create: Effect.fn("AcpRegistryDriver.create")(function* (input) {
+    if (runsKiloServe(input)) return yield* createKiloServeInstance(input);
+    const { instanceId, displayName, accentColor, environment, enabled, config } = input;
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
     const runtimeCoordinator = yield* Effect.serviceOption(
       AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
