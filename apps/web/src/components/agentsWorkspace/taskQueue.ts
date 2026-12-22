@@ -139,9 +139,18 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
     if (kind === "remove") {
       return (names(input.keys) ?? []).map((one) => ({ kind: "remove", key: one }) as const);
     }
-    const to = text(input.to)?.replace(/^@/, "").trim();
-    if (kind === "send" && key !== undefined && to !== undefined && to !== "") {
-      return [{ kind: "send", key, to }];
+    if (kind === "send") {
+      // Older servers send one `{ key, to }` per call.
+      const sends = Array.isArray(input.tasks)
+        ? (input.tasks as Array<Record<string, unknown>>)
+        : [input];
+      return sends.flatMap((entry): ReadonlyArray<QueueOp> => {
+        const sendKey = text(entry.key);
+        const to = text(entry.to)?.replace(/^@/, "").trim();
+        return sendKey === undefined || to === undefined || to === ""
+          ? []
+          : [{ kind: "send", key: sendKey, to }];
+      });
     }
     return [];
   });
@@ -712,7 +721,7 @@ export function queueSummary(
   return [
     `Queue: ${waiting.length} task(s) waiting (${waiting.map(describe).join("; ")}).`,
     manual
-      ? "A card that waits for you goes out only when you hand it out: team_send `tasks: [{ card: N, to: name }]`, or team_queue_send. The others are given out automatically; don't hand those out yourself."
+      ? "A card that waits for you goes out only when you hand it out: team_send `tasks: [{ card: N, to: name }]`, or team_queue_send, every card you hand out now in one call. The others are given out automatically; don't hand those out yourself."
       : "Queued work is given out automatically; don't hand it out yourself.",
     stuck.length === 0
       ? ""
