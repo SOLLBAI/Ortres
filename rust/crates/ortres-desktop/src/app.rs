@@ -12,6 +12,7 @@ use ortres_client::connection::ConnectionStatus;
 
 use crate::i18n::I18n;
 use crate::server::{Server, ServerError, ServerTarget};
+use crate::shortcuts::{Shortcuts, WindowState};
 use crate::unported::{Screen, SettingsSection, open_unported};
 use crate::views::composer::Composer;
 use crate::views::palette::Palette;
@@ -110,6 +111,7 @@ pub struct App {
     settings: Settings,
     palette: Palette,
     palette_open: bool,
+    shortcuts: Shortcuts,
 }
 
 impl App {
@@ -140,6 +142,7 @@ impl App {
             settings: Settings::default(),
             palette: Palette::default(),
             palette_open: false,
+            shortcuts: Shortcuts::default(),
         }
     }
 
@@ -162,10 +165,41 @@ impl App {
         ctx.set_theme(egui_theme(self.shell.theme()));
     }
 
+    fn set_palette_open(&mut self, open: bool, ctx: &egui::Context) {
+        if open == self.palette_open {
+            return;
+        }
+        self.palette_open = open;
+        if open {
+            self.palette.open(ctx);
+        } else {
+            self.palette.close(ctx);
+        }
+    }
+
+    /// Runs the shortcuts of this frame before any widget reads its keys.
+    fn read_keys(&mut self, ctx: &egui::Context) {
+        let state = WindowState {
+            server: self.server.as_ref(),
+            screen: &self.screen,
+            palette_open: self.palette_open,
+            right_panel_open: self.right_panel_open,
+        };
+        for action in self.shortcuts.handle(ctx, &state) {
+            self.apply(action, ctx);
+        }
+        if self.palette_open {
+            self.palette.take_keys(ctx);
+        }
+    }
+
     fn apply(&mut self, action: Action, ctx: &egui::Context) {
         self.error = None;
+        if matches!(action, Action::Open(_)) {
+            self.set_palette_open(false, ctx);
+        }
         match action {
-            Action::TogglePalette => self.palette_open = !self.palette_open,
+            Action::TogglePalette => self.set_palette_open(!self.palette_open, ctx),
             Action::ToggleTheme => self.toggle_theme(ctx),
             Action::ToggleRightPanel => self.toggle_right_panel(),
             Action::Open(
@@ -229,6 +263,7 @@ impl App {
             self.shell.set_system_theme(system == egui::Theme::Dark);
             ui.ctx().set_theme(egui_theme(self.shell.theme()));
         }
+        self.read_keys(ui.ctx());
         let size = ui.max_rect().size();
         self.shell.resize(size.x, size.y);
         let layout = self.shell.layout();
@@ -284,8 +319,14 @@ impl App {
             };
             action = action.take().or(asked);
         });
-        if self.palette_open {
-            action = action.or(self.palette.show(ui, &cx));
+        if self.palette_open
+            && let Some(picked) = self.palette.show(ui, &cx, &self.shortcuts)
+        {
+            // Picking anything closes the palette.
+            if picked != Action::TogglePalette {
+                self.set_palette_open(false, ui.ctx());
+            }
+            action = Some(picked);
         }
         if let Some(action) = action {
             self.apply(action, ui.ctx());
@@ -422,5 +463,42 @@ mod tests {
         let text = "Tiếng Việt: đường, ơ, ư, ữ, ặ, ỹ";
         let font = egui::FontId::proportional(14.0);
         assert!(ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, text)));
+    }
+
+    #[test]
+    fn a_keybinding_opens_the_palette_and_escape_closes_it() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        let config = serde_json::json!({ "keybindings": [{ "command": "commandPalette.toggle",
+            "shortcut": { "key": "k", "modKey": true, "shiftKey": false, "altKey": false,
+                "ctrlKey": false, "metaKey": false } }] });
+        app.shortcuts.read(Some(Arc::new(config)));
+        frame(&ctx, &mut app);
+        let mac = cfg!(target_os = "macos");
+        let key = |key, modifiers| Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let modifiers = Modifiers {
+            command: true,
+            ctrl: !mac,
+            mac_cmd: mac,
+            ..Modifiers::NONE
+        };
+        frame_with(&ctx, &mut app, vec![key(egui::Key::K, modifiers)]);
+        assert!(app.palette_open);
+        frame(&ctx, &mut app);
+        assert!(ctx.text_edit_focused());
+        frame_with(
+            &ctx,
+            &mut app,
+            vec![key(egui::Key::Escape, Modifiers::NONE)],
+        );
+        assert!(!app.palette_open);
+        frame(&ctx, &mut app);
+        assert!(!ctx.text_edit_focused());
     }
 }

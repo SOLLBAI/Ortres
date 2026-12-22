@@ -3509,6 +3509,7 @@ dependencies = [
  "eframe",
  "ortres-client",
  "ortres-i18n",
+ "ortres-shared",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
