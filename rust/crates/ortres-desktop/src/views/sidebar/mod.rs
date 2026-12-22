@@ -117,6 +117,15 @@ impl Default for Sidebar {
 }
 
 impl Sidebar {
+    /// Thread ids in the order the list shows them, as of the last frame.
+    pub fn thread_ids(&self) -> impl Iterator<Item = &str> {
+        let entries = self.built.iter().flat_map(|built| &built.list.entries);
+        entries.filter_map(|entry| match entry {
+            Entry::Thread { row, .. } => Some(row.id.as_str()),
+            _ => None,
+        })
+    }
+
     pub fn show(&mut self, ui: &mut Ui, cx: &ViewContext<'_>) -> Option<Action> {
         let finished = self.finish(cx);
         let footer = Panel::bottom("sidebar-footer")

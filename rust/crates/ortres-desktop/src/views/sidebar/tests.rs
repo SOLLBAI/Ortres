@@ -554,8 +554,10 @@ fn clicks_open_threads_and_collapse_projects() {
             thread_id: "a".to_owned(),
         })]
     );
+    assert_eq!(window.sidebar.thread_ids().collect::<Vec<_>>(), ["b", "a"]);
     window.click("Project");
     assert!(!window.texts().iter().any(|(text, _)| text == "Thread a"));
+    assert_eq!(window.sidebar.thread_ids().collect::<Vec<_>>(), ["b"]);
     window.click("Project");
     window.position("Thread a");
 }
