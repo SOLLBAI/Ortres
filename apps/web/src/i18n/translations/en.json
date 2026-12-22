@@ -4996,6 +4996,7 @@
   "316d2cea8d8145ea": "Unavailable",
   "84e6a3d4f6d08b5b": "{count, plural, one {{count} model} other {{count} models}}",
   "aaae02e050a73bc2": "No favorites yet",
+  "f915c31d7f278b32": "Loading models from {provider}...",
   "656e11e9444ed41e": "Searching project models...",
   "4a1b2d720142a885": "No models found",
   "474dc8860ebfbe4e": "No model runs on your own hardware yet.",

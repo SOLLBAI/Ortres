@@ -83,6 +83,11 @@ export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boo
   );
 }
 
+/** Just connected or enabled: its models arrive when the server's first check finishes. */
+export function isProviderInstanceChecking(entry: ProviderInstanceEntry): boolean {
+  return entry.enabled && !entry.installed && entry.snapshot.checking === true;
+}
+
 /** A provider that is not installed cannot run, so it does not get a picker row. */
 export function isProviderInstancePickerVisible(entry: ProviderInstanceEntry): boolean {
   return entry.enabled && entry.installed;

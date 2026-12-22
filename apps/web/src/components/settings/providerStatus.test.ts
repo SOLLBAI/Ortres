@@ -35,6 +35,14 @@ describe("getProviderSummary", () => {
     });
   });
 
+  it("does not call a provider missing before its first check finishes", () => {
+    const unchecked = { ...provider, installed: false, status: "warning" as const };
+    expect(getProviderSummary({ ...unchecked, checking: true }).headline).toBe(
+      "Checking provider status",
+    );
+    expect(getProviderSummary(unchecked).headline).toBe("Not found");
+  });
+
   it("keeps authentication failures actionable when their provider status is error", () => {
     expect(
       getProviderSummary({

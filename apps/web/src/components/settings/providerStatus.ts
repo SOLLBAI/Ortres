@@ -76,6 +76,8 @@ export function getProviderSummary(
         resolve(msg("This provider is installed but disabled for new sessions in Ortres.")),
     };
   }
+  if (!provider.installed && provider.checking === true)
+    return getProviderSummary(undefined, resolve);
   if (!provider.installed) {
     return {
       headline: resolve(msg("Not found", { $context: "provider status, CLI is missing" })),

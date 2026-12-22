@@ -4995,6 +4995,7 @@
   "316d2cea8d8145ea": "Indisponible",
   "84e6a3d4f6d08b5b": "{count, plural, one {{count} modèle} other {{count} modèles}}",
   "aaae02e050a73bc2": "Pas encore de favori",
+  "f915c31d7f278b32": "Chargement des modèles de {provider}...",
   "656e11e9444ed41e": "Recherche des modèles du projet...",
   "4a1b2d720142a885": "Aucun modèle trouvé",
   "474dc8860ebfbe4e": "Aucun modèle ne fonctionne encore sur votre propre matériel.",

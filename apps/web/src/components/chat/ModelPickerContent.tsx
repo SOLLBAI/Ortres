@@ -74,6 +74,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { InlineButton } from "../ui/button";
 import { Badge } from "../ui/badge";
 import {
+  isProviderInstanceChecking,
   isProviderInstancePickerReady,
   isProviderInstancePickerVisible,
   shouldShowInstanceBadge,
@@ -143,6 +144,7 @@ function shouldOfferModelPickerSetup(
   return (
     entry.enabled &&
     entry.status !== "disabled" &&
+    !isProviderInstanceChecking(entry) &&
     hasProviderSetup(entry.snapshot) &&
     (!isProviderInstancePickerReady(entry) ||
       !entry.installed ||
@@ -635,6 +637,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (activeInstanceHasSelectableUnavailableModel) {
       instanceIds.add(props.activeInstanceId);
     }
+    for (const entry of instanceEntries) {
+      if (isProviderInstanceChecking(entry)) instanceIds.add(entry.instanceId);
+    }
     if (canOpenProviderSetup) {
       for (const entry of instanceEntries) {
         if (
@@ -748,7 +753,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return disabled;
   })();
   const sidebarInstanceEntries = (() => {
-    const enabledEntries = instanceEntries.filter(isProviderInstancePickerVisible);
+    const enabledEntries = instanceEntries.filter(
+      (entry) => isProviderInstancePickerVisible(entry) || isProviderInstanceChecking(entry),
+    );
     if (!isLocked) {
       return enabledEntries;
     }
@@ -1436,9 +1443,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               emptyLabel={
                 selectedInstanceId === "favorites" && !isSearching
                   ? gt("No favorites yet")
-                  : workspaceModelsScanning
-                    ? gt("Searching project models...")
-                    : gt("No models found")
+                  : selectedEntry && isProviderInstanceChecking(selectedEntry)
+                    ? gt("Loading models from {provider}...", {
+                        provider: selectedEntry.displayName,
+                      })
+                    : workspaceModelsScanning
+                      ? gt("Searching project models...")
+                      : gt("No models found")
               }
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}

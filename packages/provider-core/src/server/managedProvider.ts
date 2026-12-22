@@ -86,7 +86,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     PubSub.shutdown,
   );
   const initialSettings = yield* input.getSettings;
-  const initialSnapshot = yield* input.initialSnapshot(initialSettings);
+  const placeholder = yield* input.initialSnapshot(initialSettings);
+  const initialSnapshot: ServerProvider = placeholder.enabled
+    ? { ...placeholder, checking: true }
+    : placeholder;
   const snapshotStateRef = yield* Ref.make<ProviderSnapshotState>({
     snapshot: initialSnapshot,
     enrichmentGeneration: 0,
