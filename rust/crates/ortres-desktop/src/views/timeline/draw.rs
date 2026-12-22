@@ -6,15 +6,18 @@ use std::sync::Arc;
 use eframe::egui::load::SizeHint;
 use eframe::egui::{
     Align, Button, CornerRadius, FontFamily, FontId, Frame, Image, Label, Layout, Margin, Rect,
-    RichText, Shape, TextStyle, TextureOptions, Ui, UiBuilder, pos2, vec2,
+    RichText, Role, Sense, Shape, Stroke, TextStyle, TextureOptions, Ui, UiBuilder, WidgetInfo,
+    pos2, vec2,
 };
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
+use ortres_client::timeline::Fold;
 use serde_json::Value;
 
 use super::images::{ATTACHMENT_SCHEME, Images, MARKDOWN_SCHEME};
 use super::labels::Line;
-use super::rows::{RowKind, TimelineRow};
+use super::rows::{RowKey, RowKind, TimelineRow};
 use crate::i18n::I18n;
+use crate::views::clock::Clock;
 use crate::views::color;
 use crate::window_shell::ThemeTokens;
 
@@ -23,6 +26,8 @@ const BUBBLE_RADIUS: u8 = 14;
 const BUBBLE_PADDING: [f32; 2] = [12.0, 8.0];
 const IMAGE_SIZE: [f32; 2] = [320.0, 240.0];
 const SMALL_TEXT: f32 = 12.5;
+const TIME_TEXT: f32 = 12.0;
+const TIME_HEIGHT: f32 = 18.0;
 
 /// Collapsed work being loaded, by item id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,8 +42,12 @@ pub struct Painter<'a> {
     pub markdown: &'a mut CommonMarkCache,
     pub images: &'a Images,
     pub work: &'a HashMap<Arc<str>, WorkLoad>,
-    /// The item whose collapsed work the reader asked for.
-    pub asked_work: Option<Arc<str>>,
+    pub clock: &'a Clock,
+    pub now_ms: i64,
+    /// The items whose collapsed work the reader asked for.
+    pub asked_work: Vec<Arc<str>>,
+    /// The fold the reader clicked.
+    pub toggled: Option<(RowKey, Fold)>,
 }
 
 /// The text sizes and colors of messages, for everything drawn in `ui`.
@@ -69,7 +78,7 @@ pub fn apply_style(ui: &mut Ui, tokens: &ThemeTokens) {
 
 impl Painter<'_> {
     pub fn row(&mut self, ui: &mut Ui, row: &mut TimelineRow) {
-        let is_message = matches!(row.kind, RowKind::User { .. } | RowKind::Assistant);
+        let is_message = matches!(row.kind, RowKind::User { .. } | RowKind::Assistant { .. });
         let (top, bottom) = match (is_message, row.first, row.last) {
             (false, ..) => (3, 3),
             (true, first, last) => (if first { 12 } else { 0 }, if last { 8 } else { 12 }),
@@ -88,12 +97,17 @@ impl Painter<'_> {
         Frame::NONE.inner_margin(margin).show(ui, |ui| {
             ui.set_width(ui.available_width());
             match &row.kind {
-                RowKind::User { .. } => self.user(ui, row),
-                RowKind::Assistant => {
+                RowKind::User { .. } => {
+                    self.user(ui, row);
+                    self.time(ui, row, Align::Max);
+                }
+                RowKind::Fold { fold, label } => self.fold(ui, &row.key, fold, label),
+                RowKind::Assistant { .. } => {
                     self.markdown(ui, row.text());
                     if row.last {
                         self.attachments(ui, row, Align::Min);
                     }
+                    self.time(ui, row, Align::Min);
                 }
                 RowKind::Line(line) => self.line(ui, line),
                 RowKind::MoreWork { count } => self.more_work(ui, &row.key.item, *count),
@@ -116,6 +130,59 @@ impl Painter<'_> {
             let name = uri.strip_prefix(MARKDOWN_SCHEME).unwrap_or(&uri);
             self.unavailable(ui, name);
         }
+    }
+
+    /// The message's time, in a line kept free for it and shown while the pointer is on the row.
+    fn time(&self, ui: &mut Ui, row: &TimelineRow, side: Align) {
+        let Some(at) = row.time else { return };
+        let size = vec2(ui.available_width(), TIME_HEIGHT);
+        let (line, _) = ui.allocate_exact_size(size, Sense::hover());
+        let mut whole = ui.min_rect();
+        whole.extend_with_y(line.bottom());
+        if !ui.rect_contains_pointer(whole) {
+            return;
+        }
+        let text = self.clock.day_aware(at, self.now_ms, self.i18n);
+        let text = self.small(text).size(TIME_TEXT);
+        let mut line = ui.new_child(
+            UiBuilder::new()
+                .id_salt("time")
+                .max_rect(line)
+                .layout(Layout::top_down(side)),
+        );
+        line.add(Label::new(text).selectable(false))
+            .on_hover_ui(|ui| {
+                ui.label(self.clock.full(at, self.i18n));
+            });
+    }
+
+    fn fold(&mut self, ui: &mut Ui, key: &RowKey, fold: &Fold, label: &str) {
+        ui.horizontal(|ui| {
+            let (at, icon) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::click());
+            let muted = color(self.tokens.muted);
+            let points = if fold.expanded {
+                [vec2(-3.5, -2.0), vec2(3.5, -2.0), vec2(0.0, 3.0)]
+            } else {
+                [vec2(-2.0, -3.5), vec2(3.0, 0.0), vec2(-2.0, 3.5)]
+            };
+            ui.painter().add(Shape::convex_polygon(
+                points.map(|point| at.center() + point).to_vec(),
+                muted,
+                Stroke::NONE,
+            ));
+            let button = ui.add(Button::new(self.small(label)).frame(false));
+            button.widget_info(|| {
+                WidgetInfo::selected(
+                    Role::DisclosureTriangle,
+                    ui.is_enabled(),
+                    fold.expanded,
+                    label,
+                )
+            });
+            if icon.clicked() || button.clicked() {
+                self.toggled = Some((key.clone(), fold.clone()));
+            }
+        });
     }
 
     fn unavailable(&self, ui: &mut Ui, name: &str) {
@@ -240,7 +307,7 @@ impl Painter<'_> {
             .add_enabled(state != Some(WorkLoad::Loading), button)
             .clicked()
         {
-            self.asked_work = Some(Arc::clone(item));
+            self.asked_work.push(Arc::clone(item));
         }
     }
 }

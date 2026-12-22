@@ -8,6 +8,8 @@ use eframe::egui::{
     Vec2,
 };
 
+use serde_json::json;
+
 use super::*;
 use crate::i18n::I18n;
 use crate::server::{Server, ServerTarget};
@@ -33,6 +35,22 @@ fn key(key: Key, pressed: bool) -> Event {
     }
 }
 
+const DISPATCH: &str = "orchestration.dispatchCommand";
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        let Some(session) = self.server.connection.session() else {
+            return;
+        };
+        let delete = json!({"type": "thread.delete", "commandId": format!("delete-{}", self.key.1),
+            "threadId": self.key.1});
+        let deleted = session.rpc().call(DISPATCH, delete);
+        if let Err(error) = self.server.runtime().block_on(deleted) {
+            println!("the test thread stays: {error}");
+        }
+    }
+}
+
 struct Message {
     role: String,
     text: String,
@@ -40,8 +58,9 @@ struct Message {
 }
 
 impl Live {
-    /// Opens the sample thread with this title.
-    fn open(title: &str) -> Self {
+    /// Opens a new thread with the project and model of the sample thread with this title. It is
+    /// deleted at the end.
+    fn like(title: &str) -> Self {
         let variable = |name: &str| std::env::var(name).expect(name);
         let target = ServerTarget {
             address: variable("ORTRES_TEST_SERVER"),
@@ -50,7 +69,7 @@ impl Live {
         let ctx = Context::default();
         let server = Server::open(&target, &ctx).unwrap();
         let deadline = Instant::now() + Duration::from_secs(30);
-        let key = loop {
+        let (environment_id, sample, session) = loop {
             assert!(Instant::now() < deadline, "no thread {title:?}");
             std::thread::sleep(Duration::from_millis(20));
             let shell = server.store.shell();
@@ -59,9 +78,22 @@ impl Live {
                 threads.find(|row| row.str("title") == Some(title))
             });
             if let (Some(row), Some(session)) = (row, server.connection.session()) {
-                break (session.environment_id().to_owned(), row.id().to_owned());
+                break (session.environment_id().to_owned(), row.clone(), session);
             }
         };
+        let key = (environment_id, format!("native-composer-{}", stamp()));
+        let create = json!({
+            "type": "thread.create", "commandId": format!("create-{}", key.1),
+            "createdBy": "user", "creationSource": "web",
+            "threadId": key.1, "projectId": sample.str("projectId"),
+            "title": format!("Native composer {}", stamp()),
+            "modelSelection": sample.get("modelSelection"),
+            "runtimeMode": sample.str("runtimeMode"),
+            "interactionMode": sample.str("interactionMode"),
+            "branch": null, "worktreePath": null,
+        });
+        let created = session.rpc().call(DISPATCH, create);
+        server.runtime().block_on(created).unwrap();
         let mut live = Self {
             thread: server.store.open_thread(&key.1),
             screen: Screen::Thread {
@@ -123,6 +155,27 @@ impl Live {
         self.frame(vec![key(Key::Enter, false)]);
     }
 
+    fn click(&mut self, id: impl std::hash::Hash + std::fmt::Debug) {
+        self.frame(Vec::new());
+        let button = self.ctx.read_response(Id::unique(id)).unwrap();
+        let pos = button.rect.center();
+        self.frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            self.frame(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+    }
+
+    fn queued_texts(&self) -> Vec<String> {
+        let info = self.composer.info();
+        let texts = info.queue.runs.iter().filter_map(|run| run.text());
+        texts.map(str::to_owned).collect()
+    }
+
     fn draft(&self) -> &Draft {
         &self.composer.drafts[&self.key]
     }
@@ -175,7 +228,7 @@ fn stamp() -> u128 {
 #[test]
 #[ignore = "needs a running server"]
 fn a_sent_message_and_its_reply_show_in_the_thread() {
-    let mut live = Live::open("Multi turn");
+    let mut live = Live::like("Multi turn");
     let prompt = format!("Xin chào từ ô soạn tin {}", stamp());
     live.frame(vec![Event::Text(prompt.clone())]);
     live.enter();
@@ -203,7 +256,7 @@ fn a_sent_message_and_its_reply_show_in_the_thread() {
 #[test]
 #[ignore = "needs a running server"]
 fn a_mention_finds_a_file_in_the_project() {
-    let mut live = Live::open("Multi turn");
+    let mut live = Live::like("Multi turn");
     live.frame(vec![Event::Text("@readme".to_owned())]);
     live.until("the file list", |live| {
         live.composer.menu.accept().is_some()
@@ -215,26 +268,16 @@ fn a_mention_finds_a_file_in_the_project() {
 #[test]
 #[ignore = "needs a running server"]
 fn stop_ends_a_real_turn() {
-    let mut live = Live::open("Showcase");
+    let mut live = Live::like("Showcase");
     let prompt = format!("Dừng giữa chừng {}", stamp());
     live.frame(vec![Event::Text(prompt)]);
     live.enter();
     live.until("the turn to start", |live| {
         live.composer.info().active_run.is_some()
     });
-    let run_id = live.composer.info().active_run.unwrap();
+    let run_id = live.composer.info().active_run.clone().unwrap();
     live.frame(Vec::new());
-    let button = live.ctx.read_response(Id::unique("composer-stop")).unwrap();
-    let pos = button.rect.center();
-    live.frame(vec![Event::PointerMoved(pos)]);
-    for pressed in [true, false] {
-        live.frame(vec![Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        }]);
-    }
+    live.click("composer-stop");
     assert!(live.composer.stopping.is_some());
     live.until("the turn to end", |live| !live.composer.info().running);
     let state = live.thread.state();
@@ -246,4 +289,109 @@ fn stop_ends_a_real_turn() {
         Some("interrupted" | "cancelled")
     ));
     assert_eq!(live.draft().notice, None);
+}
+
+#[test]
+#[ignore = "needs a running server"]
+fn waiting_messages_can_be_rewritten_removed_and_recalled() {
+    let mut live = Live::like("Showcase");
+    let queue = |live: &mut Live, text: &str| {
+        live.frame(vec![Event::Text(text.to_owned())]);
+        let modifiers = Modifiers::CTRL | Modifiers::COMMAND;
+        for pressed in [true, false] {
+            live.frame(vec![Event::Key {
+                key: Key::Enter,
+                physical_key: Some(Key::Enter),
+                pressed,
+                repeat: false,
+                modifiers,
+            }]);
+        }
+        live.until("the send to go through", |live| {
+            live.draft().sending.is_none()
+        });
+    };
+    live.frame(vec![Event::Text("chạy".to_owned())]);
+    live.enter();
+    live.until("the turn to start", |live| {
+        live.composer.info().active_run.is_some() && live.draft().sending.is_none()
+    });
+    queue(&mut live, "hai");
+    queue(&mut live, "ba");
+    live.until("the queue", |live| live.queued_texts() == ["hai", "ba"]);
+    live.click(("queued-edit".to_owned(), 1usize));
+    live.frame(Vec::new());
+    live.frame(vec![Event::Text(" sửa".to_owned())]);
+    let edited = live.composer.drafts[&live.composer.active_key()]
+        .text
+        .clone();
+    assert!(live.composer.editing().is_some());
+    live.enter();
+    live.until("the edit to be saved", |live| {
+        live.composer.editing().is_none() && live.queued_texts() == ["hai", edited.as_str()]
+    });
+    live.click(("queued-remove".to_owned(), 0usize));
+    live.until("the removal", |live| {
+        live.queued_texts() == [edited.as_str()]
+    });
+    live.click(("queued-send".to_owned(), 0usize));
+    live.until("the message to leave the queue", |live| {
+        live.queued_texts().is_empty()
+    });
+    println!("{edited:?} was sent on; {:?}", live.draft().notice);
+    assert_eq!(live.draft().notice, None);
+    live.until("the message in the timeline", |live| {
+        let state = live.thread.state();
+        let held = state.projection.iter();
+        let mut items = held.flat_map(|held| held.visible_turn_items.iter());
+        items.any(|row| row.item.str("text") == Some(&edited))
+    });
+    live.frame(vec![key(Key::ArrowUp, true)]);
+    live.frame(vec![key(Key::ArrowUp, false)]);
+    assert_eq!(live.draft().text, edited);
+}
+
+#[test]
+#[ignore = "needs a running server"]
+fn the_command_menus_answer_from_the_server() {
+    let mut live = Live::like("Multi turn");
+    live.frame(vec![Event::Text("/".to_owned())]);
+    live.frame(Vec::new());
+    println!("/ lists {:?}", live.composer.menu.labels());
+    live.frame(vec![key(Key::Backspace, true), key(Key::Backspace, false)]);
+    live.frame(vec![Event::Text("$".to_owned())]);
+    for _ in 0..60 {
+        live.frame(Vec::new());
+    }
+    println!("$ lists {:?}", live.composer.menu.labels());
+    live.frame(vec![key(Key::Backspace, true), key(Key::Backspace, false)]);
+    live.frame(vec![Event::Text("#".to_owned())]);
+    for _ in 0..60 {
+        live.frame(Vec::new());
+    }
+    assert!(live.composer.menu.is_open());
+    println!("# lists {:?}", live.composer.menu.labels());
+}
+
+#[test]
+#[ignore = "needs a running server"]
+fn a_fresh_session_starts_with_the_next_message() {
+    let mut live = Live::like("Multi turn");
+    live.frame(vec![Event::Text("một".to_owned())]);
+    live.enter();
+    live.answered("một");
+    live.frame(vec![Event::Text("/clear".to_owned())]);
+    live.enter();
+    let fresh = live.draft().fresh_session;
+    println!("the server offers a fresh session: {fresh}");
+    if !fresh {
+        return;
+    }
+    live.frame(vec![Event::Text("hai".to_owned())]);
+    live.enter();
+    live.answered("hai");
+    let state = live.thread.state();
+    let runs = &state.projection.as_ref().unwrap().runs;
+    let last = runs.iter().last().unwrap();
+    assert_eq!(last.get("freshContext"), Some(&Value::Bool(true)));
 }

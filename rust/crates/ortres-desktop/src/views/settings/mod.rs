@@ -23,8 +23,8 @@ use crate::unported::{Screen, SettingsSection};
 use server::{ServerRows, Target, UPDATE_SETTINGS};
 pub use store::{
     COLLAPSED_PROJECTS, CONFIRM_THREAD_ARCHIVE, CONFIRM_THREAD_DELETE, Choice, ClientSettings,
-    FOLLOW_UP_BEHAVIOR, Flag, LANGUAGE, PreferencesError, SEND_SHORTCUT, THEME, TIMESTAMP_FORMAT,
-    TOOL_CALL_VISIBILITY, default_path,
+    FOLLOW_UP_BEHAVIOR, Flag, LANGUAGE, PreferencesError, SEND_SHORTCUT, SHOW_SKILLS_IN_SLASH_MENU,
+    THEME, TIMESTAMP_FORMAT, TOOL_CALL_VISIBILITY, default_path,
 };
 use widgets::{link, row, section, select, switch};
 
@@ -388,7 +388,7 @@ impl Settings {
     fn server(&self, ui: &mut Ui, cx: &ViewContext<'_>, asked: &mut Asked) {
         let Some((_, rows)) = &self.cache else {
             section(ui, cx, &cx.i18n.t("Providers"));
-            let text = RichText::new(cx.i18n.t("Not connected to a server"));
+            let text = RichText::new(cx.i18n.t("Not connected"));
             ui.label(text.color(color(cx.tokens.muted)));
             return;
         };

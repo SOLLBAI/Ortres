@@ -308,10 +308,10 @@ impl App {
             .as_ref()
             .map(|server| server.connection.status())
         {
-            None => self.i18n.t("Not connected to a server"),
-            Some(ConnectionStatus::Connected) => self.i18n.t("Select a thread"),
+            None => self.i18n.t("Not connected"),
+            Some(ConnectionStatus::Connected) => self.i18n.t("Choose a thread"),
             Some(ConnectionStatus::Connecting { .. }) => self.i18n.t("Connecting…"),
-            Some(ConnectionStatus::Disconnected) => self.i18n.t("Disconnected"),
+            Some(ConnectionStatus::Disconnected) => self.i18n.t("Not connected"),
             Some(
                 ConnectionStatus::Offline { reason, .. }
                 | ConnectionStatus::AuthenticationNeeded { reason },
@@ -333,7 +333,7 @@ impl App {
                     Theme::Light => self.i18n.t("Dark"),
                     Theme::Dark => self.i18n.t("Light"),
                 };
-                let hint = self.i18n.t("Toggle theme");
+                let hint = self.i18n.t("Change theme");
                 if ui.button(label).on_hover_text(hint).clicked() {
                     self.toggle_theme(ui.ctx());
                 }

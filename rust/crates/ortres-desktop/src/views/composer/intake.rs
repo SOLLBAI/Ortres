@@ -52,6 +52,7 @@ impl Composer {
                         bytes: Arc::new(prepared.bytes),
                         pasted_text: prepared.pasted_text,
                         thumbnail: prepared.thumbnail.map(Arc::new),
+                        stored: None,
                     });
                 }
             }

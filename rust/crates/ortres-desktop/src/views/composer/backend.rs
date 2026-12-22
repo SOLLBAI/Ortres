@@ -6,17 +6,19 @@ use eframe::egui;
 use ortres_client::composer_dispatch::ComposerDispatchMode;
 use ortres_client::connection::HttpError;
 use ortres_client::thread_commands::{
-    ChatAttachment, CommandError, StartTurn, StopTurn, ThreadCommands,
+    ChatAttachment, CommandError, EditQueued, QueuedAction, StartTurn, StopTurn, ThreadCommands,
 };
 use serde_json::Value;
 
 use super::attachments::Prepared;
 use super::draft::{DraftAttachment, Notice};
-use super::menu::{Entry, SearchTarget};
+use super::menu::{Catalog, Entry, ListTarget, NumberTarget, SearchTarget};
 use crate::server::Server;
 
 /// `COMPOSER_PATH_SEARCH_LIMIT`
 const PATH_SEARCH_LIMIT: u32 = 80;
+/// `COMPOSER_PULL_REQUEST_LIST_LIMIT`
+const PULL_REQUEST_LIST_LIMIT: u32 = 99;
 
 /// `(environment id, thread id)`
 pub type DraftKey = (String, String);
@@ -38,6 +40,32 @@ pub enum Reply {
     Found {
         target: SearchTarget,
         result: Result<Vec<Entry>, CommandError>,
+    },
+    /// The answer to a scan for skills and commands asked for at `requested_at`.
+    Scanned {
+        catalog: Catalog,
+        requested_at: i64,
+        result: Result<Value, CommandError>,
+    },
+    PullRequests {
+        target: ListTarget,
+        result: Result<Value, CommandError>,
+    },
+    PullRequest {
+        target: NumberTarget,
+        result: Result<Value, CommandError>,
+    },
+    /// A queued message was sent on or removed.
+    Queued {
+        key: DraftKey,
+        run_id: String,
+        action: QueuedAction,
+        result: Result<(), CommandError>,
+    },
+    /// `key` is the edit's.
+    Edited {
+        key: DraftKey,
+        result: Result<(), CommandError>,
     },
 }
 
@@ -63,6 +91,20 @@ pub struct Submission {
     pub title_seed: String,
     pub model_selection: Value,
     pub mode: ComposerDispatchMode,
+    pub context: Vec<Value>,
+    pub fresh_context: bool,
+}
+
+/// A queued message as the user rewrote it.
+pub struct EditSubmission {
+    /// The draft of the edit.
+    pub key: DraftKey,
+    pub thread_id: String,
+    pub run_id: String,
+    pub text: String,
+    pub attachments: Vec<DraftAttachment>,
+    pub context: Vec<Value>,
+    pub model_selection: Option<Value>,
 }
 
 pub trait Backend {
@@ -73,12 +115,25 @@ pub trait Backend {
     fn send(&self, submission: Submission, mailbox: Mailbox);
     fn stop(&self, key: DraftKey, stop: StopTurn, mailbox: Mailbox);
     fn search(&self, target: SearchTarget, mailbox: Mailbox);
+    fn scan(&self, catalog: Catalog, requested_at: i64, mailbox: Mailbox);
+    fn list_pull_requests(&self, target: ListTarget, mailbox: Mailbox);
+    fn pull_request(&self, target: NumberTarget, mailbox: Mailbox);
+    fn queued(&self, key: DraftKey, run_id: String, action: QueuedAction, mailbox: Mailbox);
+    fn save_edit(&self, edit: EditSubmission, mailbox: Mailbox);
     fn run_blocking(&self, work: Box<dyn FnOnce() + Send>);
 }
 
-async fn deliver(commands: &ThreadCommands, submission: Submission) -> Result<(), CommandError> {
-    let mut attachments = Vec::with_capacity(submission.attachments.len());
-    for held in submission.attachments {
+/// Uploads what the server does not have yet.
+async fn upload_all(
+    commands: &ThreadCommands,
+    held: Vec<DraftAttachment>,
+) -> Result<Vec<Value>, CommandError> {
+    let mut attachments = Vec::with_capacity(held.len());
+    for held in held {
+        if let Some(stored) = held.stored {
+            attachments.push(stored);
+            continue;
+        }
         let id = commands
             .upload(
                 held.is_image,
@@ -87,15 +142,33 @@ async fn deliver(commands: &ThreadCommands, submission: Submission) -> Result<()
                 held.bytes.to_vec(),
             )
             .await?;
-        attachments.push(ChatAttachment {
+        let attachment = ChatAttachment {
             id,
             is_image: held.is_image,
             size_bytes: held.bytes.len(),
             name: held.name,
             mime_type: held.mime_type,
             pasted_text: held.pasted_text,
-        });
+        };
+        attachments.push(attachment.encode());
     }
+    Ok(attachments)
+}
+
+async fn save(commands: &ThreadCommands, edit: EditSubmission) -> Result<(), CommandError> {
+    let edit = EditQueued {
+        thread_id: edit.thread_id,
+        run_id: edit.run_id,
+        text: edit.text,
+        attachments: upload_all(commands, edit.attachments).await?,
+        context: edit.context,
+        model_selection: edit.model_selection,
+    };
+    commands.edit_queued(edit).await
+}
+
+async fn deliver(commands: &ThreadCommands, submission: Submission) -> Result<(), CommandError> {
+    let attachments = upload_all(commands, submission.attachments).await?;
     let turn = StartTurn {
         thread_id: submission.key.1,
         text: submission.text,
@@ -103,6 +176,8 @@ async fn deliver(commands: &ThreadCommands, submission: Submission) -> Result<()
         title_seed: submission.title_seed,
         model_selection: submission.model_selection,
         mode: submission.mode,
+        context: submission.context,
+        fresh_context: submission.fresh_context,
     };
     commands.start_turn(turn).await
 }
@@ -145,6 +220,63 @@ impl Backend for Server {
                 .await;
             let result = found.map(|value| Entry::read_all(&value));
             mailbox.post(Reply::Found { target, result });
+        });
+    }
+
+    fn scan(&self, catalog: Catalog, requested_at: i64, mailbox: Mailbox) {
+        let commands = ThreadCommands::new(&self.connection);
+        self.runtime().spawn(async move {
+            let result = commands
+                .refresh_provider(&catalog.instance_id, &catalog.cwd)
+                .await;
+            mailbox.post(Reply::Scanned {
+                catalog,
+                requested_at,
+                result,
+            });
+        });
+    }
+
+    fn list_pull_requests(&self, target: ListTarget, mailbox: Mailbox) {
+        let commands = ThreadCommands::new(&self.connection);
+        self.runtime().spawn(async move {
+            let query = target.query.as_deref();
+            let result = commands
+                .list_pull_requests(&target.project_id, query, PULL_REQUEST_LIST_LIMIT)
+                .await;
+            mailbox.post(Reply::PullRequests { target, result });
+        });
+    }
+
+    fn pull_request(&self, target: NumberTarget, mailbox: Mailbox) {
+        let commands = ThreadCommands::new(&self.connection);
+        self.runtime().spawn(async move {
+            let result = commands
+                .pull_request(&target.project_id, &target.repository, target.number)
+                .await;
+            mailbox.post(Reply::PullRequest { target, result });
+        });
+    }
+
+    fn queued(&self, key: DraftKey, run_id: String, action: QueuedAction, mailbox: Mailbox) {
+        let commands = ThreadCommands::new(&self.connection);
+        self.runtime().spawn(async move {
+            let result = commands.queued(&key.1, &run_id, &action).await;
+            mailbox.post(Reply::Queued {
+                key,
+                run_id,
+                action,
+                result,
+            });
+        });
+    }
+
+    fn save_edit(&self, edit: EditSubmission, mailbox: Mailbox) {
+        let commands = ThreadCommands::new(&self.connection);
+        self.runtime().spawn(async move {
+            let key = edit.key.clone();
+            let result = save(&commands, edit).await;
+            mailbox.post(Reply::Edited { key, result });
         });
     }
 

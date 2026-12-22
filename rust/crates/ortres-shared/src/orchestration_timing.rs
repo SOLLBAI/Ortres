@@ -9,7 +9,7 @@ pub fn is_orchestration_v2_work_active(status: &str) -> bool {
     matches!(status, "pending" | "running" | "waiting")
 }
 
-fn parse_time_ms(text: &str) -> Option<i64> {
+pub fn parse_time_ms(text: &str) -> Option<i64> {
     // Date.parse accepts more shapes than RFC 3339; the server only writes toISOString() texts.
     let parsed = OffsetDateTime::parse(text, &Rfc3339).ok()?;
     i64::try_from(parsed.unix_timestamp_nanos() / 1_000_000).ok()

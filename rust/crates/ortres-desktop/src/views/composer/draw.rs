@@ -94,10 +94,13 @@ impl Composer {
         &mut self,
         ui: &mut Ui,
         cx: &ViewContext<'_>,
-        key: &DraftKey,
         backend: Option<&dyn Backend>,
     ) {
+        self.draw_queue(ui, cx, backend);
+        // The queue may have put another draft in the box.
+        let key = &self.active_key();
         self.draw_notice(ui, cx, key);
+        self.draw_fresh_session(ui, cx, key);
         let dropping = ui.input(|input| !input.raw.hovered_files.is_empty());
         let border = if dropping {
             color(cx.tokens.accent)
@@ -127,9 +130,20 @@ impl Composer {
                 color(cx.tokens.foreground),
             );
         }
-        if self.menu.show(ui.ctx(), rect, cx.i18n, cx.tokens) {
-            self.accept_mention(ui.ctx(), key);
-            ui.memory_mut(|memory| memory.request_focus(editor_id(key)));
+        if self.menu.show(ui.ctx(), rect, cx.tokens) {
+            self.accept(ui.ctx(), key, backend);
+            self.focus_box = true;
+        }
+        // Last, because the text field drops the focus on a click outside it.
+        if std::mem::take(&mut self.focus_box) {
+            let id = editor_id(&self.active_key());
+            ui.memory_mut(|memory| memory.request_focus(id));
+        }
+        // The panel takes this height only in the next frame.
+        let height = ui.min_rect().height();
+        if (height - self.height).abs() > 0.5 {
+            self.height = height;
+            ui.ctx().request_repaint();
         }
     }
 
@@ -159,6 +173,36 @@ impl Composer {
         }
     }
 
+    fn draw_fresh_session(&mut self, ui: &mut Ui, cx: &ViewContext<'_>, key: &DraftKey) {
+        if !self
+            .drafts
+            .get(key)
+            .is_some_and(|draft| draft.fresh_session)
+        {
+            return;
+        }
+        let width = ui.available_width() - 28.0;
+        let mut dismissed = false;
+        ui.horizontal(|ui| {
+            ui.allocate_ui_with_layout(Vec2::new(width, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(width);
+                let title = cx.i18n.t("Your next message starts a fresh session");
+                ui.add(Label::new(title).wrap());
+                let detail = "The agent won't see earlier messages in this thread.";
+                let detail = RichText::new(cx.i18n.t(detail)).small();
+                ui.add(Label::new(detail.color(color(cx.tokens.muted))).wrap());
+            });
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+            let label = cx.i18n.t("Keep the current session");
+            let id = Id::unique("composer-keep-session");
+            dismissed = remove_button(ui, id, rect.center(), &label);
+        });
+        if dismissed {
+            self.set_fresh_session(key, false);
+            self.focus_box = true;
+        }
+    }
+
     fn draw_attachments(&mut self, ui: &mut Ui, cx: &ViewContext<'_>, key: &DraftKey) {
         let Some(draft) = self.drafts.get(key) else {
             return;
@@ -176,7 +220,7 @@ impl Composer {
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for held in &draft.attachments {
-                        let detail = format_attachment_size(held.bytes.len());
+                        let detail = format_attachment_size(held.size());
                         let picture = held.thumbnail.as_ref().map(|image| {
                             let texture = textures.entry(held.id).or_insert_with(|| {
                                 let image = Arc::clone(image);
@@ -217,7 +261,7 @@ impl Composer {
         let hint = RichText::new(cx.i18n.t(PLACEHOLDER)).color(color(cx.tokens.muted));
         // A blinking caret would repaint an idle window twice a second.
         ui.visuals_mut().text_cursor.blink = false;
-        let changed = ScrollArea::vertical()
+        let output = ScrollArea::vertical()
             .id_salt(id)
             .max_height(EDITOR_MAX_HEIGHT)
             .auto_shrink([false, true])
@@ -236,10 +280,11 @@ impl Composer {
                         vertical_arrows: true,
                         escape: menu_open,
                     });
-                ui.add(edit).changed()
+                edit.show(ui)
             })
             .inner;
-        if changed {
+        self.galley = Some(output.galley);
+        if output.response.response.changed() {
             self.edited(key);
         }
     }
@@ -256,10 +301,9 @@ impl Composer {
         let blank = draft.is_none_or(super::draft::Draft::is_blank);
         let sending = draft.is_some_and(|draft| draft.sending.is_some());
         let held = draft.is_some_and(|draft| draft.held_send.is_some());
-        let stopping = self
-            .stopping
-            .as_ref()
-            .is_some_and(|stopping| stopping.key == *key);
+        let stopping = self.stopping.as_ref();
+        let stopping = stopping.is_some_and(|stopping| stopping.key == self.thread_key());
+        let editing = self.editing().map(super::queue::Editing::is_saving);
         let modifiers = ui.input(|input| input.modifiers);
         let size = Vec2::new(ui.available_width(), BUTTON);
         ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
@@ -267,7 +311,7 @@ impl Composer {
                 let text = RichText::new(text).small().color(color(cx.tokens.muted));
                 ui.add(Label::new(text).selectable(false));
             };
-            if blank && info.active_run.is_some() {
+            if blank && editing.is_none() && info.active_run.is_some() {
                 let label = cx.i18n.t(if stopping {
                     "Stopping"
                 } else {
@@ -284,7 +328,13 @@ impl Composer {
                 }
                 return;
             }
-            let label = if sending || held {
+            let label = if let Some(saving) = editing {
+                if saving || held {
+                    "Saving"
+                } else {
+                    "Update queued message"
+                }
+            } else if sending || held {
                 "Submitting message"
             } else if !info.running {
                 "Submit message"
@@ -299,9 +349,9 @@ impl Composer {
             let button = round_button(ui, "composer-send", Icon::Send, accent, !blank, &label);
             if button.clicked() {
                 self.submit(ui.ctx(), key, modifiers.command, backend);
-                ui.memory_mut(|memory| memory.request_focus(editor_id(key)));
+                self.focus_box = true;
             }
-            if sending || held || (info.running && !blank) {
+            if sending || held || editing.is_some() || (info.running && !blank) {
                 status(ui, label);
             }
         });

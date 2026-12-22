@@ -4,6 +4,7 @@
 //!
 //! Views draw every frame, so they must not block, parse or sort data that did not change.
 
+mod clock;
 pub mod composer;
 pub mod palette;
 pub mod settings;

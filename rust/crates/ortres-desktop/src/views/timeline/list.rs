@@ -105,6 +105,19 @@ impl List {
         self.jump = Some(jump);
     }
 
+    /// Keeps the row at `index` where it is while rows below it come and go.
+    pub fn hold(&mut self, key: RowKey, index: usize) {
+        let Some(top) = self.tops.get(index) else {
+            return;
+        };
+        self.follow = false;
+        self.anchor = Some(Anchor {
+            key,
+            within: (f64::from(self.drawn) - top) as f32,
+            index,
+        });
+    }
+
     #[cfg(test)]
     pub fn offset(&self) -> f32 {
         self.drawn

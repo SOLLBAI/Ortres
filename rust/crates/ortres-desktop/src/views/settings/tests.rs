@@ -147,7 +147,7 @@ fn other_sections_open_in_the_web_app() {
         screen.click(pos).action,
         Some(Action::Open(Screen::Settings(SettingsSection::Keybindings)))
     );
-    screen.at("Not connected to a server");
+    screen.at("Not connected");
 }
 
 #[test]

@@ -7,6 +7,10 @@
 
 mod body;
 mod draw;
+mod files;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod fold_tests;
 mod images;
 mod labels;
 mod list;
@@ -25,22 +29,25 @@ use std::sync::Arc;
 
 use eframe::egui::Ui;
 use egui_commonmark::CommonMarkCache;
+use jiff::Timestamp;
 use ortres_client::connection::{ConnectionStatus, Session};
 use ortres_client::store::{HistoryRequest, HistoryResult, OpenThread, Row};
 use ortres_client::thread_visits::ThreadOpens;
+use ortres_client::timeline::ToolCallVisibility;
 use tokio::task::AbortHandle;
 
-use self::body::{Body, Surroundings};
+use self::body::{Body, Place, Surroundings};
 use self::draw::WorkLoad;
 use self::images::{Images, Scope};
-use self::list::Anchor;
 use self::visits::Visits;
+use super::clock::Clock;
+use super::settings::TOOL_CALL_VISIBILITY;
 use super::{Action, ViewContext};
 use crate::server::Server;
 use crate::unported::Screen;
 
 /// As many reading positions as the web app remembers.
-const REMEMBERED_POSITIONS: usize = 100;
+const REMEMBERED_PLACES: usize = 100;
 
 /// Aborts its request when the thread closes: a running one would keep the thread open.
 struct Request(AbortHandle);
@@ -58,6 +65,8 @@ struct Shown {
     requests: Vec<Request>,
     /// What the images were last told to load with.
     scope: Option<(Option<Arc<Session>>, Row)>,
+    /// The folder the agent works in.
+    workspace: Option<String>,
 }
 
 #[derive(Default)]
@@ -66,8 +75,8 @@ pub struct Timeline {
     images: Option<Arc<Images>>,
     markdown: CommonMarkCache,
     opens: ThreadOpens,
-    /// Where the reader left each thread, unless at its end; newest last.
-    positions: VecDeque<(String, Anchor)>,
+    /// How the reader left each thread, unless as it opens; newest last.
+    places: VecDeque<(String, Place)>,
 }
 
 impl Timeline {
@@ -77,11 +86,12 @@ impl Timeline {
             return;
         };
         let id = shown.thread.thread_id();
-        self.positions.retain(|(held, _)| held != id);
-        if let Some(anchor) = shown.body.position() {
-            self.positions.push_back((id.to_owned(), anchor));
-            if self.positions.len() > REMEMBERED_POSITIONS {
-                self.positions.pop_front();
+        self.places.retain(|(held, _)| held != id);
+        let place = shown.body.place();
+        if place != Place::default() {
+            self.places.push_back((id.to_owned(), place));
+            if self.places.len() > REMEMBERED_PLACES {
+                self.places.pop_front();
             }
         }
         if let Some(images) = &self.images {
@@ -105,13 +115,14 @@ impl Timeline {
             return;
         }
         self.close();
-        let held = self.positions.iter().find(|(held, _)| held == thread_id);
+        let held = self.places.iter().find(|(held, _)| held == thread_id);
         self.shown = Some(Shown {
             thread: server.store.open_thread(thread_id),
-            body: Body::at(held.map(|(_, anchor)| anchor.clone())),
+            body: Body::at(held.map(|(_, place)| place.clone()).unwrap_or_default()),
             visits: Visits::new(ui, &mut self.opens, thread_id),
             requests: Vec::new(),
             scope: None,
+            workspace: None,
         });
     }
 
@@ -141,13 +152,22 @@ impl Timeline {
                 i18n: cx.i18n,
                 images,
                 markdown: &mut self.markdown,
+                visibility: ToolCallVisibility::from_setting(
+                    cx.preferences.choice(TOOL_CALL_VISIBILITY),
+                ),
+                clock: &Clock::new(cx.preferences),
+                now_ms: Timestamp::now().as_millisecond(),
+                workspace: shown.workspace.as_deref(),
                 unreachable: unreachable.as_deref(),
             },
         );
         if asked.earlier {
             shown.load(ui, server, HistoryRequest::Earlier, None);
         }
-        if let Some(item) = asked.work {
+        if let Some(file) = asked.file {
+            shown.open_file(ui, server, cx.i18n, file);
+        }
+        for item in asked.work {
             shown.load(
                 ui,
                 server,
@@ -179,14 +199,15 @@ impl Shown {
             let project = projects.iter().find(|row| row.id() == project)?;
             project.str("workspaceRoot").map(str::to_owned)
         };
+        self.workspace = thread
+            .str("worktreePath")
+            .map(str::to_owned)
+            .or_else(project_root);
         images.set_scope(Scope {
             runtime: server.runtime().clone(),
             session: session.clone(),
             thread_id: self.thread.thread_id().to_owned(),
-            workspace: thread
-                .str("worktreePath")
-                .map(str::to_owned)
-                .or_else(project_root),
+            workspace: self.workspace.clone(),
         });
         self.scope = Some((session, thread.clone()));
     }

@@ -1,6 +1,6 @@
 //! One thread's timeline, drawn from its state alone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -14,21 +14,27 @@ use ortres_client::delayed_status::{
     step_delayed_status,
 };
 use ortres_client::store::{HistoryMeta, ThreadState, ThreadStatus};
+use ortres_client::timeline::ToolCallVisibility;
+use ortres_shared::markdown_file_links::{FilePosition, resolve_markdown_file_link};
 
 use super::draw::{Painter, WorkLoad, apply_style};
 use super::images::Images;
 use super::list::{Anchor, Jump, List};
 use super::rows::Rows;
 use crate::i18n::I18n;
+use crate::views::clock::Clock;
 use crate::views::color;
 use crate::window_shell::ThemeTokens;
 
 const LEAD_ROW_HEIGHT: f32 = 28.0;
 
+/// What went wrong with the link the reader clicked last.
+pub type Problem = Arc<Mutex<Option<String>>>;
+
 pub type WorkLoads = Arc<Mutex<HashMap<Arc<str>, WorkLoad>>>;
 
-pub fn lock(loads: &WorkLoads) -> MutexGuard<'_, HashMap<Arc<str>, WorkLoad>> {
-    loads.lock().unwrap_or_else(PoisonError::into_inner)
+pub fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub struct Surroundings<'a> {
@@ -36,6 +42,11 @@ pub struct Surroundings<'a> {
     pub i18n: &'a I18n,
     pub images: &'a Images,
     pub markdown: &'a mut CommonMarkCache,
+    pub visibility: ToolCallVisibility,
+    pub clock: &'a Clock,
+    pub now_ms: i64,
+    /// The folder links in messages start from.
+    pub workspace: Option<&'a str>,
     /// Why the server cannot be reached.
     pub unreachable: Option<&'a str>,
 }
@@ -44,7 +55,8 @@ pub struct Surroundings<'a> {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Asked {
     pub earlier: bool,
-    pub work: Option<Arc<str>>,
+    pub work: Vec<Arc<str>>,
+    pub file: Option<FilePosition>,
 }
 
 /// `ThreadSyncPhase`
@@ -76,14 +88,23 @@ impl SyncPhase {
     }
 }
 
+/// Where the reader left a thread.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Place {
+    /// `None` at the end.
+    pub anchor: Option<Anchor>,
+    /// The folds they opened.
+    pub expanded: HashSet<String>,
+}
+
 #[derive(Default)]
 pub struct Body {
     pub(super) rows: Rows,
     pub(super) list: List,
     sync: Option<DelayedStatusState<SyncPhase>>,
     work: WorkLoads,
-    /// A link this app cannot open, shown until the next click.
-    refused_link: Option<String>,
+    /// Why a link did not open, shown until the next click.
+    problem: Problem,
 }
 
 fn is_web_link(url: &str) -> bool {
@@ -100,16 +121,24 @@ fn notice(ui: &mut Ui, tokens: &ThemeTokens, text: &str) {
 }
 
 impl Body {
-    pub fn at(position: Option<Anchor>) -> Self {
+    /// Opens as the reader left it.
+    pub fn at(place: Place) -> Self {
         Self {
-            list: position.map_or_else(List::default, List::at),
+            list: place.anchor.map_or_else(List::default, List::at),
+            rows: Rows::with_expanded(place.expanded),
             ..Self::default()
         }
     }
 
-    /// Where the reader is, unless at the end.
-    pub fn position(&self) -> Option<Anchor> {
-        self.list.anchor().cloned()
+    pub fn place(&self) -> Place {
+        Place {
+            anchor: self.list.anchor().cloned(),
+            expanded: self.rows.expanded().clone(),
+        }
+    }
+
+    pub fn problem(&self) -> Problem {
+        Arc::clone(&self.problem)
     }
 
     pub fn work_loads(&self) -> WorkLoads {
@@ -122,6 +151,10 @@ impl Body {
             i18n,
             images,
             markdown,
+            visibility,
+            clock,
+            now_ms,
+            workspace,
             unreachable,
         } = around;
         if state.status == ThreadStatus::Deleted {
@@ -137,7 +170,7 @@ impl Body {
             );
             return Asked::default();
         };
-        if self.rows.sync(&projection.visible_turn_items, i18n) {
+        if self.rows.sync(projection, visibility, i18n) {
             self.list.rows_changed();
         }
         let history = &state.history;
@@ -158,7 +191,10 @@ impl Body {
                 markdown,
                 images,
                 work: &work,
-                asked_work: None,
+                clock,
+                now_ms,
+                asked_work: Vec::new(),
+                toggled: None,
             };
             self.read_keys(ui);
             let list = &mut self.list;
@@ -176,12 +212,29 @@ impl Body {
                 })
                 .inner;
             asked.work = painter.asked_work;
+            if let Some((key, fold)) = painter.toggled {
+                if !fold.expanded {
+                    let loads = lock(&self.work);
+                    let unasked = |item: &&Arc<str>| !loads.contains_key(&**item);
+                    asked
+                        .work
+                        .extend(fold.deferred.iter().filter(unasked).cloned());
+                }
+                self.rows.toggle(&fold.key);
+                // The end of a turn that still works stays in view.
+                let index = self.rows.position(&key, 0);
+                if let Some(index) = index.filter(|_| !(self.list.follow && self.rows.is_working()))
+                {
+                    self.list.hold(key, index);
+                }
+                ui.ctx().request_repaint();
+            }
             asked.earlier |= shown.scrolled_up
                 && shown.near_start
                 && history.has_more
                 && !history.loading
                 && history.error.is_none();
-            self.hold_back_links(ui, links_before);
+            asked.file = self.hold_back_links(ui, links_before, workspace, i18n);
             if !self.list.follow {
                 self.scroll_to_end(ui, area, i18n);
             }
@@ -208,25 +261,37 @@ impl Body {
     }
 
     /// A message can link anything, such as a program on this computer; only web and mail links
-    /// reach the system.
-    fn hold_back_links(&mut self, ui: &Ui, from: usize) {
+    /// reach the system. Returns the file another link names.
+    fn hold_back_links(
+        &mut self,
+        ui: &Ui,
+        from: usize,
+        workspace: Option<&str>,
+        i18n: &I18n,
+    ) -> Option<FilePosition> {
+        let mut problem = lock(&self.problem);
         if ui.input(|input| input.pointer.any_pressed()) {
-            self.refused_link = None;
+            *problem = None;
         }
-        let refused = &mut self.refused_link;
+        let mut file = None;
         ui.output_mut(|output| {
             let mut index = 0;
             output.commands.retain(|command| {
                 index += 1;
                 match command {
                     OutputCommand::OpenUrl(link) if index > from && !is_web_link(&link.url) => {
-                        *refused = Some(link.url.clone());
+                        file = resolve_markdown_file_link(&link.url, workspace);
+                        if file.is_none() {
+                            let url: String = link.url.chars().take(120).collect();
+                            *problem = Some(format!("{}: {url}", i18n.t("Unable to open link")));
+                        }
                         false
                     }
                     _ => true,
                 }
             });
         });
+        file
     }
 
     fn scroll_to_end(&mut self, ui: &mut Ui, area: Rect, i18n: &I18n) {
@@ -277,9 +342,9 @@ impl Body {
         }
         let phase = shown_delayed_status(&next, "").copied();
         self.sync = Some(next);
-        let text = if let Some(link) = &self.refused_link {
-            let link: String = link.chars().take(120).collect();
-            format!("{}: {link}", i18n.t("Unable to open link"))
+        let problem = lock(&self.problem).clone();
+        let text = if let Some(problem) = problem {
+            problem
         } else if let Some(reason) = unreachable {
             i18n.t(reason)
         } else if let Some(phase) = phase {
