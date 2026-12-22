@@ -10,8 +10,8 @@ use super::wake::watch_for_sleep;
 use super::{AbortOnDrop, lock};
 use crate::server_clock::ServerClocks;
 use crate::supervisor::reducer::{
-    ConnectionWakeup, NetworkStatus, SupervisorConnectionState, SupervisorIntent, SupervisorSignal,
-    initial_state, target_network,
+    ConnectionTargetKind, ConnectionWakeup, NetworkStatus, SupervisorConnectionState,
+    SupervisorIntent, SupervisorSignal, initial_state, target_network,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -175,6 +175,11 @@ impl Connection {
     /// The live session, while connected.
     pub fn session(&self) -> Option<Arc<Session>> {
         self.shared.session.borrow().clone()
+    }
+
+    /// Whether the server runs on this computer, so both see the same files.
+    pub fn is_loopback(&self) -> bool {
+        self.shared.endpoint.target() == ConnectionTargetKind::Primary
     }
 
     pub fn connect(&self) {

@@ -1,6 +1,7 @@
 pub mod command_label;
 pub mod command_output;
 pub mod composer_dispatch;
+pub mod composer_list_continuation;
 pub mod composer_model_mentions;
 pub mod connection;
 pub mod delayed_status;
@@ -42,8 +43,10 @@ pub mod supervisor;
 pub mod terminal_output;
 pub mod terminal_session;
 pub mod text_paste;
+pub mod thread_commands;
 pub mod thread_sort;
 pub mod thread_tag_filter;
+pub mod thread_title;
 pub mod workspace_basename_lookup;
 pub mod workspace_status;
 pub mod worktree_setup;
