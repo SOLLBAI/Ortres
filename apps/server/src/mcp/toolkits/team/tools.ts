@@ -166,7 +166,7 @@ const QueueResult = Schema.Struct({ message: Schema.String });
 
 const TeamQueueAddTool = Tool.make("team_queue_add", {
   description:
-    "Team manager only: put the team's work on its board, in To do, one card per piece of work, each with everything a member needs. This is where team work starts: plan the cards first, then hand each out: by key with team_queue_send, or with team_send `tasks: [{ card: N, to: name }]` once your queue summary shows its number. Without `to`, a card waits for you to hand it out. With `to`, the queue hands it out by itself whenever a matching member is free: urgent ones first, then in order, once the cards it waits for are done. The member's reply comes back to you.",
+    "Team manager only: put the team's work on its board, in To do, one card per piece of work, each with everything a member needs. This is where team work starts: plan the cards first, then hand them out: by key with one team_queue_send call for all of them, or with team_send `tasks: [{ card: N, to: name }]` once your queue summary shows its number. Without `to`, a card waits for you to hand it out. With `to`, the queue hands it out by itself whenever a matching member is free: urgent ones first, then in order, once the cards it waits for are done. The member's reply comes back to you.",
   parameters: Schema.Struct({
     tasks: Schema.Array(
       Schema.Struct({
@@ -239,19 +239,23 @@ const TeamQueueRemoveTool = Tool.make("team_queue_remove", {
 
 const TeamQueueSendTool = Tool.make("team_queue_send", {
   description:
-    "Team manager only: give a queued task to one member next, before anything else in the queue. It starts as soon as that member is free (right away if it is).",
+    "Team manager only: give queued tasks to members next, each before anything else in the queue. List every task you hand out now in one call, never one call per task. Each starts as soon as its member is free (right away if it is). If one key cannot be sent, none are.",
   parameters: Schema.Struct({
-    key: QueueKey,
-    to: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
-      description: "The member's name, exactly as in the team roster.",
-    }),
+    tasks: Schema.Array(
+      Schema.Struct({
+        key: QueueKey,
+        to: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
+          description: "The member's name, exactly as in the team roster.",
+        }),
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
   }),
   success: QueueResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: queueDependencies,
 })
-  .annotate(Tool.Title, "Give a queued team task to a member next")
+  .annotate(Tool.Title, "Give queued team tasks to members next")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)

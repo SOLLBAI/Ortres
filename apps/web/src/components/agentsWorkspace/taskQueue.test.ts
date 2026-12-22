@@ -384,6 +384,13 @@ describe("the team's task queue", () => {
           tool("mcp__t3-code__team_queue_edit", { key: "b", to: [] }),
           tool("t3-code_team_queue_remove", { keys: ["c"] }),
           tool("t3-code.team_queue_send", { key: "b", to: "Slow" }),
+          tool("t3-code_team_queue_send", {
+            tasks: [
+              { key: "a", to: "@Fast" },
+              { key: "b", to: "Slow" },
+              { key: "c", to: "" },
+            ],
+          }),
           tool("t3-code.team_queue_add", { tasks: [{ key: "x", task: "refused" }] }, "failed"),
         ],
       },
@@ -394,6 +401,8 @@ describe("the team's task queue", () => {
       { kind: "add", key: "b", task: "Write B", after: ["a"] },
       { kind: "edit", key: "b", to: [] },
       { kind: "remove", key: "c" },
+      { kind: "send", key: "b", to: "Slow" },
+      { kind: "send", key: "a", to: "Fast" },
       { kind: "send", key: "b", to: "Slow" },
     ]);
   });
