@@ -14,7 +14,7 @@ export function PanelSection({
     <section className="border-t-8 border-muted px-4 py-4">
       {title === undefined ? null : (
         <div className="mb-2 flex min-h-7 items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">{title}</h3>
+          <h3 className="text-xs font-semibold">{title}</h3>
           {action}
         </div>
       )}

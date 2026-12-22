@@ -66,7 +66,7 @@ function QuickAction({
       type="button"
       disabled={disabled}
       aria-describedby={describedBy}
-      className="group flex w-18 flex-col items-center gap-1.5 rounded-lg py-1 text-center text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden disabled:opacity-50"
+      className="group flex w-18 flex-col items-center gap-1.5 rounded-lg py-1 text-center text-3xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden disabled:opacity-50"
       onClick={onClick}
     >
       <span className="grid size-10 place-items-center rounded-xl bg-muted text-foreground transition-colors group-enabled:group-hover:bg-accent">
@@ -92,23 +92,23 @@ function RulesSection({ group, onOpen }: { group: WorkspaceGroup; onOpen: () => 
         className="flex w-full items-center justify-between rounded-md text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
         onClick={onOpen}
       >
-        <h3 className="text-sm font-semibold">{gt("Rules ({count})", { count })}</h3>
+        <h3 className="text-xs font-semibold">{gt("Rules ({count})", { count })}</h3>
         <ChevronRightIcon className="size-4 text-muted-foreground" />
       </button>
       {count === 0 ? (
-        <p className="pt-2 text-sm text-muted-foreground">
+        <p className="pt-2 text-xs text-muted-foreground">
           <T>Tell every member how you want the work done.</T>
         </p>
       ) : (
         <ul className="pt-2">
           {shownRules.map((rule, index) => (
-            <li key={rule.id} className="flex min-h-8 items-center gap-2 text-sm">
+            <li key={rule.id} className="flex min-h-8 items-center gap-2 text-xs">
               <span className="w-5 shrink-0 text-muted-foreground tabular-nums">{index + 1}</span>
               <span className="truncate">{rule.text}</span>
             </li>
           ))}
           {shownFiles.map((file) => (
-            <li key={file.id} className="flex min-h-8 items-center gap-2 text-sm">
+            <li key={file.id} className="flex min-h-8 items-center gap-2 text-xs">
               <span className="w-5 shrink-0">
                 <FileTextIcon className="size-4 text-muted-foreground" />
               </span>
@@ -182,7 +182,7 @@ function MemberRow({
           <AgentAvatar name={member.name} color={member.color} avatar={member.avatar} size="md" />
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1">
-              <span className="truncate text-sm font-medium">{member.name}</span>
+              <span className="truncate text-xs font-medium">{member.name}</span>
               {isLeader ? (
                 <MemberRoleBadge badge="leader" />
               ) : isDeputy ? (
@@ -194,7 +194,7 @@ function MemberRow({
                 </span>
               ) : null}
             </span>
-            <span className="block truncate text-xs text-muted-foreground">
+            <span className="block truncate text-3xs text-muted-foreground">
               <ProviderModelLabel provider={provider} model={model} />
             </span>
           </span>
@@ -509,11 +509,11 @@ export function TeamOverview({
                   className="flex max-w-full min-w-0 items-center gap-2 rounded-md px-1 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
                   onClick={() => openTeamDialog(true)}
                 >
-                  <span className="truncate text-base font-semibold">{group.name}</span>
+                  <span className="truncate text-sm font-semibold">{group.name}</span>
                   <PencilIcon className="size-3.5 shrink-0 text-muted-foreground" />
                 </button>
               ) : (
-                <span className="max-w-full truncate text-base font-semibold">{group.name}</span>
+                <span className="max-w-full truncate text-sm font-semibold">{group.name}</span>
               )}
               {readOnly ? null : (
                 <div className="flex w-full justify-center gap-1 pt-1">
@@ -548,7 +548,7 @@ export function TeamOverview({
                 </div>
               )}
               {readOnly || onDesignWorkflow === undefined || workflowLockReason === null ? null : (
-                <p id={workflowLockId} className="text-center text-xs text-muted-foreground">
+                <p id={workflowLockId} className="text-center text-3xs text-muted-foreground">
                   {messages(workflowLockReason)}
                 </p>
               )}
@@ -557,7 +557,7 @@ export function TeamOverview({
             <PanelSection>
               <Collapsible defaultOpen>
                 <CollapsibleTrigger className="group flex w-full items-center justify-between rounded-md text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden">
-                  <h3 className="text-sm font-semibold">
+                  <h3 className="text-xs font-semibold">
                     {gt("Members ({count})", { count: members.length })}
                   </h3>
                   <ChevronDownIcon className="size-4 text-muted-foreground group-data-panel-open:rotate-180" />
@@ -566,7 +566,7 @@ export function TeamOverview({
                   <div className="-mx-2 pt-2">
                     {failedOnly ? (
                       <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-muted/60 px-2 py-1.5">
-                        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                        <span className="min-w-0 flex-1 truncate text-3xs text-muted-foreground">
                           {gt(
                             "{count, plural, one {{count} failed member} other {{count} failed members}}",
                             {
@@ -580,7 +580,7 @@ export function TeamOverview({
                       </div>
                     ) : null}
                     {visibleMembers.length === 0 && failedOnly ? (
-                      <p className="px-2 py-2 text-xs text-muted-foreground">
+                      <p className="px-2 py-2 text-3xs text-muted-foreground">
                         <T>No failed members.</T>
                       </p>
                     ) : null}
@@ -592,7 +592,7 @@ export function TeamOverview({
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-1">
-                            <span className="truncate text-sm font-medium">
+                            <span className="truncate text-xs font-medium">
                               <T>You</T>
                             </span>
                             <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
@@ -689,7 +689,7 @@ export function TeamOverview({
 
             {readOnly || onDissolveTeam === undefined ? null : (
               <PanelSection>
-                <Button size="sm" variant="destructive-outline" onClick={onDissolveTeam}>
+                <Button size="xs" variant="destructive-outline" onClick={onDissolveTeam}>
                   <Trash2Icon className="size-3.5" />
                   <T>Delete team</T>
                 </Button>

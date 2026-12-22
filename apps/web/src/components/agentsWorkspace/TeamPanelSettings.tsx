@@ -21,8 +21,8 @@ function PermissionRow({
   return (
     <div className="flex min-h-14 items-center justify-between gap-3 py-1.5">
       <div className="min-w-0">
-        <p className="text-sm">{label}</p>
-        <p className="text-xs text-muted-foreground">{hint}</p>
+        <p className="text-xs">{label}</p>
+        <p className="text-3xs text-muted-foreground">{hint}</p>
       </div>
       <div className="shrink-0">{children}</div>
     </div>

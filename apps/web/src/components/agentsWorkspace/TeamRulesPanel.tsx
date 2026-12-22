@@ -115,7 +115,7 @@ function RuleInput({
         }}
       />
       {duplicate ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-3xs text-destructive">
           <T>The team already has this rule.</T>
         </p>
       ) : null}
@@ -161,20 +161,20 @@ function RuleList({
     <PanelSection
       title={<T>Rules</T>}
       action={
-        <span className="text-xs text-muted-foreground">
+        <span className="text-3xs text-muted-foreground">
           {gt("{count} of {limit}", { count: rules.length, limit: TEAM_RULE_LIMIT })}
         </span>
       }
     >
       {rules.length === 0 && !adding ? (
-        <p className="pb-2 text-sm text-muted-foreground">
+        <p className="pb-2 text-xs text-muted-foreground">
           <T>Give the team its first rule. Every member follows it.</T>
         </p>
       ) : null}
       <ol>
         {rules.map((rule, index) => (
           <li key={rule.id} className="group flex min-h-11 items-start gap-2 py-1.5">
-            <span className="w-5 shrink-0 pt-1 text-sm text-muted-foreground tabular-nums">
+            <span className="w-5 shrink-0 pt-1 text-xs text-muted-foreground tabular-nums">
               {index + 1}
             </span>
             {editing === rule.id ? (
@@ -194,9 +194,9 @@ function RuleList({
             ) : (
               <>
                 <div className="min-w-0 flex-1 pt-1">
-                  <p className="text-sm leading-relaxed wrap-anywhere">{rule.text}</p>
+                  <p className="text-xs leading-relaxed wrap-anywhere">{rule.text}</p>
                   {rule.addedBy === undefined ? null : (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-3xs text-muted-foreground">
                       <T>Added from chat</T>
                     </p>
                   )}
@@ -241,7 +241,7 @@ function RuleList({
       ) : (
         <Button
           className="mt-2"
-          size="sm"
+          size="xs"
           variant="outline"
           disabled={full}
           onClick={() => setAdding(true)}
@@ -346,7 +346,7 @@ function RuleFiles({
         }}
       >
         {files.length === 0 ? (
-          <p className="py-2 text-sm text-muted-foreground">
+          <p className="py-2 text-xs text-muted-foreground">
             {readOnly
               ? gt("No rule files.")
               : gt("Drop a Markdown file here for longer guidance, such as a code style.")}
@@ -364,8 +364,8 @@ function RuleFiles({
                   >
                     <FileTextIcon className="size-4.5 shrink-0 text-muted-foreground" />
                     <span className="min-w-0">
-                      <span className="block truncate text-sm">{file.name}</span>
-                      <span className="block text-xs text-muted-foreground">
+                      <span className="block truncate text-xs">{file.name}</span>
+                      <span className="block text-3xs text-muted-foreground">
                         {file.sending === "always" ? gt("Always sent") : gt("Read when needed")}
                       </span>
                     </span>
@@ -471,10 +471,10 @@ export function TeamRulesPanel({
         <PanelSection>
           <label className="flex items-center justify-between gap-3">
             <span className="min-w-0">
-              <span className="block text-sm">
+              <span className="block text-xs">
                 <T>Agents add rules from chat</T>
               </span>
-              <span className="block text-xs text-muted-foreground">
+              <span className="block text-3xs text-muted-foreground">
                 <T>Only when you ask them to remember</T>
               </span>
             </span>
