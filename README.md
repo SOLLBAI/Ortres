@@ -64,15 +64,19 @@ We are a small team, and **we need developers.** These are the most important ar
 
 ## 🤝 How to contribute
 
-Ortres is a community project, and we welcome developers of every level. There are many ways to help:
+Ortres is a community project, and we welcome developers of every level. Anyone can open and
+comment on issues. Pull requests are open to collaborators, and
+[you can ask to become one](CONTRIBUTING.md#become-a-collaborator). There are many ways to help:
 
 - **Code:** pick an issue labeled [`good first issue`](https://github.com/SOLLBAI/Ortres/labels/good%20first%20issue),
   [`help wanted`](https://github.com/SOLLBAI/Ortres/labels/help%20wanted) or
-  [`difficulty: easy`](https://github.com/SOLLBAI/Ortres/labels/difficulty%3A%20easy), comment to claim
-  it, then open a pull request.
-- **Ideas and design:** [open an issue](https://github.com/SOLLBAI/Ortres/issues/new) for anything
+  [`difficulty: easy`](https://github.com/SOLLBAI/Ortres/labels/difficulty%3A%20easy), comment to
+  claim it and say how you would solve it. A maintainer invites you as a collaborator, then you open
+  the pull request.
+- **Ideas and design:** [open an issue](https://github.com/SOLLBAI/Ortres/issues/new?template=feature_request.yml) for anything
   bigger, so we agree on it before you build it.
-- **Testing and feedback:** run Ortres with your own agents, report bugs, and tell us what slows your
+- **Testing and feedback:** run Ortres with your own agents,
+  [report bugs](https://github.com/SOLLBAI/Ortres/issues/new?template=bug_report.yml), and tell us what slows your
   team down.
 
 Using your own coding agents for the work is welcome. For details, see [CONTRIBUTING.md](CONTRIBUTING.md).

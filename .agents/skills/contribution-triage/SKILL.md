@@ -140,7 +140,7 @@ comment text but do not write to GitHub. Keep the eligibility finding separate f
   permission error, means the variable cannot be read; then report the closure as incomplete. The comment
   must name the violated rule, cite supporting submission evidence, link the maintained guide section,
   and give a concrete remedy. Missing contributor evidence can warrant closure; explain what must be
-  established. The remedy for a feature outside the vouched exception is an Ideas discussion, not an agent's product decision.
+  established. The remedy for a feature outside the vouched exception is a feature request issue, not an agent's product decision.
   Close for multiple problems only when the independence of those changes is supported. Closing a PR
   does not require a configured Macroscope label.
 - **Needs explanation or maintainer decision.** Name the unresolved question and who can resolve it.

@@ -111,7 +111,7 @@ Most code changes do not need an internal documentation change. Agents can read 
 ## Plans and work artifacts
 
 - Do not commit implementation plans, research notes, or agent scratch files (keep temporary material outside the worktree).
-- Track active maintainer work in its GitHub issue or project item; external proposals belong in Ideas discussions. A merged PR is the implementation record.
+- Track active maintainer work in its GitHub issue or project item; external proposals belong in a feature request issue. A merged PR is the implementation record.
 
 ## Where code lives
 

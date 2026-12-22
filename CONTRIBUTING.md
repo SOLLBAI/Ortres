@@ -5,8 +5,17 @@ a manager splits the work, members on different harnesses build in parallel, and
 cheapest agent that can do it well. We are a small team and we want more developers. If that sounds
 like fun, you are welcome here.
 
+**Anyone can open an issue or comment on one. Only collaborators can open a pull request.** To become
+one, see [Become a collaborator](#become-a-collaborator).
+
 Reviewing still takes us more time than writing code, so the rules below keep each PR easy to review
 and keep two people from building the same thing.
+
+## Become a collaborator
+
+Comment on an issue you want to work on. Say how you would solve it, and link some of your code if you
+can. If it is a good fit, a maintainer invites you to the repository, and then you can open pull
+requests. GitHub does not let anyone else open one here.
 
 ## Where to start
 
@@ -18,9 +27,10 @@ and keep two people from building the same thing.
   `difficulty: very-hard` are kept by the team.
 - **Claim it.** Comment on the issue before you start so nobody else picks it up. If someone already
   claimed it and has been quiet for a week, ask in the issue.
-- **Bring your own idea.** [Open an issue](https://github.com/SOLLBAI/Ortres/issues/new) that says what
+- **Bring your own idea.** [Open an issue](https://github.com/SOLLBAI/Ortres/issues/new?template=feature_request.yml) that says what
   problem it solves. Start building once a maintainer agrees in the issue.
-- **Fix a bug you hit.** Small fixes for obvious bugs need no issue.
+- **Report a bug.** [Open an issue](https://github.com/SOLLBAI/Ortres/issues/new/choose) with the steps to
+  reproduce it. Collaborators can fix a small, obvious bug without one.
 
 Coding agents are welcome. Ortres itself is built by a team of agents; you are responsible for what your
 agent submits, the same as for your own code.
@@ -35,7 +45,7 @@ A +1 on an existing PR is always better than another PR. Search the open PRs bef
 
 ## Rules for a PR
 
-These rules apply to every PR from outside the team, drafts included. The team is the logins in
+These rules apply to every PR from a collaborator outside the team, drafts included. The team is the logins in
 [.github/TRIAGE_EXEMPTIONS.td](.github/TRIAGE_EXEMPTIONS.td). A PR that follows the rules can still be
 closed, but we will say why.
 
