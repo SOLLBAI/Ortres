@@ -46,3 +46,6 @@ pub use pool::{AcpSharedProcessPool, AcpSharedSession};
 
 mod relay;
 pub use relay::relay_stdio;
+
+mod config;
+pub use config::AcpConfigValue;

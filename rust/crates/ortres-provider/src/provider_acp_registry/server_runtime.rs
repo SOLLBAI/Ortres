@@ -54,6 +54,7 @@ impl RunningRegistrySession {
             return Ok(None);
         };
         if let Some(update) = self.session.parse_update(&event) {
+            self.session.apply_config_update(&update);
             return Ok(Some(RegistrySessionEvent::Update(update)));
         }
         if let AcpIncoming::Request { ref id, .. } = event

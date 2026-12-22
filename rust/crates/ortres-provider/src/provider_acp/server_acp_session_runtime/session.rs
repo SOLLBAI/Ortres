@@ -13,6 +13,7 @@ pub struct AcpSession {
     pub id: String,
     pub setup_result: Value,
     pub(super) connection: AcpConnection,
+    pub(super) protocol_v2: bool,
 }
 
 pub struct AcpSessionOptions {
@@ -117,6 +118,7 @@ impl AcpSessionRuntime {
                 result
             },
             connection: self.connection.clone(),
+            protocol_v2: self.protocol_v2,
         })
     }
 }
@@ -190,6 +192,7 @@ mod tests {
             id: "s".to_owned(),
             setup_result: json!({}),
             connection,
+            protocol_v2: false,
         };
         let (reader, mut writer) = tokio::io::split(agent);
         let peer = async {

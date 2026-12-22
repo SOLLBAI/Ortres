@@ -88,6 +88,7 @@ mod tests {
             id: "s".to_owned(),
             setup_result: json!({}),
             connection: connection.clone(),
+            protocol_v2: false,
         };
         let (reader, _writer) = tokio::io::split(agent);
         let mut lines = BufReader::new(reader).lines();
