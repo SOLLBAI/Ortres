@@ -1083,7 +1083,7 @@ mod tests {
         for (value, expected_only, expected_invocable) in [
             ("yes", true, None),
             ("no", false, Some(false)),
-            ("off", false, None),
+            ("off", false, Some(false)),
             ("true", true, None),
             ("false", false, Some(false)),
             ("on", true, None),

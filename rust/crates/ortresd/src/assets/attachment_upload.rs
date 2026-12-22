@@ -875,7 +875,7 @@ mod tests {
     async fn persists_and_replays_immutable_uploads() {
         let (_directory, attachments_dir) = dir();
         let signer = test_signer();
-        let documents = crate::provider::document_text::make();
+        let documents = crate::provider::document_text::make_echoing();
         let bytes = serde_json::json!({
             "cells": [{ "cell_type": "markdown", "source": ["# Cargo\n", "Violet crates: 19"] }],
         })

@@ -472,11 +472,12 @@ pub fn is_nix_store_command_path(command_path: &str) -> bool {
 pub fn is_winget_claude_command_path(command_path: &str) -> bool {
     let normalized = normalize_command_path(command_path);
     // ^[a-z]:\/(?:users\/[^/]+\/appdata\/local\/microsoft|program files(?: \(x86\))?)\/winget\/(?:links|packages\/anthropic\.claudecode_[^/]+)\/claude\.exe$
-    let rest = match normalized.get(2..3) {
-        Some(":") if normalized.len() > 3 && normalized.as_bytes()[2] == b':' => &normalized[3..],
-        _ => return false,
+    let Some((drive, rest)) = normalized.split_once(":/") else {
+        return false;
     };
-    let rest = rest.strip_prefix('/').unwrap_or(rest);
+    if drive.len() != 1 || !drive.starts_with(|c: char| c.is_ascii_lowercase()) {
+        return false;
+    }
     let Some(after_microsoft) = strip_prefix_case_insensitive(rest, "users/") else {
         // Program Files branch.
         let Some(after_program_files) = strip_prefix_case_insensitive(rest, "program files") else {

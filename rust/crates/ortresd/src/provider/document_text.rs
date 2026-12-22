@@ -362,6 +362,27 @@ pub fn layer() -> DocumentText {
     make()
 }
 
+/// A `DocumentText` whose worker returns the file as it is: under `cargo test` the real one would
+/// run the test binary.
+#[cfg(test)]
+pub(crate) fn make_echoing() -> DocumentText {
+    make_with(
+        String::new(),
+        true,
+        String::new(),
+        BTreeMap::new(),
+        Box::new(|input| {
+            Box::pin(async move {
+                std::fs::read_to_string(&input.args[1]).map_err(|error| RunError {
+                    code: Some(1),
+                    message: error.to_string(),
+                })
+            })
+        }),
+        Box::new(system_now_ms),
+    )
+}
+
 /// A `DocumentText` whose worker always fails, as it does for corrupt documents.
 #[cfg(test)]
 pub(crate) fn make_failing() -> DocumentText {
