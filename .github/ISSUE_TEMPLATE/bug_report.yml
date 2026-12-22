@@ -9,7 +9,7 @@ body:
     attributes:
       value: |
         Use this form for broken behavior, regressions, crashes, or reliability problems.
-        Feature requests belong in [Discussions](https://github.com/SOLLBAI/Ortres/discussions/categories/ideas).
+        For an idea, use the [feature request form](https://github.com/SOLLBAI/Ortres/issues/new?template=feature_request.yml).
         Search existing issues first and keep the report focused on one problem.
 
   - type: checkboxes
