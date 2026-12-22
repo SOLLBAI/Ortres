@@ -39,6 +39,7 @@ import {
   isAcpThoughtLevelOption,
 } from "@ortres/provider-acp/server/sessionConfig";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
+import { isKiloAgent, KILO_COMPACT_COMMAND } from "./kiloCompaction.ts";
 import * as AcpSessionRuntime from "@ortres/provider-acp/server/AcpSessionRuntime";
 
 const MAX_AUTH_METHODS = 32;
@@ -633,10 +634,14 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       yield* runtime.handleSessionUpdate((notification) => {
         const update = notification.update;
         if (update.sessionUpdate === "available_commands_update") {
-          return Ref.set(commandsRef, normalizeAcpRegistryCommands(update.availableCommands)).pipe(
-            Effect.andThen(Deferred.succeed(commandsAdvertised, undefined)),
-            Effect.asVoid,
-          );
+          return Ref.set(
+            commandsRef,
+            normalizeAcpRegistryCommands(
+              isKiloAgent(input.settings.agentId, input.settings)
+                ? [...update.availableCommands, KILO_COMPACT_COMMAND]
+                : update.availableCommands,
+            ),
+          ).pipe(Effect.andThen(Deferred.succeed(commandsAdvertised, undefined)), Effect.asVoid);
         }
         if (update.sessionUpdate === "config_option_update") {
           const hasAdvertisedModels = acpRegistryAdvertisesModelCatalog(update.configOptions);

@@ -4116,6 +4116,39 @@ it.effect("does not let a stale detail reopen overwrite a fresher linked summary
   }),
 );
 
+it.effect("keeps only the rows assigned to the person asked for, and tells the filters apart", () =>
+  Effect.gen(function* () {
+    const assigned = (number: number, login: string) => ({
+      ...changeRequest(number, "2026-07-04T00:00:00Z"),
+      assignees: [{ login, name: null, avatarUrl: null }],
+    });
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: () =>
+            Effect.succeed({
+              items: [
+                assigned(1, "Hubot"),
+                assigned(2, "octocat"),
+                changeRequest(3, "2026-07-03T00:00:00Z"),
+              ],
+              truncated: false,
+              continues: false,
+            }),
+        }),
+      ],
+    });
+    const numbersFor = (assignee: string) =>
+      service
+        .list({ state: "open", filters: { assignee } })
+        .pipe(Effect.map((result) => result.entries.map((entry) => entry.number)));
+
+    assert.deepStrictEqual(yield* numbersFor("hubot"), [1]);
+    assert.deepStrictEqual(yield* numbersFor("octocat"), [2]);
+  }),
+);
+
 it.effect("keeps a row of a host that ignored the filters if any name of a label group holds", () =>
   Effect.gen(function* () {
     const sized = (number: number, updatedAt: string, ...names: ReadonlyArray<string>) => ({

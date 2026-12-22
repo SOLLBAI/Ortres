@@ -157,6 +157,22 @@ export function openCodeRuntimeErrorDetail(cause: unknown): string {
   return String(cause);
 }
 
+/** What every request to a 1.x server carries. */
+export function openCodeRequestHeaders(input: {
+  readonly directory: string;
+  readonly serverPassword?: string;
+}) {
+  return {
+    // Kilo renamed the header the SDK sends; without it a session opens in the server's cwd.
+    "x-kilo-directory": encodeURIComponent(input.directory),
+    ...(input.serverPassword
+      ? {
+          Authorization: `Basic ${Buffer.from(`opencode:${input.serverPassword}`, "utf8").toString("base64")}`,
+        }
+      : {}),
+  };
+}
+
 export const runOpenCodeSdk = <A>(
   operation: string,
   fn: (signal: AbortSignal) => Promise<A>,
@@ -395,8 +411,11 @@ export function parseOpenCodeModelSlug(
   };
 }
 
-export function openCodeVariant(selection: ModelSelection): string | undefined {
-  const variant = getModelSelectionStringOptionValue(selection, "variant");
+export function openCodeVariant(
+  selection: ModelSelection,
+  optionId = "variant",
+): string | undefined {
+  const variant = getModelSelectionStringOptionValue(selection, optionId);
   return variant === DEFAULT_VARIANT_CHOICE_ID ? undefined : variant;
 }
 
@@ -575,13 +594,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
     createOpencodeClient({
       baseUrl: input.baseUrl,
       directory: input.directory,
-      ...(input.serverPassword
-        ? {
-            headers: {
-              Authorization: `Basic ${Buffer.from(`opencode:${input.serverPassword}`, "utf8").toString("base64")}`,
-            },
-          }
-        : {}),
+      headers: openCodeRequestHeaders(input),
       throwOnError: true,
     });
 

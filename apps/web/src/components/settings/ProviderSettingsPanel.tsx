@@ -1027,12 +1027,15 @@ export function EnvironmentProviderSettings({
 
   return (
     <>
-      <DetectedHarnessesSection
-        environmentId={environmentId}
-        canManage={!readOnly && canManageProviders}
-        acpAllowed={acpHarnessesAllowed}
-        onSelectInstance={setSelectedInstanceId}
-      />
+      {canManageProviders ? (
+        <DetectedHarnessesSection
+          key={environmentId}
+          environmentId={environmentId}
+          canManage={!readOnly}
+          acpAllowed={acpHarnessesAllowed}
+          onSelectInstance={setSelectedInstanceId}
+        />
+      ) : null}
       <SettingsSection
         {...searchableSetting("providers")}
         variant="plain"
