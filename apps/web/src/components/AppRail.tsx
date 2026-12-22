@@ -17,7 +17,6 @@ import { useVisibleThreadShells } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
 import { AppRailAccountButton } from "./AppRailAccountButton";
 import { resolveLastVisitedChatThread } from "./chatSidebarThread";
-import { allWorkSearch } from "./issue/issueListPreferences";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { openM3PluginsManager, useM3PluginsState } from "./m3PluginsStore";
@@ -133,9 +132,7 @@ export function AppRail() {
             icon: PullRequestGlyph.pullRequest,
             active: pathname === "/pull-requests" || pathname === "/issues",
             onClick: () =>
-              issuesSupported
-                ? void navigate({ to: "/issues", search: allWorkSearch() })
-                : void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() }),
+              void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() }),
           } satisfies RailItem,
         ]
       : []),

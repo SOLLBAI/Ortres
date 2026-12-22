@@ -58,8 +58,7 @@ export function PullRequestListEmptyState({
   canLoadMore,
   loadingMore,
   refreshing,
-  activeFilters = [],
-  locallyFiltered = false,
+  projectTitle,
   onClearQuery,
   onClearFilters,
   onLoadMore,
@@ -76,10 +75,8 @@ export function PullRequestListEmptyState({
   canLoadMore: boolean;
   loadingMore: boolean;
   refreshing: boolean;
-  /** The filters that are currently narrowing the list, in reading order. */
-  activeFilters?: ReadonlyArray<string>;
-  /** The host returned pull requests, but every one was dropped by a filter. */
-  locallyFiltered?: boolean;
+  /** The one project the list is scoped to. */
+  projectTitle?: string | undefined;
   onClearQuery: () => void;
   onClearFilters?: () => void;
   onLoadMore: () => void;
@@ -192,23 +189,21 @@ export function PullRequestListEmptyState({
       <BranchMark joined={false} />
       <EmptyHeader>
         <EmptyTitle>
-          {filtered ? gt("Nothing under these filters") : gt("No pull requests")}
+          {filtered ? gt("No pull requests match these filters") : gt("No open pull requests")}
         </EmptyTitle>
         <EmptyDescription>
-          {locallyFiltered
-            ? gt("The hosts returned pull requests, but none match these filters.")
-            : filtered && activeFilters.length > 0
-              ? gt("Showing: {filters}.", { filters: activeFilters.join(" · ") })
-              : filtered
-                ? gt("Widen the state, involvement or project filter to see more.")
-                : gt("Pull requests from every project in this workspace appear here.")}
+          {filtered
+            ? gt("Remove a filter above, or clear them all.")
+            : projectTitle === undefined
+              ? gt("Pull requests from every project in this workspace appear here.")
+              : gt("New pull requests in {project} appear here.", { project: projectTitle })}
         </EmptyDescription>
       </EmptyHeader>
       <div className="flex flex-wrap justify-center gap-2">
         {filtered && onClearFilters ? (
           <Button size="sm" onClick={onClearFilters}>
             <FilterXIcon className="size-3.5" />
-            {locallyFiltered ? <T>Show all pull requests</T> : <T>Clear filters</T>}
+            <T>Clear all filters</T>
           </Button>
         ) : null}
         {canLoadMore ? (

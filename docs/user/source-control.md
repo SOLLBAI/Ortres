@@ -408,14 +408,13 @@ out from the matching organization and repository.
 
 ## Issues
 
-Pull requests and issues share one page with three tabs. **All** lists both together, most recently
-updated first, and is what the sidebar button opens. **Pull requests** and **Issues** list one kind
-each, with the filters that only apply to it. The search, project and person you choose carry from
-tab to tab.
+Pull requests and issues are two tabs on one page; the sidebar button opens **Pull requests**. The
+project you choose carries from tab to tab.
 
-**Assigned to** shows only what is assigned to one project member. The page always opens on
-everyone, so a person you picked last time never hides new work; save a view to keep one. On a host
-that does not report who a pull request is assigned to, choosing a person hides its pull requests.
+Each tab opens on everything that is open in that project. Under **Filter** you can narrow it, and
+each filter in force shows above the list, where you can remove it. Filters and the search last
+until you leave the tab; save a view to keep a set of them. On a host that does not report who a
+pull request is assigned to, choosing a person under **Assigned to** hides its pull requests.
 
 The Issues tab lists the issues of every project whose remote is on GitHub, GitLab, Azure
 DevOps or Forgejo, grouped per tracker account. You can also open it with

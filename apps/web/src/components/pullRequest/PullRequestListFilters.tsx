@@ -22,7 +22,7 @@ import {
   UserRoundIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { type ElementType, useState } from "react";
+import { type ElementType, type ReactNode, useState } from "react";
 
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { useDebouncedValue } from "~/state/queries";
@@ -518,6 +518,7 @@ function PullRequestLabelFilter({
 
 export function PullRequestFiltersMenu({
   onOpenChange,
+  assignedToFilter,
   state,
   stateOptions,
   onState,
@@ -542,6 +543,7 @@ export function PullRequestFiltersMenu({
   onProject,
 }: {
   onOpenChange?: (open: boolean) => void;
+  assignedToFilter?: ReactNode;
   state: PullRequestListState;
   stateOptions: ReadonlyArray<PullRequestFilterOption<PullRequestListState>>;
   onState: (state: PullRequestListState) => void;
@@ -568,18 +570,6 @@ export function PullRequestFiltersMenu({
   const gt = useGT();
   const resolve = useMessages();
   const selectedLabels = (filters.labels ?? []).flatMap((group) => group);
-  const filterCount = [
-    state !== "open",
-    involvement !== "all",
-    host,
-    server,
-    projectId,
-    filters.draft,
-    filters.review,
-    filters.checks,
-    filters.author,
-    ...selectedLabels,
-  ].filter(Boolean).length;
   const updateFilters = (next: Partial<PullRequestListFilters>) =>
     onFilters(
       Object.fromEntries(
@@ -617,13 +607,8 @@ export function PullRequestFiltersMenu({
       <MenuTrigger render={<Button variant="outline" />}>
         <ListFilterIcon className="size-4" />
         <span>
-          <T>Filters</T>
+          <T context="button that opens the list filters">Filter</T>
         </span>
-        {filterCount > 0 ? (
-          <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
-            {filterCount}
-          </span>
-        ) : null}
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
         <PullRequestFilterRadioSubmenu
@@ -639,6 +624,7 @@ export function PullRequestFiltersMenu({
           onChange={onInvolvement}
         />
         <MenuSeparator />
+        {assignedToFilter}
         <PullRequestAuthorFilter
           value={filters.author}
           options={authorOptions}

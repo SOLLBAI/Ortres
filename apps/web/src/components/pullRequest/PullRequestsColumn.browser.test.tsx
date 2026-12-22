@@ -15,13 +15,6 @@ function createColumn(maximizedAway: boolean, scrollRef: RefObject<HTMLDivElemen
       refreshing={false}
       onRefresh={() => {}}
       searchValue=""
-      involvement="all"
-      state="open"
-      host={undefined}
-      hostMenuOptions={[]}
-      onInvolvement={() => {}}
-      onState={() => {}}
-      onHost={() => {}}
       searchInput={<input aria-label="Search pull requests" />}
       sortMenu={null}
       filtersMenu={null}
@@ -77,13 +70,6 @@ function CondensedSearchColumn({
         refreshing={false}
         onRefresh={() => {}}
         searchValue={query}
-        involvement="all"
-        state="open"
-        host={undefined}
-        hostMenuOptions={[]}
-        onInvolvement={() => {}}
-        onState={() => {}}
-        onHost={() => {}}
         searchInput={
           <PullRequestSearchInput
             value={query}

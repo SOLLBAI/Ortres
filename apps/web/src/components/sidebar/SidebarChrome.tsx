@@ -37,7 +37,6 @@ import {
 } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
-import { allWorkSearch } from "../issue/issueListPreferences";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -248,8 +247,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
   const handlePullRequestsClick = () => {
     closeMobileSidebar();
-    if (issuesSupported) void navigate({ to: "/issues", search: allWorkSearch() });
-    else void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
+    void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -378,9 +376,7 @@ export function MobileNavigationMenu() {
             active: pathname === "/pull-requests" || pathname === "/issues",
             onClick: () => {
               closeMobileSidebar();
-              if (issuesSupported) void navigate({ to: "/issues", search: allWorkSearch() });
-              else
-                void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
+              void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
             },
           } satisfies NavItem,
         ]

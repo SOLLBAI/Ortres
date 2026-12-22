@@ -39,7 +39,7 @@ describe("pull request list empty state", () => {
     expect(text).toContain("Repository access required");
     expect(text).toContain("acme/one");
     expect(text).toContain("one");
-    expect(text).not.toContain("Nothing under these filters");
+    expect(text).not.toContain("No pull requests match these filters");
     await expect.element(screen.getByRole("button", { name: "GitHub repositories" })).toBeVisible();
   });
 
@@ -47,7 +47,7 @@ describe("pull request list empty state", () => {
     await using screen = await render(empty());
 
     const text = screen.container.textContent ?? "";
-    expect(text).toContain("Nothing under these filters");
+    expect(text).toContain("No pull requests match these filters");
     expect(text).not.toContain("Repository access required");
   });
 
@@ -55,32 +55,27 @@ describe("pull request list empty state", () => {
     await using screen = await render(empty({ loading: true, refreshing: true }));
 
     const text = screen.container.textContent ?? "";
-    expect(text).not.toContain("Nothing under these filters");
+    expect(text).not.toContain("No pull requests match these filters");
     expect(text).not.toContain("Checking...");
     await expect.element(screen.getByRole("status")).toBeVisible();
   });
 
-  it("names the active filters and clears them in one click", async () => {
+  it("clears the filters in one click", async () => {
     const onClearFilters = vi.fn();
-    await using screen = await render(
-      empty({ activeFilters: ["Closed", "Mine", "Nexus"], onClearFilters }),
-    );
+    await using screen = await render(empty({ onClearFilters }));
 
-    expect(screen.container.textContent ?? "").toContain("Showing: Closed · Mine · Nexus");
-    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await userEvent.click(screen.getByRole("button", { name: "Clear all filters" }));
 
     expect(onClearFilters).toHaveBeenCalledTimes(1);
   });
 
-  it("says the host rows were filtered out and offers to show all", async () => {
-    const onClearFilters = vi.fn();
-    await using screen = await render(empty({ locallyFiltered: true, onClearFilters }));
-
-    expect(screen.container.textContent ?? "").toContain(
-      "The hosts returned pull requests, but none match these filters.",
+  it("says a project has no open pull requests instead of blaming filters", async () => {
+    await using screen = await render(
+      empty({ filtered: false, projectTitle: "Nexus", onClearFilters: vi.fn() }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Show all pull requests" }));
 
-    expect(onClearFilters).toHaveBeenCalledTimes(1);
+    expect(screen.container.textContent ?? "").toContain("No open pull requests");
+    expect(screen.container.textContent ?? "").toContain("Nexus");
+    expect(screen.getByRole("button", { name: "Clear all filters" }).query()).toBeNull();
   });
 });

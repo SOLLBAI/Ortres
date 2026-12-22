@@ -19,41 +19,32 @@ const openTab = async (tab: string, ui: Parameters<typeof render>[0]) => {
   return state.navigate.mock.calls;
 };
 
-it("opens the tabs on everyone's open work, whatever person was remembered", async () => {
+// regression: SOLLBAI/Ortres#3799 a filter from an earlier visit opened the tab on an empty list
+it("opens each tab on everything open, whatever filters an earlier visit left", async () => {
+  localStorage.setItem(
+    "t3.pullRequests.preferences",
+    JSON.stringify({ involvement: "reviewing", state: "closed", q: "login", review: "approved" }),
+  );
   localStorage.setItem(
     "t3.issues.preferences",
-    JSON.stringify({ who: "assigned", status: "open", assignee: "octocat", label: ["bug"] }),
+    JSON.stringify({ who: "assigned", status: "closed", assignee: "octocat", label: ["bug"] }),
   );
-  expect(await openTab("Issues", <TrackerTabs active="all" />)).toEqual([
-    [{ to: "/issues", search: { who: "all", status: "open", label: ["bug"], q: undefined } }],
+  expect(await openTab("Pull requests", <TrackerTabs active="issues" />)).toEqual([
+    [{ to: "/pull-requests", search: { involvement: "all", state: "open" } }],
   ]);
-  expect(await openTab("All", <TrackerTabs active="issues" />)).toEqual([
-    [{ to: "/issues", search: { kinds: "all", who: "all", status: "open", q: undefined } }],
+  expect(await openTab("Issues", <TrackerTabs active="pull-requests" />)).toEqual([
+    [{ to: "/issues", search: { who: "all", status: "open" } }],
   ]);
   localStorage.clear();
 });
 
-it("carries the search, person and project to the next tab, and ignores the active one", async () => {
-  const shared = {
-    q: "login",
-    assignee: "octocat",
+it("carries the project to the other tab, and ignores the active one", async () => {
+  const project = {
     environmentId: EnvironmentId.make("env-1"),
     projectId: ProjectId.make("project-1"),
   };
-  expect(await openTab("Pull requests", <TrackerTabs active="all" shared={shared} />)).toEqual([
-    [
-      {
-        to: "/pull-requests",
-        search: {
-          involvement: "all",
-          state: "open",
-          q: "login",
-          assignedTo: "octocat",
-          environmentId: "env-1",
-          projectId: "project-1",
-        },
-      },
-    ],
+  expect(await openTab("Issues", <TrackerTabs active="pull-requests" {...project} />)).toEqual([
+    [{ to: "/issues", search: { who: "all", status: "open", ...project } }],
   ]);
-  expect(await openTab("All", <TrackerTabs active="all" shared={shared} />)).toEqual([]);
+  expect(await openTab("Issues", <TrackerTabs active="issues" {...project} />)).toEqual([]);
 });
