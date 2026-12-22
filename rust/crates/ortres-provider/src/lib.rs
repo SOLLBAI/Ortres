@@ -1,3 +1,4 @@
+pub mod acp_connection;
 pub mod acp_content;
 pub mod acp_decode;
 pub mod acp_mcp_identity;
