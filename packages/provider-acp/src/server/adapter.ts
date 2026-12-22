@@ -501,9 +501,10 @@ export interface AcpAdapterV2Flavor {
   readonly mcpOverHttp?: boolean;
   /** The agent has no tool search of its own, so T3 lists optional tools on demand. */
   readonly deferMcpTools?: boolean;
+  /** Returns the update to handle, or several when the agent folds more than one into it. */
   readonly normalizeSessionUpdate?: (
     notification: EffectAcpSchema.SessionNotification,
-  ) => EffectAcpSchema.SessionNotification;
+  ) => EffectAcpSchema.SessionNotification | ReadonlyArray<EffectAcpSchema.SessionNotification>;
   /**
    * Agent updates that belong to no turn (Kiro's own cloud-config fetch). They
    * are dropped before anything reads them, so they neither show in the turn
@@ -7390,6 +7391,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!promptStarts(notification.update)) return;
           yield* Deferred.succeed(context.promptStarted, undefined);
         });
+        const normalizeSessionUpdates = (
+          notification: EffectAcpSchema.SessionNotification,
+        ): ReadonlyArray<EffectAcpSchema.SessionNotification> => {
+          const normalized = flavor.normalizeSessionUpdate?.(notification) ?? notification;
+          return "update" in normalized ? [normalized] : normalized;
+        };
         const projectAcpRuntimeSessionUpdateEffect =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(
@@ -7397,10 +7404,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (flavor.ignoreSessionUpdate?.(rawNotification) === true) return;
               // Replayed history feeds snapshots only; it must not drive live turn or wake state.
               if (sessionUpdateIsReplay(rawNotification)) {
-                yield* recordLoadedHistory(
-                  flavor.normalizeSessionUpdate?.(rawNotification) ?? rawNotification,
-                  false,
-                );
+                for (const replayed of normalizeSessionUpdates(rawNotification)) {
+                  yield* recordLoadedHistory(replayed, false);
+                }
                 return;
               }
               yield* notePromptProgress(rawNotification);
@@ -7456,15 +7462,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ) ?? Effect.void
                 );
               }
-              const normalized = flavor.normalizeSessionUpdate?.(notification) ?? notification;
-              // Turn projection misses compactions that finish while idle or after settlement.
-              if (
-                normalized.update.sessionUpdate === "compaction_update" &&
-                normalized.update.status === "completed"
-              ) {
-                yield* markSessionCompacted(normalized.sessionId, normalized.update.compactionId);
+              for (const normalized of normalizeSessionUpdates(notification)) {
+                // Turn projection misses compactions that finish while idle or after settlement.
+                if (
+                  normalized.update.sessionUpdate === "compaction_update" &&
+                  normalized.update.status === "completed"
+                ) {
+                  yield* markSessionCompacted(normalized.sessionId, normalized.update.compactionId);
+                }
+                yield* handleSessionUpdate(normalized);
               }
-              yield* handleSessionUpdate(normalized);
             },
             Effect.mapError(
               (cause) =>
