@@ -10,15 +10,16 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::{RwLock, watch};
 use tokio::task::JoinHandle;
 
 use super::{
     DeviceBootError, DeviceHostUnavailableError, DevicePlatform, EasDeviceHost, LedgerEntry,
-    PLATFORMS, PREVIEW_TIMEOUT, REAP_INTERVAL_MS, RunningSession, STATUS_TTL_MS,
-    UNCERTAIN_CREATE_MS, catalog_devices, decode_path_segment, platform_spec,
-    resolve_saved_expo_credential,
+    PLATFORMS, PREVIEW_TIMEOUT, REAP_INTERVAL_MS, RunningSession, STATUS_TTL_MS, STOP_CONCURRENCY,
+    TRANSIENT_RETRY_SPACING, TRANSIENT_RETRY_TIMES, UNCERTAIN_CREATE_MS, catalog_devices,
+    decode_path_segment, platform_spec, remote_device_id, resolve_saved_expo_credential_in,
 };
 use crate::device::agent_device_target::{
     AgentDaemonEndpoint as TargetEndpoint, release_agent_device_session,
@@ -36,6 +37,49 @@ type Action<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 const HUB_ORIGIN: &str = "https://api.expo.dev";
 
+/// `previewDevice` over `client`: asks the preview host for its own id of its device.
+pub fn preview_device(client: reqwest::Client) -> PreviewDevice {
+    Arc::new(move |origin, token, platform| {
+        let client = client.clone();
+        Box::pin(async move {
+            let url = format!("{origin}{}/api", platform_spec(platform).preview_prefix);
+            let mut attempts = 0;
+            loop {
+                let request = async {
+                    let response = client
+                        .get(&url)
+                        .bearer_auth(&token)
+                        .send()
+                        .await
+                        .and_then(reqwest::Response::error_for_status)
+                        .map_err(|error| error.to_string())?;
+                    let api: Value = response.json().await.map_err(|error| error.to_string())?;
+                    remote_device_id(platform, &api)
+                        .ok_or_else(|| "The preview host named no device.".to_string())
+                };
+                let result = tokio::time::timeout(PREVIEW_TIMEOUT, request)
+                    .await
+                    .unwrap_or_else(
+                        |_| Err("The preview host did not answer in time.".to_string()),
+                    );
+                match result {
+                    Err(_) if attempts < TRANSIENT_RETRY_TIMES => {
+                        attempts += 1;
+                        tokio::time::sleep(TRANSIENT_RETRY_SPACING).await;
+                    }
+                    result => return result,
+                }
+            }
+        })
+    })
+}
+
+/// `previewDevice`: (origin, token, platform).
+pub type PreviewDevice =
+    Arc<dyn Fn(String, String, DevicePlatform) -> Action<Result<String, String>> + Send + Sync>;
+
+pub type HostEnvironment = Arc<dyn Fn() -> (HashMap<String, String>, String) + Send + Sync>;
+
 /// What `make` takes from its environment besides what part 1 holds.
 pub struct EasSessionOptions {
     pub max_concurrent_sessions: u64,
@@ -44,8 +88,10 @@ pub struct EasSessionOptions {
     pub app_id: Option<String>,
     pub resolve_secret: Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>,
     /// `previewDevice`: the preview host's own id for its device (origin, token, platform).
-    pub preview_device:
-        Arc<dyn Fn(String, String, DevicePlatform) -> Action<Result<String, String>> + Send + Sync>,
+    pub preview_device: PreviewDevice,
+    /// `HostProcess.Environment` and `HostProcess.HomeDirectory`, which name a server's own
+    /// Expo login.
+    pub host_environment: HostEnvironment,
     /// POSTs to the URL with the bearer token and returns the body of a successful response.
     pub screenshot: Arc<dyn Fn(String, String) -> Action<Result<Vec<u8>, String>> + Send + Sync>,
     pub now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
@@ -402,39 +448,62 @@ impl EasSessions {
                 .retain(|_, (_, until)| now < *until);
             return;
         };
-        for (name, session_id) in &unresolved {
-            self.host.retry_unresolved(&expo, name, session_id).await;
-        }
-        for session in &stale {
-            let id = &session.session_id;
-            if session.stopping {
-                if self
-                    .host
-                    .stop_session(&expo, id, &session.name)
-                    .await
-                    .is_ok()
-                {
-                    self.forget(id);
-                    continue;
-                }
-                // A session Expo already ended is let go even if stopping it keeps failing.
-                if let Ok(current) = expo.session(id).await
-                    && (current.status == "STOPPED" || current.status == "ERRORED")
-                {
-                    self.forget(id);
-                    self.host.forget_entry(&session.name).await;
-                }
-            } else if let Ok(current) = expo.session(id).await {
-                if current.status == "STOPPED" || current.status == "ERRORED" {
-                    self.forget(id);
-                    self.host.forget_entry(&session.name).await;
-                } else {
-                    lock(&self.host.state).checked_at.insert(id.clone(), now);
-                }
-            }
-        }
+        self.retry_all(&expo, &unresolved).await;
+        let refreshes: Vec<_> = stale
+            .iter()
+            .map(|session| self.refresh_session(&expo, session, now))
+            .collect();
+        futures::stream::iter(refreshes)
+            .buffer_unordered(STOP_CONCURRENCY)
+            .collect::<Vec<()>>()
+            .await;
         if reap {
             self.host.reap_leftovers(&expo, self.now()).await;
+        }
+    }
+
+    async fn retry_all<'a>(
+        &self,
+        expo: &ExpoApi,
+        unresolved: impl IntoIterator<Item = &'a (String, String)>,
+    ) {
+        let retries: Vec<_> = unresolved
+            .into_iter()
+            .map(|(name, session_id)| self.host.retry_unresolved(expo, name, session_id))
+            .collect();
+        futures::stream::iter(retries)
+            .buffer_unordered(STOP_CONCURRENCY)
+            .collect::<Vec<()>>()
+            .await;
+    }
+
+    /// Retries a stopping session, or drops one that Expo has ended.
+    async fn refresh_session(&self, expo: &ExpoApi, session: &RunningSession, now: u64) {
+        let id = &session.session_id;
+        if session.stopping {
+            if self
+                .host
+                .stop_session(expo, id, &session.name)
+                .await
+                .is_ok()
+            {
+                self.forget(id);
+                return;
+            }
+            // A session Expo already ended is let go even if stopping it keeps failing.
+            if let Ok(current) = expo.session(id).await
+                && (current.status == "STOPPED" || current.status == "ERRORED")
+            {
+                self.forget(id);
+                self.host.forget_entry(&session.name).await;
+            }
+        } else if let Ok(current) = expo.session(id).await {
+            if current.status == "STOPPED" || current.status == "ERRORED" {
+                self.forget(id);
+                self.host.forget_entry(&session.name).await;
+            } else {
+                lock(&self.host.state).checked_at.insert(id.clone(), now);
+            }
         }
     }
 
@@ -716,14 +785,22 @@ impl EasSessions {
         let Ok(expo) = self.api_for_stop() else {
             return;
         };
-        for session in self.sessions() {
-            // A failed stop is logged by `stop_session` and stays tracked.
-            let _ = self.stop_tracked(&expo, &session).await;
-        }
-        let unresolved: HashMap<String, String> = lock(&self.host.state).unresolved.clone();
-        for (name, session_id) in &unresolved {
-            self.host.retry_unresolved(&expo, name, session_id).await;
-        }
+        let sessions = self.sessions();
+        let stops: Vec<_> = sessions
+            .iter()
+            .map(|session| self.stop_tracked(&expo, session))
+            .collect();
+        // A failed stop is logged by `stop_session` and stays tracked.
+        futures::stream::iter(stops)
+            .buffer_unordered(STOP_CONCURRENCY)
+            .collect::<Vec<_>>()
+            .await;
+        let unresolved: Vec<(String, String)> = lock(&self.host.state)
+            .unresolved
+            .iter()
+            .map(|(name, id)| (name.clone(), id.clone()))
+            .collect();
+        self.retry_all(&expo, &unresolved).await;
         // Also stop a recorded session a create with an unknown outcome made after all.
         self.host.reap_leftovers(&expo, self.now()).await;
     }
@@ -741,9 +818,12 @@ impl EasSessions {
     /// Reading the credential is local; whether Expo accepts it is only known once a session
     /// starts.
     fn platform_availability(&self, platform: &str) -> Value {
-        match resolve_saved_expo_credential(
+        let (environment, home) = (self.options.host_environment)();
+        match resolve_saved_expo_credential_in(
             Some(&self.host.config.access_token),
             &*self.options.resolve_secret,
+            &environment,
+            &home,
         ) {
             Ok(_) => json!({ "platform": platform, "available": true }),
             Err(reason) => {
@@ -1053,6 +1133,10 @@ mod tests {
                         Ok(vec![137, 80, 78, 71])
                     })
                 }),
+                host_environment: {
+                    let home = state_dir.to_string();
+                    Arc::new(move || (HashMap::new(), home.clone()))
+                },
                 now_ms: Arc::new(move || clock.load(Ordering::SeqCst)),
                 random: Arc::new(move || random.fetch_add(1, Ordering::SeqCst) as u32 + 1),
                 node_path: "node".to_string(),
@@ -1506,6 +1590,79 @@ mod tests {
         assert_eq!(ids(&ready).await, ["eas-ios", "eas-android"]);
         *lock(&expo.status) = None;
         assert_eq!(boot(&ready, &device).await.unwrap(), "session-2");
+    }
+
+    #[tokio::test]
+    async fn reports_ios_unavailable_on_a_server_with_no_expo_credential() {
+        let (_dir, path) = state_dir();
+        let expo = Arc::new(FakeExpo::default());
+        let setup = Setup {
+            access_token: "",
+            ..Setup::default()
+        };
+        let host = make_host(&expo, &path, &setup);
+        let summary = host.summary();
+        let ios = &summary["platforms"][0];
+        assert_eq!(ios["platform"], "ios");
+        assert_eq!(ios["available"], false);
+        assert!(
+            ios["reason"]
+                .as_str()
+                .unwrap()
+                .contains("No Expo credential on the server")
+        );
+    }
+
+    #[tokio::test]
+    async fn asks_the_preview_host_for_its_device() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let served = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = socket.read(&mut chunk).await.unwrap();
+                assert_ne!(read, 0);
+                request.extend_from_slice(&chunk[..read]);
+            }
+            let body = r#"{"serial":"emulator-5554"}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8(request).unwrap()
+        });
+        let ask = preview_device(reqwest::Client::builder().no_proxy().build().unwrap());
+        let device = ask(origin, "preview-token".to_string(), DevicePlatform::Android).await;
+        assert_eq!(device.unwrap(), "emulator-5554");
+        let request = served.await.unwrap();
+        assert!(request.starts_with("GET /vendor/serve-emu/api HTTP/1.1"));
+        assert!(request.contains("authorization: Bearer preview-token"));
+    }
+
+    #[tokio::test]
+    async fn keeps_an_unresolved_session_until_its_stop_succeeds() {
+        let (_dir, path) = state_dir();
+        let expo = Arc::new(FakeExpo::default());
+        expo.fail_stop.store(true, Ordering::SeqCst);
+        let host = make_host(&expo, &path, &limit_of(1));
+        lock(&host.host.state)
+            .unresolved
+            .insert("orphan".to_string(), "session-9".to_string());
+        let api = host.api_for_stop().ok().unwrap();
+        host.host
+            .retry_unresolved(&api, "orphan", "session-9")
+            .await;
+        assert!(lock(&host.host.state).unresolved.contains_key("orphan"));
+        expo.fail_stop.store(false, Ordering::SeqCst);
+        host.host
+            .retry_unresolved(&api, "orphan", "session-9")
+            .await;
+        assert!(lock(&host.host.state).unresolved.is_empty());
     }
 
     #[tokio::test]

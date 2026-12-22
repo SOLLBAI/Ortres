@@ -4,10 +4,22 @@
 
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use regex::Regex;
 
+use super::command_resolution_cache_max_entries::{
+    cache_command_resolution, cache_get, find_on_path, lock, path_extname, path_search_cwd,
+    resolve_command_candidates, resolve_path_environment_variable, resolve_windows_path_extensions,
+    spawn_resolver_cache_id,
+};
+use super::{
+    COMMAND_RESOLUTION_CACHE, COMMAND_RESOLUTION_CACHE_KEY_SEPARATOR, CommandAvailabilityOptions,
+    CommandResolutionCache, ResolvedSpawnCommand, SpawnExecutableResolution,
+    SpawnExecutableResolver, escape_windows_shell_arg, monotonic_time_nanos, process_environment,
+};
+use crate::host_process;
 use crate::js_text::js_trim;
 
 const GIT_FOR_WINDOWS_BUILDS: [&str; 4] = ["ucrt64", "clangarm64", "mingw64", "mingw32"];
@@ -317,6 +329,246 @@ pub fn runs_git_without_console(platform: &str, executable: &str, args: &[String
                 *part == actual.as_str() || (*part == "*" && !actual.starts_with('-'))
             })
     })
+}
+
+/// `resolveCommandPaths`: matches for a bare command in PATH order, up to the first one `until`
+/// accepts; not cached.
+pub fn resolve_command_paths(
+    command: &str,
+    options: Option<&CommandAvailabilityOptions>,
+    until: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let platform = host_process::platform();
+    let env = options
+        .and_then(|options| options.env.clone())
+        .unwrap_or_else(process_environment);
+    resolve_command_paths_for_platform(command, platform, &env, until)
+}
+
+/// `resolveCommandPaths` for an explicit platform and environment.
+pub fn resolve_command_paths_for_platform(
+    command: &str,
+    platform: &str,
+    env: &HashMap<String, String>,
+    until: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let windows_path_extensions = if platform == "win32" {
+        resolve_windows_path_extensions(env)
+    } else {
+        Vec::new()
+    };
+    let path_value = resolve_path_environment_variable(env);
+    let cwd = path_search_cwd(&path_value, platform).flatten();
+    find_on_path(
+        &path_value,
+        &resolve_command_candidates(command, platform, &windows_path_extensions, path_extname),
+        platform,
+        &windows_path_extensions,
+        until,
+        cwd.as_deref(),
+    )
+}
+
+/// What `resolveSpawnCommand` reads from its context.
+pub struct SpawnCommandHost<'a> {
+    /// `HostProcess.Platform`.
+    pub platform: &'a str,
+    /// `HostProcess.Environment`.
+    pub environment: &'a HashMap<String, String>,
+    /// `SpawnExecutableResolution`.
+    pub resolve_executable: &'a SpawnExecutableResolver,
+    /// `XcodeGitLocation`.
+    pub locate_xcode_git: &'a XcodeGitLocator,
+    /// `CommandResolutionCache`.
+    pub cache: &'a Mutex<CommandResolutionCache>,
+    pub now_nanos: i128,
+}
+
+impl<'a> SpawnCommandHost<'a> {
+    /// Finds git with `xcrun` and reads this process's clock.
+    pub fn new(
+        platform: &'a str,
+        environment: &'a HashMap<String, String>,
+        resolve_executable: &'a SpawnExecutableResolver,
+        cache: &'a Mutex<CommandResolutionCache>,
+    ) -> Self {
+        Self {
+            platform,
+            environment,
+            resolve_executable,
+            locate_xcode_git: &locate_xcode_git_with_xcrun,
+            cache,
+            now_nanos: monotonic_time_nanos(),
+        }
+    }
+}
+
+/// An object's address stands in for its identity.
+fn resolver_cache_id<T: ?Sized>(resolver: &T) -> String {
+    spawn_resolver_cache_id(std::ptr::from_ref(resolver).cast::<()>().addr()).to_string()
+}
+
+fn cached_resolution(host: &SpawnCommandHost<'_>, cache_key: &str) -> Option<Option<String>> {
+    cache_get(&lock(host.cache), cache_key)
+        .filter(|entry| entry.expires_at_nanos > host.now_nanos)
+        .map(|entry| entry.resolved_path.clone())
+}
+
+/// `resolveMacosGit`: skip the xcrun shim's per-spawn lookup only when git resolves to
+/// /usr/bin/git. User-selected git on PATH still wins, children keep PATH, and lookup failures
+/// use `git`.
+fn resolve_macos_git(host: &SpawnCommandHost<'_>, env: &HashMap<String, String>) -> String {
+    let resolve_executable = |command: &str| (host.resolve_executable)(command, "darwin", env);
+    let path_value = resolve_path_environment_variable(env);
+    let cwd = path_search_cwd(&path_value, "darwin");
+    let mut key_parts = vec![
+        "xcode-git".to_owned(),
+        resolver_cache_id(host.resolve_executable),
+        resolver_cache_id(host.locate_xcode_git),
+        path_value.clone(),
+        env.get("DEVELOPER_DIR").cloned().unwrap_or_default(),
+    ];
+    if let Some(cwd) = &cwd {
+        key_parts.push(cwd.clone().unwrap_or_default());
+    }
+    let cache_key = key_parts.join(COMMAND_RESOLUTION_CACHE_KEY_SEPARATOR);
+    let unreadable_cwd = cwd == Some(None);
+    let cached = if unreadable_cwd {
+        None
+    } else {
+        cached_resolution(host, &cache_key)
+    };
+    match cached {
+        Some(None) => return "git".to_owned(),
+        // An Xcode update or removal deletes the binary; look again instead of failing the spawn.
+        Some(Some(cached_path)) if resolve_executable(&cached_path).is_some() => {
+            return cached_path;
+        }
+        _ => {}
+    }
+    let path_git = resolve_executable("git");
+    let located = (path_git.as_deref() == Some(MACOS_GIT_SHIM))
+        .then(|| (host.locate_xcode_git)(env))
+        .flatten()
+        .filter(|located| resolve_executable(located).is_some());
+    let real_git = located.or_else(|| {
+        // A match anchored to the cwd came through an empty PATH entry, which a child would search
+        // again from its own cwd; launch the file that was checked instead of bare `git`.
+        let anchored = ortres_paths::normalize_posix_path(&format!("{}/git", cwd.clone()??));
+        path_git.filter(|path_git| *path_git == anchored)
+    });
+    // The cwd can move meanwhile; cache only what the key's cwd found.
+    if !unreadable_cwd && path_search_cwd(&path_value, "darwin") == cwd {
+        cache_command_resolution(
+            &mut lock(host.cache),
+            &cache_key,
+            real_git.clone(),
+            host.now_nanos,
+        );
+    }
+    real_git.unwrap_or_else(|| "git".to_owned())
+}
+
+/// `resolveSpawnCommand` for this process.
+pub fn resolve_spawn_command(
+    command: &str,
+    args: &[String],
+    options: &SpawnCommandOptions,
+) -> ResolvedSpawnCommand {
+    let host = SpawnCommandHost {
+        platform: host_process::platform(),
+        environment: &process_environment(),
+        resolve_executable: SpawnExecutableResolution::default_value(),
+        locate_xcode_git: &locate_xcode_git_with_xcrun,
+        cache: &COMMAND_RESOLUTION_CACHE,
+        now_nanos: monotonic_time_nanos(),
+    };
+    resolve_spawn_command_on(&host, command, args, options)
+}
+
+/// `resolveSpawnCommand` for an explicit host.
+pub fn resolve_spawn_command_on(
+    host: &SpawnCommandHost<'_>,
+    command: &str,
+    args: &[String],
+    options: &SpawnCommandOptions,
+) -> ResolvedSpawnCommand {
+    let direct = |command: String| ResolvedSpawnCommand {
+        command,
+        args: args.to_vec(),
+        shell: false,
+    };
+    let is_macos_git = host.platform == "darwin" && command == "git";
+    if host.platform != "win32" && !is_macos_git {
+        return direct(command.to_owned());
+    }
+    let env = match &options.env {
+        None => host.environment.clone(),
+        Some(env) if options.extend_env == Some(true) => {
+            let mut extended = host.environment.clone();
+            extended.extend(env.clone());
+            extended
+        }
+        Some(env) => env.clone(),
+    };
+    if is_macos_git {
+        return direct(resolve_macos_git(host, &env));
+    }
+    // Cache successful PATH lookups. Explicit paths and misses stay uncached so
+    // newly installed executables are discoverable immediately.
+    let explicit_path = command.contains('/') || command.contains('\\');
+    let has_msystem = env.get("MSYSTEM").is_some_and(|value| !value.is_empty());
+    let cache_key = [
+        "spawn",
+        &resolver_cache_id(host.resolve_executable),
+        host.platform,
+        &resolve_path_environment_variable(&env),
+        &resolve_windows_path_extensions(&env).join(";"),
+        if has_msystem { "msystem" } else { "" },
+        command,
+    ]
+    .join(COMMAND_RESOLUTION_CACHE_KEY_SEPARATOR);
+    let cached = if explicit_path {
+        None
+    } else {
+        cached_resolution(host, &cache_key)
+    };
+    let resolved_executable = match cached {
+        Some(resolved) => resolved,
+        None => {
+            let found = (host.resolve_executable)(command, host.platform, &env)
+                .map(|found| prefer_git_for_windows_binary(&found, &env, None));
+            if !explicit_path && found.is_some() {
+                cache_command_resolution(
+                    &mut lock(host.cache),
+                    &cache_key,
+                    found.clone(),
+                    host.now_nanos,
+                );
+            }
+            found
+        }
+    };
+    let resolved_command = resolved_executable.unwrap_or_else(|| command.to_owned());
+    let extension = win32_extname(&resolved_command).to_lowercase();
+    if extension != ".cmd" && extension != ".bat" {
+        return direct(resolved_command);
+    }
+    if options.bypass_npm_shim == Some(true)
+        && let Some(executable) = npm_shim_executable(&resolved_command, None, None)
+    {
+        return direct(executable);
+    }
+    // Build the escaped command line without separate args to avoid Node DEP0190 with shell:true.
+    ResolvedSpawnCommand {
+        command: std::iter::once(&resolved_command)
+            .chain(args)
+            .map(|part| escape_windows_shell_arg(part))
+            .collect::<Vec<_>>()
+            .join(" "),
+        args: Vec::new(),
+        shell: true,
+    }
 }
 
 #[cfg(test)]
@@ -708,5 +960,368 @@ mod tests {
             npm_shim_executable(&bat_path, Some(&read), Some(&always_exists)),
             None
         );
+    }
+
+    fn map(entries: &[(&str, &str)]) -> HashMap<String, String> {
+        entries
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    fn with_env(entries: &[(&str, &str)]) -> SpawnCommandOptions {
+        SpawnCommandOptions {
+            env: Some(map(entries)),
+            ..Default::default()
+        }
+    }
+
+    const NO_XCODE: &XcodeGitLocator = &|_| None;
+    const PATHEXT: (&str, &str) = ("PATHEXT", ".COM;.EXE;.BAT;.CMD");
+
+    fn on(
+        platform: &str,
+        environment: &HashMap<String, String>,
+        resolve_executable: &SpawnExecutableResolver,
+        command: &str,
+        args: &[String],
+        options: &SpawnCommandOptions,
+    ) -> ResolvedSpawnCommand {
+        let host = SpawnCommandHost {
+            platform,
+            environment,
+            resolve_executable,
+            locate_xcode_git: NO_XCODE,
+            cache: &Mutex::default(),
+            now_nanos: 0,
+        };
+        resolve_spawn_command_on(&host, command, args, options)
+    }
+
+    #[test]
+    fn preserves_path_and_pathext_order_and_discovers_executables_after_a_miss() {
+        let directory = std::env::temp_dir().join(format!("t3-spawn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let (first, later) = (directory.join("first"), directory.join("later"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&later).unwrap();
+        let text = |path: &std::path::Path| path.to_string_lossy().into_owned();
+        let path = format!("{};{}", text(&first), text(&later));
+        let options = with_env(&[("PATH", &path), ("PATHEXT", ".EXE;.CMD")]);
+        let environment = env();
+        let cache = Mutex::default();
+        let host = SpawnCommandHost {
+            platform: "win32",
+            environment: &environment,
+            resolve_executable: SpawnExecutableResolution::default_value(),
+            locate_xcode_git: NO_XCODE,
+            cache: &cache,
+            now_nanos: 0,
+        };
+        let lookup = || resolve_spawn_command_on(&host, "tool", &args(&["status"]), &options);
+        assert_eq!(lookup().command, "tool");
+        std::fs::write(first.join("tool.CMD"), "").unwrap();
+        std::fs::write(first.join("tool.EXE"), "").unwrap();
+        std::fs::write(later.join("tool.EXE"), "").unwrap();
+        let expected = ResolvedSpawnCommand {
+            command: text(&first.join("tool.EXE")),
+            args: args(&["status"]),
+            shell: false,
+        };
+        assert_eq!(lookup(), expected);
+        std::fs::remove_file(first.join("tool.EXE")).unwrap();
+        assert_eq!(lookup().command, expected.command);
+        assert_eq!(
+            (SpawnExecutableResolution::default_value())(
+                "tool",
+                "win32",
+                &map(&[("PATH", &path), ("PATHEXT", ".EXE;.CMD")])
+            ),
+            Some(text(&first.join("tool.CMD")))
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn runs_windows_executables_directly_without_a_shell() {
+        let resolved = on(
+            "win32",
+            &env(),
+            SpawnExecutableResolution::default_value(),
+            "node.exe",
+            &args(&["script.js", "hello & goodbye"]),
+            &with_env(&[("PATH", ""), PATHEXT]),
+        );
+        assert_eq!(
+            resolved,
+            ResolvedSpawnCommand {
+                command: "node.exe".to_owned(),
+                args: args(&["script.js", "hello & goodbye"]),
+                shell: false,
+            }
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn runs_the_executable_behind_an_npm_shim_directly_when_asked() {
+        let prefix = std::env::temp_dir().join(format!("t3-npm-shim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&prefix);
+        let shim = prefix.join("opencode.cmd");
+        let executable = prefix.join(r"node_modules\opencode-ai\bin\opencode.exe");
+        std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        std::fs::write(&executable, "").unwrap();
+        std::fs::write(&shim, NPM_OPENCODE_SHIM).unwrap();
+        let shim = shim.to_string_lossy().into_owned();
+        let resolve = |bypass_npm_shim: bool| {
+            on(
+                "win32",
+                &env(),
+                &{
+                    let shim = shim.clone();
+                    move |_: &str, _: &str, _: &HashMap<String, String>| Some(shim.clone())
+                },
+                "opencode",
+                &args(&["serve", "--port=4096"]),
+                &SpawnCommandOptions {
+                    bypass_npm_shim: Some(bypass_npm_shim),
+                    ..with_env(&[("PATH", ""), PATHEXT])
+                },
+            )
+        };
+        assert_eq!(
+            resolve(true),
+            ResolvedSpawnCommand {
+                command: executable.to_string_lossy().into_owned(),
+                args: args(&["serve", "--port=4096"]),
+                shell: false,
+            }
+        );
+        assert!(resolve(false).shell);
+        let _ = std::fs::remove_dir_all(&prefix);
+    }
+
+    #[test]
+    fn builds_one_escaped_cmd_exe_line_for_windows_command_shims() {
+        let resolved = on(
+            "win32",
+            &env(),
+            &|_, _, _| Some(r"C:\Program Files\npm & tools\vp.cmd".to_owned()),
+            "vp",
+            &args(&[
+                "run",
+                "value & calc",
+                "%PATH%",
+                "quote\"value",
+                "C:\\dir with space\\",
+                "slash\\\"quote",
+                "x|y<z>^",
+            ]),
+            &with_env(&[("PATH", ""), PATHEXT]),
+        );
+        assert_eq!(
+            resolved,
+            ResolvedSpawnCommand {
+                command: [
+                    r#"^"C:\Program^ Files\npm^ ^&^ tools\vp.cmd^""#,
+                    r#"^"run^""#,
+                    r#"^"value^ ^&^ calc^""#,
+                    r#"^"^%PATH^%^""#,
+                    r#"^"quote\^"value^""#,
+                    r#"^"C:\dir^ with^ space\\^""#,
+                    r#"^"slash\\\^"quote^""#,
+                    r#"^"x^|y^<z^>^^^""#,
+                ]
+                .join(" "),
+                args: Vec::new(),
+                shell: true,
+            }
+        );
+    }
+
+    #[test]
+    fn resolves_against_the_effective_environment_when_extending_host_env() {
+        let seen = std::sync::Arc::new(Mutex::new(None));
+        let recorded = seen.clone();
+        on(
+            "win32",
+            &map(&[("PATH", r"C:\Users\tester\AppData\Roaming\npm"), PATHEXT]),
+            &move |_: &str, _: &str, env: &HashMap<String, String>| {
+                *recorded.lock().unwrap() = Some(env.clone());
+                Some(r"C:\Users\tester\AppData\Roaming\npm\codex.cmd".to_owned())
+            },
+            "codex",
+            &args(&["app-server"]),
+            &SpawnCommandOptions {
+                extend_env: Some(true),
+                ..with_env(&[("CODEX_HOME", r"C:\Users\tester\.codex")])
+            },
+        );
+        assert_eq!(
+            seen.lock().unwrap().clone().unwrap(),
+            map(&[
+                ("PATH", r"C:\Users\tester\AppData\Roaming\npm"),
+                PATHEXT,
+                ("CODEX_HOME", r"C:\Users\tester\.codex"),
+            ])
+        );
+    }
+
+    #[test]
+    fn does_not_fall_back_to_a_shell_for_unresolved_windows_commands() {
+        let resolved = on(
+            "win32",
+            &env(),
+            SpawnExecutableResolution::default_value(),
+            "missing & calc",
+            &args(&["unsafe & value"]),
+            &with_env(&[("PATH", ""), PATHEXT]),
+        );
+        assert_eq!(
+            resolved,
+            ResolvedSpawnCommand {
+                command: "missing & calc".to_owned(),
+                args: args(&["unsafe & value"]),
+                shell: false,
+            }
+        );
+    }
+
+    const XCODE_GIT: &str = "/Applications/Xcode.app/Contents/Developer/usr/bin/git";
+
+    /// Files that exist, the git first on PATH, and what `xcrun --find git` prints.
+    struct MacosGit {
+        files: Mutex<Vec<String>>,
+        git_on_path: String,
+        xcrun_git: Mutex<Option<String>>,
+        xcrun_calls: std::sync::atomic::AtomicUsize,
+        cache: Mutex<CommandResolutionCache>,
+    }
+
+    impl MacosGit {
+        fn new(git_on_path: &str, xcrun_git: Option<&str>) -> std::sync::Arc<Self> {
+            let files = [Some(git_on_path), xcrun_git].into_iter().flatten();
+            std::sync::Arc::new(Self {
+                files: Mutex::new(files.map(str::to_owned).collect()),
+                git_on_path: git_on_path.to_owned(),
+                xcrun_git: Mutex::new(xcrun_git.map(str::to_owned)),
+                xcrun_calls: 0.into(),
+                cache: Mutex::default(),
+            })
+        }
+
+        /// `count` lookups that share one resolver, as one `setup` does.
+        fn resolve(
+            self: &std::sync::Arc<Self>,
+            platform: &str,
+            between: impl Fn(usize),
+            count: usize,
+        ) -> Vec<String> {
+            let state = self.clone();
+            let resolve_executable = move |command: &str, _: &str, _: &HashMap<String, String>| {
+                if command == "git" {
+                    return Some(state.git_on_path.clone());
+                }
+                let exists = state
+                    .files
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|file| file == command);
+                exists.then(|| command.to_owned())
+            };
+            let state = self.clone();
+            let locate_xcode_git = move |_: &HashMap<String, String>| {
+                state
+                    .xcrun_calls
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                state.xcrun_git.lock().unwrap().clone()
+            };
+            (0..count)
+                .map(|index| {
+                    between(index);
+                    let host = SpawnCommandHost {
+                        platform,
+                        environment: &env(),
+                        resolve_executable: &resolve_executable,
+                        locate_xcode_git: &locate_xcode_git,
+                        cache: &self.cache,
+                        now_nanos: 0,
+                    };
+                    let options = with_env(&[("PATH", "/fake/bin")]);
+                    resolve_spawn_command_on(&host, "git", &args(&["status"]), &options).command
+                })
+                .collect()
+        }
+
+        fn calls(&self) -> usize {
+            self.xcrun_calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn runs_the_git_behind_the_xcrun_shim_and_looks_it_up_once() {
+        let git = MacosGit::new("/usr/bin/git", Some(XCODE_GIT));
+        assert_eq!(git.resolve("darwin", |_| {}, 2), [XCODE_GIT, XCODE_GIT]);
+        assert_eq!(git.calls(), 1);
+    }
+
+    #[test]
+    fn keeps_git_when_path_has_another_git_or_the_host_is_not_macos() {
+        let homebrew = MacosGit::new("/opt/homebrew/bin/git", Some(XCODE_GIT));
+        assert_eq!(homebrew.resolve("darwin", |_| {}, 1), ["git"]);
+        assert_eq!(homebrew.calls(), 0);
+        let linux = MacosGit::new("/usr/bin/git", Some(XCODE_GIT));
+        assert_eq!(linux.resolve("linux", |_| {}, 1), ["git"]);
+    }
+
+    #[test]
+    fn keeps_git_when_xcrun_fails_or_names_a_missing_file() {
+        let failed = MacosGit::new("/usr/bin/git", None);
+        assert_eq!(failed.resolve("darwin", |_| {}, 1), ["git"]);
+        let missing = MacosGit::new("/usr/bin/git", Some(XCODE_GIT));
+        missing
+            .files
+            .lock()
+            .unwrap()
+            .retain(|file| file != XCODE_GIT);
+        assert_eq!(missing.resolve("darwin", |_| {}, 1), ["git"]);
+    }
+
+    #[test]
+    fn looks_again_when_the_resolved_git_disappears() {
+        let beta_git = "/Applications/Xcode-beta.app/Contents/Developer/usr/bin/git";
+        let git = MacosGit::new("/usr/bin/git", Some(XCODE_GIT));
+        let replace = |index: usize| {
+            if index == 1 {
+                *git.files.lock().unwrap() = vec![beta_git.to_owned()];
+                *git.xcrun_git.lock().unwrap() = Some(beta_git.to_owned());
+            }
+        };
+        assert_eq!(git.resolve("darwin", replace, 2), [XCODE_GIT, beta_git]);
+        assert_eq!(git.calls(), 2);
+    }
+
+    #[test]
+    fn lists_every_path_match_up_to_the_accepted_one() {
+        let directory = std::env::temp_dir().join(format!("t3-paths-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut tools = Vec::new();
+        for folder in ["a", "b", "c"] {
+            let tool = directory.join(folder).join("tool.EXE");
+            std::fs::create_dir_all(tool.parent().unwrap()).unwrap();
+            std::fs::write(&tool, "").unwrap();
+            tools.push(tool.to_string_lossy().into_owned());
+        }
+        let path = ["a", "b", "c"]
+            .map(|folder| directory.join(folder).to_string_lossy().into_owned())
+            .join(";");
+        let env = map(&[("PATH", &path), ("PATHEXT", ".EXE")]);
+        let find = |until: &dyn Fn(&str) -> bool| {
+            resolve_command_paths_for_platform("tool", "win32", &env, until)
+        };
+        assert_eq!(find(&|_| false), tools);
+        assert_eq!(find(&|found| found == tools[1]), tools[..2]);
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

@@ -15,9 +15,9 @@ use super::to_review_thread_comments_page::{
     to_can_write,
 };
 use super::{
-    ActorFields, Connection, DecodeFailure, GitHubViewerAccess, LabelNode, RawWorkflowRun,
-    RawWorkflowRuns, ReviewRequestNode, connection_cursor, decode_json, nodes_of, review_events,
-    to_actor, to_requested_team, unset_timestamp,
+    ActorFields, Connection, DecodeFailure, GitHubViewerAccess, LabelNode, PageInfoFields,
+    RawWorkflowRun, RawWorkflowRuns, ReviewRequestNode, connection_cursor, decode_json,
+    next_cursor, nodes_of, review_events, to_actor, to_requested_team, unset_timestamp,
 };
 use crate::server_pull_request_provider::{
     PullRequestActor, PullRequestMergeCapabilities, PullRequestMergeQueueRemoval,
@@ -519,6 +519,8 @@ pub fn to_pull_request_core(result: &PullRequestCoreResult) -> Option<GitHubPull
                     .collect(),
             ),
             status_check_rollup: Some(to_check_contexts(&checks)),
+            assignees: None,
+            stack: None,
         },
         is_cross_repository: Some(pr.is_cross_repository),
         head_repository_owner_login: pr
@@ -607,6 +609,152 @@ pub fn to_pull_request_core(result: &PullRequestCoreResult) -> Option<GitHubPull
         checks_truncated: contexts
             .and_then(|contexts| contexts.page_info.as_ref())
             .is_some_and(|info| info.has_next_page == Some(true)),
+    })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RowRepository {
+    #[serde(rename = "nameWithOwner")]
+    pub name_with_owner: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RowLatestReview {
+    pub state: String,
+    #[serde(rename = "isMinimized")]
+    pub is_minimized: bool,
+}
+
+/// `PullRequestRow`, the listing fragment.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestRow {
+    pub stack: Option<RawStack>,
+    pub stack_entry: Option<RawStackEntry>,
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub author: Option<ActorFields>,
+    pub assignees: Connection<ActorFields>,
+    pub head_ref_name: String,
+    pub base_ref_name: String,
+    pub state: String,
+    pub is_draft: bool,
+    pub mergeable: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub review_decision: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub latest_reviews: Option<Connection<RowLatestReview>>,
+    pub additions: Option<i64>,
+    pub deletions: Option<i64>,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub merged_at: Option<String>,
+    pub repository: RowRepository,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub review_requests: Option<Connection<ReviewRequestNode>>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub labels: Option<Connection<LabelNode>>,
+    pub commits: Connection<CommitNode<RollupStateCommit>>,
+}
+
+/// `ListingPageInfo` with its nodes left undecoded.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LenientRows {
+    pub page_info: PageInfoFields,
+    pub nodes: Option<Vec<serde_json::Value>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PullRequestListRow {
+    pub item: unset_timestamp::GitHubPullRequestListItem,
+    pub repository: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PullRequestRows {
+    pub rows: Vec<PullRequestListRow>,
+    pub raw_count: usize,
+    pub has_next_page: bool,
+    pub end_cursor: Option<String>,
+}
+
+/// `toPullRequestRows`: rows decode individually so one invalid node cannot blank the listing.
+pub fn to_pull_request_rows(connection: Option<&LenientRows>) -> PullRequestRows {
+    let nodes = connection
+        .and_then(|connection| connection.nodes.as_deref())
+        .unwrap_or_default();
+    let page_info = connection.map(|connection| &connection.page_info);
+    PullRequestRows {
+        rows: nodes.iter().filter_map(to_row).collect(),
+        raw_count: nodes.len(),
+        has_next_page: page_info.is_some_and(|info| info.has_next_page == Some(true)),
+        end_cursor: next_cursor(page_info),
+    }
+}
+
+fn to_row(entry: &serde_json::Value) -> Option<PullRequestListRow> {
+    let node = PullRequestRow::deserialize(entry).ok()?;
+    let review_requests = nodes_of(node.review_requests.as_ref())
+        .filter_map(|request| {
+            let reviewer = request.requested_reviewer.as_ref()?;
+            if let Some(login) = trimmed(reviewer.login.as_deref()) {
+                return Some(unset_timestamp::ReviewRequestFields {
+                    login: Some(login),
+                    ..Default::default()
+                });
+            }
+            let slug = trimmed(reviewer.slug.as_deref())?;
+            Some(unset_timestamp::ReviewRequestFields {
+                slug: Some(slug),
+                ..Default::default()
+            })
+        })
+        .collect();
+    let item = unset_timestamp::to_list_item(&unset_timestamp::ListItemFields {
+        number: node.number,
+        title: node.title.clone(),
+        url: node.url.clone(),
+        author: node.author.clone(),
+        head_ref_name: node.head_ref_name.clone(),
+        base_ref_name: node.base_ref_name.clone(),
+        state: Some(node.state.clone()),
+        merged_at: node.merged_at.clone(),
+        is_draft: Some(node.is_draft),
+        mergeable: Some(node.mergeable.clone()),
+        review_decision: node.review_decision.clone(),
+        latest_reviews: Some(
+            nodes_of(node.latest_reviews.as_ref())
+                .map(|review| unset_timestamp::LatestReviewFields {
+                    state: Some(review.state.clone()),
+                    is_minimized: review.is_minimized,
+                })
+                .collect(),
+        ),
+        additions: node.additions,
+        deletions: node.deletions,
+        created_at: node.created_at.clone(),
+        updated_at: node.updated_at.clone(),
+        review_requests: Some(review_requests),
+        labels: Some(
+            nodes_of(node.labels.as_ref())
+                .map(|label| unset_timestamp::LabelFields {
+                    name: Some(label.name.clone()),
+                    color: label.color.clone(),
+                    description: label.description.clone(),
+                })
+                .collect(),
+        ),
+        status_check_rollup: Some(rollup_states(Some(&node.commits))),
+        assignees: Some(nodes_of(Some(&node.assignees)).cloned().collect()),
+        stack: to_stack_membership(node.stack.as_ref(), node.stack_entry.as_ref()),
+    });
+    Some(PullRequestListRow {
+        item,
+        repository: trimmed(Some(node.repository.name_with_owner.as_str())),
     })
 }
 

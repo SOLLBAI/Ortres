@@ -73,6 +73,12 @@ pub struct TeamDocumentAgent {
         skip_serializing_if = "Option::is_none"
     )]
     pub follows_team_access: Option<bool>,
+    #[serde(
+        rename = "pausedByUser",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub paused_by_user: Option<serde_json::Value>,
     pub x: f64,
     pub y: f64,
 }
@@ -112,6 +118,12 @@ pub struct TeamDocumentGroup {
         skip_serializing_if = "Option::is_none"
     )]
     pub default_execution_mode: Option<String>,
+    #[serde(
+        rename = "handoffLimit",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub handoff_limit: Option<serde_json::Value>,
 }
 
 /// `TeamDocumentEdge`.
@@ -170,6 +182,12 @@ pub struct TeamDocumentTask {
         skip_serializing_if = "Option::is_none"
     )]
     pub parent_todo_id: Option<String>,
+    /// Its card number on the team's board (`#N`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<u64>,
+    /// The manager or the user took the card back to To do (`team_task_return`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<ortres_shared::team_planning::TeamBriefTaskQueue>,
 }
@@ -553,6 +571,7 @@ mod tests {
             max_delegation_depth: 3,
             execution_mode: "manual".to_string(),
             follows_team_access: None,
+            paused_by_user: None,
             x: 0.0,
             y: 0.0,
         }
@@ -569,6 +588,7 @@ mod tests {
             require_approval: None,
             max_delegation_depth: None,
             default_execution_mode: None,
+            handoff_limit: None,
         }
     }
 
@@ -621,6 +641,8 @@ mod tests {
                 depends_on: None,
                 expected_output: None,
                 parent_todo_id: None,
+                card: None,
+                returned: None,
                 queue: None,
             }],
             proposals: Some(Vec::new()),
@@ -663,6 +685,8 @@ mod tests {
             depends_on: None,
             expected_output: None,
             parent_todo_id: None,
+            card: None,
+            returned: None,
             queue: None,
         });
         let brief = build_brief(&doc, &group(), &[]);

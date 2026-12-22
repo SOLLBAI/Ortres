@@ -2,19 +2,20 @@
 
 //! Port of `apps/server/src/process/SpawnWorker.ts` lines 309–580 (part 2 of 2).
 //!
-//! The worker thread itself is injected as [`StartWorker`]; this part owns the
+//! The worker thread itself is a [`StartWorker`], `thread_worker` outside tests; this part owns the
 //! children, picks and retires workers, and ends the children of a lost one.
 //! `EventEmitter` listeners become [`PooledChild::on`], which replays what was
 //! already emitted so a listener attached after `spawn` misses nothing.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use ortres_shared::windows_system::windows_system32_path;
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
+use super::thread_worker::{kill_pid, start_thread_worker};
 use super::{
     FromWorker, MAX_IDLE_WORKERS, MAX_WORKERS, StdioKind, ToWorker, WindowsSpawnLock, WorkerChild,
     WorkerHandle, WriteCallback, to_error,
@@ -74,6 +75,8 @@ pub struct PooledChild {
     child: Mutex<WorkerChild>,
     deferred: Arc<Mutex<Vec<Deferred>>>,
     emitted: Mutex<Emitted>,
+    /// Counts what the worker reported, to wake whoever waits for it.
+    reported: watch::Sender<u64>,
     worker: Weak<SpawnWorker>,
 }
 
@@ -121,8 +124,120 @@ impl PooledChild {
             emitted.events.push(event.clone());
             emitted.listeners.clone()
         };
+        self.report();
         for listener in listeners {
             listener(&event);
+        }
+    }
+
+    fn report(&self) {
+        self.reported.send_modify(|count| *count += 1);
+    }
+
+    async fn first<T>(&self, pick: impl Fn(&ChildEvent) -> Option<T>) -> Option<T> {
+        let mut reported = self.reported.subscribe();
+        loop {
+            reported.borrow_and_update();
+            if let Some(found) = lock(&self.emitted).events.iter().find_map(&pick) {
+                return Some(found);
+            }
+            reported.changed().await.ok()?;
+        }
+    }
+
+    /// Resolves at `spawn`, or fails with a launch's `error`.
+    pub async fn spawned(&self) -> Result<(), String> {
+        self.first(|event| match event {
+            ChildEvent::Spawn => Some(Ok(())),
+            ChildEvent::Error(error) => Some(Err(error.clone())),
+            _ => None,
+        })
+        .await
+        .unwrap_or(Ok(()))
+    }
+
+    /// Resolves at `exit`, or fails with a launch's `error`.
+    pub async fn exited(&self) -> Result<(Option<i64>, Option<String>), String> {
+        self.spawned().await?;
+        let exit = self.first(|event| match event {
+            ChildEvent::Exit(code, signal) => Some((*code, signal.clone())),
+            _ => None,
+        });
+        Ok(exit.await.unwrap_or((None, None)))
+    }
+
+    /// The next output of `fd`, or `None` at its end.
+    pub async fn next(&self, fd: usize) -> Option<Vec<u8>> {
+        let mut reported = self.reported.subscribe();
+        loop {
+            reported.borrow_and_update();
+            // Before the data, which an end that follows it must not hide.
+            let ended = self.with(|child| {
+                child
+                    .stdio
+                    .get(fd)
+                    .and_then(Option::as_ref)
+                    .is_none_or(|stream| stream.readable_ended || stream.destroyed)
+            });
+            let data = self.read(fd);
+            if !data.is_empty() {
+                return Some(data);
+            }
+            if ended {
+                return None;
+            }
+            reported.changed().await.ok()?;
+        }
+    }
+
+    pub async fn write_all(&self, fd: i64, data: &[u8]) -> Result<(), String> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        let (written, result) = watch::channel(None);
+        let callback: WriteCallback = Arc::new(move |error: Option<String>| {
+            written.send_replace(Some(error));
+        });
+        self.write(fd, data, callback);
+        self.completed(result, Err("write EPIPE".to_string())).await
+    }
+
+    pub async fn end(&self, fd: i64) {
+        let (finished, result) = watch::channel(None);
+        let callback: WriteCallback = Arc::new(move |error: Option<String>| {
+            finished.send_replace(Some(error));
+        });
+        self.with(|child| child.write_final(fd, callback));
+        let _ = self.completed(result, Ok(())).await;
+    }
+
+    /// Waits for a stream callback, which never comes once the worker is lost.
+    async fn completed(
+        &self,
+        mut result: watch::Receiver<Option<Option<String>>>,
+        lost: Result<(), String>,
+    ) -> Result<(), String> {
+        let completed = async {
+            let error = result.wait_for(Option::is_some).await.ok()?.clone()?;
+            Some(error.map_or(Ok(()), Err))
+        };
+        let closed = async {
+            let mut reported = self.reported.subscribe();
+            loop {
+                reported.borrow_and_update();
+                let is_closed = self
+                    .worker
+                    .upgrade()
+                    .is_none_or(|worker| worker.closed.load(Ordering::SeqCst));
+                if is_closed || reported.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        tokio::select! {
+            biased;
+            result = completed => result.unwrap_or(lost),
+            () = closed => lost,
         }
     }
 
@@ -218,7 +333,7 @@ struct WorkerState {
 }
 
 pub struct SpawnWorker {
-    worker: std::sync::OnceLock<Arc<dyn Worker>>,
+    worker: OnceLock<Arc<dyn Worker>>,
     state: Mutex<WorkerState>,
     pool: Weak<SpawnWorkerPool>,
     /// The id the lock holds.
@@ -229,7 +344,7 @@ pub struct SpawnWorker {
 impl SpawnWorker {
     fn new(pool: &Arc<SpawnWorkerPool>, thread_id: i32) -> Arc<Self> {
         let this = Arc::new(Self {
-            worker: std::sync::OnceLock::new(),
+            worker: OnceLock::new(),
             state: Mutex::default(),
             pool: Arc::downgrade(pool),
             thread_id,
@@ -308,6 +423,7 @@ impl SpawnWorker {
             child: Mutex::new(child),
             deferred,
             emitted: Mutex::default(),
+            reported: watch::Sender::new(0),
             worker: Arc::downgrade(self),
         });
         {
@@ -374,6 +490,11 @@ impl SpawnWorker {
         };
         let child = lock(&self.state).children.get(&id).cloned();
         let Some(child) = child else { return };
+        self.relay(id, &child, message);
+        child.report();
+    }
+
+    fn relay(&self, id: i64, child: &PooledChild, message: FromWorker) {
         match message {
             FromWorker::Spawn { pid, .. } => {
                 self.answered();
@@ -438,6 +559,7 @@ impl SpawnWorker {
                 child.with(|child| (child.exited, child.spawned, child.pid));
             if exited {
                 child.with(WorkerChild::abandon);
+                child.report();
                 continue;
             }
             if !spawned {
@@ -449,6 +571,7 @@ impl SpawnWorker {
             let finish = move || {
                 child.exit(None, Some("SIGKILL".to_string()));
                 child.with(WorkerChild::abandon);
+                child.report();
             };
             match (pid, self.pool.upgrade()) {
                 (Some(pid), Some(pool)) => pool.kill_tree(pid, Box::new(finish)),
@@ -491,13 +614,12 @@ fn abort_on(mut signal: watch::Receiver<bool>, child: &Arc<PooledChild>) {
     });
 }
 
-type Done = Box<dyn FnOnce() + Send>;
+pub(super) type Done = Box<dyn FnOnce() + Send>;
 
 pub struct SpawnWorkerPool {
     workers: Mutex<Vec<Arc<SpawnWorker>>>,
     platform: String,
     next_id: AtomicI64,
-    next_thread_id: AtomicI64,
     windows_spawn_lock: Arc<WindowsSpawnLock>,
     start_worker: StartWorker,
     /// `process.kill(pid, "SIGKILL")`, ignoring failure.
@@ -506,17 +628,36 @@ pub struct SpawnWorkerPool {
 }
 
 impl SpawnWorkerPool {
+    /// A pool of real launcher threads. Every one of them shares the spawn lock.
+    pub fn live(platform: &str) -> Arc<Self> {
+        static WINDOWS_SPAWN_LOCK: OnceLock<Arc<WindowsSpawnLock>> = OnceLock::new();
+        Self::with_lock(
+            platform,
+            start_thread_worker(),
+            Arc::new(kill_pid),
+            Arc::clone(WINDOWS_SPAWN_LOCK.get_or_init(Arc::default)),
+        )
+    }
+
     pub fn new(
         platform: &str,
         start_worker: StartWorker,
         kill_pid: Arc<dyn Fn(i64) + Send + Sync>,
     ) -> Arc<Self> {
+        Self::with_lock(platform, start_worker, kill_pid, Arc::default())
+    }
+
+    fn with_lock(
+        platform: &str,
+        start_worker: StartWorker,
+        kill_pid: Arc<dyn Fn(i64) + Send + Sync>,
+        windows_spawn_lock: Arc<WindowsSpawnLock>,
+    ) -> Arc<Self> {
         Arc::new_cyclic(|this| Self {
             workers: Mutex::default(),
             platform: platform.to_string(),
             next_id: AtomicI64::new(0),
-            next_thread_id: AtomicI64::new(0),
-            windows_spawn_lock: Arc::new(WindowsSpawnLock::new()),
+            windows_spawn_lock,
             start_worker,
             kill_pid,
             this: this.clone(),
@@ -556,19 +697,22 @@ impl SpawnWorkerPool {
     }
 
     fn add(&self) -> Arc<SpawnWorker> {
-        let thread_id = self.next_thread_id.fetch_add(1, Ordering::SeqCst) + 1;
+        // Process-wide, because pools share the lock it is held with.
+        static NEXT_THREAD_ID: AtomicI64 = AtomicI64::new(0);
+        let thread_id = NEXT_THREAD_ID.fetch_add(1, Ordering::SeqCst) + 1;
         let pool = self.this.upgrade().unwrap_or_else(|| {
             // Only reachable while the pool is being dropped; the worker then has no pool to serve.
-            Self::new(
+            Self::with_lock(
                 &self.platform,
                 Arc::clone(&self.start_worker),
                 Arc::clone(&self.kill_pid),
+                Arc::clone(&self.windows_spawn_lock),
             )
         });
         SpawnWorker::new(&pool, i32::try_from(thread_id).unwrap_or(i32::MAX))
     }
 
-    fn kill_tree(&self, pid: i64, done: Done) {
+    pub(super) fn kill_tree(&self, pid: i64, done: Done) {
         if self.platform != "win32" {
             (self.kill_pid)(pid);
             done();
@@ -624,9 +768,16 @@ impl SpawnWorkerPool {
     }
 }
 
-/// A piped `child_process.spawn` for Windows launches outside Effect's spawner. `shared_pool` is
-/// the process-wide `win32` pool.
-pub fn spawn_piped(
+/// A piped `child_process.spawn` for Windows launches outside Effect's spawner.
+pub fn spawn_piped(command: &str, args: &[String], options: SpawnOptions) -> Arc<PooledChild> {
+    static SHARED_POOL: OnceLock<Arc<SpawnWorkerPool>> = OnceLock::new();
+    // The TS is Windows only; elsewhere this ends the child itself.
+    let platform = if cfg!(windows) { "win32" } else { "linux" };
+    let pool = SHARED_POOL.get_or_init(|| SpawnWorkerPool::live(platform));
+    spawn_piped_in(pool, command, args, options)
+}
+
+fn spawn_piped_in(
     shared_pool: &SpawnWorkerPool,
     command: &str,
     args: &[String],
@@ -885,7 +1036,9 @@ mod tests {
         let harness = Harness::new("win32");
         harness.spawn();
         let spawn_lock = &harness.pool.windows_spawn_lock;
-        assert_eq!(spawn_lock.compare_exchange(0, 1), 0);
+        let holder = lock(&harness.pool.workers)[0].thread_id;
+        assert_eq!(spawn_lock.compare_exchange(0, holder), 0);
+        assert_eq!(spawn_lock.owner(), holder);
         harness.emit(0, WorkerEvent::Error("boom".into()));
         assert_eq!(spawn_lock.owner(), 0);
     }
@@ -915,7 +1068,7 @@ mod tests {
     fn a_piped_child_is_killed_with_its_tree_on_windows() {
         for (code, killed) in [(0, vec![]), (1, vec![9])] {
             let harness = Harness::new("win32");
-            let child = spawn_piped(&harness.pool, "node", &[], SpawnOptions::default());
+            let child = spawn_piped_in(&harness.pool, "node", &[], SpawnOptions::default());
             harness.message(
                 0,
                 FromWorker::Spawn {

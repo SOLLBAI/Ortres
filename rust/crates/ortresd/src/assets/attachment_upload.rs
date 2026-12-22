@@ -346,7 +346,7 @@ fn parse_attachment_id(attachment_id: &str) -> Option<(String, Option<String>)> 
 }
 
 /// `parseThreadSegmentFromAttachmentId` from `attachmentStore.ts`.
-fn parse_thread_segment_from_attachment_id(attachment_id: &str) -> Option<String> {
+pub(crate) fn parse_thread_segment_from_attachment_id(attachment_id: &str) -> Option<String> {
     parse_attachment_id(attachment_id).map(|(segment, _)| segment)
 }
 
@@ -435,7 +435,10 @@ fn resolve_attachment_relative_path(attachments_dir: &str, relative_path: &str) 
 }
 
 /// `resolveAttachmentPathById` from `attachmentStore.ts`.
-fn resolve_attachment_path_by_id(attachments_dir: &str, attachment_id: &str) -> Option<String> {
+pub(crate) fn resolve_attachment_path_by_id(
+    attachments_dir: &str,
+    attachment_id: &str,
+) -> Option<String> {
     let normalized_id = normalize_attachment_relative_path(attachment_id)?;
     if normalized_id.contains('/') || normalized_id.contains('.') {
         return None;

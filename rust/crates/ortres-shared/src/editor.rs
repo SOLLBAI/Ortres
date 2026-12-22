@@ -6,19 +6,18 @@
 //! descriptor, so `Editor` here is the input shape this file consumes
 //! (`id`, `label`, `commands`, `baseArgs`, `launchStyle`) with the exact
 //! field values from `packages/contracts/src/editor.ts`; it is not a
-//! contract copy. Shell resolution is injected (`resolve_command_path` /
-//! `resolve_command_paths` / `is_command_available` closures) because the
-//! Rust shell port does not expose those functions yet, and the
-//! `--version` probe runs `tokio::process` with a 2s timeout — on timeout
-//! it returns `!is_zed` exactly like `Effect.timeoutOrElse`, and any spawn
-//! failure is `false` like the `catchCause` fallback.
+//! contract copy. [`EditorResolutionSeams`] holds the command lookups of `shell.ts`, the spawner
+//! for the `--version` probe and the system directories; `for_platform` wires the real ones.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::pin::Pin;
 use std::time::Duration;
 
 use icu_collator::Collator;
+
+use crate::shell::resolve_command_path::resolve_command_paths_for_platform;
+use crate::shell::resolve_command_path_on;
 
 /// `EditorLaunchStyle` literals (contracts).
 pub type EditorLaunchStyle = &'static str;
@@ -76,56 +75,71 @@ pub fn is_versioned_bundle(entry: &str, name: &str) -> bool {
 /// OpenZFS's event daemon is also named zed, and the Cursor Agent CLI
 /// installs a cursor script that fails without an IDE behind it; both
 /// reject `--version` instead of starting.
-pub async fn is_editor_command(command: &str, is_zed: bool) -> bool {
-    // ortres-shared has no `process` feature on tokio, so the probe runs on
-    // a blocking thread with a 2s outer budget (the TS timeout); the inner
-    // 1s kill-after is approximated by the thread's own join timeout via
-    // the channel recv below.
-    let command = command.to_owned();
-    let probe = tokio::task::spawn_blocking(move || {
-        let output = std::process::Command::new(&command)
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output();
-        match output {
-            Ok(out) => {
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                out.status.success() && (!is_zed || stdout.starts_with("Zed"))
-            }
-            Err(_) => false,
-        }
-    });
+pub async fn is_editor_command(command: &str, is_zed: bool, probe: &VersionProbe) -> bool {
     // A slow first start after an update must not hide a working Cursor.
-    match tokio::time::timeout(Duration::from_secs(2), probe).await {
-        Ok(Ok(v)) => v,
-        _ => !is_zed,
+    match tokio::time::timeout(Duration::from_secs(2), probe(command.to_owned())).await {
+        Ok(Some((stdout, 0))) => !is_zed || stdout.starts_with("Zed"),
+        Ok(_) => false,
+        Err(_) => !is_zed,
     }
 }
 
-/// Injected shell resolution seams (replacing the unwired Rust shell
-/// exports): `resolve_command_paths` mirrors `resolveCommandPaths` with the
-/// `until` early-stop predicate; `resolve_command_path` mirrors the single
-/// lookup; `is_command_available` mirrors the PATH availability check.
 type ResolveOne = dyn Fn(&str, &HashMap<String, String>) -> Option<String> + Send + Sync;
 type ResolveMany =
     dyn Fn(&str, &HashMap<String, String>, &dyn Fn(&str) -> bool) -> Vec<String> + Send + Sync;
 type IsAvailable = dyn Fn(&str, &HashMap<String, String>) -> bool + Send + Sync;
 
+/// Runs `<command> --version`: its stdout and exit code, or `None` when it cannot run. Dropping
+/// the future must end the child.
+pub type VersionProbe =
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<(String, i64)>> + Send>> + Send + Sync;
+
 pub struct EditorResolutionSeams {
     pub resolve_command_path: Box<ResolveOne>,
+    /// Matches in PATH order, up to the first one the predicate accepts.
     pub resolve_command_paths: Box<ResolveMany>,
     pub is_command_available: Box<IsAvailable>,
+    pub probe_version: Box<VersionProbe>,
+    /// Where a fixed system directory such as `/Applications` is looked up.
+    pub system_directory: Box<dyn Fn(&str) -> String + Send + Sync>,
+}
+
+impl EditorResolutionSeams {
+    /// The lookups of `shell.ts` for `platform`.
+    pub fn for_platform(platform: &str, probe_version: Box<VersionProbe>) -> Self {
+        let [one, many, available] = [platform; 3].map(str::to_owned);
+        Self {
+            resolve_command_path: Box::new(move |command, env| {
+                resolve_command_path_on(&one, command, env)
+            }),
+            resolve_command_paths: Box::new(move |command, env, until| {
+                resolve_command_paths_for_platform(command, &many, env, until)
+            }),
+            is_command_available: Box::new(move |command, env| {
+                resolve_command_path_on(&available, command, env).is_some()
+            }),
+            probe_version,
+            system_directory: Box::new(str::to_owned),
+        }
+    }
+}
+
+/// An environment value JavaScript would treat as set.
+fn non_empty(env: &HashMap<String, String>, key: &str) -> Option<String> {
+    env.get(key).filter(|value| !value.is_empty()).cloned()
 }
 
 fn read_directory_names(dir: &Path) -> Vec<String> {
-    match std::fs::read_dir(dir) {
+    let mut names: Vec<String> = match std::fs::read_dir(dir) {
         Ok(entries) => entries
             .flatten()
             .filter_map(|e| e.file_name().into_string().ok())
             .collect(),
         Err(_) => Vec::new(),
-    }
+    };
+    // Node's readdir is sorted; Rust's follows the disk.
+    names.sort();
+    names
 }
 
 fn tool_box_key(entry: &str) -> (usize, String) {
@@ -180,7 +194,7 @@ pub async fn resolve_editor_command(
         }
     }
 
-    let home = env.get("HOME").cloned();
+    let home = non_empty(env, "HOME");
     let names: Vec<String> = INSTALL_NAMES
         .iter()
         .find(|(id, _)| *id == editor.id)
@@ -202,7 +216,7 @@ pub async fn resolve_editor_command(
         if let Some(home) = &home {
             roots.push(join_path(&[home, "Applications"]));
         }
-        roots.push(PathBuf::from("/Applications"));
+        roots.push(PathBuf::from((seams.system_directory)("/Applications")));
         for root in &roots {
             let entries = read_directory_names(root);
             let mut bundles: Vec<String> = names.iter().map(|n| format!("{n}.app")).collect();
@@ -253,17 +267,17 @@ pub async fn resolve_editor_command(
         }
     } else if platform == "win32" {
         let mut roots: Vec<PathBuf> = Vec::new();
-        if let Some(local) = env.get("LOCALAPPDATA") {
-            roots.push(join_path(&[local, "Programs"]));
+        if let Some(local) = non_empty(env, "LOCALAPPDATA") {
+            roots.push(join_path(&[&local, "Programs"]));
         }
         for key in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
-            if let Some(root) = env.get(key) {
+            if let Some(root) = non_empty(env, key) {
                 roots.push(PathBuf::from(root));
             }
         }
         if jetbrains {
-            if let Some(local) = env.get("LOCALAPPDATA") {
-                let dir = join_path(&[local, "JetBrains/Toolbox/scripts"]);
+            if let Some(local) = non_empty(env, "LOCALAPPDATA") {
+                let dir = join_path(&[&local, "JetBrains/Toolbox/scripts"]);
                 toolbox = Some((dir.clone(), ".cmd".to_owned()));
                 candidates.push(join_str(&[
                     dir.to_string_lossy().as_ref(),
@@ -307,9 +321,10 @@ pub async fn resolve_editor_command(
             };
             for root in &roots {
                 let root_str = root.to_string_lossy().into_owned();
-                for leaf in [format!("{command}.cmd"), "code.cmd".to_owned()] {
-                    candidates.push(join_str(&[&root_str, name, "resources/app/bin", &leaf]));
-                    candidates.push(join_str(&[&root_str, name, "bin", &leaf]));
+                for directory in ["resources/app/bin", "bin"] {
+                    for leaf in [format!("{command}.cmd"), "code.cmd".to_owned()] {
+                        candidates.push(join_str(&[&root_str, name, directory, &leaf]));
+                    }
                 }
                 if editor.id == "zed" {
                     candidates.push(join_str(&[&root_str, name, "bin", "zed.exe"]));
@@ -322,10 +337,10 @@ pub async fn resolve_editor_command(
         if let Some(home) = &home {
             dirs.push(join_path(&[home, ".local/bin"]));
         }
-        dirs.push(PathBuf::from("/usr/local/bin"));
-        dirs.push(PathBuf::from("/usr/bin"));
-        dirs.push(PathBuf::from("/snap/bin"));
-        let data_home = env.get("XDG_DATA_HOME").cloned().or_else(|| {
+        for dir in ["/usr/local/bin", "/usr/bin", "/snap/bin"] {
+            dirs.push(PathBuf::from((seams.system_directory)(dir)));
+        }
+        let data_home = non_empty(env, "XDG_DATA_HOME").or_else(|| {
             home.as_ref().map(|h| {
                 join_path(&[h, ".local/share"])
                     .to_string_lossy()
@@ -400,7 +415,7 @@ pub async fn resolve_editor_command(
                 continue;
             }
             let probed = probe_cursor || (probe_zed && basename(candidate) == "zed");
-            if probed && !is_editor_command(resolved, probe_zed).await {
+            if probed && !is_editor_command(resolved, probe_zed, &*seams.probe_version).await {
                 rejected.insert(resolved.clone());
                 continue;
             }
@@ -438,7 +453,8 @@ fn join_path(parts: &[&str]) -> PathBuf {
         if part.is_empty() {
             continue;
         }
-        out.push(part);
+        // `path.join` turns every separator into the host's.
+        out.extend(Path::new(part).components());
     }
     out
 }
@@ -465,6 +481,8 @@ mod tests {
             resolve_command_path: Box::new(single),
             resolve_command_paths: Box::new(multi),
             is_command_available: Box::new(available),
+            probe_version: Box::new(|_| Box::pin(std::future::ready(None))),
+            system_directory: Box::new(str::to_owned),
         }
     }
 

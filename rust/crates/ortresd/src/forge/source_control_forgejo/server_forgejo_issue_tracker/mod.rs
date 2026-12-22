@@ -39,6 +39,8 @@ pub type ApiFuture =
 /// `ForgejoCli.api`.
 pub type Api = Arc<dyn Fn(ForgejoApiInput) -> ApiFuture + Send + Sync>;
 
+mod page;
+
 const KIND: &str = "forgejo";
 
 pub const CAPABILITIES: IssueCapabilities = IssueCapabilities {
@@ -786,7 +788,6 @@ mod tests {
         }
     }
 
-    /// The TS case also expects a null author avatar; `forgejo_actor` keeps the empty string.
     #[tokio::test]
     async fn joins_the_issue_timeline_and_conversation() {
         let api = tracker(|input| {
@@ -808,6 +809,7 @@ mod tests {
         let author = issue.summary.author.unwrap();
         assert_eq!(author.login, "octocat");
         assert_eq!(author.name.as_deref(), Some("Octo Cat"));
+        assert_eq!(author.avatar_url, None);
         assert_eq!(issue.summary.created_at, "2026-06-30T22:00:00.000Z");
         assert_eq!(issue.summary.labels[0].name, "bug");
         assert_eq!(issue.viewer.as_deref(), Some("julius"));

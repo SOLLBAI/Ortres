@@ -126,7 +126,7 @@ pub fn bound_provider_event_for_logging(event: &Value) -> Value {
 }
 
 /// The `{ write }` of an async rotating file sink.
-pub(crate) trait SinkWrite: Sync {
+pub(crate) trait SinkWrite: Send + Sync {
     fn write_chunk<'a>(
         &'a self,
         chunk: &'a [u8],
@@ -329,8 +329,9 @@ pub(crate) type MakeSink = dyn Fn(
         String,
     ) -> Pin<
         Box<
-            dyn Future<Output = Result<AsyncFileSink, Box<dyn std::error::Error + Send + Sync>>>
-                + Send,
+            dyn Future<
+                    Output = Result<Box<dyn SinkWrite>, Box<dyn std::error::Error + Send + Sync>>,
+                > + Send,
         >,
     > + Send
     + Sync;
@@ -383,16 +384,20 @@ pub(crate) async fn drain_pending(input: DrainInput<'_>, state: &mut StoreState)
         let Some(sink) = state.sinks.get(thread_segment) else {
             continue;
         };
-        let written =
-            write_batched_messages(sink, records, input.options.max_bytes, |written_records| {
+        let written = write_batched_messages(
+            sink.as_ref(),
+            records,
+            input.options.max_bytes,
+            |written_records| {
                 for record in written_records {
                     let current: &mut (i64, i64) =
                         attribution_by_stream.entry(record.stream).or_default();
                     current.0 += 1;
                     current.1 += record.bytes;
                 }
-            })
-            .await;
+            },
+        )
+        .await;
         if let Err(cause) = written {
             state.sinks.shift_remove(thread_segment);
             failures.push(FileOperationFailure {

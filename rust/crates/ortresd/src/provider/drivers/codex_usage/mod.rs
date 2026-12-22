@@ -4,9 +4,8 @@
 //! the rollout parser, with the part 2 helpers the parser calls (`noteMalformedRecord`,
 //! `codexAttribution`, `codexRequestRecord`, `codexSpeed`).
 
-use std::sync::LazyLock;
+mod date_parse;
 
-use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
@@ -347,30 +346,9 @@ fn is_fork_copy(state: &mut CodexScanState, timestamp_ms: i64) -> bool {
     false
 }
 
-/// `parseTimestampMs` for the ISO forms `Date.parse` specifies, from the date on. The other forms
-/// V8 also reads count as invalid.
+/// `parseTimestampMs`.
 fn parse_timestamp_ms(value: Option<&Value>) -> Option<i64> {
-    static ISO_DATE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-        Regex::new(
-            r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-5][0-9](\.[0-9]{1,9})?)?(Z|[+-][0-9]{2}:[0-9]{2})?)?$",
-        )
-        .ok()
-    });
-    let text = value?.as_str()?;
-    let parts = ISO_DATE.as_ref()?.captures(text)?;
-    let timestamp = if parts.get(4).is_some() {
-        text.parse::<jiff::Timestamp>().ok()?
-    } else {
-        // A date alone is UTC, and a time without an offset is local.
-        let zone = if parts.get(1).is_some() {
-            jiff::tz::TimeZone::system()
-        } else {
-            jiff::tz::TimeZone::UTC
-        };
-        let date = text.parse::<jiff::civil::DateTime>().ok()?;
-        zone.to_timestamp(date).ok()?
-    };
-    Some(timestamp.as_millisecond())
+    date_parse::date_parse(value?.as_str()?)
 }
 
 /// `parseCodexLine`. Identified request-ledger entries report spending independently of context
@@ -1724,12 +1702,12 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_iso_timestamps_date_parse_specifies() {
+    fn reads_timestamps_as_date_parse_does() {
         let read = |text: &str| parse_timestamp_ms(Some(&json!(text)));
         assert_eq!(read("1970-01-01T00:00:01.5Z"), Some(1500));
         assert_eq!(read("1970-01-01T01:00+01:00"), Some(0));
         assert_eq!(read("1970-01-02"), Some(86_400_000));
-        assert_eq!(read("1970-02-30T00:00:00Z"), None);
+        assert_eq!(read("Thu, 01 Jan 1970 00:00:01 GMT"), Some(1000));
         assert_eq!(read("invalid"), None);
         assert_eq!(parse_timestamp_ms(Some(&json!(5))), None);
     }

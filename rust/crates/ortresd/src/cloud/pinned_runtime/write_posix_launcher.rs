@@ -26,6 +26,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use super::{PINNED_RUNTIME_DIR, pinned_runtime_versions_dir};
+use crate::cloud::published_archive::{
+    PINNED_RUNTIME_LAUNCHERS_FILE, launcher_records, parse_posix_launcher_script,
+    posix_launcher_script,
+};
 use crate::cloud::service_protocol::is_exact_service_version;
 
 type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -45,8 +49,6 @@ type StatMtimeMs = Arc<dyn Fn(&str) -> BoxFuture<Option<i64>> + Send + Sync>;
 type RunProcess =
     Arc<dyn Fn(String, Vec<String>) -> StringResultFuture<ProcessRunOutput> + Send + Sync>;
 
-/// `PINNED_RUNTIME_LAUNCHERS_FILE` (part 1 carried locally, #2305).
-pub const PINNED_RUNTIME_LAUNCHERS_FILE: &str = "launchers.txt";
 /// `PINNED_RUNTIME_PRUNED_PREFIX` (part 1 carried locally, #2305).
 pub const PINNED_RUNTIME_PRUNED_PREFIX: &str = ".pruned-";
 /// `PINNED_RUNTIME_STAGING_PREFIX` (part 1 carried locally, #2305).
@@ -55,11 +57,6 @@ pub const PINNED_RUNTIME_STAGING_PREFIX: &str = ".staging-";
 pub const SERVICE_STATE_FILE: &str = "service-state.json";
 /// `PINNED_RUNTIME_PRUNE_GRACE` (part 1 carried locally, #2305).
 pub const PINNED_RUNTIME_PRUNE_GRACE: std::time::Duration = std::time::Duration::from_secs(3600);
-
-/// `posixLauncherScript` (part 1 carried locally, #2305).
-pub fn posix_launcher_script(executable: &str) -> String {
-    format!("#!/bin/sh\nexec '{executable}' \"$@\"\n")
-}
 
 /// Filesystem slice for launcher writes/target discovery.
 pub struct LauncherFsDeps {
@@ -88,13 +85,20 @@ pub async fn write_posix_launcher(
     exclusive: bool,
 ) -> Result<(), String> {
     let staging = (deps.make_temp_file)(dirname_of(launcher).to_string(), ".t3-").await?;
-    (deps.write_file_string)(staging.clone(), posix_launcher_script(executable)).await?;
-    (deps.chmod)(&staging, 0o755).await?;
-    if exclusive {
-        (deps.link)(staging, launcher.to_string()).await
-    } else {
-        (deps.rename)(staging, launcher.to_string()).await
+    let written = async {
+        (deps.write_file_string)(staging.clone(), posix_launcher_script(executable)).await?;
+        (deps.chmod)(&staging, 0o755).await?;
+        if exclusive {
+            (deps.link)(staging.clone(), launcher.to_string()).await
+        } else {
+            (deps.rename)(staging.clone(), launcher.to_string()).await
+        }
     }
+    .await;
+    if exclusive || written.is_err() {
+        let _ = (deps.remove)(staging, false).await;
+    }
+    written
 }
 
 fn dirname_of(path: &str) -> &str {
@@ -158,8 +162,8 @@ pub async fn shell_launcher_targets(deps: &LauncherFsDeps, base_dir: &str) -> Ve
         .unwrap_or_default();
     let recorded: Vec<String> = recorded_text
         .lines()
-        .map(|line| line.trim().to_string())
-        .filter(|line| !line.is_empty())
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_string)
         .collect();
 
     let mut found_dirs: Vec<String> = vec![
@@ -246,21 +250,11 @@ pub async fn shell_launcher_targets(deps: &LauncherFsDeps, base_dir: &str) -> Ve
         }
     }
     if !unrecorded.is_empty() {
-        let append = format!(
-            "{}{}",
-            if recorded.is_empty() { "" } else { "\n" },
-            unrecorded.join("\n")
-        );
-        let _ = (deps.read_file_string)(launchers_file.clone()).await;
         let existing = (deps.read_file_string)(launchers_file.clone())
             .await
             .unwrap_or_default();
-        let content = if existing.is_empty() {
-            append.trim_start_matches('\n').to_string()
-        } else {
-            format!("{existing}{append}")
-        };
-        let _ = (deps.write_file_string)(launchers_file.clone(), content).await;
+        let content = format!("{existing}{}", launcher_records(&unrecorded));
+        let _ = (deps.write_file_string)(launchers_file, content).await;
     }
     targets
 }
@@ -296,15 +290,12 @@ pub async fn read_posix_launcher_target(deps: &LauncherFsDeps, launcher: &str) -
     posix_launcher_target(&raw)
 }
 
+/// Only a launcher Ortres wrote names a target; any other script is left alone.
 pub fn posix_launcher_target(raw: &str) -> Option<String> {
-    // The launcher script execs its target; take the quoted executable path.
-    let exec_at = raw.find("exec ")?;
-    let rest = raw[exec_at + 5..].trim_start();
-    if let Some(quoted) = rest.strip_prefix('\'') {
-        let end = quoted.find('\'')?;
-        return Some(quoted[..end].to_string());
+    if raw.len() > 4096 {
+        return None;
     }
-    rest.split_whitespace().next().map(str::to_string)
+    parse_posix_launcher_script(raw)
 }
 
 /// Process slice for `runningExecutables`.
@@ -675,15 +666,42 @@ mod tests {
     async fn write_posix_launcher_creates_executable_and_exclusive_fails() {
         let directory = tempfile::tempdir().expect("tempdir");
         let deps = fs_deps(directory.path());
-        let launcher = directory.path().join("t3");
-        write_posix_launcher(&deps, &launcher.to_string_lossy(), "/opt/t3", false)
+        let launcher = format!("{}/t3", directory.path().to_string_lossy());
+        write_posix_launcher(&deps, &launcher, "/opt/t3", false)
             .await
             .expect("write");
         let body = std::fs::read_to_string(&launcher).expect("read");
         assert!(body.contains("/opt/t3"), "{body}");
         // Exclusive link onto an existing file fails.
-        let error = write_posix_launcher(&deps, &launcher.to_string_lossy(), "/opt/t3", true).await;
+        let error = write_posix_launcher(&deps, &launcher, "/opt/t3", true).await;
         assert!(error.is_err(), "exclusive onto existing must fail");
+        let second = format!("{}/t3-second", directory.path().to_string_lossy());
+        write_posix_launcher(&deps, &second, "/opt/t3", true)
+            .await
+            .expect("exclusive write");
+        let mut names: Vec<_> = std::fs::read_dir(directory.path())
+            .expect("list")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["t3", "t3-second"]);
+    }
+
+    #[tokio::test]
+    async fn write_posix_launcher_quotes_apostrophes() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let deps = fs_deps(directory.path());
+        let launcher = format!("{}/t3", directory.path().to_string_lossy());
+        write_posix_launcher(&deps, &launcher, "/opt/it's/t3", false)
+            .await
+            .expect("write");
+        let body = std::fs::read_to_string(&launcher).expect("read");
+        assert_eq!(body, "#!/bin/sh\nexec '/opt/it'\\''s/t3' \"$@\"\n");
+        assert_eq!(
+            posix_launcher_target(&body).as_deref(),
+            Some("/opt/it's/t3")
+        );
+        assert_eq!(PINNED_RUNTIME_LAUNCHERS_FILE, "launchers");
     }
 
     #[tokio::test]

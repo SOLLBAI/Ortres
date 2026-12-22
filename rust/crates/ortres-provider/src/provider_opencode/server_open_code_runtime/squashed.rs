@@ -14,8 +14,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::resolve_open_code_variant::{
-    ChildProcessSpawner, CreateOpenCodeSdkClientInput, CreateOpencodeClientFn, OpenCodeRuntime,
-    OpenCodeServerProcess, ResolveSpawnCommandFn, StartOpenCodeServerProcessInput,
+    ChildProcessSpawner, CreateOpenCodeSdkClientInput, CreateOpencodeClientFn,
+    HostChildProcessSpawner, OpenCodeRuntime, OpenCodeServerProcess, ResolveSpawnCommandFn,
+    StartOpenCodeServerProcessInput, host_resolve_spawn_command,
 };
 use super::{OpenCodeRuntimeError, resolve_open_code_server_password};
 use crate::provider_opencode::server_open_code_runtime_environment::ProcessEnv;
@@ -26,6 +27,7 @@ use crate::provider_opencode::server_open_code_runtime_execution::{
 use crate::provider_opencode::server_open_code_runtime_inventory::{
     OpenCodeInventory, SdkCallFn, load_open_code_skills,
 };
+use crate::provider_opencode::server_open_code_sdk_client::create_opencode_client;
 use crate::provider_opencode::server_open_code_server_ledger::OpenCodeServerLedger;
 
 /// The input of `connectToOpenCodeServer`.
@@ -179,17 +181,34 @@ pub fn layer(
     }
 }
 
+/// `layer` over this host's processes, with the real SDK client.
+pub fn layer_live(
+    server_ledger: OpenCodeServerLedger,
+    agent_scope: Arc<dyn AgentScopeShape>,
+) -> OpenCodeRuntime {
+    layer(
+        Arc::new(HostChildProcessSpawner),
+        server_ledger,
+        agent_scope,
+        host_resolve_spawn_command(),
+        Arc::new(|config| create_opencode_client(&config)),
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use ortres_shared::agent_scope::AgentScope;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
-    use super::super::resolve_open_code_variant::lock;
     use super::super::resolve_open_code_variant::tests::{
         Script, ready_script, runtime, start_input,
     };
+    use super::super::resolve_open_code_variant::{RunOpenCodeCommandInput, lock};
     use super::*;
+    use crate::provider_opencode::server_open_code_sdk_client::tests::SdkServer;
+    use crate::provider_opencode::server_open_code_server_ledger::layer_test;
 
     fn exits(stderr: &str) -> Script {
         Script {
@@ -282,6 +301,163 @@ mod tests {
         let empty: SdkCallFn = Arc::new(|_, _| Box::pin(async { Ok(json!({})) }));
         let error = runtime.load_open_code_inventory(&empty).await.unwrap_err();
         assert_eq!(error.detail, "OpenCode provider list was empty.");
+    }
+
+    fn live() -> OpenCodeRuntime {
+        layer_live(layer_test(), Arc::new(AgentScope))
+    }
+
+    #[tokio::test]
+    async fn drops_pending_sdk_requests_when_inventory_loading_is_interrupted() {
+        let runtime = live();
+        let mut server = SdkServer::start(|_| None).await;
+        let client = server.client("/workspace/project");
+        let inventory =
+            tokio::spawn(async move { runtime.load_open_code_inventory(&client).await.is_ok() });
+        let mut started = Vec::new();
+        for _ in 0..4 {
+            started.push(server.started.recv().await.unwrap().path);
+        }
+        inventory.abort();
+        let mut dropped = Vec::new();
+        for _ in 0..4 {
+            dropped.push(server.dropped.recv().await.unwrap());
+        }
+        started.sort();
+        dropped.sort();
+        assert_eq!(dropped, ["/agent", "/command", "/provider", "/skill"]);
+        assert_eq!(started, dropped);
+    }
+
+    #[tokio::test]
+    async fn discovers_directory_scoped_commands_without_retaining_prompt_templates() {
+        let mut server = SdkServer::start(|request| {
+            Some(match request.path.as_str() {
+                "/provider" => json!({ "connected": ["openai"], "all": [], "default": {} }),
+                "/command" => json!([{
+                    "name": "review",
+                    "description": "Review changes",
+                    "source": "command",
+                    "hints": ["$ARGUMENTS"],
+                    "template": "private native template",
+                }]),
+                _ => json!([]),
+            })
+        })
+        .await;
+        let client = server.client("/workspace/project");
+        let inventory = live().load_open_code_inventory(&client).await.unwrap();
+        let commands = inventory.commands.unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].name, "review");
+        assert_eq!(commands[0].description.as_deref(), Some("Review changes"));
+        assert_eq!(commands[0].source.as_deref(), Some("command"));
+        assert_eq!(commands[0].hints, ["$ARGUMENTS"]);
+        assert!(!format!("{commands:?}").contains("private native template"));
+        loop {
+            let request = server.started.recv().await.unwrap();
+            if request.path == "/command" {
+                assert_eq!(request.query, "directory=%2Fworkspace%2Fproject");
+                break;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn keeps_provider_inventory_when_agent_discovery_fails() {
+        let client: SdkCallFn = Arc::new(|operation, _| {
+            Box::pin(async move {
+                match operation {
+                    "provider.list" => Ok(json!({
+                        "data": { "connected": ["openai"], "all": [], "default": {} }
+                    })),
+                    "app.agents" => Err(OpenCodeRuntimeError::new(
+                        operation,
+                        "agents endpoint unavailable",
+                    )),
+                    _ => Ok(json!({ "data": [] })),
+                }
+            })
+        });
+        let inventory = live().load_open_code_inventory(&client).await.unwrap();
+        assert_eq!(inventory.provider_list["connected"], json!(["openai"]));
+        assert!(inventory.agents.is_empty() && inventory.skills.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn gives_a_server_started_without_a_configured_password_a_generated_one() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("opencode");
+        let received = dir.path().join("received");
+        let script = format!(
+            "#!/bin/sh\nprintf %s \"$OPENCODE_SERVER_PASSWORD\" > \"{}\"\necho \"opencode server listening on http://127.0.0.1:4096\"\n",
+            received.display()
+        );
+        std::fs::write(&binary, script).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let server = live()
+            .start_open_code_server_process(&StartOpenCodeServerProcessInput {
+                binary_path: binary.to_str().unwrap().to_owned(),
+                directory: dir.path().to_str().unwrap().to_owned(),
+                port: Some(4096),
+                environment: Some(
+                    [
+                        ("PATH".to_owned(), std::env::var("PATH").ok()),
+                        ("OPENCODE_SERVER_PASSWORD".to_owned(), Some(String::new())),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+                verify: Some(Arc::new(|_| Box::pin(async { Ok("1.0.0".to_owned()) }))),
+                ..StartOpenCodeServerProcessInput::default()
+            })
+            .await
+            .unwrap();
+        let password = server.server_password.clone().unwrap();
+        assert_eq!(password.len(), 43);
+        assert!(
+            password
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        );
+        assert_eq!(std::fs::read_to_string(received).unwrap(), password);
+        server.close().await;
+    }
+
+    #[tokio::test]
+    async fn runs_a_real_command_and_reports_a_missing_one() {
+        let (binary_path, args) = if cfg!(windows) {
+            (
+                "cmd.exe",
+                vec!["/d", "/c", "echo out& echo err 1>&2& exit 4"],
+            )
+        } else {
+            ("/bin/sh", vec!["-c", "echo out; echo err >&2; exit 4"])
+        };
+        let input = RunOpenCodeCommandInput {
+            binary_path: binary_path.to_owned(),
+            args: args.into_iter().map(str::to_owned).collect(),
+            ..RunOpenCodeCommandInput::default()
+        };
+        let result = live().run_open_code_command(&input).await.unwrap();
+        assert_eq!(result.stdout.trim(), "out");
+        assert_eq!(result.stderr.trim(), "err");
+        assert_eq!(result.code, 4);
+        let missing = RunOpenCodeCommandInput {
+            binary_path: "ortres-no-such-command".to_owned(),
+            ..RunOpenCodeCommandInput::default()
+        };
+        let error = live().run_open_code_command(&missing).await.unwrap_err();
+        assert!(
+            error
+                .detail
+                .ends_with("spawn ortres-no-such-command ENOENT"),
+            "{}",
+            error.detail
+        );
     }
 
     #[test]

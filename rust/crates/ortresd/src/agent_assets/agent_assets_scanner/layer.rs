@@ -1,16 +1,19 @@
 #![allow(dead_code)]
 //! Port of `apps/server/src/agentAssets/AgentAssetsScanner.ts` lines 639–779.
-//!
-//! NOT PORTED: `layer` (`makeLayer()`, an Effect layer). Marketplace installs
-//! (`readMarketplaceMcpInstallations`, `marketplaceInstallationAppliesToSession`) are not in Rust yet,
-//! so `read_library_mcp_server_selection` takes the already-resolved installation per server name.
-//! `platform` replaces `HostProcess.Platform.defaultValue()`.
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Arc;
 
+use ortres_shared::host_process;
+use ortres_shared::js_text::js_trim;
 use serde_json::{Value, json};
 
+use super::is_offered_skill_directory::{AgentAssetsScanner, ProjectStoreShells};
+use super::marketplace_mcp_scope::{
+    MarketplaceMcpSessionScope, marketplace_installation_applies_to_session,
+    read_marketplace_mcp_installations,
+};
 use super::{
     AgentAssetOrigin, AgentAssetSkill, js_string, read_file_or_null, scan_skill_directory,
 };
@@ -19,6 +22,11 @@ use super::{
 const LIBRARY_SOURCE: &str = "Ortres library";
 /// `MCP_FILE_NAME`
 const MCP_FILE_NAME: &str = "mcp.json";
+
+/// `layer`: the scanner over the user's own folders and the environment's projects.
+pub async fn layer(database_path: String) -> AgentAssetsScanner {
+    AgentAssetsScanner::make(None, None, Arc::new(ProjectStoreShells { database_path })).await
+}
 
 /// A `Record<string, string>` (`stringRecord`), kept in the file's key order.
 pub type StringRecord = Vec<(String, String)>;
@@ -80,20 +88,20 @@ pub struct LibraryMcpServerSelection {
     pub disallowed_tools: Vec<String>,
 }
 
-/// A Marketplace installation as `readLibraryMcpServerSelection` reads it: whether it applies to
-/// the session's scope, and the tools it turns off.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MarketplaceInstallationForSession {
-    pub applies_to_session: bool,
-    pub disabled_tools: Vec<String>,
-}
-
-/// `readLibraryMcpServerSelection`. `installation_for` yields the Marketplace installation of a
-/// server name, if it has one.
+/// `readLibraryMcpServerSelection`: the shared library's enabled MCP servers, filtered to what the
+/// Marketplace allows this session. A server scoped to another project or agent is left out, and
+/// its turned-off tools are named so the harness can block them.
 pub async fn read_library_mcp_server_selection(
     library_directory: &Path,
+    session_scope: Option<&MarketplaceMcpSessionScope>,
+) -> LibraryMcpServerSelection {
+    read_selection_on(host_process::platform(), library_directory, session_scope).await
+}
+
+async fn read_selection_on(
     platform: &str,
-    installation_for: impl Fn(&str) -> Option<MarketplaceInstallationForSession>,
+    library_directory: &Path,
+    session_scope: Option<&MarketplaceMcpSessionScope>,
 ) -> LibraryMcpServerSelection {
     let empty = LibraryMcpServerSelection::default();
     let Some(contents) = read_file_or_null(&library_directory.join(MCP_FILE_NAME)).await else {
@@ -105,6 +113,8 @@ pub async fn read_library_mcp_server_selection(
     let Some(record) = parsed.as_object() else {
         return empty;
     };
+    let installations =
+        read_marketplace_mcp_installations(&library_directory.to_string_lossy()).await;
     let mut selection = LibraryMcpServerSelection::default();
     let mut names: HashSet<String> = HashSet::new();
     for group in [
@@ -125,11 +135,11 @@ pub async fn read_library_mcp_server_selection(
             if entry.get("disabled").and_then(Value::as_bool) == Some(true) {
                 continue;
             }
-            if let Some(installation) = installation_for(name) {
-                if !installation.applies_to_session {
+            if let Some(installation) = installations.get(name) {
+                if !marketplace_installation_applies_to_session(installation, session_scope) {
                     continue;
                 }
-                for tool in installation.disabled_tools {
+                for tool in &installation.disabled_tools {
                     selection
                         .disallowed_tools
                         .push(format!("mcp__{name}__{tool}"));
@@ -140,10 +150,10 @@ pub async fn read_library_mcp_server_selection(
             let url = entry
                 .get("url")
                 .and_then(Value::as_str)
-                .map(str::trim)
+                .map(js_trim)
                 .unwrap_or("");
             let command = entry.get("command").and_then(Value::as_str);
-            if let Some(command) = command.filter(|command| !command.trim().is_empty()) {
+            if let Some(command) = command.filter(|command| !js_trim(command).is_empty()) {
                 let args = match entry.get("args").and_then(Value::as_array) {
                     Some(items) => items.iter().map(js_string).collect(),
                     None => Vec::new(),
@@ -276,34 +286,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reads_enabled_servers_and_skips_disabled_and_out_of_scope_ones() {
+    async fn reads_every_group_and_skips_disabled_servers() {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(
             directory.path().join(MCP_FILE_NAME),
             r#"{"mcpServers":{
-                "local":{"command":"node","args":["s.js"],"env":{"K":"v"}},
+                "local":{"command":"npx","args":["s.js", 1],"env":{"K":"v"}},
                 "off":{"command":"node","disabled":true},
-                "scoped":{"url":" https://example.com/mcp ","headers":{"H":"x"}},
+                "web":{"url":" https://example.com/mcp ","headers":{"H":"x"}},
                 "other":{"url":"https://other.example/sse","transport":"sse"}
             },"servers":{"local":{"url":"https://ignored"}}}"#,
         )
         .unwrap();
-        let selection = read_library_mcp_server_selection(directory.path(), "linux", |name| {
-            (name == "scoped").then(|| MarketplaceInstallationForSession {
-                applies_to_session: false,
-                disabled_tools: vec![],
-            })
-        })
-        .await;
+        let selection = read_selection_on("win32", directory.path(), None).await;
         assert_eq!(
             selection.servers,
             vec![
                 (
                     "local".to_string(),
                     LibraryMcpServerConfig::Stdio {
-                        command: "node".to_string(),
-                        args: vec!["s.js".to_string()],
+                        command: "cmd.exe".to_string(),
+                        args: ["/c", "npx", "s.js", "1"].map(str::to_string).to_vec(),
                         env: Some(vec![("K".to_string(), "v".to_string())]),
+                    }
+                ),
+                (
+                    "web".to_string(),
+                    LibraryMcpServerConfig::Remote {
+                        kind: "http",
+                        url: "https://example.com/mcp".to_string(),
+                        headers: Some(vec![("H".to_string(), "x".to_string())]),
                     }
                 ),
                 (
@@ -319,35 +331,158 @@ mod tests {
         assert!(selection.disallowed_tools.is_empty());
     }
 
-    #[tokio::test]
-    async fn disabled_tools_of_an_applying_installation_are_named() {
-        let directory = tempfile::tempdir().unwrap();
+    /// `libraryWith` and `mcpInstallation`: one Marketplace record for `github`.
+    fn library_with(overrides: Value) -> tempfile::TempDir {
+        let library = tempfile::tempdir().unwrap();
+        let mut installation = json!({
+            "itemId": "mcp:github",
+            "enabled": true,
+            "scope": "global",
+            "projectIds": [],
+            "agentIds": [],
+            "tools": [],
+        });
+        installation
+            .as_object_mut()
+            .unwrap()
+            .extend(overrides.as_object().unwrap().clone());
         std::fs::write(
-            directory.path().join(MCP_FILE_NAME),
-            r#"{"mcpServers":{"web":{"url":"https://example.com"}}}"#,
+            library.path().join(MCP_FILE_NAME),
+            json!({
+                "mcpServers": {
+                    "github": { "command": "node", "args": ["github.js"] },
+                    "handmade": { "url": "https://handmade.example/mcp" },
+                },
+            })
+            .to_string(),
         )
         .unwrap();
-        let selection = read_library_mcp_server_selection(directory.path(), "linux", |_| {
-            Some(MarketplaceInstallationForSession {
-                applies_to_session: true,
-                disabled_tools: vec!["search".to_string()],
-            })
-        })
-        .await;
-        assert_eq!(
+        std::fs::write(
+            library.path().join("marketplace-state.json"),
+            json!({ "version": 1, "installations": { "mcp:github": installation } }).to_string(),
+        )
+        .unwrap();
+        library
+    }
+
+    fn project(id: &str) -> MarketplaceMcpSessionScope {
+        MarketplaceMcpSessionScope {
+            project_id: Some(id.to_string()),
+            ..Default::default()
+        }
+    }
+
+    async fn select(
+        library: &tempfile::TempDir,
+        scope: MarketplaceMcpSessionScope,
+    ) -> (Vec<String>, Vec<String>) {
+        let selection = read_library_mcp_server_selection(library.path(), Some(&scope)).await;
+        (
+            selection
+                .servers
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect(),
             selection.disallowed_tools,
-            vec!["mcp__web__search".to_string()]
-        );
+        )
+    }
+
+    #[tokio::test]
+    async fn names_the_tools_the_marketplace_turned_off() {
+        let library = library_with(json!({
+            "tools": [
+                { "name": "create_issue", "enabled": false },
+                { "name": "list_issues", "enabled": true },
+            ],
+        }));
+        let (servers, disallowed_tools) = select(&library, project("project-b")).await;
+        assert_eq!(servers, vec!["github", "handmade"]);
+        assert_eq!(disallowed_tools, vec!["mcp__github__create_issue"]);
+    }
+
+    #[tokio::test]
+    async fn leaves_out_a_server_scoped_to_another_project() {
+        let library = library_with(json!({ "scope": "project", "projectIds": ["project-a"] }));
+        let (in_scope, _) = select(&library, project("project-a")).await;
+        let (out_of_scope, disallowed_tools) = select(&library, project("project-b")).await;
+        assert_eq!(in_scope, vec!["github", "handmade"]);
+        assert_eq!(out_of_scope, vec!["handmade"]);
+        assert!(disallowed_tools.is_empty());
+    }
+
+    #[tokio::test]
+    async fn leaves_out_a_server_scoped_to_another_agent() {
+        let library = library_with(json!({ "scope": "agent", "agentIds": ["provider-a"] }));
+        let provider = |id: &str| MarketplaceMcpSessionScope {
+            provider_instance_id: Some(id.to_string()),
+            ..Default::default()
+        };
+        let profile = MarketplaceMcpSessionScope {
+            agent_profile_id: Some("provider-a".to_string()),
+            ..Default::default()
+        };
+        let (matching, _) = select(&library, provider("provider-a")).await;
+        let (other, _) = select(&library, provider("provider-b")).await;
+        let (by_profile, _) = select(&library, profile).await;
+        assert_eq!(matching, vec!["github", "handmade"]);
+        assert_eq!(other, vec!["handmade"]);
+        assert_eq!(by_profile, vec!["github", "handmade"]);
+    }
+
+    #[tokio::test]
+    async fn leaves_out_a_disabled_installation_and_keeps_servers_with_no_record() {
+        let library = library_with(json!({ "enabled": false }));
+        let (servers, _) = select(&library, project("project-a")).await;
+        assert_eq!(servers, vec!["handmade"]);
     }
 
     #[tokio::test]
     async fn a_missing_or_invalid_file_gives_an_empty_selection() {
         let directory = tempfile::tempdir().unwrap();
-        let empty = read_library_mcp_server_selection(directory.path(), "linux", |_| None).await;
+        let empty = read_library_mcp_server_selection(directory.path(), None).await;
         assert_eq!(empty, LibraryMcpServerSelection::default());
         std::fs::write(directory.path().join(MCP_FILE_NAME), "not json").unwrap();
-        let invalid = read_library_mcp_server_selection(directory.path(), "linux", |_| None).await;
+        let invalid = read_library_mcp_server_selection(directory.path(), None).await;
         assert_eq!(invalid, LibraryMcpServerSelection::default());
+    }
+
+    #[tokio::test]
+    async fn offers_the_library_as_a_claude_plugin_that_names_its_skills() {
+        let library = tempfile::tempdir().unwrap();
+        for (folder, name) in [("alpha", "Alpha"), ("beta", "Beta")] {
+            let skill = library.path().join("skills").join(folder);
+            std::fs::create_dir_all(&skill).unwrap();
+            std::fs::write(
+                skill.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: {name} skill\n---\n"),
+            )
+            .unwrap();
+        }
+        let plugin = ensure_library_claude_plugin(library.path()).await.unwrap();
+        assert_eq!(plugin.directory, library.path().to_string_lossy());
+        let skills: Vec<_> = plugin
+            .skills
+            .iter()
+            .map(|skill| {
+                (
+                    skill.slug.as_str(),
+                    skill.name.as_str(),
+                    skill.description.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            skills,
+            vec![
+                ("alpha", "Alpha", Some("Alpha skill")),
+                ("beta", "Beta", Some("Beta skill"))
+            ]
+        );
+        assert_eq!(
+            std::fs::read_to_string(library.path().join(".claude-plugin").join("plugin.json"))
+                .unwrap(),
+            "{\n  \"name\": \"shared-library\",\n  \"description\": \"Skills shared with every harness from the app library.\",\n  \"version\": \"1.0.0\"\n}\n"
+        );
     }
 
     #[tokio::test]

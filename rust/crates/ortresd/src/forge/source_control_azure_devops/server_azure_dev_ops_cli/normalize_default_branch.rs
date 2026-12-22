@@ -1,5 +1,5 @@
 //! Port of `packages/source-control-azure-devops/src/server/AzureDevOpsCli.ts` lines 308–781
-//! (part 2), with `normalizeChangeRequestId` and `toAzureStatus` that only this part calls.
+//! (part 2), with `toAzureStatus` that only this part calls.
 //!
 //! `SourceControlHost.process.run` is the one host operation used, so the service takes it as a
 //! closure.
@@ -20,7 +20,7 @@ use super::{
     AzureDevOpsCliError, AzureDevOpsCommandContext, AzureDevOpsCommandFailedError,
     AzureDevOpsDecodeContext, AzureDevOpsPullRequestDecodeError,
     AzureDevOpsPullRequestListDecodeError, AzureDevOpsRepositoryCloneUrls,
-    AzureDevOpsRepositoryDecodeError, DEFAULT_TIMEOUT_MS, VcsError,
+    AzureDevOpsRepositoryDecodeError, DEFAULT_TIMEOUT_MS, VcsError, normalize_change_request_id,
 };
 use crate::forge::source_control_azure_devops::server_azure_dev_ops_pull_requests::{
     AzureDevOpsPullRequest, NormalizedAzureDevOpsPullRequestRecord, decode_single_json,
@@ -30,17 +30,6 @@ use crate::server_azure_cli_launcher::AzureCliInstall;
 use crate::server_source_control_host::{SourceControlProcessInput, SourceControlProcessOutput};
 use crate::server_source_control_provider::{SourceControlRefSelector, source_branch};
 use ortres_shared::js_text::js_trim;
-
-fn normalize_change_request_id(reference: &str) -> String {
-    let trimmed = js_trim(reference);
-    let trimmed = trimmed.strip_prefix('#').unwrap_or(trimmed);
-    regex::Regex::new(r"(?i)(?:pullrequest|pull-request|pull|_pulls?)/([0-9]+)(?:[^0-9].*)?$")
-        .ok()
-        .and_then(|pattern| pattern.captures(trimmed))
-        .and_then(|captures| captures.get(1))
-        .map_or(trimmed, |id| id.as_str())
-        .to_string()
-}
 
 /// `"open" | "closed" | "merged" | "all"`.
 fn to_azure_status(state: &str) -> &str {

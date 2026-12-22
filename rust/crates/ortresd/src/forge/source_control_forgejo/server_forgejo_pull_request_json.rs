@@ -174,13 +174,14 @@ pub struct PullRequestActor {
 
 pub fn forgejo_actor(user: Option<&ForgejoUser>) -> Option<PullRequestActor> {
     let user = user?;
-    if user.login.trim().is_empty() {
+    if user.login.is_empty() {
         return None;
     }
     Some(PullRequestActor {
         login: user.login.clone(),
-        name: user.full_name.clone(),
-        avatar_url: user.avatar_url.clone(),
+        // TS `|| null`: Forgejo sends "" for an unset full name.
+        name: user.full_name.clone().filter(|name| !name.is_empty()),
+        avatar_url: user.avatar_url.clone().filter(|url| !url.is_empty()),
     })
 }
 
@@ -783,6 +784,13 @@ mod tests {
             avatar_url: None,
         };
         assert!(forgejo_actor(Some(&empty_user)).is_none());
+        let unnamed = ForgejoUser {
+            login: "maria".to_string(),
+            full_name: Some(String::new()),
+            avatar_url: Some(String::new()),
+        };
+        let actor = forgejo_actor(Some(&unnamed)).unwrap();
+        assert_eq!((actor.name, actor.avatar_url), (None, None));
     }
 
     #[test]

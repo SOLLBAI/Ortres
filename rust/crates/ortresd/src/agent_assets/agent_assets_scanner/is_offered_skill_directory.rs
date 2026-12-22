@@ -1,7 +1,8 @@
 #![allow(dead_code)]
 //! Port of `apps/server/src/agentAssets/AgentAssetsScanner.ts` lines 316–638 (part 2).
 //!
-//! `makeLayer` is `AgentAssetsScanner::make`; the project store is an injected trait.
+//! `makeLayer` is `AgentAssetsScanner::make`; the project store is a trait, served by
+//! `ProjectStoreShells`.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -15,6 +16,9 @@ use serde_json::{Map, Value};
 use super::super::skill_library::{
     ImportInput, LibrarySkill, SKILL_FILE_NAME, import_library_skill, is_path_inside,
     library_skills_directory, list_library_skills, remove_library_skill, sync_skills_to_directory,
+};
+use super::marketplace_mcp_scope::{
+    forget_marketplace_mcp_installation, forget_marketplace_skill_installation,
 };
 use super::{
     AgentAssetsProjectRoot, AgentAssetsResult, AgentAssetsScanInput, MCP_FILE_NAME,
@@ -42,19 +46,41 @@ pub trait ProjectShells: Send + Sync {
     -> Pin<Box<dyn Future<Output = Vec<AgentAssetsProjectRoot>> + Send + '_>>;
 }
 
-/// `forgetMarketplaceSkillInstallation` / `forgetMarketplaceMcpInstallation`, which live in
-/// `ortres-provider`; ortresd does not depend on it.
-pub trait MarketplaceRecords: Send + Sync {
-    fn forget_skill<'a>(
-        &'a self,
-        library_directory: &'a str,
-        slug: &'a str,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
-    fn forget_mcp_server<'a>(
-        &'a self,
-        library_directory: &'a str,
-        name: &'a str,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+/// The projects of the environment's database. Opened for each read, so a database that does not
+/// exist yet lists nothing.
+pub struct ProjectStoreShells {
+    pub database_path: String,
+}
+
+impl ProjectShells for ProjectStoreShells {
+    fn list_shells(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = Vec<AgentAssetsProjectRoot>> + Send + '_>> {
+        let path = self.database_path.clone();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || read_project_roots(&path).unwrap_or_default())
+                .await
+                .unwrap_or_default()
+        })
+    }
+}
+
+fn read_project_roots(database_path: &str) -> rusqlite::Result<Vec<AgentAssetsProjectRoot>> {
+    let connection = rusqlite::Connection::open_with_flags(
+        database_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let mut statement = connection.prepare(
+        "SELECT workspace_root, title FROM projection_projects WHERE deleted_at IS NULL ORDER BY created_at ASC, project_id ASC",
+    )?;
+    statement
+        .query_map([], |row| {
+            Ok(AgentAssetsProjectRoot {
+                path: row.get(0)?,
+                title: row.get(1)?,
+            })
+        })?
+        .collect()
 }
 
 fn resolve(value: &str) -> PathBuf {
@@ -143,7 +169,6 @@ pub struct AgentAssetsScanner {
     home_directory: String,
     data_directory: String,
     project_store: Arc<dyn ProjectShells>,
-    marketplace: Arc<dyn MarketplaceRecords>,
 }
 
 impl AgentAssetsScanner {
@@ -151,7 +176,6 @@ impl AgentAssetsScanner {
         home_directory: Option<String>,
         data_directory: Option<String>,
         project_store: Arc<dyn ProjectShells>,
-        marketplace: Arc<dyn MarketplaceRecords>,
     ) -> Self {
         let home_directory =
             home_directory.unwrap_or_else(ortres_shared::host_process::home_directory);
@@ -167,7 +191,6 @@ impl AgentAssetsScanner {
             home_directory,
             data_directory,
             project_store,
-            marketplace,
         };
         // Link the library once at startup, then after every mutation below.
         scanner.sync_skills().await;
@@ -288,9 +311,7 @@ impl AgentAssetsScanner {
         // The folder is gone, so any Marketplace record for it is stale: drop it, or
         // Marketplace keeps showing the skill installed (and could later uninstall a
         // same-named skill the user adds themselves).
-        self.marketplace
-            .forget_skill(&self.library_directory(), &skill.name)
-            .await;
+        forget_marketplace_skill_installation(&self.library_directory(), &skill.name).await;
         Ok(self.scan(requested_roots).await)
     }
 
@@ -364,9 +385,7 @@ impl AgentAssetsScanner {
         self.edit_library_mcp_config(name, |_, _| None, false)
             .await?;
         // The entry is gone, so any Marketplace record for it is stale: drop it.
-        self.marketplace
-            .forget_mcp_server(&self.library_directory(), name)
-            .await;
+        forget_marketplace_mcp_installation(&self.library_directory(), name).await;
         Ok(self.scan(requested_roots).await)
     }
 
@@ -423,6 +442,10 @@ impl AgentAssetsScanner {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    use super::super::{AgentAssetOrigin, AgentAssetSkill};
     use super::*;
 
     struct Shells(Vec<AgentAssetsProjectRoot>);
@@ -435,132 +458,627 @@ mod tests {
         }
     }
 
-    struct NoRecords;
+    struct Roots {
+        temp: tempfile::TempDir,
+        home: PathBuf,
+        data: PathBuf,
+        project: PathBuf,
+    }
 
-    impl MarketplaceRecords for NoRecords {
-        fn forget_skill<'a>(
-            &'a self,
-            _library_directory: &'a str,
-            _slug: &'a str,
-        ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-            Box::pin(async {})
-        }
-
-        fn forget_mcp_server<'a>(
-            &'a self,
-            _library_directory: &'a str,
-            _name: &'a str,
-        ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-            Box::pin(async {})
+    fn roots() -> Roots {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        Roots {
+            data: home.join(".t3"),
+            home,
+            project,
+            temp,
         }
     }
 
-    fn write_skill(directory: &Path, name: &str) -> String {
-        let skill = directory.join(name);
-        std::fs::create_dir_all(&skill).expect("mkdir");
-        std::fs::write(
-            skill.join(SKILL_FILE_NAME),
-            format!("---\nname: {name}\ndescription: {name}\n---\n"),
-        )
-        .expect("write");
+    impl Roots {
+        /// `withScanner`, over projects titled "Project 1", "Project 2" and so on.
+        async fn scanner(&self, known: &[&str]) -> AgentAssetsScanner {
+            AgentAssetsScanner::make(
+                Some(path_to_string(&self.home)),
+                Some(path_to_string(&self.data)),
+                Arc::new(Shells(
+                    known
+                        .iter()
+                        .enumerate()
+                        .map(|(index, path)| project_root(path, &format!("Project {}", index + 1)))
+                        .collect(),
+                )),
+            )
+            .await
+        }
+
+        fn project(&self) -> String {
+            path_to_string(&self.project)
+        }
+
+        fn project_skills(&self) -> PathBuf {
+            self.project.join(".claude").join("skills")
+        }
+
+        async fn library_names(&self) -> Vec<String> {
+            list_library_skills(&path_to_string(&self.data))
+                .await
+                .into_iter()
+                .map(|skill| skill.name)
+                .collect()
+        }
+
+        fn library(&self) -> PathBuf {
+            self.data.join("library")
+        }
+    }
+
+    fn project_root(path: &str, title: &str) -> AgentAssetsProjectRoot {
+        AgentAssetsProjectRoot {
+            path: path.to_string(),
+            title: title.to_string(),
+        }
+    }
+
+    fn write_file(path: &Path, contents: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+
+    fn write_skill(directory: &Path, folder: &str, name: &str, description: &str) -> String {
+        let skill = directory.join(folder);
+        write_file(
+            &skill.join(SKILL_FILE_NAME),
+            &format!("---\nname: {name}\ndescription: {description}\n---\n"),
+        );
         path_to_string(&skill)
     }
 
-    struct Setup {
-        _temp: tempfile::TempDir,
-        project: AgentAssetsProjectRoot,
-        data: PathBuf,
-        scanner: AgentAssetsScanner,
+    fn read_json(path: &Path) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
-    async fn setup() -> Setup {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let project = AgentAssetsProjectRoot {
-            path: path_to_string(&temp.path().join("project")),
-            title: "Project".to_string(),
-        };
-        let data = temp.path().join("data");
-        let scanner = AgentAssetsScanner::make(
-            Some(path_to_string(&temp.path().join("home"))),
-            Some(path_to_string(&data)),
-            Arc::new(Shells(vec![project.clone()])),
-            Arc::new(NoRecords),
+    fn slugs(result: &AgentAssetsResult) -> Vec<&str> {
+        result
+            .skills
+            .iter()
+            .map(|skill| skill.slug.as_str())
+            .collect()
+    }
+
+    /// A local folder spelled as a network path, so the test never contacts a host.
+    fn network_spelling(root: &str) -> String {
+        if cfg!(windows) {
+            format!("\\\\?\\{root}")
+        } else {
+            format!("//{root}")
+        }
+    }
+
+    /// `makeProject`: a project folder whose `.mcp.json` names one server.
+    fn make_project(roots: &Roots, server_name: &str) -> String {
+        let root = roots.temp.path().join(format!("project-{server_name}"));
+        write_file(
+            &root.join(".mcp.json"),
+            &json!({ "mcpServers": { server_name: { "command": "node" } } }).to_string(),
+        );
+        path_to_string(&root)
+    }
+
+    async fn scan_projects(
+        roots: &Roots,
+        known: &[&str],
+        requested: &[AgentAssetsProjectRoot],
+    ) -> Vec<String> {
+        roots
+            .scanner(known)
+            .await
+            .scan(requested)
+            .await
+            .mcp_servers
+            .into_iter()
+            .filter(|server| server.origin == Some(AgentAssetOrigin::Project))
+            .map(|server| server.name)
+            .collect()
+    }
+
+    fn names_from(result: &AgentAssetsResult, origin: &AgentAssetOrigin) -> Vec<String> {
+        let mut names: Vec<String> = result
+            .skills
+            .iter()
+            .filter(|skill| skill.origin.as_ref() == Some(origin))
+            .map(|skill| skill.name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[tokio::test]
+    async fn scans_a_known_project_root_and_drops_a_path_the_environment_does_not_know() {
+        let roots = roots();
+        let known = make_project(&roots, "known");
+        let unknown = make_project(&roots, "unknown");
+        let names = scan_projects(
+            &roots,
+            &[&known],
+            &[
+                project_root(&format!("{known}{}", std::path::MAIN_SEPARATOR), "Known"),
+                project_root(&unknown, "Unknown"),
+            ],
         )
         .await;
-        Setup {
-            _temp: temp,
-            project,
-            data,
-            scanner,
+        assert_eq!(names, vec!["known"]);
+    }
+
+    #[tokio::test]
+    async fn lists_a_projects_skills_from_agents_and_claude_skills() {
+        let roots = roots();
+        write_skill(
+            &roots.project.join(".agents").join("skills"),
+            "agent-side",
+            "Agent side",
+            "a",
+        );
+        write_skill(&roots.project_skills(), "claude-side", "Claude side", "b");
+        let project = roots.project();
+        let result = roots
+            .scanner(&[&project])
+            .await
+            .scan(&[project_root(&project, "Project")])
+            .await;
+        assert_eq!(
+            names_from(&result, &AgentAssetOrigin::Project),
+            vec!["Agent side", "Claude side"]
+        );
+    }
+
+    #[tokio::test]
+    async fn drops_an_unknown_network_path_and_scans_a_project_on_one() {
+        let roots = roots();
+        let local = make_project(&roots, "local");
+        let made = network_spelling(&make_project(&roots, "made-up"));
+        let share = network_spelling(&make_project(&roots, "share"));
+        let names = scan_projects(
+            &roots,
+            &[&local, &share],
+            &[
+                project_root(&made, "Made up"),
+                project_root(&share, "Share"),
+            ],
+        )
+        .await;
+        assert_eq!(names, vec!["share"]);
+    }
+
+    #[tokio::test]
+    async fn lists_skills_and_mcp_servers_configured_directly_in_a_harness() {
+        let roots = roots();
+        let config = roots.home.join(".config");
+        write_skill(
+            &config.join("kilo").join("skills"),
+            "kilo-only",
+            "Kilo only",
+            "a",
+        );
+        write_skill(
+            &roots.home.join(".agents").join("skills"),
+            "find-skills",
+            "Find skills",
+            "b",
+        );
+        write_file(
+            &config.join("kilo").join("kilo.jsonc"),
+            "{\n  // harness server\n  \"mcpServers\": { \"forma\": { \"command\": [\"npx\", \"forma\"] } },\n}",
+        );
+        write_file(
+            &config.join("opencode").join("opencode.json"),
+            &json!({ "mcp": { "rea": { "type": "local", "command": ["rea"] } } }).to_string(),
+        );
+        let result = roots.scanner(&[]).await.scan(&[]).await;
+        assert_eq!(
+            names_from(&result, &AgentAssetOrigin::Harness),
+            vec!["Find skills", "Kilo only"]
+        );
+        let servers: Vec<(&str, &str)> = result
+            .mcp_servers
+            .iter()
+            .filter(|server| server.origin == Some(AgentAssetOrigin::Harness))
+            .map(|server| (server.name.as_str(), server.source.as_str()))
+            .collect();
+        assert_eq!(servers, vec![("forma", "Kilo Code"), ("rea", "OpenCode")]);
+    }
+
+    #[tokio::test]
+    async fn installs_a_skill_the_scanner_reported_for_a_registered_project() {
+        let roots = roots();
+        let skill = write_skill(&roots.project_skills(), "alpha", "Alpha", "a");
+        let result = roots
+            .scanner(&[&roots.project()])
+            .await
+            .install_skill(&format!("{skill}{}", std::path::MAIN_SEPARATOR), &[])
+            .await
+            .unwrap();
+        assert!(slugs(&result).contains(&"alpha"));
+        assert_eq!(roots.library_names().await, vec!["alpha"]);
+    }
+
+    #[tokio::test]
+    async fn copies_a_harness_skill_into_the_shared_library() {
+        let roots = roots();
+        let harness = roots.home.join(".config").join("kilo").join("skills");
+        let skill = write_skill(&harness, "kilo-only", "Kilo only", "a");
+        let result = roots
+            .scanner(&[])
+            .await
+            .install_skill(&skill, &[])
+            .await
+            .unwrap();
+        assert!(slugs(&result).contains(&"kilo-only"));
+        assert_eq!(roots.library_names().await, vec!["kilo-only"]);
+    }
+
+    #[tokio::test]
+    async fn returns_project_skills_and_mcp_servers_after_an_import_when_given_the_roots() {
+        let roots = roots();
+        let skill = write_skill(&roots.project_skills(), "alpha", "Alpha", "a");
+        write_file(
+            &roots.project.join(".mcp.json"),
+            &json!({ "mcpServers": { "local": { "command": "node" } } }).to_string(),
+        );
+        let project = roots.project();
+        let result = roots
+            .scanner(&[&project])
+            .await
+            .install_skill(&skill, &[project_root(&project, "Project 1")])
+            .await
+            .unwrap();
+        let skills: Vec<_> = result
+            .skills
+            .iter()
+            .map(|skill| (skill.slug.as_str(), skill.origin.clone()))
+            .collect();
+        assert_eq!(
+            skills,
+            vec![
+                ("alpha", Some(AgentAssetOrigin::Library)),
+                ("alpha", Some(AgentAssetOrigin::Project))
+            ]
+        );
+        let servers: Vec<_> = result
+            .mcp_servers
+            .iter()
+            .map(|server| (server.name.as_str(), server.origin.clone()))
+            .collect();
+        assert_eq!(servers, vec![("local", Some(AgentAssetOrigin::Project))]);
+    }
+
+    #[tokio::test]
+    async fn links_a_library_skill_into_the_agents_folder_for_every_harness() {
+        let roots = roots();
+        let skill = write_skill(&roots.project_skills(), "alpha", "Alpha", "a");
+        let project = roots.project();
+        roots
+            .scanner(&[&project])
+            .await
+            .install_skill(&skill, &[])
+            .await
+            .unwrap();
+        let linked = roots.home.join(".agents").join("skills").join("alpha");
+        assert!(std::fs::symlink_metadata(&linked).unwrap().is_symlink());
+        assert_eq!(
+            std::fs::canonicalize(&linked).unwrap(),
+            std::fs::canonicalize(roots.library().join("skills").join("alpha")).unwrap()
+        );
+        roots
+            .scanner(&[&project])
+            .await
+            .remove_skill("alpha", &[])
+            .await
+            .unwrap();
+        assert!(std::fs::symlink_metadata(&linked).is_err());
+    }
+
+    #[tokio::test]
+    async fn installs_a_project_skill_that_lives_on_a_network_share() {
+        let roots = roots();
+        write_skill(&roots.project_skills(), "shared", "Shared", "a");
+        let share = network_spelling(&roots.project());
+        let skill = Path::new(&share)
+            .join(".claude")
+            .join("skills")
+            .join("shared");
+        let result = roots
+            .scanner(&[&share])
+            .await
+            .install_skill(&path_to_string(&skill), &[])
+            .await
+            .unwrap();
+        assert!(slugs(&result).contains(&"shared"));
+    }
+
+    async fn refuses(roots: &Roots, known: &[&str], directory: &str) {
+        let refused = roots
+            .scanner(known)
+            .await
+            .install_skill(directory, &[])
+            .await;
+        assert_eq!(refused, Err(error(NOT_OFFERED)));
+        assert_eq!(roots.library_names().await, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn refuses_a_local_folder_the_environment_did_not_offer() {
+        let roots = roots();
+        let skill = write_skill(&roots.temp.path().join("loose"), "loose", "Loose", "a");
+        refuses(&roots, &[], &skill).await;
+    }
+
+    #[tokio::test]
+    async fn refuses_a_project_skill_entry_that_links_outside_the_project() {
+        use crate::antigravity_auth_support::rule_copies_json::{LinkType, create_link};
+        let roots = roots();
+        let target = write_skill(&roots.temp.path().join("else"), "private", "Private", "a");
+        std::fs::create_dir_all(roots.project_skills()).unwrap();
+        let entry = path_to_string(&roots.project_skills().join("private"));
+        create_link(&entry, &target, LinkType::Junction).unwrap();
+        refuses(&roots, &[&roots.project()], &entry).await;
+    }
+
+    #[tokio::test]
+    async fn refuses_a_network_folder_the_environment_did_not_offer() {
+        let roots = roots();
+        let loose = roots.temp.path().join("loose");
+        write_skill(&loose, "loose", "Loose", "a");
+        let made_up = network_spelling(&path_to_string(&loose));
+        let skill = path_to_string(&Path::new(&made_up).join("loose"));
+        refuses(&roots, &[], &skill).await;
+    }
+
+    #[tokio::test]
+    async fn refuses_a_folder_inside_a_project_but_outside_its_skills_directory() {
+        let roots = roots();
+        let skill = write_skill(&roots.project.join("docs"), "secret", "Secret", "a");
+        refuses(&roots, &[&roots.project()], &skill).await;
+    }
+
+    #[tokio::test]
+    async fn removes_a_library_skill_by_the_slug_the_scan_reports() {
+        let roots = roots();
+        let skill = write_skill(&roots.project_skills(), "alpha", "Alpha", "a");
+        let project = roots.project();
+        let installed = roots
+            .scanner(&[&project])
+            .await
+            .install_skill(&skill, &[])
+            .await
+            .unwrap();
+        assert!(slugs(&installed).contains(&"alpha"));
+        let result = roots
+            .scanner(&[&project])
+            .await
+            .remove_skill("alpha", &[])
+            .await
+            .unwrap();
+        assert!(!slugs(&result).contains(&"alpha"));
+        assert_eq!(roots.library_names().await, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn clears_the_marketplace_record_of_a_removed_skill() {
+        let roots = roots();
+        write_skill(
+            &roots.library().join("skills"),
+            "code-review",
+            "Code Review",
+            "a",
+        );
+        let state = roots.library().join("marketplace-state.json");
+        write_file(
+            &state,
+            &json!({
+                "version": 1,
+                "installations": {
+                    "skill:code-review": { "itemId": "skill:code-review", "version": "1.0.0" },
+                },
+            })
+            .to_string(),
+        );
+        roots
+            .scanner(&[])
+            .await
+            .remove_skill("code-review", &[])
+            .await
+            .unwrap();
+        assert_eq!(read_json(&state)["installations"], json!({}));
+        assert_eq!(roots.library_names().await, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn fails_to_remove_a_slug_that_is_not_in_the_library() {
+        let missing = roots()
+            .scanner(&[])
+            .await
+            .remove_skill("missing", &[])
+            .await;
+        assert_eq!(
+            missing,
+            Err(error(
+                "No skill named missing is in the app library. Refresh and try again."
+            ))
+        );
+    }
+
+    fn write_library_mcp(roots: &Roots) -> PathBuf {
+        let path = roots.library().join(MCP_FILE_NAME);
+        write_file(
+            &path,
+            &json!({
+                "mcpServers": {
+                    "sequential-thinking": {
+                        "command": "npx",
+                        "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"],
+                    },
+                    "memory": {
+                        "command": "npx",
+                        "args": ["-y", "@modelcontextprotocol/server-memory"],
+                    },
+                },
+            })
+            .to_string(),
+        );
+        path
+    }
+
+    #[tokio::test]
+    async fn removes_a_library_mcp_server_and_clears_its_marketplace_record() {
+        let roots = roots();
+        let mcp_path = write_library_mcp(&roots);
+        let state = roots.library().join("marketplace-state.json");
+        write_file(
+            &state,
+            &json!({
+                "version": 1,
+                "installations": {
+                    "mcp:sequential-thinking": {
+                        "itemId": "mcp:sequential-thinking",
+                        "version": "1.0.0",
+                    },
+                },
+            })
+            .to_string(),
+        );
+        let result = roots
+            .scanner(&[])
+            .await
+            .remove_mcp_server("sequential-thinking", &[])
+            .await
+            .unwrap();
+        let names: Vec<&str> = result
+            .mcp_servers
+            .iter()
+            .map(|server| server.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["memory"]);
+        let written = read_json(&mcp_path);
+        let keys: Vec<&String> = written["mcpServers"].as_object().unwrap().keys().collect();
+        assert_eq!(keys, vec!["memory"]);
+        assert_eq!(read_json(&state)["installations"], json!({}));
+    }
+
+    #[tokio::test]
+    async fn fails_when_the_server_is_not_in_the_library_file() {
+        let roots = roots();
+        write_library_mcp(&roots);
+        let missing = roots
+            .scanner(&[])
+            .await
+            .remove_mcp_server("missing", &[])
+            .await;
+        assert_eq!(
+            missing,
+            Err(error(
+                "No MCP server named missing is in the app library. Refresh and try again."
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn toggles_the_disabled_flag_in_the_library_mcp_file() {
+        let roots = roots();
+        write_library_mcp(&roots);
+        for enabled in [false, true] {
+            let result = roots
+                .scanner(&[])
+                .await
+                .set_mcp_server_enabled("memory", enabled, &[])
+                .await
+                .unwrap();
+            let memory = result
+                .mcp_servers
+                .iter()
+                .find(|server| server.name == "memory")
+                .unwrap();
+            assert_eq!(memory.disabled, !enabled);
         }
     }
 
     #[tokio::test]
-    async fn installs_offered_skills_and_refuses_others() {
-        let setup = setup().await;
-        let root = Path::new(&setup.project.path);
-        let offered = write_skill(&root.join(".claude").join("skills"), "deploy");
-        let outside = write_skill(&root.join("elsewhere"), "other");
-        let refused = setup.scanner.install_skill(&outside, &[]).await;
-        assert_eq!(refused.map(|_| ()), Err(error(NOT_OFFERED)));
-        let result = setup
-            .scanner
-            .install_skill(&offered, std::slice::from_ref(&setup.project))
+    async fn replaces_a_library_skill_with_an_edited_project_folder() {
+        let roots = roots();
+        let project = roots.project();
+        let skill = write_skill(&roots.project_skills(), "alpha", "Alpha", "First version");
+        roots
+            .scanner(&[&project])
             .await
-            .expect("install");
-        let slugs: Vec<&str> = result
-            .skills
-            .iter()
-            .map(|skill| skill.slug.as_str())
-            .collect();
-        assert!(slugs.iter().filter(|slug| **slug == "deploy").count() >= 2);
-
-        let removed = setup
-            .scanner
-            .remove_skill("deploy", &[])
+            .install_skill(&skill, &[])
             .await
-            .expect("remove");
-        assert!(removed.skills.is_empty());
-        let missing = setup.scanner.remove_skill("deploy", &[]).await;
+            .unwrap();
+        write_skill(&roots.project_skills(), "alpha", "Alpha", "Second version");
+        let result = roots
+            .scanner(&[&project])
+            .await
+            .update_skill("alpha", &skill, &[])
+            .await
+            .unwrap();
+        let updated: Option<&AgentAssetSkill> =
+            result.skills.iter().find(|skill| skill.slug == "alpha");
         assert_eq!(
-            missing.map(|_| ()),
+            updated.and_then(|skill| skill.description.as_deref()),
+            Some("Second version")
+        );
+        assert_eq!(roots.library_names().await, vec!["alpha"]);
+        let copied = roots
+            .library()
+            .join("skills")
+            .join("alpha")
+            .join(SKILL_FILE_NAME);
+        assert!(
+            std::fs::read_to_string(copied)
+                .unwrap()
+                .contains("Second version")
+        );
+    }
+
+    #[tokio::test]
+    async fn refuses_to_update_an_unknown_slug() {
+        let roots = roots();
+        let skill = write_skill(&roots.project_skills(), "alpha", "Alpha", "a");
+        let missing = roots
+            .scanner(&[&roots.project()])
+            .await
+            .update_skill("missing", &skill, &[])
+            .await;
+        assert_eq!(
+            missing,
             Err(error(
-                "No skill named deploy is in the app library. Refresh and try again."
+                "No skill named missing is in the app library. Refresh and try again."
             ))
         );
     }
 
     #[tokio::test]
-    async fn edits_the_library_mcp_file() {
-        let setup = setup().await;
-        let library = setup.data.join("library");
-        std::fs::create_dir_all(&library).expect("mkdir");
-        let file = library.join(MCP_FILE_NAME);
-        std::fs::write(&file, r#"{"mcpServers":{"docs":{"command":"docs"}}}"#).expect("write");
-        setup
-            .scanner
-            .set_mcp_server_enabled("docs", false, &[])
-            .await
-            .expect("disable");
+    async fn the_project_store_lists_the_projects_that_are_not_deleted() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = ProjectStoreShells {
+            database_path: path_to_string(&temp.path().join("state.sqlite")),
+        };
+        assert_eq!(store.list_shells().await, Vec::new());
+        rusqlite::Connection::open(&store.database_path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE projection_projects (project_id TEXT, title TEXT, workspace_root TEXT, created_at TEXT, deleted_at TEXT);
+                 INSERT INTO projection_projects VALUES ('b', 'Second', '/b', '2026-01-02', NULL);
+                 INSERT INTO projection_projects VALUES ('a', 'First', '/a', '2026-01-01', NULL);
+                 INSERT INTO projection_projects VALUES ('c', 'Gone', '/c', '2026-01-03', '2026-01-04');",
+            )
+            .unwrap();
         assert_eq!(
-            std::fs::read_to_string(&file).expect("read"),
-            r#"{"mcpServers":{"docs":{"command":"docs","disabled":true}}}"#
-        );
-        let missing = setup.scanner.remove_mcp_server("nope", &[]).await;
-        assert_eq!(
-            missing.map(|_| ()),
-            Err(error(
-                "No MCP server named nope is in the app library. Refresh and try again."
-            ))
-        );
-        setup
-            .scanner
-            .remove_mcp_server("docs", &[])
-            .await
-            .expect("remove");
-        assert_eq!(
-            std::fs::read_to_string(&file).expect("read"),
-            r#"{"mcpServers":{}}"#
+            store.list_shells().await,
+            vec![project_root("/a", "First"), project_root("/b", "Second")]
         );
     }
 }

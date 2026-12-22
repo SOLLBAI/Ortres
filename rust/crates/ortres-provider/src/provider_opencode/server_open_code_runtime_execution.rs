@@ -12,6 +12,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ortres_shared::js_text::js_trim;
 use serde_json::{Value, json};
 
 use crate::provider_opencode::server_open_code_runtime::{
@@ -254,13 +255,11 @@ pub enum ConnectPlan {
 }
 
 pub fn plan_connect(server_url: Option<&str>, server_password: Option<&str>) -> ConnectPlan {
-    let trimmed = server_url.map(str::trim).filter(|url| !url.is_empty());
+    let trimmed = server_url.map(js_trim).filter(|url| !url.is_empty());
     match trimmed {
         Some(url) => ConnectPlan::External {
             url: url.to_string(),
-            server_password: server_password
-                .filter(|password| !password.is_empty())
-                .map(str::to_string),
+            server_password: server_password.map(str::to_string),
         },
         None => ConnectPlan::Managed,
     }
@@ -497,10 +496,10 @@ mod tests {
         assert_eq!(plan_connect(Some("  "), None), ConnectPlan::Managed);
         assert_eq!(plan_connect(None, None), ConnectPlan::Managed);
         assert_eq!(
-            plan_connect(Some("http://x"), Some("")),
+            plan_connect(Some("\u{feff}http://x"), Some("")),
             ConnectPlan::External {
                 url: "http://x".to_string(),
-                server_password: None
+                server_password: Some(String::new())
             }
         );
     }

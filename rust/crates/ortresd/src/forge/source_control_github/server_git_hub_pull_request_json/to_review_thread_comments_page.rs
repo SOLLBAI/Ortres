@@ -9,15 +9,15 @@ use serde::{Deserialize, Serialize};
 
 use super::to_pull_request_activity_page::{ThreadCommentNode, ViewerLogin, to_thread_comment};
 use super::{
-    ActorFields, Connection, LabelNode, NodeId, PullRequestResult, ReviewRequestNode,
-    connection_cursor, nodes_of,
+    ActorFields, Connection, GitHubViewerAccess, LabelNode, NodeId, PullRequestResult,
+    ReviewRequestNode, connection_cursor, nodes_of, review_events,
 };
 use crate::server_pull_request_provider::provider_diff_file_contents::{
-    PullRequestLabelCandidate, PullRequestLabelCandidateList, PullRequestReviewerCandidate,
-    PullRequestReviewerCandidateList,
+    PullRequestLabelCandidate, PullRequestLabelCandidateList, PullRequestReferenceCandidate,
+    PullRequestReviewerCandidate, PullRequestReviewerCandidateList,
 };
 use crate::server_pull_request_provider::{
-    PullRequestLabel, PullRequestMergeCapabilities, PullRequestThreadComment,
+    PullRequestActor, PullRequestLabel, PullRequestMergeCapabilities, PullRequestThreadComment,
 };
 use crate::server_pull_request_utils::trim_optional_string as trimmed;
 
@@ -358,6 +358,244 @@ pub fn to_repository_labels(result: &RepositoryLabelsResult) -> Option<GitHubRep
             })
             .collect(),
         truncated: has_next_page(repository.labels.as_ref()),
+    })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PageFlag {
+    #[serde(rename = "hasNextPage")]
+    pub has_next_page: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MentionableUsers {
+    pub page_info: PageFlag,
+    pub nodes: Option<Vec<Option<ActorFields>>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthorsRepository {
+    pub mentionable_users: MentionableUsers,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RepositoryAuthorsResult {
+    pub repository: Option<AuthorsRepository>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GitHubRepositoryAuthors {
+    pub items: Vec<PullRequestActor>,
+    pub truncated: bool,
+}
+
+/// `toRepositoryAuthors`.
+pub fn to_repository_authors(result: &RepositoryAuthorsResult) -> Option<GitHubRepositoryAuthors> {
+    let users = &result.repository.as_ref()?.mentionable_users;
+    Some(GitHubRepositoryAuthors {
+        items: users
+            .nodes
+            .iter()
+            .flatten()
+            .flatten()
+            .filter_map(|node| {
+                Some(PullRequestActor {
+                    is_bot: None,
+                    login: trimmed(node.login.as_deref())?,
+                    name: trimmed(node.name.as_deref()),
+                    avatar_url: trimmed(node.avatar_url.as_deref()),
+                })
+            })
+            .collect(),
+        truncated: users.page_info.has_next_page,
+    })
+}
+
+/// The `search` string for `to_repository_references`; a numeric query searches recent items.
+pub fn reference_search_query(repository: &str, query: Option<&str>) -> String {
+    let text = query.map_or("", js_trim);
+    let mut parts = vec![format!("repo:{repository}")];
+    if !text.is_empty() && !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        parts.push(format!("in:title {}", search_phrase(text)));
+    }
+    parts.push("sort:updated-desc".to_owned());
+    parts.join(" ")
+}
+
+/// Quote user text so GitHub cannot interpret it as qualifiers that widen the listing.
+pub fn search_phrase(query: &str) -> String {
+    format!("\"{}\"", query.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferenceNode {
+    #[serde(rename = "__typename")]
+    pub typename: String,
+    pub number: Option<i64>,
+    pub title: Option<String>,
+    pub issue_state: Option<String>,
+    pub pull_request_state: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferenceSearch {
+    pub page_info: PageFlag,
+    pub nodes: Option<Vec<Option<ReferenceNode>>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferencesRepository {
+    pub issue_or_pull_request: Option<ReferenceNode>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RepositoryReferencesResult {
+    pub search: ReferenceSearch,
+    pub repository: Option<ReferencesRepository>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GitHubRepositoryReferences {
+    pub items: Vec<PullRequestReferenceCandidate>,
+    pub truncated: bool,
+}
+
+fn to_reference_candidate(node: &ReferenceNode) -> Option<PullRequestReferenceCandidate> {
+    let (kind, state) = match node.typename.as_str() {
+        "Issue" => (
+            "issue",
+            if node.issue_state.as_deref() == Some("OPEN") {
+                "open"
+            } else {
+                "closed"
+            },
+        ),
+        "PullRequest" => (
+            "change-request",
+            match node.pull_request_state.as_deref() {
+                Some("OPEN") => "open",
+                Some("MERGED") => "merged",
+                _ => "closed",
+            },
+        ),
+        _ => return None,
+    };
+    let number = node.number?;
+    Some(PullRequestReferenceCandidate {
+        reference: format!("#{number}"),
+        kind: kind.to_owned(),
+        number,
+        title: node.title.clone()?,
+        state: state.to_owned(),
+    })
+}
+
+/// `toRepositoryReferences`.
+pub fn to_repository_references(result: &RepositoryReferencesResult) -> GitHubRepositoryReferences {
+    let exact = result
+        .repository
+        .as_ref()
+        .and_then(|repository| repository.issue_or_pull_request.as_ref());
+    GitHubRepositoryReferences {
+        items: exact
+            .into_iter()
+            .chain(result.search.nodes.iter().flatten().flatten())
+            .filter_map(to_reference_candidate)
+            .collect(),
+        truncated: result.search.page_info.has_next_page,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LabelRequest {
+    pub labels: Vec<String>,
+}
+
+/// `buildLabelRequest`.
+pub fn build_label_request(labels: &[String]) -> LabelRequest {
+    LabelRequest {
+        labels: labels.to_vec(),
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionHeadRepository {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub viewer_permission: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionPullRequest {
+    pub viewer_can_update: bool,
+    pub viewer_did_author: bool,
+    pub head_repository: Option<PermissionHeadRepository>,
+}
+
+/// Every setting is required: a missing one fails the read rather than defaulting open.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRepository {
+    pub merge_commit_allowed: bool,
+    pub squash_merge_allowed: bool,
+    pub rebase_merge_allowed: bool,
+    pub auto_merge_allowed: bool,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub viewer_permission: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub pull_request: Option<PermissionPullRequest>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ViewerPermissionsResult {
+    pub repository: Option<PermissionRepository>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GitHubViewerPermissions {
+    pub viewer_access: GitHubViewerAccess,
+    pub repository_access: GitHubRepositoryAccess,
+}
+
+/// `toViewerPermissions`.
+pub fn to_viewer_permissions(result: &ViewerPermissionsResult) -> Option<GitHubViewerPermissions> {
+    let repository = result.repository.as_ref()?;
+    let pr = repository.pull_request.as_ref();
+    let viewer_permission = repository.viewer_permission.as_deref();
+    let can_write = to_can_write(Some(viewer_permission));
+    let (can_update, did_author) = review_events::to_pull_request_viewer_fields(
+        pr.map(|pr| pr.viewer_can_update),
+        pr.map(|pr| pr.viewer_did_author),
+    );
+    Some(GitHubViewerPermissions {
+        viewer_access: GitHubViewerAccess {
+            can_write,
+            can_delete_branch: Some(to_can_write(
+                pr.and_then(|pr| pr.head_repository.as_ref())
+                    .map(|head| head.viewer_permission.as_deref()),
+            )),
+            can_triage: to_can_triage(Some(viewer_permission)),
+            can_update,
+            did_author,
+            can_update_branch: None,
+            can_merge_now: None,
+        },
+        repository_access: GitHubRepositoryAccess {
+            merge_capabilities: PullRequestMergeCapabilities {
+                merge: repository.merge_commit_allowed,
+                squash: repository.squash_merge_allowed,
+                rebase: repository.rebase_merge_allowed,
+                fast_forward: None,
+            },
+            auto_merge_allowed: repository.auto_merge_allowed,
+            can_write,
+        },
     })
 }
 

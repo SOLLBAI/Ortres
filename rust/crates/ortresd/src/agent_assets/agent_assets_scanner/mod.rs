@@ -5,6 +5,9 @@
 
 pub mod is_offered_skill_directory;
 pub mod layer;
+// The TS module lives in `provider-core`, whose crate ortresd does not depend on.
+#[path = "../../../../ortres-provider/src/provider_core/server_mcp_scope.rs"]
+pub mod marketplace_mcp_scope;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

@@ -364,6 +364,30 @@ pub(super) fn discover_plugin_skill_roots(
     environment: &HashMap<String, String>,
     home: &str,
 ) -> Vec<ClaudeSkillRoot> {
+    discover_plugin_skill_roots_with(
+        config_dir_path,
+        cwd,
+        enabled_plugins,
+        inline_plugin_names,
+        synced_bucket,
+        environment,
+        home,
+        &find_plugin_repository_root,
+    )
+}
+
+/// `discoverPluginSkillRoots`, with the repository lookup passed in.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn discover_plugin_skill_roots_with(
+    config_dir_path: &str,
+    cwd: Option<&str>,
+    enabled_plugins: &HashMap<String, bool>,
+    inline_plugin_names: &HashSet<String>,
+    synced_bucket: Option<&str>,
+    environment: &HashMap<String, String>,
+    home: &str,
+    find_root: &dyn Fn(&str) -> Option<String>,
+) -> Vec<ClaudeSkillRoot> {
     let base = cwd.unwrap_or(".");
     let plugins_path = match environment
         .get("CLAUDE_CODE_PLUGIN_CACHE_DIR")
@@ -385,7 +409,7 @@ pub(super) fn discover_plugin_skill_roots(
     let mut project_repository_roots: HashMap<PathBuf, Option<String>> = HashMap::new();
     let repository_root = workspace
         .as_ref()
-        .and_then(|workspace| find_plugin_repository_root(&path_string(workspace)));
+        .and_then(|workspace| find_root(&path_string(workspace)));
 
     for (key, entries) in installed.unwrap_or_default() {
         if enabled_plugins.get(&key) != Some(&true) {
@@ -409,7 +433,7 @@ pub(super) fn discover_plugin_skill_roots(
                 repository_root.is_some()
                     && *project_repository_roots
                         .entry(project_path.clone())
-                        .or_insert_with(|| find_plugin_repository_root(&path_string(&project_path)))
+                        .or_insert_with(|| find_root(&path_string(&project_path)))
                         == repository_root
             })
             .collect();

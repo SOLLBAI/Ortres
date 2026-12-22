@@ -768,7 +768,7 @@ async fn with_configured_npm_version_lookup(
                 .and_then(|stdout| decode_npm_view_version(js_trim(&stdout)));
             let version = non_empty_string(value.as_deref());
             if version.is_none() {
-                eprintln!("Configured npm version lookup failed");
+                eprintln!("Configured npm version lookup failed packageName={package_name}");
             }
             version
         })

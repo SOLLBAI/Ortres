@@ -2,14 +2,15 @@
 //! Port of `packages/provider-core/src/server/maintenanceResolver.ts` lines 1388–1578 (part 5).
 
 use std::convert::Infallible;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use futures::FutureExt as _;
+use futures::future::WeakShared;
 use ortres_types::server::{
     ServerProvider, ServerProviderVersionAdvisory, ServerProviderVersionAdvisoryStatus,
 };
 use serde_json::Value;
-use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use super::is_win_get_claude_command_path::{BoxFuture, ResolvedMaintenance};
@@ -23,30 +24,62 @@ use crate::provider_core::server_provider_latest_versions::ProviderLatestVersion
 use crate::provider_failure::encode_uri_component;
 
 type Resolve = dyn Fn() -> BoxFuture<ResolvedMaintenance> + Send + Sync;
+type Run = BoxFuture<Arc<ResolvedMaintenance>>;
 
 /// One cached resolution, shared by concurrent callers.
 pub struct CachedProviderMaintenanceResolution {
     resolve: Box<Resolve>,
-    cache: Mutex<Option<(Instant, Arc<ResolvedMaintenance>)>>,
+    state: Mutex<CacheState>,
+}
+
+#[derive(Default)]
+struct CacheState {
+    runs: u64,
+    entry: Option<CacheEntry>,
+}
+
+enum CacheEntry {
+    /// Held weakly: the run ends with its last caller, and the next caller starts another.
+    Running(u64, WeakShared<Run>),
+    Resolved(Instant, Arc<ResolvedMaintenance>),
 }
 
 impl CachedProviderMaintenanceResolution {
-    // `ResolvedMaintenance` is not `Sync` while `LookupLatestVersion` is only `Send`.
-    #[allow(clippy::arc_with_non_send_sync)]
+    fn state(&self) -> MutexGuard<'_, CacheState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `fresh` starts its own resolution instead of joining the one already running.
     pub async fn get(&self, fresh: bool) -> Arc<ResolvedMaintenance> {
-        let mut cache = self.cache.lock().await;
-        if !fresh
-            && let Some((expires_at, value)) = cache.as_ref()
-            && Instant::now() < *expires_at
-        {
-            return value.clone();
+        let (id, run) = {
+            let mut state = self.state();
+            let running = match &state.entry {
+                Some(CacheEntry::Resolved(expires_at, value))
+                    if !fresh && Instant::now() < *expires_at =>
+                {
+                    return value.clone();
+                }
+                Some(CacheEntry::Running(id, run)) if !fresh => run.upgrade().map(|run| (*id, run)),
+                _ => None,
+            };
+            running.unwrap_or_else(|| {
+                let resolution = (self.resolve)();
+                let run: Run = Box::pin(async move { Arc::new(resolution.await) });
+                let run = run.shared();
+                state.runs += 1;
+                let id = state.runs;
+                state.entry = run.downgrade().map(|run| CacheEntry::Running(id, run));
+                (id, run)
+            })
+        };
+        let value = run.await;
+        let mut state = self.state();
+        if matches!(&state.entry, Some(CacheEntry::Running(current, _)) if *current == id) {
+            state.entry = Some(CacheEntry::Resolved(
+                Instant::now() + MAINTENANCE_CAPABILITIES_CACHE_TTL,
+                value.clone(),
+            ));
         }
-        *cache = None;
-        let value = Arc::new((self.resolve)().await);
-        *cache = Some((
-            Instant::now() + MAINTENANCE_CAPABILITIES_CACHE_TTL,
-            value.clone(),
-        ));
         value
     }
 }
@@ -56,7 +89,7 @@ pub fn make_cached_provider_maintenance_resolution(
 ) -> CachedProviderMaintenanceResolution {
     CachedProviderMaintenanceResolution {
         resolve: Box::new(resolve),
-        cache: Mutex::new(None),
+        state: Mutex::default(),
     }
 }
 
@@ -141,6 +174,11 @@ pub fn create_provider_version_advisory(
 /// The `HttpClient` service: one GET returning status and body.
 pub trait RegistryClient: Send + Sync {
     fn get(&self, url: String, accept: &'static str) -> BoxFuture<Result<(u16, String), String>>;
+
+    /// How long one request may take, its body included.
+    fn deadline(&self) -> Duration {
+        Duration::from_millis(LATEST_VERSION_TIMEOUT_MS)
+    }
 }
 
 impl RegistryClient for reqwest::Client {
@@ -164,13 +202,11 @@ async fn fetch_npm_latest_version(
         encode_uri_component(&package_name)
     );
     // The deadline covers the body too: headers can arrive before the JSON stalls.
-    let (status, body) = tokio::time::timeout(
-        Duration::from_millis(LATEST_VERSION_TIMEOUT_MS),
-        client.get(url, "application/json"),
-    )
-    .await
-    .ok()?
-    .ok()?;
+    let (status, body) =
+        tokio::time::timeout(client.deadline(), client.get(url, "application/json"))
+            .await
+            .ok()?
+            .ok()?;
     if !(200..300).contains(&status) {
         return None;
     }

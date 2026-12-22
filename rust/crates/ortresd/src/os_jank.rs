@@ -11,14 +11,17 @@ use futures::StreamExt;
 use ortres_shared::js_text::js_trim;
 use ortres_shared::shell::is_command_available::{resolve_windows_environment, set_windows_path};
 use ortres_shared::shell::windows_environment_value_command::{
-    LoginShellReadOptions, extract_environment_values, merge_path_values,
-    read_environment_from_login_shell,
+    CommandAvailability, LoginShellReadOptions, WindowsShellEnvironment,
+    extract_environment_values, merge_path_values, read_environment_from_login_shell,
 };
 use ortres_shared::shell::{
     CommandAvailabilityOptions, ExecFileOptions, ExecFileSyncLike, WindowsEnvironmentProbeOptions,
+    build_environment_capture_command, exec_file_sync, list_login_shell_candidates,
+    merge_path_entries, read_path_from_launchctl, read_user_home_directory,
 };
 use serde_json::Value;
 
+use crate::process::node_child_process_spawner::{NodeChildProcessSpawner, StdioOption};
 use crate::process_runner::ChildProcessSpawner;
 
 pub use ortres_paths::expand_home_path;
@@ -89,8 +92,7 @@ fn apply_login_shell_environment(
             .filter(|value| !value.is_empty())
     };
     let shell_path = shell_environment.get("PATH").map(String::as_str);
-    // On POSIX, `mergePathEntries` and `mergePathValues` are the same.
-    let merged_path = merge_path_values(
+    let merged_path = merge_path_entries(
         shell_path.or(fallback_path),
         env.get("PATH").map(String::as_str),
         platform,
@@ -126,8 +128,6 @@ pub struct FixPathServices<'a> {
     pub resolve_home_dir: &'a dyn Fn() -> Result<String, String>,
     /// `listLoginShellCandidates(platform, shell)`.
     pub list_login_shell_candidates: &'a dyn Fn(&str, Option<&str>) -> Vec<String>,
-    /// `readPathFromLaunchctl()`.
-    pub read_path_from_launchctl: &'a dyn Fn() -> Option<String>,
     /// `execFileSync`; a run past its timeout fails with `ErrorKind::TimedOut`.
     pub exec_file: Arc<ExecFileSyncLike>,
     /// `WindowsShellEnvironment`.
@@ -135,6 +135,22 @@ pub struct FixPathServices<'a> {
         &'a dyn Fn(&[String], Option<&WindowsEnvironmentProbeOptions>) -> Environment,
     /// `CommandAvailability`.
     pub is_command_available: &'a dyn Fn(&str, Option<CommandAvailabilityOptions>) -> bool,
+}
+
+impl FixPathServices<'_> {
+    /// What the running server uses.
+    pub fn live() -> Self {
+        Self {
+            platform: ortres_shared::host_process::platform(),
+            resolve_home_dir: &read_user_home_directory,
+            list_login_shell_candidates: &list_login_shell_candidates,
+            exec_file: Arc::new(exec_file_sync),
+            read_windows_environment: &|names, options| {
+                WindowsShellEnvironment::default_value()(names, options)
+            },
+            is_command_available: CommandAvailability::default_value(),
+        }
+    }
 }
 
 /// `hydratePosixPath`.
@@ -182,7 +198,7 @@ fn hydrate_posix_path(env: &mut Environment, services: &FixPathServices<'_>) {
     }
 
     let launchctl_path = if platform == "darwin" && !has_path(&shell_environment) {
-        (services.read_path_from_launchctl)()
+        read_path_from_launchctl(&*services.exec_file)
     } else {
         None
     };
@@ -250,6 +266,7 @@ pub fn fix_path(
 async fn read_login_shell_output(
     shell: &str,
     command: String,
+    env: &Environment,
     spawner: &dyn ChildProcessSpawner,
 ) -> Option<Result<String, Value>> {
     let read = async {
@@ -258,8 +275,8 @@ async fn read_login_shell_output(
                 shell.to_owned(),
                 vec!["-ilc".to_owned(), command],
                 None,
-                None,
-                true,
+                Some(env.clone()),
+                false,
                 false,
                 // A profile that traps SIGTERM would otherwise hold the scope open
                 // past the timeout while cleanup waits for the exit.
@@ -289,9 +306,22 @@ pub struct RefreshPathServices<'a> {
     pub platform: &'a str,
     /// `listLoginShellCandidates(platform, shell)`.
     pub list_login_shell_candidates: &'a (dyn Fn(&str, Option<&str>) -> Vec<String> + Sync),
-    /// `buildEnvironmentCaptureCommand(shell, names)`.
-    pub build_environment_capture_command: &'a (dyn Fn(&str, &[String]) -> String + Sync),
+    /// Ignores stdin and stderr.
     pub spawner: &'a dyn ChildProcessSpawner,
+}
+
+impl RefreshPathServices<'_> {
+    /// What the running server uses.
+    pub fn live() -> Self {
+        Self {
+            platform: ortres_shared::host_process::platform(),
+            list_login_shell_candidates: &list_login_shell_candidates,
+            spawner: &NodeChildProcessSpawner {
+                stdin: StdioOption::Ignore,
+                stderr: StdioOption::Ignore,
+            },
+        }
+    }
 }
 
 /// `refreshPathFromLoginShell`. Runs even when the desktop prepared the environment: that capture
@@ -311,8 +341,11 @@ pub async fn refresh_path_from_login_shell(
         return;
     };
     let names = login_shell_env_names();
-    let command = (services.build_environment_capture_command)(shell, &names);
-    let output = match read_login_shell_output(shell, command, services.spawner).await {
+    let output = match build_environment_capture_command(shell, &names) {
+        Ok(command) => read_login_shell_output(shell, command, env, services.spawner).await,
+        Err(error) => Some(Err(Value::String(error))),
+    };
+    let output = match output {
         Some(Ok(output)) => output,
         Some(Err(cause)) => {
             tracing::warn!(%cause, "Failed to read PATH from login shell {shell}.");
@@ -436,7 +469,6 @@ mod tests {
             platform,
             resolve_home_dir: &|| Ok("/home/me".to_owned()),
             list_login_shell_candidates: &candidates,
-            read_path_from_launchctl: &|| None,
             exec_file: Arc::new(exec_file),
             read_windows_environment: &|_, _| environment(&[("PATH", "C:\\Tools")]),
             is_command_available: &|_, _| true,
@@ -445,10 +477,26 @@ mod tests {
     }
 
     #[test]
-    fn hydrates_a_blank_home_from_the_user_account() {
+    fn hydrates_home_independently_of_a_blank_process_home() {
+        // The account's entry, never `HOME`, so a blank one in this process changes nothing.
+        let home = read_user_home_directory().unwrap();
+        assert!(std::path::Path::new(&home).is_absolute());
         let mut env = environment(&[("HOME", " ")]);
-        hydrate_posix_home(&mut env, || Ok("/home/me".to_owned())).unwrap();
-        assert_eq!(env["HOME"], "/home/me");
+        hydrate_posix_home(&mut env, read_user_home_directory).unwrap();
+        assert_eq!(env["HOME"], home);
+    }
+
+    #[test]
+    fn asks_launchctl_when_no_login_shell_prints_a_path_on_macos() {
+        let mut env = environment(&[("SHELL", "/bin/zsh"), ("PATH", "/usr/bin")]);
+        fix(&mut env, "darwin", |file, _, _| {
+            Ok(if file == "/bin/launchctl" {
+                "/opt/homebrew/bin\n".to_owned()
+            } else {
+                String::new()
+            })
+        });
+        assert_eq!(env["PATH"], "/opt/homebrew/bin:/usr/bin");
     }
 
     #[test]
@@ -599,7 +647,9 @@ mod tests {
             _: u64,
         ) -> BoxFuture<'static, Result<Arc<dyn ChildProcessHandle>, Value>> {
             assert_eq!(command, "/bin/zsh");
-            assert_eq!(args, ["-ilc", "capture"]);
+            let names = login_shell_env_names();
+            let capture = build_environment_capture_command("/bin/zsh", &names).unwrap();
+            assert_eq!(args, ["-ilc", &capture]);
             let child = self.0.clone();
             Box::pin(async move {
                 let (stdout, exit_code) = child.ok_or_else(|| json!("ENOENT"))?;
@@ -622,7 +672,6 @@ mod tests {
             let services = RefreshPathServices {
                 platform: "linux",
                 list_login_shell_candidates: &candidates,
-                build_environment_capture_command: &|_, _| "capture".to_owned(),
                 spawner: &Spawner(child),
             };
             refresh_path_from_login_shell(&mut env, &services).await;

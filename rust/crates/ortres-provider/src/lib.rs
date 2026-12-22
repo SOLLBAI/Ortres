@@ -60,6 +60,7 @@ pub mod grok_usage;
 pub mod kiro_cli;
 pub mod mcp_tool_presentation;
 pub mod muse;
+pub mod node_child_process;
 pub mod opencode_usage;
 pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
@@ -254,6 +255,8 @@ mod provider_opencode {
     pub mod server_open_code_runtime_inventory;
     #[path = "server_open_code_runtime_permissions.rs"]
     pub mod server_open_code_runtime_permissions;
+    #[path = "server_open_code_sdk_client.rs"]
+    pub mod server_open_code_sdk_client;
     pub mod server_open_code_server_ledger;
     #[path = "server_open_code_server_owner.rs"]
     pub mod server_open_code_server_owner;

@@ -55,19 +55,19 @@ impl<A, E> Scan<A, E> {
     }
 }
 
-trait Clock: Send + Sync {
+pub(crate) trait Clock: Send + Sync {
     /// `Clock.monotonicTimeNanos`.
     fn now_nanos(&self) -> u128;
     /// Resolves when `Clock.sleep` reaches `deadline_nanos`.
     fn sleep_until(&self, deadline_nanos: u128) -> BoxFuture<()>;
 }
 
-struct TokioClock {
+pub(crate) struct TokioClock {
     base: Instant,
 }
 
 impl TokioClock {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             base: Instant::now(),
         }
@@ -395,17 +395,25 @@ where
     A: Clone + Send + Sync + 'static,
     E: Clone + Send + Sync + From<String> + 'static,
 {
-    make_inner(
-        discover,
-        ttl.as_nanos(),
-        REFRESH_TIMEOUT.as_nanos(),
-        Arc::new(TokioClock::new()),
-    )
+    make_stale_while_revalidate_on(discover, ttl, Arc::new(TokioClock::new()))
+}
+
+/// `makeStaleWhileRevalidate` on an explicit `Clock`.
+pub(crate) fn make_stale_while_revalidate_on<A, E>(
+    discover: impl Fn() -> BoxFuture<Result<A, E>> + Send + Sync + 'static,
+    ttl: Duration,
+    clock: Arc<dyn Clock>,
+) -> impl Fn() -> BoxFuture<Result<A, E>> + Clone + Send + Sync + 'static
+where
+    A: Clone + Send + Sync + 'static,
+    E: Clone + Send + Sync + From<String> + 'static,
+{
+    make_inner(discover, ttl.as_nanos(), REFRESH_TIMEOUT.as_nanos(), clock)
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use pretty_assertions::assert_eq;
@@ -414,17 +422,17 @@ mod tests {
 
     /// Virtual monotonic clock: `advance` wakes sleepers whose deadline is reached.
     #[derive(Clone)]
-    struct ManualClock {
+    pub(crate) struct ManualClock {
         now: watch::Sender<u128>,
     }
 
     impl ManualClock {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let (now, _) = watch::channel(0);
             Self { now }
         }
 
-        fn advance(&self, duration: Duration) {
+        pub(crate) fn advance(&self, duration: Duration) {
             let next = {
                 let current = self.now.borrow();
                 current.saturating_add(duration.as_nanos())

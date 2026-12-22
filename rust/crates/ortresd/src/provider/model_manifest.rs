@@ -20,6 +20,10 @@ use super::provider_compatibility::{
 #[path = "../../../ortres-provider/src/provider_core/server_model_catalog.rs"]
 mod server_model_catalog;
 
+#[path = "claude_model_manifest.rs"]
+mod claude_model_manifest;
+
+use claude_model_manifest::has_valid_claude_manifest_adapters;
 pub use server_model_catalog::{ProviderCatalog, ProviderCatalogModel};
 
 const MODEL_NEW_BADGE_DURATION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -37,7 +41,7 @@ fn trimmed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Erro
     Ok(text.to_owned())
 }
 
-#[derive(Deserialize)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 struct Trimmed(#[serde(deserialize_with = "trimmed")] String);
 
 /// An optional field: it can be missing, but not null.
@@ -220,7 +224,7 @@ fn default_chat(catalog: &ManifestProviderCatalog) -> Option<&str> {
     catalog.defaults.as_ref()?.chat.as_deref()
 }
 
-/// Decodes `ModelManifestSchema`, apart from its `hasValidClaudeManifestAdapters` check.
+/// Decodes `ModelManifestSchema`.
 fn decode_model_manifest(json: &str) -> Result<ModelManifestData, String> {
     let manifest: ModelManifestData =
         serde_json::from_str(json).map_err(|error| error.to_string())?;
@@ -231,6 +235,9 @@ fn decode_model_manifest(json: &str) -> Result<ModelManifestData, String> {
         return Err(
             "expected unique model slugs and existing model and profile references".to_owned(),
         );
+    }
+    if !has_valid_claude_manifest_adapters(&manifest) {
+        return Err("expected valid Claude adapter metadata".to_owned());
     }
     Ok(manifest)
 }
@@ -543,5 +550,32 @@ mod tests {
         ] {
             assert!(decode_model_manifest(&manifest.to_string()).is_err());
         }
+    }
+
+    #[test]
+    fn rejects_invalid_claude_adapter_metadata() {
+        let decode = |driver: &str, profile: Value, model: Value| {
+            let manifest = json!({
+                "version": 1, "currentModels": {}, "providers": { driver: {
+                    "profiles": { "p": { "adapter": profile } },
+                    "models": [{
+                        "slug": "m", "name": "M", "status": "current", "adapter": model,
+                    }],
+                }},
+            });
+            decode_model_manifest(&manifest.to_string())
+        };
+        let valid = json!({ "claudeCode": {} });
+        let bad_profile = json!({ "claudeCode": { "fixedContextWindowTokens": "many" } });
+        let bad_model = json!({ "claudeCode": { "minVersion": "latest" } });
+        assert!(decode("claudeAgent", valid.clone(), valid.clone()).is_ok());
+        for (profile, model) in [(bad_profile.clone(), valid.clone()), (valid, bad_model)] {
+            assert_eq!(
+                decode("claudeAgent", profile, model).unwrap_err(),
+                "expected valid Claude adapter metadata"
+            );
+        }
+        // Only Claude's adapters have this shape.
+        assert!(decode("codex", bad_profile, json!({})).is_ok());
     }
 }

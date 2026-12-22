@@ -5,7 +5,8 @@
 //! to a ready server. Part 3 (`squashed.rs`) holds the retry, connect and inventory methods.
 //!
 //! The host pieces Effect provides (process spawner, `resolveSpawnCommand`, the
-//! `@opencode-ai/sdk/v2` client factory, random bytes) are explicit dependencies.
+//! `@opencode-ai/sdk/v2` client factory, random bytes) are explicit dependencies;
+//! `squashed::layer_live` fills them in for this host.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,8 +17,10 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use ortres_shared::agent_scope::AgentScopeShape;
-use ortres_shared::js_text::{is_js_space, js_trim};
+use ortres_shared::js_text::js_trim;
 use ortres_shared::net::NetService;
+pub use ortres_shared::shell::ResolvedSpawnCommand;
+use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
 use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 use tokio::task::{AbortHandle, JoinHandle};
@@ -26,14 +29,17 @@ use super::{
     DEFAULT_OPENCODE_SERVER_TIMEOUT_MS, FilePartInput, OPENCODE_SERVER_EXIT_DRAIN_TIMEOUT,
     OPENCODE_SERVER_STARTUP_MAX_OUTPUT_CHARS, OPENCODE_SERVER_TERMINATE_GRACE,
     OpenCodeFileAttachment, OpenCodeQuestion, OpenCodeRuntimeError, ParsedOpenCodeModelSlug,
-    open_code_runtime_error_detail,
+    open_code_runtime_error_detail, parse_server_url_from_output,
 };
 use crate::claude_process::{ProcessSignal, signal_process_group};
+use crate::node_child_process::{
+    ChildCommand, ChildScope, chunks, spawn_child, spawn_error_message,
+};
 use crate::provider_core::server_collect_stream_text::decode_utf8;
 use crate::provider_failure::encode_uri_component;
 use crate::provider_opencode::server_open_code_runtime_environment::{
-    ProcessEnv, command_failure_error, command_not_found_error, plan_server_start,
-    resolve_provider_probe_timeout_ms, sdk_client_headers,
+    ProcessEnv, command_failure_error, command_not_found_error, is_windows_command_not_found,
+    plan_server_start, resolve_provider_probe_timeout_ms, sdk_client_headers,
 };
 use crate::provider_opencode::server_open_code_runtime_execution::{
     port_failure_error, spawn_failure_error, startup_exit_error, startup_timeout_error,
@@ -68,32 +74,6 @@ pub async fn resolve_open_code_variant(
     }
 }
 
-/// `parseServerUrlFromOutput`: `/server listening on\s+(https?:\/\/[^\s]+)/i` on finished lines.
-pub fn parse_server_url_from_output(output: &str) -> Option<String> {
-    // The last element is an unfinished line; a chunk can end mid-URL.
-    let (finished, _) = output.rsplit_once('\n')?;
-    finished.split('\n').find_map(match_listening_url)
-}
-
-fn match_listening_url(line: &str) -> Option<String> {
-    const MARKER: &str = "server listening on";
-    let lowered = line.to_ascii_lowercase();
-    lowered.match_indices(MARKER).find_map(|(index, _)| {
-        let rest = &line[index + MARKER.len()..];
-        let candidate = rest.trim_start_matches(is_js_space);
-        if candidate.len() == rest.len() {
-            return None;
-        }
-        let end = candidate.find(is_js_space).unwrap_or(candidate.len());
-        let url = &candidate[..end];
-        let lowered_url = url.to_ascii_lowercase();
-        ["http://", "https://"]
-            .iter()
-            .any(|scheme| lowered_url.starts_with(scheme) && url.len() > scheme.len())
-            .then(|| url.to_owned())
-    })
-}
-
 /// `openCodeVariant`; the TS default for `optionId` is `"variant"`.
 pub fn open_code_variant(selection: &ModelSelection, option_id: Option<&str>) -> Option<String> {
     get_model_selection_string_option_value(Some(selection), option_id.unwrap_or("variant"))
@@ -102,10 +82,7 @@ pub fn open_code_variant(selection: &ModelSelection, option_id: Option<&str>) ->
 
 /// `openCodeQuestionId`.
 pub fn open_code_question_id(index: usize, question: &OpenCodeQuestion) -> String {
-    super::open_code_question_id(
-        i64::try_from(index).unwrap_or(i64::MAX),
-        js_trim(&question.header),
-    )
+    super::open_code_question_id(i64::try_from(index).unwrap_or(i64::MAX), &question.header)
 }
 
 /// `toOpenCodeFileParts`.
@@ -164,16 +141,8 @@ fn ensure_runtime_error(
 }
 
 /// `openCodeRuntimeErrorDetail` for an `Error` known by its message.
-fn error_detail(message: &str) -> String {
+pub(in crate::provider_opencode) fn error_detail(message: &str) -> String {
     open_code_runtime_error_detail(&json!({ "message": message }))
-}
-
-/// `ResolvedSpawnCommand` in `@ortres/shared/shell`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedSpawnCommand {
-    pub command: String,
-    pub args: Vec<String>,
-    pub shell: bool,
 }
 
 /// The `ChildProcess.make` options this service sets.
@@ -217,6 +186,113 @@ pub type ResolveSpawnCommandFn = Arc<
         + Send
         + Sync,
 >;
+
+/// This host's `resolveSpawnCommand`.
+pub fn host_resolve_spawn_command() -> ResolveSpawnCommandFn {
+    Arc::new(|command, args, environment| {
+        let resolved = resolve_spawn_command(
+            &command,
+            &args,
+            &SpawnCommandOptions {
+                env: environment.map(|environment| defined_variables(environment).collect()),
+                extend_env: None,
+                bypass_npm_shim: Some(true),
+            },
+        );
+        Box::pin(async move { resolved })
+    })
+}
+
+fn defined_variables(environment: ProcessEnv) -> impl Iterator<Item = (String, String)> {
+    environment
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+}
+
+/// The host's `ChildProcessSpawner`. Every child leads its own group, `detached` or not.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HostChildProcessSpawner;
+
+impl ChildProcessSpawner for HostChildProcessSpawner {
+    fn spawn(
+        &self,
+        command: ChildProcessCommand,
+    ) -> BoxFuture<'static, Result<Arc<dyn ChildProcessHandle>, String>> {
+        Box::pin(async move {
+            let input = ChildCommand {
+                command: command.command,
+                args: command.args,
+                shell: command.shell,
+                cwd: command.cwd,
+                env: command
+                    .env
+                    .map(|environment| defined_variables(environment).collect()),
+                extend_env: command.extend_env,
+                force_kill_after: None,
+            };
+            let child =
+                spawn_child(&input).map_err(|error| spawn_error_message(&input.command, &error))?;
+            Ok(Arc::new(HostChild {
+                stdout: Mutex::new(Some(chunks(child.stdout))),
+                stderr: Mutex::new(Some(chunks(child.stderr))),
+                scope: Arc::new(child.scope),
+            }) as Arc<dyn ChildProcessHandle>)
+        })
+    }
+}
+
+type Output = Mutex<Option<BoxStream<'static, Vec<u8>>>>;
+
+struct HostChild {
+    stdout: Output,
+    stderr: Output,
+    scope: Arc<ChildScope>,
+}
+
+fn take_output(output: &Output) -> BoxStream<'static, Vec<u8>> {
+    lock(output)
+        .take()
+        .unwrap_or_else(|| futures::stream::empty().boxed())
+}
+
+impl ChildProcessHandle for HostChild {
+    fn pid(&self) -> i64 {
+        self.scope.pid().map_or(0, i64::from)
+    }
+
+    fn stdout(&self) -> BoxStream<'static, Vec<u8>> {
+        take_output(&self.stdout)
+    }
+
+    fn stderr(&self) -> BoxStream<'static, Vec<u8>> {
+        take_output(&self.stderr)
+    }
+
+    fn exit_code(&self) -> BoxFuture<'static, Result<i64, String>> {
+        let exit = self.scope.exit_code();
+        Box::pin(async move { exit.await.map(i64::from) })
+    }
+
+    fn is_running(&self) -> BoxFuture<'static, Result<bool, String>> {
+        let running = self.scope.is_running();
+        Box::pin(async move { Ok(running) })
+    }
+
+    fn kill(
+        &self,
+        kill_signal: ProcessSignal,
+        force_kill_after: Option<Duration>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        let scope = Arc::clone(&self.scope);
+        Box::pin(async move {
+            match kill_signal {
+                ProcessSignal::Kill => scope.force_kill().await,
+                ProcessSignal::Term => scope.kill(force_kill_after).await,
+            }
+            Ok(())
+        })
+    }
+}
 
 /// The `createOpencodeClient` options.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -400,34 +476,6 @@ async fn collect_stream_as_string(mut stream: BoxStream<'static, Vec<u8>>) -> St
         bytes.extend_from_slice(&chunk);
     }
     decode_utf8(&bytes).text
-}
-
-/// `isWindowsCommandNotFound` in provider-core's `snapshotProbe.ts`. A `.` in its patterns is any
-/// one character.
-fn is_windows_command_not_found(platform: &str, code: i64, stderr: &str) -> bool {
-    const PATTERNS: [&str; 6] = [
-        "is not recognized as an internal or external command",
-        "n.o . reconhecido como um comando interno",
-        "non . riconosciuto come comando interno o esterno",
-        "n.est pas reconnu en tant que commande interne",
-        "no se reconoce como un comando interno o externo",
-        "wird nicht als interner oder externer befehl",
-    ];
-    if platform != "win32" {
-        return false;
-    }
-    if code == 9009 {
-        return true;
-    }
-    let text: Vec<char> = stderr.chars().map(|c| c.to_ascii_lowercase()).collect();
-    PATTERNS.iter().any(|pattern| {
-        let pattern: Vec<char> = pattern.chars().collect();
-        text.windows(pattern.len()).any(|window| {
-            window.iter().zip(&pattern).all(|(actual, expected)| {
-                actual == expected || (*expected == '.' && !matches!(actual, '\n' | '\r'))
-            })
-        })
-    })
 }
 
 /// `Stream.decodeText()`: UTF-8 split across chunks stays whole.

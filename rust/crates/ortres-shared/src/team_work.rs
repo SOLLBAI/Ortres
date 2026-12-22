@@ -2,8 +2,6 @@ use serde_json::Value;
 
 use crate::js_text::{is_js_space, js_trim};
 
-pub const TEAM_DUPLICATE_WORK_CHECK: bool = false;
-
 fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
@@ -36,20 +34,39 @@ fn normalize_team_work(task: &str) -> String {
     out.to_lowercase()
 }
 
+/// The board card a task names to take part in (`card #5`), or `None` when it names none.
+/// Written apart from issue numbers (`#565`), which say nothing about who does the work.
+pub fn card_reference(text: &str) -> Option<u64> {
+    let lower = text.to_ascii_lowercase();
+    lower.match_indices("card").find_map(|(position, word)| {
+        if lower[..position].chars().next_back().is_some_and(is_word) {
+            return None;
+        }
+        let after = skip_js_spaces(&lower[position + word.len()..]).strip_prefix('#')?;
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        if !(1..=6).contains(&digits) || after[digits..].chars().next().is_some_and(is_word) {
+            return None;
+        }
+        after[..digits].parse().ok()
+    })
+}
+
+/// The card a task is on: its number on the board, or the card its text names.
+pub fn task_card_number(title: &str, card: Option<u64>) -> Option<u64> {
+    card.or_else(|| card_reference(title))
+}
+
+/// Whether new work is on the card an existing task is on, so a second member is not handed a card
+/// one already holds. Only an explicit `card #N` counts.
+pub fn same_card_work(title: &str, card: Option<u64>, work: &str) -> bool {
+    let named = card_reference(work);
+    named.is_some() && named == task_card_number(title, card)
+}
+
+/// Whether two pieces of new work name the same card.
 pub fn same_team_work(left: &str, right: &str) -> bool {
-    if !TEAM_DUPLICATE_WORK_CHECK {
-        return false;
-    }
-    let a = normalize_team_work(left);
-    let b = normalize_team_work(right);
-    if a.is_empty() || b.is_empty() {
-        return false;
-    }
-    if a == b {
-        return true;
-    }
-    let issue = primary_issue_reference(left);
-    issue.is_some() && issue == primary_issue_reference(right)
+    let card = card_reference(left);
+    card.is_some() && card == card_reference(right)
 }
 
 /// The first issue number a task names (`#565`), or `None` when it names none.
@@ -105,6 +122,41 @@ pub fn member_has_work_out(doc: &Value, agent_id: &str) -> bool {
                 task.get("status").and_then(Value::as_str),
                 Some("queued" | "running")
             )
+    })
+}
+
+/// The provider instance and model a member runs on, as one comparable key.
+pub fn team_member_model_key(provider_instance_id: &str, model: &str) -> String {
+    format!("{provider_instance_id}\u{0}{model}")
+}
+
+/// Whether the queue skips a member whose latest team request failed on the model it still runs.
+/// The hold lifts when the model or provider changes.
+pub fn member_held_after_failure(
+    group_requests: &[Value],
+    id: &str,
+    provider_instance_id: &str,
+    model: &str,
+) -> bool {
+    let mut latest: Option<&Value> = None;
+    let mut latest_at = "";
+    for request in group_requests {
+        if request.get("agentId").and_then(Value::as_str) != Some(id) {
+            continue;
+        }
+        let at = request
+            .get("createdAt")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if latest.is_none() || at >= latest_at {
+            latest = Some(request);
+            latest_at = at;
+        }
+    }
+    latest.is_some_and(|latest| {
+        latest.get("status").and_then(Value::as_str) == Some("failed")
+            && latest.get("failedOn").and_then(Value::as_str)
+                == Some(team_member_model_key(provider_instance_id, model).as_str())
     })
 }
 
@@ -272,8 +324,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn duplicate_work_check_is_off() {
-        assert!(!same_team_work("x", "x"));
+    fn reads_a_card_only_where_the_work_names_it_never_an_issue_number() {
+        assert_eq!(card_reference("Review card #5: the login fix"), Some(5));
+        assert_eq!(card_reference("CARD#12 again"), Some(12));
+        assert_eq!(card_reference("Fix GitHub issue #565"), None);
+        assert_eq!(card_reference("discard #5"), None);
+    }
+
+    #[test]
+    fn matches_only_work_naming_the_same_card() {
+        assert!(same_team_work("card #5: dark theme", "Continue card #5"));
+        assert!(!same_team_work("Fix issue #565", "Continue issue #565"));
+        assert!(!same_team_work("Build UI variant A", "Build UI variant A"));
+        assert!(same_card_work("Fix the login", Some(5), "Review card #5"));
+        assert!(!same_card_work("Fix the login", Some(4), "Review card #5"));
+    }
+
+    #[test]
+    fn never_matches_empty_work() {
+        assert!(!same_team_work("", ""));
+        assert!(!same_team_work("  ", "#1"));
     }
 
     #[test]

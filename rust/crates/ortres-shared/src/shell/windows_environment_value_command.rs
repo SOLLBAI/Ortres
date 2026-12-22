@@ -2,37 +2,16 @@
 //! Ported from `packages/shared/src/shell.ts` lines 305–604.
 
 use std::collections::HashMap;
-use std::io;
-use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use super::{
-    CommandAvailabilityChecker, CommandAvailabilityOptions, ExecFileOptions, ExecFileSyncLike,
-    WINDOWS_SHELL_CANDIDATES, WINDOWS_SHELL_PROBE_TIMEOUT_MS, WindowsEnvironmentProbeOptions,
-    is_valid_shell_env_name,
+    CommandAvailabilityChecker, ExecFileOptions, ExecFileSyncLike, WINDOWS_SHELL_CANDIDATES,
+    WINDOWS_SHELL_PROBE_TIMEOUT_MS, WindowsEnvironmentProbeOptions,
+    build_environment_capture_command, env_capture_end, env_capture_start, exec_file_sync,
+    is_valid_shell_env_name, run_sync,
 };
-
-fn env_capture_start(name: &str) -> String {
-    format!("__ORTRES_ENV_{name}_START__")
-}
-
-fn env_capture_end(name: &str) -> String {
-    format!("__ORTRES_ENV_{name}_END__")
-}
-
-fn build_environment_capture_command(shell: &str, names: &[String]) -> Result<String, String> {
-    let _ = shell;
-    let mut parts = Vec::new();
-    for name in names {
-        if !is_valid_shell_env_name(name) {
-            return Err(format!("Unsupported environment variable name: {name}"));
-        }
-        parts.push(format!("printf '%s\\n' '{}'", env_capture_start(name)));
-        parts.push(format!("printenv {name} || true"));
-        parts.push(format!("printf '%s\\n' '{}'", env_capture_end(name)));
-    }
-    Ok(parts.join("; "))
-}
+use crate::js_text::js_trim;
 
 pub fn windows_environment_value_command(name: &str) -> String {
     if name == "PATH" {
@@ -115,18 +94,6 @@ pub type ShellEnvironmentReader = dyn Fn(
     + Send
     + Sync;
 
-fn default_exec_file_sync(
-    file: &str,
-    args: &[String],
-    _options: &ExecFileOptions,
-) -> Result<String, io::Error> {
-    let output = Command::new(file).args(args).output()?;
-    if !output.status.success() {
-        return Err(io::Error::other("exec failed"));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
 pub fn read_environment_from_login_shell(
     shell: &str,
     names: &[String],
@@ -145,12 +112,10 @@ pub fn read_environment_from_login_shell(
         timeout: 5000,
         kill_signal: Some("SIGKILL".to_owned()),
         detached: true,
+        stdio: Some(["ignore", "pipe", "ignore"]),
     };
-    let output = match exec_file {
-        Some(exec) => exec(shell, &args, &exec_options).map_err(|error| error.to_string())?,
-        None => default_exec_file_sync(shell, &args, &exec_options)
-            .map_err(|error| error.to_string())?,
-    };
+    let output = exec_file.unwrap_or(&exec_file_sync)(shell, &args, &exec_options)
+        .map_err(|error| error.to_string())?;
     Ok(extract_environment_values(&output, names))
 }
 
@@ -167,53 +132,28 @@ impl WindowsShellEnvironment {
     }
 }
 
-fn default_is_command_available(
-    command: &str,
-    options: Option<CommandAvailabilityOptions>,
-) -> bool {
-    let env = options.and_then(|value| value.env).unwrap_or_default();
-    let path_value = env
-        .get("PATH")
-        .or_else(|| env.get("Path"))
-        .cloned()
-        .or_else(|| std::env::var("PATH").ok())
-        .unwrap_or_default();
-    for entry in path_value.split(if cfg!(windows) { ';' } else { ':' }) {
-        if entry.is_empty() {
-            continue;
-        }
-        if Path::new(entry).join(command).is_file() {
-            return true;
-        }
-    }
-    false
-}
-
 pub struct CommandAvailability;
 
 impl CommandAvailability {
     pub fn default_value() -> &'static CommandAvailabilityChecker {
-        &|command, options| default_is_command_available(command, options)
+        &|command, options| {
+            super::is_command_available::is_command_available(command, options.as_ref())
+        }
     }
 }
 
-/// `{ encoding: "utf8"; timeout: number }` probe options.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct WindowsProbeExecOptions {
-    timeout: u64,
-}
-
-fn exec_windows_environment_probe(
-    file: &str,
-    args: &[String],
-    options: WindowsProbeExecOptions,
-) -> Option<String> {
-    let _ = options;
-    let output = Command::new(file).args(args).output().ok()?;
-    if !output.status.success() {
-        return None;
+/// `execWindowsEnvironmentProbe`. `run_sync` also gives up on a shell that survives the kill, as
+/// `WINDOWS_SHELL_PROBE_DEADLINE` does.
+fn exec_windows_environment_probe(file: &str, args: &[String], timeout: u64) -> Option<String> {
+    let mut command = Command::new(file);
+    command.args(args).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
     }
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    run_sync(command, file, Some(Duration::from_millis(timeout))).ok()
 }
 
 #[allow(clippy::type_complexity)]
@@ -236,13 +176,7 @@ pub fn read_environment_from_windows_shell(
     for shell in WINDOWS_SHELL_CANDIDATES {
         let output = match exec_file {
             Some(exec) => exec(shell, &args, WINDOWS_SHELL_PROBE_TIMEOUT_MS),
-            None => exec_windows_environment_probe(
-                shell,
-                &args,
-                WindowsProbeExecOptions {
-                    timeout: WINDOWS_SHELL_PROBE_TIMEOUT_MS,
-                },
-            ),
+            None => exec_windows_environment_probe(shell, &args, WINDOWS_SHELL_PROBE_TIMEOUT_MS),
         };
         let Some(output) = output else {
             continue;
@@ -260,7 +194,7 @@ pub fn read_environment_from_windows_shell(
 
 fn trim_path_entry(entry: &str, platform: &str) -> String {
     if platform == "win32" {
-        entry.trim().to_owned()
+        js_trim(entry).to_owned()
     } else {
         entry.to_owned()
     }
@@ -268,7 +202,7 @@ fn trim_path_entry(entry: &str, platform: &str) -> String {
 
 fn normalize_path_entry(entry: &str, platform: &str) -> String {
     if platform == "win32" {
-        entry.trim().trim_matches('"').to_owned()
+        js_trim(entry).trim_matches('"').to_owned()
     } else {
         entry.to_owned()
     }
@@ -335,6 +269,7 @@ pub(crate) fn read_env_path(env: &HashMap<String, String>) -> Option<String> {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
+    use std::io;
     use std::sync::Mutex;
 
     use super::*;
@@ -396,6 +331,7 @@ mod tests {
             assert_eq!(options.timeout, 5000);
             assert_eq!(options.kill_signal.as_deref(), Some("SIGKILL"));
             assert!(options.detached);
+            assert_eq!(options.stdio, Some(["ignore", "pipe", "ignore"]));
         }
         calls.lock().unwrap().clear();
         let (probe, calls) = record_login_probe(marker_output("PATH", "/a:/b"));

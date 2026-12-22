@@ -81,17 +81,32 @@ pub fn plan_run_command(
     }
 }
 
-/// Windows not-found classification used by `runOpenCodeCommand`
-/// (`isWindowsCommandNotFound`, snapshotProbe): exit 9009 with the
-/// cmd "not recognized" text, or 127 with ENOENT text.
-pub fn is_windows_command_not_found(exit_code: i64, stderr: &str) -> bool {
-    if exit_code == 9009 {
-        return stderr.contains("is not recognized");
+/// `isWindowsCommandNotFound` in provider-core's `snapshotProbe.ts`. A `.` in its patterns is any
+/// one character.
+pub fn is_windows_command_not_found(platform: &str, code: i64, stderr: &str) -> bool {
+    const PATTERNS: [&str; 6] = [
+        "is not recognized as an internal or external command",
+        "n.o . reconhecido como um comando interno",
+        "non . riconosciuto come comando interno o esterno",
+        "n.est pas reconnu en tant que commande interne",
+        "no se reconoce como un comando interno o externo",
+        "wird nicht als interner oder externer befehl",
+    ];
+    if platform != "win32" {
+        return false;
     }
-    if exit_code == 127 {
-        return stderr.contains("ENOENT") || stderr.contains("no such file");
+    if code == 9009 {
+        return true;
     }
-    false
+    let text: Vec<char> = stderr.chars().map(|c| c.to_ascii_lowercase()).collect();
+    PATTERNS.iter().any(|pattern| {
+        let pattern: Vec<char> = pattern.chars().collect();
+        text.windows(pattern.len()).any(|window| {
+            window.iter().zip(&pattern).all(|(actual, expected)| {
+                actual == expected || (*expected == '.' && !matches!(actual, '\n' | '\r'))
+            })
+        })
+    })
 }
 
 /// `runOpenCodeCommand` not-found error (lines 549–554).
@@ -313,13 +328,18 @@ mod tests {
     // TS: isWindowsCommandNotFound + not-found error (lines 549-554).
     #[test]
     fn windows_not_found_classification() {
+        assert!(is_windows_command_not_found("win32", 9009, ""));
         assert!(is_windows_command_not_found(
-            9009,
-            "'opencode' is not recognized as an internal command"
+            "win32",
+            1,
+            "'opencode' Is Not Recognized as an internal or external command"
         ));
-        assert!(!is_windows_command_not_found(9009, "other output"));
-        assert!(is_windows_command_not_found(127, "spawn opencode ENOENT"));
-        assert!(!is_windows_command_not_found(1, "ENOENT"));
+        assert!(!is_windows_command_not_found(
+            "win32",
+            127,
+            "spawn opencode ENOENT"
+        ));
+        assert!(!is_windows_command_not_found("linux", 9009, ""));
         let error = command_not_found_error("opencode");
         assert_eq!(error.operation, "runOpenCodeCommand");
         assert_eq!(error.detail, "spawn opencode ENOENT");

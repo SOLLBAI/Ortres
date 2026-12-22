@@ -11,7 +11,8 @@
 use serde_json::{Value, json};
 
 use crate::forge::issue_tracker_vikunja::server_vikunja_api::{
-    VikunjaApiClient, VikunjaLabel, VikunjaTask, VikunjaTaskComment, VikunjaUser, parse_total_pages,
+    VikunjaApiClient, VikunjaLabel, VikunjaTask, VikunjaTaskComment, VikunjaUser, decode,
+    parse_total_pages,
 };
 use crate::server_issue_tracker::{IssueTrackerError, IssueTrackerErrorReason};
 
@@ -55,12 +56,12 @@ fn query_pairs(pairs: Vec<(&str, Option<String>)>) -> Vec<(&str, String)> {
         .collect()
 }
 
-fn decode_array<T: serde::de::DeserializeOwned>(data: Value) -> Vec<T> {
-    if data.is_null() {
-        Vec::new()
-    } else {
-        serde_json::from_value(data).unwrap_or_default()
-    }
+/// The `Schema.NullOr(Schema.Array(..))` decoders; `null` is an empty list.
+fn decode_array<T: serde::de::DeserializeOwned>(
+    operation: &str,
+    data: Value,
+) -> Result<Vec<T>, IssueTrackerError> {
+    decode::<Option<Vec<T>>>(operation, data).map(Option::unwrap_or_default)
 }
 
 impl VikunjaApiClient {
@@ -76,7 +77,7 @@ impl VikunjaApiClient {
                 None,
             )
             .await?;
-        Ok(decode_array(data))
+        decode_array("listProjectUsers", data)
     }
 
     pub async fn list_tasks(
@@ -102,7 +103,7 @@ impl VikunjaApiClient {
         ]);
         let (data, headers, _) = self.request_json("GET", &path, Some(&query), None).await?;
         Ok(ListTasksResult {
-            tasks: decode_array(data),
+            tasks: decode_array("listTasks", data)?,
             total_pages: parse_total_pages(&headers),
         })
     }
@@ -123,7 +124,7 @@ impl VikunjaApiClient {
             )
             .await;
         match result {
-            Ok((data, _, _)) => Ok(task_from_value(data)),
+            Ok((data, _, _)) => decode("getTask", data).map(Some),
             Err(error) if error.reason == IssueTrackerErrorReason::NotFound => Ok(None),
             Err(error) => Err(error),
         }
@@ -146,7 +147,7 @@ impl VikunjaApiClient {
                 Some(body),
             )
             .await?;
-        Ok(task_from_value(data))
+        decode("createTask", data).map(Some)
     }
 
     pub async fn update_task(
@@ -162,7 +163,7 @@ impl VikunjaApiClient {
                 Some(task),
             )
             .await?;
-        Ok(task_from_value(data))
+        decode("updateTask", data).map(Some)
     }
 
     pub async fn list_comments(
@@ -177,7 +178,7 @@ impl VikunjaApiClient {
                 None,
             )
             .await?;
-        Ok(decode_array(data))
+        decode_array("listComments", data)
     }
 
     pub async fn create_comment(
@@ -193,7 +194,7 @@ impl VikunjaApiClient {
                 Some(json!({ "comment": comment })),
             )
             .await?;
-        Ok(comment_from_value(data))
+        decode("createComment", data).map(Some)
     }
 
     pub async fn set_task_labels(
@@ -261,22 +262,6 @@ impl VikunjaApiClient {
     }
 }
 
-fn task_from_value(data: Value) -> Option<VikunjaTask> {
-    if data.is_null() {
-        None
-    } else {
-        serde_json::from_value(data).ok()
-    }
-}
-
-fn comment_from_value(data: Value) -> Option<VikunjaTaskComment> {
-    if data.is_null() {
-        None
-    } else {
-        serde_json::from_value(data).ok()
-    }
-}
-
 fn format_number(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 9.007_199_254_740_992e15 {
         format!("{}", value as i64)
@@ -335,13 +320,21 @@ mod tests {
     }
 
     #[test]
-    fn decode_array_tolerates_null_bodies() {
-        let users: Vec<VikunjaUser> = decode_array(Value::Null);
+    fn decode_array_tolerates_null_bodies_and_reports_bad_ones() {
+        let users: Vec<VikunjaUser> = decode_array("listProjectUsers", Value::Null).expect("null");
         assert!(users.is_empty());
-        let tasks: Vec<VikunjaTask> = decode_array(json!([
-            { "id": 1, "project_id": 2, "title": "Ship it" }
-        ]));
-        assert_eq!(tasks.len(), 1);
+        let tasks: Vec<VikunjaTask> = decode_array(
+            "listTasks",
+            json!([{ "id": 1, "project_id": 2, "title": "Ship it" }]),
+        )
+        .expect("tasks");
         assert_eq!(tasks[0].title, "Ship it");
+        let error = decode_array::<VikunjaUser>("listProjectUsers", json!({ "message": "x" }))
+            .expect_err("not a list");
+        assert_eq!(
+            error.detail,
+            "Vikunja returned an unexpected response shape."
+        );
+        assert_eq!(error.operation, "listProjectUsers");
     }
 }

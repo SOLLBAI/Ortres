@@ -49,6 +49,8 @@ const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
+const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
+const ATTACHMENTS_DELETE: &str = "attachments.delete";
 const GET_SETTINGS: &str = "server.getSettings";
 const SERVER_PROBE: &str = "server.probe";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
@@ -180,6 +182,12 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         }),
                     Some(MARKETPLACE_LIST) => {
                         payload.is_some_and(crate::marketplace::is_valid_input)
+                    }
+                    Some(ATTACHMENTS_CREATE_UPLOAD_URL) => {
+                        payload.is_some_and(crate::attachments_create_upload_url::is_valid_input)
+                    }
+                    Some(ATTACHMENTS_DELETE) => {
+                        payload.is_some_and(crate::attachments_delete::is_valid_input)
                     }
                     Some(GET_INFERENCE_USAGE) => payload.is_some_and(|payload| {
                         matches!(
@@ -484,6 +492,8 @@ pub fn may_hand_back(tag: &str) -> bool {
             | WORKSPACE_LIST_FOLDERS
             | MARKETPLACE_LIST
             | AGENT_SESSIONS_SCAN
+            | ATTACHMENTS_CREATE_UPLOAD_URL
+            | ATTACHMENTS_DELETE
             | GET_SETTINGS
             | SUBSCRIBE_VCS_BRANCH
             | SUBSCRIBE_VCS_STATUS
@@ -843,6 +853,10 @@ pub fn router(
     let switch_ref_scopes = scopes.clone();
     let switch_ref_vcs = state.vcs.clone();
     let switch_ref_git = git.clone();
+    let upload_url_scopes = scopes.clone();
+    let upload_url_dirs = files.clone();
+    let delete_attachment_scopes = scopes.clone();
+    let delete_attachment_dirs = files.clone();
     let lifecycle_scopes = scopes.clone();
     let lifecycle = state.lifecycle.clone();
     Router::new()
@@ -1437,6 +1451,29 @@ pub fn router(
                     crate::task_detail::answer(connection, &id)
                 })
                 .await
+            }
+            .boxed()
+        })
+        .unary(ATTACHMENTS_CREATE_UPLOAD_URL, move |payload, _| {
+            let scopes = upload_url_scopes.clone();
+            let dirs = upload_url_dirs.clone();
+            async move {
+                require_scope(&scopes, "orchestration:operate")?;
+                crate::attachments_create_upload_url::answer(
+                    payload,
+                    dirs.server.state_dir.clone(),
+                    dirs.server.secrets_dir.clone(),
+                )
+                .await
+            }
+            .boxed()
+        })
+        .unary(ATTACHMENTS_DELETE, move |payload, _| {
+            let scopes = delete_attachment_scopes.clone();
+            let dirs = delete_attachment_dirs.clone();
+            async move {
+                require_scope(&scopes, "orchestration:operate")?;
+                crate::attachments_delete::answer(&payload, dirs.server.state_dir.clone()).await
             }
             .boxed()
         })

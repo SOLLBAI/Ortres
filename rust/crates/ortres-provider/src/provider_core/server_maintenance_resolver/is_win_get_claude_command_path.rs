@@ -9,6 +9,11 @@ use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
+use futures::StreamExt as _;
+use futures::stream::BoxStream;
+use ortres_shared::host_process;
+use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
+use ortres_shared::shell::resolve_command_path_on;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use tokio::sync::OnceCell;
@@ -18,9 +23,11 @@ use super::{
     PROBE_MAX_BYTES, PROBE_TIMEOUT_MS, ProviderMaintenanceCapabilities as BasicCapabilities,
     ProviderMaintenanceCommandAction as BasicAction, non_empty_string, normalize_command_path,
 };
+use crate::node_child_process::{ChildCommand, chunks, spawn_child, spawn_error_message};
 use crate::provider_core::server_collect_stream_text::collect_uint8_stream_text_from_iter;
+pub use crate::provider_core::server_maintenance::LookupFactory;
 use crate::provider_core::server_maintenance::{
-    LookupLatestVersion, ProviderMaintenanceCapabilities, ProviderMaintenanceCommandAction,
+    ProviderMaintenanceCapabilities, ProviderMaintenanceCommandAction,
 };
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -48,12 +55,113 @@ pub trait ResolverServices: Send + Sync {
         args: &[String],
         env: &HashMap<String, String>,
     ) -> BoxFuture<Result<ProbeOutput, String>>;
+    /// How long one probe may run.
+    fn probe_timeout(&self) -> Duration {
+        Duration::from_millis(PROBE_TIMEOUT_MS)
+    }
 }
 
 pub type Services = Arc<dyn ResolverServices>;
 
-/// Re-runnable `lookupLatestVersion` effect.
-pub type LookupFactory = Arc<dyn Fn() -> LookupLatestVersion + Send + Sync>;
+/// This host's own services.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HostResolverServices;
+
+impl HostResolverServices {
+    pub fn live() -> Services {
+        Arc::new(Self)
+    }
+}
+
+impl ResolverServices for HostResolverServices {
+    fn host_platform(&self) -> String {
+        host_process::platform().to_string()
+    }
+
+    fn host_environment(&self) -> HashMap<String, String> {
+        host_process::environment()
+            .into_iter()
+            .filter_map(|(name, value)| Some((name, value?)))
+            .collect()
+    }
+
+    fn resolve_command_path(&self, command: &str, env: &HashMap<String, String>) -> Option<String> {
+        resolve_command_path_on(host_process::platform(), command, env)
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        std::path::Path::new(path).exists()
+    }
+
+    fn file_size(&self, path: &str) -> Option<u64> {
+        std::fs::metadata(path).ok().map(|metadata| metadata.len())
+    }
+
+    fn read_file_string(&self, path: &str) -> Option<String> {
+        let bytes = std::fs::read(path).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn real_path(&self, path: &str) -> Option<String> {
+        let real = std::fs::canonicalize(path).ok()?;
+        let real = real.to_string_lossy();
+        // Windows canonical paths carry a prefix `fs.realpath` leaves out.
+        Some(if let Some(share) = real.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{share}")
+        } else {
+            real.strip_prefix(r"\\?\").unwrap_or(&real).to_string()
+        })
+    }
+
+    fn spawn(
+        &self,
+        command: &str,
+        args: &[String],
+        env: &HashMap<String, String>,
+    ) -> BoxFuture<Result<ProbeOutput, String>> {
+        // Windows package managers are `.cmd` shims that need the shell.
+        let resolved = resolve_spawn_command(
+            command,
+            args,
+            &SpawnCommandOptions {
+                env: Some(env.clone()),
+                extend_env: Some(true),
+                bypass_npm_shim: None,
+            },
+        );
+        let input = ChildCommand {
+            command: resolved.command,
+            args: resolved.args,
+            shell: resolved.shell,
+            env: Some(env.clone().into_iter().collect()),
+            extend_env: true,
+            ..ChildCommand::default()
+        };
+        Box::pin(async move {
+            let child =
+                spawn_child(&input).map_err(|error| spawn_error_message(&input.command, &error))?;
+            // stderr is drained so a chatty tool cannot block on a full pipe.
+            let (stdout, exit_code, ()) = futures::join!(
+                read_probe_stdout(chunks(child.stdout)),
+                child.scope.exit_code(),
+                chunks(child.stderr).for_each(|_| std::future::ready(())),
+            );
+            let exit_code = i64::from(exit_code?);
+            child.scope.close().await;
+            Ok(ProbeOutput { stdout, exit_code })
+        })
+    }
+}
+
+/// Keeps one byte over the limit, which is enough to see that the output was cut.
+async fn read_probe_stdout(mut stdout: BoxStream<'static, Vec<u8>>) -> Vec<u8> {
+    let mut read = Vec::new();
+    while let Some(chunk) = stdout.next().await {
+        let room = (PROBE_MAX_BYTES + 1).saturating_sub(read.len());
+        read.extend(chunk.into_iter().take(room));
+    }
+    read
+}
 
 /// `ProviderMaintenanceCapabilities` with its re-runnable lookup;
 /// `capabilities.lookup_latest_version` stays `None`.
@@ -312,14 +420,17 @@ pub(super) async fn run_probe(
 ) -> Option<String> {
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
     let spawned = tokio::time::timeout(
-        Duration::from_millis(PROBE_TIMEOUT_MS),
+        services.probe_timeout(),
         services.spawn(command, &args, env),
     )
     .await;
     match spawned {
         Err(_) => None,
         Ok(Err(_)) => {
-            eprintln!("Maintenance probe failed");
+            let subcommand = args.first().map_or("", String::as_str);
+            eprintln!(
+                "Maintenance probe failed command={command} subcommand={subcommand} errorTag=PlatformError"
+            );
             None
         }
         Ok(Ok(output)) => {

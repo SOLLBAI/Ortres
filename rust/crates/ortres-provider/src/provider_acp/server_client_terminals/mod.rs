@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, watch};
 
+use crate::node_child_process::{ChildCommand, chunks, spawn_child, spawn_error_message};
 use crate::provider_fx::server_acp_support::AcpRequestError;
 
 const MAX_LIVE_TERMINALS: usize = 16;
@@ -185,6 +186,47 @@ pub type AcpTerminalSpawner = Arc<
         + Sync,
 >;
 
+/// The host's `ChildProcessSpawner`.
+pub fn node_acp_terminal_spawner() -> AcpTerminalSpawner {
+    Arc::new(|command| {
+        Box::pin(async move {
+            let name = command.command.clone();
+            let child = spawn_child(&ChildCommand {
+                command: command.command,
+                args: command.args,
+                shell: command.shell,
+                cwd: Some(command.cwd),
+                env: Some(
+                    command
+                        .env
+                        .into_iter()
+                        .filter_map(|(name, value)| Some((name, value?)))
+                        .collect(),
+                ),
+                force_kill_after: Some(command.force_kill_after),
+                ..ChildCommand::default()
+            })
+            .map_err(|error| spawn_error_message(&name, &error))?;
+            let scope = Arc::new(child.scope);
+            let exit = scope.exit_code();
+            let killed = Arc::clone(&scope);
+            Ok(AcpTerminalChild {
+                stdout: chunks(child.stdout),
+                stderr: chunks(child.stderr),
+                exit_code: Box::pin(async move { exit.await.map(i64::from) }),
+                kill: Arc::new(move |deadline| {
+                    let scope = Arc::clone(&killed);
+                    Box::pin(async move { scope.kill(Some(deadline)).await })
+                }),
+                dispose: Arc::new(move || {
+                    let scope = Arc::clone(&scope);
+                    Box::pin(async move { scope.close().await })
+                }),
+            })
+        })
+    })
+}
+
 /// `SpawnExecutableResolution`: (command, platform, environment) to an executable.
 pub type AcpExecutableResolver =
     Arc<dyn Fn(&str, &str, &HashMap<String, String>) -> Option<String> + Send + Sync>;
@@ -213,6 +255,16 @@ pub struct AcpClientTerminalsServices {
 }
 
 impl AcpClientTerminalsServices {
+    /// This host's own services, running real processes.
+    pub fn live() -> Self {
+        Self::for_host(
+            node_acp_terminal_spawner(),
+            Arc::new(|message, operation, detail| {
+                eprintln!("{message} operation={operation} detail={detail}");
+            }),
+        )
+    }
+
     /// This host's own services around `spawner`.
     pub fn for_host(
         spawner: AcpTerminalSpawner,
@@ -1331,5 +1383,217 @@ mod tests {
                 { "type": "content", "content": { "type": "text", "text": "[terminal t3-term-unknown]" } },
             ])
         );
+    }
+
+    /// `args` for the platform's own shell, run directly like any other executable.
+    fn run(windows: &str, posix: &str) -> CreateTerminalRequest {
+        let (command, args) = if cfg!(windows) {
+            ("cmd.exe", vec!["/d", "/s", "/c", windows])
+        } else {
+            ("/bin/sh", vec!["-c", posix])
+        };
+        let mut request = create_request(command);
+        request.args = Some(args.into_iter().map(str::to_owned).collect());
+        request
+    }
+
+    /// Neither command ends by itself while a test runs.
+    fn run_forever() -> CreateTerminalRequest {
+        let (command, args) = if cfg!(windows) {
+            ("ping", vec!["-n", "600", "127.0.0.1"])
+        } else {
+            ("sleep", vec!["600"])
+        };
+        let mut request = create_request(command);
+        request.args = Some(args.into_iter().map(str::to_owned).collect());
+        request
+    }
+
+    fn live_terminals(options: AcpClientTerminalsOptions) -> AcpClientTerminals {
+        let options = AcpClientTerminalsOptions {
+            default_cwd: ortres_shared::host_process::working_directory(),
+            ..options
+        };
+        make_acp_client_terminals(options, AcpClientTerminalsServices::live())
+    }
+
+    #[tokio::test]
+    async fn runs_a_real_command_and_reports_its_output_and_exit_status() {
+        let terminals = live_terminals(AcpClientTerminalsOptions::default());
+        let line = "echo hello from acp";
+        let request = run(&format!("{line}& exit 3"), &format!("{line}; exit 3"));
+        let terminal = create(&terminals, &request).await;
+        assert_eq!(terminals.wait_for_exit(&terminal).await.unwrap(), exited(3));
+        let output = terminals.output(&terminal).unwrap();
+        assert!(output.output.contains("hello from acp"));
+        assert!(!output.truncated);
+        assert_eq!(output.exit_status, Some(exited(3)));
+        terminals.dispose_all().await;
+    }
+
+    #[tokio::test]
+    async fn gives_a_real_command_its_sessions_environment() {
+        let terminals = live_terminals(AcpClientTerminalsOptions {
+            environment_for_session: Some(Arc::new(|session| {
+                Some(vec![(
+                    "ORTRES_THREAD_ID".to_owned(),
+                    Some(session.to_owned()),
+                )])
+            })),
+            ..Default::default()
+        });
+        for session in ["session-a", "session-b"] {
+            let mut request = run("echo %ORTRES_THREAD_ID%", "echo $ORTRES_THREAD_ID");
+            request.session_id = session.to_owned();
+            let terminal = create(&terminals, &request).await;
+            terminals.wait_for_exit(&terminal).await.unwrap();
+            assert_eq!(terminals.output(&terminal).unwrap().output.trim(), session);
+        }
+        terminals.dispose_all().await;
+    }
+
+    #[tokio::test]
+    async fn runs_devin_shell_source_with_arguments_pipes_and_session_variables() {
+        let services = AcpClientTerminalsServices::live();
+        let environment: HashMap<String, String> = (services.environment)()
+            .into_iter()
+            .filter_map(|(name, value)| Some((name, value?)))
+            .collect();
+        let has_posix_shell = !cfg!(windows)
+            || (services.resolve_executable)("git", "win32", &environment)
+                .and_then(|git| git_for_windows_bash(&git, None))
+                .is_some();
+        if !has_posix_shell {
+            return;
+        }
+        let terminals = live_terminals(AcpClientTerminalsOptions {
+            shell_commands: true,
+            environment_for_session: Some(Arc::new(|_| {
+                Some(vec![(
+                    "T3_ACP_MCP_NODE".to_owned(),
+                    Some("mailbox-probe".to_owned()),
+                )])
+            })),
+            ..Default::default()
+        });
+        let request = create_request(r#"printf "%s\n" "$T3_ACP_MCP_NODE" | tr a-z A-Z"#);
+        let terminal = create(&terminals, &request).await;
+        assert_eq!(terminals.wait_for_exit(&terminal).await.unwrap(), exited(0));
+        let output = terminals.output(&terminal).unwrap();
+        assert_eq!(output.output.trim(), "MAILBOX-PROBE");
+        terminals.dispose_all().await;
+    }
+
+    #[tokio::test]
+    async fn kills_a_real_long_running_command() {
+        let terminals = live_terminals(AcpClientTerminalsOptions::default());
+        let terminal = create(&terminals, &run_forever()).await;
+        terminals.kill(&terminal).await.unwrap();
+        let exit = terminals.wait_for_exit(&terminal).await.unwrap();
+        assert_ne!(exit.exit_code, Some(0));
+        // Windows has no signals: a killed process only reports an exit code.
+        let signal = (!cfg!(windows)).then(|| "SIGTERM".to_owned());
+        assert_eq!(exit.signal, signal);
+        terminals.release(&terminal).await.unwrap();
+        assert!(terminals.output(&terminal).is_err());
+        assert!(
+            terminals
+                .read_output_snapshot("session", &terminal.terminal_id)
+                .is_some()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn force_kills_commands_that_ignore_sigterm_and_resolves_wait_for_exit() {
+        let terminals = live_terminals(AcpClientTerminalsOptions {
+            force_kill_after: Some(Duration::from_millis(50)),
+            ..Default::default()
+        });
+        let request = run("", "trap '' TERM; echo ready; while :; do sleep 1; done");
+        let terminal = create(&terminals, &request).await;
+        while !terminals
+            .output(&terminal)
+            .unwrap()
+            .output
+            .contains("ready")
+        {
+            tokio::task::yield_now().await;
+        }
+        terminals.kill(&terminal).await.unwrap();
+        assert_eq!(
+            terminals.wait_for_exit(&terminal).await.unwrap(),
+            TerminalExitStatus {
+                exit_code: None,
+                signal: Some("SIGKILL".to_owned())
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn reserves_capacity_across_concurrent_creates_of_real_processes() {
+        let terminals = live_terminals(AcpClientTerminalsOptions::default());
+        let request = run_forever();
+        let results = join_all((0..17).map(|_| terminals.create(&request))).await;
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 16);
+        terminals.dispose_all().await;
+    }
+
+    #[tokio::test]
+    async fn waits_for_the_deadline_before_force_killing_a_sigterm_ignoring_terminal() {
+        for (force_kill_after, deadline) in [
+            (None, Duration::from_secs(5)),
+            (Some(Duration::from_millis(250)), Duration::from_millis(250)),
+        ] {
+            // The process only exits when the spawner escalates, which `escalate` stands for.
+            let (escalate, escalated) = watch::channel(false);
+            let (asked, mut deadlines) = mpsc::unbounded_channel();
+            let spawner: AcpTerminalSpawner = Arc::new(move |_| {
+                let wait = {
+                    let escalated = escalated.clone();
+                    move || {
+                        let mut escalated = escalated.clone();
+                        async move {
+                            let _ = escalated.wait_for(|escalated| *escalated).await;
+                        }
+                    }
+                };
+                let (exit, killed, disposed) = (wait.clone(), wait.clone(), wait);
+                let asked = asked.clone();
+                let child = AcpTerminalChild {
+                    stdout: futures::stream::empty().boxed(),
+                    stderr: futures::stream::empty().boxed(),
+                    exit_code: exit().map(|()| Ok(137)).boxed(),
+                    kill: Arc::new(move |deadline| {
+                        let _ = asked.send(deadline);
+                        killed().boxed()
+                    }),
+                    dispose: Arc::new(move || disposed().boxed()),
+                };
+                async move { Ok(child) }.boxed()
+            });
+            let terminals = make_acp_client_terminals(
+                AcpClientTerminalsOptions {
+                    force_kill_after,
+                    ..Default::default()
+                },
+                services(spawner),
+            );
+            let terminal = create(&terminals, &create_request("ignores-SIGTERM")).await;
+            let killing = tokio::spawn({
+                let (terminals, terminal) = (terminals.clone(), terminal.clone());
+                async move { terminals.kill(&terminal).await }
+            });
+            let waiting = tokio::spawn({
+                let (terminals, terminal) = (terminals.clone(), terminal.clone());
+                async move { terminals.wait_for_exit(&terminal).await }
+            });
+            assert_eq!(deadlines.recv().await, Some(deadline));
+            assert!(!killing.is_finished());
+            assert!(!waiting.is_finished());
+            escalate.send_replace(true);
+            killing.await.unwrap().unwrap();
+            assert_eq!(waiting.await.unwrap().unwrap(), exited(137));
+        }
     }
 }

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 /// `ProviderMaintenanceCommandAction`.
 #[derive(Debug, Clone, PartialEq)]
@@ -17,11 +18,14 @@ pub struct ProviderMaintenanceCommandAction {
     pub env: Option<HashMap<String, String>>,
 }
 
-/// An owned future resolving the latest version (`lookupLatestVersion`'s effect).
 /// `(current, latest)` comparison, by sign like the TS number return.
 pub type CompareVersions = Box<dyn Fn(&str, &str) -> i64 + Send + Sync>;
 
+/// One run of `lookupLatestVersion`.
 pub type LookupLatestVersion = Pin<Box<dyn Future<Output = Option<String>> + Send>>;
+
+/// The re-runnable `lookupLatestVersion` effect.
+pub type LookupFactory = Arc<dyn Fn() -> LookupLatestVersion + Send + Sync>;
 
 /// `ProviderMaintenanceCapabilities`.
 pub struct ProviderMaintenanceCapabilities {
@@ -34,7 +38,7 @@ pub struct ProviderMaintenanceCapabilities {
     pub latest_version: Option<Option<String>>,
     /// Deferred until update checks are enabled; `null` falls back to
     /// `latest_version`, then npm.
-    pub lookup_latest_version: Option<LookupLatestVersion>,
+    pub lookup_latest_version: Option<LookupFactory>,
     /// Separates installer release channels that share an update command.
     pub latest_version_cache_key: Option<String>,
     /// `(current, latest)` version comparison, by sign like the TS number return.
@@ -89,7 +93,7 @@ mod tests {
                 env: Some(HashMap::from([("PATH".into(), "/usr/bin".into())])),
             }),
             latest_version: Some(Some("1.2.3".into())),
-            lookup_latest_version: Some(Box::pin(async { Some("1.2.3".to_string()) })),
+            lookup_latest_version: Some(Arc::new(|| Box::pin(async { Some("1.2.3".to_string()) }))),
             latest_version_cache_key: Some("stable".into()),
             compare_versions: Some(Box::new(|current, latest| {
                 current.cmp(latest) as i64 - latest.cmp(current) as i64
@@ -101,7 +105,7 @@ mod tests {
 
     #[tokio::test]
     async fn carries_every_field_ts_declares() {
-        let mut capabilities = capabilities();
+        let capabilities = capabilities();
         assert_eq!(capabilities.provider, "omp");
         let update = capabilities.update.as_ref().expect("update action");
         assert_eq!(update.executable, "npm");
@@ -116,8 +120,9 @@ mod tests {
             Some("/usr/bin")
         );
         assert_eq!(capabilities.latest_version, Some(Some("1.2.3".into())));
-        let lookup = capabilities.lookup_latest_version.as_mut().expect("lookup");
-        assert_eq!(lookup.as_mut().await.as_deref(), Some("1.2.3"));
+        let lookup = capabilities.lookup_latest_version.as_ref().expect("lookup");
+        assert_eq!(lookup().await.as_deref(), Some("1.2.3"));
+        assert_eq!(lookup().await.as_deref(), Some("1.2.3"));
         let compare = capabilities.compare_versions.as_ref().expect("compare");
         assert!(compare("1.0.0", "2.0.0") < 0);
         assert!(compare("2.0.0", "1.0.0") > 0);

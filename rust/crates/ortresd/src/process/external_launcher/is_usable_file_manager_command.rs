@@ -9,13 +9,15 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ortres_shared::editor::{Editor, EditorResolutionSeams, resolve_editor_command};
+use ortres_shared::editor::{Editor, EditorResolutionSeams, VersionProbe, resolve_editor_command};
+use ortres_shared::host_process;
+use ortres_shared::shell::{CommandResolutionCache, resolve_spawn_executable_with_node};
 
 use super::build_file_manager_reveal_power_shell_source::{
-    normalize_windows_file_manager_path, power_shell_file_manager_launch,
+    NodeChildProcessSpawner, normalize_windows_file_manager_path, power_shell_file_manager_launch,
     read_graphical_session_env, resolve_file_manager_reveal_launch,
 };
 use super::{
@@ -27,7 +29,7 @@ use super::{
     resolve_command_editor_args, resolve_power_shell_path, resolve_windows_browser_launch,
     resolve_wsl_power_shell_path, should_use_windows_host_from_wsl,
 };
-use crate::windows_verbatim_spawn::WindowsVerbatimSpawn;
+use crate::windows_verbatim_spawn::{WindowsVerbatimSpawn, spawn_detached_verbatim};
 
 pub type Env = HashMap<String, String>;
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -81,13 +83,51 @@ pub struct Services {
     pub home_directory: String,
     pub commands: EditorResolutionSeams,
     pub resolve_executable: SpawnExecutableResolver,
+    pub command_cache: Mutex<CommandResolutionCache>,
     pub spawner: Arc<dyn ChildProcessSpawner>,
     pub exists: Exists,
     pub is_directory: Box<dyn Fn(&str) -> bool + Send + Sync>,
     pub windows_verbatim_spawn: WindowsVerbatimSpawn,
 }
 
+/// Runs `<command> --version` through `spawner`.
+fn version_probe(spawner: &Arc<dyn ChildProcessSpawner>) -> Box<VersionProbe> {
+    let spawner = Arc::clone(spawner);
+    Box::new(move |command| {
+        let spawner = Arc::clone(&spawner);
+        Box::pin(async move {
+            spawner
+                .output(StandardCommand::new(&command, &["--version"]))
+                .await
+                .ok()
+        })
+    })
+}
+
 impl Services {
+    /// This process's host.
+    pub fn live() -> Self {
+        let environment: Env = host_process::environment()
+            .into_iter()
+            .filter_map(|(key, value)| Some((key, value?)))
+            .collect();
+        let platform = host_process::platform();
+        let spawner: Arc<dyn ChildProcessSpawner> = Arc::new(NodeChildProcessSpawner);
+        Self {
+            platform: platform.to_string(),
+            config_env: environment.clone(),
+            host_environment: environment,
+            home_directory: host_process::home_directory(),
+            commands: EditorResolutionSeams::for_platform(platform, version_probe(&spawner)),
+            resolve_executable: Box::new(resolve_spawn_executable_with_node),
+            command_cache: Mutex::default(),
+            spawner,
+            exists: Box::new(|path| std::path::Path::new(path).try_exists()),
+            is_directory: Box::new(|path| std::path::Path::new(path).is_dir()),
+            windows_verbatim_spawn: Arc::new(spawn_detached_verbatim),
+        }
+    }
+
     pub(super) fn is_command_available(&self, command: &str, env: &Env) -> bool {
         (self.commands.is_command_available)(command, env)
     }
@@ -571,8 +611,6 @@ pub(super) async fn resolve_editor_launch(
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 pub(super) mod tests {
-    use std::sync::Mutex;
-
     use super::*;
 
     pub type SpawnResult =
@@ -635,12 +673,32 @@ pub(super) mod tests {
                 is_command_available: Box::new(move |command, _| {
                     any.contains(&command.to_string())
                 }),
+                probe_version: Box::new(|_| Box::pin(std::future::ready(None))),
+                system_directory: Box::new(str::to_owned),
             },
             resolve_executable: Box::new(|command, _, _| Some(command.to_string())),
+            command_cache: Mutex::default(),
             spawner: spawner.clone(),
             exists: Box::new(|_| Ok(false)),
             is_directory: Box::new(|_| false),
             windows_verbatim_spawn: Arc::new(|_, _| Ok(())),
+        };
+        (services, spawner)
+    }
+
+    /// `layerTest` with the host's files: commands are looked up on the `PATH` in `entries`.
+    pub fn file_services(
+        platform: &str,
+        entries: &[(&str, &str)],
+        result: SpawnResult,
+    ) -> (Services, Arc<FakeSpawner>) {
+        let (fake, spawner) = services(platform, entries, &[], result);
+        let shared: Arc<dyn ChildProcessSpawner> = spawner.clone();
+        let services = Services {
+            commands: EditorResolutionSeams::for_platform(platform, version_probe(&shared)),
+            exists: Box::new(|path| std::path::Path::new(path).try_exists()),
+            is_directory: Box::new(|path| std::path::Path::new(path).is_dir()),
+            ..fake
         };
         (services, spawner)
     }

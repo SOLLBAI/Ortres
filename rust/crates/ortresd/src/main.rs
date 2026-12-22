@@ -17,6 +17,8 @@ mod antigravity_session_files;
 mod antigravity_skills;
 mod assets;
 mod attach;
+mod attachments_create_upload_url;
+mod attachments_delete;
 mod auth;
 #[path = "auth/desktop_bootstrap_token.rs"]
 mod auth_desktop_bootstrap_token;
@@ -141,6 +143,7 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod source_control_github {
+        pub mod server_git_hub_app_access;
         pub mod server_git_hub_app_sign_in;
         #[path = "server_git_hub_change_request_template.rs"]
         pub mod server_git_hub_change_request_template;
@@ -150,6 +153,8 @@ mod forge {
         pub mod server_git_hub_pull_requests;
         #[path = "server_git_hub_quota.rs"]
         pub mod server_git_hub_quota;
+        pub mod server_git_hub_request_policy;
+        pub mod server_git_hub_rest;
         pub mod shared_definition;
         pub mod shared_icon;
         pub mod shared_reference_autolinks;

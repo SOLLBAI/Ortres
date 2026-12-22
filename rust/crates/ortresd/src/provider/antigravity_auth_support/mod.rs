@@ -17,8 +17,7 @@
 //! `NATIVE_CLI_NO_BROWSER_PREFIX`, `isAntigravitySignInRequiredError`,
 //! `AntigravityInstanceDirectories`, `resolveAntigravityInstanceDirectories`,
 //! `quoteBrowserArgument`, `AntigravitySkillLinkError`,
-//! `antigravityUserConfigFiles`, `linkAntigravityUserConfig`,
-//! `AntigravityUserDirs`, `antigravity_user_skill_directories`.
+//! `antigravityUserConfigFiles`. `linkAntigravityUserConfig` is in part 2.
 //! Depends on the `HostProcess` (#1944), `nodeRuntime` (#2279),
 //! `collectStreamText` (#1906), `AntigravitySkills` (#1837), and
 //! `pathExpansion` (#1021) ports; the remaining declarations
@@ -484,10 +483,6 @@ pub fn antigravity_environment(
     let temp_directory = runtime_temp_directory.unwrap_or(&profile.temp_directory);
     environment.insert("GEMINI_HOME".to_string(), profile.gemini_home.clone());
     environment.insert("AGY_ACP_FORCE_FILE_STORAGE".to_string(), "1".to_string());
-    environment.insert(
-        "AGY_ACP_CLI_DISABLE_AUTO_UPDATE".to_string(),
-        "1".to_string(),
-    );
     environment.insert("AGY_CLI_DISABLE_AUTO_UPDATE".to_string(), "1".to_string());
     environment.insert("BROWSER".to_string(), profile.browser_command.clone());
     environment.insert("PYTHONUNBUFFERED".to_string(), "1".to_string());
@@ -499,6 +494,19 @@ pub fn antigravity_environment(
         environment.insert("TMPDIR".to_string(), temp_directory.to_string());
     }
     environment
+}
+
+fn join_path(parts: &[&str]) -> String {
+    let mut path = String::new();
+    for part in parts {
+        if path.is_empty() {
+            path.push_str(part);
+        } else {
+            path.push('/');
+            path.push_str(part.trim_start_matches('/'));
+        }
+    }
+    path
 }
 
 /// `AntigravitySkillLinkError` (lines 247–254).
@@ -528,151 +536,6 @@ impl std::error::Error for AntigravitySkillLinkError {}
 /// `antigravityUserConfigFiles` (lines 256–260).
 pub const ANTIGRAVITY_USER_CONFIG_FILES: [&[&str]; 3] =
     [&["AGENTS.md"], &["GEMINI.md"], &["config", "skills.json"]];
-
-/// `AntigravityUserDirs` input for `linkAntigravityUserConfig`.
-pub struct LinkAntigravityUserConfigInput<'a> {
-    pub profile_directory: &'a str,
-    pub user_home: &'a str,
-    pub platform: &'a str,
-}
-
-/// The two skill directories (`antigravityUserSkillDirectories` from AntigravitySkills #1837).
-pub fn antigravity_user_skill_directories(
-    join: &dyn Fn(&[&str]) -> String,
-    gemini_home: &str,
-) -> (String, String) {
-    (
-        join(&[gemini_home, "antigravity", "skills"]),
-        join(&[gemini_home, "skills"]),
-    )
-}
-
-fn join_path(parts: &[&str]) -> String {
-    let mut path = String::new();
-    for part in parts {
-        if path.is_empty() {
-            path.push_str(part);
-        } else {
-            path.push('/');
-            path.push_str(part.trim_start_matches('/'));
-        }
-    }
-    path
-}
-
-/// `linkAntigravityUserConfig` (lines 263–333): private GEMINI_HOME isolates credentials/hooks/MCP; link global skills and rules from the real `~/.gemini`.
-#[allow(clippy::too_many_arguments)]
-pub async fn link_antigravity_user_config(
-    input: &LinkAntigravityUserConfigInput<'_>,
-    join: &dyn Fn(&[&str]) -> String,
-    exists: &dyn Fn(&str) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>,
-    read_link: &dyn Fn(
-        &str,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Option<String>> + Send>,
-    >,
-    remove: &dyn Fn(
-        &str,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<(), String>> + Send>,
-    >,
-    make_directory: &dyn Fn(
-        &str,
-    )
-        -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send>>,
-    symlink: &dyn Fn(
-        &str,
-        &str,
-        &str,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send>>,
-    rmdir_empty: &dyn Fn(
-        &str,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send>>,
-) {
-    let user_gemini = join(&[input.user_home, ".gemini"]);
-    let (profile_skills, profile_gemini_skills) =
-        antigravity_user_skill_directories(join, input.profile_directory);
-    let (user_skills, user_gemini_skills) = antigravity_user_skill_directories(join, &user_gemini);
-    let directory_type = if input.platform == "win32" {
-        "junction"
-    } else {
-        "dir"
-    };
-    let mut links: Vec<(String, String, String)> = vec![
-        (
-            profile_skills.clone(),
-            user_skills,
-            directory_type.to_string(),
-        ),
-        (
-            profile_gemini_skills,
-            user_gemini_skills,
-            directory_type.to_string(),
-        ),
-    ];
-    // File symlinks need elevation or Developer Mode on Windows, so config files are copied there instead.
-    if input.platform != "win32" {
-        for segments in ANTIGRAVITY_USER_CONFIG_FILES {
-            let mut link_parts = vec![input.profile_directory];
-            link_parts.extend(segments.iter().copied());
-            let mut target_parts = vec![user_gemini.as_str()];
-            target_parts.extend(segments.iter().copied());
-            links.push((join(&link_parts), join(&target_parts), "file".to_string()));
-        }
-    }
-    for (link, target, link_type) in links {
-        let link_one = async {
-            // The harness creates these folders itself, and mkdir fails on a dangling link.
-            if !exists(&target).await {
-                if read_link(&link).await.is_some() {
-                    let _ = remove(&link).await;
-                }
-                return Ok(());
-            }
-            let existing_raw = read_link(&link).await;
-            let existing = match &existing_raw {
-                Some(value) => Some(join(&[dirname_of(&link), value])),
-                None => {
-                    // An empty folder is the harness's placeholder from a launch without the link.
-                    // rmdir refuses a non-empty folder, so content added meanwhile is never deleted.
-                    if rmdir_empty(&link).await.is_ok() {
-                        None
-                    } else {
-                        Some(String::new())
-                    }
-                }
-            };
-            let existing = existing.filter(|value| !value.is_empty());
-            if existing.as_deref() == Some(target.as_str()) {
-                return Ok(());
-            }
-            if existing.is_some() {
-                remove(&link).await?;
-            }
-            make_directory(dirname_of(&link)).await?;
-            symlink(&target, &link, &link_type).await.map_err(|cause| {
-                AntigravitySkillLinkError {
-                    link: link.clone(),
-                    cause,
-                }
-                .to_string()
-            })
-        };
-        if let Err(error) = link_one.await {
-            eprintln!(
-                "Antigravity user configuration is not linked into the profile. link={link} target={target} error={error}"
-            );
-        }
-    }
-}
-
-fn dirname_of(path: &str) -> &str {
-    match path.rfind('/') {
-        Some(0) => "/",
-        Some(at) => &path[..at],
-        None => ".",
-    }
-}
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
@@ -718,6 +581,7 @@ mod tests {
             Some("1")
         );
         assert_eq!(env.get("PYTHONUNBUFFERED").map(String::as_str), Some("1"));
+        assert!(!env.contains_key("AGY_ACP_CLI_DISABLE_AUTO_UPDATE"));
         assert_eq!(
             env.get("ELECTRON_RUN_AS_NODE").map(String::as_str),
             Some("1")

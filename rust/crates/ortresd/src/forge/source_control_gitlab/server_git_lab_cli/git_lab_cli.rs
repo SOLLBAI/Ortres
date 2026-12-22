@@ -1,7 +1,6 @@
 //! Port of `packages/source-control-gitlab/src/server/GitLabCli.ts` lines 303-769.
 //!
-//! `parseGitRemoteHost` is not ported, so it is injected. `listMergeRequests` and
-//! `getMergeRequest` are left out: the decoders in `gitLabMergeRequests.ts` are not ported.
+//! `GitLabCli::layer` is the production constructor.
 #![allow(dead_code)]
 // The error carries the whole TS error value.
 #![allow(clippy::result_large_err)]
@@ -19,12 +18,15 @@ use serde_json::Value;
 
 use super::{
     DEFAULT_TIMEOUT_MS, DecodeContext, ExecutionContext, GitLabCliCommandError, GitLabCliError,
+    GitLabMergeRequestDecodeError, GitLabMergeRequestListDecodeError,
     GitLabMergeRequestNotFoundError, GitLabMergeRequestSummary, GitLabRepositoryCloneUrls,
-    GitLabRepositoryDecodeError, VcsError,
+    GitLabRepositoryDecodeError, MERGE_REQUEST_LIST_MAX_BYTES, VcsError, decode_json_array,
 };
 use crate::forge::source_control_core::shared_definition::GitRemoteHost;
+use crate::forge::source_control_core::shared_definition::http_url::parse_git_remote_host;
 use crate::server_git_lab_merge_requests::{
-    NormalizedGitLabMergeRequestRecord, with_source_project_path,
+    NormalizedGitLabMergeRequestRecord, decode_git_lab_merge_request_json,
+    decode_git_lab_merge_request_list_json, with_source_project_path,
 };
 use crate::server_source_control_host::{SourceControlProcessInput, SourceControlProcessOutput};
 use crate::server_source_control_provider::{
@@ -553,6 +555,127 @@ impl GitLabCli {
             .collect()
     }
 
+    /// `GitLabCli.layer`.
+    pub fn layer(run: ProcessRun, environment: HashMap<String, String>) -> Self {
+        Self::make(run, environment, parse_git_remote_host)
+    }
+
+    pub async fn list_merge_requests(
+        &self,
+        cwd: &str,
+        head_selector: &str,
+        source: Option<&SourceControlRefSelector>,
+        state: &str,
+        limit: Option<usize>,
+    ) -> Result<Vec<GitLabMergeRequestSummary>, GitLabCliError> {
+        let limit = limit.unwrap_or(20);
+        let mut page_size = limit;
+        let mut page = 1;
+        let mut items = Vec::new();
+        let wants_paths = source
+            .and_then(|source| source.owner.as_deref())
+            .is_some_and(|owner| !owner.is_empty());
+        let mut paths = HashMap::new();
+        let branch = source_ref_name(head_selector, source);
+        while items.len() < limit {
+            let per_page = page_size.to_string();
+            let page_number = page.to_string();
+            let mut args = vec!["mr", "list", "--source-branch", &branch];
+            args.extend_from_slice(state_args(state));
+            args.extend(["--per-page", &per_page]);
+            if page > 1 {
+                args.extend(["--page", &page_number]);
+            }
+            args.extend(["--output", "json"]);
+            let input = ExecuteInput {
+                max_output_bytes: Some(MERGE_REQUEST_LIST_MAX_BYTES),
+                ..ExecuteInput::new(cwd, &args)
+            };
+            let result = self.execute(input).await?;
+            if result.stdout_truncated && page_size > 1 {
+                page_size = (page_size / 2).max(1);
+                page = 1;
+                items.clear();
+                continue;
+            }
+            let raw = js_trim(&result.stdout);
+            if raw.is_empty() {
+                break;
+            }
+            let decoded = match decode_git_lab_merge_request_list_json(raw) {
+                Ok(records) if !result.stdout_truncated => records,
+                decoded => {
+                    let cause = decoded
+                        .err()
+                        .unwrap_or_else(|| "MR list output was truncated".to_string());
+                    return Err(GitLabCliError::ListDecode(
+                        GitLabMergeRequestListDecodeError {
+                            context: DecodeContext {
+                                command: "glab",
+                                cwd: cwd.to_string(),
+                                cause: Some(cause),
+                            },
+                        },
+                    ));
+                }
+            };
+            // Only a fork head can match a fork's merge request, so other lookups skip the API calls.
+            let records = if wants_paths {
+                self.resolve_source_project_paths(cwd, decoded, &mut paths)
+                    .await
+            } else {
+                decoded
+            };
+            items.extend(records.into_iter().map(to_summary_with_optional_updated_at));
+            // Count raw entries: the decoder drops invalid ones, which would end paging early.
+            if page * page_size >= limit
+                || decode_json_array(raw).is_ok_and(|entries| entries.len() < page_size)
+            {
+                break;
+            }
+            page += 1;
+        }
+        items.truncate(limit);
+        Ok(items)
+    }
+
+    pub async fn get_merge_request(
+        &self,
+        cwd: &str,
+        reference: &str,
+    ) -> Result<GitLabMergeRequestSummary, GitLabCliError> {
+        let args = ["mr", "view", "--output", "json", "--", reference];
+        let result = self.execute_merge_request(cwd, reference, &args).await?;
+        let record =
+            decode_git_lab_merge_request_json(js_trim(&result.stdout)).map_err(|cause| {
+                GitLabCliError::MergeRequestDecode(GitLabMergeRequestDecodeError {
+                    context: DecodeContext {
+                        command: "glab",
+                        cwd: cwd.to_string(),
+                        cause: Some(cause),
+                    },
+                    reference: reference.to_string(),
+                })
+            })?;
+        let record = self
+            .resolve_source_project_paths(cwd, vec![record], &mut HashMap::new())
+            .await
+            .pop();
+        // One record in, one record out.
+        record
+            .map(to_summary_with_optional_updated_at)
+            .ok_or_else(|| {
+                GitLabCliError::MergeRequestDecode(GitLabMergeRequestDecodeError {
+                    context: DecodeContext {
+                        command: "glab",
+                        cwd: cwd.to_string(),
+                        cause: None,
+                    },
+                    reference: reference.to_string(),
+                })
+            })
+    }
+
     pub async fn get_repository_clone_urls(
         &self,
         cwd: &str,
@@ -692,6 +815,140 @@ pub(super) mod tests {
                 Some("authentication")
             );
         }
+    }
+
+    fn page_output(stdout: String, truncated: bool) -> SourceControlProcessOutput {
+        SourceControlProcessOutput {
+            exit_code: json!(0),
+            stdout,
+            stderr: String::new(),
+            stdout_truncated: truncated,
+            stderr_truncated: false,
+            stdout_invalid_utf8: None,
+            stderr_invalid_utf8: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn parses_merge_request_view_output() {
+        let (glab, calls) = cli(&[], |_| {
+            Ok(page_output(
+                json!({
+                    "iid": 42, "title": "Add MR thread creation",
+                    "web_url": "https://gitlab.com/pingdotgg/t3code/-/merge_requests/42",
+                    "target_branch": "main", "source_branch": "feature/mr-threads",
+                    "sha": "a".repeat(40), "state": "closed", "closed_at": "2026-08-23T10:00:00Z",
+                    "source_project_id": 101, "target_project_id": 100,
+                    "source_project": { "path_with_namespace": "octocat/t3code" },
+                })
+                .to_string(),
+                false,
+            ))
+        });
+        let result = glab.get_merge_request("/repo", "42").await.unwrap();
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            json!({
+                "number": 42, "title": "Add MR thread creation",
+                "url": "https://gitlab.com/pingdotgg/t3code/-/merge_requests/42",
+                "baseRefName": "main", "headRefName": "feature/mr-threads",
+                "headSha": "a".repeat(40), "state": "closed",
+                "closedAt": "2026-08-23T10:00:00Z", "mergedAt": null, "isCrossRepository": true,
+                "headRepositoryNameWithOwner": "octocat/t3code",
+                "headRepositoryOwnerLogin": "octocat",
+            })
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls[0].command, "glab");
+        assert_eq!(
+            calls[0].args,
+            ["mr", "view", "--output", "json", "--", "42"]
+        );
+    }
+
+    #[tokio::test]
+    async fn skips_invalid_entries_when_parsing_mr_lists() {
+        let (glab, _) = cli(&[], |_| {
+            Ok(page_output(
+                json!([
+                    {
+                        "iid": 0, "title": "invalid",
+                        "web_url": "https://gitlab.com/pingdotgg/t3code/-/merge_requests/0",
+                        "target_branch": "main", "source_branch": "feature/invalid",
+                    },
+                    {
+                        "iid": 43, "title": "  Valid MR  ",
+                        "web_url": " https://gitlab.com/pingdotgg/t3code/-/merge_requests/43 ",
+                        "target_branch": " main ", "source_branch": " feature/mr-list ",
+                        "state": "merged", "merged_at": "2026-08-23T11:00:00Z",
+                    },
+                ])
+                .to_string(),
+                false,
+            ))
+        });
+        let result = glab
+            .list_merge_requests("/repo", "feature/mr-list", None, "all", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            json!([{
+                "number": 43, "title": "Valid MR",
+                "url": "https://gitlab.com/pingdotgg/t3code/-/merge_requests/43",
+                "baseRefName": "main", "headRefName": "feature/mr-list", "state": "merged",
+                "closedAt": null, "mergedAt": "2026-08-23T11:00:00Z",
+            }])
+        );
+    }
+
+    #[tokio::test]
+    async fn retries_oversized_mr_lists_with_smaller_pages() {
+        let entries: Vec<Value> = (0..4)
+            .map(|index| {
+                let description = if index == 0 {
+                    "\"".repeat(600_000)
+                } else {
+                    "x".repeat(3_000_000)
+                };
+                json!({
+                    "iid": index + 1, "title": format!("MR {index}"), "description": description,
+                    "web_url": format!("https://gitlab.com/acme/web/-/merge_requests/{}", index + 1),
+                    "target_branch": "main", "source_branch": "feature",
+                    "source_project_id": if index == 3 { 100 } else { 101 },
+                    "target_project_id": 100,
+                })
+            })
+            .collect();
+        let (glab, _) = cli(&[], move |input| {
+            let value_of = |flag: &str| {
+                let at = input.args.iter().position(|arg| arg == flag)?;
+                input.args.get(at + 1)?.parse::<usize>().ok()
+            };
+            let size = value_of("--per-page").unwrap();
+            let page = value_of("--page").unwrap_or(1);
+            let slice: Vec<&Value> = entries.iter().skip((page - 1) * size).take(size).collect();
+            let mut raw = serde_json::to_string(&slice).unwrap();
+            let cap = input.max_output_bytes.unwrap_or(1_000_000);
+            let truncated = raw.len() > cap;
+            raw.truncate(cap);
+            Ok(page_output(raw, truncated))
+        });
+        let result = glab
+            .list_merge_requests("/repo", "feature", None, "open", Some(4))
+            .await
+            .unwrap();
+        let numbers: Vec<_> = result.iter().map(|mr| mr.number).collect();
+        assert_eq!(numbers, [1, 2, 3, 4]);
+        assert_eq!(result[3].is_cross_repository, Some(false));
+    }
+
+    #[tokio::test]
+    async fn surfaces_a_friendly_error_when_the_merge_request_is_not_found() {
+        let (glab, _) = cli(&[], |_| Err(exit_error("not-found")));
+        let error = glab.get_merge_request("/repo", "4888").await.unwrap_err();
+        assert!(error.message().contains("Merge request 4888 was not found"));
+        assert_eq!(error.tag(), "GitLabMergeRequestNotFoundError");
     }
 
     #[tokio::test]
