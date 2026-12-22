@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the expected server names are built outside Effect.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
