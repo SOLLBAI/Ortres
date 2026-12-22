@@ -16,28 +16,33 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::shared_definition::parse_change_request_url;
+use crate::server_pull_request_utils::parse_js_iso_timestamp;
 
-/// `Int64`: a number or its decimal string form.
+/// `Int64`: a whole number or its decimal string form. Anything else fails the decode.
+fn int64<E: serde::de::Error>(value: &Value) -> Result<i64, E> {
+    let read = match value {
+        Value::Number(number) => number.as_i64(),
+        Value::String(text) => js_trim(text).parse().ok(),
+        _ => None,
+    };
+    read.ok_or_else(|| E::custom("expected a whole number or its string form"))
+}
+
 fn de_int64<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let value = Option::<Value>::deserialize(deserializer)?;
-    Ok(match value {
-        None | Some(Value::Null) => None,
-        Some(Value::Number(number)) => number
-            .as_i64()
-            .or_else(|| number.as_f64().map(|n| n as i64)),
-        Some(Value::String(text)) => text.trim().parse::<i64>().ok(),
-        Some(_) => None,
-    })
+    Option::<Value>::deserialize(deserializer)?
+        .as_ref()
+        .map(int64)
+        .transpose()
 }
 
 fn de_int64_required<'de, D>(deserializer: D) -> Result<i64, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Ok(de_int64(deserializer)?.unwrap_or(0))
+    int64(&Value::deserialize(deserializer)?)
 }
 
 /// `OptionalString = Schema.optional(Schema.NullOr(Schema.String))`.
@@ -80,6 +85,11 @@ pub struct OriginActor {
 
 /// Cursor profile pictures by actor id. The REST API omits them; the CLI's JSON carries them.
 pub type OriginAvatars = HashMap<String, String>;
+
+/// The text, unless it is empty: what is truthy in TypeScript.
+fn non_empty(value: &OptionalString) -> Option<String> {
+    flatten(value).filter(|text| !text.is_empty())
+}
 
 fn trimmed_non_empty(value: &OptionalString) -> Option<String> {
     value
@@ -141,26 +151,11 @@ pub fn origin_avatars(json: &Value) -> HashMap<String, String> {
     avatars
 }
 
-fn de_string_opt_field<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let value = Option::<Value>::deserialize(deserializer)?;
-    Ok(match value {
-        Some(Value::String(text)) => Some(text),
-        _ => None,
-    })
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct OriginRef {
-    #[serde(rename = "ref", default)]
+    #[serde(rename = "ref")]
     pub r#ref: String,
-    #[serde(
-        default,
-        deserialize_with = "de_string_opt_field",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha: Option<String>,
 }
 
@@ -175,7 +170,7 @@ pub struct OriginLabel {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct OriginParentPullRequest {
-    #[serde(default, deserialize_with = "de_int64_required")]
+    #[serde(deserialize_with = "de_int64_required")]
     pub number: i64,
 }
 
@@ -206,7 +201,7 @@ pub struct OriginVersion {
 /// `OriginPullRequest`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct OriginPullRequest {
-    #[serde(default, deserialize_with = "de_int64_required")]
+    #[serde(deserialize_with = "de_int64_required")]
     pub number: i64,
     #[serde(default)]
     pub state: OptionalString,
@@ -237,7 +232,7 @@ pub struct OriginPullRequest {
     pub changed_files: Option<i64>,
     #[serde(default)]
     pub labels: Option<Option<Vec<OriginLabel>>>,
-    #[serde(rename = "webUrl", default)]
+    #[serde(rename = "webUrl")]
     pub web_url: String,
     #[serde(default)]
     pub stack: Option<Option<OriginStack>>,
@@ -310,7 +305,7 @@ pub struct OriginComment {
     pub body: OptionalString,
     #[serde(default)]
     pub author: Option<Option<OriginActor>>,
-    #[serde(rename = "createdAt", default)]
+    #[serde(rename = "createdAt")]
     pub created_at: String,
     #[serde(rename = "updatedAt", default)]
     pub updated_at: OptionalString,
@@ -340,7 +335,7 @@ pub struct OriginReview {
     pub verdict: OptionalString,
     #[serde(default)]
     pub body: OptionalString,
-    #[serde(rename = "submittedAt", default)]
+    #[serde(rename = "submittedAt")]
     pub submitted_at: String,
     #[serde(default)]
     pub dismissal: Option<Option<OriginDismissal>>,
@@ -450,7 +445,7 @@ pub struct OriginCheckRunList {
 /// `PullRequestActor` (`@ortres/contracts`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestActor {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "isBot", default, skip_serializing_if = "Option::is_none")]
     pub is_bot: Option<bool>,
     pub login: String,
     pub name: Option<String>,
@@ -512,6 +507,7 @@ pub fn origin_actor(
     let avatar_url = id
         .as_deref()
         .and_then(|key| avatars.and_then(|map| map.get(key)))
+        .filter(|url| !url.is_empty())
         .cloned();
     let user = actor.user.as_ref().and_then(|user| user.as_ref());
     let user_login = user.and_then(|user| {
@@ -550,7 +546,7 @@ pub fn origin_actor(
 /// only answers for the base's current tip when the version was built on it.
 pub fn prepared_mergeability(pull_request: &OriginPullRequest) -> &'static str {
     // A version still being built for a new head answers for the old one.
-    let head_sha = pull_request.head.sha.as_deref();
+    let head_sha = (pull_request.head.sha.as_deref()).filter(|sha| !sha.is_empty());
     let version_head_sha = pull_request
         .version
         .as_ref()
@@ -605,7 +601,7 @@ pub struct OriginGitRef {
 
 pub fn origin_state(pull_request: &OriginPullRequest) -> &'static str {
     if pull_request.merged == Some(Some(true))
-        || flatten(&pull_request.merged_at).is_some()
+        || non_empty(&pull_request.merged_at).is_some()
         || flatten(&pull_request.state).as_deref() == Some("merged")
     {
         return "merged";
@@ -633,7 +629,10 @@ pub fn origin_updated_at(pull_request: &OriginPullRequest) -> String {
 }
 
 pub fn to_origin_change_request(pull_request: &OriginPullRequest) -> ChangeRequest {
-    let updated_at = timestamp(&pull_request.updated_at);
+    // `DateTime.make`: any date JavaScript reads, in UTC, and nothing for other text.
+    let updated_at = timestamp(&pull_request.updated_at)
+        .and_then(|text| parse_js_iso_timestamp(&text))
+        .and_then(|time| crate::iso::format(time.as_millisecond() as f64));
     ChangeRequest {
         provider: "cursor-origin".to_string(),
         number: pull_request.number,
@@ -709,7 +708,7 @@ pub fn checks_state(checks: &[PullRequestCheck]) -> Option<&'static str> {
 pub fn origin_files_patch(files: &[OriginFile]) -> String {
     let mut patch = String::new();
     for file in files {
-        let old_path = flatten(&file.previous_filename).unwrap_or_else(|| file.filename.clone());
+        let old_path = non_empty(&file.previous_filename).unwrap_or_else(|| file.filename.clone());
         let status = flatten(&file.status);
         let added = status.as_deref() == Some("added");
         let removed = matches!(status.as_deref(), Some("removed" | "deleted"));
@@ -721,7 +720,7 @@ pub fn origin_files_patch(files: &[OriginFile]) -> String {
         let before = quote_git_patch_path(&format!("a/{old_path}"));
         let after = quote_git_patch_path(&format!("b/{}", file.filename));
         // TS: `similarity index ${file.patch || Number(file.changes ?? 0) > 0 ? 0 : 100}%`
-        let similarity = if flatten(&file.patch).is_some() || file.changes.unwrap_or(0) > 0 {
+        let similarity = if non_empty(&file.patch).is_some() || file.changes.unwrap_or(0) > 0 {
             0
         } else {
             100
@@ -740,7 +739,7 @@ pub fn origin_files_patch(files: &[OriginFile]) -> String {
                 quote_git_patch_path(&file.filename)
             ));
         }
-        let Some(file_patch) = flatten(&file.patch) else {
+        let Some(file_patch) = non_empty(&file.patch) else {
             patch.push_str(&header.join("\n"));
             patch.push('\n');
             continue;
@@ -900,6 +899,78 @@ mod tests {
         assert_eq!(
             header_lines(&copied)[1..],
             vec!["similarity index 0%", "copy from a.ts", "copy to b.ts"]
+        );
+    }
+
+    fn pull_request(changes: Value) -> Result<OriginPullRequest, serde_json::Error> {
+        let mut value = serde_json::json!({
+            "number": "7", "title": "Fix", "webUrl": "https://cursor.com/codebase/acme/web/pull/7",
+            "head": {"ref": "fix", "sha": "abc"}, "base": {"ref": "main"},
+        });
+        for (key, change) in changes.as_object().unwrap() {
+            match change {
+                Value::Null => value.as_object_mut().unwrap().remove(key),
+                change => value
+                    .as_object_mut()
+                    .unwrap()
+                    .insert(key.clone(), change.clone()),
+            };
+        }
+        serde_json::from_value(value)
+    }
+
+    #[test]
+    fn a_pull_request_without_what_origin_must_send_is_refused() {
+        assert_eq!(pull_request(serde_json::json!({})).unwrap().number, 7);
+        for broken in [
+            serde_json::json!({"number": null}),
+            serde_json::json!({"number": "seven"}),
+            serde_json::json!({"webUrl": null}),
+            serde_json::json!({"head": {"sha": "abc"}}),
+            serde_json::json!({"additions": "many"}),
+        ] {
+            assert!(pull_request(broken.clone()).is_err(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn empty_text_counts_as_left_out() {
+        let request = pull_request(serde_json::json!({
+            "mergedAt": "", "updatedAt": "2026-01-02T03:04:05+01:00",
+            "head": {"ref": "fix", "sha": ""},
+            "version": {"headSha": "", "potentialMergeCommit": {"state": "prepared"}},
+        }))
+        .unwrap();
+        assert_eq!(origin_state(&request), "open");
+        assert_eq!(prepared_mergeability(&request), "unknown");
+        let change = to_origin_change_request(&request);
+        assert_eq!(change.head_sha, None);
+        assert_eq!(
+            change.updated_at.as_deref(),
+            Some("2026-01-02T02:04:05.000Z")
+        );
+        let unread = pull_request(serde_json::json!({"updatedAt": "soon"})).unwrap();
+        assert_eq!(to_origin_change_request(&unread).updated_at, None);
+
+        let file = OriginFile {
+            filename: "b.ts".to_string(),
+            previous_filename: Some(Some(String::new())),
+            patch: Some(Some(String::new())),
+            ..OriginFile::default()
+        };
+        assert_eq!(origin_files_patch(&[file]), "diff --git a/b.ts b/b.ts\n");
+    }
+
+    #[test]
+    fn a_bot_is_marked_as_the_clients_read_it() {
+        let actor: OriginActor =
+            serde_json::from_value(serde_json::json!({"app": {"id": "a1", "displayName": "Bot"}}))
+                .unwrap();
+        let avatars = OriginAvatars::from([("a1".to_string(), String::new())]);
+        let actor = origin_actor(Some(&actor), Some(&avatars));
+        assert_eq!(
+            serde_json::to_value(actor).unwrap(),
+            serde_json::json!({"login": "Bot", "name": "Bot", "avatarUrl": null, "isBot": true})
         );
     }
 }
