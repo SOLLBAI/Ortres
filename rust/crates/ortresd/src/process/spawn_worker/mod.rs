@@ -14,6 +14,9 @@
 //! The Node worker_threads/channel machinery becomes injected transport
 //! closures (`post_to_worker`, `spawn_sync`); Effects become futures.
 
+#[allow(clippy::module_inception)]
+pub mod spawn_worker;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

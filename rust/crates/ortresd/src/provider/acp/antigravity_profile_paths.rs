@@ -6,7 +6,7 @@
 use std::fs::{canonicalize, symlink_metadata};
 use std::path::{Path, PathBuf};
 
-fn display_path(path: &Path) -> String {
+pub(crate) fn display_path(path: &Path) -> String {
     let text = path.to_string_lossy().into_owned();
     #[cfg(windows)]
     {

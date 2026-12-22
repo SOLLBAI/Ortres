@@ -27,6 +27,8 @@
 //! The `@ortres/contracts` auth types are not generated into `ortres-types`
 //! yet, so the fields this part returns are modelled locally.
 
+pub mod rule_copies_json;
+
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};

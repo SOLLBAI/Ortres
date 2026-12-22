@@ -486,7 +486,8 @@ mod tests {
         );
         assert!(signed.pem.contains("-----BEGIN CERTIFICATE-----"), "ca pem");
         assert!(signed.pem.contains("-----END CERTIFICATE-----"));
-        assert_eq!(signed.serial_number.len(), 32);
+        // The serial is random and its leading zeros are dropped.
+        assert!((1..=32).contains(&signed.serial_number.len()));
         assert!(signed.serial_number.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(signed.fingerprint256.len(), 64);
 

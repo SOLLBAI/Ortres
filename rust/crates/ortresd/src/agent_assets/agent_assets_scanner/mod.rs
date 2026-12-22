@@ -3,6 +3,9 @@
 //! AgentAssetsScanInput, AgentAssetsProjectRoot, AgentAssetOrigin, AgentAssetSkill,
 //! AgentAssetMcpServer, AgentAssetsResult, dataDirectoryOf, scanAgentAssets.
 
+pub mod is_offered_skill_directory;
+pub mod layer;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;

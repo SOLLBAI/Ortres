@@ -6,6 +6,7 @@
 //! `plannerInvokeCallIds`, `messages`/`message`/`text`) are either not in the declared scope or
 //! depend on `complete` defined after line 303; they are left for the later part files.
 
+pub mod complete;
 #[path = "find_detached_invoke_record.rs"]
 pub mod find_detached_invoke_record;
 
