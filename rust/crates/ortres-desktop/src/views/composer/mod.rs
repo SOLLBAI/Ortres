@@ -55,6 +55,7 @@ use self::menu::Menu;
 use self::queue::{Editing, QueueView};
 use self::thread_info::ThreadInfo;
 use super::{Action, ViewContext};
+use crate::i18n::msg;
 use crate::shortcuts::Shortcuts;
 use crate::unported::Screen;
 use crate::views::settings::{FOLLOW_UP_BEHAVIOR, SEND_SHORTCUT};
@@ -658,4 +659,4 @@ impl Composer {
     }
 }
 
-const WEB_ONLY_COMMAND: &str = "This command only works in the web app for now.";
+const WEB_ONLY_COMMAND: &str = msg("This command only works in the web app for now.");

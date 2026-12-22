@@ -7,18 +7,14 @@ use super::*;
 
 /// Strings of this app that the web app's catalogs do not hold; they show in English. An entry
 /// leaves this list when the catalogs gain it.
-const NOT_IN_CATALOGS: &[&str] = &[
-    "Disconnected",
-    "Not connected to a server",
-    "Quit {app}",
-    "Select a thread",
-    "Toggle theme",
-];
+const NOT_IN_CATALOGS: &[&str] = &["This command only works in the web app for now."];
 
-fn english() -> Catalog {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../apps/web/src/i18n/translations/en.json");
-    Catalog::load(&path).expect("the English catalog")
+/// The English catalogs the embedded ones are made from: the web app's and its desktop shell's.
+fn english_files() -> [PathBuf; 2] {
+    ["web", "desktop"].map(|app| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../../apps/{app}/src/i18n/translations/en.json"))
+    })
 }
 
 fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
@@ -132,7 +128,7 @@ fn finds_the_strings_however_they_are_written() {
 
 #[test]
 fn every_translated_string_is_in_the_english_catalog() {
-    let catalog = english();
+    let catalogs = english_files().map(|path| Catalog::load(&path).expect("an English catalog"));
     let mut files = Vec::new();
     sources(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
@@ -145,12 +141,8 @@ fn every_translated_string_is_in_the_english_catalog() {
         used.extend(literals(code).into_iter().map(|text| (file.clone(), text)));
     }
     assert!(used.len() > 10, "the scan found too little");
-    let held = |text: &str| contains(&catalog, text);
-    let english = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../apps/web/src/i18n/translations/en.json"),
-    )
-    .unwrap();
+    let held = |text: &str| catalogs.iter().any(|catalog| contains(catalog, text));
+    let [english, _] = english_files().map(|path| std::fs::read_to_string(path).unwrap());
     let missing: Vec<_> = used
         .iter()
         .filter(|(_, (context, text))| match context {
@@ -214,9 +206,22 @@ fn follows_the_setting_and_the_system_without_a_restart() {
 
 #[test]
 fn a_string_with_a_context_is_found_under_it() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../apps/web/src/i18n/translations/en.json");
+    let [path, _] = english_files();
     let text = std::fs::read_to_string(path).unwrap();
     let key = ortres_i18n::message_key("Zen", Some("tool call visibility"));
     assert!(text.contains(&format!("\"{key}\"")));
+}
+
+#[test]
+fn the_words_of_the_app_itself_are_translated() {
+    let english = I18n::default();
+    for locale in SUPPORTED_LOCALES.iter().filter(|locale| **locale != "en") {
+        let mut i18n = I18n::default();
+        i18n.set_language(locale, &[]).unwrap();
+        let quit = |i18n: &I18n| i18n.with("Quit {app}", &[("app", "Ortres")]);
+        assert_ne!(quit(&i18n), quit(&english), "{locale}");
+        for text in ["Not connected", "Choose a thread", "Change theme"] {
+            assert_ne!(i18n.t(text), text, "{locale}");
+        }
+    }
 }

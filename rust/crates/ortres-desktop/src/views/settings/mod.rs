@@ -388,7 +388,7 @@ impl Settings {
     fn server(&self, ui: &mut Ui, cx: &ViewContext<'_>, asked: &mut Asked) {
         let Some((_, rows)) = &self.cache else {
             section(ui, cx, &cx.i18n.t("Providers"));
-            let text = RichText::new(cx.i18n.t("Not connected to a server"));
+            let text = RichText::new(cx.i18n.t("Not connected"));
             ui.label(text.color(color(cx.tokens.muted)));
             return;
         };
