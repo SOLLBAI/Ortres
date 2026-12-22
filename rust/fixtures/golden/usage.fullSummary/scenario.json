@@ -74,8 +74,40 @@
   "providerInstances": {
    "claudeAgent": {
     "driver": "claudeAgent",
+    "enabled": true,
     "config": {
      "homePath": "claude"
+    }
+   },
+   "codex": {
+    "driver": "codex",
+    "enabled": true
+   },
+   "grok": {
+    "driver": "grok",
+    "enabled": true
+   },
+   "pi": {
+    "driver": "pi",
+    "enabled": true
+   },
+   "omp": {
+    "driver": "omp",
+    "enabled": true
+   },
+   "opencode": {
+    "driver": "opencode",
+    "enabled": true
+   },
+   "antigravity": {
+    "driver": "antigravity",
+    "enabled": true
+   },
+   "kilo": {
+    "driver": "acpRegistry",
+    "enabled": true,
+    "config": {
+     "agentId": "kilo"
     }
    }
   },

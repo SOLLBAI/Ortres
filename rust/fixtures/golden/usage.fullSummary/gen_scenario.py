@@ -46,7 +46,11 @@ scenario = {
     "files": files,
     "databases": databases,
     "settings": {
-        "providerInstances": {"claudeAgent": {"driver": "claudeAgent", "config": {"homePath": "claude"}}},
+        "providerInstances": {
+            "claudeAgent": {"driver": "claudeAgent", "enabled": True, "config": {"homePath": "claude"}},
+            **{driver: {"driver": driver, "enabled": True} for driver in ["codex", "grok", "pi", "omp", "opencode", "antigravity"]},
+            "kilo": {"driver": "acpRegistry", "enabled": True, "config": {"agentId": "kilo"}},
+        },
         "usageModelAliases": {"gpt-5-fake": "claude-fable-5"},
     },
     "ratesFetchedAtMs": claude["ratesFetchedAtMs"],

@@ -182,6 +182,41 @@ const makeWithCursor = (read: CursorAccountReader.CursorAccountReader["Service"]
     };
   });
 
+const CONNECTED_DRIVERS = [
+  "claudeAgent",
+  "codex",
+  "grok",
+  "pi",
+  "omp",
+  "opencode",
+  "antigravity",
+  "cursor",
+].map((driver) => ProviderDriverKind.make(driver));
+
+type TestSettings = NonNullable<Parameters<typeof ServerSettings.layerTest>[0]>;
+
+/** Turns on the settings' instances, and one of every other driver but Muse, which runs its CLI. */
+const connectProviders = <S extends TestSettings>(settings: S) => {
+  const instances = Object.entries(settings.providerInstances ?? {}).map(
+    ([id, instance]) => [id, { enabled: true, ...instance }] as const,
+  );
+  const missing = CONNECTED_DRIVERS.filter(
+    (driver) => !instances.some(([, instance]) => instance.driver === driver && instance.enabled),
+  );
+  return {
+    ...settings,
+    providerInstances: {
+      ...Object.fromEntries(instances),
+      ...Object.fromEntries(
+        missing.map((driver) => [
+          driver in Object.fromEntries(instances) ? `${driver}-connected` : driver,
+          { driver, enabled: true },
+        ]),
+      ),
+    },
+  };
+};
+
 const layerService = (input: {
   readonly prefix: string;
   readonly home: string;
@@ -191,6 +226,8 @@ const layerService = (input: {
   readonly platform?: NodeJS.Platform;
   readonly hostname?: string;
   readonly secretStore?: Partial<ServerSecretStore.ServerSecretStore["Service"]>;
+  /** Uses `settings` as they are, instead of connecting every provider. */
+  readonly onlyConfigured?: boolean;
 }) =>
   layerCursorUsageAccounts(CursorAccountReader.layer).pipe(
     Layer.provideMerge(
@@ -226,7 +263,11 @@ const layerService = (input: {
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, input.platform ?? "linux")),
     Layer.provideMerge(Layer.succeed(HostProcess.Hostname, input.hostname ?? "usage-test-host")),
     Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, input.home)),
-    Layer.provideMerge(ServerSettings.layerTest(input.settings)),
+    Layer.provideMerge(
+      ServerSettings.layerTest(
+        input.onlyConfigured ? input.settings : connectProviders(input.settings ?? {}),
+      ),
+    ),
     Layer.provideMerge(
       Layer.succeed(
         HttpClient.HttpClient,
@@ -529,6 +570,84 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect("counts only providers turned on in Ortres", () =>
+    Effect.gen(function* () {
+      const { home, transcript } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+      const claude = (enabled?: boolean) => ({
+        [ProviderInstanceId.make("claudeAgent")]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          ...(enabled === undefined ? {} : { enabled }),
+        },
+      });
+      const codex = {
+        [ProviderInstanceId.make("codex")]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+        },
+      };
+      yield* Effect.gen(function* () {
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const service = yield* UsageService.make;
+        const read = Effect.map(service.readSummary(WINDOW), (summary) => ({
+          output: totalOutputTokens(summary),
+          providers: [...new Set(summary.sources.map((source) => source.fingerprint.provider))],
+        }));
+        assert.deepStrictEqual(yield* read, { output: 0, providers: ["codex"] });
+        yield* settingsService.updateSettings({
+          providerInstances: { ...codex, ...claude(false) },
+        });
+        assert.deepStrictEqual(yield* read, { output: 0, providers: ["codex"] });
+        yield* settingsService.updateSettings({ providerInstances: { ...codex, ...claude(true) } });
+        assert.deepStrictEqual(yield* read, { output: 5, providers: ["claude", "codex"] });
+        yield* settingsService.updateSettings({ providerInstances: codex });
+        assert.deepStrictEqual(yield* read, { output: 0, providers: ["codex"] });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-connected-only",
+            home,
+            environment: { CLAUDE_CONFIG_DIR: NodePath.join(home, "claude") },
+            settings: { providerInstances: codex },
+            onlyConfigured: true,
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect.each([
+    { label: "Kilo Code", commandPath: "C:\\bin\\kilo.exe", expected: true },
+    { label: "another ACP agent", commandPath: "/bin/hermes", expected: false },
+  ])("reads Kilo history when the ACP provider runs $label: $expected", (testCase) =>
+    Effect.gen(function* () {
+      const { home } = yield* setup;
+      const service = yield* UsageService.make.pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-kilo-connected",
+            home,
+            settings: {
+              providerInstances: {
+                [ProviderInstanceId.make("agent")]: {
+                  driver: ProviderDriverKind.make("acpRegistry"),
+                  config: { source: "local", commandPath: testCase.commandPath },
+                },
+              },
+            },
+            onlyConfigured: true,
+          }),
+        ),
+      );
+      const summary = yield* service.readSummary(WINDOW);
+      assert.strictEqual(
+        summary.sources.some((source) => source.fingerprint.provider === "kilo"),
+        testCase.expected,
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("counts compressed Codex rollouts across refresh, rewrites, and cache restarts", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
@@ -1474,7 +1593,7 @@ describe("UsageService", () => {
                   ...settings.providerInstances,
                   [ProviderInstanceId.make("muse")]: {
                     driver: ProviderDriverKind.make("muse"),
-                    enabled: false,
+                    enabled: true,
                   },
                   [ProviderInstanceId.make("muse-alias")]: {
                     driver: ProviderDriverKind.make("muse"),
@@ -1541,7 +1660,7 @@ describe("UsageService", () => {
                 ...settings.providerInstances,
                 [ProviderInstanceId.make("muse")]: {
                   driver: ProviderDriverKind.make("muse"),
-                  enabled: false,
+                  enabled: true,
                 },
               },
             },
@@ -2815,6 +2934,7 @@ describe("UsageService", () => {
               ...settings.providerInstances,
               [ProviderInstanceId.make("claudeAgent")]: {
                 driver: ProviderDriverKind.make("claudeAgent"),
+                enabled: true,
                 config: { homePath: "" },
                 environment: [
                   { name: "CLAUDE_CONFIG_DIR", value: environmentHome, sensitive: false },

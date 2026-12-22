@@ -36,7 +36,7 @@ import {
   type ModelSelection,
 } from "@ortres/contracts";
 import { readCustomModelEntries } from "@ortres/shared/model";
-import { AcpRegistrySettings, isLocalAcpSource } from "../settings.ts";
+import { AcpRegistrySettings, isKiloAcpAgent, isLocalAcpSource } from "../settings.ts";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@ortres/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -270,13 +270,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     : registryAgentId;
   const isDevin = registryAgentId === "devin";
   // Kilo puts each MCP server's `instructions` in its system prompt (`<mcp_instructions>`).
-  const isKilo =
-    registryAgentId === "kilo" ||
-    registryAgentId === "kilo-code" ||
-    (isLocalAcpSource(options.settings.source) &&
-      /^kilo(?:code)?(\.exe|\.cmd)?$/i.test(
-        options.settings.commandPath.split(/[\\/]/).pop() ?? "",
-      ));
+  const isKilo = isKiloAcpAgent(options.settings);
   const isAntigravityCli =
     isLocalAcpSource(options.settings.source) &&
     /^agy(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? "");

@@ -97,13 +97,59 @@ struct Entry<'a> {
     environment: Option<&'a Vec<Value>>,
 }
 
+/// `resolveProviderInstanceEnabled`. `None` for a flag Node's settings would not hold.
+fn is_enabled(instance: &Map<String, Value>, driver: &str) -> Option<bool> {
+    let enabled = match instance.get("enabled") {
+        None => None,
+        Some(value) => Some(value.as_bool()?),
+    };
+    let config = instance
+        .get("config")
+        .and_then(|config| config.get("enabled"))
+        .and_then(Value::as_bool);
+    if enabled == Some(false) || config == Some(false) {
+        return Some(false);
+    }
+    // `DEFAULT_DISABLED_PROVIDER_DRIVERS` holds every usage driver but this one.
+    Some(enabled.or(config).unwrap_or(driver == "acpRegistry"))
+}
+
+/// `isKiloAcpAgent` over the decoded config, which `kiloUsageReader.readsInstance` asks.
+fn runs_kilo(config: Option<&Value>) -> Option<bool> {
+    let Some(config) = decode(config, ACP_REGISTRY_FIELDS).ok()? else {
+        return Some(false);
+    };
+    let source = text(&config, "source");
+    if source.is_empty() || source == "registry" {
+        return Some(matches!(
+            text(&config, "agentId").as_str(),
+            "kilo" | "kilo-code"
+        ));
+    }
+    let command = text(&config, "commandPath").to_ascii_lowercase();
+    let name = command.rsplit(['/', '\\']).next().unwrap_or_default();
+    let stem = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".cmd"))
+        .unwrap_or(name);
+    Some(matches!(stem, "kilo" | "kilocode"))
+}
+
 /// `Object.entries(settings.providerInstances)` for `driver`, then the driver's default instance.
+/// Empty unless one of them is turned on (and, for the ACP driver, runs Kilo).
 fn entries<'a>(instances: &'a Map<String, Value>, driver: &str) -> Option<Vec<Entry<'a>>> {
     let mut out = Vec::new();
+    let mut connected = false;
     for (id, instance) in instances {
         let instance = instance.as_object()?;
         if instance.get("driver").and_then(Value::as_str)? != driver {
             continue;
+        }
+        if is_enabled(instance, driver)?
+            && (driver != "acpRegistry"
+                || runs_kilo(instance.get("config").filter(|config| !config.is_null()))?)
+        {
+            connected = true;
         }
         let environment = match instance.get("environment") {
             None => None,
@@ -114,6 +160,9 @@ fn entries<'a>(instances: &'a Map<String, Value>, driver: &str) -> Option<Vec<En
             config: instance.get("config").filter(|config| !config.is_null()),
             environment,
         });
+    }
+    if !connected {
+        return Some(Vec::new());
     }
     out.push(Entry {
         instance_id: driver.to_string(),
@@ -198,6 +247,8 @@ enum Kind {
     AutoCompactWindow,
     /// `Schema.Array(CustomModelSetting)`: only string entries are read here.
     CustomModels,
+    /// `Schema.Array(Schema.String)`.
+    Strings,
 }
 
 /// `Schema.decodeUnknownOption(schema)(config ?? {})` for a struct of `fields`, giving each
@@ -242,6 +293,9 @@ fn decode(config: Option<&Value>, fields: &[(&str, Kind)]) -> Result<Option<Deco
                 } else {
                     Ok(None)
                 }
+            }
+            (Kind::Strings, Value::Array(items)) => {
+                Ok(items.iter().all(Value::is_string).then(|| value.clone()))
             }
             _ => Ok(None),
         };
@@ -297,6 +351,25 @@ const PI_FIELDS: &[(&str, Kind)] = &[
 /// `MuseSettings`.
 const MUSE_FIELDS: &[(&str, Kind)] = &[ENABLED, BINARY_PATH, CUSTOM_MODELS];
 
+/// `AcpRegistrySettings`.
+const ACP_REGISTRY_FIELDS: &[(&str, Kind)] = &[
+    (
+        "source",
+        Kind::Literals(&["registry", "local", "m3-native"]),
+    ),
+    ENABLED,
+    ("agentId", Kind::Trimmed),
+    ("commandPath", Kind::Trimmed),
+    ("commandArgs", Kind::Strings),
+    ("authMethodId", Kind::Trimmed),
+    ("thinking", Kind::Trimmed),
+    (
+        "distribution",
+        Kind::Literals(&["auto", "binary", "npx", "uvx"]),
+    ),
+    CUSTOM_MODELS,
+];
+
 fn text(decoded: &HashMap<String, Value>, name: &str) -> String {
     decoded
         .get(name)
@@ -315,6 +388,15 @@ pub fn driver_instances(settings: &Value, host: &Host<'_>) -> Option<DriverInsta
         Some(value) => value.as_object()?,
     };
     if configured.keys().any(|key| is_array_index(key)) {
+        return None;
+    }
+    // A project can turn an instance on by itself, which this port does not resolve.
+    if let Some(projects) = settings.get("projectSettingsOverrides")
+        && projects
+            .as_object()?
+            .values()
+            .any(|project| project.get("providerInstances").is_some())
+    {
         return None;
     }
     let instances = |driver: &str| -> Option<Vec<(UsageInstance, Option<&Value>)>> {
@@ -781,10 +863,11 @@ mod tests {
             ("Codex_Home".into(), "/h".into()),
         ];
         let settings = json!({"providerInstances": {
-            "work": {"driver": "claudeAgent", "config": {"homePath": " /w "},
+            "work": {"driver": "claudeAgent", "enabled": true, "config": {"homePath": " /w "},
                      "environment": [{"name": "CLAUDE_CONFIG_DIR", "value": "~/x", "sensitive": false}]},
-            "cx": {"driver": "codex", "config": {"setupMode": "managed", "homePath": "/c"}},
-            "p": {"driver": "pi", "config": {"launchArgs": " --x "}}
+            "cx": {"driver": "codex", "enabled": true, "config": {"setupMode": "managed", "homePath": "/c"}},
+            "p": {"driver": "pi", "enabled": true, "config": {"launchArgs": " --x "}},
+            "k": {"driver": "acpRegistry", "config": {"source": "local", "commandPath": "C:\\b\\Kilo.exe"}}
         }});
         let host = host_with(&environment, "/home/u", dir.path(), false);
         let instances = driver_instances(&settings, &host).unwrap();
@@ -799,13 +882,59 @@ mod tests {
         assert_eq!(instances.claude[1].1.as_deref(), Some(""));
         assert_eq!(instances.codex[0].1.as_ref().unwrap().setup_mode, "managed");
         assert_eq!(instances.pi[0].1.as_deref(), Some("--x"));
-        assert_eq!(instances.kilo[0].instance_id, "acpRegistry");
+        assert_eq!(instances.kilo[1].instance_id, "acpRegistry");
         assert_eq!(instances.muse_installed, Some(false));
         assert_eq!(instances.cursor_has_api_key, Some(false));
         // `process.env` reads names without regard to case on Windows.
         let host = host_with(&environment, "/home/u", dir.path(), true);
-        let instances = driver_instances(&json!({}), &host).unwrap();
+        let codex = json!({"providerInstances": {"codex": {"driver": "codex", "enabled": true}}});
+        let instances = driver_instances(&codex, &host).unwrap();
         assert_eq!(instances.codex[0].0.env("CODEX_HOME"), Some("/h"));
+    }
+
+    #[test]
+    fn lists_only_drivers_with_an_instance_turned_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let environment: HostEnvironment = vec![("PATH".into(), String::new())];
+        let host = host_with(&environment, "/home/u", dir.path(), false);
+        let none = driver_instances(&json!({}), &host).unwrap();
+        assert!(none.claude.is_empty() && none.codex.is_empty() && none.kilo.is_empty());
+        for (instance, connected) in [
+            (json!({"driver": "claudeAgent"}), false),
+            (json!({"driver": "claudeAgent", "enabled": false}), false),
+            (
+                json!({"driver": "claudeAgent", "enabled": true, "config": {"enabled": false}}),
+                false,
+            ),
+            (
+                json!({"driver": "claudeAgent", "config": {"enabled": true}}),
+                true,
+            ),
+            (json!({"driver": "claudeAgent", "enabled": true}), true),
+        ] {
+            let settings = json!({"providerInstances": {"a": instance}});
+            let instances = driver_instances(&settings, &host).unwrap();
+            assert_eq!(!instances.claude.is_empty(), connected, "{settings}");
+        }
+        for (config, connected) in [
+            (json!({"agentId": "kilo"}), true),
+            (json!({"agentId": "devin"}), false),
+            (
+                json!({"source": "local", "agentId": "kilo", "commandPath": "/bin/hermes"}),
+                false,
+            ),
+            (
+                json!({"source": "local", "commandPath": "/bin/kilocode"}),
+                true,
+            ),
+        ] {
+            let settings =
+                json!({"providerInstances": {"a": {"driver": "acpRegistry", "config": config}}});
+            let instances = driver_instances(&settings, &host).unwrap();
+            assert_eq!(!instances.kilo.is_empty(), connected, "{settings}");
+        }
+        let projects = json!({"projectSettingsOverrides": {"p": {"providerInstances": {"a": {"enabled": true}}}}});
+        assert!(driver_instances(&projects, &host).is_none());
     }
 
     #[test]
@@ -814,10 +943,10 @@ mod tests {
         let environment: HostEnvironment = vec![("PATH".into(), String::new())];
         let host = host_with(&environment, "/home/u", dir.path(), false);
         for settings in [
-            json!({"providerInstances": {"a": {"driver": "grok",
+            json!({"providerInstances": {"a": {"driver": "grok", "enabled": true,
                 "environment": [{"name": "X", "value": "", "sensitive": true, "valueRedacted": true}]}}}),
             json!({"providerInstances": {"1": {"driver": "grok"}}}),
-            json!({"providerInstances": {"a": {"driver": "muse",
+            json!({"providerInstances": {"a": {"driver": "muse", "enabled": true,
                 "config": {"customModels": [{"slug": "m"}]}}}}),
         ] {
             assert!(driver_instances(&settings, &host).is_none(), "{settings}");
@@ -826,16 +955,18 @@ mod tests {
 
     #[test]
     fn finds_cursor_keys_by_environment_or_stored_sign_in() {
+        let settings =
+            json!({"providerInstances": {"cursor": {"driver": "cursor", "enabled": true}}});
         let dir = tempfile::tempdir().unwrap();
         let environment: HostEnvironment = vec![("CURSOR_API_KEY".into(), " k ".into())];
         let host = host_with(&environment, "/home/u", dir.path(), false);
-        let instances = driver_instances(&json!({}), &host).unwrap();
+        let instances = driver_instances(&settings, &host).unwrap();
         assert_eq!(instances.cursor_has_api_key, Some(true));
 
         let environment: HostEnvironment = vec![("CURSOR_API_KEY".into(), " ".into())];
         let host = host_with(&environment, "/home/u", dir.path(), false);
         assert_eq!(
-            driver_instances(&json!({}), &host)
+            driver_instances(&settings, &host)
                 .unwrap()
                 .cursor_has_api_key,
             Some(false)
@@ -844,7 +975,7 @@ mod tests {
         let hash = hex::encode(Sha256::digest(b"6:cursorcursor"));
         std::fs::write(dir.path().join(format!("provider-auth-{hash}.bin")), b"x").unwrap();
         assert_eq!(
-            driver_instances(&json!({}), &host)
+            driver_instances(&settings, &host)
                 .unwrap()
                 .cursor_has_api_key,
             Some(true)
