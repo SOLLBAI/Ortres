@@ -101,6 +101,7 @@ pub struct AcpConnection {
     state: Arc<Mutex<State>>,
     next_id: Arc<AtomicU64>,
     closed: watch::Receiver<Option<AcpConnectionError>>,
+    stop: watch::Sender<bool>,
 }
 
 struct Write {
@@ -135,10 +136,12 @@ impl AcpConnection {
         let (outgoing, writes) = mpsc::channel(QUEUE_CAPACITY);
         let (incoming, events) = mpsc::channel(QUEUE_CAPACITY);
         let (closed_tx, closed) = watch::channel(None);
+        let (stop, mut stopping) = watch::channel(false);
         let state = Arc::new(Mutex::new(State::default()));
         let task_state = Arc::clone(&state);
         tokio::spawn(async move {
             let error = tokio::select! {
+                _ = stopping.wait_for(|stop| *stop) => AcpConnectionError::Closed,
                 error = read_frames(stdout, &incoming, &task_state) => error,
                 error = write_frames(stdin, writes) => error,
             };
@@ -158,6 +161,7 @@ impl AcpConnection {
                 state,
                 next_id: Arc::new(AtomicU64::new(REQUEST_ID_START)),
                 closed,
+                stop,
             },
             events,
         )
@@ -204,6 +208,11 @@ impl AcpConnection {
             Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
         };
         self.send(frame).await
+    }
+
+    pub async fn shutdown(&self) {
+        self.stop.send_replace(true);
+        self.closed().await;
     }
 
     pub async fn closed(&self) -> AcpConnectionError {

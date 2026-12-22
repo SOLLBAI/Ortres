@@ -38,3 +38,5 @@ pub use startup::{AcpSessionRuntime, AcpStartupError, AcpStartupOptions};
 
 mod session;
 pub use session::{AcpSession, AcpSessionOptions};
+
+mod stop;
