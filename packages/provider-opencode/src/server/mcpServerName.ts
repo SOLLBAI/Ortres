@@ -3,12 +3,15 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 
 /**
- * The thread's T3 MCP server name on a shared OpenCode server. OpenCode hides tools for names over
- * 64 chars and rejects names over 100; hash long thread IDs.
+ * Models see each tool as `<server>_<tool>`, and some providers refuse the whole request when one is
+ * over 64 chars. This leaves 33 for the tool, the length of the longest one.
  */
+const MAX_SERVER_NAME_LENGTH = 30;
+
+/** The thread's T3 MCP server name on a shared OpenCode server; long thread IDs are hashed. */
 export const t3McpServerName = Effect.fn("t3McpServerName")(function* (threadId: string) {
   const name = `t3-code-${threadId.replaceAll(/[^a-zA-Z0-9_-]/g, "_")}`;
-  if (name.length <= 64) return name;
+  if (name.length <= MAX_SERVER_NAME_LENGTH) return name;
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
     .digest(Digest.sha256, new TextEncoder().encode(threadId))

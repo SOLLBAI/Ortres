@@ -66,11 +66,11 @@ function QuickAction({
       type="button"
       disabled={disabled}
       aria-describedby={describedBy}
-      className="group flex w-18 flex-col items-center gap-1.5 rounded-lg py-1 text-center text-3xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden disabled:opacity-50"
+      className="group flex w-16 flex-col items-center gap-1 rounded-lg py-1 text-center text-3xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden disabled:opacity-50"
       onClick={onClick}
     >
-      <span className="grid size-10 place-items-center rounded-xl bg-muted text-foreground transition-colors group-enabled:group-hover:bg-accent">
-        <Icon className="size-4.5" />
+      <span className="grid size-8 place-items-center rounded-lg bg-muted text-foreground transition-colors group-enabled:group-hover:bg-accent">
+        <Icon className="size-4" />
       </span>
       {label}
     </button>
@@ -176,7 +176,7 @@ function MemberRow({
         <button
           type="button"
           disabled={disabled}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2.5 text-left disabled:pointer-events-none disabled:opacity-60"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-2 text-left disabled:pointer-events-none disabled:opacity-60"
           onClick={onOpen}
         >
           <AgentAvatar name={member.name} color={member.color} avatar={member.avatar} size="md" />
@@ -237,7 +237,7 @@ function MemberRow({
         )}
       </div>
       {!failed || (onRetry === undefined && onChangeModel === undefined) ? null : (
-        <div className="flex gap-1.5 ps-14 pb-2">
+        <div className="flex gap-1.5 ps-13.5 pb-2">
           {onRetry === undefined ? null : (
             <Button size="xs" variant="outline" onClick={onRetry}>
               <RotateCcwIcon className="size-3" />
@@ -393,13 +393,13 @@ export function TeamOverview({
       name={subject.name}
       color={subject.color}
       avatar={subject.avatar}
-      size="xl"
+      size="lg"
       square
     />
   );
 
   return (
-    <aside className="flex min-h-0 w-[340px] shrink-0 flex-col border-s border-border bg-background">
+    <aside className="flex min-h-0 w-[300px] shrink-0 flex-col border-s border-border bg-background">
       <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border px-3">
         {isTeam && showsRules ? (
           <Button
@@ -486,7 +486,7 @@ export function TeamOverview({
           />
         ) : group !== null ? (
           <>
-            <div className="flex flex-col items-center gap-3 px-4 pt-5 pb-5">
+            <div className="flex flex-col items-center gap-2 px-3 pt-4 pb-3">
               {canEditTeam ? (
                 <button
                   type="button"
@@ -586,7 +586,7 @@ export function TeamOverview({
                     ) : null}
                     {!failedOnly && group?.ownerIsUser === true ? (
                       // The user leads this team; the AI deputy coordinates the members.
-                      <div className="flex items-center gap-3 rounded-lg px-2 py-2.5">
+                      <div className="flex items-center gap-2.5 rounded-lg px-2 py-2">
                         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
                           <CrownIcon className="size-4" />
                         </span>

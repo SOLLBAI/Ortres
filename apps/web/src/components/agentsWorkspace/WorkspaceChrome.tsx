@@ -23,7 +23,7 @@ export function AgentAvatar({
   color: string;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
   avatar?: string | undefined;
-  size?: "xs" | "sm" | "md" | "lg" | "xl";
+  size?: "xs" | "sm" | "md" | "lg";
   square?: boolean;
 }) {
   const initials = name
@@ -43,7 +43,6 @@ export function AgentAvatar({
         size === "sm" && "size-7 text-3xs",
         size === "md" && "size-9 text-2xs",
         size === "lg" && "size-11 text-xs",
-        size === "xl" && "size-16 text-lg",
       )}
       style={{
         background: `color-mix(in srgb, ${color} 26%, var(--card))`,
