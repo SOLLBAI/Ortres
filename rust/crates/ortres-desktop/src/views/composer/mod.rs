@@ -564,9 +564,9 @@ impl Composer {
         let refusal = if draft.sending.is_some() {
             Some(still_sending())
         } else if parse_side_chat_command(&prompt).is_some() {
-            Some(Notice::error("Side chat not started").then(WEB_ONLY_COMMAND))
+            Some(Notice::error("Side chat not started").then(MISSING_COMMAND))
         } else if is_usage_limits_command(&prompt) {
-            Some(Notice::error(WEB_ONLY_COMMAND))
+            Some(Notice::error(MISSING_COMMAND))
         } else {
             length_notice(&prompt)
         };
@@ -659,4 +659,5 @@ impl Composer {
     }
 }
 
-const WEB_ONLY_COMMAND: &str = msg("This command only works in the web app for now.");
+/// The side chat and the usage limits have no view here yet.
+const MISSING_COMMAND: &str = msg("This action is currently unavailable.");

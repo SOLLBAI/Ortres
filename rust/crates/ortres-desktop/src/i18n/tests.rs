@@ -5,10 +5,6 @@ use ortres_i18n::locales::SUPPORTED_LOCALES;
 
 use super::*;
 
-/// Strings of this app that the web app's catalogs do not hold; they show in English. An entry
-/// leaves this list when the catalogs gain it.
-const NOT_IN_CATALOGS: &[&str] = &["This command only works in the web app for now."];
-
 /// The English catalogs the embedded ones are made from: the web app's and its desktop shell's.
 fn english_files() -> [PathBuf; 2] {
     ["web", "desktop"].map(|app| {
@@ -150,20 +146,10 @@ fn every_translated_string_is_in_the_english_catalog() {
                 let key = ortres_i18n::message_key(text, Some(context));
                 !english.contains(&format!("\"{key}\""))
             }
-            None => !held(text) && !NOT_IN_CATALOGS.contains(&text.as_str()),
+            None => !held(text),
         })
         .collect();
     assert!(missing.is_empty(), "not in en.json: {missing:#?}");
-    for text in NOT_IN_CATALOGS {
-        assert!(
-            !held(text),
-            "{text:?} is in en.json now; drop it from the list"
-        );
-        assert!(
-            used.iter().any(|(_, (_, used))| used == text),
-            "{text:?} is unused"
-        );
-    }
 }
 
 #[test]
