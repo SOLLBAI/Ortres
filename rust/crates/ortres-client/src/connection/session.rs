@@ -3,7 +3,7 @@
 use super::endpoint::ORCHESTRATION_PROTOCOL_VERSION;
 use super::http::EnvironmentHttp;
 use super::rpc::{Closed, MAX_MESSAGE_BYTES, PING_TIMEOUT, RpcClient, RpcError};
-use super::{AbortOnDrop, lock, now_ms};
+use super::{AbortOnDrop, ChangeCallback, lock, now_ms};
 use crate::issue_list::parse_iso_millis;
 use crate::server_clock::{ServerClockSample, ServerClocks};
 use crate::supervisor::reducer::{
@@ -130,6 +130,7 @@ impl Session {
     pub(super) async fn open(
         prepared: Prepared,
         clocks: Arc<Mutex<ServerClocks>>,
+        on_change: ChangeCallback,
     ) -> Result<Self, ConnectionAttemptError> {
         let Prepared {
             environment_id,
@@ -178,6 +179,7 @@ impl Session {
             config,
             socket_closed: socket_closed_rx,
             clocks: Arc::clone(&clocks),
+            on_change,
         };
         let config_task = tokio::spawn(async move {
             let error = follow.run().await;
@@ -265,7 +267,8 @@ impl Session {
         &self.http
     }
 
-    /// The latest full `ServerConfig`. Partial updates between snapshots are not merged in.
+    /// The latest `ServerConfig`: the last snapshot with the later settings, provider and
+    /// keybinding updates merged in. Each change is a new `Arc`.
     pub fn server_config(&self) -> Option<Arc<Value>> {
         self.config.borrow().clone()
     }
@@ -332,6 +335,34 @@ struct ConfigStream {
     config: watch::Sender<Option<Arc<Value>>>,
     socket_closed: watch::Receiver<Option<Closed>>,
     clocks: Arc<Mutex<ServerClocks>>,
+    on_change: ChangeCallback,
+}
+
+/// `applyServerConfigProjection` for the events that follow a snapshot. `None` when the event
+/// changes nothing held here; this client does not ask for deltas, themes or usage sources.
+fn merge_config_event(current: &Value, event: &mut Value) -> Option<Value> {
+    let fields: &[&str] = match event.get("type").and_then(Value::as_str)? {
+        "settingsUpdated" => &["settings"],
+        // Servers without inference servers omit the field; what the snapshot said stays.
+        "providerStatuses" => &["providers", "inferenceServers"],
+        "keybindingsUpdated" => &["keybindings", "issues"],
+        _ => return None,
+    };
+    let payload = event.get_mut("payload")?;
+    let changed: Vec<(&str, Value)> = fields
+        .iter()
+        .filter_map(|field| Some((*field, payload.get_mut(*field)?.take())))
+        .filter(|(field, value)| current.get(*field) != Some(value))
+        .collect();
+    if changed.is_empty() {
+        return None;
+    }
+    let mut next = current.clone();
+    let object = next.as_object_mut()?;
+    for (field, value) in changed {
+        object.insert(field.to_owned(), value);
+    }
+    Some(next)
 }
 
 impl ConfigStream {
@@ -375,6 +406,11 @@ impl ConfigStream {
 
     fn apply(&self, mut event: Value, requested_at_ms: u64) -> Result<(), ConnectionAttemptError> {
         if event.get("type").and_then(Value::as_str) != Some("snapshot") {
+            let held = self.config.borrow().clone();
+            if let Some(next) = held.and_then(|held| merge_config_event(&held, &mut event)) {
+                self.config.send_replace(Some(Arc::new(next)));
+                (self.on_change)();
+            }
             return Ok(());
         }
         let config = event.get_mut("config").map(Value::take).unwrap_or_default();
@@ -408,6 +444,10 @@ impl ConfigStream {
             );
         }
         self.config.send_replace(Some(Arc::new(config)));
+        // The first snapshot is announced by the state change to connected.
+        if !first {
+            (self.on_change)();
+        }
         Ok(())
     }
 }

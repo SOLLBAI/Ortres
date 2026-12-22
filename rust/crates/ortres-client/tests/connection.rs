@@ -277,3 +277,54 @@ async fn a_healthy_socket_survives_a_wakeup_and_an_offline_report() {
         .await;
     assert_eq!(connection.state().generation, 1);
 }
+
+#[tokio::test]
+async fn later_config_events_are_merged_into_the_held_config() {
+    let mut server = FakeServer::start(|_| None).await;
+    let changes = Changes::new();
+    let connection = connect(&server.address, TOKEN, &changes);
+    let mut socket = server.socket().await;
+    let (id, _) = socket.request("subscribeServerConfig").await;
+    let environment = json!({"environmentId": descriptor()["environmentId"]});
+    let config = json!({"environment": environment, "settings": {"a": 1}, "providers": [],
+        "inferenceServers": ["kept"], "cwd": "/here"});
+    socket
+        .chunk(
+            &id,
+            json!([{"version": 1, "type": "snapshot", "config": config}]),
+        )
+        .await;
+    changes
+        .until(|| connection.status() == ConnectionStatus::Connected)
+        .await;
+    let session = connection.session().unwrap();
+    let first = session.server_config().unwrap();
+
+    let event = |kind: &str, payload| json!({"version": 1, "type": kind, "payload": payload});
+    socket
+        .chunk(
+            &id,
+            json!([event("settingsUpdated", json!({"settings": {"a": 2}}))]),
+        )
+        .await;
+    changes
+        .until(|| session.server_config().unwrap()["settings"]["a"] == 2)
+        .await;
+    socket
+        .chunk(
+            &id,
+            json!([event(
+                "providerStatuses",
+                json!({"providers": [{"instanceId": "x"}]})
+            )]),
+        )
+        .await;
+    changes
+        .until(|| session.server_config().unwrap()["providers"][0]["instanceId"] == "x")
+        .await;
+    let merged = session.server_config().unwrap();
+    assert_eq!(merged["settings"]["a"], 2);
+    assert_eq!(merged["inferenceServers"], json!(["kept"]));
+    assert_eq!(merged["cwd"], "/here");
+    assert_eq!(first["settings"]["a"], 1);
+}

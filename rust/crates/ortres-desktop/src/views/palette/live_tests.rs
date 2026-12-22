@@ -11,6 +11,7 @@ use crate::i18n::I18n;
 use crate::server::ServerTarget;
 use crate::shortcuts::WindowState;
 use crate::unported::Screen;
+use crate::views::settings::ClientSettings;
 use crate::views::sidebar::Sidebar;
 use crate::window_shell::{Theme, tokens};
 
@@ -57,6 +58,7 @@ fn live_keybindings_and_message_search() {
             i18n: &I18n::default(),
             tokens: &tokens(Theme::Light),
             screen: &Screen::Home,
+            preferences: &ClientSettings::default(),
         };
         sidebar.show(ui, &cx);
     });
@@ -108,6 +110,7 @@ fn live_keybindings_and_message_search() {
                 i18n: &i18n,
                 tokens: &tokens,
                 screen: &Screen::Home,
+                preferences: &ClientSettings::default(),
             };
             palette.show(ui, &cx, &shortcuts);
         });

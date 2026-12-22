@@ -463,6 +463,7 @@ impl Window {
                 i18n: &self.i18n,
                 tokens: &tokens,
                 screen: &self.screen,
+                preferences: &crate::views::settings::ClientSettings::default(),
             };
             let asked = self.sidebar.body(ui, &cx, &self.source);
             self.commands.extend(asked.command);

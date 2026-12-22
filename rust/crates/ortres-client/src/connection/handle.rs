@@ -56,7 +56,7 @@ pub(super) struct Shared {
     /// Counts wakeups after which streams resubscribe.
     resubscribe: watch::Sender<u64>,
     pub clocks: Arc<Mutex<ServerClocks>>,
-    on_change: ChangeCallback,
+    pub on_change: ChangeCallback,
 }
 
 impl Shared {

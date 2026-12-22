@@ -16,6 +16,7 @@ use crate::i18n::I18n;
 use crate::server::Server;
 use crate::unported::Screen;
 use crate::window_shell::ThemeTokens;
+use settings::ClientSettings;
 
 pub struct ViewContext<'a> {
     /// `None` when no server was given.
@@ -24,6 +25,8 @@ pub struct ViewContext<'a> {
     pub tokens: &'a ThemeTokens,
     /// What the content area shows.
     pub screen: &'a Screen,
+    /// This device's preferences.
+    pub preferences: &'a ClientSettings,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +36,11 @@ pub enum Action {
     TogglePalette,
     ToggleTheme,
     ToggleRightPanel,
+    /// Changes and saves one of this device's preferences.
+    SetPreference {
+        key: String,
+        value: serde_json::Value,
+    },
 }
 
 pub fn color(hex: &str) -> Color32 {

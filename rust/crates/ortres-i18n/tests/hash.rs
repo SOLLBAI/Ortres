@@ -59,3 +59,16 @@ fn empty_message() {
 fn empty_context_is_ignored() {
     assert_eq!(message_key("Open {app}", Some("")), "8963e62b7e4f94cf");
 }
+
+/// Keys from the web app's `en.json`: a `<T>` string and a `gt()` string.
+#[test]
+fn text_written_in_a_t_element_has_its_own_key() {
+    assert_eq!(ortres_i18n::jsx_message_key("Panel"), "66213fda21f8d13a");
+    assert_eq!(
+        ortres_i18n::message_key("Toggle right panel", None),
+        "8acd97d5e80bddd3"
+    );
+    let catalog = ortres_i18n::Catalog::parse(r#"{"66213fda21f8d13a": "Bereich"}"#);
+    assert!(matches!(catalog, Ok(catalog)
+        if ortres_i18n::translate(&catalog, "Panel", None, &[]) == "Bereich"));
+}

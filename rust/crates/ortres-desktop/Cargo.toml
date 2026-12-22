@@ -11,11 +11,16 @@ ortres-i18n = { path = "../ortres-i18n" }
 ortres-paths = { path = "../ortres-paths" }
 ortres-shared = { path = "../ortres-shared" }
 icu_normalizer = "2.4"
-uuid = { version = "1", features = ["v4"] }
+miniz_oxide = "0.8"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+sys-locale = "0.3"
 thiserror = "2.0"
+uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+
+[build-dependencies]
+miniz_oxide = "0.8"
 
 [lints]
 workspace = true

@@ -1,6 +1,6 @@
 //! The egui window over [`WindowShell`]: title bar, sidebar, content and right panel.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{
@@ -10,13 +10,13 @@ use eframe::egui::{
 
 use ortres_client::connection::ConnectionStatus;
 
-use crate::i18n::I18n;
+use crate::i18n::{I18n, system_locales};
 use crate::server::{Server, ServerError, ServerTarget};
 use crate::shortcuts::{Shortcuts, WindowState};
 use crate::unported::{Screen, SettingsSection, open_unported};
 use crate::views::composer::Composer;
 use crate::views::palette::Palette;
-use crate::views::settings::Settings;
+use crate::views::settings::{self, ClientSettings, LANGUAGE, Settings, THEME};
 use crate::views::sidebar::Sidebar;
 use crate::views::timeline::Timeline;
 use crate::views::{Action, ViewContext, color};
@@ -50,6 +50,9 @@ pub fn run(target: Option<ServerTarget>) -> eframe::Result {
         options,
         Box::new(move |creation| {
             let mut app = App::new(&creation.egui_ctx);
+            if let Some(path) = settings::default_path(|name| std::env::var(name).ok()) {
+                app.load_preferences(path, &creation.egui_ctx);
+            }
             if let Some(target) = target {
                 app.connect(target, &creation.egui_ctx);
             }
@@ -105,6 +108,8 @@ pub struct App {
     error: Option<String>,
     screen: Screen,
     i18n: I18n,
+    preferences: ClientSettings,
+    system_locales: Vec<String>,
     sidebar: Sidebar,
     timeline: Timeline,
     composer: Composer,
@@ -136,6 +141,8 @@ impl App {
             error: None,
             screen: Screen::Home,
             i18n: I18n::default(),
+            preferences: ClientSettings::default(),
+            system_locales: system_locales(),
             sidebar: Sidebar::default(),
             timeline: Timeline::default(),
             composer: Composer::default(),
@@ -155,14 +162,54 @@ impl App {
         }
     }
 
+    /// Reads this device's preferences from `path` and applies them.
+    pub fn load_preferences(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let (preferences, error) = ClientSettings::load(path);
+        self.preferences = preferences;
+        self.settings
+            .report_preferences_error(error.map(|error| error.to_string()));
+        self.apply_theme(ctx);
+        self.apply_language();
+    }
+
+    fn apply_theme(&mut self, ctx: &egui::Context) {
+        let choice = match self.preferences.choice(THEME) {
+            "light" => Some(Theme::Light),
+            "dark" => Some(Theme::Dark),
+            _ => None,
+        };
+        let system_dark = ctx.system_theme() == Some(egui::Theme::Dark);
+        self.shell.set_theme_choice(choice, system_dark);
+        ctx.set_theme(egui_theme(self.shell.theme()));
+    }
+
+    fn apply_language(&mut self) {
+        let language = self.preferences.choice(LANGUAGE);
+        if let Err(error) = self.i18n.set_language(language, &self.system_locales) {
+            self.settings
+                .report_preferences_error(Some(error.to_string()));
+        }
+    }
+
+    fn set_preference(&mut self, key: &str, value: serde_json::Value, ctx: &egui::Context) {
+        let saved = self.preferences.set(key, value);
+        self.settings
+            .report_preferences_error(saved.err().map(|error| error.to_string()));
+        if key == THEME.key {
+            self.apply_theme(ctx);
+        } else if key == LANGUAGE.key {
+            self.apply_language();
+        }
+    }
+
     fn toggle_right_panel(&mut self) {
         self.right_panel_open = !self.right_panel_open;
         self.shell.set_right_panel_open(self.right_panel_open);
     }
 
     fn toggle_theme(&mut self, ctx: &egui::Context) {
-        self.shell.toggle_theme();
-        ctx.set_theme(egui_theme(self.shell.theme()));
+        let next = self.shell.theme().toggled();
+        self.set_preference(THEME.key, next.as_str().into(), ctx);
     }
 
     fn set_palette_open(&mut self, open: bool, ctx: &egui::Context) {
@@ -203,6 +250,7 @@ impl App {
             Action::TogglePalette => self.set_palette_open(!self.palette_open, ctx),
             Action::ToggleTheme => self.toggle_theme(ctx),
             Action::ToggleRightPanel => self.toggle_right_panel(),
+            Action::SetPreference { key, value } => self.set_preference(&key, value, ctx),
             Action::Open(
                 screen @ (Screen::Home
                 | Screen::Thread { .. }
@@ -242,17 +290,18 @@ impl App {
         ui.horizontal_centered(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
-                    .selectable_label(self.right_panel_open, "Panel")
-                    .on_hover_text("Toggle right panel")
+                    .selectable_label(self.right_panel_open, self.i18n.t("Panel"))
+                    .on_hover_text(self.i18n.t("Toggle right panel"))
                     .clicked()
                 {
                     self.toggle_right_panel();
                 }
                 let label = match self.shell.theme() {
-                    Theme::Light => "Dark",
-                    Theme::Dark => "Light",
+                    Theme::Light => self.i18n.t("Dark"),
+                    Theme::Dark => self.i18n.t("Light"),
                 };
-                if ui.button(label).on_hover_text("Toggle theme").clicked() {
+                let hint = self.i18n.t("Toggle theme");
+                if ui.button(label).on_hover_text(hint).clicked() {
                     self.toggle_theme(ui.ctx());
                 }
             });
@@ -284,6 +333,7 @@ impl App {
             i18n: &self.i18n,
             tokens: &tokens,
             screen: &self.screen,
+            preferences: &self.preferences,
         };
         Panel::left("sidebar")
             .exact_size(layout.sidebar.width)
@@ -332,6 +382,21 @@ impl App {
         if let Some(action) = action {
             self.apply(action, ui.ctx());
         }
+    }
+}
+
+#[cfg(test)]
+impl App {
+    pub(crate) fn open_settings(&mut self) {
+        self.screen = Screen::Settings(SettingsSection::Root);
+    }
+
+    pub(crate) fn settings_rows(&self) -> Option<&crate::views::settings::server::ServerRows> {
+        self.settings.rows()
+    }
+
+    pub(crate) fn settings_idle(&self) -> bool {
+        self.settings.idle()
     }
 }
 

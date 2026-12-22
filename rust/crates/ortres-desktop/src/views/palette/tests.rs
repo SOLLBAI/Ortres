@@ -8,6 +8,7 @@ use super::search::{Hit, Reply};
 use super::*;
 use crate::i18n::I18n;
 use crate::unported::{Screen, SettingsSection};
+use crate::views::settings::ClientSettings;
 use crate::window_shell::{Theme, tokens};
 
 fn thread(id: &str, project: &str, title: &str, at: &str) -> Row {
@@ -260,6 +261,7 @@ impl Window {
                 i18n,
                 tokens: &tokens,
                 screen: &Screen::Home,
+                preferences: &ClientSettings::default(),
             };
             palette.take_keys(ui.ctx());
             action = palette.draw(

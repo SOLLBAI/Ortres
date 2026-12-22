@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::message_key;
+use crate::{jsx_message_key, message_key};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
@@ -20,8 +20,12 @@ pub struct Catalog {
 
 impl Catalog {
     pub fn load(path: &Path) -> Result<Catalog, CatalogError> {
-        let text = std::fs::read_to_string(path)?;
-        let value: serde_json::Value = serde_json::from_str(&text)?;
+        Catalog::parse(&std::fs::read_to_string(path)?)
+    }
+
+    /// A catalog file's contents: message key to translation.
+    pub fn parse(text: &str) -> Result<Catalog, CatalogError> {
+        let value: serde_json::Value = serde_json::from_str(text)?;
         let object = value.as_object().ok_or(CatalogError::NotAnObject)?;
         let mut entries = HashMap::new();
         for (key, value) in object {
@@ -47,16 +51,30 @@ impl Catalog {
     }
 }
 
+/// The web app writes a string either as a `gt()`/`msg()` message or, without a context, as
+/// `<T>` text; the two have different keys.
+fn find<'a>(catalog: &'a Catalog, message: &str, context: Option<&str>) -> Option<&'a String> {
+    catalog
+        .entries
+        .get(&message_key(message, context))
+        .or_else(|| match context {
+            None => catalog.entries.get(&jsx_message_key(message)),
+            Some(_) => None,
+        })
+}
+
+/// Whether [`translate`] would find `message`.
+pub fn contains(catalog: &Catalog, message: &str) -> bool {
+    find(catalog, message, None).is_some()
+}
+
 pub fn translate(
     catalog: &Catalog,
     message: &str,
     context: Option<&str>,
     vars: &[(&str, &str)],
 ) -> String {
-    let template = catalog
-        .entries
-        .get(&message_key(message, context))
-        .map_or(message, String::as_str);
+    let template = find(catalog, message, context).map_or(message, String::as_str);
     fill_placeholders(template, vars)
 }
 
