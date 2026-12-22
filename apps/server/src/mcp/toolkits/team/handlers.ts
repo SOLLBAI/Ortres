@@ -20,6 +20,7 @@ import {
   cancelRefusal,
   missingCardRefusal,
   returnRefusal,
+  ruleAddRefusal,
   handoffTargetRefusal,
   managerIdOf,
   memberForThread,
@@ -599,7 +600,35 @@ const cancel = Effect.fn("team.cancel")(function* (input: {
   };
 });
 
+/** Rules apply to every member, so any member the user asks may add one; the web saves it. */
+const ruleAdd = Effect.fn("team.ruleAdd")(function* (input: { readonly rule: string }) {
+  const { group } = yield* loadTeam({});
+  const refusal = ruleAddRefusal(group, input.rule);
+  if (refusal !== null) return yield* invalid(refusal);
+  return {
+    message:
+      "Added to the team's rules when your turn ends; every member gets it with their next message. The chat shows the user the rule with Undo.",
+  };
+});
+
+const ruleRead = Effect.fn("team.ruleRead")(function* (input: { readonly file: string }) {
+  const { group } = yield* loadTeam({});
+  const files = group.ruleFiles ?? [];
+  const wanted = input.file.trim().toLowerCase();
+  const file = files.find((candidate) => candidate.name.toLowerCase() === wanted);
+  if (file === undefined) {
+    return yield* invalid(
+      files.length === 0
+        ? "This team has no rule files."
+        : `No rule file has that name. The team has: ${files.map((entry) => entry.name).join(", ")}.`,
+    );
+  }
+  return { name: file.name, content: file.content };
+});
+
 const handlers = {
+  team_rule_add: McpToolAccess.actsAsCaller(ruleAdd),
+  team_rule_read: McpToolAccess.readsAsCaller(ruleRead),
   team_send: McpToolAccess.actsAsCaller(send),
   team_cancel: McpToolAccess.actsAsCaller(cancel),
   team_task_return: McpToolAccess.actsAsCaller(taskReturn),

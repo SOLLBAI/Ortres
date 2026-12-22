@@ -110,13 +110,13 @@ describe("TeamSettingsFrame", () => {
       const dialog = page.getByRole("dialog", { name: "Team settings" });
       await expect.element(dialog).toBeVisible();
       await expect.element(dialog.getByText("Team One")).toBeVisible();
-      await expect.element(dialog.getByText("Require my approval")).toBeVisible();
+      await expect.element(dialog.getByText("Ask me first")).toBeVisible();
 
       await userEvent.click(dialog.getByRole("button", { name: "Code" }));
       await expect
         .element(dialog.getByText("Each member works in its own git worktree"))
         .toBeVisible();
-      await expect.element(dialog.getByText("Require my approval")).not.toBeInTheDocument();
+      await expect.element(dialog.getByText("Ask me first")).not.toBeInTheDocument();
     });
   });
 
@@ -124,7 +124,7 @@ describe("TeamSettingsFrame", () => {
     vi.clearAllMocks();
     await withSettings(async ({ router }) => {
       const dialog = page.getByRole("dialog", { name: "Team settings" });
-      await userEvent.click(dialog.getByRole("switch").first());
+      await userEvent.click(dialog.getByRole("button", { name: /^Ask me first/ }));
       await expect.element(dialog.getByText("Unsaved changes")).toBeVisible();
 
       await userEvent.click(dialog.getByRole("button", { name: "Save" }));
@@ -142,7 +142,7 @@ describe("TeamSettingsFrame", () => {
     vi.clearAllMocks();
     await withSettings(async ({ router }) => {
       const dialog = page.getByRole("dialog", { name: "Team settings" });
-      await userEvent.click(dialog.getByRole("switch").first());
+      await userEvent.click(dialog.getByRole("button", { name: /^Ask me first/ }));
       await expect.element(dialog.getByText("Unsaved changes")).toBeVisible();
 
       await userEvent.keyboard("{Escape}");
@@ -170,7 +170,7 @@ describe("TeamSettingsFrame", () => {
     };
     await withSettings(async ({ router }) => {
       const dialog = page.getByRole("dialog", { name: "Team settings" });
-      await userEvent.click(dialog.getByRole("switch").first());
+      await userEvent.click(dialog.getByRole("button", { name: /^Ask me first/ }));
       await expect.element(dialog.getByText("Unsaved changes")).toBeVisible();
 
       await userEvent.click(dialog.element().parentElement!, { position: { x: 4, y: 4 } });

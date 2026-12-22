@@ -1,56 +1,125 @@
 import type { EnvironmentId } from "@ortres/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
-  ArrowDownIcon,
+  ArrowLeftIcon,
   CheckIcon,
+  ChevronDownIcon,
+  FileTextIcon,
   ChevronRightIcon,
   CrownIcon,
   ImageUpIcon,
-  Maximize2Icon,
+  ListChecksIcon,
   MoreHorizontalIcon,
   PencilIcon,
   RotateCcwIcon,
+  SettingsIcon,
   ShieldIcon,
+  Trash2Icon,
   Undo2Icon,
   UngroupIcon,
   UserPlusIcon,
   WorkflowIcon,
   XIcon,
 } from "lucide-react";
-import { useId, useState, type ComponentProps } from "react";
+import { useId, useState, type ComponentProps, type ComponentType } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { AddTeamMembers } from "./AddTeamMembers";
 import { MemberRoleBadge } from "./MemberRoleBadge";
 import { EditTeamDialog } from "./EditTeamDialog";
-import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
+import { AgentAvatar, StatusPill } from "./WorkspaceChrome";
 import { ProviderModelLabel } from "./ProviderModelLabel";
 import type { ProviderOption } from "./agentForm";
 import type { InspectorTab } from "./useAgentsWorkspace";
 import { agentHarnessLabel, modelLabelForSlug, modelOptionLabel } from "./agentModelLabels";
-import type {
-  WorkspaceAgent,
-  WorkspaceEdge,
-  WorkspaceEvent,
-  WorkspaceGroup,
-  WorkspaceTask,
-} from "./types";
+import type { WorkspaceAgent, WorkspaceEvent, WorkspaceGroup, WorkspaceTask } from "./types";
 import { agentRemovalBlock, type RemoveAgentFromTeamBlock } from "./teamWorkspace";
-import { TeamPanelSettings, type TeamPanelAccess } from "./TeamPanelSettings";
-import { workflowLevels } from "./workflowLevels";
+import { PanelSection } from "./TeamPanelSection";
+import { TeamPanelPermissions, type TeamPanelAccess } from "./TeamPanelSettings";
+import { TeamRulesPanel, type UpdateTeamRules } from "./TeamRulesPanel";
 
-type OverviewTab = "members" | "workflow" | "settings";
-export type { OverviewTab };
+/** What the team panel shows: the team itself, or one of the pages opened from it. */
+export type TeamPanelView = "team" | "add" | "rules" | { readonly editRule: string };
 
-const EDGE_KIND_MESSAGES: Record<WorkspaceEdge["kind"], string> = {
-  delegation: msg("Delegation"),
-  dependency: msg("Dependency"),
-  communication: msg("Communication"),
-  result: msg("Result"),
-};
+/** How many rules the panel lists before its Rules page has to show the rest. */
+const RULE_PREVIEW_COUNT = 3;
+
+function QuickAction({
+  icon: Icon,
+  label,
+  disabled = false,
+  describedBy,
+  onClick,
+}: {
+  icon: ComponentType<{ className?: string }>;
+  label: string;
+  disabled?: boolean;
+  describedBy?: string | undefined;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-describedby={describedBy}
+      className="group flex w-18 flex-col items-center gap-1.5 rounded-lg py-1 text-center text-3xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden disabled:opacity-50"
+      onClick={onClick}
+    >
+      <span className="grid size-10 place-items-center rounded-xl bg-muted text-foreground transition-colors group-enabled:group-hover:bg-accent">
+        <Icon className="size-4.5" />
+      </span>
+      {label}
+    </button>
+  );
+}
+
+/** The team's first rules, opening the Rules page. */
+function RulesSection({ group, onOpen }: { group: WorkspaceGroup; onOpen: () => void }) {
+  const gt = useGT();
+  const rules = group.rules ?? [];
+  const files = group.ruleFiles ?? [];
+  const count = rules.length + files.length;
+  const shownRules = rules.slice(0, RULE_PREVIEW_COUNT);
+  const shownFiles = files.slice(0, RULE_PREVIEW_COUNT - shownRules.length);
+  return (
+    <PanelSection>
+      <button
+        type="button"
+        className="flex w-full items-center justify-between rounded-md text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
+        onClick={onOpen}
+      >
+        <h3 className="text-xs font-semibold">{gt("Rules ({count})", { count })}</h3>
+        <ChevronRightIcon className="size-4 text-muted-foreground" />
+      </button>
+      {count === 0 ? (
+        <p className="pt-2 text-xs text-muted-foreground">
+          <T>Tell every member how you want the work done.</T>
+        </p>
+      ) : (
+        <ul className="pt-2">
+          {shownRules.map((rule, index) => (
+            <li key={rule.id} className="flex min-h-8 items-center gap-2 text-xs">
+              <span className="w-5 shrink-0 text-muted-foreground tabular-nums">{index + 1}</span>
+              <span className="truncate">{rule.text}</span>
+            </li>
+          ))}
+          {shownFiles.map((file) => (
+            <li key={file.id} className="flex min-h-8 items-center gap-2 text-xs">
+              <span className="w-5 shrink-0">
+                <FileTextIcon className="size-4 text-muted-foreground" />
+              </span>
+              <span className="truncate">{file.name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </PanelSection>
+  );
+}
 
 function removalBlockMessage(block: RemoveAgentFromTeamBlock, gt: (text: string) => string) {
   if (block === "is-manager") {
@@ -107,10 +176,10 @@ function MemberRow({
         <button
           type="button"
           disabled={disabled}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left disabled:pointer-events-none disabled:opacity-60"
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2.5 text-left disabled:pointer-events-none disabled:opacity-60"
           onClick={onOpen}
         >
-          <AgentAvatar name={member.name} color={member.color} avatar={member.avatar} size="sm" />
+          <AgentAvatar name={member.name} color={member.color} avatar={member.avatar} size="md" />
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1">
               <span className="truncate text-xs font-medium">{member.name}</span>
@@ -168,7 +237,7 @@ function MemberRow({
         )}
       </div>
       {!failed || (onRetry === undefined && onChangeModel === undefined) ? null : (
-        <div className="flex gap-1.5 ps-11 pb-2">
+        <div className="flex gap-1.5 ps-14 pb-2">
           {onRetry === undefined ? null : (
             <Button size="xs" variant="outline" onClick={onRetry}>
               <RotateCcwIcon className="size-3" />
@@ -206,7 +275,6 @@ export function TeamOverview({
   members,
   leader,
   teams,
-  edges,
   tasks,
   events,
   providerOptions,
@@ -225,8 +293,9 @@ export function TeamOverview({
   retryableAgentIds,
   readOnly = false,
   onUndoDelete,
-  tab: controlledTab,
-  onTabChange,
+  view: controlledView,
+  onViewChange,
+  onUpdateRules,
   failedOnly: controlledFailedOnly,
   onFailedOnlyChange,
 }: {
@@ -236,14 +305,15 @@ export function TeamOverview({
   leader: WorkspaceAgent | null;
   /** Every team in the project, including deleted ones still in the undo window. */
   teams?: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name" | "deletedAt">> | undefined;
-  edges: ReadonlyArray<WorkspaceEdge>;
   tasks: ReadonlyArray<WorkspaceTask>;
   events: ReadonlyArray<WorkspaceEvent>;
   environmentId?: EnvironmentId | undefined;
   providerOptions: ReadonlyArray<ProviderOption>;
-  /** Which team section is open; the page controls it so the header can open Settings. */
-  tab?: OverviewTab | undefined;
-  onTabChange?: ((tab: OverviewTab) => void) | undefined;
+  /** Which page of the panel is open; the page controls it so the chat can open Rules. */
+  view?: TeamPanelView | undefined;
+  onViewChange?: ((view: TeamPanelView) => void) | undefined;
+  /** Changes the team's rules; omitted when they cannot be changed. */
+  onUpdateRules?: UpdateTeamRules | undefined;
   /** Show only failed members; the header chip sets it, the members list can clear it. */
   failedOnly?: boolean | undefined;
   onFailedOnlyChange?: ((failedOnly: boolean) => void) | undefined;
@@ -295,9 +365,10 @@ export function TeamOverview({
       if (confirmed) onRemoveFromTeam?.(member.id);
     });
   };
-  const [localTab, setLocalTab] = useState<OverviewTab>("members");
-  const tab = controlledTab ?? localTab;
-  const setTab = onTabChange ?? setLocalTab;
+  const [localView, setLocalView] = useState<TeamPanelView>("team");
+  const view = controlledView ?? localView;
+  const setView = onViewChange ?? setLocalView;
+  const showsRules = view === "rules" || typeof view === "object";
   const [localFailedOnly, setLocalFailedOnly] = useState(false);
   const failedOnly = controlledFailedOnly ?? localFailedOnly;
   const setFailedOnly = onFailedOnlyChange ?? setLocalFailedOnly;
@@ -306,8 +377,6 @@ export function TeamOverview({
   const visibleMembers = failedOnly
     ? failedMembers
     : [...failedMembers, ...members.filter((member) => member.status !== "failed")];
-  const [adding, setAdding] = useState(false);
-  const levels = workflowLevels(members, edges);
   const [teamDialog, setTeamDialog] = useState<{ readonly selectName: boolean } | null>(null);
   const [teamEditSession, setTeamEditSession] = useState(0);
   const openTeamDialog = (selectName: boolean) => {
@@ -324,62 +393,27 @@ export function TeamOverview({
       name={subject.name}
       color={subject.color}
       avatar={subject.avatar}
-      size="sm"
+      size="xl"
       square
     />
   );
 
   return (
     <aside className="flex min-h-0 w-[340px] shrink-0 flex-col border-s border-border bg-background">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
-        {isTeam ? (
-          <>
-            {canEditTeam ? (
-              <button
-                type="button"
-                aria-label={gt("Change team avatar")}
-                className="group relative shrink-0 cursor-pointer rounded-lg focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
-                onClick={() => openTeamDialog(false)}
-              >
-                {teamAvatar}
-                <span className="pointer-events-none absolute inset-0 grid place-items-center rounded-lg bg-background/60 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-                  <ImageUpIcon className="size-3.5 text-foreground" />
-                </span>
-              </button>
-            ) : (
-              teamAvatar
-            )}
-            <div className="flex min-w-0 flex-1">
-              {canEditTeam ? (
-                <button
-                  type="button"
-                  aria-label={gt("Rename team")}
-                  className="flex max-w-full min-w-0 items-center gap-1.5 rounded-md text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
-                  onClick={() => openTeamDialog(true)}
-                >
-                  <span className="truncate text-xs font-semibold">{subject.name}</span>
-                  <PencilIcon className="size-3 shrink-0 text-muted-foreground" />
-                </button>
-              ) : (
-                <span className="truncate text-xs font-semibold">{subject.name}</span>
-              )}
-            </div>
-            {readOnly || onOpenSettings === undefined ? null : (
-              <Button
-                aria-label={gt("Open team settings window")}
-                size="icon-sm"
-                variant="ghost"
-                onClick={onOpenSettings}
-              >
-                <Maximize2Icon className="size-4" />
-              </Button>
-            )}
-          </>
-        ) : (
-          <span className="min-w-0 flex-1 truncate text-xs font-semibold">
-            <T>Agent Details</T>
-          </span>
-        )}
+      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border px-3">
+        {isTeam && showsRules ? (
+          <Button
+            aria-label={gt("Back to team")}
+            size="icon-sm"
+            variant="ghost"
+            onClick={() => setView("team")}
+          >
+            <ArrowLeftIcon className="size-4" />
+          </Button>
+        ) : null}
+        <span className="min-w-0 flex-1 truncate px-1 text-sm font-semibold">
+          {isTeam ? (showsRules ? gt("Rules") : gt("Team")) : gt("Agent Details")}
+        </span>
         <Button aria-label={gt("Close overview")} size="icon-sm" variant="ghost" onClick={onClose}>
           <XIcon className="size-4" />
         </Button>
@@ -435,238 +469,231 @@ export function TeamOverview({
           </div>
         )}
 
-        {isTeam ? (
+        {group !== null && view === "add" && addMembers !== undefined && !readOnly ? (
+          <div className="pt-3">
+            <AddTeamMembers
+              {...addMembers}
+              providerOptions={providerOptions}
+              onClose={() => setView("team")}
+            />
+          </div>
+        ) : group !== null && showsRules ? (
+          <TeamRulesPanel
+            group={group}
+            editing={typeof view === "object" ? view.editRule : null}
+            onEditingChange={(editRule) => setView(editRule === null ? "rules" : { editRule })}
+            onUpdate={readOnly ? undefined : onUpdateRules}
+          />
+        ) : group !== null ? (
           <>
-            <div className="p-2.5">
-              <SegmentedTabs
-                value={tab}
-                onChange={(next) => {
-                  setAdding(false);
-                  setTab(next);
-                }}
-                tabs={[
-                  { id: "members", label: gt("Members") },
-                  { id: "workflow", label: gt("Workflow") },
-                  { id: "settings", label: gt("Settings") },
-                ]}
-              />
+            <div className="flex flex-col items-center gap-3 px-4 pt-5 pb-5">
+              {canEditTeam ? (
+                <button
+                  type="button"
+                  aria-label={gt("Change team avatar")}
+                  className="group relative shrink-0 cursor-pointer rounded-full focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
+                  onClick={() => openTeamDialog(false)}
+                >
+                  {teamAvatar}
+                  <span className="pointer-events-none absolute inset-0 grid place-items-center rounded-full bg-background/60 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                    <ImageUpIcon className="size-5 text-foreground" />
+                  </span>
+                </button>
+              ) : (
+                teamAvatar
+              )}
+              {canEditTeam ? (
+                <button
+                  type="button"
+                  aria-label={gt("Rename team")}
+                  className="flex max-w-full min-w-0 items-center gap-2 rounded-md px-1 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
+                  onClick={() => openTeamDialog(true)}
+                >
+                  <span className="truncate text-sm font-semibold">{group.name}</span>
+                  <PencilIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                </button>
+              ) : (
+                <span className="max-w-full truncate text-sm font-semibold">{group.name}</span>
+              )}
+              {readOnly ? null : (
+                <div className="flex w-full justify-center gap-1 pt-1">
+                  {addMembers === undefined ? null : (
+                    <QuickAction
+                      icon={UserPlusIcon}
+                      label={gt("Add agent")}
+                      onClick={() => setView("add")}
+                    />
+                  )}
+                  {onDesignWorkflow === undefined ? null : (
+                    <QuickAction
+                      icon={WorkflowIcon}
+                      label={gt("Workflow")}
+                      disabled={workflowLockReason !== null}
+                      describedBy={workflowLockReason === null ? undefined : workflowLockId}
+                      onClick={onDesignWorkflow}
+                    />
+                  )}
+                  <QuickAction
+                    icon={ListChecksIcon}
+                    label={gt("Rules")}
+                    onClick={() => setView("rules")}
+                  />
+                  {onOpenSettings === undefined ? null : (
+                    <QuickAction
+                      icon={SettingsIcon}
+                      label={gt("Settings")}
+                      onClick={onOpenSettings}
+                    />
+                  )}
+                </div>
+              )}
+              {readOnly || onDesignWorkflow === undefined || workflowLockReason === null ? null : (
+                <p id={workflowLockId} className="text-center text-3xs text-muted-foreground">
+                  {messages(workflowLockReason)}
+                </p>
+              )}
             </div>
 
-            {tab === "members" && adding && addMembers !== undefined && !readOnly ? (
-              <AddTeamMembers
-                {...addMembers}
-                providerOptions={providerOptions}
-                onClose={() => setAdding(false)}
-              />
-            ) : tab === "settings" && group !== null ? (
-              <TeamPanelSettings
-                group={group}
-                access={access}
-                disabled={readOnly || onUpdateGroup === undefined}
-                onChange={(patch) => onUpdateGroup?.(group.id, patch)}
-                onOpenAll={readOnly ? undefined : onOpenSettings}
-                onDelete={readOnly ? undefined : onDissolveTeam}
-              />
-            ) : tab === "members" ? (
-              <div className="px-2 pb-3">
-                {readOnly || addMembers === undefined ? null : (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="mb-1.5 w-full"
-                    onClick={() => setAdding(true)}
-                  >
-                    <UserPlusIcon className="size-3.5" />
-                    <T>Add agent</T>
-                  </Button>
-                )}
-                {failedOnly ? (
-                  <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-muted/60 px-2 py-1.5">
-                    <span className="min-w-0 flex-1 truncate text-3xs text-muted-foreground">
-                      {gt(
-                        "{count, plural, one {{count} failed member} other {{count} failed members}}",
-                        {
-                          count: visibleMembers.length,
-                        },
-                      )}
-                    </span>
-                    <Button size="sm" variant="outline" onClick={() => setFailedOnly(false)}>
-                      <T>Show all members</T>
-                    </Button>
-                  </div>
-                ) : null}
-                {visibleMembers.length === 0 && failedOnly ? (
-                  <p className="px-2 py-2 text-3xs text-muted-foreground">
-                    <T>No failed members.</T>
-                  </p>
-                ) : null}
-                {!failedOnly && group?.ownerIsUser === true ? (
-                  // The user leads this team; the AI deputy coordinates the members.
-                  <div className="flex items-center gap-2 rounded-lg px-2 py-2">
-                    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
-                      <CrownIcon className="size-3.5" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1">
-                        <span className="truncate text-xs font-medium">
-                          <T>You</T>
+            <PanelSection>
+              <Collapsible defaultOpen>
+                <CollapsibleTrigger className="group flex w-full items-center justify-between rounded-md text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden">
+                  <h3 className="text-xs font-semibold">
+                    {gt("Members ({count})", { count: members.length })}
+                  </h3>
+                  <ChevronDownIcon className="size-4 text-muted-foreground group-data-panel-open:rotate-180" />
+                </CollapsibleTrigger>
+                <CollapsiblePanel>
+                  <div className="-mx-2 pt-2">
+                    {failedOnly ? (
+                      <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-muted/60 px-2 py-1.5">
+                        <span className="min-w-0 flex-1 truncate text-3xs text-muted-foreground">
+                          {gt(
+                            "{count, plural, one {{count} failed member} other {{count} failed members}}",
+                            {
+                              count: visibleMembers.length,
+                            },
+                          )}
                         </span>
-                        <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
-                          <CrownIcon className="size-2.5" />
-                          <T>Team Leader</T>
-                        </span>
-                      </span>
-                    </span>
-                  </div>
-                ) : null}
-                {visibleMembers.map((member) => {
-                  const removalBlock =
-                    group === null
-                      ? null
-                      : agentRemovalBlock({
-                          group,
-                          members,
-                          tasks,
-                          agentId: member.id,
-                        });
-                  const managerId = group?.deputyId ?? group?.leaderId ?? null;
-                  return (
-                    <MemberRow
-                      key={member.id}
-                      member={member}
-                      provider={providerOptions.find(
-                        (option) => option.id === member.providerInstanceId,
-                      )}
-                      model={
-                        modelLabelForSlug(
-                          providerOptions,
-                          member.providerInstanceId,
-                          member.model,
-                        ) || agentHarnessLabel(member)
-                      }
-                      isLeader={group?.ownerIsUser !== true && member.id === leader?.id}
-                      isDeputy={group?.ownerIsUser === true && member.id === group.deputyId}
-                      onOpen={() => onOpenAgent(member.id)}
-                      // The same settings as a left-click, on their tab: one place to edit a member.
-                      onEdit={
-                        readOnly
-                          ? undefined
-                          : () => {
-                              onOpenAgent(member.id, "settings");
-                            }
-                      }
-                      onRetry={
-                        readOnly ||
-                        onRetryAgent === undefined ||
-                        retryableAgentIds?.has(member.id) !== true
-                          ? undefined
-                          : () => onRetryAgent(member.id)
-                      }
-                      onChangeModel={
-                        readOnly || onChangeModel === undefined
-                          ? undefined
-                          : (model) => onChangeModel(member.id, model)
-                      }
-                      onMakeManager={
-                        readOnly ||
-                        onUpdateGroup === undefined ||
-                        group === null ||
-                        member.id === managerId
-                          ? undefined
-                          : () =>
-                              onUpdateGroup(group.id, {
-                                leaderId: member.id,
-                                deputyId: member.id,
-                              })
-                      }
-                      onRemove={
-                        readOnly || onRemoveFromTeam === undefined || group === null
-                          ? undefined
-                          : () => confirmRemoveFromTeam(member)
-                      }
-                      removalBlock={removalBlock}
-                      disabled={readOnly}
-                    />
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="space-y-3 px-2 pb-3">
-                {readOnly || onDesignWorkflow === undefined ? null : (
-                  <div className="space-y-1">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="w-full"
-                      disabled={workflowLockReason !== null}
-                      aria-describedby={workflowLockReason === null ? undefined : workflowLockId}
-                      title={workflowLockReason === null ? undefined : messages(workflowLockReason)}
-                      onClick={onDesignWorkflow}
-                    >
-                      <WorkflowIcon className="size-3.5" />
-                      <T>Design workflow</T>
-                    </Button>
-                    {workflowLockReason === null ? null : (
-                      <p
-                        id={workflowLockId}
-                        className="px-1 text-3xs leading-relaxed text-muted-foreground"
-                      >
-                        {messages(workflowLockReason)}
+                        <Button size="sm" variant="outline" onClick={() => setFailedOnly(false)}>
+                          <T>Show all members</T>
+                        </Button>
+                      </div>
+                    ) : null}
+                    {visibleMembers.length === 0 && failedOnly ? (
+                      <p className="px-2 py-2 text-3xs text-muted-foreground">
+                        <T>No failed members.</T>
                       </p>
-                    )}
-                  </div>
-                )}
-                {levels.length === 0 ? null : (
-                  <ol
-                    aria-label={gt("Workflow steps")}
-                    className="flex flex-col items-center gap-1 rounded-lg bg-muted/40 p-3"
-                  >
-                    {levels.map((row, index) => (
-                      <li
-                        key={row.map((member) => member.id).join(":")}
-                        className="flex w-full flex-col items-center gap-1"
-                      >
-                        {index === 0 ? null : (
-                          <ArrowDownIcon
-                            aria-hidden
-                            className="size-3.5 shrink-0 text-muted-foreground"
-                          />
-                        )}
-                        <span className="flex w-full flex-wrap justify-center gap-1.5">
-                          {row.map((member) => (
-                            <span
-                              key={member.id}
-                              className="max-w-36 truncate rounded-md border border-border bg-background px-2 py-1 text-2xs"
-                            >
-                              {member.name}
-                            </span>
-                          ))}
+                    ) : null}
+                    {!failedOnly && group?.ownerIsUser === true ? (
+                      // The user leads this team; the AI deputy coordinates the members.
+                      <div className="flex items-center gap-3 rounded-lg px-2 py-2.5">
+                        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
+                          <CrownIcon className="size-4" />
                         </span>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-                <div className="space-y-1">
-                  {edges.map((edge) => {
-                    const source = members.find((member) => member.id === edge.source);
-                    const target = members.find((member) => member.id === edge.target);
-                    if (source === undefined || target === undefined) return null;
-                    return (
-                      <div
-                        key={edge.id}
-                        className="flex items-center gap-1.5 rounded-md border border-border/60 px-2 py-1.5 text-3xs"
-                      >
-                        <span className="truncate">{source.name}</span>
-                        <ChevronRightIcon className="size-3 shrink-0 text-muted-foreground" />
-                        <span className="truncate">{target.name}</span>
-                        <span className="ms-auto shrink-0 rounded bg-muted px-1.5 py-0.5 text-4xs text-muted-foreground">
-                          {messages(EDGE_KIND_MESSAGES[edge.kind])}
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-1">
+                            <span className="truncate text-xs font-medium">
+                              <T>You</T>
+                            </span>
+                            <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
+                              <CrownIcon className="size-2.5" />
+                              <T>Team Leader</T>
+                            </span>
+                          </span>
                         </span>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
+                    ) : null}
+                    {visibleMembers.map((member) => {
+                      const removalBlock =
+                        group === null
+                          ? null
+                          : agentRemovalBlock({
+                              group,
+                              members,
+                              tasks,
+                              agentId: member.id,
+                            });
+                      const managerId = group?.deputyId ?? group?.leaderId ?? null;
+                      return (
+                        <MemberRow
+                          key={member.id}
+                          member={member}
+                          provider={providerOptions.find(
+                            (option) => option.id === member.providerInstanceId,
+                          )}
+                          model={
+                            modelLabelForSlug(
+                              providerOptions,
+                              member.providerInstanceId,
+                              member.model,
+                            ) || agentHarnessLabel(member)
+                          }
+                          isLeader={group?.ownerIsUser !== true && member.id === leader?.id}
+                          isDeputy={group?.ownerIsUser === true && member.id === group.deputyId}
+                          onOpen={() => onOpenAgent(member.id)}
+                          // The same settings as a left-click, on their tab: one place to edit a member.
+                          onEdit={
+                            readOnly
+                              ? undefined
+                              : () => {
+                                  onOpenAgent(member.id, "settings");
+                                }
+                          }
+                          onRetry={
+                            readOnly ||
+                            onRetryAgent === undefined ||
+                            retryableAgentIds?.has(member.id) !== true
+                              ? undefined
+                              : () => onRetryAgent(member.id)
+                          }
+                          onChangeModel={
+                            readOnly || onChangeModel === undefined
+                              ? undefined
+                              : (model) => onChangeModel(member.id, model)
+                          }
+                          onMakeManager={
+                            readOnly ||
+                            onUpdateGroup === undefined ||
+                            group === null ||
+                            member.id === managerId
+                              ? undefined
+                              : () =>
+                                  onUpdateGroup(group.id, {
+                                    leaderId: member.id,
+                                    deputyId: member.id,
+                                  })
+                          }
+                          onRemove={
+                            readOnly || onRemoveFromTeam === undefined || group === null
+                              ? undefined
+                              : () => confirmRemoveFromTeam(member)
+                          }
+                          removalBlock={removalBlock}
+                          disabled={readOnly}
+                        />
+                      );
+                    })}
+                  </div>
+                </CollapsiblePanel>
+              </Collapsible>
+            </PanelSection>
+
+            <RulesSection group={group} onOpen={() => setView("rules")} />
+
+            <TeamPanelPermissions
+              group={group}
+              access={access}
+              disabled={readOnly || onUpdateGroup === undefined}
+              onChange={(patch) => onUpdateGroup?.(group.id, patch)}
+            />
+
+            {readOnly || onDissolveTeam === undefined ? null : (
+              <PanelSection>
+                <Button size="xs" variant="destructive-outline" onClick={onDissolveTeam}>
+                  <Trash2Icon className="size-3.5" />
+                  <T>Delete team</T>
+                </Button>
+              </PanelSection>
             )}
           </>
         ) : agent !== null ? (

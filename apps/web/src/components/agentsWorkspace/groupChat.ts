@@ -37,6 +37,7 @@ import { retireSession } from "./retiredSessions";
 import { takePoolCards } from "./taskCards";
 import { CANCEL_TOOL, runCancels, type TeamCancel } from "./teamCancel";
 import { RETURN_TOOL, runReturns, type TeamReturn } from "./teamReturn";
+import { RULE_ADD_TOOL, runRules, teamUserRulesKey, teamUserRulesText } from "./teamUserRules";
 import { mentionedMemberIds } from "./teamChatMentions";
 import { MENTION_ALL, SEND_TOOL, runSends, type TeamSend } from "./teamSend";
 import { isGroupDeleted } from "./teamDeletion";
@@ -1460,6 +1461,8 @@ export type SessionTurnOutcome =
       readonly cancels: ReadonlyArray<TeamCancel>;
       /** Its team_task_return calls: board cards taken back to To do. */
       readonly returns: ReadonlyArray<TeamReturn>;
+      /** Rules it was asked to remember for the team (team_rule_add). */
+      readonly rules: ReadonlyArray<string>;
       readonly sends: ReadonlyArray<TeamSend>;
       /** A take-over turn edited files or ran a write command instead of handing the work on. */
       readonly overstepped?: true;
@@ -1716,7 +1719,8 @@ function hasPendingTeamTools(view: SessionTurnView, runId: string): boolean {
       (QUEUE_TOOL_NAME.test(item.toolName ?? "") ||
         SEND_TOOL.test(item.toolName ?? "") ||
         CANCEL_TOOL.test(item.toolName ?? "") ||
-        RETURN_TOOL.test(item.toolName ?? "")),
+        RETURN_TOOL.test(item.toolName ?? "") ||
+        RULE_ADD_TOOL.test(item.toolName ?? "")),
   );
 }
 
@@ -1735,7 +1739,8 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
       !QUEUE_TOOL_NAME.test(name) &&
       !SEND_TOOL.test(name) &&
       !CANCEL_TOOL.test(name) &&
-      !RETURN_TOOL.test(name)
+      !RETURN_TOOL.test(name) &&
+      !RULE_ADD_TOOL.test(name)
     ) {
       return true;
     }
@@ -1842,6 +1847,7 @@ export function sessionTurnOutcome(
   const queueOps = runQueueOps(view, run.id);
   const cancels = runCancels(view, run.id);
   const returns = runReturns(view, run.id);
+  const rules = runRules(view, run.id);
   const sends = runSends(view, run.id);
   // A take-over turn that hands nothing on and edits or commits is doing the work itself.
   const overstepped =
@@ -1865,6 +1871,7 @@ export function sessionTurnOutcome(
       queueOps,
       cancels,
       returns,
+      rules,
       sends,
       stopRun: true,
       stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
@@ -1882,6 +1889,7 @@ export function sessionTurnOutcome(
       queueOps,
       cancels,
       returns,
+      rules,
       sends,
       ...overstepped,
     };
@@ -2810,6 +2818,8 @@ interface TeamSnapshot {
   readonly workflow: string;
   readonly tasks: string;
   readonly mode: string;
+  /** The rules the user set for the team; the saved copy holds teamUserRulesKey instead. */
+  readonly rules: string;
   /** The agent's own instructions; a workflow's `%% prompt` line can change them. */
   readonly instructions: string;
 }
@@ -2911,7 +2921,14 @@ function teamSnapshot(input: {
     ...(rule === null ? [] : [`How you decide (the user set this for the team): ${rule}`]),
   ].join("\n");
   const instructions = input.agent.profileId === undefined ? ownInstructions(input.agent) : "";
-  return { roster, workflow, tasks, mode, instructions };
+  return {
+    roster,
+    workflow,
+    tasks,
+    mode,
+    rules: teamUserRulesText(input.group),
+    instructions,
+  };
 }
 
 /**
@@ -2982,6 +2999,7 @@ function parseSnapshot(
           workflow: value.workflow,
           tasks: typeof value.tasks === "string" ? value.tasks : "",
           mode: value.mode,
+          rules: typeof value.rules === "string" ? value.rules : "",
           // A key saved before instructions were part of it: assume the session has them.
           instructions: typeof value.instructions === "string" ? value.instructions : null,
         }
@@ -3169,7 +3187,8 @@ export function sessionTurnText(input: {
   const message = labelledMessage(heading, input.text, input.replies);
   const { agent, group } = input;
   const snapshot = teamSnapshot(input);
-  const rosterKey = JSON.stringify(snapshot);
+  const rulesKey = teamUserRulesKey(snapshot.rules);
+  const rosterKey = JSON.stringify({ ...snapshot, rules: rulesKey });
   // A member under a manager only hears who it can talk to, not the whole team (teamSnapshot).
   const wholeTeam = snapshot.workflow !== "";
   if (input.firstTurn || input.reintroduce === true) {
@@ -3186,6 +3205,9 @@ export function sessionTurnText(input: {
       snapshot.workflow === "" ? "" : `Current team workflow:\n${mermaidBlock(snapshot.workflow)}`,
       snapshot.workflow === "" ? "" : WORKFLOW_FORMAT,
       snapshot.mode,
+      snapshot.rules === ""
+        ? ""
+        : `Rules the user set for this team. Follow them in all your work:\n${snapshot.rules}`,
       input.worktreeOf === undefined
         ? ""
         : worktreeRules(group.leaderId === agent.id || group.deputyId === agent.id),
@@ -3208,6 +3230,9 @@ export function sessionTurnText(input: {
       : `Workflow now:\n${mermaidBlock(snapshot.workflow)}`,
     previous?.tasks === snapshot.tasks ? "" : snapshot.tasks,
     previous?.mode === snapshot.mode ? "" : snapshot.mode,
+    (previous?.rules ?? "") === rulesKey
+      ? ""
+      : `Rules the user set for this team now, replacing the earlier ones:\n${snapshot.rules === "" ? "(none)" : snapshot.rules}`,
     previous === null ||
     previous.instructions === null ||
     previous.instructions === snapshot.instructions

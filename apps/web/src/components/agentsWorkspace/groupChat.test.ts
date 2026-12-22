@@ -838,6 +838,7 @@ describe("sessionTurnOutcome", () => {
       queueOps: [],
       cancels: [],
       returns: [],
+      rules: [],
       sends: [],
     });
   });
@@ -867,6 +868,7 @@ describe("sessionTurnOutcome", () => {
       queueOps: [],
       cancels: [],
       returns: [],
+      rules: [],
       sends: [],
     });
   });
@@ -1096,6 +1098,7 @@ describe("sessionTurnOutcome", () => {
       queueOps: [],
       cancels: [],
       returns: [],
+      rules: [],
       sends: [{ message: "@Kilo Code 1: Fix #212" }],
       stopRun: true,
       stopReason: WORK_AFTER_HANDOFF_STOP_REASON,

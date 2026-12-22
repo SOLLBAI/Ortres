@@ -77,7 +77,8 @@ import {
 } from "./groupChat";
 import { TeamChat } from "./TeamChat";
 import { AgentAccessMenu, AgentModelControls } from "./AgentRunControls";
-import { TeamOverview, type OverviewTab } from "./TeamOverview";
+import { plansPatch, plansPolicy } from "./managerPackage";
+import { TeamOverview, type TeamPanelView } from "./TeamOverview";
 import type { InspectorTab } from "./useAgentsWorkspace";
 import { EditTeamDialog } from "./EditTeamDialog";
 import { WorkflowDesignerDialog } from "./TeamDialogs";
@@ -402,7 +403,7 @@ function AgentsWorkspaceLayout({
         };
   const [middleTab, setMiddleTab] = useState<MiddleTab>("chat");
   const [overviewOpen, setOverviewOpen] = useState(false);
-  const [overviewTab, setOverviewTab] = useState<OverviewTab>("members");
+  const [panelView, setPanelView] = useState<TeamPanelView>("team");
   const [failedMembersOnly, setFailedMembersOnly] = useState(false);
 
   const agent =
@@ -1045,7 +1046,7 @@ function AgentsWorkspaceLayout({
               if (row.kind !== "group") return;
               selectConversation({ kind: "group", id: row.id });
               setOverviewOpen(true);
-              setOverviewTab("members");
+              setPanelView("team");
             }}
             onEditTeam={
               readOnly
@@ -1054,7 +1055,7 @@ function AgentsWorkspaceLayout({
                     if (row.kind !== "group") return;
                     selectConversation({ kind: "group", id: row.id });
                     setOverviewOpen(true);
-                    setOverviewTab("settings");
+                    setPanelView("team");
                   }
             }
             onDissolveTeam={
@@ -1215,7 +1216,7 @@ function AgentsWorkspaceLayout({
                       ? () => {
                           setFailedMembersOnly(true);
                           setOverviewOpen(true);
-                          setOverviewTab("members");
+                          setPanelView("team");
                         }
                       : undefined
                   }
@@ -1374,6 +1375,27 @@ function AgentsWorkspaceLayout({
                     cards={activeGroup === null ? undefined : boardCards(state, activeGroup.id)}
                     leader={chatLeader}
                     messages={conversationMessages}
+                    rules={
+                      isGroup && activeGroup !== null
+                        ? {
+                            list: activeGroup.rules ?? [],
+                            ...(readOnly
+                              ? {}
+                              : {
+                                  onEdit: (editRule: string) => {
+                                    setPanelView({ editRule });
+                                    setOverviewOpen(true);
+                                  },
+                                  onRemove: (ruleId: string) =>
+                                    workspace.updateGroup(activeGroup.id, (group) => ({
+                                      rules: (group.rules ?? []).filter(
+                                        (rule) => rule.id !== ruleId,
+                                      ),
+                                    })),
+                                }),
+                          }
+                        : undefined
+                    }
                     hasOlder={
                       conversation === null ? false : workspace.hasOlderMessages(conversation.id)
                     }
@@ -1485,9 +1507,9 @@ function AgentsWorkspaceLayout({
                     deputyMode={
                       isGroup && activeGroup?.ownerIsUser === true && !readOnly
                         ? {
-                            value: activeGroup.decidePolicy ?? "balanced",
-                            onChange: (decidePolicy) =>
-                              workspace.updateGroup(activeGroup.id, { decidePolicy }),
+                            value: plansPolicy(activeGroup),
+                            onChange: (policy) =>
+                              workspace.updateGroup(activeGroup.id, plansPatch(policy)),
                           }
                         : undefined
                     }
@@ -1580,13 +1602,17 @@ function AgentsWorkspaceLayout({
                 members={overviewMembers}
                 leader={leader}
                 teams={state.groups}
-                edges={isDeleted ? state.edges : visibleState.edges}
                 tasks={conversationTasks}
                 events={conversationEvents}
                 environmentId={project.environmentId}
                 providerOptions={providerOptions}
-                tab={overviewTab}
-                onTabChange={setOverviewTab}
+                view={panelView}
+                onViewChange={setPanelView}
+                onUpdateRules={
+                  activeGroup === null || readOnly
+                    ? undefined
+                    : (update) => workspace.updateGroup(activeGroup.id, update)
+                }
                 failedOnly={failedMembersOnly}
                 onFailedOnlyChange={setFailedMembersOnly}
                 readOnly={readOnly}

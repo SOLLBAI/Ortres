@@ -55,6 +55,11 @@ export interface TeamDocumentAgent {
   readonly y: number;
 }
 
+export interface TeamDocumentRuleFile {
+  readonly name: string;
+  readonly content: string;
+}
+
 export interface TeamDocumentGroup {
   readonly id: string;
   readonly name: string;
@@ -63,6 +68,9 @@ export interface TeamDocumentGroup {
   readonly deputyId?: string | null;
   readonly ownerIsUser?: boolean;
   readonly requireApproval?: boolean;
+  readonly rules?: ReadonlyArray<{ readonly text: string }>;
+  readonly ruleFiles?: ReadonlyArray<TeamDocumentRuleFile>;
+  readonly rulesFromChat?: boolean;
   readonly maxDelegationDepth?: number;
   /** Access level members following the team run with. */
   readonly defaultExecutionMode?: string;
@@ -1045,4 +1053,22 @@ export function handoffTargetRefusal(
   });
   if (busy.length === 0) return null;
   return `Not sent: ${busy.join(", ")} still ${busy.length === 1 ? "works" : "work"} on a task, and a member takes one task at a time. Nothing was handed out. If this was new work for ${busy.length === 1 ? "that member" : "those members"}, queue it with team_queue_add and set "to" to ${busy.length === 1 ? "its name" : "their names"} (without "to", any free member takes it), or hand it out when the reply comes back. If you meant to correct work ${busy.length === 1 ? "that member is" : "those members are"} running, you cannot queue a correction behind it: use team_cancel to stop the run first, and on a free member the correction goes out at once.`;
+}
+
+/** The web's limit on a team's rules (teamUserRules.ts), so a refused rule is refused here too. */
+const TEAM_RULE_LIMIT = 20;
+
+/** Why team_rule_add would not add this rule, or null when it would. */
+export function ruleAddRefusal(group: TeamDocumentGroup, rule: string): string | null {
+  if (group.rulesFromChat === false) {
+    return "Not added: the user turned off adding rules from the chat. They can add it under Rules in the team panel.";
+  }
+  const rules = group.rules ?? [];
+  const text = rule.replace(/\s+/g, " ").trim().toLowerCase();
+  if (rules.some((existing) => existing.text.toLowerCase() === text)) {
+    return "Not added: the team already has this rule.";
+  }
+  return rules.length >= TEAM_RULE_LIMIT
+    ? `Not added: the team already has ${TEAM_RULE_LIMIT} rules. The user must remove one first.`
+    : null;
 }

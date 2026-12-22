@@ -323,6 +323,7 @@ export function buildTeamFromDraft(
     deputyId: deputyAgent.id,
     ownerIsUser: true,
     decidePolicy: draft.decidePolicy ?? MANAGER_DEFAULTS.decidePolicy,
+    requireApproval: draft.manager?.requireApproval ?? MANAGER_DEFAULTS.requireApproval,
     replyDelaySeconds: draft.manager?.replyDelaySeconds ?? MANAGER_DEFAULTS.replyDelaySeconds,
     managerWakeDelaySeconds:
       draft.manager?.managerWakeDelaySeconds ?? MANAGER_DEFAULTS.managerWakeDelaySeconds,
