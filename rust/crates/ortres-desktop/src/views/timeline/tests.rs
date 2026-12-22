@@ -6,32 +6,38 @@ use eframe::egui::{
     Pos2, RawInput, Rect, Shape, TouchPhase, Vec2, ViewportId, vec2,
 };
 use egui_commonmark::CommonMarkCache;
+use jiff::tz::TimeZone;
 use ortres_client::store::{
     HistoryMeta, Row, RowVisibility, Rows as Table, ThreadProjection, ThreadState, ThreadStatus,
     VisibleRow,
 };
+use ortres_client::timeline::ToolCallVisibility;
 use serde_json::{Value, json};
 
 use super::body::{Asked, Body, Surroundings};
 use super::images::{Images, tests::arrive};
 use crate::i18n::I18n;
+use crate::views::clock::Clock;
 use crate::window_shell::{Theme, tokens};
 
 const WINDOW: Vec2 = vec2(900.0, 700.0);
+/// 2026-01-02T12:00:00Z
+const NOW: i64 = 1_767_355_200_000;
 
-struct Window {
+pub(super) struct Window {
     ctx: egui::Context,
     images: Arc<Images>,
     markdown: CommonMarkCache,
-    body: Body,
+    pub(super) body: Body,
     size: Vec2,
+    pub(super) visibility: ToolCallVisibility,
     unreachable: Option<&'static str>,
-    asked: Asked,
+    pub(super) asked: Asked,
     links: Vec<String>,
     repaint: Duration,
 }
 
-fn window() -> Window {
+pub(super) fn window() -> Window {
     let ctx = egui::Context::default();
     let images = Images::install(&ctx);
     Window {
@@ -40,6 +46,7 @@ fn window() -> Window {
         markdown: CommonMarkCache::default(),
         body: Body::default(),
         size: WINDOW,
+        visibility: ToolCallVisibility::ShowAll,
         unreachable: None,
         asked: Asked::default(),
         links: Vec::new(),
@@ -62,7 +69,7 @@ fn texts(shape: &Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
 
 impl Window {
     /// Draws a frame and returns the text on screen.
-    fn frame(&mut self, state: &ThreadState, events: Vec<Event>) -> Vec<(String, Rect)> {
+    pub(super) fn frame(&mut self, state: &ThreadState, events: Vec<Event>) -> Vec<(String, Rect)> {
         let input = RawInput {
             events,
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
@@ -77,11 +84,16 @@ impl Window {
                 i18n: &i18n,
                 images: &self.images,
                 markdown: &mut self.markdown,
+                visibility: self.visibility,
+                clock: &Clock::of("en-US", false, TimeZone::UTC),
+                now_ms: NOW,
+                workspace: Some("C:\\repo"),
                 unreachable: self.unreachable,
             };
             let pass = self.body.show(ui, state, around);
             asked.earlier |= pass.earlier;
-            asked.work = asked.work.take().or(pass.work);
+            asked.work.extend(pass.work);
+            asked.file = asked.file.take().or(pass.file);
         });
         self.asked = asked;
         self.repaint = output.viewport_output[&ViewportId::ROOT].repaint_delay;
@@ -104,7 +116,7 @@ impl Window {
         shown
     }
 
-    fn settle(&mut self, state: &ThreadState) -> Vec<(String, Rect)> {
+    pub(super) fn settle(&mut self, state: &ThreadState) -> Vec<(String, Rect)> {
         for _ in 0..4 {
             self.frame(state, Vec::new());
         }
@@ -112,7 +124,7 @@ impl Window {
     }
 
     /// Turns the wheel; positive goes up.
-    fn wheel(&mut self, state: &ThreadState, points: f32) {
+    pub(super) fn wheel(&mut self, state: &ThreadState, points: f32) {
         let middle = (self.size / 2.0).to_pos2();
         // Fingers on a trackpad: egui spreads a wheel notch over several frames.
         let wheel = |phase, delta| Event::MouseWheel {
@@ -132,7 +144,7 @@ impl Window {
     }
 
     /// Whether any frame of the click asked for something, in `asked`.
-    fn click(&mut self, state: &ThreadState, text: &str) {
+    pub(super) fn click(&mut self, state: &ThreadState, text: &str) {
         let shown = self.frame(state, Vec::new());
         let at = place(&shown, text).center();
         self.frame(state, vec![Event::PointerMoved(at)]);
@@ -147,14 +159,15 @@ impl Window {
             };
             self.frame(state, vec![button]);
             asked.earlier |= self.asked.earlier;
-            asked.work = asked.work.or(self.asked.work.take());
+            asked.work.append(&mut self.asked.work);
+            asked.file = asked.file.take().or(self.asked.file.take());
             links.append(&mut self.links);
         }
         self.asked = asked;
         self.links = links;
     }
 
-    fn press(&mut self, state: &ThreadState, key: Key) {
+    pub(super) fn press(&mut self, state: &ThreadState, key: Key) {
         for pressed in [true, false] {
             let event = Event::Key {
                 key,
@@ -168,7 +181,7 @@ impl Window {
     }
 }
 
-fn place(shown: &[(String, Rect)], text: &str) -> Rect {
+pub(super) fn place(shown: &[(String, Rect)], text: &str) -> Rect {
     let found = shown.iter().find(|(shown, _)| shown.contains(text));
     let on_screen: Vec<_> = shown.iter().map(|(text, _)| text).collect();
     found
@@ -176,11 +189,11 @@ fn place(shown: &[(String, Rect)], text: &str) -> Rect {
         .1
 }
 
-fn has(shown: &[(String, Rect)], text: &str) -> bool {
+pub(super) fn has(shown: &[(String, Rect)], text: &str) -> bool {
     shown.iter().any(|(shown, _)| shown.contains(text))
 }
 
-fn visible(id: &str, item: Value) -> VisibleRow {
+pub(super) fn visible(id: &str, item: Value) -> VisibleRow {
     VisibleRow {
         visibility: RowVisibility::Local,
         source_thread_id: "t".into(),
@@ -189,10 +202,12 @@ fn visible(id: &str, item: Value) -> VisibleRow {
     }
 }
 
-/// Rows of every size: one-line messages, long prose, code, tables and tool lines.
+/// Rows of every size: one-line messages, long prose, code, tables and tool lines. None of the
+/// messages starts a turn, so nothing folds.
 fn row(index: usize) -> VisibleRow {
     let item = match index % 5 {
-        0 => json!({"type": "user_message", "text": format!("m{index} please look at this")}),
+        0 => json!({"type": "user_message", "inputIntent": "steer",
+            "text": format!("m{index} please look at this")}),
         1 => json!({"type": "assistant_message", "text":
             format!("m{index} {}", "Long prose that wraps over lines. ".repeat(3 + index % 40))}),
         2 => json!({"type": "assistant_message", "text":
@@ -204,7 +219,7 @@ fn row(index: usize) -> VisibleRow {
     visible(&format!("i{index}"), item)
 }
 
-fn state_of(rows: Vec<VisibleRow>) -> ThreadState {
+pub(super) fn state_of(rows: Vec<VisibleRow>) -> ThreadState {
     let empty = Table::default;
     ThreadState {
         projection: Some(ThreadProjection {
@@ -236,7 +251,7 @@ fn rows(range: std::ops::Range<usize>) -> ThreadState {
     state_of(range.map(row).collect())
 }
 
-fn message(text: &str) -> ThreadState {
+pub(super) fn message(text: &str) -> ThreadState {
     state_of(vec![visible(
         "a",
         json!({"type": "assistant_message", "text": text}),
@@ -414,7 +429,7 @@ fn a_new_width_measures_again_and_keeps_the_place() {
         window.wheel(&state, 200.0);
     }
     window.settle(&state);
-    let anchor = window.body.position().unwrap();
+    let anchor = window.body.place().anchor.unwrap();
     let measured = |window: &Window| {
         let rows = &window.body.rows.items;
         rows.iter().filter(|row| row.measured).count()
@@ -424,7 +439,7 @@ fn a_new_width_measures_again_and_keeps_the_place() {
     window.frame(&state, Vec::new());
     assert!(measured(&window) < before);
     assert!(window.body.list.laid_out <= 70);
-    assert_eq!(window.body.position().unwrap().key, anchor.key);
+    assert_eq!(window.body.place().anchor.unwrap().key, anchor.key);
 }
 
 #[test]
@@ -433,8 +448,10 @@ fn a_changed_row_is_measured_again_and_the_others_are_not() {
     let mut all: Vec<_> = (0..10).map(row).collect();
     window.settle(&state_of(all.clone()));
     all[4] = visible("i4", json!({"type": "assistant_message", "text": "new"}));
-    let i18n = I18n::default();
-    assert!(window.body.rows.sync(&Arc::new(all), &i18n));
+    let next = state_of(all);
+    let projection = next.projection.as_ref().unwrap();
+    let rows = &mut window.body.rows;
+    assert!(rows.sync(projection, ToolCallVisibility::ShowAll, &I18n::default()));
     let stale: Vec<_> = window
         .body
         .rows
@@ -455,7 +472,7 @@ fn reopens_where_the_reader_left() {
     }
     let left = first.settle(&state);
     let mut second = window();
-    second.body = Body::at(first.body.position());
+    second.body = Body::at(first.body.place());
     let shown = second.settle(&state);
     assert_eq!(left, shown);
 }
@@ -501,12 +518,14 @@ fn opens_web_links_and_refuses_others() {
     let file = message("[program](file:///C:/Windows/notepad.exe)");
     window.settle(&file);
     window.click(&file, "program");
-    assert!(window.links.is_empty());
-    let shown = window.frame(&file, Vec::new());
-    assert!(has(
-        &shown,
-        "Unable to open link: file:///C:/Windows/notepad.exe"
-    ));
+    assert!(window.links.is_empty(), "a file never reaches the system");
+    assert!(window.asked.file.is_some());
+    let other = message("[program](ms-settings:about)");
+    window.settle(&other);
+    window.click(&other, "program");
+    assert!(window.links.is_empty() && window.asked.file.is_none());
+    let shown = window.frame(&other, Vec::new());
+    assert!(has(&shown, "Unable to open link: ms-settings:about"));
 }
 
 #[test]
@@ -558,12 +577,12 @@ fn collapsed_work_loads_on_click() {
     )]);
     window.settle(&state);
     window.click(&state, "Show 7 more");
-    assert_eq!(window.asked.work.as_deref(), Some("work"));
+    assert_eq!(window.asked.work, ["work".into()]);
     let loads = window.body.work_loads();
     super::body::lock(&loads).insert("work".into(), super::draw::WorkLoad::Failed);
     window.settle(&state);
     window.click(&state, "Couldn't load work. Click to retry.");
-    assert_eq!(window.asked.work.as_deref(), Some("work"));
+    assert_eq!(window.asked.work, ["work".into()]);
 }
 
 #[test]

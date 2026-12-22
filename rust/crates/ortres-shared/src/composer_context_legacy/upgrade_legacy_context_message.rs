@@ -49,7 +49,7 @@ fn trimmed_len(value: &str) -> usize {
         .count()
 }
 
-fn sanitize_composer_context_label(label: &str, kind: &str) -> String {
+pub(crate) fn sanitize_composer_context_label(label: &str, kind: &str) -> String {
     let mut normalized = label.to_owned();
     if let Some(pattern) = LABEL_SEPARATORS.as_ref() {
         normalized = pattern.replace_all(&normalized, " ").into_owned();
@@ -73,7 +73,7 @@ fn format_composer_context_href(kind: &str, context_id: &str) -> String {
     format!("t3-context://v1/{kind}/{context_id}")
 }
 
-fn format_composer_context_reference(record: &Value) -> String {
+pub fn format_composer_context_reference(record: &Value) -> String {
     let kind = record.get("kind").and_then(Value::as_str).unwrap_or("");
     let context_id = record
         .get("contextId")

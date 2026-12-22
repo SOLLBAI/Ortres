@@ -60,6 +60,10 @@ pub struct Flag {
     pub default: bool,
 }
 
+pub const SHOW_SKILLS_IN_SLASH_MENU: Flag = Flag {
+    key: "showSkillsInSlashMenu",
+    default: true,
+};
 pub const CONFIRM_THREAD_ARCHIVE: Flag = Flag {
     key: "confirmThreadArchive",
     default: false,

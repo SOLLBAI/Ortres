@@ -48,7 +48,7 @@ pub struct ChatAttachment {
 }
 
 impl ChatAttachment {
-    fn encode(&self) -> Value {
+    pub fn encode(&self) -> Value {
         let mut value = json!({
             "type": if self.is_image { "image" } else { "file" },
             "id": self.id,
@@ -68,11 +68,20 @@ impl ChatAttachment {
 pub struct StartTurn {
     pub thread_id: String,
     pub text: String,
-    pub attachments: Vec<ChatAttachment>,
+    /// [`ChatAttachment::encode`]d.
+    pub attachments: Vec<Value>,
     pub title_seed: String,
     /// The thread's `modelSelection`.
     pub model_selection: Value,
     pub mode: ComposerDispatchMode,
+    /// The records the text refers to, each a `ComposerContextRecord`.
+    pub context: Vec<Value>,
+    /// Starts a provider session that does not see the earlier messages. Never steers.
+    pub fresh_context: bool,
+}
+
+fn message_context(records: &[Value]) -> Value {
+    json!({"version": 1, "records": records})
 }
 
 impl StartTurn {
@@ -87,13 +96,7 @@ impl StartTurn {
         put("threadId", json!(self.thread_id));
         put("messageId", json!(message_id));
         put("text", json!(self.text));
-        put(
-            "attachments",
-            self.attachments
-                .iter()
-                .map(ChatAttachment::encode)
-                .collect(),
-        );
+        put("attachments", Value::Array(self.attachments));
         put("titleSeed", json!(self.title_seed));
         put("modelSelection", self.model_selection);
         let intent = match self.mode {
@@ -111,6 +114,12 @@ impl StartTurn {
             "queue_after_active"
         };
         put("dispatchMode", json!({"type": mode}));
+        if !self.context.is_empty() {
+            put("context", message_context(&self.context));
+        }
+        if self.fresh_context {
+            put("freshContext", json!(true));
+        }
         Value::Object(command)
     }
 }
@@ -121,6 +130,64 @@ pub enum StopTurn {
     /// For servers with the `threadStop` capability.
     Thread,
     Run(String),
+}
+
+/// What to do with a message that waits for its turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueuedAction {
+    /// `resumeThreadQueue`: start a turn with it.
+    Start,
+    /// `promoteQueuedRun`: send it into this running turn.
+    Promote {
+        target_run_id: String,
+    },
+    Cancel,
+}
+
+/// A rewritten queued message; the attachments replace all it had.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditQueued {
+    pub thread_id: String,
+    pub run_id: String,
+    pub text: String,
+    /// `ChatAttachment` values: those the message had and [`ChatAttachment::encode`]d new ones.
+    pub attachments: Vec<Value>,
+    pub context: Vec<Value>,
+    /// `None` for a message that runs on the thread's selection.
+    pub model_selection: Option<Value>,
+}
+
+impl EditQueued {
+    fn command(self, command_id: &str) -> Value {
+        let mut command = json!({
+            "type": "queued-run.edit",
+            "commandId": command_id,
+            "threadId": self.thread_id,
+            "runId": self.run_id,
+            "text": self.text,
+            "attachments": self.attachments,
+            "context": message_context(&self.context),
+        });
+        if let Some(selection) = self.model_selection {
+            command["modelSelection"] = selection;
+        }
+        command
+    }
+}
+
+fn queued_command(action: &QueuedAction, command_id: &str, thread_id: &str, run_id: &str) -> Value {
+    let mut command = match action {
+        QueuedAction::Start => json!({"type": "queued-run.start", "runId": run_id}),
+        QueuedAction::Cancel => json!({"type": "queued-run.cancel", "runId": run_id}),
+        QueuedAction::Promote { target_run_id } => json!({
+            "type": "queued-message.promote-to-steer",
+            "queuedRunId": run_id,
+            "targetRunId": target_run_id,
+        }),
+    };
+    command["commandId"] = json!(command_id);
+    command["threadId"] = json!(thread_id);
+    command
 }
 
 /// A version 4 UUID, as `crypto.randomUUID()` makes.
@@ -176,10 +243,27 @@ impl ThreadCommands {
         }
     }
 
-    /// The socket can close after the server accepted a message but before it answered. The
-    /// server answers a repeated command id from its receipt, so the same command goes again.
     pub async fn start_turn(&self, turn: StartTurn) -> Result<(), CommandError> {
-        let command = turn.command(uuid_v4()?, uuid_v4()?);
+        self.dispatch(turn.command(uuid_v4()?, uuid_v4()?)).await
+    }
+
+    pub async fn queued(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+        action: &QueuedAction,
+    ) -> Result<(), CommandError> {
+        let command = queued_command(action, &uuid_v4()?, thread_id, run_id);
+        self.dispatch(command).await
+    }
+
+    pub async fn edit_queued(&self, edit: EditQueued) -> Result<(), CommandError> {
+        self.dispatch(edit.command(&uuid_v4()?)).await
+    }
+
+    /// The socket can close after the server accepted a command but before it answered. The
+    /// server answers a repeated command id from its receipt, so the same command goes again.
+    async fn dispatch(&self, command: Value) -> Result<(), CommandError> {
         let mut session = self.session()?;
         let mut resends = 0;
         loop {
@@ -253,6 +337,45 @@ impl ThreadCommands {
         Ok(id.to_owned())
     }
 
+    async fn call(&self, method: &str, input: Value) -> Result<Value, CommandError> {
+        Ok(self.session()?.rpc().call(method, input).await?)
+    }
+
+    /// `server.refreshProviders`: looks for the provider's skills and commands in a folder.
+    pub async fn refresh_provider(
+        &self,
+        instance_id: &str,
+        cwd: &str,
+    ) -> Result<Value, CommandError> {
+        let input = json!({"instanceId": instance_id, "cwd": cwd});
+        self.call("server.refreshProviders", input).await
+    }
+
+    /// `pullRequests.list` of one project; without a query, the most recent.
+    pub async fn list_pull_requests(
+        &self,
+        project_id: &str,
+        query: Option<&str>,
+        limit: u32,
+    ) -> Result<Value, CommandError> {
+        let mut input = json!({"state": "all", "projectId": project_id, "limit": limit});
+        if let Some(query) = query {
+            input["query"] = json!(query);
+        }
+        self.call("pullRequests.list", input).await
+    }
+
+    /// `pullRequests.detail`
+    pub async fn pull_request(
+        &self,
+        project_id: &str,
+        repository: &str,
+        number: u64,
+    ) -> Result<Value, CommandError> {
+        let input = json!({"projectId": project_id, "repository": repository, "number": number});
+        self.call("pullRequests.detail", input).await
+    }
+
     /// `projects.searchEntries`
     pub async fn search_entries(
         &self,
@@ -261,8 +384,7 @@ impl ThreadCommands {
         limit: u32,
     ) -> Result<Value, CommandError> {
         let input = json!({"cwd": cwd, "query": query, "limit": limit});
-        let session = self.session()?;
-        Ok(session.rpc().call("projects.searchEntries", input).await?)
+        self.call("projects.searchEntries", input).await
     }
 }
 
@@ -275,17 +397,22 @@ mod tests {
         StartTurn {
             thread_id: "t".to_owned(),
             text: "chào".to_owned(),
-            attachments: vec![ChatAttachment {
-                id: "a".to_owned(),
-                is_image: false,
-                name: "pasted-text.txt".to_owned(),
-                mime_type: "text/plain".to_owned(),
-                size_bytes: 3,
-                pasted_text: true,
-            }],
+            attachments: vec![
+                ChatAttachment {
+                    id: "a".to_owned(),
+                    is_image: false,
+                    name: "pasted-text.txt".to_owned(),
+                    mime_type: "text/plain".to_owned(),
+                    size_bytes: 3,
+                    pasted_text: true,
+                }
+                .encode(),
+            ],
             title_seed: "chào".to_owned(),
             model_selection: json!({"instanceId": "devReplay", "model": "showcase"}),
             mode,
+            context: Vec::new(),
+            fresh_context: false,
         }
         .command("c".to_owned(), "m".to_owned())
     }
@@ -314,6 +441,58 @@ mod tests {
         let queued = turn(ComposerDispatchMode::Queue);
         assert_eq!(queued.get("deliveryIntent"), None);
         assert_eq!(queued["dispatchMode"]["type"], "queue_after_active");
+    }
+
+    #[test]
+    fn encodes_context_and_a_fresh_session() {
+        let turn = StartTurn {
+            thread_id: "t".to_owned(),
+            text: "x".to_owned(),
+            attachments: Vec::new(),
+            title_seed: "x".to_owned(),
+            model_selection: json!({}),
+            mode: ComposerDispatchMode::Queue,
+            context: vec![json!({"contextId": "a"})],
+            fresh_context: true,
+        };
+        let command = turn.command("c".to_owned(), "m".to_owned());
+        assert_eq!(command["freshContext"], true);
+        assert_eq!(
+            command["context"],
+            json!({"version": 1, "records": [{"contextId": "a"}]})
+        );
+    }
+
+    #[test]
+    fn encodes_what_happens_to_a_queued_message() {
+        let command = |action| queued_command(&action, "c", "t", "r");
+        assert_eq!(
+            command(QueuedAction::Start),
+            json!({"type": "queued-run.start", "runId": "r", "commandId": "c", "threadId": "t"})
+        );
+        assert_eq!(command(QueuedAction::Cancel)["type"], "queued-run.cancel");
+        let promote = QueuedAction::Promote {
+            target_run_id: "active".to_owned(),
+        };
+        assert_eq!(
+            command(promote),
+            json!({"type": "queued-message.promote-to-steer", "queuedRunId": "r",
+                "targetRunId": "active", "commandId": "c", "threadId": "t"})
+        );
+        let edit = EditQueued {
+            thread_id: "t".to_owned(),
+            run_id: "r".to_owned(),
+            text: "new".to_owned(),
+            attachments: vec![json!({"id": "a"})],
+            context: Vec::new(),
+            model_selection: None,
+        };
+        assert_eq!(
+            edit.command("c"),
+            json!({"type": "queued-run.edit", "commandId": "c", "threadId": "t", "runId": "r",
+                "text": "new", "attachments": [{"id": "a"}],
+                "context": {"version": 1, "records": []}})
+        );
     }
 
     #[test]

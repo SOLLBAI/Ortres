@@ -8,7 +8,8 @@ use super::list::ThreadRow;
 use super::model::Section;
 use super::rows::{Tone, status_color};
 use super::{Asked, Command, Op, Sidebar, Source, ViewContext, pin_command, snooze};
-use crate::views::settings::{CONFIRM_THREAD_ARCHIVE, CONFIRM_THREAD_DELETE, TIMESTAMP_FORMAT};
+use crate::views::clock::is_twelve_hour;
+use crate::views::settings::{CONFIRM_THREAD_ARCHIVE, CONFIRM_THREAD_DELETE};
 
 /// An action waiting for the user to confirm it.
 pub(super) struct Confirm {
@@ -97,17 +98,12 @@ impl Sidebar {
         let label = cx.i18n.in_context("verb, snooze the thread", "Snooze");
         ui.add_enabled_ui(row.can_snooze, |ui| {
             ui.menu_button(label, |ui| {
-                let twelve_hour = match cx.preferences.choice(TIMESTAMP_FORMAT) {
-                    "12-hour" => true,
-                    "24-hour" => false,
-                    _ => cx.i18n.locale() == "en",
-                };
                 let presets = snooze::presets(
                     cx.i18n,
                     source.config.as_deref(),
                     source.now_ms,
                     &TimeZone::system(),
-                    twelve_hour,
+                    is_twelve_hour(cx.preferences),
                 );
                 for preset in presets {
                     let button = Button::new(preset.label).shortcut_text(preset.when);

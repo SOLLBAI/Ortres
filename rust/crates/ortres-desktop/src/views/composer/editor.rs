@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
-use eframe::egui::{ColorImage, Context, Event, Id, ImeEvent, Key, Modifiers};
+use eframe::egui::{ColorImage, Context, Event, Galley, Id, ImeEvent, Key, Modifiers};
 use ortres_client::text_paste::{PasteKeyEvent, is_paste_as_text_shortcut};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +26,10 @@ pub enum KeyAction {
     MenuDown,
     MenuAccept,
     MenuDismiss,
+    /// An arrow in a box whose text came from the prompt history, or has none.
+    History {
+        backward: bool,
+    },
     /// Ctrl+Shift+V: read the clipboard and keep it inline.
     RequestInlinePaste,
     PasteText(String),
@@ -40,6 +44,7 @@ pub struct Situation {
     pub in_list: bool,
     /// A plain Enter breaks the line, and only Ctrl+Enter sends (`composerRequiresModifier`).
     pub requires_modifier: bool,
+    pub can_recall: bool,
 }
 
 #[derive(Default)]
@@ -116,6 +121,17 @@ impl EventRouter {
         None
     }
 
+    /// Hands an arrow that recalled nothing to the text field.
+    pub fn give_back(&mut self, key: Key) {
+        self.to_editor.push(Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+    }
+
     /// Gives egui what the text field handles itself. Returns whether events wait for the next
     /// frame.
     pub fn finish(&mut self, events: &mut Vec<Event>) -> bool {
@@ -169,9 +185,11 @@ impl EventRouter {
                 Step::Editor
             };
         }
-        let menu = |action| {
+        let menu = |action, backward| {
             if situation.menu_has_items {
                 Step::Act(action)
+            } else if situation.can_recall {
+                Step::Act(KeyAction::History { backward })
             } else {
                 Step::Editor
             }
@@ -192,8 +210,8 @@ impl EventRouter {
                 Step::Act(KeyAction::Outdent)
             }
             Key::Tab => Step::Drop,
-            Key::ArrowUp if modifiers.is_none() => menu(KeyAction::MenuUp),
-            Key::ArrowDown if modifiers.is_none() => menu(KeyAction::MenuDown),
+            Key::ArrowUp if modifiers.is_none() => menu(KeyAction::MenuUp, true),
+            Key::ArrowDown if modifiers.is_none() => menu(KeyAction::MenuDown, false),
             Key::Escape if situation.menu_open => Step::Act(KeyAction::MenuDismiss),
             _ if asks_for_inline_paste(key, modifiers) => Step::Act(KeyAction::RequestInlinePaste),
             _ => Step::Editor,
@@ -215,6 +233,41 @@ pub fn selection(ctx: &Context, id: Id, text: &str) -> Range<usize> {
     };
     let range = range.as_sorted_char_range();
     byte_index(text, range.start.0)..byte_index(text, range.end.0)
+}
+
+/// `isCaretOnVisualEdge`: whether the caret is on the first line, or the last, as drawn in
+/// `galley`. Text not drawn yet has only the lines its breaks make.
+pub fn caret_is_on_edge(
+    ctx: &Context,
+    id: Id,
+    text: &str,
+    galley: Option<&Galley>,
+    first: bool,
+) -> bool {
+    if text.is_empty() {
+        return true;
+    }
+    let range = selection(ctx, id, text);
+    let beyond = if first {
+        &text[..range.start]
+    } else {
+        &text[range.end..]
+    };
+    if !range.is_empty() || beyond.contains('\n') {
+        return false;
+    }
+    let Some(galley) = galley.filter(|galley| galley.text() == text) else {
+        return true;
+    };
+    let cursor = TextEditState::load(ctx, id)
+        .and_then(|state| state.cursor.char_range())
+        .map_or(galley.end(), |range| range.primary);
+    let row = galley.layout_from_cursor(cursor).row;
+    if first {
+        row == 0
+    } else {
+        row + 1 == galley.rows.len()
+    }
 }
 
 fn caret(text: &str, byte: usize) -> CCursorRange {

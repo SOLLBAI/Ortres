@@ -101,7 +101,7 @@ fn citation_label(path: &str) -> String {
     "File".to_string()
 }
 
-fn has_relative_prefix(path: &str) -> bool {
+pub(crate) fn has_relative_prefix(path: &str) -> bool {
     path.starts_with("~/") || path.starts_with("./") || path.starts_with("../")
 }
 
@@ -224,7 +224,7 @@ fn parse_position_tail(rest: &str) -> bool {
     false
 }
 
-fn strip_position_suffix(path: &str) -> &str {
+pub(crate) fn strip_position_suffix(path: &str) -> &str {
     if has_position_suffix(path) {
         match path.rfind(':') {
             Some(index) => &path[..index],
@@ -401,15 +401,17 @@ fn parse_file_url_href(href: &str) -> Option<(String, String)> {
 }
 
 pub(crate) fn parse_markdown_file_link(href: &str) -> bool {
+    markdown_file_link_parts(href).is_some()
+}
+
+/// The decoded path of a link that names a file, a `:line` suffix included, and its `#` part.
+pub(crate) fn markdown_file_link_parts(href: &str) -> Option<(String, String)> {
     let normalized = normalize_markdown_link_destination(href);
     if normalized.is_empty() || normalized.starts_with('#') || normalized.starts_with("//") {
-        return false;
+        return None;
     }
     let source = if normalized.to_ascii_lowercase().starts_with("file:") {
-        match parse_file_url_href(normalized) {
-            Some(source) => source,
-            None => return false,
-        }
+        parse_file_url_href(normalized)?
     } else {
         let (path, hash) = split_markdown_link_search_and_hash(normalized);
         (path.to_string(), hash.to_string())
@@ -417,25 +419,21 @@ pub(crate) fn parse_markdown_file_link(href: &str) -> bool {
     let decoded_path = safe_decode_uri_component(js_trim(&source.0));
     let path = strip_slash_prefixed_windows_drive(&decoded_path).to_string();
     if path.is_empty() || has_external_scheme(&path) {
-        return false;
+        return None;
     }
-    let position_path = strip_position_suffix(&path);
-    let position =
-        !is_elided_path_segment(position_path) && looks_like_file_path(position_path, &path);
-    if position
-        || path.starts_with('/')
-        || path.starts_with('\\')
-        || is_windows_absolute_path(&path)
-    {
-        return position;
+    let names_a_file = |path: &str| {
+        let position_path = strip_position_suffix(path);
+        !is_elided_path_segment(position_path) && looks_like_file_path(position_path, path)
+    };
+    let hash = safe_decode_uri_component(js_trim(&source.1));
+    if names_a_file(&path) {
+        return Some((path, hash));
     }
-    if path.contains('\\') {
-        let normalized_path = path.replace('\\', "/");
-        let normalized_position = strip_position_suffix(&normalized_path);
-        return !is_elided_path_segment(normalized_position)
-            && looks_like_file_path(normalized_position, &normalized_path);
+    if path.starts_with(['/', '\\']) || is_windows_absolute_path(&path) || !path.contains('\\') {
+        return None;
     }
-    false
+    let path = path.replace('\\', "/");
+    names_a_file(&path).then_some((path, hash))
 }
 
 pub(crate) fn starts_with_scheme_or_root(path: &str) -> bool {
