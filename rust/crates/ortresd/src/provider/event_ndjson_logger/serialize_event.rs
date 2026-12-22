@@ -15,8 +15,8 @@ use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
 use super::summarize_provider_event::{
-    DrainInput, MakeSink, RetentionInput, bound_provider_event_for_logging, drain_pending,
-    enforce_retention, resolve_options, summarize_provider_event,
+    DrainInput, MakeSink, RetentionInput, SinkWrite, bound_provider_event_for_logging,
+    drain_pending, enforce_retention, resolve_options, summarize_provider_event,
 };
 use super::{
     EventNdjsonLogDirectoryError, EventNdjsonLogStore, EventNdjsonLogStoreError,
@@ -180,7 +180,8 @@ impl Store {
             }
         };
         if flush {
-            self.flush(false, false).await;
+            // Records already taken from the queue must reach disk even if the caller is dropped.
+            let _ = tokio::spawn(async move { self.flush(false, false).await }).await;
         }
     }
 }
@@ -204,6 +205,18 @@ pub(crate) async fn make_event_ndjson_log_store_with_clock(
     options: EventNdjsonLogStoreOptions,
     clock: Clock,
 ) -> Result<EventNdjsonLogStore, EventNdjsonLogStoreError> {
+    open_store(file_path, options, clock, Arc::new(|sink| sink)).await
+}
+
+/// Lets a test stand between the store and its files.
+type WrapSink = Arc<dyn Fn(Box<dyn SinkWrite>) -> Box<dyn SinkWrite> + Send + Sync>;
+
+async fn open_store(
+    file_path: &str,
+    options: EventNdjsonLogStoreOptions,
+    clock: Clock,
+    wrap_sink: WrapSink,
+) -> Result<EventNdjsonLogStore, EventNdjsonLogStoreError> {
     let resolved = resolve_options(&options);
     let directory = match std::path::Path::new(file_path).parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_string_lossy().into_owned(),
@@ -216,12 +229,17 @@ pub(crate) async fn make_event_ndjson_log_store_with_clock(
     })?;
     let (max_bytes, max_files) = (resolved.max_bytes, resolved.max_files);
     let make_sink: Box<MakeSink> = Box::new(move |file_path| {
-        Box::pin(make_async_rotating_file_sink(RotatingFileSinkOptions {
-            file_path,
-            max_bytes,
-            max_files,
-            throw_on_error: None,
-        }))
+        let wrap_sink = wrap_sink.clone();
+        Box::pin(async move {
+            let sink = make_async_rotating_file_sink(RotatingFileSinkOptions {
+                file_path,
+                max_bytes,
+                max_files,
+                throw_on_error: None,
+            })
+            .await?;
+            Ok(wrap_sink(Box::new(sink)))
+        })
     });
 
     let initialized_at = clock();
@@ -319,6 +337,332 @@ mod tests {
         .expect("store")
     }
 
+    fn now_millis() -> Clock {
+        Arc::new(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |now| now.as_millis() as i64)
+        })
+    }
+
+    fn records(base: &str, segment: &str) -> Vec<Value> {
+        payloads(base, segment)
+            .iter()
+            .map(|line| serde_json::from_str(line).expect("json"))
+            .collect()
+    }
+
+    fn contents(base: &str, segment: &str) -> String {
+        std::fs::read_to_string(log_path(base, segment)).expect("log")
+    }
+
+    #[tokio::test]
+    async fn summarizes_circular_events_without_exposing_their_contents() {
+        let (_dir, base) = temp();
+        let store = store(&base, None).await;
+        // A JSON value cannot refer to itself; nesting past the depth limit reads the same.
+        let secret = "secret-circular-event-value";
+        let mut circular = json!({ "secret": secret });
+        for _ in 0..100 {
+            circular = json!({ "secret": secret, "self": circular });
+        }
+        store
+            .logger(EventNdjsonStream::Native)
+            .write(circular, Some("thread-1".into()))
+            .await;
+        store.close().await;
+        assert_eq!(payloads(&base, "thread-1"), [r#"{"truncated":true}"#]);
+    }
+
+    #[tokio::test]
+    async fn keeps_long_thread_ids_that_share_a_prefix_in_separate_files() {
+        let (dir, base) = temp();
+        let prefix = "thread:delegated-task:command%3Amcp%3A00000000-0000-4000-8000-000000000000%3Adelegate-task%3A";
+        let store = store(&base, Some(0)).await;
+        let logger = store.logger(EventNdjsonStream::Native);
+        logger
+            .write(
+                json!({ "id": "first" }),
+                Some(format!("{prefix}review-the-diff")),
+            )
+            .await;
+        logger
+            .write(
+                json!({ "id": "second" }),
+                Some(format!("{prefix}write-the-tests")),
+            )
+            .await;
+        store.close().await;
+        let mut files: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("read dir")
+            .map(|entry| {
+                let text = std::fs::read_to_string(entry.expect("entry").path()).expect("log");
+                text.trim()
+                    .splitn(3, ' ')
+                    .nth(2)
+                    .expect("payload")
+                    .to_string()
+            })
+            .collect();
+        files.sort();
+        assert_eq!(files, [r#"{"id":"first"}"#, r#"{"id":"second"}"#]);
+    }
+
+    #[tokio::test]
+    async fn keeps_shared_store_views_non_owning_when_one_adapter_closes() {
+        let (_dir, base) = temp();
+        let store = store(&base, Some(0)).await;
+        let native = store.logger(EventNdjsonStream::Native);
+        let canonical = store.logger(EventNdjsonStream::Canonical);
+        let thread = || Some("thread-shared-close".to_string());
+        native
+            .write(json!({ "id": "before-close" }), thread())
+            .await;
+        native.close().await;
+        canonical
+            .write(
+                json!({ "type": "item.completed", "id": "after-close" }),
+                thread(),
+            )
+            .await;
+        store.close().await;
+        let lines: Vec<String> = contents(&base, "thread-shared-close")
+            .trim()
+            .split('\n')
+            .map(|line| line.split_once(' ').expect("stream").1.to_string())
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                r#"NTIVE: {"id":"before-close"}"#,
+                r#"CANON: {"type":"item.completed","id":"after-close"}"#,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn does_not_strand_a_later_batch_after_an_interrupted_write() {
+        let (_dir, base) = temp();
+        let store = store(&base, Some(1_000)).await;
+        let logger = store.logger(EventNdjsonStream::Native);
+        let thread = || Some("thread-interrupted".to_string());
+        let interrupted = tokio::spawn({
+            let logger = logger.clone();
+            let thread = thread();
+            async move {
+                logger
+                    .write(json!({ "id": "possibly-interrupted" }), thread)
+                    .await;
+            }
+        });
+        tokio::task::yield_now().await;
+        interrupted.abort();
+        logger.write(json!({ "id": "accepted" }), thread()).await;
+        store.close().await;
+        assert!(contents(&base, "thread-interrupted").contains(r#"{"id":"accepted"}"#));
+    }
+
+    #[tokio::test]
+    async fn drops_cursor_streaming_deltas_while_keeping_its_lifecycle_updates() {
+        let (_dir, base) = temp();
+        let cursor_update = |update: Value| {
+            json!({ "provider": "cursor", "kind": "protocol", "event": {
+                "direction": "incoming", "stage": "decoded",
+                "payload": { "type": "interaction.update", "runId": "run-1", "update": update },
+            } })
+        };
+        let tool_call = json!({ "type": "shell", "args": { "command": "ls" } });
+        let transient = [
+            json!({ "type": "text-delta", "text": "Hel" }),
+            json!({ "type": "thinking-delta", "text": "Hmm" }),
+            json!({ "type": "token-delta", "tokens": 3 }),
+            json!({ "type": "shell-output-delta", "event": { "stdout": "a.ts\n" } }),
+            json!({ "type": "partial-tool-call", "callId": "call-1", "modelCallId": "m-1",
+                "toolCall": tool_call }),
+            json!({ "type": "tool-call-delta", "callId": "call-1", "modelCallId": "m-1",
+                "taskUpdate": { "type": "text-delta", "text": "Sub" } }),
+        ]
+        .map(cursor_update);
+        let retained = [
+            json!({ "type": "tool-call-started", "callId": "call-1", "modelCallId": "m-1",
+                "toolCall": tool_call }),
+            json!({ "type": "tool-call-delta", "callId": "call-1", "modelCallId": "m-1",
+                "taskUpdate": { "type": "tool-call-completed", "callId": "call-2",
+                    "toolCall": tool_call } }),
+            json!({ "type": "tool-call-completed", "callId": "call-1", "modelCallId": "m-1",
+                "toolCall": tool_call }),
+            json!({ "type": "turn-ended" }),
+        ]
+        .map(cursor_update);
+        let store = store(&base, Some(0)).await;
+        let native = store.logger(EventNdjsonStream::Native);
+        for event in transient.iter().chain(&retained) {
+            native
+                .write(event.clone(), Some("cursor-deltas".into()))
+                .await;
+        }
+        store.close().await;
+        assert_eq!(records(&base, "cursor-deltas"), retained);
+    }
+
+    #[tokio::test]
+    async fn bounds_canonical_diff_snapshots_before_serializing_their_duplicate_payloads() {
+        let (_dir, base) = temp();
+        let diff = "diff-payload".repeat(128 * 1_024);
+        let store = store(&base, Some(0)).await;
+        store
+            .logger(EventNdjsonStream::Canonical)
+            .write(
+                json!({ "type": "turn.diff.updated", "threadId": "large-diff",
+                    "turnId": "native-turn",
+                    "raw": { "method": "turn/diff/updated", "payload": { "diff": diff } },
+                    "payload": { "unifiedDiff": diff } }),
+                Some("large-diff".into()),
+            )
+            .await;
+        store.close().await;
+        assert!(contents(&base, "large-diff").len() < 2_048);
+        let record = records(&base, "large-diff").remove(0);
+        assert_eq!(record["type"], "turn.diff.updated");
+        assert_eq!(record["threadId"], "large-diff");
+        assert_eq!(record["turnId"], "native-turn");
+    }
+
+    #[tokio::test]
+    async fn serializes_concurrent_first_writes_for_the_same_segment() {
+        let (_dir, base) = temp();
+        let store = store(&base, Some(0)).await;
+        let logger = store.logger(EventNdjsonStream::Canonical);
+        tokio::join!(
+            logger.write(json!({ "id": "evt-concurrent-1" }), None),
+            logger.write(json!({ "id": "evt-concurrent-2" }), None),
+        );
+        store.close().await;
+        let mut lines = payloads(&base, "_global");
+        lines.sort();
+        assert_eq!(
+            lines,
+            [
+                r#"{"id":"evt-concurrent-1"}"#,
+                r#"{"id":"evt-concurrent-2"}"#
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn rotates_per_thread_files_when_max_size_is_exceeded() {
+        let (dir, base) = temp();
+        let store = make_event_ndjson_log_store(
+            &base,
+            EventNdjsonLogStoreOptions {
+                max_bytes: Some(120),
+                max_files: Some(2),
+                batch_window_ms: Some(0),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("store");
+        let native = store.logger(EventNdjsonStream::Native);
+        let canonical = store.logger(EventNdjsonStream::Canonical);
+        for index in 0..10 {
+            let logger = if index % 2 == 0 { &native } else { &canonical };
+            logger
+                .write(
+                    json!({ "type": "session.started", "threadId": "provider-thread-rotate",
+                        "id": format!("evt-{index}"), "payload": "x".repeat(40) }),
+                    Some("thread-rotate".into()),
+                )
+                .await;
+        }
+        store.close().await;
+        let stem = "events.thread-rotate.log";
+        let files: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("read dir")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert!(files.contains(&format!("{stem}.1")));
+        assert!(files.contains(&stem.to_string()) || files.contains(&format!("{stem}.2")));
+        assert!(!files.contains(&format!("{stem}.3")));
+    }
+
+    struct Held {
+        sink: Box<dyn SinkWrite>,
+        gate: Arc<Gate>,
+    }
+
+    #[derive(Default)]
+    struct Gate {
+        writes: AtomicI64,
+        started: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    impl SinkWrite for Held {
+        fn write_chunk<'a>(
+            &'a self,
+            chunk: &'a [u8],
+        ) -> Pin<
+            Box<
+                dyn Future<Output = Result<(), ortres_shared::logging::RotatingFileSinkError>>
+                    + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async move {
+                if self.gate.writes.fetch_add(1, Ordering::SeqCst) == 0 {
+                    self.gate.started.notify_one();
+                    self.gate.release.notified().await;
+                }
+                self.sink.write_chunk(chunk).await
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn keeps_unrelated_work_responsive_and_drains_before_close_while_a_write_is_held() {
+        let (_dir, base) = temp();
+        let gate = Arc::new(Gate::default());
+        let held = gate.clone();
+        let store = open_store(
+            &base,
+            EventNdjsonLogStoreOptions {
+                batch_window_ms: Some(0),
+                ..Default::default()
+            },
+            now_millis(),
+            Arc::new(move |sink| {
+                Box::new(Held {
+                    sink,
+                    gate: held.clone(),
+                })
+            }),
+        )
+        .await
+        .expect("store");
+        let logger = store.logger(EventNdjsonStream::Native);
+        let first = tokio::spawn(async move {
+            logger
+                .write(json!({ "id": "first" }), Some("held".into()))
+                .await;
+        });
+        gate.started.notified().await;
+        let closing = store.close.clone();
+        let close = tokio::spawn(async move { closing().await });
+        tokio::spawn(async {}).await.expect("heartbeat");
+        assert!(!close.is_finished());
+        gate.release.notify_one();
+        first.await.expect("write");
+        close.await.expect("close");
+        assert!(contents(&base, "held").contains(r#"{"id":"first"}"#));
+    }
+
     #[tokio::test]
     async fn falls_back_to_a_global_segment() {
         let (_dir, base) = temp();
@@ -329,6 +673,16 @@ mod tests {
             .write(json!({ "id": "evt-invalid-thread" }), Some("!!!".into()))
             .await;
         store.close().await;
+        for line in contents(&base, "_global").trim().split('\n') {
+            let (observed_at, rest) = line.split_once(' ').expect("stream");
+            assert!(
+                observed_at
+                    .trim_matches(['[', ']'])
+                    .parse::<jiff::Timestamp>()
+                    .is_ok()
+            );
+            assert!(rest.starts_with("ORCH: "));
+        }
         assert_eq!(
             payloads(&base, "_global"),
             [
@@ -386,6 +740,7 @@ mod tests {
             .iter()
             .map(|line| serde_json::from_str(line).expect("json"))
             .collect();
+        assert!(contents(&base, "large-error").len() < 64 * 1_024);
         assert_eq!(records.len(), 2);
         assert_eq!(records[0]["params"]["threadId"], "native-thread");
         assert_eq!(records[0]["params"]["turnId"], "native-turn");

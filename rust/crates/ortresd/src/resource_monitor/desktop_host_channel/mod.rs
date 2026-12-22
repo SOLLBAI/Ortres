@@ -13,23 +13,25 @@
 //! `DesktopHostControlStalled`, `DesktopHostControlError`,
 //! `DesktopHostChannelHealth`, `DesktopTrackSwitch`, `DesktopHostChannel`,
 //! `DesktopShellCertificatesUpdateFailed`,
-//! `makeApplyDesktopShellEnvironmentSnapshot`, plus the message codecs and
-//! staleness helpers. Depends on the `config` (#1021), `serverSettings`
+//! `makeApplyDesktopShellEnvironmentSnapshot`, plus the staleness helpers. The
+//! wire messages are part 2's. Depends on the `config` (#1021), `serverSettings`
 //! (#1134), `subscribeBeforeSnapshot` (#1869), `HostProcess` (#1944),
 //! `backgroundActivitySettings` (#1952), `shell` (#2120–#2191),
 //! `NativeMonitorClient` (#2664/#2256/#2257), and contracts ports; the
 //! remaining declarations (lines 305–814) belong to parts 2–4.
-//!
-//! The `@ortres/contracts` desktop-host types are not generated into
-//! `ortres-types` yet, so the fields this part returns are modelled locally.
 
 pub mod record_desktop_host_sample_health;
 
-use std::collections::HashMap;
 use std::time::Duration;
 
+use ortres_shared::js_text::js_trim;
+use ortres_shared::shell::is_command_available::apply_shell_environment;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use record_desktop_host_sample_health::ApplyShellEnvironment;
+#[cfg(test)]
+use record_desktop_host_sample_health::DesktopShellEnvironmentSnapshot;
 
 pub const INITIAL_SAMPLE_DEADLINE_MS: u64 = 90_000;
 pub const MIN_SNAPSHOT_STALE_AFTER_MS: u64 = 90_000;
@@ -287,15 +289,6 @@ impl DesktopShellCertificatesUpdateFailed {
     }
 }
 
-/// `DesktopShellEnvironmentSnapshot` (fields this part reads).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct DesktopShellEnvironmentSnapshot {
-    pub platform: String,
-    pub environment: HashMap<String, String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub discovered: Option<bool>,
-}
-
 /// Node's TLS entry points used by the snapshot applier (injected in tests).
 pub trait TlsCertificateStore: Send + Sync {
     fn get_extra_certificates(&self) -> Vec<String>;
@@ -333,23 +326,21 @@ pub fn parse_pem_certificates(bundle: &str) -> Vec<String> {
     certificates
 }
 
-/**
- * `makeApplyDesktopShellEnvironmentSnapshot` (lines 219–272): applies a shell
- * environment snapshot, capturing Node's default CAs before the first patch
- * and updating the default CA list from `NODE_EXTRA_CA_CERTS` bundles.
- */
-pub fn make_apply_desktop_shell_environment_snapshot<'a>(
-    environment: &'a mut HashMap<String, String>,
-    platform: &'a str,
-    tls: &'a dyn TlsCertificateStore,
-) -> impl FnMut(&DesktopShellEnvironmentSnapshot) + 'a {
+/// `makeApplyDesktopShellEnvironmentSnapshot` (lines 219–272): applies a shell
+/// environment snapshot, capturing Node's default CAs before the first patch
+/// and updating the default CA list from `NODE_EXTRA_CA_CERTS` bundles.
+pub fn make_apply_desktop_shell_environment_snapshot(
+    platform: String,
+    tls: Box<dyn TlsCertificateStore>,
+) -> ApplyShellEnvironment {
     let mut base_certificates: Option<Vec<String>> = None;
-    move |message: &DesktopShellEnvironmentSnapshot| {
+    Box::new(move |environment, message| {
         if message.platform != platform {
             return;
         }
+        let bundle_file = message.environment.get("NODE_EXTRA_CA_CERTS");
         // Node's first default-CA enumeration consults process.env, so capture it before the patch.
-        if message.environment.contains_key("NODE_EXTRA_CA_CERTS") && base_certificates.is_none() {
+        if bundle_file.is_some() && base_certificates.is_none() {
             // Remove only the startup extras, preserving duplicates from bundled or system trust.
             let mut extras = tls.get_extra_certificates();
             let mut base: Vec<String> = Vec::new();
@@ -362,123 +353,61 @@ pub fn make_apply_desktop_shell_environment_snapshot<'a>(
             }
             base_certificates = Some(base);
         }
-        apply_shell_environment(environment, &message.environment, platform);
-        if message.environment.contains_key("NODE_EXTRA_CA_CERTS") {
-            let certificates = base_certificates.clone();
+        apply_shell_environment(environment, &message.environment, &platform);
+        if let Some(file) = bundle_file {
             // --use-openssl-ca roots are not enumerable; replacing the list would discard them.
-            if certificates
+            match base_certificates
                 .as_ref()
-                .is_none_or(|certificates| certificates.is_empty())
+                .filter(|certificates| !certificates.is_empty())
             {
-                eprintln!(
+                None => eprintln!(
                     "Preserving non-enumerable TLS trust. Restart to apply updated desktop shell certificates."
-                );
-            } else {
-                let certificates = certificates.unwrap_or_default();
-                let file = message
-                    .environment
-                    .get("NODE_EXTRA_CA_CERTS")
-                    .cloned()
-                    .unwrap_or_default();
-                let bundle = if file.is_empty() {
-                    None
-                } else {
-                    std::fs::read_to_string(&file).ok()
-                };
-                let extras = bundle
-                    .as_deref()
-                    .map(parse_pem_certificates)
-                    .unwrap_or_default();
-                let result: Result<(), DesktopShellCertificatesUpdateFailed> = (|| {
-                    if bundle
-                        .as_deref()
-                        .is_some_and(|text| !text.trim().is_empty())
-                        && extras.is_empty()
+                ),
+                Some(certificates) => {
+                    if let Err(error) =
+                        update_certificates(tls.as_ref(), certificates, file.as_deref())
                     {
-                        return Err(DesktopShellCertificatesUpdateFailed {
-                            cause: "No PEM certificates found.".to_string(),
-                        });
+                        eprintln!("{} {}", error.message(), error.cause);
                     }
-                    let mut updated = certificates;
-                    updated.extend(extras);
-                    tls.set_default_certificates(&updated);
-                    Ok(())
-                })();
-                if let Err(error) = result {
-                    eprintln!(
-                        "Failed to update desktop shell TLS certificates: {}",
-                        error.cause
-                    );
                 }
             }
         }
-        if message.discovered == Some(true) {
+        if message.discovered {
             environment.remove("ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING");
         }
+    })
+}
+
+fn update_certificates(
+    tls: &dyn TlsCertificateStore,
+    certificates: &[String],
+    file: Option<&str>,
+) -> Result<(), DesktopShellCertificatesUpdateFailed> {
+    let bundle = match file.filter(|file| !file.is_empty()) {
+        Some(file) => Some(std::fs::read_to_string(file).map_err(|error| {
+            DesktopShellCertificatesUpdateFailed {
+                cause: error.to_string(),
+            }
+        })?),
+        None => None,
+    };
+    let extras = bundle
+        .as_deref()
+        .map(parse_pem_certificates)
+        .unwrap_or_default();
+    if bundle
+        .as_deref()
+        .is_some_and(|text| !js_trim(text).is_empty())
+        && extras.is_empty()
+    {
+        return Err(DesktopShellCertificatesUpdateFailed {
+            cause: "No PEM certificates found.".to_string(),
+        });
     }
-}
-
-/// Minimal `applyShellEnvironment` subset this part needs (PATH edits live in `@ortres/shared/shell`, #2120).
-pub fn apply_shell_environment(
-    environment: &mut HashMap<String, String>,
-    snapshot_environment: &HashMap<String, String>,
-    platform: &str,
-) {
-    let _ = platform;
-    for (key, value) in snapshot_environment {
-        environment.insert(key.clone(), value.clone());
-    }
-}
-
-/// `decodeMessage` (`Schema.decodeUnknownEffect(DesktopHostChannelMessage)`).
-pub fn decode_message(value: &Value) -> Result<DesktopHostChannelMessage, String> {
-    serde_json::from_value(value.clone()).map_err(|e| e.to_string())
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum DesktopHostChannelMessage {
-    #[serde(rename = "host.hello")]
-    HostHello(Value),
-    #[serde(rename = "snapshot")]
-    Snapshot(Value),
-    #[serde(other)]
-    Other,
-}
-
-/// `encodeControlMessage` (`Schema.encodeEffect(fromJsonString(DesktopHostControlMessage))`).
-pub fn encode_control_message(message: &DesktopHostControlMessage) -> Result<String, String> {
-    serde_json::to_string(message).map_err(|e| e.to_string())
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum DesktopHostControlMessage {
-    #[serde(rename = "setDiagnosticsDemand")]
-    SetDiagnosticsDemand { enabled: bool },
-    #[serde(rename = "serverReady")]
-    ServerReady,
-    #[serde(rename = "requestDesktopUpdate")]
-    RequestDesktopUpdate {
-        #[serde(rename = "requestId")]
-        request_id: String,
-        #[serde(
-            rename = "trackSwitch",
-            default,
-            skip_serializing_if = "Option::is_none"
-        )]
-        track_switch: Option<DesktopTrackSwitch>,
-    },
-    #[serde(rename = "commitDesktopUpdate")]
-    CommitDesktopUpdate {
-        #[serde(rename = "requestId")]
-        request_id: String,
-    },
-    #[serde(rename = "cancelDesktopUpdate")]
-    CancelDesktopUpdate {
-        #[serde(rename = "requestId")]
-        request_id: String,
-    },
+    let mut updated = certificates.to_vec();
+    updated.extend(extras);
+    tls.set_default_certificates(&updated);
+    Ok(())
 }
 
 /// The service interface (`DesktopHostChannel`, lines 160–208).
@@ -509,12 +438,15 @@ pub fn initial_desktop_host_contact_at(desktop_host_fd: Option<i64>, now_ms: i64
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
     use super::*;
 
     struct FakeTls {
         extra: Vec<String>,
         default_certs: Vec<String>,
-        set: std::sync::Mutex<Vec<String>>,
+        set: Arc<Mutex<Vec<String>>>,
     }
 
     impl TlsCertificateStore for FakeTls {
@@ -617,6 +549,22 @@ mod tests {
         assert_eq!(initial_desktop_host_contact_at(None, 123), None);
     }
 
+    fn snapshot(
+        platform: &str,
+        discovered: bool,
+        environment: &[(&str, Option<&str>)],
+    ) -> DesktopShellEnvironmentSnapshot {
+        DesktopShellEnvironmentSnapshot {
+            version: 1,
+            discovered,
+            platform: platform.to_string(),
+            environment: environment
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.map(str::to_string)))
+                .collect(),
+        }
+    }
+
     #[test]
     fn shell_snapshot_applies_environment_and_certificates() {
         let directory = tempfile::tempdir().expect("tempdir");
@@ -626,6 +574,7 @@ mod tests {
             "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n",
         )
         .expect("bundle");
+        let set = Arc::new(Mutex::new(Vec::new()));
         let tls = FakeTls {
             extra: vec!["extra-cert".to_string(), "default-cert".to_string()],
             default_certs: vec![
@@ -633,61 +582,67 @@ mod tests {
                 "system-cert".to_string(),
                 "extra-cert".to_string(),
             ],
-            set: std::sync::Mutex::new(Vec::new()),
+            set: Arc::clone(&set),
         };
-        let mut environment: HashMap<String, String> = HashMap::new();
-        environment.insert(
-            "ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING".to_string(),
-            "1".to_string(),
+        let mut environment: HashMap<String, String> = HashMap::from([
+            (
+                "ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING".to_string(),
+                "1".to_string(),
+            ),
+            ("DISPLAY".to_string(), ":0".to_string()),
+        ]);
+        let mut apply =
+            make_apply_desktop_shell_environment_snapshot("linux".to_string(), Box::new(tls));
+        let bundle = bundle_path.to_string_lossy().into_owned();
+        apply(
+            &mut environment,
+            &snapshot(
+                "linux",
+                true,
+                &[
+                    ("NODE_EXTRA_CA_CERTS", Some(&bundle)),
+                    ("PATH", Some("/usr/bin")),
+                    ("DISPLAY", None),
+                ],
+            ),
         );
-        {
-            let mut apply =
-                make_apply_desktop_shell_environment_snapshot(&mut environment, "linux", &tls);
-            apply(&DesktopShellEnvironmentSnapshot {
-                platform: "linux".to_string(),
-                environment: HashMap::from([
-                    (
-                        "NODE_EXTRA_CA_CERTS".to_string(),
-                        bundle_path.to_string_lossy().into_owned(),
-                    ),
-                    ("PATH".to_string(), "/usr/bin".to_string()),
-                ]),
-                discovered: Some(true),
-            });
-            // Platform mismatch is a no-op.
-            apply(&DesktopShellEnvironmentSnapshot {
-                platform: "win32".to_string(),
-                environment: HashMap::from([("PATH".to_string(), "/other".to_string())]),
-                discovered: Some(false),
-            });
-        }
+        // Platform mismatch is a no-op.
+        apply(
+            &mut environment,
+            &snapshot("win32", false, &[("PATH", Some("/other"))]),
+        );
         assert_eq!(
             environment.get("PATH").map(String::as_str),
             Some("/usr/bin")
         );
+        assert!(!environment.contains_key("DISPLAY"));
         assert!(!environment.contains_key("ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING"));
         // Startup extras removed once (both records), system certs kept, bundle appended.
-        assert_eq!(
-            tls.set.lock().expect("lock").as_slice(),
-            [
-                "system-cert".to_string(),
-                "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----".to_string(),
-            ]
+        let expected = [
+            "system-cert".to_string(),
+            "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----".to_string(),
+        ];
+        assert_eq!(set.lock().expect("lock").as_slice(), expected);
+
+        // A bundle that cannot be read leaves the trust list alone.
+        let missing = directory
+            .path()
+            .join("missing.pem")
+            .to_string_lossy()
+            .into_owned();
+        apply(
+            &mut environment,
+            &snapshot("linux", false, &[("NODE_EXTRA_CA_CERTS", Some(&missing))]),
         );
+        assert_eq!(set.lock().expect("lock").as_slice(), expected);
     }
 
     #[test]
-    fn control_message_encoding_and_channel_decoding() {
-        let message = DesktopHostControlMessage::SetDiagnosticsDemand { enabled: true };
-        let encoded = encode_control_message(&message).expect("encode");
-        assert_eq!(encoded, r#"{"type":"setDiagnosticsDemand","enabled":true}"#);
-        let decoded =
-            decode_message(&serde_json::json!({ "type": "snapshot", "x": 1 })).expect("decode");
-        assert!(matches!(decoded, DesktopHostChannelMessage::Snapshot(_)));
+    fn pem_bundles_split_into_certificates() {
         let certs = parse_pem_certificates(
             "junk -----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE----- mid -----BEGIN CERTIFICATE-----\nB\n-----END CERTIFICATE----- tail",
         );
         assert_eq!(certs.len(), 2);
-        assert!(certs[0].contains("A"));
+        assert!(certs[0].contains('A'));
     }
 }

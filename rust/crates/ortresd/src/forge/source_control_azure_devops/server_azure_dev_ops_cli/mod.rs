@@ -446,14 +446,16 @@ pub fn trimmed(value: Option<&str>) -> Option<String> {
     }
 }
 
-/// `normalizeChangeRequestId`: GitHub-style numeric PR ids pass through, others trim to empty-or-value.
-pub fn normalize_change_request_id(reference: &str) -> Option<String> {
-    let value = reference.trim();
-    if value.is_empty() {
-        None
-    } else {
-        Some(value.to_string())
-    }
+/// `normalizeChangeRequestId`: a pull request URL or `#42` becomes its number.
+pub fn normalize_change_request_id(reference: &str) -> String {
+    let trimmed = js_trim(reference);
+    let trimmed = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    regex::Regex::new(r"(?i)(?:pullrequest|pull-request|pull|_pulls?)/([0-9]+)(?:[^0-9].*)?$")
+        .ok()
+        .and_then(|pattern| pattern.captures(trimmed))
+        .and_then(|captures| captures.get(1))
+        .map_or(trimmed, |id| id.as_str())
+        .to_string()
 }
 
 #[cfg(test)]
@@ -626,8 +628,14 @@ mod tests {
         assert_eq!(trimmed(Some("  padded  ")).as_deref(), Some("padded"));
         assert_eq!(trimmed(Some("  ")), None);
         assert_eq!(trimmed(None), None);
-        assert_eq!(normalize_change_request_id(" 42 ").as_deref(), Some("42"));
-        assert_eq!(normalize_change_request_id("  "), None);
+        assert_eq!(normalize_change_request_id(" #42 "), "42");
+        assert_eq!(
+            normalize_change_request_id(
+                "https://dev.azure.com/org/project/_git/repo/pullrequest/42?_a=files"
+            ),
+            "42"
+        );
+        assert_eq!(normalize_change_request_id("  "), "");
         let urls: AzureDevOpsRepositoryCloneUrls = serde_json::from_str(
             r#"{"nameWithOwner":"org/project","url":"https://dev.azure.com/org/project/_git/project","sshUrl":"git@ssh.dev.azure.com:v3/org/project/project"}"#,
         )

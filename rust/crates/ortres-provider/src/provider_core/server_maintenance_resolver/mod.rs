@@ -28,6 +28,9 @@ pub mod make_cached_provider_maintenance_resolution;
 pub mod npm_prefix;
 pub mod parse_npm_pack_version;
 
+#[cfg(test)]
+mod maintenance_resolver_tests;
+
 use std::collections::HashMap;
 use std::time::Duration;
 

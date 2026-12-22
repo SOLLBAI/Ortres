@@ -2,11 +2,10 @@
 
 //! Port of the normalization slice of
 //! `packages/source-control-gitlab/src/server/gitLabMergeRequests.ts`.
-//! Decoders remain pending on #1999/#3384, #1130, and generated contract types.
 
 use serde::{Deserialize, Serialize};
 
-use crate::server_pull_request_utils::trim_optional_string;
+use crate::server_pull_request_utils::{to_iso_utc, trim_optional_string};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,12 +153,53 @@ pub fn normalize_git_lab_merge_request_record(
         is_draft,
         closed_at: raw.closed_at.clone(),
         merged_at: raw.merged_at.clone(),
-        updated_at: None,
+        updated_at: raw.updated_at.clone().flatten().map(|at| to_iso_utc(&at)),
         is_cross_repository,
         head_repository_name_with_owner: source_project_path.clone(),
         head_repository_owner_login,
         unresolved_source_project_id,
     }
+}
+
+/// `GitLabMergeRequestSchema`: the trimmed, non-empty and positive fields it requires.
+fn decode_entry(entry: serde_json::Value) -> Result<NormalizedGitLabMergeRequestRecord, String> {
+    let mut raw: GitLabMergeRequestSchema =
+        serde_json::from_value(entry).map_err(|cause| cause.to_string())?;
+    if raw.iid <= 0 {
+        return Err("iid must be a positive integer".to_owned());
+    }
+    for field in [
+        &mut raw.title,
+        &mut raw.web_url,
+        &mut raw.source_branch,
+        &mut raw.target_branch,
+    ] {
+        let trimmed = ortres_shared::js_text::js_trim(field);
+        if trimmed.is_empty() {
+            return Err("expected a non-empty string".to_owned());
+        }
+        *field = trimmed.to_owned();
+    }
+    Ok(normalize_git_lab_merge_request_record(&raw))
+}
+
+/// `decodeGitLabMergeRequestListJson`: invalid entries are skipped.
+pub fn decode_git_lab_merge_request_list_json(
+    raw: &str,
+) -> Result<Vec<NormalizedGitLabMergeRequestRecord>, String> {
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_str(raw).map_err(|cause| cause.to_string())?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| decode_entry(entry).ok())
+        .collect())
+}
+
+/// `decodeGitLabMergeRequestJson`.
+pub fn decode_git_lab_merge_request_json(
+    raw: &str,
+) -> Result<NormalizedGitLabMergeRequestRecord, String> {
+    decode_entry(serde_json::from_str(raw).map_err(|cause| cause.to_string())?)
 }
 
 pub fn with_source_project_path(
@@ -306,7 +346,10 @@ mod tests {
         assert_eq!(record.is_draft, None);
         assert_eq!(record.closed_at, None);
         assert_eq!(record.merged_at, None);
-        assert_eq!(record.updated_at, None);
+        assert_eq!(
+            record.updated_at.as_deref(),
+            Some("2026-12-20T08:00:00.000Z")
+        );
         assert_eq!(record.is_cross_repository, Some(true));
         assert_eq!(
             record.head_repository_name_with_owner.as_deref(),

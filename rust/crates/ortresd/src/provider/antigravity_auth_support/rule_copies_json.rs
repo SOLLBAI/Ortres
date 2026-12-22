@@ -2,10 +2,6 @@
 
 //! Port of `apps/server/src/provider/antigravityAuthSupport.ts` lines 335–749 (part 2): profile
 //! preparation, the `agy acp` launch, and the sign-in links read from its stdout and stderr.
-//!
-//! Part 1's `antigravity_environment` adds a variable the TS does not set, and its
-//! `link_antigravity_user_config` links other skill folders than the TS, so this file corrects the
-//! first and links for itself.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
@@ -141,13 +137,13 @@ fn copy_user_config_file(
 }
 
 #[derive(Clone, Copy)]
-enum LinkType {
+pub(crate) enum LinkType {
     Junction,
     Dir,
     File,
 }
 
-/// `linkAntigravityUserConfig` (part 1's scope).
+/// `linkAntigravityUserConfig`.
 fn link_antigravity_user_config(profile_directory: &str, user_home: &str, platform: &str) {
     let user_gemini = join(user_home, &[".gemini"]);
     let windows = platform == "win32";
@@ -217,13 +213,13 @@ fn remove_link(link: &str) -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
-fn create_link(link: &str, target: &str, _link_type: LinkType) -> std::io::Result<()> {
+pub(crate) fn create_link(link: &str, target: &str, _link_type: LinkType) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
 /// Stable Rust cannot create a junction, so `mklink` does.
 #[cfg(windows)]
-fn create_link(link: &str, target: &str, link_type: LinkType) -> std::io::Result<()> {
+pub(crate) fn create_link(link: &str, target: &str, link_type: LinkType) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     match link_type {
         LinkType::Dir => std::os::windows::fs::symlink_dir(target, link),
@@ -282,6 +278,8 @@ pub struct AntigravityProfileServices {
     /// `fs.exists` for the CA bundle candidates.
     pub exists: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     pub run_browser_preflight: RunBrowserPreflightFn,
+    /// The clock the preflight timeout runs on.
+    pub sleep: Arc<dyn Fn(Duration) -> futures::future::BoxFuture<'static, ()> + Send + Sync>,
 }
 
 impl AntigravityProfileServices {
@@ -292,6 +290,7 @@ impl AntigravityProfileServices {
             home_directory: host_process::home_directory(),
             exists: Arc::new(|path| Path::new(path).exists()),
             run_browser_preflight: Arc::new(|command| Box::pin(run_browser_preflight(command))),
+            sleep: Arc::new(|duration| Box::pin(tokio::time::sleep(duration))),
         }
     }
 }
@@ -360,14 +359,6 @@ const BROWSER_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(30);
 pub async fn prepare_antigravity_profile(
     input: PrepareAntigravityProfileInput,
     services: &AntigravityProfileServices,
-) -> Result<AntigravityProfile, AuthSupportTransportError> {
-    prepare_with_timeout(input, services, BROWSER_PREFLIGHT_TIMEOUT).await
-}
-
-async fn prepare_with_timeout(
-    input: PrepareAntigravityProfileInput,
-    services: &AntigravityProfileServices,
-    preflight_timeout: Duration,
 ) -> Result<AntigravityProfile, AuthSupportTransportError> {
     let auth = input.auth.unwrap_or(ANTIGRAVITY_PERSONAL_AUTH);
     let platform = input
@@ -451,14 +442,19 @@ async fn prepare_with_timeout(
             "--".to_owned(),
             BROWSER_PREFLIGHT_URL.to_owned(),
         ],
-        env: launch_environment(&profile, base_env, &auth, None),
+        env: antigravity_environment(&profile, base_env, &auth, None),
     });
     let expected = format!("{ANTIGRAVITY_AUTH_BROWSER_MARKER}\"{BROWSER_PREFLIGHT_URL}\"\n");
-    let result = tokio::time::timeout(preflight_timeout, preflight)
-        .await
-        .map_err(|_| {
-            auth_support_error("Antigravity browser suppression verification timed out.")
-        })?;
+    let expired = (services.sleep)(BROWSER_PREFLIGHT_TIMEOUT);
+    let result = tokio::select! {
+        biased;
+        result = preflight => result,
+        () = expired => {
+            return Err(auth_support_error(
+                "Antigravity browser suppression verification timed out.",
+            ));
+        }
+    };
     let verified = result.is_ok_and(|result| {
         result.exit_code == 0
             && result.stdout == CollectedText::default()
@@ -519,22 +515,6 @@ fn make_private(directory: &str) -> std::io::Result<()> {
     std::fs::metadata(directory).map(|_| ())
 }
 
-/// `antigravityEnvironment`, without the variable part 1 adds to it.
-fn launch_environment(
-    profile: &AntigravityProfile,
-    base_env: &HashMap<String, String>,
-    auth: &AntigravityAuthConfig,
-    runtime_temp_directory: Option<&str>,
-) -> HashMap<String, String> {
-    const EXTRA: &str = "AGY_ACP_CLI_DISABLE_AUTO_UPDATE";
-    let mut environment = antigravity_environment(profile, base_env, auth, runtime_temp_directory);
-    environment.remove(EXTRA);
-    if let Some(value) = base_env.get(EXTRA) {
-        environment.insert(EXTRA.to_owned(), value.clone());
-    }
-    environment
-}
-
 /// `AcpSessionRuntime.AcpSpawnInput`, which has no Rust port yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpSpawnInput {
@@ -577,7 +557,7 @@ pub fn build_antigravity_acp_spawn_input(input: &AntigravityAcpSpawnOptions<'_>)
         .map(str::to_owned)
         .to_vec(),
         cwd: input.cwd.to_owned(),
-        env: launch_environment(
+        env: antigravity_environment(
             input.profile,
             input.base_env.unwrap_or(&own_env),
             input.auth.unwrap_or(&ANTIGRAVITY_PERSONAL_AUTH),
@@ -1337,6 +1317,7 @@ mod tests {
                 counted.fetch_add(1, Ordering::SeqCst);
                 async { Ok(passing_preflight()) }.boxed()
             }),
+            sleep: Arc::new(|duration| Box::pin(tokio::time::sleep(duration))),
         };
         (services, runs)
     }
@@ -1711,26 +1692,99 @@ mod tests {
         );
     }
 
-    #[test]
-    fn allows_a_browser_preflight_that_takes_longer_than_five_seconds() {
-        assert_eq!(BROWSER_PREFLIGHT_TIMEOUT, Duration::from_secs(30));
+    /// A clock that moves only when the test says so.
+    #[derive(Clone)]
+    struct TestClock(Arc<tokio::sync::watch::Sender<Duration>>);
+
+    impl TestClock {
+        fn new() -> Self {
+            Self(Arc::new(tokio::sync::watch::channel(Duration::ZERO).0))
+        }
+
+        fn sleep(&self, duration: Duration) -> futures::future::BoxFuture<'static, ()> {
+            let mut now = self.0.subscribe();
+            let deadline = *now.borrow() + duration;
+            async move {
+                let _ = now.wait_for(|now| *now >= deadline).await;
+            }
+            .boxed()
+        }
+
+        async fn advance(&self, seconds: u64) {
+            self.0
+                .send_modify(|now| *now += Duration::from_secs(seconds));
+            // Lets whatever the new time woke run.
+            for _ in 0..8 {
+                tokio::task::yield_now().await;
+            }
+        }
+    }
+
+    /// `services` on `clock`, with a helper that reports its start and exits after `exit_delay`
+    /// seconds, or never.
+    fn helper_on(
+        clock: &TestClock,
+        exit_delay: Option<u64>,
+    ) -> (
+        AntigravityProfileServices,
+        tokio::sync::mpsc::UnboundedReceiver<()>,
+    ) {
+        let (started, starts) = tokio::sync::mpsc::unbounded_channel();
+        let (mut services, _) = services(&[]);
+        let helper_clock = clock.clone();
+        services.run_browser_preflight = Arc::new(move |_| {
+            let started = started.clone();
+            let exit = exit_delay.map(|delay| helper_clock.sleep(Duration::from_secs(delay)));
+            async move {
+                let _ = started.send(());
+                match exit {
+                    Some(exit) => exit.await,
+                    None => std::future::pending().await,
+                }
+                Ok(passing_preflight())
+            }
+            .boxed()
+        });
+        let timeout_clock = clock.clone();
+        services.sleep = Arc::new(move |duration| timeout_clock.sleep(duration));
+        (services, starts)
+    }
+
+    fn prepare_in_background(
+        input: PrepareAntigravityProfileInput,
+        services: AntigravityProfileServices,
+    ) -> tokio::task::JoinHandle<Result<AntigravityProfile, AuthSupportTransportError>> {
+        tokio::spawn(async move { prepare_antigravity_profile(input, &services).await })
+    }
+
+    #[tokio::test]
+    async fn allows_a_browser_preflight_that_takes_longer_than_five_seconds() {
+        let fixture = Fixture::new();
+        let clock = TestClock::new();
+        let (slow, mut starts) = helper_on(&clock, Some(20));
+        let preparing = prepare_in_background(fixture.input(), slow);
+        starts.recv().await.unwrap();
+        clock.advance(20).await;
+        preparing.await.unwrap().unwrap();
+        assert!(starts.try_recv().is_err());
     }
 
     #[tokio::test]
     async fn fails_a_hung_preflight_and_verifies_again_on_the_next_open() {
         let fixture = Fixture::new();
-        let (recovered, runs) = services(&[]);
-        let hung = AntigravityProfileServices {
-            run_browser_preflight: Arc::new(|_| futures::future::pending().boxed()),
-            ..recovered.clone()
-        };
-        let error = prepare_with_timeout(fixture.input(), &hung, Duration::ZERO)
-            .await
-            .unwrap_err();
+        let clock = TestClock::new();
+        let (hung, mut starts) = helper_on(&clock, None);
+        let preparing = prepare_in_background(fixture.input(), hung);
+        starts.recv().await.unwrap();
+        clock.advance(29).await;
+        assert!(!preparing.is_finished());
+        clock.advance(1).await;
+        let error = preparing.await.unwrap().unwrap_err();
         assert_eq!(
             error.detail,
             "Antigravity browser suppression verification timed out."
         );
+        let (recovered, runs) = services(&[]);
         prepare_antigravity_profile(fixture.input(), &recovered)
             .await
             .unwrap();

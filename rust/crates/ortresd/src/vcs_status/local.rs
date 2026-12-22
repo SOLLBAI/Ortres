@@ -1389,7 +1389,7 @@ fn scp_host(text: &str) -> Option<&str> {
 }
 
 /// `USERLESS_SCP_SSH_REMOTE_PATTERN` in packages/shared/src/sourceControl.ts.
-fn userless_scp_host(text: &str) -> Option<&str> {
+pub(crate) fn userless_scp_host(text: &str) -> Option<&str> {
     let (host, rest) = text.split_once(':')?;
     if host.len() < 2
         || host

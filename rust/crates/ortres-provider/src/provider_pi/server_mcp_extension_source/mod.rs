@@ -1,28 +1,9 @@
 #![allow(dead_code)]
 
-//! Port of `packages/provider-pi/src/server/mcpExtensionSource.ts` lines 1–621 (complete; part 1 from #2178 plus the part-2 tail from #1432 slice 15).
-//! Port of `packages/provider-pi/src/server/mcpExtensionSource.ts` lines 1–451 (part 1 of 2).
+//! Port of `packages/provider-pi/src/server/mcpExtensionSource.ts`.
 //!
-//! Shared constants, instruction helpers, and the `PI_T3_MCP_EXTENSION_SOURCE`
-//! template: `PI_T3_MCP_EXTENSION_FILENAME`, `T3_MCP_URL_ENV`,
-//! `T3_MCP_BEARER_ENV`, `T3_PI_RUNTIME_MODE_ENV`, `T3_PI_MCP_EXTENSION_PATH_ENV`,
-//! `T3_PI_TOOL_PROFILE_ENV`, `PI_T3_SERVICE_TIER_COMMAND`,
-//! `PI_T3_AGENT_INSTRUCTIONS_COMMAND`, `piAgentInstructionsCommand`,
-//! `PI_FILE_CHANGE_TOOLS`, `PI_T3_MCP_EXTENSION_SOURCE`. Depends on the
-//! `mcpToolProfile` (#1912), `runtimeInstructions` (#1915), `orchestrationInstructions`
-//! (#1143), `cacheCompactionExtensionSource` (#2107), and `gatewayExtensionSource`
-//! (#1934) ports. The part-2 tail (lines 452–621: `followsPublicTool`,
-//! `registerTools`, `ensureStarted`, `reconcileDiscovery`, and the
-//! `message_end`/`session_tree`/`model_select`/`session_start`/
-//! `before_agent_start` registrations) is appended verbatim to the template.
-//! (#1934) ports; the remaining declarations (lines 452–621) belong to part 2.
-//!
-//! The embedded extension source is assembled from the same inputs the TS
-//! template interpolates (env names, lean tool names, trimmed instruction
-//! texts, snippet sources); the early extension body (env/runtime-mode helpers,
-//! tool-input summaries, SSE parsing, MCP client, gateway/compaction
-//! registrations, agent-start/skill/service-tier/instruction/permission hooks)
-//! is carried verbatim.
+//! The extension is TypeScript that Pi runs, so only its assembly is Rust: the text is carried
+//! verbatim and the same inputs are interpolated.
 
 pub mod follows_public_tool;
 
@@ -93,9 +74,14 @@ pub fn orchestration_instructions() -> String {
     crate::runtime_instructions::t3_code_orchestration_instructions()
 }
 
-/// `T3_CODE_LEAN_ORCHESTRATION_INSTRUCTIONS` (the template trims it).
+/// `T3_CODE_LEAN_ORCHESTRATION_INSTRUCTIONS` (the template trims it). The lean tool profile has
+/// no HTML render or preview tools, so it skips the visuals section.
 pub fn lean_orchestration_instructions() -> String {
-    crate::runtime_instructions::t3_code_orchestration_instructions()
+    let sections: Vec<&str> = crate::runtime_instructions::T3_CODE_ORCHESTRATION_SECTIONS
+        .into_iter()
+        .filter(|section| !section.starts_with("### Visuals"))
+        .collect();
+    format!("\n\n{}\n", sections.join("\n\n"))
 }
 
 /// `PULL_REQUEST_LINKING_INSTRUCTIONS` (`runtimeInstructions`, #1915).
@@ -564,7 +550,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {{
     for (const tool of catalog) {{
       const name = tool.name;
       for (const prefix of prefixes) {{
-        const toolName = \`\${{prefix}}\${{name}}\`;
+        const toolName = `${{prefix}}${{name}}`;
         if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
         const isAlias = prefix === ALIAS_PREFIX;
         const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
@@ -585,7 +571,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {{
               isAlias &&
               !followsPublicTool(name, new Set(pi.getAllTools().map((tool) => tool.name)), pi.getActiveTools())
             ) {{
-              return {{ content: [{{ type: "text", text: \`Tool \${{toolName}} not found\` }}], details: {{}}, isError: true }};
+              return {{ content: [{{ type: "text", text: `Tool ${{toolName}} not found` }}], details: {{}}, isError: true }};
             }}
             const result = await client.callTool(
               name,
@@ -688,7 +674,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {{
       await ensureStarted();
     }} catch (error) {{
       const message = error instanceof Error ? error.message : String(error);
-      ctx.ui.notify(\`t3-code MCP unavailable: \${{message}}\`, "warning");
+      ctx.ui.notify(`t3-code MCP unavailable: ${{message}}`, "warning");
     }}
   }});
 
@@ -700,16 +686,16 @@ export default async function t3McpExtension(pi: ExtensionAPI) {{
       env(TOOL_PROFILE_ENV) === "lean" ? LEAN_ORCHESTRATION_INSTRUCTIONS : ORCHESTRATION_INSTRUCTIONS;
     const instructions =
       baseInstructions +
-      "\\n\\n" +
+      "\n\n" +
       PULL_REQUEST_LINKING_INSTRUCTIONS +
-      (agentInstructions ? "\\n\\n" + agentInstructions : "");
+      (agentInstructions ? "\n\n" + agentInstructions : "");
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {{
       // A full prompt override bypasses Pi's later section rendering.
       sections.t3_code_orchestration = instructions;
       return undefined;
     }}
-    return {{ systemPrompt: event.systemPrompt + "\\n\\n" + instructions }};
+    return {{ systemPrompt: event.systemPrompt + "\n\n" + instructions }};
   }});
 }}
 "#,
@@ -823,6 +809,111 @@ mod tests {
             source.contains("orchestrationCarriesAgentInstructions = true;"),
             "part2 carries"
         );
+    }
+
+    /// The body of a template literal with its escapes applied.
+    fn template_text(literal: &str) -> String {
+        let mut text = String::new();
+        let mut chars = literal.chars();
+        while let Some(character) = chars.next() {
+            if character != '\\' {
+                text.push(character);
+                continue;
+            }
+            match chars.next() {
+                Some('n') => text.push('\n'),
+                Some('\n') | None => {}
+                Some(escaped @ ('\\' | '`' | '$')) => text.push(escaped),
+                Some(other) => panic!("unexpected escape \\{other}"),
+            }
+        }
+        text
+    }
+
+    #[test]
+    fn the_emitted_text_is_the_ts_template() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../packages/provider-pi/src/server/mcpExtensionSource.ts");
+        let ts = std::fs::read_to_string(path)
+            .expect("the TS source")
+            .replace("\r\n", "\n");
+        let (_, rest) = ts
+            .split_once("export const PI_T3_MCP_EXTENSION_SOURCE = `")
+            .expect("template");
+        let literal = rest.strip_suffix("`;\n").expect("template end");
+        let array = |names: &[&str]| json_string_array(names);
+        let mut expected = literal.to_string();
+        for (name, value) in [
+            ("JSON.stringify(T3_MCP_URL_ENV)", json_string("T3_MCP_URL")),
+            (
+                "JSON.stringify(T3_MCP_BEARER_ENV)",
+                json_string("T3_MCP_BEARER_TOKEN"),
+            ),
+            (
+                "JSON.stringify(T3_PI_RUNTIME_MODE_ENV)",
+                json_string("T3_PI_RUNTIME_MODE"),
+            ),
+            (
+                "JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)",
+                json_string("T3_PI_MCP_EXTENSION_PATH"),
+            ),
+            (
+                "JSON.stringify(T3_PI_TOOL_PROFILE_ENV)",
+                json_string("T3_PI_TOOL_PROFILE"),
+            ),
+            (
+                "JSON.stringify(LEAN_MCP_TOOL_NAMES)",
+                array(&LEAN_MCP_TOOL_NAMES),
+            ),
+            (
+                "JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())",
+                json_string(orchestration_instructions().trim()),
+            ),
+            (
+                "JSON.stringify(T3_CODE_LEAN_ORCHESTRATION_INSTRUCTIONS.trim())",
+                json_string(lean_orchestration_instructions().trim()),
+            ),
+            (
+                "JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)",
+                json_string(pull_request_linking_instructions()),
+            ),
+            (
+                "JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)",
+                json_string("t3-service-tier"),
+            ),
+            (
+                "JSON.stringify(PI_T3_AGENT_INSTRUCTIONS_COMMAND)",
+                json_string("t3-agent-instructions"),
+            ),
+            (
+                "JSON.stringify(PI_FILE_CHANGE_TOOLS)",
+                array(&["edit", "write"]),
+            ),
+            (
+                "PI_T3_GATEWAY_PROVIDER_SNIPPET",
+                crate::server_gateway_extension_source::PI_T3_GATEWAY_PROVIDER_SNIPPET.to_string(),
+            ),
+            (
+                "PI_T3_CACHE_COMPACTION_SNIPPET",
+                crate::server_cache_compaction_extension_source::PI_T3_CACHE_COMPACTION_SNIPPET
+                    .to_string(),
+            ),
+        ] {
+            let placeholder = format!("${{{name}}}");
+            assert_eq!(expected.matches(&placeholder).count(), 1, "{name}");
+            // Escaped, so unescaping the whole template gives the value back.
+            let escaped = value.replace('\\', "\\\\");
+            expected = expected.replace(&placeholder, &escaped);
+        }
+        assert_eq!(pi_t3_mcp_extension_source(), template_text(&expected));
+    }
+
+    #[test]
+    fn the_lean_instructions_leave_out_the_visuals() {
+        let lean = lean_orchestration_instructions();
+        assert!(orchestration_instructions().contains("### Visuals and preview"));
+        assert!(!lean.contains("### Visuals"));
+        assert!(orchestration_instructions().starts_with(lean.trim_end()));
     }
 
     #[test]

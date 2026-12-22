@@ -19,6 +19,7 @@
 
 pub mod reserve_slot;
 
+use futures::StreamExt;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -182,6 +183,8 @@ pub const RECORD_MAX_AGE_MS: u64 = 24 * 60 * 60_000;
 pub const UNCERTAIN_CREATE_MS: u64 = 5 * 60_000;
 // One failed request to Expo during a minutes-long start does not end the start.
 pub const TRANSIENT_RETRY_TIMES: usize = 3;
+/// How many stops, retries or listings run at once.
+const STOP_CONCURRENCY: usize = 4;
 pub const TRANSIENT_RETRY_SPACING: Duration = Duration::from_secs(2);
 
 /// A malformed escape names no device, so the proxy answers 404 instead of failing.
@@ -260,22 +263,32 @@ pub fn resolve_saved_expo_credential(
     saved_secret: Option<&str>,
     resolve_secret: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<crate::device::expo_api::ExpoCredential, String> {
+    let environment: HashMap<String, String> = ortres_shared::host_process::environment()
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .collect();
+    resolve_saved_expo_credential_in(
+        saved_secret,
+        resolve_secret,
+        &environment,
+        &ortres_shared::host_process::home_directory(),
+    )
+}
+
+/// `resolve_saved_expo_credential` with the server's environment and home passed in.
+pub fn resolve_saved_expo_credential_in(
+    saved_secret: Option<&str>,
+    resolve_secret: &dyn Fn(&str) -> Result<String, String>,
+    environment: &HashMap<String, String>,
+    home: &str,
+) -> Result<crate::device::expo_api::ExpoCredential, String> {
     let saved = saved_secret.unwrap_or("");
     let token = if let Some(reference) = saved.strip_prefix("secret:") {
         resolve_secret(reference)?
     } else {
         saved.to_string()
     };
-    let environment: HashMap<String, String> = ortres_shared::host_process::environment()
-        .into_iter()
-        .filter_map(|(key, value)| value.map(|value| (key, value)))
-        .collect();
-    resolve_expo_credential(
-        &token,
-        &environment,
-        &ortres_shared::host_process::home_directory(),
-    )
-    .map_err(|error| error.to_string())
+    resolve_expo_credential(&token, environment, home).map_err(|error| error.to_string())
 }
 
 #[derive(Default)]
@@ -559,6 +572,43 @@ impl EasDeviceHost {
     }
 
     /// Finds recorded sessions by name, so a session whose id never arrived is found too.
+    /// Stops the recorded sessions Expo lists as running under one app. `None` when the listing
+    /// failed, which rules nothing out; otherwise the app and the names found.
+    async fn stop_listed(
+        &self,
+        expo: &ExpoApi,
+        app_id: &str,
+        entries: &[LedgerEntry],
+    ) -> Option<(String, Vec<String>)> {
+        let active = expo.active_sessions(app_id).await.ok()?;
+        let mut found = Vec::new();
+        for entry in entries.iter().filter(|entry| entry.app_id == app_id) {
+            let running: Vec<_> = active
+                .iter()
+                .filter(|session| session.name.as_deref() == Some(entry.name.as_str()))
+                .collect();
+            if running.is_empty() {
+                continue;
+            }
+            found.push(entry.name.clone());
+            for session in running {
+                if self
+                    .stop_session(expo, &session.id, &entry.name)
+                    .await
+                    .is_err()
+                {
+                    // Still running and billed: owned, counted, and retried by listing.
+                    if let Ok(mut state) = self.state.lock() {
+                        state
+                            .unresolved
+                            .insert(entry.name.clone(), session.id.clone());
+                    }
+                }
+            }
+        }
+        Some((app_id.to_string(), found))
+    }
+
     async fn stop_recorded(
         &self,
         expo: &ExpoApi,
@@ -572,35 +622,17 @@ impl EasDeviceHost {
                 app_ids.push(entry.app_id.clone());
             }
         }
-        for app_id in &app_ids {
-            let Ok(active) = expo.active_sessions(app_id).await else {
-                continue;
-            };
-            listed.insert(app_id.clone());
-            for entry in entries.iter().filter(|e| &e.app_id == app_id) {
-                let running: Vec<_> = active
-                    .iter()
-                    .filter(|session| session.name.as_deref() == Some(entry.name.as_str()))
-                    .collect();
-                if running.is_empty() {
-                    continue;
-                }
-                found.insert(entry.name.clone());
-                for session in running {
-                    if self
-                        .stop_session(expo, &session.id, &entry.name)
-                        .await
-                        .is_err()
-                    {
-                        // Still running and billed: owned, counted, and retried by listing.
-                        if let Ok(mut state) = self.state.lock() {
-                            state
-                                .unresolved
-                                .insert(entry.name.clone(), session.id.clone());
-                        }
-                    }
-                }
-            }
+        let listings: Vec<_> = app_ids
+            .iter()
+            .map(|app_id| self.stop_listed(expo, app_id, entries))
+            .collect();
+        let listings: Vec<_> = futures::stream::iter(listings)
+            .buffer_unordered(STOP_CONCURRENCY)
+            .collect()
+            .await;
+        for (app_id, names) in listings.into_iter().flatten() {
+            listed.insert(app_id);
+            found.extend(names);
         }
         (found, listed)
     }
@@ -610,11 +642,14 @@ impl EasDeviceHost {
      * ended is let go even if stopping it keeps failing.
      */
     pub async fn retry_unresolved(&self, expo: &ExpoApi, name: &str, session_id: &str) {
-        let result = self.stop_session(expo, session_id, name).await;
-        if result.is_err()
-            && let Ok(current) = expo.session(session_id).await
-            && (current.status == "STOPPED" || current.status == "ERRORED")
-        {
+        if self.stop_session(expo, session_id, name).await.is_err() {
+            // Still running and billed, or unknown: keep it for the next retry.
+            let Ok(current) = expo.session(session_id).await else {
+                return;
+            };
+            if current.status != "STOPPED" && current.status != "ERRORED" {
+                return;
+            }
             self.forget_entry(name).await;
         }
         if let Ok(mut state) = self.state.lock() {

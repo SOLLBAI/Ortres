@@ -237,7 +237,9 @@ pub fn retry_at_from_header(value: Option<&str>, now: i64) -> Option<i64> {
     (retry_at > now).then_some(retry_at)
 }
 
-fn make_with_clock(now_ms: Box<dyn Fn() -> i64 + Send + Sync>) -> SourceControlRateLimit {
+pub(crate) fn make_with_clock(
+    now_ms: Box<dyn Fn() -> i64 + Send + Sync>,
+) -> SourceControlRateLimit {
     SourceControlRateLimit {
         entries: Mutex::new(HashMap::new()),
         now_ms,

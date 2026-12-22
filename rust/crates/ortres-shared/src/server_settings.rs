@@ -234,7 +234,7 @@ pub struct FallbackTextGenerationOptions<'a> {
 
 /// Whether `readCustomModelEntries(value)` has an entry with this slug. `model.ts` is ported in
 /// `ortres-provider`, which depends on this crate.
-fn has_custom_model(value: Option<&Value>, slug: &str) -> bool {
+pub(crate) fn has_custom_model(value: Option<&Value>, slug: &str) -> bool {
     value.and_then(Value::as_array).is_some_and(|entries| {
         entries.iter().any(|entry| {
             entry

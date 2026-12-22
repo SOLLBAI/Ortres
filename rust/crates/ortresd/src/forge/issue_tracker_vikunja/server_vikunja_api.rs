@@ -419,7 +419,10 @@ fn decode_error_message(text: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-fn decode<T: DeserializeOwned>(operation: &str, data: Value) -> Result<T, IssueTrackerError> {
+pub(crate) fn decode<T: DeserializeOwned>(
+    operation: &str,
+    data: Value,
+) -> Result<T, IssueTrackerError> {
     serde_json::from_value(data).map_err(|error| {
         fail_with_cause(
             operation,

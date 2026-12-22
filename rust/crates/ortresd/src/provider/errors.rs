@@ -1,16 +1,22 @@
 #![allow(dead_code)]
-//! Port of `apps/server/src/provider/Errors.ts`. `ProviderDriverError` is re-exported from
-//! `packages/provider-core` in TS and lives in `ortres-provider` here, so it is not repeated.
+//! Port of `apps/server/src/provider/Errors.ts`.
 
 use std::fmt;
+
+// `ortresd` does not depend on `ortres-provider`, so its file is included directly.
+#[path = "../../../ortres-provider/src/provider_core/server_errors.rs"]
+mod server_errors;
+#[allow(unused_imports)]
+pub use server_errors::ProviderDriverError;
 
 /// `ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE` (packages/contracts/src/orchestrationV2.ts).
 pub const ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE: &str = "workspace_missing";
 
-/// `ProviderInstanceNotFoundError`. The TS `cause` (an optional Defect) is not carried.
+/// `ProviderInstanceNotFoundError`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderInstanceNotFoundError {
     pub instance_id: String,
+    pub cause: Option<String>,
 }
 
 impl ProviderInstanceNotFoundError {
@@ -68,6 +74,7 @@ mod tests {
     fn instance_not_found_names_the_id() {
         let error = ProviderInstanceNotFoundError {
             instance_id: "codex-2".to_string(),
+            cause: None,
         };
         assert_eq!(
             error.message(),

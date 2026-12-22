@@ -6,8 +6,9 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    CommandAvailabilityOptions, WINDOWS_PATH_DELIMITER, WindowsEnvironmentProbeOptions,
-    resolve_spawn_executable_with_node,
+    COMMAND_RESOLUTION_CACHE, CommandAvailabilityOptions, WINDOWS_PATH_DELIMITER,
+    WindowsEnvironmentProbeOptions, command_resolution_cache_max_entries::lock,
+    resolve_command_path,
 };
 
 fn is_js_whitespace(character: char) -> bool {
@@ -31,22 +32,9 @@ fn js_trim(text: &str) -> &str {
     text.trim_matches(is_js_whitespace)
 }
 
-fn current_platform() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "win32"
-    } else if cfg!(target_os = "macos") {
-        "darwin"
-    } else {
-        "linux"
-    }
-}
-
 /// `isCommandAvailable`.
 pub fn is_command_available(command: &str, options: Option<&CommandAvailabilityOptions>) -> bool {
-    let env = options
-        .and_then(|options| options.env.clone())
-        .unwrap_or_else(|| std::env::vars().collect());
-    resolve_spawn_executable_with_node(command, current_platform(), &env).is_some()
+    resolve_command_path(command, options, &mut lock(&COMMAND_RESOLUTION_CACHE)).is_some()
 }
 
 /// `resolveKnownWindowsCliDirs`.

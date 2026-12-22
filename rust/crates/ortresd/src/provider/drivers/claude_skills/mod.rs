@@ -19,6 +19,9 @@
 pub mod installed_plugins;
 pub mod resolve_claude_config_dir_path;
 
+#[cfg(test)]
+mod discovery_tests;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -707,7 +710,8 @@ pub fn find_repository_root(cwd: &str) -> Option<String> {
 pub fn find_plugin_repository_root(cwd: &str) -> Option<String> {
     let root = find_repository_root(cwd)?;
     let root_path = PathBuf::from(&root);
-    let git_file = std::fs::read_to_string(root_path.join(".git")).ok()?;
+    // A `.git` directory is not readable as a file, which makes `root` the answer.
+    let git_file = std::fs::read_to_string(root_path.join(".git")).unwrap_or_default();
     if !js_trim(&git_file).starts_with("gitdir:") {
         return Some(root);
     }
@@ -998,15 +1002,24 @@ pub fn read_skill_settings(
 }
 
 /// `pluginNameKey` (defined in part 2 of the TS file): normalizes a plugin
-/// name for set membership. Lowercase ASCII.
+/// name for set membership.
 pub fn plugin_name_key(name: &str) -> String {
-    name.to_lowercase()
+    use unicode_normalization::UnicodeNormalization;
+    name.nfc().collect::<String>().to_lowercase()
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_name_key_ignores_case_and_how_accents_are_encoded() {
+        assert_eq!(
+            plugin_name_key("Tie\u{302}\u{301}ng"),
+            plugin_name_key("ti\u{1ebf}ng")
+        );
+    }
 
     fn skill(name: &str, extra: &str) -> String {
         format!("---\nname: {name}\n{extra}---\n\n# Body")

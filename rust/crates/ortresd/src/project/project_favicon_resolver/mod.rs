@@ -3,14 +3,18 @@
 #![allow(clippy::result_large_err)]
 //! Port of `apps/server/src/project/ProjectFaviconResolver.ts`.
 //!
-//! Probes run one after another in rank order: a hit never waits for a lower-ranked probe, and a
-//! failure surfaces only if no earlier probe found a file.
+//! Probes run concurrently and are joined in rank order: a hit never waits for a lower-ranked
+//! probe, and a failure surfaces only if no earlier probe found a file.
 
+use std::future::Future;
 use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::stream::FuturesOrdered;
 use indexmap::IndexMap;
 use ortres_shared::js_text::js_trim;
 use regex::Regex;
@@ -304,12 +308,44 @@ fn is_missing(error: &std::io::Error) -> bool {
             .is_some_and(|code| loop_or_bad_name.contains(&code))
 }
 
-async fn is_file(path: &str) -> Result<bool, std::io::Error> {
-    match tokio::fs::metadata(path).await {
-        Ok(metadata) => Ok(metadata.is_file()),
-        Err(error) if is_missing(&error) => Ok(false),
-        Err(error) => Err(error),
+type StatIsFile = Box<dyn Fn(String) -> BoxFuture<'static, std::io::Result<bool>> + Send + Sync>;
+type NormalizeRoot = Box<dyn Fn(&str, &str) -> Result<String, WorkspacePathsError> + Send + Sync>;
+
+/// The filesystem and workspace calls the resolver makes.
+struct FileSystem {
+    stat_is_file: StatIsFile,
+    normalize_workspace_root: NormalizeRoot,
+}
+
+impl FileSystem {
+    fn node() -> Self {
+        Self {
+            stat_is_file: Box::new(|path| {
+                Box::pin(async move {
+                    tokio::fs::metadata(path)
+                        .await
+                        .map(|metadata| metadata.is_file())
+                })
+            }),
+            normalize_workspace_root: Box::new(|cwd, normalized| {
+                normalize_workspace_root(cwd, normalized, false)
+            }),
+        }
     }
+}
+
+/// Joins concurrent probes in list order; dropping the rest interrupts them.
+async fn first_in_order<F>(probes: impl Iterator<Item = F>) -> Resolution
+where
+    F: Future<Output = Resolution>,
+{
+    let mut probes: FuturesOrdered<F> = probes.collect();
+    while let Some(found) = probes.next().await {
+        if let Some(found) = found? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 fn io_error(
@@ -337,6 +373,7 @@ pub struct ProjectFaviconResolver {
     home: String,
     project_file_loader: T3ProjectFileLoader,
     cache: Mutex<IndexMap<String, Entry>>,
+    file_system: FileSystem,
 }
 
 impl ProjectFaviconResolver {
@@ -345,6 +382,16 @@ impl ProjectFaviconResolver {
             home,
             project_file_loader,
             cache: Mutex::new(IndexMap::new()),
+            file_system: FileSystem::node(),
+        }
+    }
+
+    /// Whether `path` is a regular file; a path that names nothing is not an error.
+    async fn is_file(&self, path: &str) -> std::io::Result<bool> {
+        match (self.file_system.stat_is_file)(path.to_string()).await {
+            Ok(is_file) => Ok(is_file),
+            Err(error) if is_missing(&error) => Ok(false),
+            Err(error) => Err(error),
         }
     }
 
@@ -363,7 +410,7 @@ impl ProjectFaviconResolver {
                     None => continue,
                 }
             };
-            let found = is_file(&absolute).await.map_err(|cause| {
+            let found = self.is_file(&absolute).await.map_err(|cause| {
                 io_error(
                     FaviconOperation::StatCandidate,
                     project_cwd,
@@ -392,7 +439,8 @@ impl ProjectFaviconResolver {
                 &cause,
             )
         };
-        if !is_file(&source_path)
+        if !self
+            .is_file(&source_path)
             .await
             .map_err(|cause| fail(FaviconOperation::StatCandidate, cause))?
         {
@@ -420,15 +468,16 @@ impl ProjectFaviconResolver {
         let normalized = std::path::absolute(&expanded).map_or(expanded, |path| {
             lexical(&path).to_string_lossy().into_owned()
         });
-        let project_cwd = normalize_workspace_root(cwd, &normalized, false).map_err(|cause| {
-            ProjectFaviconResolutionError {
-                operation: FaviconOperation::NormalizeWorkspace,
-                workspace_root: cwd.to_string(),
-                relative_path: None,
-                absolute_path: None,
-                cause: FaviconCause::Workspace(cause),
-            }
-        })?;
+        let project_cwd =
+            (self.file_system.normalize_workspace_root)(cwd, &normalized).map_err(|cause| {
+                ProjectFaviconResolutionError {
+                    operation: FaviconOperation::NormalizeWorkspace,
+                    workspace_root: cwd.to_string(),
+                    relative_path: None,
+                    absolute_path: None,
+                    cause: FaviconCause::Workspace(cause),
+                }
+            })?;
         if let Some(favicon_path) = favicon_path
             && let Some(existing) = self
                 .find_existing_file(&project_cwd, &[favicon_path], true)
@@ -449,19 +498,23 @@ impl ProjectFaviconResolver {
             return Ok(Some(existing));
         }
 
-        if let Some(found) = self
-            .find_existing_file(&project_cwd, &FAVICON_CANDIDATES, false)
-            .await?
-        {
-            return Ok(Some(found));
+        let root = project_cwd.as_str();
+        let well_known = first_in_order(FAVICON_CANDIDATES.iter().map(|candidate| async move {
+            self.find_existing_file(root, std::slice::from_ref(candidate), false)
+                .await
+        }))
+        .await?;
+        if well_known.is_some() {
+            return Ok(well_known);
         }
-        for source_file in ICON_SOURCE_FILES {
-            if let Some(found) = self
-                .find_icon_from_source(&project_cwd, source_file)
-                .await?
-            {
-                return Ok(Some(found));
-            }
+        let source_declared = first_in_order(
+            ICON_SOURCE_FILES
+                .iter()
+                .map(|source_file| self.find_icon_from_source(root, source_file)),
+        )
+        .await?;
+        if source_declared.is_some() {
+            return Ok(source_declared);
         }
         self.find_existing_file(&project_cwd, &FALLBACK_FAVICON_CANDIDATES, false)
             .await
@@ -512,7 +565,7 @@ impl ProjectFaviconResolver {
         let Some(cached) = self.cached(&key).await? else {
             return Ok(None);
         };
-        if is_file(&cached).await.map_err(|cause| {
+        if self.is_file(&cached).await.map_err(|cause| {
             io_error(FaviconOperation::StatCandidate, cwd, None, &cached, &cause)
         })? {
             return Ok(Some(cached));
@@ -600,15 +653,41 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn caches_a_missing_workspace_root() {
+    async fn looks_up_a_missing_workspace_root_once_within_the_negative_cache_window() {
         let parent = temp();
         let cwd = parent.path().join("deleted-project");
-        let resolver = resolver();
         let key = cwd.to_string_lossy().into_owned();
+        let lookups = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut resolver = resolver();
+        let counted = lookups.clone();
+        resolver.file_system.normalize_workspace_root = Box::new(move |cwd, normalized| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            normalize_workspace_root(cwd, normalized, false)
+        });
         assert!(resolver.resolve_path(&key, None).await.is_err());
-        write(&cwd, "favicon.svg", "<svg/>");
         let error = resolver.resolve_path(&key, None).await.expect_err("cached");
         assert!(is_missing_workspace_root(&error));
+        assert_eq!(lookups.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn returns_a_found_favicon_without_waiting_for_lower_ranked_probes() {
+        let cwd = temp();
+        write(cwd.path(), "favicon.svg", "<svg>root</svg>");
+        let stuck = path_of(cwd.path(), "favicon.ico");
+        let mut resolver = resolver();
+        let node = FileSystem::node().stat_is_file;
+        resolver.file_system.stat_is_file = Box::new(move |path| {
+            if path == stuck {
+                Box::pin(std::future::pending())
+            } else {
+                node(path)
+            }
+        });
+        assert_eq!(
+            resolve(&resolver, cwd.path()).await,
+            Some(path_of(cwd.path(), "favicon.svg"))
+        );
     }
 
     #[tokio::test]

@@ -4,7 +4,7 @@
 //! listings and the resolver cache ids.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -83,7 +83,7 @@ fn directory_mtime(directory: &str) -> Option<Option<f64>> {
     }
 }
 
-fn is_absolute_path(directory: &str) -> bool {
+pub(super) fn is_absolute_path(directory: &str) -> bool {
     Path::new(directory).is_absolute()
 }
 
@@ -120,7 +120,7 @@ fn list_path_directory(directory: &str) -> PathDirectoryListing {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
@@ -135,6 +135,12 @@ pub struct PathDirectoryListings {
 
 impl PathDirectoryListings {
     pub fn get(&self, directory: &str) -> PathDirectoryListing {
+        if let Some((_, listing)) = lock(&self.entries)
+            .iter()
+            .find(|(candidate, _)| candidate == directory)
+        {
+            return listing.clone();
+        }
         let listing = list_path_directory(directory);
         if !listing.reusable {
             return listing;
@@ -152,6 +158,10 @@ impl PathDirectoryListings {
         lock(&self.entries).retain(|(candidate, _)| candidate != directory);
     }
 }
+
+/// Windows PATH directory listings for the process; each use rechecks the directory's mtime.
+static PATH_DIRECTORY_LISTINGS: LazyLock<PathDirectoryListings> =
+    LazyLock::new(make_path_directory_listings);
 
 pub fn make_path_directory_listings() -> PathDirectoryListings {
     PathDirectoryListings::default()
@@ -221,7 +231,7 @@ pub fn spawn_resolver_cache_id(resolver: usize) -> usize {
     id
 }
 
-fn cache_command_resolution(
+pub(super) fn cache_command_resolution(
     cache: &mut CommandResolutionCache,
     cache_key: &str,
     resolved_path: Option<String>,
@@ -241,7 +251,7 @@ fn cache_command_resolution(
     }
 }
 
-fn cache_get<'a>(
+pub(super) fn cache_get<'a>(
     cache: &'a CommandResolutionCache,
     key: &str,
 ) -> Option<&'a CommandResolutionCacheEntry> {
@@ -269,7 +279,7 @@ fn path_entries_for_platform(path_value: &str, platform: &str) -> Vec<String> {
     path_entries
 }
 
-fn path_search_cwd(path_value: &str, platform: &str) -> Option<Option<String>> {
+pub(super) fn path_search_cwd(path_value: &str, platform: &str) -> Option<Option<String>> {
     if platform == "win32" {
         return None;
     }
@@ -285,7 +295,7 @@ fn path_search_cwd(path_value: &str, platform: &str) -> Option<Option<String>> {
     }
 }
 
-fn path_delimiter_for_platform(platform: &str) -> &'static str {
+pub(super) fn path_delimiter_for_platform(platform: &str) -> &'static str {
     if platform == "win32" {
         super::WINDOWS_PATH_DELIMITER
     } else {
@@ -293,7 +303,7 @@ fn path_delimiter_for_platform(platform: &str) -> &'static str {
     }
 }
 
-fn resolve_path_environment_variable(env: &HashMap<String, String>) -> String {
+pub(super) fn resolve_path_environment_variable(env: &HashMap<String, String>) -> String {
     env.get("PATH")
         .or_else(|| env.get("Path"))
         .or_else(|| env.get("path"))
@@ -301,10 +311,10 @@ fn resolve_path_environment_variable(env: &HashMap<String, String>) -> String {
         .unwrap_or_default()
 }
 
-fn resolve_windows_path_extensions(env: &HashMap<String, String>) -> Vec<String> {
+pub(super) fn resolve_windows_path_extensions(env: &HashMap<String, String>) -> Vec<String> {
     let raw_value = env.get("PATHEXT").cloned().or_else(|| {
         env.iter()
-            .find(|(key, value)| key.to_uppercase() == "PATHEXT" && !value.is_empty())
+            .find(|(key, _)| key.to_uppercase() == "PATHEXT")
             .map(|(_, value)| value.clone())
     });
     let fallback = vec![
@@ -318,7 +328,7 @@ fn resolve_windows_path_extensions(env: &HashMap<String, String>) -> Vec<String>
     };
     let mut parsed: Vec<String> = Vec::new();
     for entry in raw_value.split(';') {
-        let trimmed = entry.trim();
+        let trimmed = crate::js_text::js_trim(entry);
         if trimmed.is_empty() {
             continue;
         }
@@ -334,7 +344,18 @@ fn resolve_windows_path_extensions(env: &HashMap<String, String>) -> Vec<String>
     if parsed.is_empty() { fallback } else { parsed }
 }
 
-fn path_extname(path: &str) -> String {
+/// `path.join` on this host.
+pub(super) fn join_path(directory: &str, name: &str) -> String {
+    let joined = Path::new(directory).join(name);
+    let joined = joined.to_string_lossy();
+    if cfg!(windows) {
+        ortres_paths::normalize_win32_path(&joined)
+    } else {
+        ortres_paths::normalize_posix_path(&joined)
+    }
+}
+
+pub(super) fn path_extname(path: &str) -> String {
     Path::new(path)
         .extension()
         .and_then(|extension| extension.to_str())
@@ -342,10 +363,9 @@ fn path_extname(path: &str) -> String {
         .unwrap_or_default()
 }
 
-fn normalize_path_entry(entry: &str, platform: &str) -> String {
+pub(super) fn normalize_path_entry(entry: &str, platform: &str) -> String {
     if platform == "win32" {
-        entry
-            .trim()
+        crate::js_text::js_trim(entry)
             .trim_start_matches('"')
             .trim_end_matches('"')
             .to_owned()
@@ -354,7 +374,7 @@ fn normalize_path_entry(entry: &str, platform: &str) -> String {
     }
 }
 
-fn resolve_command_candidates(
+pub(super) fn resolve_command_candidates(
     command: &str,
     platform: &str,
     windows_path_extensions: &[String],
@@ -395,7 +415,11 @@ fn resolve_command_candidates(
     }
     candidates
 }
-fn is_executable_file(file_path: &str, platform: &str, windows_path_extensions: &[String]) -> bool {
+pub(super) fn is_executable_file(
+    file_path: &str,
+    platform: &str,
+    windows_path_extensions: &[String],
+) -> bool {
     let metadata = match std::fs::metadata(file_path) {
         Ok(metadata) if metadata.is_file() => metadata,
         _ => return false,
@@ -416,7 +440,7 @@ fn is_executable_file(file_path: &str, platform: &str, windows_path_extensions: 
     super::can_execute_file(file_path)
 }
 
-fn find_on_path(
+pub(super) fn find_on_path(
     path_value: &str,
     command_candidates: &[String],
     platform: &str,
@@ -430,15 +454,12 @@ fn find_on_path(
             .split(path_delimiter_for_platform(platform))
             .find(|entry| entry.is_empty() || *entry == ".")
             == Some("");
-    let listings = if platform == "win32" {
-        Some(PathDirectoryListings::default())
-    } else {
-        None
-    };
+    // Only Windows multiplies the candidates per directory; elsewhere a listing saves no probe.
+    let listings = (platform == "win32").then(|| &*PATH_DIRECTORY_LISTINGS);
     let mut matches = Vec::new();
     for path_entry in &path_entries {
         let mut listing = listings.as_ref().map(|listings| listings.get(path_entry));
-        if let (Some(listings), Some(current)) = (&listings, &listing)
+        if let (Some(listings), Some(current)) = (listings, &listing)
             && current.names.is_some()
             && current.modified != directory_mtime(path_entry)
         {
@@ -450,12 +471,12 @@ fn find_on_path(
             if is_absent_from_listing(names, candidate) {
                 continue;
             }
-            let match_path: PathBuf = if anchors_cwd && path_entry == "." {
-                Path::new(cwd.unwrap_or(".")).join(candidate)
-            } else {
-                Path::new(path_entry).join(candidate)
+            // Probe what is returned: other relative entries stay relative, since the cached cwd
+            // spelling goes stale when the directory is renamed.
+            let match_string = match cwd {
+                Some(cwd) if anchors_cwd && path_entry == "." => join_path(cwd, candidate),
+                _ => join_path(path_entry, candidate),
             };
-            let match_string = match_path.to_string_lossy().into_owned();
             if is_executable_file(&match_string, platform, windows_path_extensions) {
                 matches.push(match_string.clone());
                 if is_last(&match_string) {
@@ -543,6 +564,8 @@ pub fn resolve_command_path_for_platform(
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {

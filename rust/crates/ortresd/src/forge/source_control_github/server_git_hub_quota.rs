@@ -24,7 +24,7 @@ pub struct QuotaSnapshot {
     pub reset_at_ms: f64,
 }
 
-fn header_number(headers: &HashMap<String, String>, name: &str) -> f64 {
+pub(super) fn header_number(headers: &HashMap<String, String>, name: &str) -> f64 {
     let Some(value) = headers.get(name) else {
         return f64::NAN;
     };

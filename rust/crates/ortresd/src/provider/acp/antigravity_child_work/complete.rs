@@ -7,8 +7,9 @@
 //! of lines 304–614 that part 3 already ported stay in `find_detached_invoke_record.rs`.
 
 use std::collections::HashSet;
-use std::fs::{File, canonicalize};
+use std::fs::canonicalize;
 use std::io::{Read as _, Seek as _, SeekFrom};
+use std::path::Path;
 
 use ortres_shared::js_text::js_trim;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
@@ -17,7 +18,7 @@ use serde_json::{Map, Value};
 
 use super::find_detached_invoke_record::{
     AntigravityChildWorkReadError, InvokeChild, InvokeRecord, decode_argument,
-    decode_transcript_line, find_detached_invoke_record, is_native_id,
+    decode_transcript_line, find_detached_invoke_record, is_native_id, open_no_follow,
 };
 use super::{
     ANTIGRAVITY_SUBAGENT_BATCH_TITLE, AntigravityChildLaunch, BATCH_TRANSCRIPT_BYTES,
@@ -455,7 +456,7 @@ async fn read_child_transcript(
             return None;
         }
     }
-    let mut handle = File::open(&expected).ok()?;
+    let mut handle = open_no_follow(Path::new(&expected)).ok()?;
     let stat = handle.metadata().ok()?;
     if !stat.is_file() {
         return None;
@@ -550,7 +551,7 @@ pub async fn read_antigravity_child_work(
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     use pretty_assertions::assert_eq;
     use serde_json::json;

@@ -195,7 +195,134 @@ pub enum DesktopUpdateRemoteOutcome {
     Failed,
 }
 
-/// `state` is a `DesktopUpdateState`, passed through as the desktop sent it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesktopUpdateStatus {
+    Disabled,
+    Idle,
+    Checking,
+    UpToDate,
+    Available,
+    Downloading,
+    Downloaded,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopUpdateChannel {
+    Latest,
+    Nightly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopRuntimeArch {
+    Arm64,
+    X64,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopUpdateErrorContext {
+    Check,
+    Download,
+    Install,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopUpdateReleaseNote {
+    pub version: String,
+    pub items: Vec<String>,
+    pub total_items: f64,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub released_at: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub intro: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stats: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub footer: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopUpdateTrackMismatch {
+    pub build_channel: DesktopUpdateChannel,
+}
+
+/// A key whose value may only be `true`.
+fn literal_true<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<bool>, D::Error> {
+    if bool::deserialize(deserializer)? {
+        Ok(Some(true))
+    } else {
+        Err(serde::de::Error::custom("expected true"))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopUpdateState {
+    pub enabled: bool,
+    pub status: DesktopUpdateStatus,
+    pub channel: DesktopUpdateChannel,
+    pub current_version: String,
+    pub host_arch: DesktopRuntimeArch,
+    pub app_arch: DesktopRuntimeArch,
+    pub running_under_arm64_translation: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub available_version: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub downloaded_version: Option<String>,
+    pub release_notes: Vec<DesktopUpdateReleaseNote>,
+    pub omitted_release_count: f64,
+    #[serde(deserialize_with = "nullable")]
+    pub download_percent: Option<f64>,
+    #[serde(deserialize_with = "nullable")]
+    pub checked_at: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub message: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub error_context: Option<DesktopUpdateErrorContext>,
+    pub can_retry: bool,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub not_applied_version: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "literal_true",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub channel_blocked_by_policy: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub track_mismatch: Option<DesktopUpdateTrackMismatch>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopUpdateStatusReport {
@@ -224,7 +351,7 @@ pub struct DesktopUpdateStatusReport {
         skip_serializing_if = "Option::is_none"
     )]
     pub reason: Option<String>,
-    pub state: serde_json::Map<String, Value>,
+    pub state: DesktopUpdateState,
 }
 
 /// The variables a `ShellEnvironmentPatch` may carry; others are dropped.
@@ -303,7 +430,7 @@ enum DesktopHostChannelMessage {
     #[serde(rename = "desktopHost")]
     DesktopHost(Box<DesktopHostSnapshot>),
     #[serde(rename = "desktopUpdateStatus")]
-    UpdateStatus(DesktopUpdateStatusReport),
+    UpdateStatus(Box<DesktopUpdateStatusReport>),
 }
 
 fn decode_message(value: Value) -> Result<DesktopHostChannelMessage, DesktopHostChannelError> {
@@ -715,8 +842,8 @@ impl Inner {
                 self.shell_environment.apply(&message);
             }
             DesktopHostChannelMessage::UpdateStatus(report) => {
-                state.latest_update_report = Some(report.clone());
-                publish(&self.update_report_changes, report);
+                state.latest_update_report = Some((*report).clone());
+                publish(&self.update_report_changes, *report);
             }
             DesktopHostChannelMessage::DesktopHost(snapshot) => {
                 let sampled_at = iso_date(snapshot.sampled_at_unix_ms);
@@ -879,6 +1006,47 @@ impl DesktopHostChannel {
 pub struct SnapshotAndChanges<T> {
     pub latest: Option<T>,
     pub changes: broadcast::Receiver<T>,
+}
+
+/// What `layer_test` answers instead of its defaults.
+#[derive(Debug, Clone, Default)]
+pub struct LayerTestOverrides {
+    pub latest: Option<DesktopHostSnapshot>,
+    pub health: Option<DesktopHostChannelHealth>,
+    pub desktop_update: Option<DesktopUpdateStatusReport>,
+}
+
+/// `layerTest`: a channel without a desktop, whose control messages go nowhere.
+pub fn layer_test(overrides: LayerTestOverrides) -> DesktopHostChannel {
+    DesktopHostChannel {
+        inner: Arc::new(Inner {
+            state: Mutex::new(State {
+                latest: overrides.latest,
+                health: overrides
+                    .health
+                    .unwrap_or_else(|| DesktopHostChannelHealth {
+                        status: "unavailable".to_string(),
+                        last_sample_at: None,
+                        last_error: Some(Some(
+                            "Desktop host channel test implementation is unavailable.".to_string(),
+                        )),
+                    }),
+                last_contact_at_ms: None,
+                snapshot_stale_after_ms: i64::MAX,
+                latest_update_report: overrides.desktop_update,
+            }),
+            changes: broadcast::Sender::new(8),
+            health_changes: broadcast::Sender::new(4),
+            update_report_changes: broadcast::Sender::new(16),
+            control: tokio::sync::Mutex::new(None),
+            shell_environment: make_desktop_shell_environment_updates(
+                Arc::default(),
+                Box::new(|_, _| {}),
+            ),
+            now_ms: Arc::new(|| 0),
+        }),
+        _tasks: JoinSet::new(),
+    }
 }
 
 impl DesktopHostChannelService for DesktopHostChannel {
@@ -1277,6 +1445,69 @@ mod tests {
         assert!(late.has_changed().unwrap());
     }
 
+    fn update_state() -> Value {
+        json!({
+            "enabled": true,
+            "status": "up-to-date",
+            "channel": "nightly",
+            "currentVersion": "1.0.0",
+            "hostArch": "arm64",
+            "appArch": "x64",
+            "runningUnderArm64Translation": true,
+            "availableVersion": null,
+            "downloadedVersion": null,
+            "releaseNotes": [
+                { "version": "1.0.0", "items": ["a"], "totalItems": 1.0, "intro": "Hi" },
+            ],
+            "omittedReleaseCount": 0.0,
+            "downloadPercent": 12.5,
+            "checkedAt": null,
+            "message": null,
+            "errorContext": "download",
+            "canRetry": false,
+            "channelBlockedByPolicy": true,
+            "trackMismatch": { "buildChannel": "latest" },
+        })
+    }
+
+    #[test]
+    fn an_update_state_outside_the_contract_is_refused() {
+        let decode = |state: &Value| {
+            decode_message(json!({ "version": 1, "type": "desktopUpdateStatus", "state": state }))
+        };
+        assert!(decode(&update_state()).is_ok());
+        for (name, value) in [
+            ("status", json!("paused")),
+            ("channelBlockedByPolicy", json!(false)),
+            ("notAppliedVersion", Value::Null),
+            ("releaseNotes", json!([{ "version": "1.0.0" }])),
+        ] {
+            let mut state = update_state();
+            state[name] = value;
+            assert!(decode(&state).is_err(), "{name}");
+        }
+        let mut state = update_state();
+        state.as_object_mut().unwrap().remove("availableVersion");
+        assert!(decode(&state).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_test_layer_is_unavailable_unless_overridden() {
+        let channel = layer_test(LayerTestOverrides::default());
+        assert_eq!(channel.latest(), None);
+        assert_eq!(
+            error(&channel.health()),
+            Some("Desktop host channel test implementation is unavailable.")
+        );
+        channel.request_desktop_update("r1", None).await.unwrap();
+        let latest: DesktopHostSnapshot = serde_json::from_value(snapshot(5)).unwrap();
+        let channel = layer_test(LayerTestOverrides {
+            latest: Some(latest.clone()),
+            ..LayerTestOverrides::default()
+        });
+        assert_eq!(channel.subscribe().latest, Some(latest));
+    }
+
     #[tokio::test]
     async fn desktop_update_reports_are_kept_for_later_subscribers() {
         let mut desktop = Desktop::start().await;
@@ -1287,11 +1518,12 @@ mod tests {
                 "type": "desktopUpdateStatus",
                 "requestId": " r1 ",
                 "outcome": "ready-to-install",
-                "state": { "enabled": true },
+                "state": update_state(),
             }))
             .await;
         let report = changes.recv().await.unwrap();
         assert_eq!(report.request_id.as_deref(), Some("r1"));
+        assert_eq!(serde_json::to_value(&report.state).unwrap(), update_state());
         assert_eq!(
             report.outcome,
             Some(DesktopUpdateRemoteOutcome::ReadyToInstall)

@@ -5,8 +5,7 @@
 //! and an issue key is the task's numeric ID (`"42"`). When a project has a Kanban view with
 //! buckets, those buckets are offered as workflow states alongside Open/Done.
 //!
-//! `listIssues` and the operations after it lie past line 460 and are not here, so the
-//! `StandaloneIssueTrackerApi` trait is not implemented yet.
+//! `listIssues`, the operations after it and the trait implementations are in `filter_clauses`.
 
 use std::sync::Arc;
 
@@ -28,6 +27,8 @@ use crate::server_issue_tracker::{
     TrackerIssueSummary,
 };
 use crate::server_pull_request_utils::to_iso_utc;
+
+mod filter_clauses;
 
 /// `DESCRIPTOR`.
 pub fn descriptor() -> StandaloneIssueTrackerDescriptor {

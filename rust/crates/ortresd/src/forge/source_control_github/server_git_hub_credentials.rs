@@ -1,7 +1,6 @@
 //! Port of `packages/source-control-github/src/server/GitHubCredentials.ts`.
 //!
-//! `makeGhProcess` (`gitHubCliProcess.ts`) is not ported: the caller passes the process to
-//! run gh with. `layer` is `GitHubCredentials::make`.
+//! `layer` is `GitHubCredentials::layer`; `make` takes the process to run gh with for tests.
 #![allow(dead_code)]
 
 use std::collections::HashMap;
@@ -18,6 +17,7 @@ use tokio::sync::OnceCell;
 use tokio::time::Instant;
 
 use crate::forge::source_control_core::shared_definition::HostAccountChoice;
+use crate::forge::source_control_github::server_git_hub_cli_process::make_gh_process;
 use crate::server_pull_request_utils::normalize_host;
 use crate::server_source_control_host::{
     SourceControlHost, SourceControlProcessInput, SourceControlProcessOutput,
@@ -61,6 +61,21 @@ impl<T: SourceControlHost + ?Sized> HostSettings for T {
     }
     fn update(&self, patch: Value) -> BoxFuture<'_, Result<Value, Value>> {
         SourceControlHost::update(self, patch)
+    }
+}
+
+/// The settings half of a shared host.
+pub(super) struct HostSettingsOf(pub(super) Arc<dyn SourceControlHost>);
+
+impl HostSettings for HostSettingsOf {
+    fn get(&self) -> BoxFuture<'_, Result<Value, Value>> {
+        self.0.get()
+    }
+    fn get_with_secrets(&self, kind: String) -> BoxFuture<'_, Result<Value, Value>> {
+        self.0.get_with_secrets(kind)
+    }
+    fn update(&self, patch: Value) -> BoxFuture<'_, Result<Value, Value>> {
+        self.0.update(patch)
     }
 }
 
@@ -356,6 +371,30 @@ impl GitHubCredentials {
             working_directory,
             cache: Mutex::new(Vec::new()),
         }
+    }
+
+    /// `layer`: gh runs through the host's process behind `makeGhProcess`.
+    pub fn layer(
+        host: Arc<dyn SourceControlHost>,
+        environment: HashMap<String, String>,
+        working_directory: String,
+    ) -> Self {
+        let gh = Arc::new(make_gh_process(
+            Arc::clone(&host),
+            &environment,
+            ortres_shared::host_process::platform(),
+            ortres_shared::host_process::user_id(),
+        ));
+        let run: ProcessRun = Arc::new(move |input| {
+            let gh = Arc::clone(&gh);
+            Box::pin(async move { gh.run(input).await })
+        });
+        Self::make(
+            Arc::new(HostSettingsOf(host)),
+            run,
+            environment,
+            working_directory,
+        )
     }
 
     pub fn fingerprint(&self, host: &str, token: &str) -> String {

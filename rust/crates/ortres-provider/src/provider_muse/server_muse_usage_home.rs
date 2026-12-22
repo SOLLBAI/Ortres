@@ -6,16 +6,28 @@
 //! `Some(Some(home))` is a resolved Muse home.
 //!
 //! The Effect `Cache` is a small map with a 32-entry LRU and TTLs: a resolved home is kept
-//! forever, anything else is retried after 30 seconds. Gaps: concurrent lookups of one key do not
-//! share an in-flight initialization (the Effect cache does), and the SDK host is injected as the
-//! `initialize` closure, since `createMuseSdkHostEffect` is not wired to a process spawner here.
-//! Environment maps carry only defined variables; TS drops `undefined` values before the lookup.
+//! forever, anything else is retried after 30 seconds. Concurrent lookups of one key share one
+//! initialization. Environment maps carry only defined variables; TS drops `undefined` values
+//! before the lookup.
+//!
+//! `layer` takes the SDK's `spawnMspConnection`, which has no Rust port.
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+
+use futures::FutureExt;
+use futures::future::{BoxFuture, Shared, WeakShared};
+use ortres_shared::env_trampoline::{env_trampoline, supports_env_chdir};
+use ortres_shared::host_process;
+use ortres_shared::shell::SpawnExecutableResolution;
+
+use crate::server_sdk::{
+    MuseLaunch, MuseSdkHostOptions, SpawnMuseFn, create_muse_sdk_host_effect,
+    muse_initialize_params,
+};
 
 /// The cache key's environment: `Object.fromEntries` of the defined variables, ordered so equal
 /// environments compare equal.
@@ -44,10 +56,105 @@ struct CacheEntry {
     last_used: u64,
 }
 
+type Lookup = BoxFuture<'static, Option<String>>;
+
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<CacheKey, CacheEntry>,
+    /// Lookups still running. Weak, so one that every caller left is dropped and starts afresh.
+    pending: HashMap<CacheKey, WeakShared<Lookup>>,
+    clock: u64,
+}
+
 struct Inner {
     initialize: InitializeMuseHome,
     resolve_executable: ResolveExecutable,
-    cache: Mutex<(HashMap<CacheKey, CacheEntry>, u64)>,
+    cache: Mutex<Cache>,
+}
+
+impl Cache {
+    fn settled(&mut self, key: &CacheKey) -> Option<Option<String>> {
+        self.clock += 1;
+        let entry = self.entries.get_mut(key)?;
+        if entry
+            .expires_at
+            .is_some_and(|expires_at| expires_at <= Instant::now())
+        {
+            self.entries.remove(key);
+            return None;
+        }
+        entry.last_used = self.clock;
+        Some(entry.home.clone())
+    }
+
+    fn store(&mut self, key: CacheKey, home: Option<String>) {
+        self.clock += 1;
+        self.pending.remove(&key);
+        if !self.entries.contains_key(&key)
+            && self.entries.len() >= CACHE_CAPACITY
+            && let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| key.clone())
+        {
+            self.entries.remove(&oldest);
+        }
+        // Retry unavailable installations, but keep resolved homes across scans.
+        let expires_at = home
+            .as_ref()
+            .is_none_or(String::is_empty)
+            .then(|| Instant::now() + RETRY_TTL);
+        self.entries.insert(
+            key,
+            CacheEntry {
+                home,
+                expires_at,
+                last_used: self.clock,
+            },
+        );
+    }
+}
+
+/// `layer`: discovery through a read-only SDK host on this machine.
+pub fn layer(spawn: SpawnMuseFn) -> MuseUsageHome {
+    let initialize: InitializeMuseHome = Arc::new(move |binary_path, environment| {
+        let options = MuseSdkHostOptions {
+            binary_path: binary_path.to_string(),
+            environment: Some(environment.clone().into_iter().collect()),
+            read_only: Some(true),
+            startup_timeout_ms: Some(5_000),
+            ..Default::default()
+        };
+        let spawn = spawn.clone();
+        Box::pin(async move {
+            let host = create_muse_sdk_host_effect(
+                options,
+                host_process::platform(),
+                supports_env_chdir(),
+                &|command, args, cwd| {
+                    env_trampoline(command, args, cwd)
+                        .map(|(command, args)| MuseLaunch { command, args })
+                },
+                spawn,
+                muse_initialize_params(true),
+                SpawnExecutableResolution::default_value(),
+            )
+            .await
+            .ok()?;
+            (host.close)().await;
+            host.muse_home
+        })
+    });
+    let resolve_executable: ResolveExecutable = Arc::new(|binary_path, environment| {
+        let environment = environment.clone().into_iter().collect();
+        SpawnExecutableResolution::default_value()(
+            binary_path,
+            host_process::platform(),
+            &environment,
+        )
+    });
+    MuseUsageHome::new(initialize, resolve_executable)
 }
 
 /// `MuseUsageHome`
@@ -62,58 +169,45 @@ impl MuseUsageHome {
             inner: Arc::new(Inner {
                 initialize,
                 resolve_executable,
-                cache: Mutex::new((HashMap::new(), 0)),
+                cache: Mutex::default(),
             }),
         }
     }
 
-    /// `Cache.getSuccess`: the cached value while its TTL holds.
-    fn settled(&self, key: &CacheKey) -> Option<Option<String>> {
-        let mut guard = self.inner.cache.lock().ok()?;
-        let (entries, clock) = &mut *guard;
-        *clock += 1;
-        let now = Instant::now();
-        let entry = entries.get_mut(key)?;
-        if entry.expires_at.is_some_and(|expires_at| expires_at <= now) {
-            entries.remove(key);
-            return None;
-        }
-        entry.last_used = *clock;
-        Some(entry.home.clone())
+    fn cache(&self) -> MutexGuard<'_, Cache> {
+        self.inner
+            .cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `Cache.get`: the cached value, or initialize and store it.
-    async fn get(&self, key: &CacheKey) -> Option<String> {
-        if let Some(home) = self.settled(key) {
-            return home;
+    /// `Cache.getSuccess`: the cached value while its TTL holds.
+    fn settled(&self, key: &CacheKey) -> Option<Option<String>> {
+        self.cache().settled(key)
+    }
+
+    /// `Cache.get`: the cached value, the lookup already running, or a new one.
+    fn get(&self, key: &CacheKey) -> Shared<Lookup> {
+        let mut cache = self.cache();
+        if let Some(home) = cache.settled(key) {
+            return std::future::ready(home).boxed().shared();
         }
-        let home = (self.inner.initialize)(&key.0, &key.1).await;
-        let expires_at = match &home {
-            Some(_) => None,
-            None => Some(Instant::now() + RETRY_TTL),
-        };
-        if let Ok(mut guard) = self.inner.cache.lock() {
-            let (entries, clock) = &mut *guard;
-            *clock += 1;
-            if !entries.contains_key(key)
-                && entries.len() >= CACHE_CAPACITY
-                && let Some(oldest) = entries
-                    .iter()
-                    .min_by_key(|(_, entry)| entry.last_used)
-                    .map(|(key, _)| key.clone())
-            {
-                entries.remove(&oldest);
-            }
-            entries.insert(
-                key.clone(),
-                CacheEntry {
-                    home: home.clone(),
-                    expires_at,
-                    last_used: *clock,
-                },
-            );
+        if let Some(running) = cache.pending.get(key).and_then(WeakShared::upgrade) {
+            return running;
         }
-        home
+        let usage = self.clone();
+        let owned_key = key.clone();
+        let lookup = async move {
+            let home = (usage.inner.initialize)(&owned_key.0, &owned_key.1).await;
+            usage.cache().store(owned_key, home.clone());
+            home
+        }
+        .boxed()
+        .shared();
+        if let Some(weak) = lookup.downgrade() {
+            cache.pending.insert(key.clone(), weak);
+        }
+        lookup
     }
 
     /// `resolve`
@@ -135,10 +229,12 @@ impl MuseUsageHome {
             return Some(self.get(&key).await);
         }
         // Discovery runs detached so a departing caller cannot cancel it.
-        let background = self.clone();
-        tokio::spawn(async move {
-            background.get(&key).await;
-        });
+        let mut lookup = self.get(&key);
+        // A lookup that settled synchronously needs no refresh.
+        if let Some(home) = (&mut lookup).now_or_never() {
+            return Some(home);
+        }
+        tokio::spawn(lookup);
         None
     }
 }
@@ -224,5 +320,102 @@ mod tests {
             .resolve("muse", &environment(&[("A", "2")]), true)
             .await;
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_lookups_share_one_initialization() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let initialize: InitializeMuseHome = {
+            let calls = calls.clone();
+            let gate = gate.clone();
+            Arc::new(move |_binary, _env| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                let gate = gate.clone();
+                Box::pin(async move {
+                    gate.notified().await;
+                    Some("/home/muse".to_string())
+                })
+            })
+        };
+        let resolve: ResolveExecutable = Arc::new(|binary, _env| Some(binary.to_string()));
+        let usage = MuseUsageHome::new(initialize, resolve);
+        let env = environment(&[]);
+        // Discovery is still running, so nothing is known yet.
+        assert_eq!(usage.resolve("muse", &env, false).await, None);
+        assert_eq!(usage.resolve("muse", &env, false).await, None);
+        gate.notify_one();
+        let home = Some(Some("/home/muse".to_string()));
+        let (first, second) = tokio::join!(
+            usage.resolve("muse", &env, true),
+            usage.resolve("muse", &env, true)
+        );
+        assert_eq!((first, second), (home.clone(), home));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_lookup_that_settles_at_once_is_not_reported_as_running() {
+        let (initialize, resolve) = home_with(Some("/home/muse"), Arc::default());
+        let usage = MuseUsageHome::new(initialize, resolve);
+        assert_eq!(
+            usage.resolve("muse", &environment(&[]), false).await,
+            Some(Some("/home/muse".to_string()))
+        );
+    }
+
+    #[tokio::test]
+    async fn the_layer_reads_the_home_from_a_read_only_host_and_closes_it() {
+        use crate::server_sdk::{InitializeResult, InitializeSchema, SpawnedMuseConnection};
+
+        let closed = Arc::new(AtomicUsize::new(0));
+        let spawned = Arc::new(Mutex::new(Vec::new()));
+        let spawn: SpawnMuseFn = {
+            let closed = closed.clone();
+            let spawned = spawned.clone();
+            Arc::new(move |input| {
+                spawned.lock().expect("spawned").push(input);
+                let closed = closed.clone();
+                SpawnedMuseConnection {
+                    initialize: Box::pin(async {
+                        Ok(InitializeResult {
+                            granted_capabilities: Vec::new(),
+                            schema: Some(InitializeSchema { version: 1 }),
+                            muse_home: Some("/home/muse".to_string()),
+                        })
+                    }),
+                    close: Arc::new(move || {
+                        closed.fetch_add(1, Ordering::SeqCst);
+                        Box::pin(async {})
+                    }),
+                    stderr_tail: Arc::new(Vec::new),
+                }
+            })
+        };
+        // Any executable file will do: the injected spawn never runs it.
+        let binary = std::env::current_exe().expect("test binary");
+        let binary = binary.to_string_lossy();
+        let usage = layer(spawn);
+        assert_eq!(
+            usage
+                .resolve(&binary, &environment(&[("A", "1")]), true)
+                .await,
+            Some(Some("/home/muse".to_string()))
+        );
+        assert_eq!(closed.load(Ordering::SeqCst), 1);
+        let spawned = spawned.lock().expect("spawned");
+        assert_eq!(spawned.len(), 1);
+        assert!(
+            spawned[0].args.ends_with(
+                &[
+                    "serve",
+                    "--disable-shell",
+                    "--disable-write",
+                    "--no-session-log"
+                ]
+                .map(str::to_string)
+            )
+        );
+        assert_eq!(spawned[0].env.get("A").map(String::as_str), Some("1"));
     }
 }

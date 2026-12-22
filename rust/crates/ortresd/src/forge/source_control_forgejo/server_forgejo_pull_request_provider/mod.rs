@@ -44,6 +44,8 @@ use crate::server_pull_request_provider::{
 use crate::server_source_control_host::SourceControlProcessOutput;
 
 const KIND: &str = "forgejo";
+mod by_id;
+
 const USER_SEARCH_LIMIT: usize = 50;
 
 /// `ForgejoUserSearch`.
@@ -404,6 +406,16 @@ impl ForgejoPullRequestProvider {
         input: At<'_>,
         path: &str,
     ) -> Result<SourceControlProcessOutput, Failed> {
+        self.send(input, path, None, None).await
+    }
+
+    async fn send(
+        &self,
+        input: At<'_>,
+        path: &str,
+        method: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<SourceControlProcessOutput, Failed> {
         (self.api)(ForgejoApiInput {
             base: ForgejoRepositoryInput {
                 cwd: input.cwd.to_string(),
@@ -412,8 +424,8 @@ impl ForgejoPullRequestProvider {
                 host: input.host.map(str::to_string),
             },
             path: path.to_string(),
-            method: None,
-            body: None,
+            method: method.map(str::to_string),
+            body,
         })
         .await
         .map_err(|error| {

@@ -2,8 +2,7 @@
 //!
 //! Requests borrow the `origin` CLI's session token and go straight to `api.cursor.com/v1/origin`
 //! over one long-lived connection: spawning the CLI per request costs about 0.8s, a warm request
-//! about 0.2s. The caller passes the process, the HTTP transport and the clock. `resolveRepository`
-//! waits for `parseGitRemoteHost`, and the Node keep-alive `httpClientLayer` is the transport's job.
+//! about 0.2s. [`reqwest_http_client`] is the production transport (`httpClientLayer`).
 #![allow(dead_code)]
 // The error carries what the TS error class carries.
 #![allow(clippy::result_large_err)]
@@ -18,10 +17,17 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::forge::source_control_core::server_source_control_rate_limit::retry_at_from_header;
+use crate::forge::source_control_core::shared_definition::http_url::parse_git_remote_host;
+use crate::forge::source_control_cursor_origin::shared_definition::CURSOR_ORIGIN_GIT_HOST;
 use crate::forge::source_control_github::server_git_hub_credentials::{
     BoxFuture, ProcessRun, Redacted,
 };
-use crate::server_source_control_host::{SourceControlProcessInput, SourceControlProcessOutput};
+use crate::server_source_control_host::{
+    SourceControlHost, SourceControlProcessInput, SourceControlProcessOutput,
+};
+use crate::server_source_control_provider::{
+    SourceControlProviderContext, repository_path_from_remote_url,
+};
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const MISSING_TOKEN_TTL_MS: i64 = 10_000;
@@ -320,6 +326,60 @@ pub type OriginHttpClient = Arc<
         + Sync,
 >;
 
+/// Origin answers from a few hundred milliseconds away, so a new TLS connection doubles a request.
+/// The client's pool holds idle connections until Origin closes them. TLS roots are the client's.
+pub fn reqwest_http_client(client: reqwest::Client) -> OriginHttpClient {
+    Arc::new(move |request| {
+        let client = client.clone();
+        Box::pin(async move { send(client, request).await })
+    })
+}
+
+/// Transport errors carry no URL or header, so the token cannot reach them.
+async fn send(
+    client: reqwest::Client,
+    request: OriginHttpRequest,
+) -> Result<OriginHttpResponse, String> {
+    let failed = |error: reqwest::Error| error.without_url().to_string();
+    let method = reqwest::Method::from_bytes(request.method.as_bytes())
+        .map_err(|error| error.to_string())?;
+    let mut builder = client
+        .request(method, &request.url)
+        .header("accept", "application/json");
+    if let Some(bearer) = &request.bearer {
+        builder = builder.bearer_auth(bearer.value());
+    }
+    if let Some(body) = &request.body {
+        builder = builder.json(body);
+    }
+    let mut response = builder.send().await.map_err(failed)?;
+    let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+        })
+        .collect();
+    let mut bytes = Vec::new();
+    let mut truncated = false;
+    while let Some(chunk) = response.chunk().await.map_err(failed)? {
+        let room = MAX_OUTPUT_BYTES - bytes.len();
+        if chunk.len() > room {
+            bytes.extend_from_slice(&chunk[..room]);
+            truncated = true;
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(OriginHttpResponse {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+        truncated,
+    })
+}
+
 /// Epoch milliseconds.
 pub type OriginClock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -357,6 +417,40 @@ impl OriginCli {
             now,
             session: tokio::sync::Mutex::default(),
         })
+    }
+
+    /// `resolveRepository`.
+    pub async fn resolve_repository(
+        &self,
+        host: &dyn SourceControlHost,
+        cwd: &str,
+        context: Option<&SourceControlProviderContext>,
+    ) -> Result<String, OriginCliError> {
+        let remote_url = match context {
+            Some(context) => Some(context.remote_url.clone()),
+            None => match host.resolve_primary_remote_name(cwd.to_string()).await {
+                Ok(remote) => host
+                    .read_config_value(cwd.to_string(), format!("remote.{remote}.url"))
+                    .await
+                    .unwrap_or_default(),
+                Err(_) => None,
+            },
+        };
+        remote_url
+            .filter(|url| {
+                parse_git_remote_host(url)
+                    .is_some_and(|remote| remote.hostname == CURSOR_ORIGIN_GIT_HOST)
+            })
+            .and_then(|url| repository_path_from_remote_url(Some(&url)))
+            .filter(|repository| !repository.is_empty())
+            .ok_or_else(|| {
+                OriginCliError::new(
+                    "resolveRepository",
+                    cwd,
+                    OriginCliErrorReason::NotFound,
+                    "This checkout has no Cursor Origin remote.",
+                )
+            })
     }
 
     async fn run(

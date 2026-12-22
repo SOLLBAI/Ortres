@@ -16,6 +16,7 @@ use std::future::Future;
 
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -141,7 +142,8 @@ pub fn windows_environment_value(
 }
 
 /// Executable-resolution slice for `muse_launch`.
-pub type ResolveExecutableFn = dyn Fn(&str, &str, &HashMap<String, String>) -> Option<String>;
+pub type ResolveExecutableFn =
+    dyn Fn(&str, &str, &HashMap<String, String>) -> Option<String> + Sync;
 
 /// Resolve Windows launchers with PATHEXT and run .cmd/.bat under cmd.exe; SDK spawn has no shell.
 pub fn muse_launch(
@@ -293,7 +295,11 @@ pub async fn create_muse_sdk_host(
     startup_timeout_ms: Option<u64>,
 ) -> Result<MuseSdkHost, MuseSdkError> {
     let _ = initialize_params;
-    let _ = startup_timeout_ms;
+    let startup_timeout = Duration::from_millis(
+        startup_timeout_ms
+            .or(options.startup_timeout_ms)
+            .unwrap_or(20_000),
+    );
     let launch = options.launch.clone().unwrap_or(MuseLaunch {
         command: options.binary_path.clone(),
         args: Vec::new(),
@@ -318,13 +324,15 @@ pub async fn create_muse_sdk_host(
         shutdown_timeout_ms: 10_000,
     });
     let close = Arc::clone(&spawned.close);
-    let result = spawned.initialize.await;
+    let result = tokio::time::timeout(startup_timeout, spawned.initialize)
+        .await
+        .unwrap_or_else(|_| Err("Muse SDK initialization timed out.".to_string()));
     match result {
         Ok(initialized) => {
             if initialized
                 .schema
                 .as_ref()
-                .is_some_and(|schema| schema.version != 1)
+                .is_none_or(|schema| schema.version != 1)
             {
                 close().await;
                 return Err(MuseSdkError::new(
@@ -351,7 +359,7 @@ fn current_environment() -> HashMap<String, String> {
 }
 
 /// Env-trampoline launch slice.
-pub type EnvTrampolineFn = dyn Fn(&str, &[String], Option<&str>) -> MuseLaunch;
+pub type EnvTrampolineFn = dyn Fn(&str, &[String], Option<&str>) -> Option<MuseLaunch> + Sync;
 
 /// `createMuseSdkHostEffect` (lines 227–260): resolves the launch, routes cwd through env on Linux.
 pub async fn create_muse_sdk_host_effect(
@@ -378,11 +386,7 @@ pub async fn create_muse_sdk_host_effect(
     // The Muse SDK hands libuv the cwd and the PATH search, which freeze the server while a
     // mount under either hangs; `env` does both in the child.
     let through_env = if platform == "linux" && supports_env_chdir {
-        Some(env_trampoline(
-            &native.command,
-            &native.args,
-            options.cwd.as_deref(),
-        ))
+        env_trampoline(&native.command, &native.args, options.cwd.as_deref())
     } else {
         None
     };

@@ -4,6 +4,10 @@
 //! of lines 1–305 and the files patch decoders. The other sections live in the child modules and
 //! the sibling `server_git_hub_pull_request_json_*` files.
 
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "server_git_hub_pull_request_json/decoding_tests.rs"]
+mod decoding_tests;
 #[path = "server_git_hub_pull_request_json/rollup_states.rs"]
 pub mod rollup_states;
 #[path = "server_git_hub_pull_request_json/to_files_patch.rs"]

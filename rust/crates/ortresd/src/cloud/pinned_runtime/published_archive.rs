@@ -595,7 +595,11 @@ pub fn read_posix_launcher_target(launcher: &str) -> Option<String> {
     if !metadata.is_file() || metadata.len() > 4096 {
         return None;
     }
-    let contents = std::fs::read_to_string(launcher).ok()?;
+    parse_posix_launcher_script(&std::fs::read_to_string(launcher).ok()?)
+}
+
+/// The executable a `posix_launcher_script` runs; `None` for any other file.
+pub fn parse_posix_launcher_script(contents: &str) -> Option<String> {
     let prefix = "#!/bin/sh\nexec '";
     let suffix = "' \"$@\"\n";
     let inner = contents.strip_prefix(prefix)?.strip_suffix(suffix)?;

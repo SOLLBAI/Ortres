@@ -245,6 +245,8 @@ pub fn plan_tasks(input: &PlanTasksInput<'_>) -> PlannedTasks {
             ),
             expected_output: item.expected_output.clone(),
             parent_todo_id: item.parent_todo_id.clone(),
+            card: None,
+            returned: None,
             queue: None,
         });
     }

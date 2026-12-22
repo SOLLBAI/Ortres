@@ -8,7 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ortres_paths::expand_home_path;
-use ortres_shared::shell::escape_windows_shell_arg;
+use ortres_shared::shell::ResolvedSpawnCommand;
+use ortres_shared::shell::resolve_command_path::{
+    SpawnCommandHost, SpawnCommandOptions, resolve_spawn_command_on,
+};
 use serde::Deserialize;
 
 use super::is_usable_file_manager_command::{
@@ -24,7 +27,7 @@ use super::{
     read_browser_launch_env, read_command_lookup_env, resolve_power_shell_path,
     resolve_windows_root, should_use_windows_host_from_wsl,
 };
-use crate::stale_while_revalidate::make_stale_while_revalidate;
+use crate::stale_while_revalidate::{Clock, TokioClock, make_stale_while_revalidate_on};
 
 const HELPER_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -406,32 +409,6 @@ async fn launch_browser(services: &Services, target: &str) -> Result<(), Externa
     .await
 }
 
-/// The part of `resolveSpawnCommand` (`packages/shared/src/shell.ts`) editors reach: they never
-/// run `git` or opt into npm shims. Returns the command, its args, and whether a shell runs it.
-fn resolve_spawn_command(
-    services: &Services,
-    command: &str,
-    args: &[String],
-    env: &Env,
-) -> (String, Vec<String>, bool) {
-    if services.platform != "win32" {
-        return (command.to_string(), args.to_vec(), false);
-    }
-    let resolved = (services.resolve_executable)(command, &services.platform, env)
-        .unwrap_or_else(|| command.to_string());
-    let lower = resolved.to_ascii_lowercase();
-    if !lower.ends_with(".cmd") && !lower.ends_with(".bat") {
-        return (resolved, args.to_vec(), false);
-    }
-    // One escaped command line, as a shell takes no separate args.
-    let line = std::iter::once(&resolved)
-        .chain(args)
-        .map(|part| escape_windows_shell_arg(part))
-        .collect::<Vec<_>>()
-        .join(" ");
-    (line, Vec::new(), true)
-}
-
 async fn launch_editor_process(
     services: &Services,
     launch: &EditorLaunch,
@@ -443,8 +420,24 @@ async fn launch_editor_process(
             command: launch.command.clone(),
         });
     }
-    let (command, args, shell) =
-        resolve_spawn_command(services, &launch.command, &launch.args, &env);
+    let ResolvedSpawnCommand {
+        command,
+        args,
+        shell,
+    } = resolve_spawn_command_on(
+        &SpawnCommandHost::new(
+            &services.platform,
+            &services.host_environment,
+            &*services.resolve_executable,
+            &services.command_cache,
+        ),
+        &launch.command,
+        &launch.args,
+        &SpawnCommandOptions {
+            env: Some(env),
+            ..SpawnCommandOptions::default()
+        },
+    );
     if shell
         && launch
             .args
@@ -562,32 +555,44 @@ pub struct ExternalLauncher {
     cached_stock_windows_folder_verb: Cached<bool>,
 }
 
+/// `ExternalLauncher.layer`.
+pub fn live() -> ExternalLauncher {
+    make(Arc::new(Services::live()))
+}
+
 pub fn make(services: Arc<Services>) -> ExternalLauncher {
+    make_on(services, Arc::new(TokioClock::new()))
+}
+
+fn make_on(services: Arc<Services>, clock: Arc<dyn Clock>) -> ExternalLauncher {
     let editors = Arc::clone(&services);
     let reveal_kind = Arc::clone(&services);
     let folder_verb = Arc::clone(&services);
     ExternalLauncher {
         services,
-        cached_available_editors: Box::new(make_stale_while_revalidate(
+        cached_available_editors: Box::new(make_stale_while_revalidate_on(
             move || {
                 let services = Arc::clone(&editors);
                 Box::pin(async move { Ok(resolve_available_editors(&services).await) })
             },
             EDITOR_DISCOVERY_CACHE_TTL,
+            Arc::clone(&clock),
         )),
-        cached_file_manager_reveal_kind: Box::new(make_stale_while_revalidate(
+        cached_file_manager_reveal_kind: Box::new(make_stale_while_revalidate_on(
             move || {
                 let services = Arc::clone(&reveal_kind);
                 Box::pin(async move { Ok(resolve_file_manager_reveal_kind(&services).await) })
             },
             EDITOR_DISCOVERY_CACHE_TTL,
+            Arc::clone(&clock),
         )),
-        cached_stock_windows_folder_verb: Box::new(make_stale_while_revalidate(
+        cached_stock_windows_folder_verb: Box::new(make_stale_while_revalidate_on(
             move || {
                 let services = Arc::clone(&folder_verb);
                 Box::pin(async move { Ok(has_stock_windows_folder_verb(&services).await) })
             },
             EDITOR_DISCOVERY_CACHE_TTL,
+            clock,
         )),
     }
 }
@@ -622,6 +627,11 @@ impl ExternalLauncher {
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "external_launcher_tests.rs"]
+mod file_tests;
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use std::sync::Mutex;
 
@@ -630,14 +640,14 @@ mod tests {
     };
     use super::*;
 
-    fn reveal(target: &str) -> LaunchEditorInput {
+    pub(super) fn reveal(target: &str) -> LaunchEditorInput {
         LaunchEditorInput {
             reveal: Some(true),
             ..input("file-manager", target)
         }
     }
 
-    fn decode(command: &StandardCommand) -> String {
+    pub(super) fn decode(command: &StandardCommand) -> String {
         const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut bytes = Vec::new();
         let (mut bits, mut count) = (0u32, 0);
@@ -657,7 +667,7 @@ mod tests {
         String::from_utf16(&units).unwrap()
     }
 
-    fn commands(spawner: &FakeSpawner) -> Vec<StandardCommand> {
+    pub(super) fn commands(spawner: &FakeSpawner) -> Vec<StandardCommand> {
         spawner.spawned.lock().unwrap().clone()
     }
 

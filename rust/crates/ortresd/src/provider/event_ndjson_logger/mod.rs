@@ -211,7 +211,7 @@ pub(crate) type AsyncFileSink = AsyncRotatingFileSink;
 pub(crate) struct StoreState {
     pub(crate) pending: Vec<PendingRecord>,
     pub(crate) pending_bytes: i64,
-    pub(crate) sinks: IndexMap<String, AsyncFileSink>,
+    pub(crate) sinks: IndexMap<String, Box<dyn summarize_provider_event::SinkWrite>>,
     pub(crate) written_since_retention: std::collections::HashSet<String>,
     pub(crate) flush_scheduled: bool,
     pub(crate) closed: bool,

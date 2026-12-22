@@ -1,15 +1,14 @@
 #![allow(dead_code)]
 //! Port of `apps/server/src/environmentTheme.ts`.
-//!
-//! NOT PORTED: the themes directory watcher. Its owner calls `current` on directory changes, which
-//! publishes to `subscribe`rs.
 
 use std::collections::HashSet;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, UNIX_EPOCH};
 
+use futures::StreamExt;
 use indexmap::IndexMap;
 use ortres_shared::js_text::js_trim;
 use ortres_shared::theme_css::theme_css_loads_remote_files;
@@ -19,6 +18,10 @@ use ortres_shared::theme_palettes::{
 use serde::Serialize;
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex, watch};
+
+use crate::watch_directory_replacements::{
+    AbortOnDrop, identity_of, watch_directory_contents, watch_directory_path,
+};
 
 const THEME_FILE_SUFFIX: &str = ".json";
 const MAX_THEME_FILES: usize = 32;
@@ -331,17 +334,34 @@ pub fn find_theme_background(
     None
 }
 
+/// A save emits several events, and a watch can fire before content is flushed.
+const WATCH_DEBOUNCE: Duration = Duration::from_millis(100);
+
+/// Names in a directory, as `FileSystem.readDirectory` lists them.
+type ListDirectory = Box<dyn Fn(&str) -> std::io::Result<Vec<String>> + Send + Sync>;
+
+fn list_directory(directory: &str) -> std::io::Result<Vec<String>> {
+    std::fs::read_dir(directory)?
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect()
+}
+
 /// `on_path_missing` runs when the directory or a file it listed is gone, as when an ancestor
 /// moves mid-read.
 pub fn read_published_themes(
     themes_dir: &str,
     on_path_missing: &mut dyn FnMut(),
 ) -> Vec<EnvironmentTheme> {
-    let mut entries: Vec<String> = match std::fs::read_dir(themes_dir) {
-        Ok(entries) => entries
-            .filter_map(Result::ok)
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect(),
+    read_listed_themes(themes_dir, list_directory(themes_dir), on_path_missing)
+}
+
+fn read_listed_themes(
+    themes_dir: &str,
+    listed: std::io::Result<Vec<String>>,
+    on_path_missing: &mut dyn FnMut(),
+) -> Vec<EnvironmentTheme> {
+    let mut entries = match listed {
+        Ok(entries) => entries,
         Err(error) => {
             if error.kind() == ErrorKind::NotFound {
                 on_path_missing();
@@ -473,14 +493,38 @@ pub struct EnvironmentThemeService {
     published: watch::Sender<PublishedThemes>,
     // One publish at a time: they share a staging path, and each checks what is served after it.
     publish: Mutex<()>,
+    /// A read found the directory or a listed file gone; the watcher then rebuilds its watches.
+    path_missing: AtomicBool,
+    list_directory: ListDirectory,
+}
+
+/// `layer`: the service, following its directory until the returned guard is dropped.
+pub fn layer(
+    themes_dir: String,
+    settings: Arc<dyn ThemeSettings>,
+) -> (Arc<EnvironmentThemeService>, AbortOnDrop) {
+    let service = Arc::new(EnvironmentThemeService::make(themes_dir, settings));
+    let watcher = service.follow_directory(identity_of);
+    (service, watcher)
 }
 
 impl EnvironmentThemeService {
     pub fn make(themes_dir: String, settings: Arc<dyn ThemeSettings>) -> Self {
+        Self::make_with(themes_dir, settings, Box::new(list_directory))
+    }
+
+    fn make_with(
+        themes_dir: String,
+        settings: Arc<dyn ThemeSettings>,
+        list_directory: ListDirectory,
+    ) -> Self {
         if let Err(error) = std::fs::create_dir_all(&themes_dir) {
             tracing::warn!(%error, "could not create the environment themes directory");
         }
-        let themes = read_published_themes(&themes_dir, &mut || {});
+        let mut missing = false;
+        let themes = read_listed_themes(&themes_dir, list_directory(&themes_dir), &mut || {
+            missing = true;
+        });
         let seq = u64::from(!themes.is_empty());
         Self {
             themes_dir,
@@ -488,12 +532,41 @@ impl EnvironmentThemeService {
             refresh: Mutex::new(()),
             published: watch::Sender::new(PublishedThemes { seq, themes }),
             publish: Mutex::new(()),
+            path_missing: AtomicBool::new(missing),
+            list_directory,
         }
+    }
+
+    /// Refreshes whenever the themes directory changes. `probe` identifies the directory a linked
+    /// path leads to.
+    fn follow_directory(
+        self: &Arc<Self>,
+        probe: impl FnMut(&Path) -> Option<String> + Send + 'static,
+    ) -> AbortOnDrop {
+        let service = self.clone();
+        let consumer = self.clone();
+        let directory = Path::new(&self.themes_dir).to_path_buf();
+        AbortOnDrop(tokio::spawn(async move {
+            let contents = directory.clone();
+            let mut events = watch_directory_path(
+                &directory,
+                move || watch_directory_contents(&contents),
+                Arc::new(move || consumer.path_missing.swap(false, Ordering::SeqCst)),
+                probe,
+            );
+            while events.next().await.is_some() {
+                while let Ok(Some(_)) = tokio::time::timeout(WATCH_DEBOUNCE, events.next()).await {}
+                service.refresh().await;
+            }
+        }))
     }
 
     async fn refresh(&self) -> Vec<EnvironmentTheme> {
         let _guard = self.refresh.lock().await;
-        let themes = read_published_themes(&self.themes_dir, &mut || {});
+        let listed = (self.list_directory)(&self.themes_dir);
+        let themes = read_listed_themes(&self.themes_dir, listed, &mut || {
+            self.path_missing.store(true, Ordering::SeqCst);
+        });
         // Compare the whole value so new fields cannot silently miss republishes.
         self.published.send_if_modified(|published| {
             if published.themes == themes {
@@ -828,6 +901,326 @@ mod tests {
             id: id.to_string(),
             file,
             background: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn follows_the_directory_rather_than_the_set_read_at_start() {
+        let setup = setup(&seeds(&[("nightfall.json", &encode(&nightfall()))]));
+        std::fs::write(format!("{}/shared-light.json", setup.dir), SHARED).expect("write");
+        assert_eq!(setup.themes.current().await.len(), 2);
+
+        std::fs::remove_file(format!("{}/nightfall.json", setup.dir)).expect("remove");
+        assert_eq!(ids(&setup.themes).await, ["shared-light"]);
+    }
+
+    #[tokio::test]
+    async fn never_replays_a_set_older_than_the_snapshot_it_started_from() {
+        let setup = setup(&seeds(&[("nightfall.json", &encode(&nightfall()))]));
+        std::fs::write(format!("{}/shared-light.json", setup.dir), SHARED).expect("write");
+        let mut seen = setup.themes.subscribe().await;
+        let latest = |seen: &mut watch::Receiver<PublishedThemes>| -> Vec<String> {
+            let published = seen.borrow_and_update();
+            published
+                .themes
+                .iter()
+                .map(|theme| theme.id.clone())
+                .collect()
+        };
+        assert_eq!(latest(&mut seen), ["nightfall", "shared-light"]);
+
+        std::fs::remove_file(format!("{}/nightfall.json", setup.dir)).expect("remove");
+        setup.themes.current().await;
+        seen.changed().await.expect("published");
+        assert_eq!(latest(&mut seen), ["shared-light"]);
+    }
+
+    /// The names in each published set, as a subscriber sees them.
+    struct Snapshots(watch::Receiver<PublishedThemes>);
+
+    impl Snapshots {
+        /// Subscribes and checks the first set is the seeded theme.
+        async fn of_seeded(service: &EnvironmentThemeService) -> Self {
+            let mut snapshots = Self(service.subscribe().await);
+            assert_eq!(snapshots.latest(), ["Nightfall"]);
+            snapshots
+        }
+
+        fn latest(&mut self) -> Vec<String> {
+            let published = self.0.borrow_and_update();
+            published
+                .themes
+                .iter()
+                .map(|theme| theme.file.name.clone())
+                .collect()
+        }
+
+        /// The limit only stops a broken watcher from hanging the run.
+        async fn next(&mut self) -> Vec<String> {
+            tokio::time::timeout(Duration::from_secs(60), self.0.changed())
+                .await
+                .expect("a published set")
+                .expect("service");
+            self.latest()
+        }
+
+        #[cfg(unix)]
+        async fn next_with_themes(&mut self) -> Vec<String> {
+            loop {
+                let names = self.next().await;
+                if !names.is_empty() {
+                    return names;
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn publishes_restored_themes_to_subscribers_that_saw_the_directory_disappear() {
+        let Setup {
+            temp,
+            dir,
+            settings,
+            themes: _,
+        } = setup(&seeds(&[("nightfall.json", &encode(&nightfall()))]));
+        let (service, _watcher) = layer(dir.clone(), settings);
+        let restored = temp.path().join("themes-restored");
+        std::fs::create_dir(&restored).expect("mkdir");
+        std::fs::write(restored.join("shared-light.json"), SHARED).expect("write");
+
+        let mut snapshots = Snapshots::of_seeded(&service).await;
+        std::fs::rename(&dir, temp.path().join("themes-previous")).expect("rename");
+        assert!(snapshots.next().await.is_empty());
+
+        std::fs::rename(&restored, &dir).expect("rename");
+        assert_eq!(snapshots.next().await, ["Shared Light"]);
+
+        std::fs::write(format!("{dir}/nightfall.json"), encode(&nightfall())).expect("write");
+        assert_eq!(snapshots.next().await, ["Nightfall", "Shared Light"]);
+    }
+
+    /// Unix only: Windows refuses to move a directory while a watch is open below it.
+    #[cfg(unix)]
+    mod linked {
+        use super::*;
+        use std::os::unix::fs::symlink;
+        use std::path::PathBuf;
+        use std::sync::Condvar;
+
+        fn write(directory: &Path, name: &str, contents: &str) {
+            std::fs::write(directory.join(name), contents).expect("write");
+        }
+
+        fn mkdir(directory: &Path) {
+            std::fs::create_dir_all(directory).expect("mkdir");
+        }
+
+        fn rename(from: &Path, to: &Path) {
+            std::fs::rename(from, to).expect("rename");
+        }
+
+        fn seeded() -> Setup {
+            setup(&seeds(&[("nightfall.json", &encode(&nightfall()))]))
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn publishes_edits_after_the_target_of_a_symlinked_themes_directory_is_restored() {
+            let setup = seeded();
+            let themes_dir = PathBuf::from(&setup.dir);
+            let (service, _watcher) = layer(setup.dir.clone(), setup.settings.clone());
+            let outside = tempfile::tempdir().expect("tempdir");
+            let outside = outside.path();
+            let target_parent = outside.join("active-parent");
+            let target = target_parent.join("active");
+            let restored = outside.join("restored");
+            mkdir(&target);
+            mkdir(&restored);
+            let userdata = setup.temp.path();
+            let anchor = target_parent.join("anchor");
+            mkdir(&anchor);
+            mkdir(&userdata.join("active"));
+            symlink(&anchor, userdata.join("alias")).expect("link");
+            write(&target, "shared-light.json", SHARED);
+            write(&restored, "nightfall.json", &encode(&nightfall()));
+
+            let mut snapshots = Snapshots::of_seeded(&service).await;
+            rename(&themes_dir, &outside.join("original"));
+            symlink("alias/../active", &themes_dir).expect("link");
+            assert_eq!(snapshots.next_with_themes().await, ["Shared Light"]);
+
+            write(&target, "nightfall.json", &encode(&nightfall()));
+            assert_eq!(snapshots.next().await, ["Nightfall", "Shared Light"]);
+
+            rename(&target, &outside.join("previous"));
+            assert!(snapshots.next().await.is_empty());
+            rename(&restored, &target);
+            assert_eq!(snapshots.next().await, ["Nightfall"]);
+
+            write(&target, "shared-light.json", SHARED);
+            assert_eq!(snapshots.next().await, ["Nightfall", "Shared Light"]);
+
+            let restored_parent = outside.join("restored-parent");
+            mkdir(&restored_parent.join("active"));
+            mkdir(&restored_parent.join("anchor"));
+            write(&restored_parent.join("active"), "shared-light.json", SHARED);
+
+            rename(&target_parent, &outside.join("previous-parent"));
+            assert!(snapshots.next().await.is_empty());
+            rename(&restored_parent, &target_parent);
+            assert_eq!(snapshots.next().await, ["Shared Light"]);
+
+            write(&target, "nightfall.json", &encode(&nightfall()));
+            assert_eq!(snapshots.next().await, ["Nightfall", "Shared Light"]);
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn publishes_later_edits_after_a_linked_theme_directorys_grandparent_is_restored() {
+            let setup = seeded();
+            let themes_dir = PathBuf::from(&setup.dir);
+            let (service, _watcher) = layer(setup.dir.clone(), setup.settings.clone());
+            let fixture = tempfile::tempdir().expect("tempdir");
+            let fixture = fixture.path();
+            let active = fixture.join("active");
+            let restored = fixture.join("restored");
+            let target = active.join("shared/themes");
+            for directory in [&target, &restored.join("shared/themes")] {
+                mkdir(directory);
+                write(directory, "shared-light.json", SHARED);
+            }
+
+            let mut snapshots = Snapshots::of_seeded(&service).await;
+            rename(&themes_dir, &fixture.join("original"));
+            symlink(&target, &themes_dir).expect("link");
+            assert_eq!(snapshots.next_with_themes().await, ["Shared Light"]);
+
+            rename(&active, &fixture.join("active-previous"));
+            assert!(snapshots.next().await.is_empty());
+            rename(&restored, &active);
+            assert_eq!(snapshots.next().await, ["Shared Light"]);
+
+            write(
+                &fixture.join("active-previous/shared/themes"),
+                "nightfall.json",
+                &encode(&nightfall()),
+            );
+            let edited = SHARED.replace("Shared Light", "Edited Shared Light");
+            write(&target, "shared-light.json", &edited);
+            assert_eq!(snapshots.next().await, ["Edited Shared Light"]);
+        }
+
+        /// Probes of the linked entry wait here while it is held.
+        #[derive(Default)]
+        struct Gate {
+            held: std::sync::Mutex<bool>,
+            opened: Condvar,
+        }
+
+        impl Gate {
+            fn set(&self, held: bool) {
+                *self.held.lock().expect("gate") = held;
+                self.opened.notify_all();
+            }
+
+            fn probe(&self, path: &Path) -> Option<String> {
+                let held = self.held.lock().expect("gate");
+                drop(self.opened.wait_while(held, |held| *held).expect("gate"));
+                identity_of(path)
+            }
+        }
+
+        /// Opens the gate even when an assertion fails, so the runtime can stop its workers.
+        struct Release(Arc<Gate>);
+
+        impl Drop for Release {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+
+        type Move = Arc<std::sync::Mutex<Option<(PathBuf, PathBuf)>>>;
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn publishes_themes_when_a_linked_tree_vanishes_after_listing_and_returns() {
+            let setup = seeded();
+            let themes_dir = PathBuf::from(&setup.dir);
+            let move_after_listing = Move::default();
+            let pending = move_after_listing.clone();
+            let service = Arc::new(EnvironmentThemeService::make_with(
+                setup.dir.clone(),
+                setup.settings.clone(),
+                Box::new(move |directory| {
+                    let listed = list_directory(directory);
+                    if let Some((from, to)) = pending.lock().expect("move").take() {
+                        rename(&from, &to);
+                    }
+                    listed
+                }),
+            ));
+            let gate = Arc::new(Gate::default());
+            let release = Release(gate.clone());
+            let _watcher = service.follow_directory({
+                let gate = gate.clone();
+                move |path| gate.probe(path)
+            });
+            let fixture = tempfile::tempdir().expect("tempdir");
+            let active = fixture.path().join("active");
+            let previous = fixture.path().join("previous");
+            let target = active.join("shared/themes");
+            mkdir(&target);
+            write(&target, "shared-light.json", SHARED);
+
+            let mut snapshots = Snapshots::of_seeded(&service).await;
+            rename(&themes_dir, &fixture.path().join("original"));
+            symlink(&target, &themes_dir).expect("link");
+            assert_eq!(snapshots.next_with_themes().await, ["Shared Light"]);
+
+            // The next listing succeeds, then the tree moves before its files are opened.
+            gate.set(true);
+            *move_after_listing.lock().expect("move") = Some((active.clone(), previous.clone()));
+            write(&target, "nightfall.json", &encode(&nightfall()));
+            assert!(snapshots.next().await.is_empty());
+            rename(&previous, &active);
+            drop(release);
+            assert_eq!(snapshots.next().await, ["Nightfall", "Shared Light"]);
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn publishes_themes_when_a_linked_directorys_grandparent_returns_between_probes() {
+            let setup = seeded();
+            let themes_dir = PathBuf::from(&setup.dir);
+            let service = Arc::new(EnvironmentThemeService::make(
+                setup.dir.clone(),
+                setup.settings.clone(),
+            ));
+            let gate = Arc::new(Gate::default());
+            let release = Release(gate.clone());
+            let _watcher = service.follow_directory({
+                let gate = gate.clone();
+                move |path| gate.probe(path)
+            });
+            let fixture = tempfile::tempdir().expect("tempdir");
+            let active = fixture.path().join("active");
+            let previous = fixture.path().join("previous");
+            let target = active.join("shared/themes");
+            mkdir(&target);
+            write(&target, "shared-light.json", SHARED);
+
+            let mut snapshots = Snapshots::of_seeded(&service).await;
+            rename(&themes_dir, &fixture.path().join("original"));
+            symlink(&target, &themes_dir).expect("link");
+            assert_eq!(snapshots.next_with_themes().await, ["Shared Light"]);
+
+            gate.set(true);
+            rename(&active, &previous);
+            write(
+                &previous.join("shared/themes"),
+                "nightfall.json",
+                &encode(&nightfall()),
+            );
+            assert!(snapshots.next().await.is_empty());
+            rename(&previous, &active);
+            drop(release);
+            assert_eq!(snapshots.next().await, ["Nightfall", "Shared Light"]);
         }
     }
 

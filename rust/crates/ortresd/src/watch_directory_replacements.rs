@@ -13,6 +13,7 @@
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
 use notify::{RecursiveMode, Watcher};
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -98,6 +99,15 @@ where
     replacements(watch_parent, maker(watch_child))
 }
 
+/// Stops a task with the stream or service that owns it.
+pub struct AbortOnDrop(pub tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 fn replacements<P>(
     watch_parent: P,
     watch_child: Maker,
@@ -107,7 +117,7 @@ where
 {
     let (ready_tx, ready_rx) = watch::channel(false);
     let (count_tx, count_rx) = watch::channel(0_u64);
-    tokio::spawn(async move {
+    let parent = tokio::spawn(async move {
         let mut parent = watch_parent(ready_tx.clone());
         while let Some(item) = parent.next().await {
             if item.is_ok() {
@@ -119,6 +129,7 @@ where
     });
 
     struct State {
+        _parent: AbortOnDrop,
         ready_rx: watch::Receiver<bool>,
         count_rx: watch::Receiver<u64>,
         child: Option<BoxStream<'static, Result<(), WatchError>>>,
@@ -130,6 +141,7 @@ where
     }
 
     let initial = State {
+        _parent: AbortOnDrop(parent),
         ready_rx,
         count_rx,
         child: None,
@@ -157,7 +169,7 @@ where
                 biased;
                 changed = state.count_rx.changed(), if !state.parent_done => {
                     match changed {
-                        Ok(()) => { state.seen = *state.count_rx.borrow(); state.child = Some(call(&state.maker)); continue; }
+                        Ok(()) => { drop(child); state.seen = *state.count_rx.borrow(); state.child = Some(call(&state.maker)); continue; }
                         Err(_) => { state.child = Some(child); state.parent_done = true; continue; }
                     }
                 }
@@ -184,63 +196,110 @@ fn replacements_from_parent(
     replacements(move |ready| parent(ready), watch_child)
 }
 
+/// A registered OS watch and the events it reports. Dropping it closes the watch.
+struct OpenWatch {
+    received: mpsc::Receiver<Result<(), notify::Error>>,
+    _watcher: notify::RecommendedWatcher,
+}
+
+/// Watch `directory`, reporting only events that name `name` (or name nothing) when one is given.
+fn open_watch(directory: &Path, name: Option<OsString>) -> Result<OpenWatch, notify::Error> {
+    // A full queue already holds an event, so a further one adds nothing.
+    let (events, received) = mpsc::channel(16);
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let item = match event {
+            // Node does not report opens and reads. Our own reads would otherwise retrigger us.
+            Ok(event) if event.kind.is_access() => return,
+            Ok(event) => {
+                let matches = name.as_ref().is_none_or(|name| {
+                    event.paths.is_empty()
+                        || event
+                            .paths
+                            .iter()
+                            .any(|path| path.file_name() == Some(name.as_os_str()))
+                });
+                if !matches {
+                    return;
+                }
+                Ok(())
+            }
+            Err(error) => Err(error),
+        };
+        let _ = events.try_send(item);
+    })?;
+    watcher.watch(directory, RecursiveMode::NonRecursive)?;
+    Ok(OpenWatch {
+        received,
+        _watcher: watcher,
+    })
+}
+
 /// `watchDirectoryEntry`: watch the parent directory of `path`, emitting
 /// `()` only when an event names the entry (or names nothing). `ready`
 /// fires once the OS watch is registered; a watcher error becomes the
-/// `watchError` system error and a closed watcher ends the stream.
+/// `watchError` system error and ends the stream.
 pub fn watch_directory_entry(
     path: &Path,
     ready: watch::Sender<bool>,
 ) -> BoxStream<'static, Result<(), WatchError>> {
     let directory = path
         .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let name = path
-        .file_name()
-        .map(|v| v.to_os_string())
-        .unwrap_or_default();
-    let (events, received) = mpsc::channel::<Result<(), WatchError>>(16);
-    std::thread::spawn(move || {
-        let (notify_events, notify_receiver) =
-            std::sync::mpsc::channel::<notify::Result<notify::Event>>();
-        let mut watcher = match notify::recommended_watcher(move |e| {
-            let _ = notify_events.send(e);
-        }) {
-            Ok(w) => w,
-            Err(e) => {
-                let _ = events.try_send(Err(watch_error(&directory, e)));
-                return;
-            }
-        };
-        if let Err(e) = watcher.watch(&directory, RecursiveMode::NonRecursive) {
-            let _ = events.try_send(Err(watch_error(&directory, e)));
-            return;
-        }
-        ready.send_replace(true);
-        while let Ok(event) = notify_receiver.recv() {
-            match event {
-                Ok(event) => {
-                    let matches = event.paths.is_empty()
-                        || event
-                            .paths
-                            .iter()
-                            .any(|c| c.file_name() == Some(name.as_os_str()));
-                    if matches {
-                        let _ = events.try_send(Ok(()));
+        .map_or_else(|| path.to_path_buf(), Path::to_path_buf);
+    let name = path.file_name().map(OsString::from);
+    match open_watch(&directory, name) {
+        Ok(open) => {
+            ready.send_replace(true);
+            stream::unfold(Some(open), move |open| {
+                let directory = directory.clone();
+                async move {
+                    let mut open = open?;
+                    match open.received.recv().await? {
+                        Ok(()) => Some((Ok(()), Some(open))),
+                        Err(error) => Some((Err(watch_error(&directory, error)), None)),
                     }
                 }
-                Err(e) => {
-                    let _ = events.try_send(Err(watch_error(&directory, e)));
-                    return;
+            })
+            .boxed()
+        }
+        Err(error) => {
+            let error = watch_error(&directory, error);
+            stream::once(async move { Err(error) }).boxed()
+        }
+    }
+}
+
+/// The `watchDirectory` child stream its callers build: `()` once the watch is registered, then
+/// `()` per event. A watch that cannot be registered or fails ends the stream, quietly when the
+/// directory is missing.
+pub fn watch_directory_contents(directory: &Path) -> BoxStream<'static, Result<(), WatchError>> {
+    let report = |directory: &Path, error: &notify::Error| {
+        let missing = match &error.kind {
+            notify::ErrorKind::PathNotFound => true,
+            notify::ErrorKind::Io(error) => error.kind() == std::io::ErrorKind::NotFound,
+            _ => false,
+        };
+        if !missing {
+            tracing::warn!(path = %directory.display(), %error, "directory watch failed");
+        }
+    };
+    let open = open_watch(directory, None)
+        .inspect_err(|error| report(directory, error))
+        .ok();
+    let directory = directory.to_path_buf();
+    let events = stream::unfold(open, move |open| {
+        let directory = directory.clone();
+        async move {
+            let mut open = open?;
+            match open.received.recv().await? {
+                Ok(()) => Some((Ok(()), Some(open))),
+                Err(error) => {
+                    report(&directory, &error);
+                    None
                 }
             }
         }
     });
-    stream::unfold(received, |mut received| async move {
-        received.recv().await.map(|i| (i, received))
-    })
-    .boxed()
+    stream::once(async { Ok(()) }).chain(events).boxed()
 }
 
 fn entry_parent(path: &Path) -> ParentMaker {
@@ -284,46 +343,47 @@ fn resolve_linked_path(entry: &Path, link: &Path) -> PathBuf {
 }
 
 /// `${dev}:${ino}:${birthtime}` identity, or `None` on stat failure.
-fn identity_of(entry: &Path) -> Option<String> {
-    std::fs::metadata(entry).ok().map(|m| metadata_identity(&m))
+pub fn identity_of(entry: &Path) -> Option<String> {
+    let metadata = std::fs::metadata(entry).ok()?;
+    metadata_identity(entry, &metadata)
 }
 
 #[cfg(unix)]
-fn metadata_identity(metadata: &std::fs::Metadata) -> String {
+fn metadata_identity(_entry: &Path, metadata: &std::fs::Metadata) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let birthtime = metadata.created().ok().and_then(|t| {
         t.duration_since(std::time::UNIX_EPOCH)
             .ok()
             .map(|d| d.as_millis().to_string())
     });
-    format!(
+    Some(format!(
         "{}:{}:{}",
         metadata.dev(),
         metadata.ino(),
         birthtime.as_deref().unwrap_or("undefined")
-    )
+    ))
 }
 
 #[cfg(windows)]
-fn metadata_identity(metadata: &std::fs::Metadata) -> String {
-    use std::os::windows::fs::MetadataExt;
+fn metadata_identity(entry: &Path, metadata: &std::fs::Metadata) -> Option<String> {
+    let handle = winapi_util::Handle::from_path_any(entry).ok()?;
+    let information = winapi_util::file::information(&handle).ok()?;
     let birthtime = metadata.created().ok().and_then(|t| {
         t.duration_since(std::time::UNIX_EPOCH)
             .ok()
             .map(|d| d.as_millis().to_string())
     });
-    // No stable dev/ino on Windows; creation time + attributes still change on replacement.
-    format!(
+    Some(format!(
         "{}:{}:{}",
-        metadata.file_attributes(),
-        metadata.file_size(),
+        information.volume_serial_number(),
+        information.file_index(),
         birthtime.as_deref().unwrap_or("undefined")
-    )
+    ))
 }
 
 #[cfg(not(any(unix, windows)))]
-fn metadata_identity(_metadata: &std::fs::Metadata) -> String {
-    "undefined:undefined:undefined".to_owned()
+fn metadata_identity(_entry: &Path, _metadata: &std::fs::Metadata) -> Option<String> {
+    Some("undefined:undefined:undefined".to_owned())
 }
 
 /// `NodePath.resolve(directory)`: absolute, lexically normalised.
@@ -335,7 +395,7 @@ fn absolute_path(path: &Path) -> PathBuf {
             .unwrap_or_else(|_| PathBuf::from("."))
             .join(path)
     };
-    let mut parts: Vec<std::ffi::OsString> = Vec::new();
+    let mut parts: Vec<OsString> = Vec::new();
     let mut prefix = PathBuf::new();
     for c in joined.components() {
         match c {
@@ -355,13 +415,6 @@ fn absolute_path(path: &Path) -> PathBuf {
         out.push(p);
     }
     out
-}
-
-struct ProbeState {
-    previous: Option<Option<String>>,
-    retry_delay: u64,
-    next_retry: u64,
-    tick: u64,
 }
 
 /// `watchDirectoryPath`: watch replacements of a configured directory and,
@@ -400,177 +453,131 @@ where
     F: FnMut(&Path) -> Option<String> + Send + 'static,
 {
     let entry = absolute_path(directory);
-    let probe: Arc<Mutex<F>> = Arc::new(Mutex::new(probe));
-    let probe_of = {
-        let probe = probe.clone();
+    let watch_child = maker(watch_child);
+    let probe: SharedProbe = {
         let entry = entry.clone();
-        move || {
-            let mut p = match probe.lock() {
-                Ok(g) => g,
-                Err(e) => e.into_inner(),
-            };
-            p(&entry)
-        }
+        let mut probe = probe;
+        Arc::new(Mutex::new(Box::new(move || probe(&entry))))
     };
+    let parent = entry_parent(&entry);
+    // The entry can become a link, or point elsewhere, each time it is replaced.
+    let child = maker(move || match std::fs::read_link(&entry) {
+        Ok(link) => watch_linked_path(
+            entry.clone(),
+            link,
+            watch_child.clone(),
+            consume_missing_observation.clone(),
+            probe.clone(),
+            probe_interval,
+        ),
+        Err(_) => call(&watch_child),
+    });
+    replacements_from_parent(parent, child)
+}
 
-    let Some(link) = std::fs::read_link(&entry).ok() else {
-        return replacements_from_parent(entry_parent(&entry), maker(watch_child));
-    };
+fn lock<T: ?Sized>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
-    let state = Arc::new(Mutex::new(ProbeState {
-        previous: None,
-        retry_delay: 1,
-        next_retry: 0,
-        tick: 0,
-    }));
+fn run_probe(probe: &SharedProbe) -> Option<String> {
+    (*lock(probe))()
+}
+
+/// The identity of the tree the current watches were acquired on; the outer `None` is unset.
+type Previous = Arc<Mutex<Option<Option<String>>>>;
+
+fn watch_linked_path(
+    entry: PathBuf,
+    link: PathBuf,
+    watch_child: Maker,
+    consume_missing_observation: Arc<dyn Fn() -> bool + Send + Sync>,
+    probe: SharedProbe,
+    probe_interval: Duration,
+) -> BoxStream<'static, Result<(), WatchError>> {
     let child_ended = Arc::new(AtomicBool::new(false));
+    let previous: Previous = Arc::default();
 
-    // watchContents: reset on acquire, set on end.
-    let contents: Maker = {
+    let contents = {
         let child_ended = child_ended.clone();
-        let mut watch_child = watch_child;
         maker(move || {
             child_ended.store(false, Ordering::SeqCst);
             let ended = child_ended.clone();
-            stream::unfold(watch_child(), move |mut inner| {
-                let ended = ended.clone();
-                async move {
-                    match inner.next().await {
-                        Some(i) => Some((i, inner)),
-                        None => {
-                            ended.store(true, Ordering::SeqCst);
-                            None
-                        }
-                    }
-                }
-            })
-            .boxed()
+            call(&watch_child)
+                .chain(
+                    stream::once(async move { ended.store(true, Ordering::SeqCst) })
+                        .filter_map(|()| async { None }),
+                )
+                .boxed()
         })
     };
 
-    // Child of the tick parent: probe first, resolve, watch target + its parent.
-    let linked_child: Maker = {
-        let state = state.clone();
-        let entry = entry.clone();
-        let link = link.clone();
-        let probe_of: SharedProbe = Arc::new(Mutex::new(Box::new(probe_of)));
-        let contents = contents.clone();
+    let linked_child = {
+        let previous = previous.clone();
+        let probe = probe.clone();
         maker(move || {
-            let acquired = {
-                let mut p = match probe_of.lock() {
-                    Ok(g) => g,
-                    Err(e) => e.into_inner(),
-                };
-                p()
-            };
-            {
-                let mut s = match state.lock() {
-                    Ok(g) => g,
-                    Err(e) => e.into_inner(),
-                };
-                s.previous = Some(acquired);
-            }
+            // Probe before resolving so a tree swapped in between reads as a replacement.
+            let acquired = run_probe(&probe);
+            *lock(&previous) = Some(acquired);
             let target = resolve_linked_path(&entry, &link);
-            if target == entry || target.parent().is_some_and(|p| p == target.as_path()) {
+            let Some(target_parent) = target.parent().filter(|_| target != entry) else {
                 return call(&contents);
-            }
-            let target_parent = target
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from("."));
-            let inner = maker({
-                let target = target.clone();
+            };
+            let inner = {
+                let parent = entry_parent(&target);
                 let contents = contents.clone();
-                move || replacements_from_parent(entry_parent(&target), contents.clone())
-            });
-            replacements_from_parent(entry_parent(&target_parent), inner)
+                maker(move || replacements_from_parent(parent.clone(), contents.clone()))
+            };
+            replacements_from_parent(entry_parent(target_parent), inner)
         })
     };
 
-    // Tick parent factory.
-    let tick_parent: ParentMaker = {
-        let state = state.clone();
-        let child_ended = child_ended.clone();
-        let consume = consume_missing_observation.clone();
-        let probe: SharedProbe = {
-            let probe = probe.clone();
-            let entry = entry.clone();
-            Arc::new(Mutex::new(Box::new(move || {
-                let mut p = match probe.lock() {
-                    Ok(g) => g,
-                    Err(e) => e.into_inner(),
-                };
-                p(&entry)
-            })))
-        };
-        Arc::new(move |ready| {
-            let state = state.clone();
-            let child_ended = child_ended.clone();
-            let consume = consume.clone();
-            let probe = probe.clone();
-            stream::unfold((), move |()| {
-                let state = state.clone();
-                let child_ended = child_ended.clone();
-                let consume = consume.clone();
-                let probe = probe.clone();
-                let ready = ready.clone();
-                async move {
-                    loop {
-                        tokio::time::sleep(probe_interval).await;
-                        let current = {
-                            let mut p = match probe.lock() {
-                                Ok(g) => g,
-                                Err(e) => e.into_inner(),
-                            };
-                            p()
-                        };
-                        ready.send_replace(true);
-                        let rebuild = {
-                            let mut s = match state.lock() {
-                                Ok(g) => g,
-                                Err(e) => e.into_inner(),
-                            };
-                            let tick = s.tick;
-                            s.tick = s.tick.saturating_add(1);
-                            // A catalog read can see the path missing even if both probes see the same inode.
-                            let saw_missing = current.is_some() && consume();
-                            let replaced =
-                                s.previous.is_some() && s.previous.as_ref() != Some(&current);
-                            let first_probe = s.previous.is_none();
-                            let ended = child_ended.load(Ordering::SeqCst);
-                            s.previous = Some(current.clone());
-                            if replaced || saw_missing || !ended {
-                                s.retry_delay = 1;
-                                s.next_retry = tick.saturating_add(1);
-                            }
-                            if first_probe {
-                                false
-                            } else if replaced || saw_missing {
-                                true
-                            } else if !ended || current.is_none() || tick < s.next_retry {
-                                false
-                            } else {
-                                // A stable inode can stay unwatchable due to permissions or OS watch limits.
-                                s.retry_delay = (s.retry_delay * 2).min(60);
-                                s.next_retry = tick.saturating_add(s.retry_delay);
-                                true
-                            }
-                        };
-                        if rebuild {
-                            return Some((Ok(()), ()));
-                        }
+    let ticks = move |ready: watch::Sender<bool>| {
+        let mut interval = tokio::time::interval(probe_interval);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut retry_delay: u64 = 1;
+        let mut next_retry: u64 = 0;
+        let mut tick: u64 = 0;
+        stream::poll_fn(move |context| {
+            loop {
+                std::task::ready!(interval.poll_tick(context));
+                let current = run_probe(&probe);
+                let rebuild = {
+                    // A catalog read can see the path missing even if both probes see the same inode.
+                    let saw_missing = current.is_some() && consume_missing_observation();
+                    let missing_now = current.is_none();
+                    let before = lock(&previous).replace(current.clone());
+                    let first_probe = before.is_none();
+                    let replaced = before.is_some_and(|before| before != current);
+                    let ended = child_ended.load(Ordering::SeqCst);
+                    if replaced || saw_missing || !ended {
+                        retry_delay = 1;
+                        next_retry = tick + 1;
                     }
+                    if first_probe {
+                        false
+                    } else if replaced || saw_missing {
+                        true
+                    } else if !ended || missing_now || tick < next_retry {
+                        false
+                    } else {
+                        // A stable inode can stay unwatchable due to permissions or OS watch limits.
+                        retry_delay = (retry_delay * 2).min(60);
+                        next_retry = tick + retry_delay;
+                        true
+                    }
+                };
+                tick += 1;
+                ready.send_replace(true);
+                if rebuild {
+                    return std::task::Poll::Ready(Some(Ok(())));
                 }
-            })
-            .boxed()
+            }
         })
+        .boxed()
     };
-
-    let tick_child: Maker = {
-        let linked_child = linked_child.clone();
-        maker(move || replacements_from_parent(tick_parent.clone(), linked_child.clone()))
-    };
-    replacements_from_parent(entry_parent(&entry), tick_child)
+    replacements(ticks, linked_child)
 }
 
 #[cfg(test)]
@@ -640,13 +647,6 @@ mod tests {
         let ok = symlink_dir(&target, &link).is_ok() && link.symlink_metadata().is_ok();
         let _ = std::fs::remove_dir_all(&dir);
         ok
-    }
-
-    fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-        match m.lock() {
-            Ok(g) => g,
-            Err(e) => e.into_inner(),
-        }
     }
 
     /// TS case 1: "backs off stopped watches for an unchanged linked directory".

@@ -37,7 +37,7 @@ fn whole_as_integer<S: Serializer>(value: &Option<f64>, serializer: S) -> Result
 }
 
 /// `Schema.optional`: the key may be absent but not `null`.
-fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+pub(super) fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
@@ -743,6 +743,10 @@ impl GitHubAppSignIn {
     }
 }
 
+/// The TS cases that go through `GitHubRest` and `GitHubAppAccess`.
+#[cfg(test)]
+mod request_tests;
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -750,11 +754,11 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    const HOUR: f64 = 3_600_000.0;
+    pub(super) const HOUR: f64 = 3_600_000.0;
 
-    struct FakeSettings {
-        value: Mutex<Value>,
-        writes_fail: bool,
+    pub(super) struct FakeSettings {
+        pub(super) value: Mutex<Value>,
+        pub(super) writes_fail: bool,
     }
 
     impl HostSettings for FakeSettings {
@@ -781,7 +785,6 @@ mod tests {
         sign_ins: Option<String>,
         token: Option<&'static str>,
         writes_fail: bool,
-        no_client_id: bool,
         /// Keeps the poll asleep, so nothing is sent after the device code.
         never_wakes: bool,
         /// Signs out in the settings while a request is open.
@@ -802,7 +805,7 @@ mod tests {
         }
     }
 
-    fn session(access_token_expires_at: f64) -> String {
+    pub(super) fn session(access_token_expires_at: f64) -> String {
         json!({
             "accessToken": "ghu_current",
             "accessTokenExpiresAt": access_token_expires_at as i64,
@@ -852,7 +855,7 @@ mod tests {
         let sign_in = GitHubAppSignIn::make(Dependencies {
             settings: settings.clone(),
             http_client,
-            client_id: (!options.no_client_id).then(|| "Iv-test-client".to_string()),
+            client_id: Some("Iv-test-client".to_string()),
             now: Arc::new(move || reader.load(Ordering::SeqCst) as f64),
             sleep: Arc::new(move |duration| {
                 let clock = clock.clone();
@@ -1033,22 +1036,6 @@ mod tests {
         let waited = harness.sign_in.wait("github.com").await.unwrap_err();
         assert_eq!(waited.reason, SourceControlSignInFailure::NotStarted);
         assert!(lock(&harness.requests).is_empty());
-    }
-
-    /// The TS case also reads through `GitHubAppAccess` and `GitHubRest`, which are not here.
-    #[tokio::test]
-    async fn does_nothing_with_the_app_when_the_server_has_no_client_id() {
-        let options = Options {
-            no_client_id: true,
-            sign_ins: Some(session(8.0 * HOUR)),
-            ..Options::default()
-        };
-        let harness = harness(options, |_| (200, json!({})));
-        assert!(!harness.sign_in.enabled());
-        let started = harness.sign_in.start("github.com").await.unwrap_err();
-        assert_eq!(started.reason, SourceControlSignInFailure::Unsupported);
-        assert_eq!(harness.sign_in.token("github.com").await, Ok(None));
-        assert!(harness.sign_ins().get("github.com").is_some());
     }
 
     #[tokio::test]

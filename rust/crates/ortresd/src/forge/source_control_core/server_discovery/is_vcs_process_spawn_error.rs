@@ -5,18 +5,17 @@
 //! Declarations: `isVcsProcessSpawnError`, `isMissingExecutable`,
 //! `BAD_CPU_TYPE_ERRNO`, `unavailableInstallHint`, `probeFailureHint`,
 //! `failedProbeHint`, `UnknownRemoteUnanswered`, `UnknownRemoteVerdict`,
-//! `refineWithSpec`, `refineUnknownRemoteProvider`. Part 1 (`mod.rs`, #2286)
-//! is not merged on `origin/main` yet, so the spec/process/context types this
-//! slice reads are modelled locally below with exact field names. Effects
-//! become futures over injected host/process slices.
+//! `refineWithSpec`, `refineUnknownRemoteProvider`.
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use super::{ProcessRun, SourceControlProviderDiscoverySpec, auth_process_input};
+use crate::server_source_control_provider::{
+    SourceControlProviderContext, SourceControlProviderInfo,
+};
 
 /// `VcsProcessSpawnError` shape (`Schema.is` checks `_tag`).
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +61,21 @@ pub struct HostServices {
     pub architecture: String,
     pub environment: HashMap<String, String>,
     pub resolve_executable: ResolveExecutableFn,
+}
+
+impl HostServices {
+    /// The server process's own platform, environment and `SpawnExecutableResolution`.
+    pub fn process() -> Self {
+        Self {
+            platform: ortres_shared::host_process::platform().to_owned(),
+            architecture: ortres_shared::host_process::architecture().to_owned(),
+            environment: ortres_shared::host_process::environment()
+                .into_iter()
+                .filter_map(|(name, value)| value.map(|value| (name, value)))
+                .collect(),
+            resolve_executable: Arc::new(ortres_shared::shell::resolve_spawn_executable_with_node),
+        }
+    }
 }
 
 /// `unavailableInstallHint` (lines 360–380).
@@ -158,139 +172,11 @@ impl std::fmt::Display for UnknownRemoteUnanswered {
 
 impl std::error::Error for UnknownRemoteUnanswered {}
 
-/// `SourceControlProviderInfo` (fields refinement returns).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SourceControlProviderInfo {
-    pub kind: String,
-    pub id: String,
-}
-
 /// `UnknownRemoteVerdict` (lines 416–419).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownRemoteVerdict {
     pub provider: Option<SourceControlProviderInfo>,
     pub settled: bool,
-}
-
-/// `SourceControlAuthProbeInput` (part 1, lines 23–27).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SourceControlAuthProbeInput {
-    pub stdout: String,
-    pub stderr: String,
-    #[serde(rename = "exitCode")]
-    pub exit_code: i64,
-}
-
-/// `SourceControlUnknownRemoteRefinementInput` (part 1, lines 29–33).
-pub struct UnknownRemoteRefinementInput<'a> {
-    pub cwd: &'a str,
-    pub context: &'a DiscoveryContext,
-    pub auth: Option<SourceControlAuthProbeInput>,
-}
-
-/// Refinement context (opaque to discovery).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DiscoveryContext {
-    // Provider-specific refinement inputs live in the caller's closures.
-    pub repository_name_with_owner: String,
-}
-
-type RemoteRefinementArgsFn = Arc<dyn Fn(&DiscoveryContext) -> Vec<String> + Send + Sync>;
-type ProbeEnvFn =
-    Arc<dyn Fn(&[String], &HashMap<String, String>) -> HashMap<String, String> + Send + Sync>;
-type RefineUnknownRemoteFn = Arc<
-    dyn for<'a> Fn(UnknownRemoteRefinementInput<'a>) -> Option<Option<SourceControlProviderInfo>>
-        + Send
-        + Sync,
->;
-
-/// A CLI discovery spec's refinement surface (subset of part 1's spec union).
-pub struct CliRefinementSpec {
-    pub kind: String,
-    pub executable: String,
-    pub auth_args: Vec<String>,
-    pub remote_refinement_args: Option<RemoteRefinementArgsFn>,
-    pub probe_env: Option<ProbeEnvFn>,
-    pub probe_timeout_ms: Option<u64>,
-    pub refine_unknown_remote: Option<RefineUnknownRemoteFn>,
-}
-
-pub fn is_cli_remote_refinement_spec(spec_has_refine: bool, spec_type: &str) -> bool {
-    spec_type == "cli" && spec_has_refine
-}
-
-/// Process-run outcome (`SourceControlProcessOutput` subset).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ProcessRunOutput {
-    pub stdout: String,
-    pub stderr: String,
-    pub exit_code: i64,
-}
-
-pub type ProcessRunFn = Arc<
-    dyn Fn(
-            String,
-            Vec<String>,
-            String,
-            Option<HashMap<String, String>>,
-            bool,
-            u64,
-            usize,
-        ) -> Pin<Box<dyn Future<Output = Result<ProcessRunOutput, Value>> + Send>>
-        + Send
-        + Sync,
->;
-
-pub const DEFAULT_PROBE_TIMEOUT_MS: u64 = 5_000;
-pub const REMOTE_REFINEMENT_MAX_BYTES: usize = 8_000;
-
-pub fn probe_timeout_ms(spec_timeout_ms: Option<u64>) -> u64 {
-    spec_timeout_ms.unwrap_or(DEFAULT_PROBE_TIMEOUT_MS)
-}
-
-/// `refineWithSpec` (lines 421–456) for CLI specs; managed-cli specs delegate directly.
-pub async fn refine_with_spec_cli(
-    spec: &CliRefinementSpec,
-    process_run: &ProcessRunFn,
-    cwd: &str,
-    context: &DiscoveryContext,
-    environment: &HashMap<String, String>,
-) -> Result<Option<SourceControlProviderInfo>, RefineError> {
-    let Some(refine) = spec.refine_unknown_remote.as_ref() else {
-        return Ok(None);
-    };
-    let args = spec
-        .remote_refinement_args
-        .as_ref()
-        .map(|make_args| make_args(context))
-        .unwrap_or_else(|| spec.auth_args.clone());
-    let probe_env = spec
-        .probe_env
-        .as_ref()
-        .map(|make_env| make_env(&args, environment));
-    let auth_result = process_run(
-        "source-control.discovery.refine-unknown-remote".to_string(),
-        args,
-        cwd.to_string(),
-        probe_env,
-        true,
-        probe_timeout_ms(spec.probe_timeout_ms),
-        REMOTE_REFINEMENT_MAX_BYTES,
-    )
-    .await;
-    let auth = match auth_result {
-        Err(cause) if is_missing_executable(&cause) => None,
-        Err(cause) => return Err(RefineError::Cause(cause)),
-        Ok(output) => Some(SourceControlAuthProbeInput {
-            stdout: output.stdout,
-            stderr: output.stderr,
-            exit_code: output.exit_code,
-        }),
-    };
-    match refine(UnknownRemoteRefinementInput { cwd, context, auth }) {
-        None => Err(RefineError::Unanswered(UnknownRemoteUnanswered)),
-        Some(provider) => Ok(provider),
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -302,7 +188,7 @@ pub enum RefineError {
 impl std::fmt::Display for RefineError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unanswered(_) => formatter.write_str("UnknownRemoteUnanswered"),
+            Self::Unanswered(error) => error.fmt(formatter),
             Self::Cause(cause) => formatter.write_str(&cause.to_string()),
         }
     }
@@ -310,27 +196,72 @@ impl std::fmt::Display for RefineError {
 
 impl std::error::Error for RefineError {}
 
-/// `refineUnknownRemoteProvider` (lines 458–476): first claimed provider wins; settled=false when any spec failed.
-pub async fn refine_unknown_remote_provider<F, Fut>(
-    specs: &[CliRefinementSpec],
-    mut refine_one: F,
-) -> UnknownRemoteVerdict
-where
-    F: FnMut(&CliRefinementSpec) -> Fut,
-    Fut: Future<Output = Result<Option<SourceControlProviderInfo>, RefineError>>,
-{
-    let mut results: Vec<Result<Option<SourceControlProviderInfo>, RefineError>> = Vec::new();
+/// `refineWithSpec` (lines 421–456).
+pub async fn refine_with_spec(
+    spec: &SourceControlProviderDiscoverySpec,
+    process: &ProcessRun,
+    environment: &HashMap<String, String>,
+    cwd: &str,
+    context: &SourceControlProviderContext,
+) -> Result<Option<SourceControlProviderInfo>, RefineError> {
+    let spec = match spec {
+        SourceControlProviderDiscoverySpec::ManagedCli(spec) => {
+            return (spec.refine_unknown_remote)(cwd.to_owned(), context.clone())
+                .await
+                .map_err(RefineError::Cause);
+        }
+        SourceControlProviderDiscoverySpec::Cli(spec) => spec,
+        SourceControlProviderDiscoverySpec::Api(_) => return Ok(None),
+    };
+    let Some(refine) = spec.refine_unknown_remote.as_ref() else {
+        return Ok(None);
+    };
+    let args = spec
+        .remote_refinement_args
+        .as_ref()
+        .map_or_else(|| spec.auth_args.clone(), |make| make(context));
+    let input = auth_process_input(
+        "source-control.discovery.refine-unknown-remote",
+        spec,
+        &args,
+        cwd,
+        environment,
+    );
+    let auth = match process(input).await {
+        Ok(output) => output.into(),
+        Err(cause) if is_missing_executable(&cause) => return Ok(None),
+        Err(cause) => return Err(RefineError::Cause(cause)),
+    };
+    refine(super::SourceControlUnknownRemoteRefinementInput { cwd, context, auth })
+        .ok_or(RefineError::Unanswered(UnknownRemoteUnanswered))
+}
+
+/// `refineUnknownRemoteProvider` (lines 458–476).
+pub async fn refine_unknown_remote_provider(
+    specs: &[SourceControlProviderDiscoverySpec],
+    process: &ProcessRun,
+    environment: &HashMap<String, String>,
+    cwd: &str,
+    context: &SourceControlProviderContext,
+) -> UnknownRemoteVerdict {
+    let mut results = Vec::with_capacity(specs.len());
     for spec in specs {
-        results.push(refine_one(spec).await);
+        results.push(refine_with_spec(spec, process, environment, cwd, context).await);
     }
-    // An earlier integration that could not answer might have claimed this host.
+    verdict(results)
+}
+
+/// An earlier integration that could not answer might have claimed this host.
+fn verdict(
+    results: Vec<Result<Option<SourceControlProviderInfo>, RefineError>>,
+) -> UnknownRemoteVerdict {
     let mut settled = true;
-    for result in &results {
+    for result in results {
         match result {
             Err(_) => settled = false,
             Ok(Some(provider)) => {
                 return UnknownRemoteVerdict {
-                    provider: Some(provider.clone()),
+                    provider: Some(provider),
                     settled,
                 };
             }
@@ -450,116 +381,20 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn refine_with_spec_maps_unanswered_and_missing_executable() {
-        let spec = CliRefinementSpec {
-            kind: "github".to_string(),
-            executable: "gh".to_string(),
-            auth_args: vec!["auth".to_string(), "status".to_string()],
-            remote_refinement_args: None,
-            probe_env: None,
-            probe_timeout_ms: None,
-            refine_unknown_remote: Some(Arc::new(|input| {
-                if input.auth.is_some() {
-                    // Auth ran: the CLI could not answer for this remote.
-                    None
-                } else {
-                    // Missing executable: swallowed to Ok(None) by the caller path below.
-                    Some(None)
-                }
-            })),
-        };
-        let context = DiscoveryContext::default();
-        let env: HashMap<String, String> = HashMap::new();
-
-        // Auth runs and cannot answer -> Unanswered.
-        let process: ProcessRunFn = Arc::new(
-            |operation, args, cwd, env, allow_non_zero, timeout_ms, max_bytes| {
-                assert_eq!(operation, "source-control.discovery.refine-unknown-remote");
-                assert_eq!(args, ["auth", "status"]);
-                assert_eq!(cwd, "/ws");
-                assert_eq!(env, None);
-                assert!(allow_non_zero);
-                assert_eq!(timeout_ms, DEFAULT_PROBE_TIMEOUT_MS);
-                assert_eq!(max_bytes, REMOTE_REFINEMENT_MAX_BYTES);
-                Box::pin(async {
-                    Ok(ProcessRunOutput {
-                        stdout: "signed in".to_string(),
-                        stderr: String::new(),
-                        exit_code: 0,
-                    })
-                })
-            },
-        );
-        let error = refine_with_spec_cli(&spec, &process, "/ws", &context, &env)
-            .await
-            .expect_err("unanswered");
-        assert!(matches!(error, RefineError::Unanswered(_)));
-
-        // Missing executable is swallowed (auth = None) and the refinement decides.
-        let missing_process: ProcessRunFn =
-            Arc::new(|_, _, _, _, _, _, _| Box::pin(async move { Err(spawn_error(-2)) }));
-        let refined = refine_with_spec_cli(&spec, &missing_process, "/ws", &context, &env)
-            .await
-            .expect("swallowed");
-        assert_eq!(refined, None);
-    }
-
-    #[tokio::test]
-    async fn refine_unknown_remote_provider_settled_semantics() {
+    #[test]
+    fn a_verdict_is_unsettled_after_a_failed_integration() {
         let claimed = SourceControlProviderInfo {
             kind: "github".to_string(),
-            id: "github-1".to_string(),
+            name: "GitHub".to_string(),
+            base_url: "https://github.com".to_string(),
         };
-        let specs = vec![
-            CliRefinementSpec {
-                kind: "a".to_string(),
-                executable: "a".to_string(),
-                auth_args: Vec::new(),
-                remote_refinement_args: None,
-                probe_env: None,
-                probe_timeout_ms: None,
-                refine_unknown_remote: None,
-            },
-            CliRefinementSpec {
-                kind: "b".to_string(),
-                executable: "b".to_string(),
-                auth_args: Vec::new(),
-                remote_refinement_args: None,
-                probe_env: None,
-                probe_timeout_ms: None,
-                refine_unknown_remote: None,
-            },
-        ];
-        // First fails (unsettled), second claims -> settled stays false.
-        let verdict = refine_unknown_remote_provider(&specs, |spec| {
-            let claimed = claimed.clone();
-            let kind = spec.kind.clone();
-            async move {
-                if kind == "a" {
-                    Err(RefineError::Unanswered(UnknownRemoteUnanswered))
-                } else {
-                    Ok(Some(claimed))
-                }
-            }
-        })
-        .await;
-        assert_eq!(
-            verdict
-                .provider
-                .as_ref()
-                .map(|provider| provider.id.as_str()),
-            Some("github-1")
-        );
-        assert!(!verdict.settled);
-
-        // All answer null -> settled null verdict.
-        let verdict = refine_unknown_remote_provider(&specs, |_| async { Ok(None) }).await;
-        assert_eq!(verdict.provider, None);
-        assert!(verdict.settled);
+        let failed = Err(RefineError::Unanswered(UnknownRemoteUnanswered));
+        let result = verdict(vec![failed, Ok(Some(claimed.clone()))]);
+        assert_eq!(result.provider, Some(claimed));
+        assert!(!result.settled);
+        let none = verdict(vec![Ok(None)]);
+        assert_eq!(none.provider, None);
+        assert!(none.settled);
         assert_eq!(UnknownRemoteUnanswered.tag(), "UnknownRemoteUnanswered");
-        assert!(is_cli_remote_refinement_spec(true, "cli"));
-        assert!(!is_cli_remote_refinement_spec(false, "cli"));
-        assert!(!is_cli_remote_refinement_spec(true, "api"));
     }
 }
