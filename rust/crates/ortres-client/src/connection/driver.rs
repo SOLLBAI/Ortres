@@ -215,7 +215,12 @@ async fn establish(
     let prepared = prepare(shared.http(), expected.as_deref()).await?;
     lock(&shared.label).clone_from(&prepared.label);
     report(ConnectionAttemptStage::Opening);
-    let session = Session::open(prepared, Arc::clone(&shared.clocks)).await?;
+    let session = Session::open(
+        prepared,
+        Arc::clone(&shared.clocks),
+        Arc::clone(&shared.on_change),
+    )
+    .await?;
     synchronizing.store(true, Ordering::Relaxed);
     report(ConnectionAttemptStage::Synchronizing);
     session.ready().await?;

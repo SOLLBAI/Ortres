@@ -1,4 +1,9 @@
 pub mod app;
+pub mod i18n;
 pub mod notifications;
+pub mod server;
+pub mod shortcuts;
+pub mod tray;
 pub mod unported;
+pub mod views;
 pub mod window_shell;

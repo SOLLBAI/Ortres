@@ -48,6 +48,8 @@ impl ShellState {
 /// The published state.
 pub(super) struct ShellCell {
     state: Mutex<Arc<ShellState>>,
+    /// Held from reading the state to setting the next one, so a write cannot undo another.
+    writer: Mutex<()>,
     on_change: ChangeCallback,
 }
 
@@ -55,6 +57,7 @@ impl ShellCell {
     pub fn new(on_change: ChangeCallback) -> Self {
         Self {
             state: Mutex::default(),
+            writer: Mutex::default(),
             on_change,
         }
     }
@@ -68,7 +71,19 @@ impl ShellCell {
         (self.on_change)();
     }
 
+    /// Changes the held rows from outside the subscription.
+    pub fn edit(&self, edit: impl FnOnce(&mut ShellSnapshot) -> bool) -> bool {
+        let _writer = lock(&self.writer);
+        let mut next = ShellState::clone(&self.get());
+        let changed = next.snapshot.as_mut().is_some_and(edit);
+        if changed {
+            self.set(next);
+        }
+        changed
+    }
+
     fn set_status(&self, status: ShellStatus, error: Option<&str>) {
+        let _writer = lock(&self.writer);
         let current = self.get();
         if current.status != status || current.error.as_deref() != error {
             self.set(ShellState {
@@ -166,6 +181,7 @@ impl ShellSync {
             .get_mut("projectIdentities")
             .map(Value::take)
             .filter(Value::is_string);
+        let writer = lock(&self.cell.writer);
         let mut next = ShellState::clone(&self.cell.get());
         let snapshot = ShellSnapshot::replace(next.snapshot.as_ref(), answer)?;
         let sequence = snapshot.sequence;
@@ -175,6 +191,7 @@ impl ShellSync {
         next.error = None;
         self.origin = Some((identity.clone(), now_ms()));
         self.cell.set(next);
+        drop(writer);
         Some((sequence, project_identities))
     }
 
@@ -249,7 +266,9 @@ impl Subscription for ShellSync {
     }
 
     fn receive(&mut self, session: &Session, items: Vec<Value>) -> Result<Flow, Unreadable> {
-        let current = self.cell.get();
+        let cell = Arc::clone(&self.cell);
+        let _writer = lock(&cell.writer);
+        let current = cell.get();
         let mut next = ShellState::clone(&current);
         let mut changed = false;
         let mut snapshot_required = false;

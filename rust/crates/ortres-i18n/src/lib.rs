@@ -3,15 +3,24 @@ use sha2::{Digest, Sha256};
 mod catalog;
 pub mod locales;
 
-pub use catalog::{Catalog, CatalogError, translate};
+pub use catalog::{Catalog, CatalogError, contains, translate};
 
 pub fn message_key(message: &str, context: Option<&str>) -> String {
+    key(message, context, "ICU")
+}
+
+/// The key GT gives text written inside `<T>`, for plain text without elements or variables.
+pub fn jsx_message_key(message: &str) -> String {
+    key(message, None, "JSX")
+}
+
+fn key(message: &str, context: Option<&str>, data_format: &str) -> String {
     let mut json = String::from("{");
     if let Some(context) = context.filter(|value| !value.is_empty()) {
         push_pair(&mut json, "context", context);
         json.push(',');
     }
-    push_pair(&mut json, "dataFormat", "ICU");
+    push_pair(&mut json, "dataFormat", data_format);
     json.push(',');
     push_pair(&mut json, "source", message);
     json.push('}');

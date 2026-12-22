@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
 pub use row::Row;
-pub use shell_reducer::ShellSnapshot;
+pub use shell_reducer::{OlderSettled, ShellSnapshot};
 pub use shell_sync::{ShellState, ShellStatus};
 pub use thread_projection::{RowVisibility, Rows, ThreadProjection, VisibleRow};
 pub use thread_state::{HistoryMeta, ThreadState, ThreadStatus};
@@ -68,6 +68,25 @@ impl ClientStore {
     /// Projects and threads as of now.
     pub fn shell(&self) -> Arc<ShellState> {
         self.shell.get()
+    }
+
+    /// Adds a page of older settled threads, read below the cut `before` for `scope` with
+    /// `limit`, to the shell. False when the cut has changed since.
+    pub fn add_older_settled_page(
+        &self,
+        before: &str,
+        scope: &str,
+        limit: usize,
+        page: serde_json::Value,
+    ) -> bool {
+        self.shell
+            .edit(|shell| shell.add_older_page(before, scope, limit, page))
+    }
+
+    /// Replaces the older settled counts with a `limit: 0` read below the cut `before`.
+    pub fn set_older_settled_counts(&self, before: &str, page: &serde_json::Value) -> bool {
+        self.shell
+            .edit(|shell| shell.set_older_counts(before, page))
     }
 
     /// Follows a thread until every handle to it is dropped. Opening one twice shares it.
