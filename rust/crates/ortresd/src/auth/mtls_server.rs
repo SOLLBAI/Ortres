@@ -3,17 +3,48 @@
 //! Port of `apps/server/src/auth/MtlsServer.ts`: local TLS 1.3 mutual-TLS (mTLS) HTTPS server and
 //! client helpers.
 //!
-//! This crate has no TLS server library, so `MtlsHttpsServer` holds the options a listener must
-//! apply and the peer check it must run; binding the listener itself is not ported.
+//! [`MtlsHttpsServer::serve`] is the listener: rustls demands a client certificate from the CA
+//! during the handshake, and the peer is checked for revocation after the handshake and again
+//! before every request or upgrade.
 
+use std::convert::Infallible;
 use std::fmt;
+use std::future::IntoFuture;
+use std::io;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll};
+use std::time::Duration;
 
-use sha2::{Digest, Sha256};
+use axum::Router;
+use axum::extract::connect_info::{ConnectInfo, Connected};
+use axum::extract::{Extension, Request};
+use axum::http::StatusCode;
+use axum::middleware::{Next, from_fn};
+use axum::response::{IntoResponse, Response};
+use axum::serve::{IncomingStream, Listener};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::task::JoinSet;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::pki_types::pem::PemObject;
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tokio_rustls::rustls::server::{NoServerSessionStorage, WebPkiClientVerifier};
+use tokio_rustls::rustls::{RootCertStore, ServerConfig, version};
+use tokio_rustls::server::TlsStream;
 
 use crate::auth_mtls_pki::MtlsPkiError;
 use crate::auth_mtls_pki::issue_mtls_client_certificate::{
-    EnsureMaterialsFn, is_mtls_client_revoked, issue_ephemeral_local_cli_client_cert,
+    EnsureMaterialsFn, GenerateKeyPairFn, is_mtls_client_revoked,
+    issue_ephemeral_local_cli_client_cert,
 };
+use crate::auth_mtls_pki::sign_x509_certificate::generate_ec_key_pair;
+use crate::auth_mtls_pki::x509_certificate::{PrivateKey, X509Certificate, tls_provider};
+use crate::proxy::Peer;
+
+/// Node's `handshakeTimeout`: a client that never finishes is dropped after this long.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MtlsServerOptionsInput {
@@ -102,145 +133,17 @@ pub fn is_mtls_enabled(
         || tls_ca_path.is_some()
 }
 
-/// `createPublicKey(createPrivateKey(pem)).export({ type: "spki", format: "der" })`: the SPKI DER
-/// of a PEM private key's public half, or why the key is unusable.
-pub type PublicKeySpkiFn<'a> = &'a (dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync);
-
-/// The fields of a `NodeCrypto.X509Certificate` used here.
-struct X509Certificate {
-    fingerprint256: String,
-    public_key_spki: Vec<u8>,
-}
-
-/// A DER element: its tag, its content, its full bytes, and what follows it.
-type DerElement<'a> = (u8, &'a [u8], &'a [u8], &'a [u8]);
-
-/// Splits one DER element off `input`.
-fn der_element(input: &[u8]) -> Option<DerElement<'_>> {
-    let (&tag, rest) = input.split_first()?;
-    let (&first, rest) = rest.split_first()?;
-    let (length, rest) = if first < 0x80 {
-        (usize::from(first), rest)
-    } else {
-        let count = usize::from(first & 0x7f);
-        if count == 0 || count > 4 || rest.len() < count {
-            return None;
-        }
-        let (bytes, rest) = rest.split_at(count);
-        let length = bytes
-            .iter()
-            .fold(0usize, |length, byte| (length << 8) | usize::from(*byte));
-        // DER lengths use the shortest form.
-        if length < 0x80 || bytes[0] == 0 {
-            return None;
-        }
-        (length, rest)
-    };
-    if rest.len() < length {
-        return None;
-    }
-    let (content, after) = rest.split_at(length);
-    Some((tag, content, &input[..input.len() - after.len()], after))
-}
-
-fn der_sequence_content(input: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
-    let (tag, content, whole, rest) = der_element(input)?;
-    (tag == 0x30).then_some((content, whole, rest))
-}
-
-fn certificate_spki(der: &[u8]) -> Option<Vec<u8>> {
-    let (certificate, _, trailing) = der_sequence_content(der)?;
-    if !trailing.is_empty() {
-        return None;
-    }
-    let (mut tbs, _, signature_part) = der_sequence_content(certificate)?;
-    let (_, _, signature) = der_sequence_content(signature_part)?;
-    let (signature_tag, _, _, trailing) = der_element(signature)?;
-    if signature_tag != 0x03 || !trailing.is_empty() {
-        return None;
-    }
-    let (tag, _, _, rest) = der_element(tbs)?;
-    if tag == 0xa0 {
-        tbs = rest;
-    }
-    let (serial_tag, _, _, mut rest) = der_element(tbs)?;
-    if serial_tag != 0x02 {
-        return None;
-    }
-    // signature algorithm, issuer, validity, subject
-    for _ in 0..4 {
-        rest = der_sequence_content(rest)?.2;
-    }
-    let (_, spki, _) = der_sequence_content(rest)?;
-    Some(spki.to_vec())
-}
-
-fn base64_decode(text: &str) -> Option<Vec<u8>> {
-    let compact: Vec<u8> = text
-        .bytes()
-        .filter(|byte| !byte.is_ascii_whitespace())
-        .collect();
-    let data = compact
-        .strip_suffix(b"==")
-        .or_else(|| compact.strip_suffix(b"="))
-        .unwrap_or(&compact);
-    if !compact.len().is_multiple_of(4) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(data.len() * 3 / 4);
-    let (mut bits, mut count) = (0u32, 0u32);
-    for byte in data {
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        };
-        bits = ((bits << 6) | u32::from(value)) & 0xffff;
-        count += 6;
-        if count >= 8 {
-            count -= 8;
-            out.push(u8::try_from((bits >> count) & 0xff).ok()?);
-        }
-    }
-    Some(out)
-}
-
-/// `new NodeCrypto.X509Certificate(pem)`: the first certificate in the file.
-fn parse_x509_certificate(pem: &str) -> Result<X509Certificate, String> {
-    let parse = || {
-        let body = pem
-            .split_once("-----BEGIN CERTIFICATE-----")?
-            .1
-            .split_once("-----END CERTIFICATE-----")?
-            .0;
-        let der = base64_decode(body)?;
-        Some(X509Certificate {
-            public_key_spki: certificate_spki(&der)?,
-            fingerprint256: Sha256::digest(&der)
-                .iter()
-                .map(|byte| format!("{byte:02X}"))
-                .collect::<Vec<_>>()
-                .join(":"),
-        })
-    };
-    parse().ok_or_else(|| "The file does not hold a PEM certificate.".to_string())
-}
-
 fn custom_config(
     mtls_dir: &str,
     (cert_path, key_path, ca_path): (&str, &str, &str),
-    public_key_spki: PublicKeySpkiFn<'_>,
 ) -> Result<ResolvedMtlsServerConfig, String> {
     let read = |path: &str| std::fs::read_to_string(path).map_err(|error| error.to_string());
     let cert_pem = read(cert_path)?;
     let key_pem = read(key_path)?;
     let ca_pem = read(ca_path)?;
-    let server_x509 = parse_x509_certificate(&cert_pem)?;
-    let ca_x509 = parse_x509_certificate(&ca_pem)?;
-    if public_key_spki(&key_pem)? != server_x509.public_key_spki {
+    let server_x509 = X509Certificate::from_pem(&cert_pem)?;
+    let ca_x509 = X509Certificate::from_pem(&ca_pem)?;
+    if PrivateKey::from_pem(&key_pem)?.public_key_spki()? != server_x509.public_key_spki {
         return Err("--tls-key does not match the public key in --tls-cert.".to_string());
     }
     Ok(ResolvedMtlsServerConfig {
@@ -252,11 +155,11 @@ fn custom_config(
     })
 }
 
-/// `ensure_local_mtls_pki` is `ensureLocalMtlsPki`; its second argument is the extra SAN.
+/// `ensure_local_mtls_pki` is `ensureLocalMtlsPki`; its second argument is the extra SAN. The live one is
+/// `ensure_local_mtls_pki::ensure_for_server`.
 pub async fn resolve_mtls_server_config(
     input: &MtlsServerOptionsInput,
     ensure_local_mtls_pki: &EnsureMaterialsFn,
-    public_key_spki: PublicKeySpkiFn<'_>,
 ) -> Result<ResolvedMtlsServerConfig, ResolveMtlsServerConfigError> {
     let has_custom_any =
         input.cert_path.is_some() || input.key_path.is_some() || input.ca_path.is_some();
@@ -272,18 +175,15 @@ pub async fn resolve_mtls_server_config(
                 cause: None,
             }));
         };
-        return custom_config(
-            &input.mtls_dir,
-            (&cert_path, &key_path, &ca_path),
-            public_key_spki,
-        )
-        .map_err(|cause| {
-            ResolveMtlsServerConfigError::Config(MtlsConfigError {
-                detail: "Failed to read, parse, or match --tls-cert, --tls-key, and --tls-ca."
-                    .to_string(),
-                cause: Some(cause),
-            })
-        });
+        return custom_config(&input.mtls_dir, (&cert_path, &key_path, &ca_path)).map_err(
+            |cause| {
+                ResolveMtlsServerConfigError::Config(MtlsConfigError {
+                    detail: "Failed to read, parse, or match --tls-cert, --tls-key, and --tls-ca."
+                        .to_string(),
+                    cause: Some(cause),
+                })
+            },
+        );
     }
 
     let host = input.host.clone().filter(|host| !host.is_empty());
@@ -318,9 +218,6 @@ pub struct MtlsHttpsServer {
     on_revoked_client: Option<OnRevokedClient>,
 }
 
-/// The listener must reject unauthenticated peers during the TLS handshake with
-/// [`MtlsHttpsServer::https_options`], and drop the connection when
-/// [`MtlsHttpsServer::reject_if_revoked`] says so.
 pub fn create_mtls_https_server(
     resolved: ResolvedMtlsServerConfig,
     on_revoked_client: Option<OnRevokedClient>,
@@ -368,122 +265,308 @@ impl MtlsHttpsServer {
     }
 }
 
-/// `createLocalCliMtlsFetch`'s mTLS-authenticated client. Dropping it closes its connections.
-/// `None` when this machine has no local PKI. `generate`, `sign` and `now_ms` are what
-/// `issue_ephemeral_local_cli_client_cert` needs.
-pub fn create_local_cli_mtls_fetch<Generate, Sign>(
-    mtls_dir: &str,
-    generate: Generate,
-    sign: Sign,
-    now_ms: i64,
-) -> Result<Option<reqwest::Client>, reqwest::Error>
-where
-    Generate: FnOnce() -> (Vec<u8>, Vec<u8>, String),
-    Sign: FnOnce(&[u8]) -> Vec<u8>,
+impl MtlsHttpsServer {
+    /// The TLS 1.3 settings of the listener. Errors never quote the private key.
+    fn tls_config(&self) -> Result<ServerConfig, String> {
+        let options = self.https_options();
+        if !options.request_cert || !options.reject_unauthorized || options.min_version != "TLSv1.3"
+        {
+            return Err("mTLS must require a client certificate over TLS 1.3.".to_string());
+        }
+        let certificates = |pem: &str| {
+            CertificateDer::pem_slice_iter(pem.as_bytes())
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| "The mTLS certificates are not valid PEM.".to_string())
+        };
+        let mut roots = RootCertStore::empty();
+        for certificate in certificates(&options.ca)? {
+            roots.add(certificate).map_err(|error| error.to_string())?;
+        }
+        let key = PrivateKeyDer::from_pem_slice(options.key.as_bytes())
+            .map_err(|_| "The mTLS server key is not usable.".to_string())?;
+        let provider = Arc::new(tls_provider());
+        // Refuses an empty root store, and clients without a certificate.
+        let verifier =
+            WebPkiClientVerifier::builder_with_provider(Arc::new(roots), Arc::clone(&provider))
+                .build()
+                .map_err(|error| error.to_string())?;
+        let mut config = ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&version::TLS13])
+            .map_err(|error| error.to_string())?
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(certificates(&options.cert)?, key)
+            .map_err(|error| error.to_string())?;
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        // A resumed session would skip verifying the certificate again.
+        config.session_storage = Arc::new(NoServerSessionStorage {});
+        config.send_tls13_tickets = 0;
+        Ok(config)
+    }
+
+    /// Serves `app` over mTLS on `listener`. Handlers see the client's address as
+    /// `ConnectInfo<Peer>`. Fails before accepting anything when the TLS settings are unusable.
+    pub fn serve<L>(
+        self,
+        listener: L,
+        app: Router,
+    ) -> Result<impl Future<Output = io::Result<()>> + Send + 'static, String>
+    where
+        L: Listener<Addr = SocketAddr>,
+    {
+        let listener = MtlsListener {
+            inner: listener,
+            acceptor: TlsAcceptor::from(Arc::new(self.tls_config()?)),
+            server: Arc::new(self),
+            handshakes: JoinSet::new(),
+        };
+        let app = app
+            .layer(from_fn(reject_revoked_requests))
+            .into_make_service_with_connect_info::<MtlsConnection>();
+        Ok(axum::serve(listener, app).into_future())
+    }
+
+    /// [`Self::reject_if_revoked`] away from the async threads: it reads the registry from disk.
+    async fn rejects(self: &Arc<Self>, peer: Option<PeerCertificate>) -> bool {
+        let server = Arc::clone(self);
+        tokio::task::spawn_blocking(move || server.reject_if_revoked(peer.is_some(), peer.as_ref()))
+            .await
+            .unwrap_or(true)
+    }
+}
+
+/// One accepted connection: who is on it, and whether it was destroyed.
+#[derive(Clone)]
+struct MtlsConnection {
+    server: Arc<MtlsHttpsServer>,
+    address: SocketAddr,
+    peer: Option<PeerCertificate>,
+    destroyed: Arc<AtomicBool>,
+}
+
+impl<L: Listener<Addr = SocketAddr>> Connected<IncomingStream<'_, MtlsListener<L>>>
+    for MtlsConnection
 {
-    let Some(bundle) = issue_ephemeral_local_cli_client_cert(mtls_dir, generate, sign, now_ms)
+    fn connect_info(stream: IncomingStream<'_, MtlsListener<L>>) -> Self {
+        stream.io().connection.clone()
+    }
+}
+
+/// Runs before any handler, on every request of a kept-alive connection and on every upgrade.
+async fn reject_revoked_requests(
+    Extension(ConnectInfo(connection)): Extension<ConnectInfo<MtlsConnection>>,
+    mut request: Request,
+    next: Next,
+) -> Result<Response, Infallible> {
+    if connection.server.rejects(connection.peer).await {
+        // The response never leaves: the stream refuses the write, which closes the connection.
+        connection.destroyed.store(true, Ordering::Release);
+        return Ok(StatusCode::FORBIDDEN.into_response());
+    }
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(Peer(connection.address)));
+    Ok(next.run(request).await)
+}
+
+/// A TLS stream that `tlsSocket.destroy()` can cut.
+struct MtlsStream<S> {
+    tls: TlsStream<S>,
+    connection: MtlsConnection,
+}
+
+impl<S> MtlsStream<S> {
+    fn check_open(&self) -> io::Result<()> {
+        if self.connection.destroyed.load(Ordering::Acquire) {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
+        Ok(())
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for MtlsStream<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        self.check_open()?;
+        Pin::new(&mut self.tls).poll_read(context, buffer)
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for MtlsStream<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.check_open()?;
+        Pin::new(&mut self.tls).poll_write(context, bytes)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.check_open()?;
+        Pin::new(&mut self.tls).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.check_open()?;
+        Pin::new(&mut self.tls).poll_shutdown(context)
+    }
+}
+
+/// Accepts connections whose handshake succeeded and whose peer is not revoked. Handshakes run
+/// beside each other, so a slow one never holds up the next connection.
+struct MtlsListener<L: Listener> {
+    inner: L,
+    acceptor: TlsAcceptor,
+    server: Arc<MtlsHttpsServer>,
+    handshakes: JoinSet<Option<(MtlsStream<L::Io>, SocketAddr)>>,
+}
+
+impl<L: Listener<Addr = SocketAddr>> Listener for MtlsListener<L> {
+    type Io = MtlsStream<L::Io>;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            tokio::select! {
+                (stream, address) = self.inner.accept() => {
+                    let (acceptor, server) = (self.acceptor.clone(), Arc::clone(&self.server));
+                    self.handshakes.spawn(handshake(acceptor, server, stream, address));
+                }
+                Some(finished) = self.handshakes.join_next() => {
+                    if let Ok(Some(connection)) = finished {
+                        return connection;
+                    }
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> io::Result<Self::Addr> {
+        self.inner.local_addr()
+    }
+}
+
+/// `None` drops the connection: the handshake failed or timed out, or the peer is revoked.
+async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    acceptor: TlsAcceptor,
+    server: Arc<MtlsHttpsServer>,
+    stream: S,
+    address: SocketAddr,
+) -> Option<(MtlsStream<S>, SocketAddr)> {
+    let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream))
+        .await
+        .ok()?
+        .ok()?;
+    let peer = tls
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(<[_]>::first)
+        .and_then(|der| X509Certificate::from_der(der))
+        .map(|x509| PeerCertificate {
+            serial_number: Some(x509.serial_number),
+            fingerprint256: Some(x509.fingerprint256),
+        });
+    if server.rejects(peer.clone()).await {
+        return None;
+    }
+    let connection = MtlsConnection {
+        server,
+        address,
+        peer,
+        destroyed: Arc::default(),
+    };
+    Some((MtlsStream { tls, connection }, address))
+}
+
+/// `createLocalCliMtlsFetch`'s mTLS-authenticated client. Dropping it closes its connections.
+/// `None` when this machine has no local PKI.
+pub fn create_local_cli_mtls_fetch(mtls_dir: &str) -> Result<Option<reqwest::Client>, String> {
+    let generate: GenerateKeyPairFn = Arc::new(generate_ec_key_pair);
+    let Some(bundle) =
+        issue_ephemeral_local_cli_client_cert(mtls_dir, &generate, jiff::Timestamp::now())?
     else {
         return Ok(None);
     };
-    let identity =
-        reqwest::Identity::from_pem(format!("{}\n{}", bundle.cert_pem, bundle.key_pem).as_bytes())?;
-    let ca = reqwest::Certificate::from_pem(bundle.ca_cert_pem.as_bytes())?;
-    reqwest::Client::builder()
-        .use_rustls_tls()
-        // Only this machine's own CA vouches for the server.
-        .tls_built_in_root_certs(false)
-        .add_root_certificate(ca)
-        .identity(identity)
-        .min_tls_version(reqwest::tls::Version::TLS_1_3)
-        .http1_only()
-        // undici's Agent ignores proxy variables.
-        .no_proxy()
-        .build()
+    let build = || {
+        let identity = reqwest::Identity::from_pem(
+            format!("{}\n{}", bundle.cert_pem, bundle.key_pem).as_bytes(),
+        )?;
+        let ca = reqwest::Certificate::from_pem(bundle.ca_cert_pem.as_bytes())?;
+        reqwest::Client::builder()
+            .use_rustls_tls()
+            // Only this machine's own CA vouches for the server.
+            .tls_built_in_root_certs(false)
+            .add_root_certificate(ca)
+            .identity(identity)
+            .min_tls_version(reqwest::tls::Version::TLS_1_3)
+            .http1_only()
+            // undici's Agent ignores proxy variables.
+            .no_proxy()
+            .build()
+    };
+    build()
         .map(Some)
+        .map_err(|error: reqwest::Error| error.to_string())
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use std::path::Path;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicUsize;
 
-    use p256::ecdsa::signature::Signer;
-    use p256::ecdsa::{Signature, SigningKey};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_rustls::TlsConnector;
+    use tokio_rustls::rustls::pki_types::ServerName;
+    use tokio_rustls::rustls::{ClientConfig, ProtocolVersion, SupportedProtocolVersion};
 
     use super::*;
-    use crate::auth_mtls_pki::sign_x509_certificate::{
-        SignX509CertificateInput, sign_x509_certificate,
+    use crate::auth_mtls_pki::ensure_local_mtls_pki::{
+        EnsureLocalMtlsPkiHost, ensure_for_client, ensure_for_server,
     };
+    use crate::auth_mtls_pki::issue_mtls_client_certificate::{
+        IssueClientInput, IssueDeps, issue_mtls_client_certificate, revoke_mtls_client_certificate,
+    };
+    use crate::auth_mtls_pki::sign_x509_certificate::SignX509CertificateInput;
+    use crate::auth_mtls_pki::x509_certificate::sign_with_key;
     use crate::auth_mtls_pki::{
-        MtlsServerMaterials, OID_CLIENT_AUTH, OID_SERVER_AUTH, der_bit_string, der_explicit,
-        der_integer, der_octet_string, der_oid, der_sequence, der_to_pem, resolve_mtls_paths,
+        IssuedMtlsClientBundle, MtlsServerMaterials, OID_SERVER_AUTH, resolve_mtls_paths,
     };
 
-    const OID_EC_PUBLIC_KEY: &str = "1.2.840.10045.2.1";
-    const OID_P256: &str = "1.2.840.10045.3.1.7";
-
-    struct Key(SigningKey);
+    struct Key {
+        spki: Vec<u8>,
+        pem: String,
+    }
     impl Key {
-        fn new(seed: u8) -> Self {
-            Self(SigningKey::from_slice(&[seed; 32]).unwrap())
-        }
-        fn point(&self) -> Vec<u8> {
-            self.0
-                .verifying_key()
-                .to_encoded_point(false)
-                .as_bytes()
-                .to_vec()
-        }
-        fn algorithm() -> Vec<u8> {
-            der_sequence(&[der_oid(OID_EC_PUBLIC_KEY), der_oid(OID_P256)])
-        }
-        fn spki(&self) -> Vec<u8> {
-            der_sequence(&[Self::algorithm(), der_bit_string(&self.point(), 0)])
-        }
-        fn pem(&self) -> String {
-            let sec1 = der_sequence(&[
-                der_integer(1),
-                der_octet_string(&self.0.to_bytes()),
-                der_explicit(1, &der_bit_string(&self.point(), 0)),
-            ]);
-            der_to_pem(
-                "PRIVATE KEY",
-                &der_sequence(&[der_integer(0), Self::algorithm(), der_octet_string(&sec1)]),
-            )
-        }
-        fn sign(&self, data: &[u8]) -> Vec<u8> {
-            let signature: Signature = self.0.sign(data);
-            signature.to_der().as_bytes().to_vec()
+        fn new() -> Self {
+            let (_, spki, pem) = generate_ec_key_pair().unwrap();
+            Self { spki, pem }
         }
     }
 
     fn certificate(subject: &Key, issuer: &Key, is_ca: bool, usage: &str) -> String {
-        sign_x509_certificate(
+        sign_with_key(
             &SignX509CertificateInput {
                 subject_common_name: "Ortres Local CA",
                 issuer_common_name: "Ortres Local CA",
-                subject_spki_der: &subject.spki(),
-                issuer_public_key_spki_der: &issuer.spki(),
+                subject_spki_der: &subject.spki,
+                issuer_public_key_spki_der: &issuer.spki,
                 not_before: "2026-01-01T00:00:00Z".parse().unwrap(),
                 not_after: "2036-01-01T00:00:00Z".parse().unwrap(),
                 is_ca,
                 extended_key_usages: Some(&[usage]),
                 sans: None,
             },
-            |tbs| issuer.sign(tbs),
+            &PrivateKey::from_pem(&issuer.pem).ok().unwrap(),
         )
+        .unwrap()
         .pem
-    }
-
-    /// Derives the public half of the keys these tests write.
-    fn public_key_spki(pem: &str) -> Result<Vec<u8>, String> {
-        [1, 2, 3]
-            .map(Key::new)
-            .iter()
-            .find(|key| key.pem() == pem)
-            .map(Key::spki)
-            .ok_or_else(|| "unsupported key".to_string())
     }
 
     fn no_pki() -> EnsureMaterialsFn {
@@ -519,7 +602,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_partial_custom_tls_flag_sets_and_mismatched_pairs() {
         let dir = tempfile::tempdir().unwrap();
-        let (ca, server, client) = (Key::new(1), Key::new(2), Key::new(3));
+        let (ca, server, client) = (Key::new(), Key::new(), Key::new());
         let mut input = MtlsServerOptionsInput {
             enabled: true,
             mtls_dir: dir.path().to_string_lossy().into_owned(),
@@ -531,7 +614,7 @@ mod tests {
             ..MtlsServerOptionsInput::default()
         };
         let resolve = |input: MtlsServerOptionsInput| async move {
-            resolve_mtls_server_config(&input, &no_pki(), &public_key_spki).await
+            resolve_mtls_server_config(&input, &no_pki()).await
         };
         let detail_of = |result: Result<_, ResolveMtlsServerConfigError>| match result {
             Err(ResolveMtlsServerConfigError::Config(error)) => error,
@@ -554,7 +637,7 @@ mod tests {
         input.key_path = Some(String::new());
         assert_eq!(detail_of(resolve(input.clone()).await).cause, None);
 
-        input.key_path = write(dir.path(), "client-key.pem", &client.pem());
+        input.key_path = write(dir.path(), "client-key.pem", &client.pem);
         let mismatch = detail_of(resolve(input.clone()).await);
         assert_eq!(
             mismatch.cause.as_deref(),
@@ -564,10 +647,10 @@ mod tests {
         input.key_path = write(dir.path(), "bad-key.pem", "not a key");
         assert_eq!(
             detail_of(resolve(input.clone()).await).cause.as_deref(),
-            Some("unsupported key")
+            Some("The file does not hold a usable private key.")
         );
 
-        input.key_path = write(dir.path(), "server-key.pem", &server.pem());
+        input.key_path = write(dir.path(), "server-key.pem", &server.pem);
         let config = resolve(input.clone()).await.ok().unwrap();
         assert!(!config.is_managed_pki);
         assert_eq!(config.https_options.min_version, "TLSv1.3");
@@ -577,25 +660,6 @@ mod tests {
 
         input.cert_path = write(dir.path(), "server.pem", "not a certificate");
         assert!(detail_of(resolve(input).await).cause.is_some());
-    }
-
-    #[test]
-    fn truncated_certificates_are_rejected() {
-        let key = Key::new(1);
-        let pem = certificate(&key, &key, true, OID_SERVER_AUTH);
-        let der = base64_decode(
-            &pem.lines()
-                .filter(|l| !l.starts_with('-'))
-                .collect::<String>(),
-        )
-        .unwrap();
-        assert_eq!(certificate_spki(&der), Some(key.spki()));
-        for length in 0..der.len() {
-            assert_eq!(certificate_spki(&der[..length]), None);
-        }
-        let mut trailing = der;
-        trailing.push(0);
-        assert_eq!(certificate_spki(&trailing), None);
     }
 
     #[tokio::test]
@@ -626,7 +690,6 @@ mod tests {
                     ..MtlsServerOptionsInput::default()
                 },
                 &ensure,
-                &public_key_spki,
             )
             .await
             .ok()
@@ -686,26 +749,310 @@ mod tests {
         assert!(!custom.reject_if_revoked(true, Some(&peer)));
     }
 
-    #[test]
-    fn local_cli_fetch_needs_the_local_ca() {
+    fn pki_host() -> EnsureLocalMtlsPkiHost {
+        EnsureLocalMtlsPkiHost {
+            hostname: Arc::new(|| "test-host".to_string()),
+            network_interfaces: Arc::new(Vec::new),
+            ..EnsureLocalMtlsPkiHost::live()
+        }
+    }
+
+    async fn issue(mtls_dir: &str, label: &str) -> IssuedMtlsClientBundle {
+        issue_mtls_client_certificate(
+            &IssueDeps {
+                ensure_materials: ensure_for_client(pki_host()),
+                ..IssueDeps::live()
+            },
+            &IssueClientInput {
+                mtls_dir,
+                label,
+                ttl_ms: None,
+                out_dir: None,
+                environment_id: None,
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    fn revoke(mtls_dir: &str, client: &IssuedMtlsClientBundle) {
+        revoke_mtls_client_certificate(mtls_dir, &client.record.id, "2026-12-22T00:00:00.000Z")
+            .unwrap()
+            .unwrap();
+    }
+
+    /// A running server over a fresh local PKI.
+    struct Live {
+        dir: tempfile::TempDir,
+        port: u16,
+        options: HttpsServerOptions,
+        handled: Arc<AtomicUsize>,
+        revoked: Arc<Mutex<Vec<String>>>,
+        serving: tokio::task::JoinHandle<io::Result<()>>,
+    }
+
+    impl Drop for Live {
+        fn drop(&mut self) {
+            self.serving.abort();
+        }
+    }
+
+    impl Live {
+        async fn start() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let config = resolve_mtls_server_config(
+                &MtlsServerOptionsInput {
+                    enabled: true,
+                    mtls_dir: dir.path().to_string_lossy().into_owned(),
+                    host: Some("127.0.0.1".into()),
+                    ..MtlsServerOptionsInput::default()
+                },
+                &ensure_for_server(pki_host()),
+            )
+            .await
+            .ok()
+            .unwrap();
+            let options = config.https_options.clone();
+            let revoked: Arc<Mutex<Vec<String>>> = Arc::default();
+            let sink = Arc::clone(&revoked);
+            let server = create_mtls_https_server(
+                config,
+                Some(Box::new(move |peer| {
+                    sink.lock().unwrap().extend(peer.fingerprint256.clone());
+                })),
+            );
+            let handled: Arc<AtomicUsize> = Arc::default();
+            let count = Arc::clone(&handled);
+            let app = Router::new().fallback(move |ConnectInfo(Peer(peer)): ConnectInfo<Peer>| {
+                count.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    assert!(peer.ip().is_loopback());
+                    "ok"
+                }
+            });
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let serving = tokio::spawn(server.serve(listener, app).unwrap());
+            Self {
+                dir,
+                port,
+                options,
+                handled,
+                revoked,
+                serving,
+            }
+        }
+
+        fn mtls_dir(&self) -> String {
+            self.dir.path().to_string_lossy().into_owned()
+        }
+
+        fn handled(&self) -> usize {
+            self.handled.load(Ordering::SeqCst)
+        }
+
+        /// `httpsGet`'s connection: trusts this server's CA and presents `identity`.
+        async fn connect(
+            &self,
+            identity: Option<(&str, &str)>,
+            version: &'static SupportedProtocolVersion,
+        ) -> io::Result<tokio_rustls::client::TlsStream<TcpStream>> {
+            let mut roots = RootCertStore::empty();
+            roots
+                .add(CertificateDer::from_pem_slice(self.options.ca.as_bytes()).unwrap())
+                .unwrap();
+            let builder = ClientConfig::builder_with_provider(Arc::new(tls_provider()))
+                .with_protocol_versions(&[version])
+                .unwrap()
+                .with_root_certificates(roots);
+            let config = match identity {
+                Some((cert, key)) => builder
+                    .with_client_auth_cert(
+                        vec![CertificateDer::from_pem_slice(cert.as_bytes()).unwrap()],
+                        PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap(),
+                    )
+                    .unwrap(),
+                None => builder.with_no_client_auth(),
+            };
+            let tcp = TcpStream::connect(("127.0.0.1", self.port)).await?;
+            TlsConnector::from(Arc::new(config))
+                .connect(ServerName::try_from("127.0.0.1").unwrap(), tcp)
+                .await
+        }
+
+        /// One `GET /ping` on a new connection.
+        async fn get(&self, identity: Option<(&str, &str)>) -> io::Result<String> {
+            let mut stream = self.connect(identity, &version::TLS13).await?;
+            assert_eq!(
+                stream.get_ref().1.protocol_version(),
+                Some(ProtocolVersion::TLSv1_3)
+            );
+            request(&mut stream, "").await
+        }
+    }
+
+    /// Sends a request and reads one response; a closed connection is an error.
+    async fn request<S: AsyncRead + AsyncWrite + Unpin>(
+        stream: &mut S,
+        headers: &str,
+    ) -> io::Result<String> {
+        stream
+            .write_all(format!("GET /ping HTTP/1.1\r\nhost: x\r\n{headers}\r\n").as_bytes())
+            .await?;
+        stream.flush().await?;
+        let mut response = Vec::new();
+        while !response.ends_with(b"\r\n\r\nok") {
+            if stream.read_buf(&mut response).await? == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    String::from_utf8_lossy(&response).into_owned(),
+                ));
+            }
+        }
+        Ok(String::from_utf8(response).unwrap())
+    }
+
+    fn identity(client: &IssuedMtlsClientBundle) -> Option<(&str, &str)> {
+        Some((&client.cert_pem, &client.key_pem))
+    }
+
+    // TS: "enforces TLS 1.3 mutual authentication and immediately rejects revoked or untrusted
+    // clients"
+    #[tokio::test]
+    async fn enforces_mutual_authentication_and_rejects_revoked_or_untrusted_clients() {
+        let live = Live::start().await;
+        let mtls_dir = live.mtls_dir();
+        let other = tempfile::tempdir().unwrap();
+        let valid = issue(&mtls_dir, "trusted-device").await;
+        let foreign = issue(&other.path().to_string_lossy(), "foreign-device").await;
+
+        // 1. Valid CA-signed client succeeds over TLS 1.3.
+        let ok = live.get(identity(&valid)).await.unwrap();
+        assert!(ok.starts_with("HTTP/1.1 200 OK\r\n"), "{ok}");
+
+        // 2. Client with no certificate is rejected at TLS handshake.
+        assert!(live.get(None).await.is_err());
+        // 3. Client signed by a different CA is rejected at TLS handshake.
+        assert!(live.get(identity(&foreign)).await.is_err());
+
+        // 4. Local CLI ephemeral client fetch authenticates cleanly.
+        let cli = create_local_cli_mtls_fetch(&mtls_dir).unwrap().unwrap();
+        let response = cli
+            .get(format!("https://127.0.0.1:{}/ping", live.port))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.text().await.unwrap(), "ok");
+
+        // 5. The server certificate (EKU=serverAuth only) as a client cert is rejected.
+        let server_identity = Some((live.options.cert.as_str(), live.options.key.as_str()));
+        assert!(live.get(server_identity).await.is_err());
+        assert_eq!(live.handled(), 2);
+
+        // 6. Revoking the trusted client immediately drops subsequent connections.
+        revoke(&mtls_dir, &valid);
+        assert!(live.get(identity(&valid)).await.is_err());
+        assert!(
+            live.revoked
+                .lock()
+                .unwrap()
+                .contains(&valid.record.fingerprint256)
+        );
+        assert_eq!(live.handled(), 2);
+
+        // 7. A corrupted clients.json registry fails closed instead of allowing connections.
+        let second = issue(&mtls_dir, "second-device").await;
+        assert!(live.get(identity(&second)).await.is_ok());
+        std::fs::write(
+            resolve_mtls_paths(&mtls_dir).registry_path,
+            "{corrupted-json",
+        )
+        .unwrap();
+        assert!(live.get(identity(&second)).await.is_err());
+        assert_eq!(live.handled(), 3);
+    }
+
+    #[tokio::test]
+    async fn revoking_reaches_requests_and_upgrades_on_open_connections() {
+        let live = Live::start().await;
+        let client = issue(&live.mtls_dir(), "device").await;
+        let mut plain = live
+            .connect(identity(&client), &version::TLS13)
+            .await
+            .unwrap();
+        let mut upgrading = live
+            .connect(identity(&client), &version::TLS13)
+            .await
+            .unwrap();
+        for stream in [&mut plain, &mut upgrading] {
+            assert!(request(stream, "").await.is_ok());
+            assert!(request(stream, "").await.is_ok());
+        }
+        assert_eq!(live.handled(), 4);
+
+        revoke(&live.mtls_dir(), &client);
+        let websocket = "connection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+        for (stream, headers) in [(&mut plain, ""), (&mut upgrading, websocket)] {
+            let error = request(stream, headers).await.unwrap_err().to_string();
+            assert!(!error.contains("HTTP/1.1"), "nothing is answered: {error}");
+        }
+        assert_eq!(live.handled(), 4);
+        assert_eq!(live.revoked.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn stalled_and_broken_handshakes_do_not_block_other_clients() {
+        let live = Live::start().await;
+        let client = issue(&live.mtls_dir(), "device").await;
+        let _silent = TcpStream::connect(("127.0.0.1", live.port)).await.unwrap();
+        let mut broken = TcpStream::connect(("127.0.0.1", live.port)).await.unwrap();
+        broken.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+        assert!(live.get(identity(&client)).await.is_ok());
+        assert_eq!(live.handled(), 1);
+    }
+
+    #[tokio::test]
+    async fn older_tls_is_refused() {
+        let live = Live::start().await;
+        let client = issue(&live.mtls_dir(), "device").await;
+        assert!(
+            live.connect(identity(&client), &version::TLS12)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn unusable_tls_settings_stop_the_server_before_it_accepts() {
+        let live = Live::start().await;
+        let error_of = async |change: fn(&mut HttpsServerOptions)| {
+            let mut config = resolved("/mtls", true);
+            config.https_options = live.options.clone();
+            change(&mut config.https_options);
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            create_mtls_https_server(config, None)
+                .serve(listener, Router::new())
+                .err()
+        };
+        assert_eq!(error_of(|_| ()).await, None);
+        assert!(error_of(|o| o.ca = String::new()).await.is_some());
+        assert!(error_of(|o| o.cert = String::new()).await.is_some());
+        assert!(error_of(|o| o.request_cert = false).await.is_some());
+        assert!(error_of(|o| o.reject_unauthorized = false).await.is_some());
+        assert!(error_of(|o| o.min_version = "TLSv1.2").await.is_some());
+        let bad_key = error_of(|o| o.key = "secret".into()).await.unwrap();
+        assert!(!bad_key.contains("secret"));
+        // A key of another certificate.
+        assert!(error_of(|o| o.key = Key::new().pem).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn local_cli_fetch_needs_the_local_ca() {
         let dir = tempfile::tempdir().unwrap();
         let mtls_dir = dir.path().to_string_lossy().into_owned();
-        let (ca, client) = (Key::new(1), Key::new(3));
-        let create = || {
-            create_local_cli_mtls_fetch(
-                &mtls_dir,
-                || (vec![], client.spki(), client.pem()),
-                |tbs| ca.sign(tbs),
-                1_780_000_000_000,
-            )
-        };
-        assert!(create().unwrap().is_none());
-        write(
-            dir.path(),
-            "ca-cert.pem",
-            &certificate(&ca, &ca, true, OID_CLIENT_AUTH),
-        );
-        write(dir.path(), "ca-key.pem", &ca.pem());
-        assert!(create().unwrap().is_some());
+        assert!(create_local_cli_mtls_fetch(&mtls_dir).unwrap().is_none());
+        issue(&mtls_dir, "device").await;
+        assert!(create_local_cli_mtls_fetch(&mtls_dir).unwrap().is_some());
     }
 }

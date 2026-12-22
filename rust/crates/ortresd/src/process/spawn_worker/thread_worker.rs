@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Map, Value, json};
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
@@ -107,17 +107,18 @@ fn run(
     on(WorkerEvent::Exit);
 }
 
-enum StdinRequest {
+enum WriteRequest {
     Write(Vec<u8>),
     End,
 }
 
 /// What the thread keeps of a child until its `close`.
 struct RunningChild {
-    stdin: Option<mpsc::UnboundedSender<StdinRequest>>,
+    /// By descriptor: stdin, and every pipe from 3 up.
+    writers: HashMap<i64, mpsc::UnboundedSender<WriteRequest>>,
     kills: mpsc::UnboundedSender<String>,
-    paused: [watch::Sender<bool>; 3],
-    destroyed: [watch::Sender<bool>; 3],
+    paused: Vec<watch::Sender<bool>>,
+    destroyed: Vec<watch::Sender<bool>>,
 }
 
 fn handle(
@@ -138,7 +139,9 @@ fn handle(
         } => {
             let empty = Map::new();
             let options = options.as_object().unwrap_or(&empty);
-            let launched = locked(spawn_lock, thread_id, || launch(&command, &args, options));
+            let launched = locked(spawn_lock, thread_id, || {
+                launch(&command, &args, options, add_extra_pipes)
+            });
             match launched {
                 Ok(child) => {
                     children.insert(id, supervise(id, child, on, closed));
@@ -150,10 +153,9 @@ fn handle(
             let written = match children.get(&id) {
                 None => Err("write after exit"),
                 Some(child) => child
-                    .stdin
-                    .as_ref()
-                    .filter(|_| fd == 0)
-                    .and_then(|stdin| stdin.send(StdinRequest::Write(data)).ok())
+                    .writers
+                    .get(&fd)
+                    .and_then(|writer| writer.send(WriteRequest::Write(data)).ok())
                     .ok_or("write after end"),
             };
             if let Err(message) = written {
@@ -167,9 +169,8 @@ fn handle(
         ToWorker::End { id, fd } => {
             let ending = children
                 .get(&id)
-                .and_then(|child| child.stdin.as_ref())
-                .filter(|_| fd == 0)
-                .is_some_and(|stdin| stdin.send(StdinRequest::End).is_ok());
+                .and_then(|child| child.writers.get(&fd))
+                .is_some_and(|writer| writer.send(WriteRequest::End).is_ok());
             if !ending {
                 post(FromWorker::Finished { id, fd });
             }
@@ -196,7 +197,7 @@ fn stream_of(
     children: &HashMap<i64, RunningChild>,
     id: i64,
     fd: i64,
-    streams: impl Fn(&RunningChild) -> &[watch::Sender<bool>; 3],
+    streams: impl Fn(&RunningChild) -> &[watch::Sender<bool>],
 ) -> Option<&watch::Sender<bool>> {
     streams(children.get(&id)?).get(usize::try_from(fd).ok()?)
 }
@@ -247,20 +248,82 @@ fn stdio_of(kind: &Value) -> Stdio {
     }
 }
 
-/// `child_process.spawn` for the options its callers here pass.
-fn launch(
+/// A child's pipe at descriptor 3 or above, which carries both directions.
+struct ExtraPipe {
+    fd: usize,
+    reader: Box<dyn AsyncRead + Send + Unpin>,
+    writer: Box<dyn AsyncWrite + Send + Unpin>,
+}
+
+/// As libuv does, a socket pair for each: the child gets one end as its descriptor.
+#[cfg(unix)]
+pub(crate) fn pair_extra_fds(
+    process: &mut Command,
+    fds: &[usize],
+) -> io::Result<Vec<(usize, std::os::unix::net::UnixStream)>> {
+    use command_fds::{CommandFdExt as _, FdMapping};
+
+    let mut mappings = Vec::new();
+    let mut extra = Vec::new();
+    for &fd in fds {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
+        mappings.push(FdMapping {
+            parent_fd: theirs.into(),
+            child_fd: i32::try_from(fd).map_err(io::Error::other)?,
+        });
+        extra.push((fd, ours));
+    }
+    if !mappings.is_empty() {
+        process.fd_mappings(mappings).map_err(io::Error::other)?;
+    }
+    Ok(extra)
+}
+
+#[cfg(unix)]
+fn add_extra_pipes(process: &mut Command, fds: &[usize]) -> io::Result<Vec<ExtraPipe>> {
+    pair_extra_fds(process, fds)?
+        .into_iter()
+        .map(|(fd, stream)| {
+            stream.set_nonblocking(true)?;
+            let (reader, writer) = tokio::net::UnixStream::from_std(stream)?.into_split();
+            Ok(ExtraPipe {
+                fd,
+                reader: Box::new(reader),
+                writer: Box::new(writer),
+            })
+        })
+        .collect()
+}
+
+/// Windows passes no descriptors above stderr to a child here; `launch` refuses them.
+#[cfg(not(unix))]
+fn add_extra_pipes(_: &mut Command, _: &[usize]) -> io::Result<Vec<ExtraPipe>> {
+    Ok(Vec::new())
+}
+
+/// `child_process.spawn` for the options its callers here pass. `add_pipes` connects the
+/// descriptors from 3 up that `options.stdio` pipes.
+pub(crate) fn launch<Pipes>(
     command: &str,
     args: &[String],
     options: &Map<String, Value>,
-) -> Result<Child, SerializedError> {
+    add_pipes: impl FnOnce(&mut Command, &[usize]) -> io::Result<Pipes>,
+) -> Result<(Child, Pipes), SerializedError> {
     let is_set = |name: &str| options.get(name).and_then(Value::as_bool) == Some(true);
     let stdio = options.get("stdio").and_then(Value::as_array);
-    if stdio.is_some_and(|stdio| stdio.iter().skip(3).any(|kind| kind != "ignore")) {
-        // Handing a child a fourth descriptor needs `unsafe`, which this workspace forbids.
-        return Err(coded_error(
-            &format!("spawn {command} ENOTSUP: only stdin, stdout and stderr can be piped"),
-            "ENOTSUP",
-        ));
+    let mut extra_fds = Vec::new();
+    for (fd, kind) in stdio.into_iter().flatten().enumerate().skip(3) {
+        match kind.as_str() {
+            // Node leaves such a descriptor closed.
+            Some("ignore") => {}
+            Some("pipe" | "overlapped") if cfg!(unix) => extra_fds.push(fd),
+            _ => {
+                return Err(coded_error(
+                    &format!("spawn {command} ENOTSUP: descriptor {fd} cannot be passed on"),
+                    "ENOTSUP",
+                ));
+            }
+        }
     }
     let mut process = command_line(
         command,
@@ -304,8 +367,8 @@ fn launch(
         }
         process.creation_flags(flags);
     }
-    process
-        .spawn()
+    add_pipes(&mut process, &extra_fds)
+        .and_then(|pipes| Ok((process.spawn()?, pipes)))
         .map_err(|error| launch_error(command, args, &error))
 }
 
@@ -349,24 +412,28 @@ fn command_line(command: &str, args: &[String], shell: Option<&Value>, verbatim:
 
 fn supervise(
     id: i64,
-    mut child: Child,
+    (mut child, extra): (Child, Vec<ExtraPipe>),
     on: &OnWorkerEvent,
     closed: &mpsc::UnboundedSender<i64>,
 ) -> RunningChild {
-    let paused: [watch::Sender<bool>; 3] = std::array::from_fn(|_| watch::Sender::new(false));
-    let destroyed: [watch::Sender<bool>; 3] = std::array::from_fn(|_| watch::Sender::new(false));
+    let streams = extra.last().map_or(3, |pipe| pipe.fd + 1);
+    let flags = || (0..streams).map(|_| watch::Sender::new(false)).collect();
+    let paused: Vec<watch::Sender<bool>> = flags();
+    let destroyed: Vec<watch::Sender<bool>> = flags();
     let (kills, killed) = mpsc::unbounded_channel();
     // Posted before the streams start, so no output comes ahead of it.
     on(WorkerEvent::Message(FromWorker::Spawn {
         id,
         pid: child.id().map(i64::from),
     }));
-    let stdin = child.stdin.take().map(|stdin| {
+    let mut writers = HashMap::new();
+    if let Some(stdin) = child.stdin.take() {
         let (writes, requests) = mpsc::unbounded_channel();
         let destroyed = destroyed[0].subscribe();
-        tokio::spawn(write_stdin(id, stdin, requests, destroyed, Arc::clone(on)));
-        writes
-    });
+        let on = Arc::clone(on);
+        tokio::spawn(write_input(id, 0, stdin, requests, destroyed, on));
+        writers.insert(0, writes);
+    }
     let mut readers = JoinSet::new();
     if let Some(stdout) = child.stdout.take() {
         let (paused, destroyed) = (paused[1].subscribe(), destroyed[1].subscribe());
@@ -390,6 +457,27 @@ fn supervise(
             Arc::clone(on),
         ));
     }
+    for ExtraPipe { fd, reader, writer } in extra {
+        let (writes, requests) = mpsc::unbounded_channel();
+        let (paused, read_destroyed) = (paused[fd].subscribe(), destroyed[fd].subscribe());
+        let write_destroyed = destroyed[fd].subscribe();
+        let fd = i64::try_from(fd).unwrap_or(i64::MAX);
+        let (read_on, write_on) = (Arc::clone(on), Arc::clone(on));
+        tokio::spawn(write_input(
+            id,
+            fd,
+            writer,
+            requests,
+            write_destroyed,
+            write_on,
+        ));
+        writers.insert(fd, writes.clone());
+        readers.spawn(async move {
+            read_output(id, fd, reader, paused, read_destroyed, read_on).await;
+            // A Node socket ends its own side once the other side has ended.
+            let _ = writes.send(WriteRequest::End);
+        });
+    }
     let (on, closed, stdin_destroyed) = (Arc::clone(on), closed.clone(), destroyed[0].clone());
     tokio::spawn(async move {
         let (code, signal) = wait_or_kill(child, killed).await;
@@ -401,22 +489,23 @@ fn supervise(
         let _ = closed.send(id);
     });
     RunningChild {
-        stdin,
+        writers,
         kills,
         paused,
         destroyed,
     }
 }
 
-async fn write_stdin(
+async fn write_input(
     id: i64,
-    mut stdin: ChildStdin,
-    mut requests: mpsc::UnboundedReceiver<StdinRequest>,
+    fd: i64,
+    mut input: impl AsyncWrite + Unpin,
+    mut requests: mpsc::UnboundedReceiver<WriteRequest>,
     mut destroyed: watch::Receiver<bool>,
     on: OnWorkerEvent,
 ) {
     let post = |message| on(WorkerEvent::Message(message));
-    let written = |error| FromWorker::Written { id, fd: 0, error };
+    let written = |error| FromWorker::Written { id, fd, error };
     let is_destroyed = async {
         let _ = destroyed.wait_for(|destroyed| *destroyed).await;
     };
@@ -427,11 +516,11 @@ async fn write_stdin(
             () = &mut is_destroyed => break,
             request = requests.recv() => request,
         };
-        let Some(StdinRequest::Write(data)) = request else {
-            let _ = stdin.shutdown().await;
-            drop(stdin);
+        let Some(WriteRequest::Write(data)) = request else {
+            let _ = input.shutdown().await;
+            drop(input);
             if request.is_some() {
-                post(FromWorker::Finished { id, fd: 0 });
+                post(FromWorker::Finished { id, fd });
             }
             return;
         };
@@ -439,24 +528,24 @@ async fn write_stdin(
             biased;
             () = &mut is_destroyed => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
             result = async {
-                stdin.write_all(&data).await?;
-                stdin.flush().await
+                input.write_all(&data).await?;
+                input.flush().await
             } => result,
         };
         if let Err(error) = result {
             let error = stdio_error(&error, "write");
             post(written(Some(error.clone())));
-            post(FromWorker::StreamError { id, fd: 0, error });
+            post(FromWorker::StreamError { id, fd, error });
             break;
         }
         post(written(None));
     }
-    drop(stdin);
+    drop(input);
     requests.close();
     while let Some(request) = requests.recv().await {
         post(match request {
-            StdinRequest::Write(_) => written(Some(coded_error("write after end", "EPIPE"))),
-            StdinRequest::End => FromWorker::Finished { id, fd: 0 },
+            WriteRequest::Write(_) => written(Some(coded_error("write after end", "EPIPE"))),
+            WriteRequest::End => FromWorker::Finished { id, fd },
         });
     }
 }

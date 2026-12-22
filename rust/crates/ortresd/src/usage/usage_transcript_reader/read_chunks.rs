@@ -1,8 +1,12 @@
 #![allow(dead_code)]
 //! Port of `apps/server/src/usage/usageTranscriptReader.ts` lines 305–481.
 //!
-//! No Rust crate here decodes zstd, so a `.jsonl.zst` file is handed back to Node.
+//! A `.jsonl.zst` file is decoded as it is read, one chunk at a time, so its decoded size never
+//! has to fit in memory. A line in it is held to the same threshold as in a plain file.
 
+use std::io::{BufReader, Read};
+
+use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
 use serde_json::Value;
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
@@ -170,6 +174,71 @@ impl<State> LineReader<'_, State> {
     }
 }
 
+/// Node's `ZSTD_d_windowLogMax`: a frame asking for a larger window is refused before allocating.
+const MAX_WINDOW_BYTES: u64 = 1 << 27;
+
+type ZstdFrame = StreamingDecoder<BufReader<std::fs::File>, FrameDecoder>;
+
+/// `handle.createReadStream().compose(NodeZlib.createZstdDecompress())`.
+///
+/// Holds one frame, as Node's stream does: bytes after it are an error, and so are a cut-off frame
+/// and a wrong checksum.
+struct ZstdDecompress(Option<Box<ZstdFrame>>);
+
+impl ZstdDecompress {
+    async fn open(file_path: &str) -> std::io::Result<Self> {
+        let file_path = file_path.to_string();
+        blocking(move || {
+            let source =
+                BufReader::with_capacity(READ_CHUNK_BYTES, std::fs::File::open(file_path)?);
+            StreamingDecoder::new_with_max_window_size(source, MAX_WINDOW_BYTES)
+                .map(|frame| Self(Some(Box::new(frame))))
+                .map_err(std::io::Error::other)
+        })
+        .await
+    }
+
+    /// Fills `buffer` as far as the file goes; 0 is its end.
+    async fn read(&mut self, buffer: &mut Vec<u8>) -> std::io::Result<usize> {
+        let Some(mut frame) = self.0.take() else {
+            return Ok(0);
+        };
+        let mut chunk = std::mem::take(buffer);
+        let (frame, chunk, filled) = blocking(move || {
+            let mut filled = 0;
+            while let Some(rest) = chunk.get_mut(filled..).filter(|rest| !rest.is_empty()) {
+                let bytes_read = frame.read(rest)?;
+                if bytes_read == 0 {
+                    break;
+                }
+                filled += bytes_read;
+            }
+            if filled == 0 {
+                // The decoder only computes the checksum; comparing it is up to its caller.
+                let stored = frame.decoder.get_checksum_from_data();
+                let is_wrong =
+                    stored.is_some() && stored != frame.decoder.get_calculated_checksum();
+                if is_wrong || frame.get_mut().read(&mut [0])? != 0 {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+            }
+            Ok((frame, chunk, filled))
+        })
+        .await?;
+        *buffer = chunk;
+        self.0 = Some(frame);
+        Ok(filled)
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> std::io::Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(std::io::Error::other)?
+}
+
 /// `readTranscriptRecords`. `streaming_threshold_bytes` is `STREAMING_THRESHOLD_BYTES` by default.
 ///
 /// The future is not `Send`: run it on the thread that polls it.
@@ -181,15 +250,21 @@ pub async fn read_transcript_records<State: Default>(
 ) -> Result<TranscriptParseResult, ReadTranscriptFailure> {
     let unreadable = |_| ReadTranscriptFailure::Unreadable;
     let mut handle = File::open(file_path).await.map_err(unreadable)?;
-    if file_path.ends_with(".jsonl.zst") {
-        return Err(ReadTranscriptFailure::HandBack);
-    }
+    let mut compressed = if file_path.ends_with(".jsonl.zst") {
+        Some(ZstdDecompress::open(file_path).await.map_err(unreadable)?)
+    } else {
+        None
+    };
 
     let codec = format.state.as_ref();
     let mut state = codec.map_or_else(State::default, |codec| (codec.initial)());
     let mut resumed = false;
     let mut start = 0;
-    if let Some(position) = resume_from.filter(|position| position.resume_offset > 0) {
+    // Compressed snapshots cache a full parse; decoded byte offsets cannot resume the compressed
+    // input.
+    if let Some(position) =
+        resume_from.filter(|position| compressed.is_none() && position.resume_offset > 0)
+    {
         let saved_state = codec
             .filter(|_| !position.state.is_null())
             .and_then(|codec| (codec.decode)(&position.state));
@@ -217,7 +292,11 @@ pub async fn read_transcript_records<State: Default>(
         .await
         .map_err(unreadable)?;
     loop {
-        let bytes_read = handle.read(&mut buffer).await.map_err(unreadable)?;
+        let bytes_read = match &mut compressed {
+            Some(compressed) => compressed.read(&mut buffer).await,
+            None => handle.read(&mut buffer).await,
+        }
+        .map_err(unreadable)?;
         if bytes_read == 0 {
             break;
         }
@@ -248,6 +327,9 @@ pub async fn read_transcript_records<State: Default>(
     let mut tail_records = Vec::new();
     lines.finish(&mut state, &mut tail_records)?;
 
+    if compressed.is_some() {
+        resume_offset = 0;
+    }
     let guard_length = GUARD_LENGTH.min(resume_offset);
     let mut guard_hash = 0;
     if guard_length > 0 {
@@ -509,21 +591,140 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn hands_back_compressed_files_and_reports_missing_ones() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.jsonl.zst");
-        let path = path.to_str().unwrap();
-        assert_eq!(
-            read_transcript_records(path, &claude(), None, None).await,
-            Err(ReadTranscriptFailure::Unreadable)
-        );
-        std::fs::write(path, "x").unwrap();
-        assert_eq!(
-            read_transcript_records(path, &claude(), None, None).await,
-            Err(ReadTranscriptFailure::HandBack)
-        );
+    fn zstd(content: impl AsRef<[u8]>) -> Vec<u8> {
+        ruzstd::encoding::compress_to_vec(
+            content.as_ref(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        )
+    }
 
+    // TS: "matches plain Codex records and unfinished tails through long lines ($parser)"
+    #[tokio::test]
+    async fn matches_plain_codex_records_and_unfinished_tails_through_long_lines() {
+        let padding = serde_json::to_string(&"日本語 é".repeat(128 * 1024)).unwrap();
+        let content = [
+            codex_meta_line(),
+            codex_model_line("gpt-6-astra"),
+            codex_tier_line("ultrafast"),
+            codex_usage_line(9, 5).replace(
+                "\"payload\":",
+                &format!("\"padding\":{padding},\"payload\":"),
+            ),
+            codex_usage_line(13, 6)
+                .replace("\"output_tokens\":13", "\"output_tokens\":\"invalid\""),
+            codex_usage_line(21, 8).trim_end().to_string(),
+        ]
+        .concat();
+        for threshold in [None, Some(1024)] {
+            let dir = tempfile::tempdir().unwrap();
+            let plain = dir
+                .path()
+                .join("rollout.jsonl")
+                .to_str()
+                .unwrap()
+                .to_string();
+            let compressed = format!("{plain}.zst");
+            std::fs::write(&plain, &content).unwrap();
+            std::fs::write(&compressed, zstd(&content)).unwrap();
+
+            let expected = read_transcript_records(&plain, &codex(), None, threshold)
+                .await
+                .unwrap();
+            let actual = read_transcript_records(&compressed, &codex(), None, threshold)
+                .await
+                .unwrap();
+            assert_eq!(expected.records.len(), 1);
+            assert_eq!(expected.tail_records.len(), 1);
+            assert_eq!(actual.records, expected.records);
+            assert_eq!(actual.tail_records, expected.tail_records);
+            assert_eq!(expected.malformed_records.len(), 1);
+            assert_eq!(actual.malformed_records, expected.malformed_records);
+            assert_eq!(speeds(&actual.records), ["ultrafast"]);
+            assert!(!actual.resumed);
+            assert_eq!(actual.position.resume_offset, 0);
+            assert_eq!(actual.position.guard_length, 0);
+        }
+    }
+
+    // TS: "ignores a prior resume position and rereads compressed rollouts from their start"
+    #[tokio::test]
+    async fn rereads_compressed_rollouts_from_their_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir
+            .path()
+            .join("rollout.jsonl")
+            .to_str()
+            .unwrap()
+            .to_string();
+        let content = [
+            codex_meta_line(),
+            codex_model_line("gpt-6-astra"),
+            codex_usage_line(9, 5),
+        ]
+        .concat();
+        std::fs::write(&plain, &content).unwrap();
+        let first = read_transcript_records(&plain, &codex(), None, None)
+            .await
+            .unwrap();
+
+        let compressed = format!("{plain}.zst");
+        std::fs::write(&compressed, zstd(content + &codex_usage_line(21, 8))).unwrap();
+        let actual = read_transcript_records(&compressed, &codex(), Some(&first.position), None)
+            .await
+            .unwrap();
+        assert!(!actual.resumed);
+        assert_eq!(output_tokens(&actual.records), [9, 21]);
+        let repeated = read_transcript_records(&compressed, &codex(), Some(&actual.position), None)
+            .await
+            .unwrap();
+        assert!(!repeated.resumed);
+        assert_eq!(repeated.records, actual.records);
+    }
+
+    // TS: "returns null for zstd decoder errors rather than caching an empty parse"
+    #[tokio::test]
+    async fn zstd_decoder_errors_are_unreadable_rather_than_an_empty_parse() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("corrupt.jsonl.zst");
+        let path = path.to_str().unwrap();
+        let frame = zstd(claude_line(1, 5));
+        // Bit 2 of the frame header descriptor: the last 4 bytes are the content's checksum.
+        assert_eq!(frame[4] & 4, 4);
+        let mut wrong_checksum = frame.clone();
+        *wrong_checksum.last_mut().unwrap() ^= 1;
+        // A frame header that asks for a 2 GB window.
+        let bomb = [0x28, 0xb5, 0x2f, 0xfd, 0x00, 21 << 3, 0x01, 0x00, 0x00];
+        for content in [
+            b"not a zstd frame".as_slice(),
+            b"",
+            &frame[..frame.len() - 2],
+            &[frame.as_slice(), b"more"].concat(),
+            &bomb,
+            &wrong_checksum,
+        ] {
+            std::fs::write(path, content).unwrap();
+            assert_eq!(
+                read_transcript_records(path, &claude(), None, None).await,
+                Err(ReadTranscriptFailure::Unreadable)
+            );
+        }
+        std::fs::write(path, frame).unwrap();
+        let read = read_transcript_records(path, &claude(), None, None)
+            .await
+            .unwrap();
+        assert_eq!(output_tokens(&read.records), [5]);
+    }
+
+    #[tokio::test]
+    async fn hands_back_unported_timestamps_and_reports_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.jsonl", "a.jsonl.zst"] {
+            let path = dir.path().join(name);
+            assert_eq!(
+                read_transcript_records(path.to_str().unwrap(), &claude(), None, None).await,
+                Err(ReadTranscriptFailure::Unreadable)
+            );
+        }
         let without_milliseconds = claude_line(1, 5).replace(".000Z", "Z");
         let transcript = Transcript::new(without_milliseconds);
         assert_eq!(

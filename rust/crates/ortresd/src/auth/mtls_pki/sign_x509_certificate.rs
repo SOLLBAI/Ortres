@@ -12,6 +12,7 @@
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv6Addr};
 
+use p256::ecdsa::SigningKey;
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -19,9 +20,11 @@ use super::{
     OID_ECDSA_WITH_SHA256, OID_EXT_KEY_USAGE, OID_KEY_USAGE, OID_ORGANIZATION, OID_SUBJECT_KEY_ID,
     compute_key_id, decode_registry_json, der_bit_string, der_boolean, der_explicit, der_extension,
     der_integer, der_integer_bytes, der_name, der_octet_string, der_oid, der_sequence, der_tag,
-    der_time, der_to_pem, encode_san_extension, generate_serial_number, normalize_cert_fingerprint,
-    normalize_cert_serial,
+    der_time, der_to_pem, encode_san_extension, generate_serial_number, normalize_cert_serial,
 };
+
+const OID_EC_PUBLIC_KEY: &str = "1.2.840.10045.2.1";
+const OID_P256: &str = "1.2.840.10045.3.1.7";
 
 /// `signX509Certificate` input (lines 301–312).
 pub struct SignX509CertificateInput<'a> {
@@ -118,15 +121,11 @@ where
     let signature = sign(&tbs_der);
     let cert_der = der_sequence(&[tbs_der, sig_alg, der_bit_string(&signature, 0)]);
     let pem = der_to_pem("CERTIFICATE", &cert_der);
-    let fingerprint = {
-        let digest = Sha256::digest(&cert_der);
-        normalize_cert_fingerprint(
-            &digest
-                .iter()
-                .map(|byte| format!("{byte:02X}"))
-                .collect::<String>(),
-        )
-    };
+    let fingerprint = Sha256::digest(&cert_der)
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(":");
     let serial_number = normalize_cert_serial(&_serial_hex);
     SignedCertificate {
         pem,
@@ -135,17 +134,36 @@ where
     }
 }
 
-/// ECDSA P-256 generation is injected (Node `generateKeyPairSync("ec", {namedCurve: "P-256"})`).
-pub type GenerateEcKeyPairFn = Arc<dyn Fn() -> (Vec<u8>, Vec<u8>, String) + Send + Sync>;
-
-use std::sync::Arc;
-
-/// `generateEcKeyPair` (lines 387–397): returns (private_key_der, public_spki_der, private_key_pem).
-pub fn generate_ec_key_pair<F>(generate: F) -> (Vec<u8>, Vec<u8>, String)
-where
-    F: FnOnce() -> (Vec<u8>, Vec<u8>, String),
-{
-    generate()
+/// `generateEcKeyPair` (lines 387–397): returns (private_key_der, public_spki_der, private_key_pem),
+/// both keys encoded as Node's `pkcs8` and `spki` exports.
+pub fn generate_ec_key_pair() -> Result<(Vec<u8>, Vec<u8>, String), String> {
+    // A random scalar is outside the curve's order about once in 2^32 tries.
+    let key = loop {
+        let mut scalar = [0u8; 32];
+        getrandom::fill(&mut scalar).map_err(|error| error.to_string())?;
+        if let Ok(key) = SigningKey::from_slice(&scalar) {
+            break key;
+        }
+    };
+    let point = key.verifying_key().to_encoded_point(false);
+    let algorithm = der_sequence(&[der_oid(OID_EC_PUBLIC_KEY), der_oid(OID_P256)]);
+    let public_key = der_bit_string(point.as_bytes(), 0);
+    let ec_private_key = der_sequence(&[
+        der_integer(1),
+        der_octet_string(&key.to_bytes()),
+        der_explicit(1, &public_key),
+    ]);
+    let private_der = der_sequence(&[
+        der_integer(0),
+        algorithm.clone(),
+        der_octet_string(&ec_private_key),
+    ]);
+    let private_pem = der_to_pem("PRIVATE KEY", &private_der);
+    Ok((
+        private_der,
+        der_sequence(&[algorithm, public_key]),
+        private_pem,
+    ))
 }
 
 pub const VALID_DNS_SAN: &str = r"^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$";
@@ -240,7 +258,7 @@ pub fn collect_default_server_sans(
     Ok(sorted)
 }
 
-fn js_trim(value: &str) -> &str {
+pub(super) fn js_trim(value: &str) -> &str {
     value.trim_matches(|c: char| {
         matches!(
             c,
@@ -307,28 +325,23 @@ fn hex_lower(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// `readRegistrySync` (lines 463–470).
-pub fn read_registry_sync(registry_path: &str) -> MtlsRegistryFile {
-    if !std::path::Path::new(registry_path).exists() {
-        return MtlsRegistryFile {
-            version: 1,
-            clients: Vec::new(),
-        };
-    }
-    let raw = std::fs::read_to_string(registry_path)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if raw.is_empty() {
-        return MtlsRegistryFile {
-            version: 1,
-            clients: Vec::new(),
-        };
-    }
-    decode_registry_json(&raw).unwrap_or_else(|_| MtlsRegistryFile {
+/// `readRegistrySync` (lines 463–470). An unreadable registry is an error, never an empty one:
+/// writing an empty one back would undo every revocation.
+pub fn read_registry_sync(registry_path: &str) -> Result<MtlsRegistryFile, String> {
+    let empty = MtlsRegistryFile {
         version: 1,
         clients: Vec::new(),
-    })
+    };
+    let raw = match std::fs::read_to_string(registry_path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(empty),
+        Err(error) => return Err(error.to_string()),
+    };
+    let raw = js_trim(&raw);
+    if raw.is_empty() {
+        return Ok(empty);
+    }
+    decode_registry_json(raw).map_err(|error| error.to_string())
 }
 
 /// `writeFileWithMode` (lines 472–486): atomic write, then best-effort chmod.
@@ -356,7 +369,17 @@ pub fn write_secret_file(file_path: &str, contents: &str) -> Result<(), String> 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use super::super::x509_certificate::PrivateKey;
     use super::*;
+
+    #[test]
+    fn generated_keys_are_distinct_and_load_as_pkcs8() {
+        let (_, spki, pem) = generate_ec_key_pair().unwrap();
+        assert!(pem.starts_with("-----BEGIN PRIVATE KEY-----"));
+        let loaded = PrivateKey::from_pem(&pem).ok().unwrap();
+        assert_eq!(loaded.public_key_spki().unwrap(), spki);
+        assert_ne!(generate_ec_key_pair().unwrap().1, spki);
+    }
 
     // TS branch cases (no TS test exists): SAN validation, canonical keys, signing shape
     #[test]
@@ -489,7 +512,7 @@ mod tests {
         // The serial is random and its leading zeros are dropped.
         assert!((1..=32).contains(&signed.serial_number.len()));
         assert!(signed.serial_number.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_eq!(signed.fingerprint256.len(), 64);
+        assert_eq!(signed.fingerprint256.split(':').count(), 32);
 
         let leaf = sign_x509_certificate(
             &SignX509CertificateInput {
@@ -513,22 +536,25 @@ mod tests {
     fn registry_read_and_secret_write_round_trip() {
         let directory = tempfile::tempdir().expect("tempdir");
         let registry = directory.path().join("clients.json");
-        let missing = read_registry_sync(&registry.to_string_lossy());
+        let missing = read_registry_sync(&registry.to_string_lossy()).unwrap();
         assert_eq!(missing.version, 1);
         assert!(missing.clients.is_empty());
 
         std::fs::write(&registry, "  ").expect("blank");
         assert!(
             read_registry_sync(&registry.to_string_lossy())
+                .unwrap()
                 .clients
                 .is_empty()
         );
 
         std::fs::write(&registry, r#"{"version":1,"clients":[{"id":"c1","label":"Laptop","serialNumber":"AB","fingerprint256":"CD","createdAt":"2026-01-01T00:00:00.000Z","expiresAt":"2026-04-01T00:00:00.000Z"}]}"#)
             .expect("write");
-        let loaded = read_registry_sync(&registry.to_string_lossy());
+        let loaded = read_registry_sync(&registry.to_string_lossy()).unwrap();
         assert_eq!(loaded.clients.len(), 1);
         assert_eq!(loaded.clients[0].id, "c1");
+        std::fs::write(&registry, "{corrupted-json").expect("corrupt");
+        assert!(read_registry_sync(&registry.to_string_lossy()).is_err());
 
         let secret = directory.path().join("secret.pem");
         write_secret_file(&secret.to_string_lossy(), "pem-data").expect("secret write");

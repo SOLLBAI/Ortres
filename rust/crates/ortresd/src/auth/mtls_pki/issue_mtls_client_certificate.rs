@@ -4,188 +4,27 @@
 //!
 //! Declarations: `issueMtlsClientCertificate`, `listMtlsClientCertificates`,
 //! `revokeMtlsClientCertificate`, `isMtlsClientRevoked`,
-//! `issueEphemeralLocalCliClientCert`. Depends on parts 1 (`mod.rs`, #2148) and
-//! 2 (`sign_x509_certificate.rs`, #2226, not on this base — the signing helper
-//! it needs is carried locally below). Node's X509/KeyObject operations become
-//! subject-string parsing and injected EC sign/verify closures; file writes
-//! reuse the part-2 secret-file writers (carried locally, #2226).
+//! `issueEphemeralLocalCliClientCert`.
 
 use std::pin::Pin;
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
-
+use super::ensure_local_mtls_pki::{EnsureLocalMtlsPkiHost, defect, ensure_for_client};
+use super::sign_x509_certificate::{
+    SignX509CertificateInput, generate_ec_key_pair, js_trim, read_registry_sync,
+    write_file_with_mode, write_secret_file,
+};
+use super::x509_certificate::{PrivateKey, X509Certificate, sign_with_key};
 use super::{
     DEFAULT_CLIENT_TTL_DAYS, IssuedMtlsClientBundle, MtlsClientRecord, MtlsPkiError,
-    MtlsRegistryFile, OID_AUTHORITY_KEY_ID, OID_BASIC_CONSTRAINTS, OID_CLIENT_AUTH,
-    OID_COMMON_NAME, OID_ECDSA_WITH_SHA256, OID_EXT_KEY_USAGE, OID_KEY_USAGE, OID_ORGANIZATION,
-    OID_SUBJECT_KEY_ID, compute_key_id, decode_registry_json, der_bit_string, der_explicit,
-    der_extension, der_integer, der_integer_bytes, der_name, der_octet_string, der_oid,
-    der_sequence, der_tag, der_time, der_to_pem, encode_registry_json, generate_serial_number,
-    normalize_cert_fingerprint, normalize_cert_serial, resolve_mtls_paths,
+    MtlsRegistryFile, OID_CLIENT_AUTH, encode_registry_json, normalize_cert_fingerprint,
+    normalize_cert_serial, resolve_mtls_paths,
 };
 
-/// `signX509Certificate` local copy (part 2, #2226 not on this base).
-pub struct SignClientInput<'a> {
-    pub subject_common_name: &'a str,
-    pub issuer_common_name: &'a str,
-    pub subject_spki_der: &'a [u8],
-    pub issuer_public_key_spki_der: &'a [u8],
-    pub not_before: jiff::Timestamp,
-    pub not_after: jiff::Timestamp,
-    pub extended_key_usages: Option<&'a [&'a str]>,
+/// `DateTime.formatIso`: always three fraction digits.
+pub(super) fn format_iso(timestamp: jiff::Timestamp) -> String {
+    format!("{timestamp:.3}")
 }
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignedCertificate {
-    pub pem: String,
-    pub serial_number: String,
-    pub fingerprint256: String,
-}
-
-pub fn sign_client_certificate<F>(input: &SignClientInput<'_>, sign: F) -> SignedCertificate
-where
-    F: FnOnce(&[u8]) -> Vec<u8>,
-{
-    let (serial_bytes, serial_hex) = generate_serial_number();
-    let sig_alg = der_sequence(&[der_oid(OID_ECDSA_WITH_SHA256)]);
-    let subject_key_id = compute_key_id(input.subject_spki_der);
-    let authority_key_id = compute_key_id(input.issuer_public_key_spki_der);
-    let mut extensions: Vec<Vec<u8>> = vec![
-        der_extension(OID_BASIC_CONSTRAINTS, true, &der_sequence(&[])),
-        der_extension(OID_KEY_USAGE, true, &der_bit_string(&[0x80], 7)),
-        der_extension(
-            OID_SUBJECT_KEY_ID,
-            false,
-            &der_octet_string(&subject_key_id),
-        ),
-        der_extension(
-            OID_AUTHORITY_KEY_ID,
-            false,
-            &der_sequence(&[der_tag(0x80, &authority_key_id)]),
-        ),
-    ];
-    if let Some(usages) = input.extended_key_usages
-        && !usages.is_empty()
-    {
-        extensions.push(der_extension(
-            OID_EXT_KEY_USAGE,
-            false,
-            &der_sequence(&usages.iter().map(|oid| der_oid(oid)).collect::<Vec<_>>()),
-        ));
-    }
-    let tbs_der = der_sequence(&[
-        der_explicit(0, &der_integer(2)),
-        der_integer_bytes(&serial_bytes),
-        sig_alg.clone(),
-        der_name(&[
-            (OID_ORGANIZATION, "Ortres Local"),
-            (OID_COMMON_NAME, input.issuer_common_name),
-        ]),
-        der_sequence(&[der_time(&input.not_before), der_time(&input.not_after)]),
-        der_name(&[
-            (OID_ORGANIZATION, "Ortres Local"),
-            (OID_COMMON_NAME, input.subject_common_name),
-        ]),
-        input.subject_spki_der.to_vec(),
-        der_explicit(3, &der_sequence(&extensions)),
-    ]);
-    let signature = sign(&tbs_der);
-    let cert_der = der_sequence(&[tbs_der, sig_alg, der_bit_string(&signature, 0)]);
-    let pem = der_to_pem("CERTIFICATE", &cert_der);
-    let fingerprint = {
-        let digest = Sha256::digest(&cert_der);
-        normalize_cert_fingerprint(
-            &digest
-                .iter()
-                .map(|byte| format!("{byte:02X}"))
-                .collect::<String>(),
-        )
-    };
-    SignedCertificate {
-        pem,
-        serial_number: normalize_cert_serial(&serial_hex),
-        fingerprint256: fingerprint,
-    }
-}
-
-fn js_trim(value: &str) -> &str {
-    value.trim_matches(|c: char| {
-        matches!(
-            c,
-            '\u{9}'..='\u{d}'
-                | '\u{20}'
-                | '\u{a0}'
-                | '\u{1680}'
-                | '\u{2000}'..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-        )
-    })
-}
-
-/// `readRegistrySync` (part 2, #2226 not on this base).
-pub fn read_registry_sync(registry_path: &str) -> MtlsRegistryFile {
-    if !std::path::Path::new(registry_path).exists() {
-        return MtlsRegistryFile {
-            version: 1,
-            clients: Vec::new(),
-        };
-    }
-    let raw = std::fs::read_to_string(registry_path)
-        .unwrap_or_default()
-        .trim_matches(|c: char| c.is_whitespace())
-        .to_string();
-    if raw.is_empty() {
-        return MtlsRegistryFile {
-            version: 1,
-            clients: Vec::new(),
-        };
-    }
-    decode_registry_json(&raw).unwrap_or_else(|_| MtlsRegistryFile {
-        version: 1,
-        clients: Vec::new(),
-    })
-}
-
-/// `writeSecretFile` (part 2, #2226 not on this base): atomic write, mode 0o600.
-pub fn write_secret_file(file_path: &str, contents: &str) -> Result<(), String> {
-    write_file_with_mode(file_path, contents, 0o600)
-}
-
-pub fn write_file_with_mode(file_path: &str, contents: &str, mode: u32) -> Result<(), String> {
-    ortres_shared::atomic_write::write_file_string_atomically(
-        std::path::Path::new(file_path),
-        contents,
-    )
-    .map_err(|error| error.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(file_path, std::fs::Permissions::from_mode(mode));
-    }
-    #[cfg(not(unix))]
-    let _ = mode;
-    Ok(())
-}
-
-fn format_iso(timestamp: jiff::Timestamp) -> String {
-    timestamp.to_string()
-}
-
-/// EC key generation/signing injected (Node `generateKeyPairSync` + `sign`).
-pub type EcOps = Arc<
-    dyn Fn(
-            &[u8],
-        )
-            -> Pin<Box<dyn std::future::Future<Output = (Vec<u8>, Vec<u8>, Vec<u8>, String)> + Send>>
-        + Send
-        + Sync,
->;
 
 /// `issueMtlsClientCertificate` input (lines 695–701).
 pub struct IssueClientInput<'a> {
@@ -211,18 +50,30 @@ pub type EnsureMaterialsFn = Arc<
 >;
 
 /// Key-pair generation slice.
-pub type GenerateKeyPairFn = Arc<dyn Fn() -> (Vec<u8>, Vec<u8>, String) + Send + Sync>;
+pub type GenerateKeyPairFn =
+    Arc<dyn Fn() -> Result<(Vec<u8>, Vec<u8>, String), String> + Send + Sync>;
 
-/// Signing slice.
-pub type SignFn = Arc<dyn Fn(&[u8]) -> Vec<u8> + Send + Sync>;
-
-/// Dependencies for issuing: material ensure, EC generation, signing, clock.
+/// Dependencies for issuing: material ensure, EC generation, clock, randomness.
 pub struct IssueDeps {
     pub ensure_materials: EnsureMaterialsFn,
     pub generate_key_pair: GenerateKeyPairFn,
-    pub sign: SignFn,
     pub now: Arc<dyn Fn() -> jiff::Timestamp + Send + Sync>,
-    pub random_hex6: Arc<dyn Fn() -> String + Send + Sync>,
+    pub random_hex6: Arc<dyn Fn() -> Result<String, String> + Send + Sync>,
+}
+
+impl IssueDeps {
+    pub fn live() -> Self {
+        Self {
+            ensure_materials: ensure_for_client(EnsureLocalMtlsPkiHost::live()),
+            generate_key_pair: Arc::new(generate_ec_key_pair),
+            now: Arc::new(jiff::Timestamp::now),
+            random_hex6: Arc::new(|| {
+                let mut bytes = [0u8; 6];
+                getrandom::fill(&mut bytes).map_err(|error| error.to_string())?;
+                Ok(hex::encode(bytes))
+            }),
+        }
+    }
 }
 
 /// `issueMtlsClientCertificate` (lines 694–820).
@@ -236,7 +87,11 @@ pub async fn issue_mtls_client_certificate(
     )
     .await?;
     let paths = &materials.paths;
-    let ca_spki = ca_public_spki(&materials.ca_cert_pem);
+    let ca_x509 = X509Certificate::from_pem(&materials.ca_cert_pem).map_err(defect)?;
+    let ca_private_key = std::fs::read_to_string(&paths.ca_key_path)
+        .map_err(|error| error.to_string())
+        .and_then(|pem| PrivateKey::from_pem(&pem))
+        .map_err(defect)?;
     let now_dt = (deps.now)();
     let now_ms = now_dt.as_millisecond();
     let not_before = jiff::Timestamp::from_millisecond(now_ms - 5 * 60 * 1000).unwrap_or(now_dt);
@@ -244,7 +99,7 @@ pub async fn issue_mtls_client_certificate(
         .ttl_ms
         .unwrap_or((DEFAULT_CLIENT_TTL_DAYS * 24 * 60 * 60 * 1000) as i64);
     let not_after_dt = jiff::Timestamp::from_millisecond(now_ms + ttl_ms).unwrap_or(now_dt);
-    let client_id = format!("mtls-{}", (deps.random_hex6)());
+    let client_id = format!("mtls-{}", (deps.random_hex6)().map_err(defect)?);
     let label = {
         let trimmed = js_trim(input.label);
         if trimmed.is_empty() {
@@ -253,22 +108,22 @@ pub async fn issue_mtls_client_certificate(
             trimmed.to_string()
         }
     };
-    let (client_private_der, client_public_spki, client_private_pem) = (deps.generate_key_pair)();
-    let _ = client_private_der;
-    let issuer_cn = issuer_common_name(&materials.ca_cert_pem);
-    let sign = Arc::clone(&deps.sign);
-    let signed_client = sign_client_certificate(
-        &SignClientInput {
+    let (_, client_public_spki, client_private_pem) = (deps.generate_key_pair)().map_err(defect)?;
+    let signed_client = sign_with_key(
+        &SignX509CertificateInput {
             subject_common_name: &label,
-            issuer_common_name: &issuer_cn,
+            issuer_common_name: &issuer_common_name(&ca_x509),
             subject_spki_der: &client_public_spki,
-            issuer_public_key_spki_der: &ca_spki,
+            issuer_public_key_spki_der: &ca_x509.public_key_spki,
             not_before,
             not_after: not_after_dt,
+            is_ca: false,
             extended_key_usages: Some(&[OID_CLIENT_AUTH]),
+            sans: None,
         },
-        |tbs| sign(tbs),
-    );
+        &ca_private_key,
+    )
+    .map_err(defect)?;
 
     let record = MtlsClientRecord {
         id: client_id.clone(),
@@ -323,20 +178,14 @@ pub async fn issue_mtls_client_certificate(
         })?;
     }
 
-    let registry = read_registry_sync(&paths.registry_path);
-    let mut updated_clients = registry.clients.clone();
-    updated_clients.push(record.clone());
-    let updated = MtlsRegistryFile {
-        version: 1,
-        clients: updated_clients,
-    };
-    let encoded = encode_registry_json(&updated).unwrap_or_default();
-    write_secret_file(&paths.registry_path, &format!("{encoded}\n")).map_err(|cause| {
-        MtlsPkiError {
-            operation: "write-registry".to_string(),
-            detail: format!("Could not update {}.", paths.registry_path),
-            cause: Some(serde_json::json!({ "message": cause })),
-        }
+    let updated = read_registry_sync(&paths.registry_path).map(|mut registry| {
+        registry.clients.push(record.clone());
+        registry
+    });
+    write_registry(&paths.registry_path, updated).map_err(|cause| MtlsPkiError {
+        operation: "write-registry".to_string(),
+        detail: format!("Could not update {}.", paths.registry_path),
+        cause: Some(serde_json::json!({ "message": cause })),
     })?;
 
     Ok(IssuedMtlsClientBundle {
@@ -370,34 +219,24 @@ fn resolve_path(path: &str) -> String {
     }
 }
 
-/// Extracts the CA subject CN (Node `x509.subject` is `CN=...` text).
-fn issuer_common_name(ca_cert_pem: &str) -> String {
-    let subject = cert_subject(ca_cert_pem);
-    subject
-        .split('\n')
-        .find_map(|line| line.trim().strip_prefix("CN="))
-        .map(js_trim)
-        .filter(|cn| !cn.is_empty())
-        .map(str::to_string)
+fn write_registry(
+    registry_path: &str,
+    registry: Result<MtlsRegistryFile, String>,
+) -> Result<(), String> {
+    let encoded = encode_registry_json(&registry?).map_err(|error| error.to_string())?;
+    write_secret_file(registry_path, &format!("{encoded}\n"))
+}
+
+fn issuer_common_name(ca_x509: &X509Certificate) -> String {
+    ca_x509
+        .subject_common_name()
         .unwrap_or_else(|| "Ortres Local CA".to_string())
 }
 
-fn cert_subject(_pem: &str) -> String {
-    // Node parses the certificate; without an X509 parser in this slice the
-    // subject is unavailable, matching the TS fallback for unparseable subjects.
-    String::new()
-}
-
-fn ca_public_spki(_pem: &str) -> Vec<u8> {
-    // The CA public key SPKI is derived by the injected signer context in
-    // production; the slice passes the certificate bytes as the key-id input.
-    Vec::new()
-}
-
 /// `listMtlsClientCertificates` (lines 822–825).
-pub fn list_mtls_client_certificates(mtls_dir: &str) -> Vec<MtlsClientRecord> {
+pub fn list_mtls_client_certificates(mtls_dir: &str) -> Result<Vec<MtlsClientRecord>, String> {
     let paths = resolve_mtls_paths(mtls_dir);
-    read_registry_sync(&paths.registry_path).clients
+    read_registry_sync(&paths.registry_path).map(|registry| registry.clients)
 }
 
 /// `revokeMtlsClientCertificate` (lines 831–876).
@@ -407,7 +246,12 @@ pub fn revoke_mtls_client_certificate(
     now_iso: &str,
 ) -> Result<Option<MtlsClientRecord>, MtlsPkiError> {
     let paths = resolve_mtls_paths(mtls_dir);
-    let registry = read_registry_sync(&paths.registry_path);
+    let failed = |cause: String| MtlsPkiError {
+        operation: "revoke-client".to_string(),
+        detail: format!("Could not update {}.", paths.registry_path),
+        cause: Some(serde_json::json!({ "message": cause })),
+    };
+    let registry = read_registry_sync(&paths.registry_path).map_err(failed)?;
     let needle = js_trim(identifier);
     let needle_serial = normalize_cert_serial(needle);
     let needle_fingerprint = normalize_cert_fingerprint(needle);
@@ -438,14 +282,7 @@ pub fn revoke_mtls_client_certificate(
         version: 1,
         clients: updated_clients,
     };
-    let encoded = encode_registry_json(&updated).unwrap_or_default();
-    write_secret_file(&paths.registry_path, &format!("{encoded}\n")).map_err(|cause| {
-        MtlsPkiError {
-            operation: "revoke-client".to_string(),
-            detail: format!("Could not update {}.", paths.registry_path),
-            cause: Some(serde_json::json!({ "message": cause })),
-        }
-    })?;
+    write_registry(&paths.registry_path, Ok(updated)).map_err(failed)?;
     Ok(Some(revoked_record))
 }
 
@@ -456,17 +293,9 @@ pub fn is_mtls_client_revoked(
     peer_fingerprint: Option<&str>,
 ) -> bool {
     let paths = resolve_mtls_paths(mtls_dir);
-    if !std::path::Path::new(&paths.registry_path).exists() {
-        return false;
-    }
     // Fail closed if an existing revocation registry cannot be read or parsed.
-    let raw = match std::fs::read_to_string(&paths.registry_path) {
-        Ok(raw) => raw,
-        Err(_) => return true,
-    };
-    let registry = match decode_registry_json(raw.trim()) {
-        Ok(registry) => registry,
-        Err(_) => return true,
+    let Ok(registry) = read_registry_sync(&paths.registry_path) else {
+        return true;
     };
     let peer_serial_normalized = peer_serial.map(normalize_cert_serial).unwrap_or_default();
     let peer_fingerprint_normalized = peer_fingerprint
@@ -485,46 +314,47 @@ pub fn is_mtls_client_revoked(
 }
 
 /// `issueEphemeralLocalCliClientCert` (lines 917–950): in-memory CLI cert, no disk writes.
-pub fn issue_ephemeral_local_cli_client_cert<F, G>(
+/// `None` when this machine has no local CA; an unusable one is an error.
+pub fn issue_ephemeral_local_cli_client_cert(
     mtls_dir: &str,
-    generate: F,
-    sign: G,
-    now_ms: i64,
-) -> Option<EphemeralCliCert>
-where
-    F: FnOnce() -> (Vec<u8>, Vec<u8>, String),
-    G: FnOnce(&[u8]) -> Vec<u8>,
-{
+    generate: &GenerateKeyPairFn,
+    now: jiff::Timestamp,
+) -> Result<Option<EphemeralCliCert>, String> {
     let paths = resolve_mtls_paths(mtls_dir);
     if !std::path::Path::new(&paths.ca_cert_path).exists()
         || !std::path::Path::new(&paths.ca_key_path).exists()
     {
-        return None;
+        return Ok(None);
     }
-    let ca_cert_pem = std::fs::read_to_string(&paths.ca_cert_path).ok()?;
-    let _ca_key_pem = std::fs::read_to_string(&paths.ca_key_path).ok()?;
-    let (client_private_der, client_public_spki, client_private_pem) = generate();
-    let _ = client_private_der;
-    let issuer_cn = issuer_common_name(&ca_cert_pem);
-    let not_before = jiff::Timestamp::from_millisecond(now_ms - 5 * 60 * 1000).ok()?;
-    let not_after = jiff::Timestamp::from_millisecond(now_ms + 10 * 60 * 1000).ok()?;
-    let signed = sign_client_certificate(
-        &SignClientInput {
+    let read = |path: &str| std::fs::read_to_string(path).map_err(|error| error.to_string());
+    let ca_cert_pem = read(&paths.ca_cert_path)?;
+    let ca_key_pem = read(&paths.ca_key_path)?;
+    let ca_x509 = X509Certificate::from_pem(&ca_cert_pem)?;
+    let ca_private_key = PrivateKey::from_pem(&ca_key_pem)?;
+    let (_, client_public_spki, client_private_pem) = generate()?;
+    let at = |offset_ms: i64| {
+        jiff::Timestamp::from_millisecond(now.as_millisecond() + offset_ms)
+            .map_err(|error| error.to_string())
+    };
+    let signed = sign_with_key(
+        &SignX509CertificateInput {
             subject_common_name: "Ortres Local CLI",
-            issuer_common_name: &issuer_cn,
+            issuer_common_name: &issuer_common_name(&ca_x509),
             subject_spki_der: &client_public_spki,
-            issuer_public_key_spki_der: &ca_public_spki(&ca_cert_pem),
-            not_before,
-            not_after,
+            issuer_public_key_spki_der: &ca_x509.public_key_spki,
+            not_before: at(-5 * 60 * 1000)?,
+            not_after: at(10 * 60 * 1000)?,
+            is_ca: false,
             extended_key_usages: Some(&[OID_CLIENT_AUTH]),
+            sans: None,
         },
-        sign,
-    );
-    Some(EphemeralCliCert {
+        &ca_private_key,
+    )?;
+    Ok(Some(EphemeralCliCert {
         ca_cert_pem,
         cert_pem: signed.pem,
         key_pem: client_private_pem,
-    })
+    }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -556,7 +386,32 @@ mod tests {
         }
     }
 
-    fn write_registry(dir: &str, clients: Vec<MtlsClientRecord>) {
+    /// Writes a real CA and returns its certificate.
+    fn write_ca(dir: &str) -> String {
+        let paths = resolve_mtls_paths(dir);
+        let (_, spki, key_pem) = generate_ec_key_pair().unwrap();
+        let ca = sign_with_key(
+            &SignX509CertificateInput {
+                subject_common_name: "Ortres Local CA (local)",
+                issuer_common_name: "Ortres Local CA (local)",
+                subject_spki_der: &spki,
+                issuer_public_key_spki_der: &spki,
+                not_before: "2026-01-01T00:00:00Z".parse().unwrap(),
+                not_after: "2036-01-01T00:00:00Z".parse().unwrap(),
+                is_ca: true,
+                extended_key_usages: None,
+                sans: None,
+            },
+            &PrivateKey::from_pem(&key_pem).ok().unwrap(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(&paths.dir).unwrap();
+        std::fs::write(&paths.ca_cert_path, &ca.pem).unwrap();
+        std::fs::write(&paths.ca_key_path, key_pem).unwrap();
+        ca.pem
+    }
+
+    fn seed_registry(dir: &str, clients: Vec<MtlsClientRecord>) {
         let paths = resolve_mtls_paths(dir);
         let encoded = encode_registry_json(&MtlsRegistryFile {
             version: 1,
@@ -571,15 +426,15 @@ mod tests {
     fn list_reads_registry_clients() {
         let directory = tempfile::tempdir().expect("tempdir");
         let dir = directory.path().to_string_lossy().into_owned();
-        assert!(list_mtls_client_certificates(&dir).is_empty());
-        write_registry(
+        assert!(list_mtls_client_certificates(&dir).unwrap().is_empty());
+        seed_registry(
             &dir,
             vec![
                 record("mtls-1", "AB", "FF", None),
                 record("mtls-2", "CD", "EE", Some("2026-02-01T00:00:00.000Z")),
             ],
         );
-        let listed = list_mtls_client_certificates(&dir);
+        let listed = list_mtls_client_certificates(&dir).unwrap();
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].id, "mtls-1");
         assert_eq!(
@@ -592,7 +447,7 @@ mod tests {
     fn revoke_matches_by_id_serial_or_fingerprint_once() {
         let directory = tempfile::tempdir().expect("tempdir");
         let dir = directory.path().to_string_lossy().into_owned();
-        write_registry(
+        seed_registry(
             &dir,
             vec![
                 record("mtls-1", "00ab", "ff:00", None),
@@ -631,7 +486,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let dir = directory.path().to_string_lossy().into_owned();
         assert!(!is_mtls_client_revoked(&dir, Some("AB"), None));
-        write_registry(
+        seed_registry(
             &dir,
             vec![record(
                 "mtls-1",
@@ -659,13 +514,14 @@ mod tests {
         let mtls_dir = directory.path().to_string_lossy().into_owned();
         let out_dir = directory.path().join("out").to_string_lossy().into_owned();
         let now: jiff::Timestamp = "2026-01-01T00:00:00Z".parse().expect("ts");
+        let ca_cert_pem = write_ca(&mtls_dir);
         let deps = IssueDeps {
-            ensure_materials: Arc::new(|dir, _| {
+            ensure_materials: Arc::new(move |dir, _| {
+                let ca_cert_pem = ca_cert_pem.clone();
                 Box::pin(async move {
                     let paths = resolve_mtls_paths(&dir);
                     Ok(super::super::MtlsServerMaterials {
-                        ca_cert_pem: "-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n"
-                            .into(),
+                        ca_cert_pem,
                         ca_fingerprint256: "FF".into(),
                         server_cert_pem: "server-cert".into(),
                         server_key_pem: "server-key".into(),
@@ -677,18 +533,14 @@ mod tests {
                 })
             }),
             generate_key_pair: Arc::new(|| {
-                (
+                Ok((
                     vec![1u8; 32],
                     b"spki-client".to_vec(),
                     "client-key-pem".into(),
-                )
-            }),
-            sign: Arc::new(|tbs| {
-                let digest = Sha256::digest(tbs);
-                digest.to_vec()
+                ))
             }),
             now: Arc::new(move || now),
-            random_hex6: Arc::new(|| "abc123abc123".to_string()),
+            random_hex6: Arc::new(|| Ok("abc123abc123".to_string())),
         };
         let bundle = issue_mtls_client_certificate(
             &deps,
@@ -720,43 +572,59 @@ mod tests {
         assert!(std::path::Path::new(&bundle.cert_path).exists());
         assert!(std::path::Path::new(&bundle.key_path).exists());
         assert!(std::path::Path::new(&bundle.ca_cert_path).exists());
-        let listed = list_mtls_client_certificates(&mtls_dir);
+        let listed = list_mtls_client_certificates(&mtls_dir).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].label, "mtls-abc123abc123");
         assert_eq!(bundle.key_pem, "client-key-pem");
+        assert_eq!(bundle.record.created_at, "2026-01-01T00:00:00.000Z");
+        assert_eq!(bundle.record.expires_at, "2026-01-01T00:01:00.000Z");
+    }
+
+    #[test]
+    fn a_damaged_registry_is_never_overwritten() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let dir = directory.path().to_string_lossy().into_owned();
+        let registry = resolve_mtls_paths(&dir).registry_path;
+        std::fs::write(&registry, "{corrupted-json").unwrap();
+        assert!(list_mtls_client_certificates(&dir).is_err());
+        let error =
+            revoke_mtls_client_certificate(&dir, "x", "2026-03-01T00:00:00.000Z").unwrap_err();
+        assert_eq!(error.operation, "revoke-client");
+        assert_eq!(
+            std::fs::read_to_string(&registry).unwrap(),
+            "{corrupted-json"
+        );
     }
 
     #[test]
     fn ephemeral_cert_requires_existing_ca_and_writes_nothing() {
         let directory = tempfile::tempdir().expect("tempdir");
         let dir = directory.path().to_string_lossy().into_owned();
-        let generate = || (vec![1u8; 32], b"spki".to_vec(), "key-pem".to_string());
-        assert_eq!(
-            issue_ephemeral_local_cli_client_cert(
-                &dir,
-                generate,
-                |tbs| tbs.to_vec(),
-                1_700_000_000_000
-            ),
-            None
-        );
+        let generate: GenerateKeyPairFn =
+            Arc::new(super::super::sign_x509_certificate::generate_ec_key_pair);
+        let now: jiff::Timestamp = "2026-06-01T00:00:00Z".parse().unwrap();
+        let issue = || issue_ephemeral_local_cli_client_cert(&dir, &generate, now);
+        assert_eq!(issue().unwrap(), None);
         let paths = resolve_mtls_paths(&dir);
-        std::fs::create_dir_all(&paths.dir).expect("mkdir");
-        std::fs::write(
-            &paths.ca_cert_path,
-            "-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n",
-        )
-        .expect("ca");
-        std::fs::write(&paths.ca_key_path, "ca-key").expect("key");
-        let cert = issue_ephemeral_local_cli_client_cert(
-            &dir,
-            generate,
-            |tbs| tbs.to_vec(),
-            1_700_000_000_000,
-        )
-        .expect("cert");
+        let ca = X509Certificate::from_pem(&write_ca(&dir)).unwrap();
+        let cert = issue().unwrap().expect("cert");
+        assert!(
+            X509Certificate::from_pem(&cert.cert_pem)
+                .unwrap()
+                .verify(&ca.public_key_spki)
+        );
         assert!(cert.cert_pem.contains("BEGIN CERTIFICATE"));
-        assert_eq!(cert.key_pem, "key-pem");
+        assert_eq!(
+            PrivateKey::from_pem(&cert.key_pem)
+                .unwrap()
+                .public_key_spki()
+                .unwrap(),
+            X509Certificate::from_pem(&cert.cert_pem)
+                .unwrap()
+                .public_key_spki
+        );
+        std::fs::write(&paths.ca_key_path, "ca-key").unwrap();
+        assert!(issue().is_err());
         // No registry was written.
         assert!(!std::path::Path::new(&paths.registry_path).exists());
     }

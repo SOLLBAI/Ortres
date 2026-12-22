@@ -7,7 +7,7 @@
 //!
 //! - [`reducer`]: every decision, pure and synchronous. Time and randomness are passed in, so
 //!   retry and route rules are tested without sleeping.
-//! - a tokio shell that runs attempts, probes and timers and feeds their outcomes and the
-//!   signal queue to the reducer. It needs the driver, route and RPC session layers, which are
-//!   not ported yet, so it is not part of this module yet.
+//! - the tokio shell in [`crate::connection`], which runs attempts, probes and timers and feeds
+//!   their outcomes and the signal queue to the reducer. It serves one direct route, so the
+//!   reducer's better-route rules have no caller yet.
 pub mod reducer;

@@ -613,6 +613,9 @@ fn main() -> anyhow::Result<()> {
         };
         std::process::exit(code);
     }
+    if argv.first().map(String::as_str) == Some("__process-launcher") {
+        std::process::exit(process::process_launcher_worker::run_process_launcher());
+    }
     let args = parse_args(argv.into_iter())?;
     runtime()?.block_on(run(args))
 }

@@ -155,7 +155,7 @@ async fn end(child: Arc<PooledChild>, pool: Arc<SpawnWorkerPool>, force_kill_aft
     // this task hold the other two references.
     if Arc::strong_count(&child) <= 2 {
         let drain = async {
-            for fd in [1, 2] {
+            for fd in 1..child.with(|child| child.stdio.len()) {
                 while child.next(fd).await.is_some() {}
             }
         };
@@ -443,20 +443,69 @@ mod tests {
         assert_eq!(sink.exit_code().await, Ok(0));
     }
 
-    // TS: "preserves stdin, large output, …", the fd 3 part, which safe Rust cannot do.
-    #[tokio::test]
-    async fn refuses_a_fourth_pipe() {
-        let spawner = spawner();
-        let rest = json!({ "stdio": ["ignore", "ignore", "ignore", "pipe"] });
-        let child = spawner.pool.spawn(
-            &fixture_command(),
-            &fixture_args(&[]),
+    fn spawn_with_fd3(
+        spawner: &PoolSpawner,
+        kind: &str,
+        command: &str,
+        args: &[String],
+    ) -> Arc<PooledChild> {
+        let rest = json!({ "stdio": ["ignore", "ignore", "ignore", kind] });
+        spawner.pool.spawn(
+            command,
+            args,
             SpawnOptions {
                 rest: rest.as_object().unwrap().clone(),
                 signal: None,
             },
-        );
-        assert!(child.spawned().await.unwrap_err().contains("ENOTSUP"));
+        )
+    }
+
+    // TS: "preserves stdin, large output, env, cwd, literal args and additional descriptors", the
+    // fd 3 part.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn additional_descriptors_carry_both_directions() {
+        let spawner = spawner();
+        let shell = |script: &str| {
+            spawn_with_fd3(&spawner, "pipe", "/bin/sh", &["-c".into(), script.into()])
+        };
+        let read_all = async |child: &PooledChild| {
+            let mut bytes = Vec::new();
+            while let Some(chunk) = child.next(3).await {
+                bytes.extend(chunk);
+            }
+            String::from_utf8(bytes).unwrap()
+        };
+        let both = async {
+            let extra = shell("printf 'fd3 value' >&3");
+            let (fd3, exit) = tokio::join!(read_all(&extra), extra.exited());
+            assert_eq!(fd3, "fd3 value");
+            assert_eq!(exit, Ok((Some(0), None)));
+
+            let echo = shell("cat <&3 >&3");
+            echo.write_all(3, b"both ways").await.unwrap();
+            echo.end(3).await;
+            assert_eq!(read_all(&echo).await, "both ways");
+            assert_eq!(echo.exited().await, Ok((Some(0), None)));
+        };
+        tokio::time::timeout(Duration::from_secs(60), both)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn refuses_descriptors_it_cannot_pass_on() {
+        let spawner = spawner();
+        // Node can pipe more than three descriptors on Windows; safe Rust cannot.
+        let kinds: &[&str] = if cfg!(windows) {
+            &["inherit", "pipe"]
+        } else {
+            &["inherit"]
+        };
+        for kind in kinds {
+            let child = spawn_with_fd3(&spawner, kind, &fixture_command(), &fixture_args(&[]));
+            assert!(child.spawned().await.unwrap_err().contains("ENOTSUP"));
+        }
     }
 
     // TS: "reports launch errors and exit codes, and keeps launching after either"

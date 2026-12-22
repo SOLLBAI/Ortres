@@ -2,14 +2,16 @@
 
 //! Port of `apps/server/src/process/ProcessLauncher.ts` (397 lines).
 //!
-//! The launcher helper is a Node process reached over Node's IPC channel, which
-//! also carries each child's pipes. That transport is injected as
-//! [`LauncherHost`]; everything that decides when to launch, host, time out,
+//! The launcher helper is this executable again, reached over a Unix socket which
+//! also carries each child's pipes (`process_launcher_worker.rs`). That transport
+//! is injected as [`LauncherHost`]; everything that decides when to launch, host, time out,
 //! kill or fall back is here. A `HostedChild` reports `spawn`, `error` and
 //! `exit` through `spawned()` and `exited()` instead of event listeners.
 
 use std::collections::HashMap;
+use std::io;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
@@ -83,7 +85,7 @@ impl LauncherError {
 }
 
 /// `LauncherEvent` from `processLauncherWorker.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum LauncherEvent {
     Ready,
@@ -109,8 +111,14 @@ pub enum LauncherEvent {
     },
 }
 
+pub type SocketIo<'a> = Pin<Box<dyn Future<Output = io::Result<usize>> + Send + 'a>>;
+
 /// A pipe the launcher handed over (`NodeNet.Socket`).
 pub trait Socket: Send + Sync {
+    /// Reads what is there; 0 at the end and once destroyed.
+    fn read<'a>(&'a self, buffer: &'a mut [u8]) -> SocketIo<'a>;
+    /// Writes a first part of `bytes`; fails once destroyed.
+    fn write<'a>(&'a self, bytes: &'a [u8]) -> SocketIo<'a>;
     fn destroy(&self);
     /// Drains and discards output nobody reads.
     fn resume(&self);
@@ -491,7 +499,21 @@ impl ProcessLauncher {
         if !is_ready(shared).await {
             return fallback(command.clone()).await.map(Spawned::Fallback);
         }
-        let prepared = self.hosted.prepare_standard(command).await?;
+        let prepared = if self.hosted.is_active() {
+            self.hosted.prepare_standard(command).await?
+        } else {
+            command.clone()
+        };
+        if let Some(description) = find_nul_character(&prepared) {
+            return Err(PlatformError {
+                tag: "BadArgument".to_string(),
+                module: "ChildProcess".to_string(),
+                method: "spawn".to_string(),
+                path_or_descriptor: String::new(),
+                syscall: None,
+                cause: Some(serde_json::Value::String(description)),
+            });
+        }
         let options = SpawnOptions {
             cwd: prepared.options.cwd.clone(),
             env: child_env(shared.host.as_ref(), &prepared),
@@ -528,6 +550,20 @@ impl Drop for ProcessLauncher {
     fn drop(&mut self) {
         self.shut_down();
     }
+}
+
+/// `findNulCharacter` of Effect's spawner. Names the value and never quotes it.
+fn find_nul_character(command: &StandardCommand) -> Option<String> {
+    if command.command.contains('\0') {
+        return Some("The command contains a NUL character".to_string());
+    }
+    if let Some(index) = command.args.iter().position(|arg| arg.contains('\0')) {
+        return Some(format!("Argument {} contains a NUL character", index + 1));
+    }
+    let env = command.options.env.iter().flatten();
+    env.filter(|(_, value)| value.as_ref().is_some_and(|value| value.contains('\0')))
+        .map(|(name, _)| format!("The environment variable {name} contains a NUL character"))
+        .next()
 }
 
 /// Effect's spawner merges `env` over the server's environment only with `extendEnv`.
@@ -876,6 +912,12 @@ mod tests {
         resumed: AtomicUsize,
     }
     impl Socket for FakeSocket {
+        fn read<'a>(&'a self, _: &'a mut [u8]) -> SocketIo<'a> {
+            Box::pin(async { Ok(0) })
+        }
+        fn write<'a>(&'a self, bytes: &'a [u8]) -> SocketIo<'a> {
+            Box::pin(async { Ok(bytes.len()) })
+        }
         fn destroy(&self) {
             self.destroyed.fetch_add(1, Ordering::SeqCst);
         }
@@ -1105,6 +1147,9 @@ mod tests {
         let launcher = launcher("linux", &host, SPAWN_REPLY_TIMEOUT);
         let child = hosted(run(&launcher, pipes()).await);
         let request = lock(&host.worker.requests)[0].clone();
+        // The inactive `hosted` adds no trampoline.
+        assert_eq!(request.command, "git");
+        assert_eq!(request.args, ["status"]);
         assert_eq!(request.options.cwd.as_deref(), Some("/srv"));
         assert_eq!(
             request.options.env.as_ref().unwrap()["NODE_OPTIONS"],
@@ -1169,6 +1214,41 @@ mod tests {
         let error = child.spawned().await.unwrap_err();
         assert_eq!(error.message, "spawn git ENOENT");
         assert_eq!(error.code.as_deref(), Some("ENOENT"));
+    }
+
+    // TS: "rejects a NUL byte in an environment value without echoing the value"
+    #[tokio::test]
+    async fn rejects_a_nul_byte_without_echoing_the_value() {
+        let host = FakeHost::new(true, true);
+        let launcher = launcher("linux", &host, SPAWN_REPLY_TIMEOUT);
+        let spawn = async |args: Vec<String>, env: Option<&str>| {
+            let options = CommandOptions {
+                env: env.map(|value| {
+                    HashMap::from([("T3_TOKEN".to_string(), Some(value.to_string()))])
+                }),
+                ..CommandOptions::default()
+            };
+            let command = StandardCommand::new("true", args, options);
+            let spawned = launcher
+                .spawn(&command, pipes(), None, |_| async { Ok("forked") })
+                .await;
+            match spawned {
+                Ok(_) => panic!("expected a refusal"),
+                Err(error) => error,
+            }
+        };
+        let error = spawn(Vec::new(), Some("secret\0value")).await;
+        assert_eq!(error.reason_tag(), "BadArgument");
+        assert_eq!(
+            error.cause,
+            Some("The environment variable T3_TOKEN contains a NUL character".into())
+        );
+        let error = spawn(vec!["a".into(), "secret\0".into()], None).await;
+        assert_eq!(
+            error.cause,
+            Some("Argument 2 contains a NUL character".into())
+        );
+        assert!(lock(&host.worker.requests).is_empty());
     }
 
     #[tokio::test]
