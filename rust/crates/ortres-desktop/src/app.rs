@@ -4,10 +4,21 @@ use std::path::Path;
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, CentralPanel, Color32, FontData, FontDefinitions, FontFamily, Frame, Layout,
-    Margin, Panel, RichText, Stroke, ViewportBuilder, Visuals,
+    self, Align, CentralPanel, FontData, FontDefinitions, FontFamily, Frame, Layout, Margin, Panel,
+    RichText, Stroke, ViewportBuilder, Visuals,
 };
 
+use ortres_client::connection::ConnectionStatus;
+
+use crate::i18n::I18n;
+use crate::server::{Server, ServerError, ServerTarget};
+use crate::unported::{Screen, SettingsSection, open_unported};
+use crate::views::composer::Composer;
+use crate::views::palette::Palette;
+use crate::views::settings::Settings;
+use crate::views::sidebar::Sidebar;
+use crate::views::timeline::Timeline;
+use crate::views::{Action, ViewContext, color};
 use crate::window_shell::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, Theme, WindowShell, tokens};
 
 const APP_NAME: &str = "Ortres";
@@ -25,7 +36,7 @@ const MONO_FONTS: &[&str] = &[
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
 ];
 
-pub fn run() -> eframe::Result {
+pub fn run(target: Option<ServerTarget>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title(APP_NAME)
@@ -36,7 +47,13 @@ pub fn run() -> eframe::Result {
     eframe::run_native(
         APP_NAME,
         options,
-        Box::new(|creation| Ok(Box::new(App::new(&creation.egui_ctx)))),
+        Box::new(move |creation| {
+            let mut app = App::new(&creation.egui_ctx);
+            if let Some(target) = target {
+                app.connect(target, &creation.egui_ctx);
+            }
+            Ok(Box::new(app))
+        }),
     )
 }
 
@@ -55,10 +72,6 @@ fn install_font(fonts: &mut FontDefinitions, family: FontFamily, paths: &[&str])
         .entry(family)
         .or_default()
         .insert(0, path.to_string());
-}
-
-fn color(hex: &str) -> Color32 {
-    Color32::from_hex(hex).unwrap_or(Color32::PLACEHOLDER)
 }
 
 fn visuals(theme: Theme) -> Visuals {
@@ -85,6 +98,18 @@ fn egui_theme(theme: Theme) -> egui::Theme {
 pub struct App {
     shell: WindowShell,
     right_panel_open: bool,
+    target: Option<ServerTarget>,
+    server: Option<Server>,
+    /// Shown until the next action.
+    error: Option<String>,
+    screen: Screen,
+    i18n: I18n,
+    sidebar: Sidebar,
+    timeline: Timeline,
+    composer: Composer,
+    settings: Settings,
+    palette: Palette,
+    palette_open: bool,
 }
 
 impl App {
@@ -104,6 +129,77 @@ impl App {
         Self {
             shell,
             right_panel_open: false,
+            target: None,
+            server: None,
+            error: None,
+            screen: Screen::Home,
+            i18n: I18n::default(),
+            sidebar: Sidebar::default(),
+            timeline: Timeline::default(),
+            composer: Composer::default(),
+            settings: Settings::default(),
+            palette: Palette::default(),
+            palette_open: false,
+        }
+    }
+
+    pub fn connect(&mut self, target: ServerTarget, ctx: &egui::Context) {
+        let opened: Result<Server, ServerError> = Server::open(&target, ctx);
+        self.target = Some(target);
+        match opened {
+            Ok(server) => self.server = Some(server),
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    fn toggle_right_panel(&mut self) {
+        self.right_panel_open = !self.right_panel_open;
+        self.shell.set_right_panel_open(self.right_panel_open);
+    }
+
+    fn toggle_theme(&mut self, ctx: &egui::Context) {
+        self.shell.toggle_theme();
+        ctx.set_theme(egui_theme(self.shell.theme()));
+    }
+
+    fn apply(&mut self, action: Action, ctx: &egui::Context) {
+        self.error = None;
+        match action {
+            Action::TogglePalette => self.palette_open = !self.palette_open,
+            Action::ToggleTheme => self.toggle_theme(ctx),
+            Action::ToggleRightPanel => self.toggle_right_panel(),
+            Action::Open(
+                screen @ (Screen::Home
+                | Screen::Thread { .. }
+                | Screen::Settings(SettingsSection::Root)),
+            ) => self.screen = screen,
+            Action::Open(screen) => {
+                let Some(target) = &self.target else { return };
+                if let Err(error) = open_unported(&target.address, &screen, None) {
+                    self.error = Some(error.to_string());
+                }
+            }
+        }
+    }
+
+    /// What the content area says when there is no screen to draw.
+    fn notice(&self) -> String {
+        if let Some(error) = &self.error {
+            return self.i18n.t(error);
+        }
+        match self
+            .server
+            .as_ref()
+            .map(|server| server.connection.status())
+        {
+            None => self.i18n.t("Not connected to a server"),
+            Some(ConnectionStatus::Connected) => self.i18n.t("Select a thread"),
+            Some(ConnectionStatus::Connecting { .. }) => self.i18n.t("Connecting…"),
+            Some(ConnectionStatus::Disconnected) => self.i18n.t("Disconnected"),
+            Some(
+                ConnectionStatus::Offline { reason, .. }
+                | ConnectionStatus::AuthenticationNeeded { reason },
+            ) => self.i18n.t(&reason),
         }
     }
 
@@ -115,16 +211,14 @@ impl App {
                     .on_hover_text("Toggle right panel")
                     .clicked()
                 {
-                    self.right_panel_open = !self.right_panel_open;
-                    self.shell.set_right_panel_open(self.right_panel_open);
+                    self.toggle_right_panel();
                 }
                 let label = match self.shell.theme() {
                     Theme::Light => "Dark",
                     Theme::Dark => "Light",
                 };
                 if ui.button(label).on_hover_text("Toggle theme").clicked() {
-                    self.shell.toggle_theme();
-                    ui.ctx().set_theme(egui_theme(self.shell.theme()));
+                    self.toggle_theme(ui.ctx());
                 }
             });
         });
@@ -148,12 +242,19 @@ impl App {
             .exact_size(layout.titlebar_height)
             .frame(side.inner_margin(Margin::symmetric(12, 0)))
             .show(ui, |ui| self.title_bar(ui));
+        let mut action = None;
+        let cx = ViewContext {
+            server: self.server.as_ref(),
+            i18n: &self.i18n,
+            tokens: &tokens,
+            screen: &self.screen,
+        };
         Panel::left("sidebar")
             .exact_size(layout.sidebar.width)
             .resizable(false)
             .frame(side)
             .show(ui, |ui| {
-                ui.label(RichText::new("Projects").color(color(tokens.muted)).small());
+                action = self.sidebar.show(ui, &cx);
             });
         if let Some(panel) = layout.right_panel {
             Panel::right("right-panel")
@@ -162,11 +263,33 @@ impl App {
                 .frame(side)
                 .show(ui, |_ui| {});
         }
+        // Drawn first: a bottom panel has to claim its height before the central one.
+        if matches!(self.screen, Screen::Thread { .. }) {
+            let sent = Panel::bottom("composer")
+                .frame(background)
+                .show(ui, |ui| self.composer.show(ui, &cx));
+            action = action.or(sent.inner);
+        }
+        let notice = self.notice();
         CentralPanel::default().frame(background).show(ui, |ui| {
-            ui.centered_and_justified(|ui| {
-                ui.label(RichText::new("Not connected to a server").color(color(tokens.muted)));
-            });
+            let asked = match &self.screen {
+                Screen::Thread { .. } if self.error.is_none() => self.timeline.show(ui, &cx),
+                Screen::Settings(_) if self.error.is_none() => self.settings.show(ui, &cx),
+                _ => {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(RichText::new(notice).color(color(tokens.muted)));
+                    });
+                    None
+                }
+            };
+            action = action.take().or(asked);
         });
+        if self.palette_open {
+            action = action.or(self.palette.show(ui, &cx));
+        }
+        if let Some(action) = action {
+            self.apply(action, ui.ctx());
+        }
     }
 }
 
@@ -182,7 +305,9 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2, ViewportId};
+    use eframe::egui::{
+        Color32, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2, ViewportId,
+    };
 
     fn frame(ctx: &egui::Context, app: &mut App) -> egui::FullOutput {
         frame_with(ctx, app, Vec::new())

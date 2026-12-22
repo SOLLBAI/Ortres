@@ -1,0 +1,40 @@
+//! The screens inside the window. A view keeps only its own interface state, reads the server
+//! through [`ViewContext`] and returns what the user asked for as an [`Action`]; `app.rs` acts
+//! on it, so no view reaches into another.
+//!
+//! Views draw every frame, so they must not block, parse or sort data that did not change.
+
+pub mod composer;
+pub mod palette;
+pub mod settings;
+pub mod sidebar;
+pub mod timeline;
+
+use eframe::egui::Color32;
+
+use crate::i18n::I18n;
+use crate::server::Server;
+use crate::unported::Screen;
+use crate::window_shell::ThemeTokens;
+
+pub struct ViewContext<'a> {
+    /// `None` when no server was given.
+    pub server: Option<&'a Server>,
+    pub i18n: &'a I18n,
+    pub tokens: &'a ThemeTokens,
+    /// What the content area shows.
+    pub screen: &'a Screen,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Shows a screen in the content area, or in the browser when it has no native view.
+    Open(Screen),
+    TogglePalette,
+    ToggleTheme,
+    ToggleRightPanel,
+}
+
+pub fn color(hex: &str) -> Color32 {
+    Color32::from_hex(hex).unwrap_or(Color32::PLACEHOLDER)
+}
