@@ -1,11 +1,13 @@
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-use crate::acp_connection::AcpIncoming;
+use crate::acp_connection::{AcpConnectionError, AcpIncoming, AcpRpcId};
+use crate::acp_session_update::ParsedSessionUpdate;
 use crate::provider_acp_registry::server_acp_registry_support::with_cline_thinking::ResolvedAcpRegistryAgent;
 use crate::server_acp_session_runtime::{
     AcpSession, AcpSessionOptions, AcpSessionRuntime, AcpStartupError, AcpStartupOptions,
 };
+use serde_json::{Value, json};
 
 pub struct RunningRegistrySession {
     pub runtime: AcpSessionRuntime,
@@ -40,6 +42,47 @@ impl ResolvedAcpRegistryAgent {
     }
 }
 
+pub enum RegistrySessionEvent {
+    Update(ParsedSessionUpdate),
+    Permission { id: AcpRpcId, request: Value },
+    Other(AcpIncoming),
+}
+
+impl RunningRegistrySession {
+    pub async fn next_event(&mut self) -> Result<Option<RegistrySessionEvent>, AcpConnectionError> {
+        let Some(event) = self.incoming.recv().await else {
+            return Ok(None);
+        };
+        if let Some(update) = self.session.parse_update(&event) {
+            return Ok(Some(RegistrySessionEvent::Update(update)));
+        }
+        if let AcpIncoming::Request { ref id, .. } = event
+            && let Some(request) = self.session.permission_request(&event)?
+        {
+            return Ok(Some(RegistrySessionEvent::Permission {
+                id: id.clone(),
+                request,
+            }));
+        }
+        Ok(Some(RegistrySessionEvent::Other(event)))
+    }
+
+    pub async fn answer_permission(
+        &self,
+        id: AcpRpcId,
+        selected_option_id: Option<&str>,
+    ) -> Result<(), AcpConnectionError> {
+        let outcome = match selected_option_id {
+            Some(option_id) => json!({"outcome":"selected","optionId":option_id}),
+            None => json!({"outcome":"cancelled"}),
+        };
+        self.runtime
+            .connection
+            .respond(id, Ok(json!({"outcome":outcome})))
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{error::Error, time::Duration};
@@ -52,12 +95,19 @@ mod tests {
     const AGENT: &str = r#"
 const readline = require('node:readline');
 const write = (frame) => console.log(JSON.stringify({jsonrpc:'2.0', ...frame}));
+let prompt;
 readline.createInterface({input:process.stdin}).on('line', line => {
   const request = JSON.parse(line);
   const {id, method, params} = request;
   if (method === 'initialize') write({id, result:{protocolVersion:1}});
   if (method === 'session/new') write({id, result:{sessionId:'url'}});
   if (method === 'session/prompt') {
+    prompt = request;
+    write({id:'approval',method:'session/request_permission',params:{sessionId:params.sessionId,
+      title:'Continue?',options:[{optionId:'allow',name:'Allow',kind:'allow_once'}]}});
+  }
+  if (id === 'approval' && request.result?.outcome?.optionId === 'allow') {
+    const {id, params} = prompt;
     write({method:'session/update',params:{sessionId:params.sessionId,
       update:{sessionUpdate:'state_update',state:'idle',stopReason:'refusal'},_meta:null}});
     write({id,result:{stopReason:'refusal'}});
@@ -110,10 +160,27 @@ readline.createInterface({input:process.stdin}).on('line', line => {
                 &options,
             )
             .await?;
+        let connection = running.runtime.connection.clone();
+        let session_id = running.session.id.clone();
+        let prompt = connection.request(
+            "session/prompt",
+            json!({"sessionId":session_id,"prompt":[]}),
+        );
+        let events = async {
+            let Some(RegistrySessionEvent::Permission { id, request }) =
+                running.next_event().await?
+            else {
+                return Err("missing permission request".into());
+            };
+            assert_eq!(request["options"][0]["optionId"], "allow");
+            running.answer_permission(id, Some("allow")).await?;
+            Ok::<_, Box<dyn Error>>(running.incoming.recv().await)
+        };
         let (result, event) = tokio::time::timeout(Duration::from_secs(5), async {
-            tokio::join!(running.session.prompt(vec![]), running.incoming.recv())
+            tokio::join!(prompt, events)
         })
         .await?;
+        let event = event?;
         running.runtime.stop().await?;
         assert_eq!(result?["stopReason"], "refusal");
         assert_eq!(

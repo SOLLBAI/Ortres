@@ -162,7 +162,13 @@ impl AcpSession {
                     crate::acp_connection::AcpRpcId::String(text) => text.clone(),
                 };
                 let params = incoming.decode_request_params().transpose()?;
-                Ok(params.map(|params| normalize_permission_request(&params, &context_id)))
+                Ok(params.map(|params| {
+                    if params.get("toolCall").is_some() {
+                        params
+                    } else {
+                        normalize_permission_request(&params, &context_id)
+                    }
+                }))
             }
             _ => Ok(None),
         }
