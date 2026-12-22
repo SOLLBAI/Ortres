@@ -97,6 +97,7 @@ interface ListItemFields {
   readonly title: string;
   readonly url: string;
   readonly author?: ActorFields | null | undefined;
+  readonly assignees?: ReadonlyArray<ActorFields> | undefined;
   readonly headRefName: string;
   readonly baseRefName: string;
   readonly state?: string | null | undefined;
@@ -368,6 +369,7 @@ export interface GitHubPullRequestListItem {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly reviewRequestLogins: ReadonlyArray<string>;
+  readonly assignees?: ReadonlyArray<PullRequestActor>;
   readonly hasTeamReviewRequest: boolean;
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly checksState: PullRequestChecksState | null;
@@ -806,6 +808,9 @@ function toListItem(raw: ListItemFields): GitHubPullRequestListItem {
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
     reviewRequestLogins: toReviewRequestLogins(raw.reviewRequests),
+    ...(raw.assignees === undefined
+      ? {}
+      : { assignees: raw.assignees.flatMap((assignee) => toActor(assignee) ?? []) }),
     hasTeamReviewRequest: hasTeamReviewRequest(raw.reviewRequests),
     labels: toLabels(raw.labels),
     checksState: rollupChecksState(raw.statusCheckRollup),
@@ -920,6 +925,7 @@ function toRow(
         ...node,
         latestReviews: nodesOf(node.latestReviews),
         reviewRequests,
+        assignees: nodesOf(node.assignees),
         labels: nodesOf(node.labels),
         statusCheckRollup: rollupStates(node.commits),
       }),

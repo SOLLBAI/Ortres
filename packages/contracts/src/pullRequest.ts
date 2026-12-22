@@ -47,6 +47,7 @@ export const PullRequestListFilters = Schema.Struct({
   labels: Schema.optional(Schema.Array(PullRequestQualifierValues).check(Schema.isMaxLength(10))),
   excludedLabels: Schema.optional(PullRequestQualifierValues),
   author: Schema.optional(PullRequestQualifierValue),
+  assignee: Schema.optional(PullRequestQualifierValue),
 });
 export type PullRequestListFilters = typeof PullRequestListFilters.Type;
 
@@ -388,6 +389,8 @@ export const PullRequestListEntry = Schema.Struct({
   updatedAt: IsoDateTime,
   observedAt: Schema.optional(Schema.Finite),
   viewerReviewRequested: Schema.Boolean,
+  /** Absent where the host does not say, or the server predates it. */
+  assignees: Schema.optional(Schema.Array(PullRequestActor)),
   labels: Schema.Array(PullRequestLabel),
   reviewDecision: Schema.optional(PullRequestReviewDecision),
   checksState: Schema.optional(PullRequestChecksState),
@@ -1043,6 +1046,16 @@ export function resolvePullRequestAuthorFilter(
   const trimmed = author.trim();
   if (!/^@?me$/i.test(trimmed)) return trimmed;
   return viewer === null || viewer === undefined || viewer.trim().length === 0 ? trimmed : viewer;
+}
+
+/** A row whose host does not name its assignees counts as assigned to nobody. */
+export function matchesPullRequestAssignee(
+  assignees: ReadonlyArray<PullRequestActor> | undefined,
+  assignee: string | undefined,
+): boolean {
+  if (assignee === undefined) return true;
+  const login = assignee.trim().toLowerCase();
+  return assignees?.some((actor) => actor.login.toLowerCase() === login) === true;
 }
 
 export class PullRequestUnavailableError extends Schema.TaggedError<PullRequestUnavailableError>()(

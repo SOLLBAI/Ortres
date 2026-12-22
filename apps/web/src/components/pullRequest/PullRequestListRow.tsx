@@ -3,6 +3,8 @@ import type {
   PullRequestMergeability,
   PullRequestState,
 } from "@ortres/contracts";
+import { useGT } from "gt-react";
+import { ArrowRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -124,6 +126,32 @@ export function PullRequestRowAuthor({
       <TooltipPopup side="top">
         {actor?.name && actor.name !== login ? `${actor.name} (@${login})` : login}
       </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+/** Who the row is assigned to; nothing when nobody is. */
+export function PullRequestRowAssignees({
+  assignees,
+}: {
+  assignees: ReadonlyArray<PullRequestActor> | undefined;
+}) {
+  const gt = useGT();
+  const [first, ...rest] = assignees ?? [];
+  if (first === undefined) return null;
+  const names = [first, ...rest].map((actor) => actor.login).join(", ");
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="inline-flex min-w-0 shrink-0 items-center gap-1" />}>
+        <ArrowRightIcon aria-hidden className="size-3 shrink-0" />
+        <span className="sr-only">{gt("Assigned to {names}", { names })}</span>
+        <PullRequestActorAvatar actor={first} className="size-3.5" />
+        <span aria-hidden className="max-w-32 truncate">
+          {first.login}
+        </span>
+        {rest.length > 0 ? <span aria-hidden>+{rest.length}</span> : null}
+      </TooltipTrigger>
+      <TooltipPopup side="top">{gt("Assigned to {names}", { names })}</TooltipPopup>
     </Tooltip>
   );
 }

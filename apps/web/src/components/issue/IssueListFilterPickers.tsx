@@ -1,6 +1,6 @@
 import type { IssueCandidatesTarget } from "@ortres/client-runtime/state/issues";
 import type { EnvironmentId, IssueInvolvement, IssueListState, ProjectId } from "@ortres/contracts";
-import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
+import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -10,8 +10,6 @@ import {
   MenuCheckboxItem,
   MenuItem,
   MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
   MenuSearchInput,
   MenuSeparator,
   MenuSub,
@@ -30,9 +28,11 @@ import {
 } from "../pullRequest/PullRequestListFilters";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
 
-const VISIBLE_CHOICES = 30;
-const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
-  needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
+export const VISIBLE_CHOICES = 30;
+export const matchesChoice = (
+  needle: string,
+  ...fields: ReadonlyArray<string | null | undefined>
+) => needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
 
 /** Every issue list filter behind one button, as the pull request page keeps its own. */
 export function IssueFiltersMenu(props: {
@@ -45,8 +45,6 @@ export function IssueFiltersMenu(props: {
   scopes: ReadonlyArray<IssueCandidatesTarget>;
   labels: ReadonlyArray<string>;
   onLabels: (labels: ReadonlyArray<string>) => void;
-  assignee: string | undefined;
-  onAssignee: (assignee: string | undefined) => void;
   projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
   hiddenProjects: ReadonlySet<string>;
   onHiddenProjects: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
@@ -55,9 +53,9 @@ export function IssueFiltersMenu(props: {
   const [open, setOpen] = useState(false);
   const count = [
     props.state !== "open",
-    props.involvement !== "all",
+    // "Assigned to me" is on the Assigned to button, not in this menu.
+    props.involvement !== "all" && props.involvement !== "assigned",
     props.hiddenProjects.size > 0,
-    props.assignee,
     ...props.labels,
   ].filter(Boolean).length;
   // Read when the menu opens, not with every listing: one request per scope.
@@ -84,7 +82,7 @@ export function IssueFiltersMenu(props: {
         />
         <PullRequestFilterRadioSubmenu
           label={gt("Involvement")}
-          value={props.involvement}
+          value={props.involvement === "assigned" ? "all" : props.involvement}
           options={props.involvementOptions}
           onChange={props.onInvolvement}
         />
@@ -129,20 +127,6 @@ export function IssueFiltersMenu(props: {
             <LabelChoices scopes={scopes} value={props.labels} onChange={props.onLabels} />
           </MenuSubPopup>
         </MenuSub>
-        <MenuSub>
-          <MenuSubTrigger>
-            <UserIcon aria-hidden className="size-3.5" />
-            <span className="flex-1">
-              <T>Assignee</T>
-            </span>
-            <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
-              {props.assignee ?? gt("Anyone", { $context: "no assignee filter" })}
-            </span>
-          </MenuSubTrigger>
-          <MenuSubPopup>
-            <AssigneeChoices scopes={scopes} value={props.assignee} onChange={props.onAssignee} />
-          </MenuSubPopup>
-        </MenuSub>
       </MenuPopup>
     </Menu>
   );
@@ -156,7 +140,7 @@ function ProjectChoices(props: {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
-  const visible = props.projects.filter((project) => matches(needle, project.title));
+  const visible = props.projects.filter((project) => matchesChoice(needle, project.title));
   const pairsOf = (keys: Iterable<string>) =>
     [...keys].map((key) => JSON.parse(key) as readonly [EnvironmentId, ProjectId]);
   const allShown = props.hidden.size === 0;
@@ -219,7 +203,9 @@ function LabelChoices(props: {
   const [query, setQuery] = useState("");
   const known = useIssueFilterCandidates(props.scopes);
   const needle = query.trim().toLowerCase();
-  const found = known.labels.filter((label) => matches(needle, label.name, label.description));
+  const found = known.labels.filter((label) =>
+    matchesChoice(needle, label.name, label.description),
+  );
   // Chosen labels lead, so one the tracker's first page lacks can still be seen and cleared.
   const visible = [
     ...props.value
@@ -270,65 +256,6 @@ function LabelChoices(props: {
       {known.truncated ? (
         <MenuItem disabled>
           <T>More labels exist than are listed here.</T>
-        </MenuItem>
-      ) : null}
-    </>
-  );
-}
-
-function AssigneeChoices(props: {
-  scopes: ReadonlyArray<IssueCandidatesTarget>;
-  value: string | undefined;
-  onChange: (value: string | undefined) => void;
-}) {
-  const gt = useGT();
-  const [query, setQuery] = useState("");
-  const known = useIssueFilterCandidates(props.scopes);
-  const needle = query.trim().toLowerCase();
-  const found = known.assignees.filter((actor) => matches(needle, actor.login, actor.name));
-  const visible = [
-    ...(props.value !== undefined && !found.some((actor) => actor.login === props.value)
-      ? [{ login: props.value, name: null }]
-      : []),
-    ...found,
-  ].slice(0, VISIBLE_CHOICES);
-  return (
-    <>
-      <MenuSearchInput
-        autoFocus
-        busy={known.isPending}
-        value={query}
-        onChange={(event) => setQuery(event.currentTarget.value)}
-        placeholder={gt("Search people")}
-        aria-label={gt("Search people")}
-      />
-      <MenuRadioGroup
-        value={props.value ?? ""}
-        onValueChange={(next) => props.onChange(next || undefined)}
-      >
-        <MenuRadioItem value="">
-          <span className="flex min-w-0 items-center gap-2">
-            <LayersIcon aria-hidden className="size-3.5" />
-            <T context="no assignee filter">Anyone</T>
-          </span>
-        </MenuRadioItem>
-        {visible.map((actor) => (
-          <MenuRadioItem key={actor.login} value={actor.login}>
-            <span className="min-w-0 flex-1 truncate">
-              {actor.login}
-              {actor.name ? <span className="text-muted-foreground"> · {actor.name}</span> : null}
-            </span>
-          </MenuRadioItem>
-        ))}
-      </MenuRadioGroup>
-      {visible.length === 0 && !known.isPending && known.error !== null ? (
-        <MenuItem disabled>
-          <T>The people could not be read</T>
-        </MenuItem>
-      ) : null}
-      {known.truncated ? (
-        <MenuItem disabled>
-          <T>More people exist than are listed here.</T>
         </MenuItem>
       ) : null}
     </>
