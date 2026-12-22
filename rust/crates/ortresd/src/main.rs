@@ -204,6 +204,7 @@ mod forge {
     }
     pub mod source_control_cursor_origin {
         pub mod server_origin_cli;
+        pub mod server_origin_pull_requests;
         pub mod shared_definition;
         pub mod shared_icon;
     }
