@@ -5,6 +5,7 @@
 use serde_json::{Map, Value};
 
 use crate::payload_scalars::trimmed_non_empty;
+use crate::turn_item_payload::chat_attachment;
 
 fn required_id(object: &Map<String, Value>, key: &str) -> Option<String> {
     trimmed_non_empty(object.get(key)?)
@@ -96,12 +97,12 @@ fn normalize_guest_message(value: &Value) -> Option<Value> {
     out.insert("status".to_string(), Value::String(status.to_string()));
     out.insert("submittedAt".to_string(), Value::String(submitted_at));
     if let Some(attachments) = object.get("attachments") {
-        match attachments {
-            Value::Array(items) if items.is_empty() => {
-                out.insert("attachments".to_string(), Value::Array(Vec::new()));
-            }
-            _ => return None,
-        }
+        let attachments = attachments
+            .as_array()?
+            .iter()
+            .map(|attachment| chat_attachment(attachment).ok())
+            .collect::<Option<Vec<_>>>()?;
+        out.insert("attachments".to_string(), Value::Array(attachments));
     }
     Some(Value::Object(out))
 }
@@ -237,6 +238,11 @@ mod tests {
             "mimeType": "text/plain",
             "sizeBytes": 3
         }]);
+        assert_eq!(
+            normalize_guest_share(&attached).unwrap()["messages"][0]["attachments"],
+            attached["messages"][0]["attachments"]
+        );
+        attached["messages"][0]["attachments"][0]["sizeBytes"] = json!(0);
         assert_eq!(normalize_guest_share(&attached), None);
 
         assert_eq!(normalize_guest_share(&Value::Null), None);

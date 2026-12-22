@@ -51,6 +51,7 @@ rustix = { version = "1", features = ["net", "process"] }
 command-fds = { version = "0.3", features = ["tokio"] }
 
 [dev-dependencies]
+ortres-orchestration = { path = "../ortres-orchestration" }
 pretty_assertions = "1"
 
 [lints]

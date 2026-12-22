@@ -10,6 +10,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures::StreamExt;
+use futures::future::BoxFuture;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
@@ -66,20 +67,22 @@ impl Publication {
 }
 
 /// What these effects use from the rest of `layerBase`.
+///
+/// The transactions are boxed: rustc cannot prove that a future holding `impl Future` ones is `Send`.
 pub trait EventSinkContext: Send + Sync {
     /// Runs `transaction` in one SQL transaction, then delivers the publication of its result, in
     /// commit order. Waits only for queued provider snapshots of `thread_ids`.
     fn commit_then_publish<T: Send>(
         &self,
         thread_ids: Vec<String>,
-        transaction: impl Future<Output = Result<T, WriteCause>> + Send,
+        transaction: BoxFuture<'_, Result<T, WriteCause>>,
         publication: impl FnOnce(&T) -> Publication + Send,
     ) -> impl Future<Output = Result<T, WriteCause>> + Send;
 
     /// `sql.withTransaction`.
     fn with_transaction<T: Send>(
         &self,
-        transaction: impl Future<Output = Result<T, WriteCause>> + Send,
+        transaction: BoxFuture<'_, Result<T, WriteCause>>,
     ) -> impl Future<Output = Result<T, WriteCause>> + Send;
 
     /// Adds to `CurrentProviderBatch`'s `eventCount`, when a batch is open.
@@ -354,7 +357,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
         self.context
             .commit_then_publish(
                 projected_thread_ids(&input.events),
-                async {
+                Box::pin(async {
                     // Check ownership in the same transaction that claims the native session.
                     if let Some(imported) = &input.unless_native_thread_owned
                         && self.native_thread_owned(imported)?
@@ -377,7 +380,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
                     let committed = self.store(input.command_id, events).await?;
                     self.effect_outbox.enqueue(input.effects).await?;
                     Ok(committed)
-                },
+                }),
                 |committed: &Vec<OrchestrationV2StoredEvent>| Publication {
                     effect_count,
                     stored_events: committed.clone(),
@@ -443,7 +446,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
         self.context
             .commit_then_publish(
                 thread_ids,
-                async {
+                Box::pin(async {
                     if !self.run_is_current(&input)? {
                         return Ok(ConditionalWriteResult::default());
                     }
@@ -456,7 +459,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
                         committed: true,
                         stored_events,
                     })
-                },
+                }),
                 |result: &ConditionalWriteResult| Publication {
                     effect_count: if result.committed { effect_count } else { 0 },
                     stored_events: result.stored_events.clone(),
@@ -477,7 +480,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
         self.context
             .commit_then_publish(
                 projected_thread_ids(&events),
-                async {
+                Box::pin(async {
                     let current = is_current(&lock(&self.connection))?;
                     if !current {
                         return Ok(ConditionalWriteResult::default());
@@ -488,7 +491,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
                         committed: true,
                         stored_events,
                     })
-                },
+                }),
                 |result: &ConditionalWriteResult| Publication {
                     stored_events: result.stored_events.clone(),
                     ..Default::default()
@@ -768,7 +771,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
             .context
             .commit_then_publish(
                 thread_ids,
-                self.commit_command_transaction(input),
+                Box::pin(self.commit_command_transaction(input)),
                 |result: &CommandCommit| Publication {
                     cancelled_effect_ids: result.cancelled_effect_ids.clone(),
                     effect_count: if result.committed { effect_count } else { 0 },
@@ -795,7 +798,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
         input: CommitRejectedCommandInput,
     ) -> Result<CommandReceiptV2, WriteCause> {
         self.context
-            .with_transaction(async {
+            .with_transaction(Box::pin(async {
                 let receipt = CommandReceiptV2 {
                     result_sequence: self.latest_sequence(&input.thread_id).await?,
                     command_id: input.command_id,
@@ -814,7 +817,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
                 let existing =
                     self.receipts(|receipts| receipts.get_by_command_id(&receipt.command_id))?;
                 Ok(existing.unwrap_or(receipt))
-            })
+            }))
             .await
     }
 
@@ -838,7 +841,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
             .context
             .commit_then_publish(
                 Vec::new(),
-                async {
+                Box::pin(async {
                     let mut receipt = ProjectCommandReceiptV2 {
                         command_id: input.command_id,
                         project_id: input.project_id,
@@ -862,7 +865,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
                         receipts.upsert(&AnyCommandReceiptV2::Project(receipt.clone()))
                     })?;
                     Ok((receipt, Some(event)))
-                },
+                }),
                 |(_, event): &(_, Option<ApplicationProjectEvent>)| Publication {
                     project_event: event.clone(),
                     ..Default::default()
@@ -881,7 +884,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
         input: CommitRejectedProjectCommandInput,
     ) -> Result<ProjectCommandReceiptV2, WriteCause> {
         self.context
-            .with_transaction(async {
+            .with_transaction(Box::pin(async {
                 let sequence = self.event_store.latest_application_sequence().await?;
                 let receipt = ProjectCommandReceiptV2 {
                     command_id: input.command_id,
@@ -900,7 +903,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
                 } else {
                     self.existing_project_receipt(&receipt.command_id)
                 }
-            })
+            }))
             .await
     }
 }
@@ -921,7 +924,6 @@ mod tests {
         EffectOutboxError, OrchestrationEffectRequestV2, OrchestrationEffectV2,
     };
     use crate::event_store::{OrchestrationEventStore, layer_base};
-    use futures::future::BoxFuture;
     use futures::stream::BoxStream;
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -1100,7 +1102,7 @@ mod tests {
         async fn commit_then_publish<T: Send>(
             &self,
             thread_ids: Vec<String>,
-            transaction: impl Future<Output = Result<T, WriteCause>> + Send,
+            transaction: BoxFuture<'_, Result<T, WriteCause>>,
             publication: impl FnOnce(&T) -> Publication + Send,
         ) -> Result<T, WriteCause> {
             self.world.call(format!("commit:{}", thread_ids.join(",")));
@@ -1114,7 +1116,7 @@ mod tests {
 
         async fn with_transaction<T: Send>(
             &self,
-            transaction: impl Future<Output = Result<T, WriteCause>> + Send,
+            transaction: BoxFuture<'_, Result<T, WriteCause>>,
         ) -> Result<T, WriteCause> {
             self.sql("BEGIN");
             let result = transaction.await;

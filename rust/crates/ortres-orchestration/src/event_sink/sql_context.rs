@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use futures::future::BoxFuture;
 use ortres_store::payload_scalars::format_iso_millis;
 use ortres_store::project_store::apply_project_event;
 use ortres_store::projection_apply::{
@@ -322,7 +323,7 @@ impl EventSinkContext for SqlEventSinkContext {
     async fn commit_then_publish<T: Send>(
         &self,
         thread_ids: Vec<String>,
-        transaction: impl Future<Output = Result<T, WriteCause>> + Send,
+        transaction: BoxFuture<'_, Result<T, WriteCause>>,
         publication: impl FnOnce(&T) -> Publication + Send,
     ) -> Result<T, WriteCause> {
         if let Some(batch) = current_batch() {
@@ -344,7 +345,7 @@ impl EventSinkContext for SqlEventSinkContext {
 
     async fn with_transaction<T: Send>(
         &self,
-        transaction: impl Future<Output = Result<T, WriteCause>> + Send,
+        transaction: BoxFuture<'_, Result<T, WriteCause>>,
     ) -> Result<T, WriteCause> {
         self.commits.client.with_transaction(transaction).await
     }
@@ -523,5 +524,25 @@ impl EventSinkContext for SqlEventSinkContext {
 
     fn encode_subagent_payload(&self, payload: &Value) -> Result<String, WriteCause> {
         encode_subagent_payload(payload).ok_or_else(|| "Invalid subagent.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::write_effect::{CommitCommandInput, WriteWithEffectsInput};
+    use super::*;
+
+    fn assert_send<T: Send>(_: &T) {}
+
+    /// Compiles only while tasks can be spawned with these writes in them.
+    #[allow(dead_code)]
+    fn writes_run_on_spawned_tasks(
+        sink: &SqlEventSink,
+        write: WriteWithEffectsInput,
+        command: CommitCommandInput,
+    ) {
+        let context = &sink.writes.context;
+        assert_send(&sink.writes.commit_command_effect(command));
+        assert_send(&context.with_provider_batch(sink.writes.write_effect(write)));
     }
 }
