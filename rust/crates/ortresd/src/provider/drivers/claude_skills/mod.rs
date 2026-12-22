@@ -16,6 +16,9 @@
 //! JS `Path.join` is separator-agnostic, so path building here uses
 //! `PathBuf::push` (platform separator applied on join).
 
+pub mod installed_plugins;
+pub mod resolve_claude_config_dir_path;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 

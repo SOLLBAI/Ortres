@@ -1022,7 +1022,7 @@ fn is_money_amount(characters: &[char], start: usize) -> bool {
 }
 
 /// Ranges of `$name` mentions as `(dollar_byte, end_byte, name)`.
-fn skill_mentions(prompt: &str) -> Vec<(usize, usize, String)> {
+pub(crate) fn skill_mentions(prompt: &str) -> Vec<(usize, usize, String)> {
     let characters: Vec<(usize, char)> = prompt.char_indices().collect();
     let chars: Vec<char> = characters.iter().map(|(_, character)| *character).collect();
     let mut matches = Vec::new();

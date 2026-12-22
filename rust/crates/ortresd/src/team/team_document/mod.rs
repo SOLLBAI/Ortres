@@ -13,6 +13,9 @@
 //!
 //! The brief/workflow helpers from those ports are reused directly.
 
+pub mod build_member_brief;
+pub mod workflow_proposal;
+
 use std::collections::HashMap;
 
 use ortres_shared::team_planning::{

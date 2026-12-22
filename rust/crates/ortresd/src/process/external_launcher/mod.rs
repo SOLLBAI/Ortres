@@ -23,6 +23,9 @@
 //! The `@ortres/contracts` editor types are not generated into `ortres-types`
 //! yet, so the fields this part returns are modelled locally.
 
+pub mod build_file_manager_reveal_power_shell_source;
+pub mod is_usable_file_manager_command;
+
 use std::collections::HashMap;
 use std::pin::Pin;
 

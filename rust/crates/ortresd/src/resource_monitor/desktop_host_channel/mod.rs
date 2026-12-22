@@ -23,6 +23,8 @@
 //! The `@ortres/contracts` desktop-host types are not generated into
 //! `ortres-types` yet, so the fields this part returns are modelled locally.
 
+pub mod record_desktop_host_sample_health;
+
 use std::collections::HashMap;
 use std::time::Duration;
 

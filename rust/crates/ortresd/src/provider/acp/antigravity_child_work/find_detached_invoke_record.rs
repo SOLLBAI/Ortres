@@ -299,13 +299,6 @@ pub async fn find_detached_invoke_record(
         let launch_message = messages.iter().find(|message| {
             detached_launch_call(message, root_session_id)
                 .is_some_and(|call| call.id == native_task_id)
-        })?;
-        // find() above returns None only when no message matches; the TS
-        // `continue`s in that case. Mirror it without borrowing issues:
-        let _ = launch_message;
-        let launch_message = messages.iter().find(|message| {
-            detached_launch_call(message, root_session_id)
-                .is_some_and(|call| call.id == native_task_id)
         });
         let Some(launch_message) = launch_message else {
             continue;

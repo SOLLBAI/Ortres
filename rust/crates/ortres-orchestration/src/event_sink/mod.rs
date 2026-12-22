@@ -5,6 +5,7 @@
 //! Original part 1 continues below: port of lines 1–469.
 
 pub mod commit_rejected_project_command_effect;
+pub mod write_effect;
 
 use std::future::Future;
 use std::pin::Pin;

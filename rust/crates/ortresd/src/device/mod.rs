@@ -9,4 +9,7 @@ pub mod device_toolchain;
 pub mod eas_device_host;
 pub mod eas_project_id;
 pub mod expo_api;
+pub mod local_device_host;
+pub mod local_ssh_device_host;
 pub mod simlock_device_host;
+pub mod ssh_device_script;

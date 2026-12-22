@@ -61,7 +61,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// Parse the ISO/ECMAScript forms accepted by `Effect DateTime.make`.
-fn parse_js_iso_timestamp(value: &str) -> Option<jiff::Timestamp> {
+pub(crate) fn parse_js_iso_timestamp(value: &str) -> Option<jiff::Timestamp> {
     let bytes = value.as_bytes();
     let mut index = 0usize;
     let year = if matches!(bytes.first(), Some(b'+' | b'-')) {

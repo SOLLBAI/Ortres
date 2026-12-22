@@ -14,6 +14,7 @@ pub mod pending_background_work;
 pub mod projection_payloads;
 pub mod projection_provider_payloads;
 pub mod projection_run_payloads;
+pub mod provider_session_runtime;
 pub mod provider_thread_payload;
 pub mod pull_request_files_viewed;
 pub mod pull_request_links;

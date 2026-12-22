@@ -17,6 +17,8 @@
 //! The contracts device types are not generated into `ortres-types` yet, so
 //! the fields this part reads/returns are modelled locally.
 
+pub mod reserve_slot;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

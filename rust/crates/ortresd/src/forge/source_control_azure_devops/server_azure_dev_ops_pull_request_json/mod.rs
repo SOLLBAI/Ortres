@@ -17,6 +17,8 @@
 //! decode. `@ortres/contracts` PR types are not in `ortres-types` yet, so the
 //! fields this part returns are modelled locally.
 
+pub mod decode_pull_request_list_json;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

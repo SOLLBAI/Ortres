@@ -46,11 +46,7 @@ pub struct VcsError {
 }
 
 /// `VcsUnsupportedOperationError`.
-pub fn vcs_unsupported_operation_error(
-    operation: &str,
-    kind: &str,
-    detail: &str,
-) -> VcsError {
+pub fn vcs_unsupported_operation_error(operation: &str, kind: &str, detail: &str) -> VcsError {
     VcsError {
         operation: operation.to_string(),
         kind: kind.to_string(),
@@ -121,12 +117,12 @@ fn parse_detection_cache_key(key: &str) -> (String, VcsDriverKindOrAuto) {
     let separator_index = key.find('\0').unwrap_or(0);
     let requested_kind_str = &key[..separator_index];
     let cwd = key[separator_index + 1..].to_string();
-    
+
     let requested_kind = match requested_kind_str {
         "git" => VcsDriverKindOrAuto::Git,
         _ => VcsDriverKindOrAuto::Auto,
     };
-    
+
     (cwd, requested_kind)
 }
 
@@ -192,7 +188,7 @@ impl VcsDriverRegistry {
         cwd: &str,
     ) -> Result<Option<VcsDriverHandle>, VcsError> {
         let repository = driver.detect_repository(cwd)?;
-        
+
         match repository {
             Some(repo) => Ok(Some(VcsDriverHandle {
                 kind,
@@ -226,15 +222,15 @@ impl VcsDriverRegistry {
     fn folders_below_root(&self, cwd: &str, root_path: &str) -> Vec<PathBuf> {
         let cwd_path = Path::new(cwd);
         let root_path_buf = Path::new(root_path).to_path_buf();
-        
+
         match cwd_path.strip_prefix(&root_path_buf) {
             Ok(relative) => {
                 let mut folders = Vec::new();
                 let mut current = cwd_path.to_path_buf();
-                
+
                 // Build list from cwd up to root
                 folders.push(current.clone());
-                
+
                 let depth = relative.components().count();
                 for _ in 0..depth {
                     if let Some(parent) = current.parent() {
@@ -244,7 +240,7 @@ impl VcsDriverRegistry {
                         break;
                     }
                 }
-                
+
                 folders
             }
             Err(_) => {
@@ -261,13 +257,13 @@ impl VcsDriverRegistry {
         repository: &VcsRepositoryIdentity,
     ) -> Result<(Vec<bool>, bool), VcsError> {
         let folders = self.folders_below_root(cwd, &repository.root_path);
-        
+
         // Check .git in each folder
         let git_entries: Vec<bool> = folders
             .iter()
             .map(|folder| folder.join(".git").exists())
             .collect();
-        
+
         // Check repository on disk
         let repository_on_disk = if let Some(ref metadata_path) = repository.metadata_path {
             let metadata_full_path = Path::new(cwd).join(metadata_path);
@@ -275,7 +271,7 @@ impl VcsDriverRegistry {
         } else {
             Path::new(cwd).exists()
         };
-        
+
         Ok((git_entries, repository_on_disk))
     }
 
@@ -286,7 +282,7 @@ impl VcsDriverRegistry {
     ) -> Result<Option<VcsDriverHandle>, VcsError> {
         let requested_kind = self.project_config.resolve_kind(input)?;
         let key = detection_cache_key(&input.cwd, &requested_kind);
-        
+
         // Check cache
         if let Some(entry) = self.detection_cache.get(&key) {
             // Check TTL
@@ -295,7 +291,7 @@ impl VcsDriverRegistry {
                     // Verify disk state
                     let (git_entries, repository_on_disk) =
                         self.read_disk_state(&input.cwd, &handle.repository)?;
-                    
+
                     if repository_on_disk
                         && git_entries.len() == entry.git_entries.len()
                         && git_entries
@@ -311,10 +307,10 @@ impl VcsDriverRegistry {
                 self.detection_cache.remove(&key);
             }
         }
-        
+
         // Detect fresh
         let handle = self.detect_resolved_kind(&input.cwd, &requested_kind)?;
-        
+
         // Cache result
         let git_entries = if let Some(ref h) = handle {
             self.read_disk_state(&input.cwd, &h.repository)
@@ -323,7 +319,7 @@ impl VcsDriverRegistry {
         } else {
             Vec::new()
         };
-        
+
         self.detection_cache.insert(
             key,
             CacheEntry {
@@ -332,7 +328,7 @@ impl VcsDriverRegistry {
                 timestamp: Instant::now(),
             },
         );
-        
+
         // Enforce cache capacity
         if self.detection_cache.len() > DETECTION_CACHE_CAPACITY {
             // Remove oldest entry (simplified LRU)
@@ -345,31 +341,26 @@ impl VcsDriverRegistry {
                 self.detection_cache.remove(&oldest_key);
             }
         }
-        
+
         Ok(handle)
     }
 
     /// `resolve`: Resolve VCS repository, failing if not found.
-    pub fn resolve(
-        &mut self,
-        input: &VcsDriverResolveInput,
-    ) -> Result<VcsDriverHandle, VcsError> {
+    pub fn resolve(&mut self, input: &VcsDriverResolveInput) -> Result<VcsDriverHandle, VcsError> {
         let detected = self.detect(input)?;
-        
+
         if let Some(handle) = detected {
             return Ok(handle);
         }
-        
-        let requested_kind = input
-            .requested_kind
-            .unwrap_or(VcsDriverKindOrAuto::Auto);
-        
+
+        let requested_kind = input.requested_kind.unwrap_or(VcsDriverKindOrAuto::Auto);
+
         let kind_str = if requested_kind == VcsDriverKindOrAuto::Auto {
             "unknown"
         } else {
             &requested_kind.to_string()
         };
-        
+
         let detail = if requested_kind == VcsDriverKindOrAuto::Auto {
             format!("No supported VCS repository was detected at {}.", input.cwd)
         } else {
@@ -378,7 +369,7 @@ impl VcsDriverRegistry {
                 requested_kind, input.cwd
             )
         };
-        
+
         Err(vcs_unsupported_operation_error(
             "VcsDriverRegistry.resolve",
             kind_str,
@@ -395,7 +386,7 @@ mod tests {
     fn test_detection_cache_key() {
         let key = detection_cache_key("/path/to/cwd", &VcsDriverKindOrAuto::Git);
         assert_eq!(key, "git\0/path/to/cwd");
-        
+
         let key = detection_cache_key("/path/to/cwd", &VcsDriverKindOrAuto::Auto);
         assert_eq!(key, "auto\0/path/to/cwd");
     }
@@ -405,7 +396,7 @@ mod tests {
         let (cwd, kind) = parse_detection_cache_key("git\0/path/to/cwd");
         assert_eq!(cwd, "/path/to/cwd");
         assert_eq!(kind, VcsDriverKindOrAuto::Git);
-        
+
         let (cwd, kind) = parse_detection_cache_key("auto\0/path/to/cwd");
         assert_eq!(cwd, "/path/to/cwd");
         assert_eq!(kind, VcsDriverKindOrAuto::Auto);
@@ -427,7 +418,7 @@ mod tests {
         let driver = VcsDriver {};
         let project_config = ProjectConfig {};
         let registry = VcsDriverRegistry::new(driver, project_config);
-        
+
         let result = registry.get(VcsDriverKind::Git);
         assert!(result.is_ok());
     }
@@ -439,7 +430,7 @@ mod tests {
             "git",
             "No git VCS driver is registered.",
         );
-        
+
         assert_eq!(error.operation, "VcsDriverRegistry.get");
         assert_eq!(error.kind, "git");
         assert_eq!(error.detail, "No git VCS driver is registered.");
@@ -450,11 +441,11 @@ mod tests {
         let driver = VcsDriver {};
         let project_config = ProjectConfig {};
         let registry = VcsDriverRegistry::new(driver, project_config);
-        
+
         // Test with cwd inside root
         let folders = registry.folders_below_root("/root/subdir", "/root");
         assert!(!folders.is_empty());
-        
+
         // Test with cwd outside root
         let folders = registry.folders_below_root("/other/path", "/root");
         assert_eq!(folders.len(), 1);

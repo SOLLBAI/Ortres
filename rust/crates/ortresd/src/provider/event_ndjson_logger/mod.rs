@@ -1,5 +1,8 @@
 #![allow(dead_code, clippy::type_complexity)]
 
+pub mod serialize_event;
+pub mod summarize_provider_event;
+
 use std::fmt;
 use std::future::Future;
 use std::io::Write as _;

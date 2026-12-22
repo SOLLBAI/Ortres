@@ -13,6 +13,14 @@
 //! local enums/structs the TS mappings produce, serialized with the same
 //! camelCase keys.
 
+pub mod git_lab_merge_request_list_batch;
+pub mod git_lab_revert_target;
+pub mod merge_messages_graphql_query;
+pub mod merge_request_watch_fingerprint_graphql_query;
+pub mod server_version_graphql_query;
+pub mod to_changed_files;
+pub mod to_reactions;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -96,6 +104,8 @@ pub struct RawMergeRequest {
     pub description: Option<Option<String>>,
     #[serde(default)]
     pub author: Option<Option<RawUser>>,
+    #[serde(default)]
+    pub assignees: Option<Option<Vec<RawUser>>>,
     pub source_branch: String,
     pub target_branch: String,
     #[serde(default)]
@@ -368,6 +378,8 @@ pub struct GitLabMergeRequestListItem {
     pub created_at: String,
     pub updated_at: String,
     pub review_request_logins: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignees: Option<Vec<GitLabActor>>,
     pub labels: Vec<GitLabLabel>,
 }
 

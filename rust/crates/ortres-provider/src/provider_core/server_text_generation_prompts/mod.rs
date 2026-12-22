@@ -5,6 +5,8 @@
 //! types yet, so they are accepted as `serde_json::Value`. `outputSchema` is represented as the
 //! JSON Schema object that `toJsonSchemaObject` would produce.
 
+pub mod prompt_from_message_input;
+
 use serde_json::{Value, json};
 
 use super::server_text_generation_utils::limit_section;
