@@ -182,6 +182,7 @@ impl App {
         let state = WindowState {
             server: self.server.as_ref(),
             screen: &self.screen,
+            sidebar: &self.sidebar,
             palette_open: self.palette_open,
             right_panel_open: self.right_panel_open,
         };

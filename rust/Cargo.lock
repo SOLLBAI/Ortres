@@ -3507,13 +3507,16 @@ name = "ortres-desktop"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "icu_normalizer",
  "ortres-client",
  "ortres-i18n",
+ "ortres-paths",
  "ortres-shared",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

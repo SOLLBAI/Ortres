@@ -62,6 +62,7 @@ fn handle(events: Vec<Event>, palette_open: bool) -> (Vec<Action>, Vec<Event>) {
     let state = WindowState {
         server: None,
         screen: &Screen::Home,
+        sidebar: &Sidebar::default(),
         palette_open,
         right_panel_open: false,
     };

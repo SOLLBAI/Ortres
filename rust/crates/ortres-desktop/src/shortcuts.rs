@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use eframe::egui::{self, Event, Key, Modifiers};
-use ortres_client::store::ShellSnapshot;
 use ortres_shared::keybinding_matching::{
     KeybindingShortcut, ShortcutEventLike, is_mac_platform, matches_keybinding_shortcut,
 };
@@ -13,6 +12,7 @@ use serde_json::Value;
 use crate::server::Server;
 use crate::unported::{Screen, SettingsSection};
 use crate::views::Action;
+use crate::views::sidebar::Sidebar;
 
 const PLATFORM: &str = if cfg!(target_os = "macos") {
     "MacIntel"
@@ -253,23 +253,6 @@ fn shortcut_event(key: Key, physical: Option<Key>, modifiers: Modifiers) -> Shor
     }
 }
 
-/// The threads in the order the sidebar lists them.
-fn sidebar_order(snapshot: &ShellSnapshot) -> Vec<&str> {
-    let threads = |project: &str| {
-        let project = project.to_owned();
-        snapshot
-            .threads
-            .iter()
-            .filter(move |thread| thread.str("projectId") == Some(project.as_str()))
-            .map(|thread| thread.id())
-    };
-    snapshot
-        .projects
-        .iter()
-        .flat_map(|project| threads(project.id()))
-        .collect()
-}
-
 /// The thread a navigation command goes to: `resolveAdjacentThreadId`, or the jump index.
 fn target_thread<'a>(command: &str, order: &[&'a str], current: Option<&str>) -> Option<&'a str> {
     if let Some(number) = command.strip_prefix(THREAD_JUMP_PREFIX) {
@@ -298,6 +281,7 @@ fn target_thread<'a>(command: &str, order: &[&'a str], current: Option<&str>) ->
 pub struct WindowState<'a> {
     pub server: Option<&'a Server>,
     pub screen: &'a Screen,
+    pub sidebar: &'a Sidebar,
     pub palette_open: bool,
     pub right_panel_open: bool,
 }
@@ -306,8 +290,7 @@ impl WindowState<'_> {
     fn navigate(&self, command: &str) -> Option<Action> {
         let server = self.server?;
         let session = server.connection.session()?;
-        let shell = server.store.shell();
-        let order = sidebar_order(shell.snapshot.as_ref()?);
+        let order: Vec<&str> = self.sidebar.thread_ids().collect();
         let current = match self.screen {
             Screen::Thread { thread_id, .. } => Some(thread_id.as_str()),
             _ => None,

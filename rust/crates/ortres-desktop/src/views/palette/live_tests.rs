@@ -11,6 +11,7 @@ use crate::i18n::I18n;
 use crate::server::ServerTarget;
 use crate::shortcuts::WindowState;
 use crate::unported::Screen;
+use crate::views::sidebar::Sidebar;
 use crate::window_shell::{Theme, tokens};
 
 fn env(name: &str) -> String {
@@ -49,11 +50,24 @@ fn live_keybindings_and_message_search() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
+    let mut sidebar = Sidebar::default();
+    let mut output = ctx.run_ui(RawInput::default(), |ui| {
+        let cx = ViewContext {
+            server: Some(&server),
+            i18n: &I18n::default(),
+            tokens: &tokens(Theme::Light),
+            screen: &Screen::Home,
+        };
+        sidebar.show(ui, &cx);
+    });
+    output.textures_delta.clear();
+
     let mut shortcuts = Shortcuts::default();
     let run = |shortcuts: &mut Shortcuts, event: Event, screen: &Screen| {
         let state = WindowState {
             server: Some(&server),
             screen,
+            sidebar: &sidebar,
             palette_open: false,
             right_panel_open: false,
         };
