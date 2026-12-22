@@ -10,7 +10,9 @@ use super::super::is_usable_file_manager_command::tests::at;
 use super::super::is_usable_file_manager_command::tests::{
     file_services, input, services, succeed,
 };
-use super::tests::{commands, decode, reveal};
+use super::tests::commands;
+#[cfg(windows)]
+use super::tests::{decode, reveal};
 use super::*;
 use crate::stale_while_revalidate::tests::ManualClock;
 

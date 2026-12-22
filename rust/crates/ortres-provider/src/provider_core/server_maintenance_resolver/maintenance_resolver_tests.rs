@@ -1736,6 +1736,8 @@ async fn falls_back_to_the_providers_own_updater_when_no_installer_is_proven() {
 
 #[cfg(unix)]
 mod mise {
+    use pretty_assertions::assert_eq;
+
     use super::*;
 
     #[derive(Clone, Default)]
