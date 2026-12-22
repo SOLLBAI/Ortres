@@ -22,7 +22,7 @@ vi.mock(
   import("../state/environments"),
   () =>
     ({
-      usePullRequestsSupported: () => false,
+      usePullRequestsSupported: () => true,
       useIssuesSupported: () => state.issuesSupported,
     }) as never,
 );
@@ -99,42 +99,34 @@ describe("Threads rail button", () => {
   });
 });
 
-describe("Tasks rail button", () => {
-  it("uses the page's name, Tasks, not To-do list (#962)", async () => {
-    resetThreads();
-    await page.viewport(1280, 800);
-    await using screen = await render(<AppRail />, { router: "/marketplace" });
-
-    await expect.element(screen.getByRole("button", { name: "Tasks" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "To-do list" }).query()).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Tasks" }));
-    await vi.waitFor(() => {
-      expect(screen.router?.state.location.pathname).toBe("/tasks");
-    });
-  });
-});
-
-describe("Issues rail button", () => {
-  it("is hidden when the environment has no issue tracker", async () => {
+describe("Pull requests and issues rail button", () => {
+  it("opens pull requests alone when the environment has no issue tracker", async () => {
     resetThreads();
     state.issuesSupported = false;
 
     await page.viewport(1280, 800);
     await using screen = await render(<AppRail />, { router: "/marketplace" });
+    await userEvent.click(screen.getByRole("button", { name: "Pull requests", exact: true }));
 
-    await expect.element(screen.getByRole("button", { name: "Issues" })).not.toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(screen.router?.state.location.pathname).toBe("/pull-requests");
+    });
   });
 
-  it("opens the issues page when the environment supports it", async () => {
+  it("is one button that opens both lists together", async () => {
     resetThreads();
     state.issuesSupported = true;
 
     await page.viewport(1280, 800);
     await using screen = await render(<AppRail />, { router: "/marketplace" });
-    await userEvent.click(screen.getByRole("button", { name: "Issues" }));
+    expect(screen.getByRole("button", { name: "Issues", exact: true }).query()).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Pull requests and issues" }));
 
     await vi.waitFor(() => {
-      expect(screen.router?.state.location.pathname).toBe("/issues");
+      expect(screen.router?.state.location).toMatchObject({
+        pathname: "/issues",
+        search: { kinds: "all", who: "all", status: "open" },
+      });
     });
   });
 });

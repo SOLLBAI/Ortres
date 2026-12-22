@@ -1,12 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import {
-  NonNegativeInt,
-  ProviderDriverKind,
-  settingsSecretLiteral,
-  TextGenerationError,
-} from "@ortres/contracts";
+import { NonNegativeInt, settingsSecretLiteral, TextGenerationError } from "@ortres/contracts";
 import { brokenVersionDetail } from "@ortres/provider-core/server/compatibility";
 import type { OpenCodeSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@ortres/shared/model";
@@ -14,6 +9,7 @@ import { getModelSelectionStringOptionValue } from "@ortres/shared/model";
 import * as ProviderHost from "@ortres/provider-core/server/ProviderHost";
 import * as TextGenerationOperations from "@ortres/provider-core/server/textGenerationOperations";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import { OPENCODE_FLAVOR, type OpenCodeFlavor } from "./flavor.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 
 const GENERATION_TIMEOUT = "3 minutes";
@@ -181,6 +177,7 @@ function getOpenCodeTextResponse(parts: ReadonlyArray<unknown> | undefined): str
 
 export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration")(function* (
   openCodeSettings: OpenCodeSettings,
+  flavor: OpenCodeFlavor = OPENCODE_FLAVOR,
 ) {
   const host = yield* ProviderHost.ProviderHost;
   const openCodeRuntime = yield* OpenCodeRuntime.OpenCodeRuntime;
@@ -211,9 +208,9 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
       ) {
         // Text generation does not open a session, so the shared session check never sees it.
         const broken = brokenVersionDetail({
-          name: "OpenCode",
+          name: flavor.name,
           version: server.version,
-          advisory: yield* host.compatibility(ProviderDriverKind.make("opencode"), server.version),
+          advisory: yield* host.compatibility(flavor.driver, server.version),
         });
         if (broken !== undefined) {
           return yield* new TextGenerationError({ operation: input.operation, detail: broken });
@@ -254,11 +251,14 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
             client.session.delete({ sessionID: session.data.id }, { signal }),
           ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: "Warn" })),
         );
-        const selectedAgent = getModelSelectionStringOptionValue(input.modelSelection, "agent");
+        const selectedAgent = getModelSelectionStringOptionValue(
+          input.modelSelection,
+          flavor.optionIds.agent,
+        );
         const selectedVariant = yield* OpenCodeRuntime.resolveOpenCodeVariant(
           client,
           parsedModel,
-          OpenCodeRuntime.openCodeVariant(input.modelSelection),
+          OpenCodeRuntime.openCodeVariant(input.modelSelection, flavor.optionIds.variant),
         );
         const promptContext = {
           operation: input.operation,

@@ -24,7 +24,6 @@ export const CUSTOM_SCHEME_PAGES: ReadonlyArray<CustomSchemePage> = [
     to: "/pull-requests",
     scope: "/pull-requests",
   },
-  { id: "tasks", label: msg("Tasks"), to: "/tasks", scope: "/tasks" },
   { id: "usage", label: msg("Usage"), to: "/usage", scope: "/usage" },
 ];
 

@@ -82,17 +82,35 @@ export function issueListPreferences(search: {
   };
 }
 
+/**
+ * The remembered list, for everyone: a remembered person hides new work without saying so, so
+ * neither "assigned to me" nor a named assignee comes back.
+ */
 export function readIssueListPreferences(): IssueListPreferences {
   try {
     const raw = storage()?.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_ISSUE_LIST_PREFERENCES;
     const decoded = decodePreferences(JSON.parse(raw));
     return decoded._tag === "Some"
-      ? issueListPreferences(decoded.value)
+      ? issueListPreferences({
+          ...decoded.value,
+          assignee: undefined,
+          who: decoded.value.who === "assigned" ? "all" : decoded.value.who,
+        })
       : DEFAULT_ISSUE_LIST_PREFERENCES;
   } catch {
     return DEFAULT_ISSUE_LIST_PREFERENCES;
   }
+}
+
+/** Where the side bar opens: every open pull request and issue, keeping only hidden projects. */
+export function allWorkSearch(): IssueListPreferences & { readonly kinds: "all" } {
+  const { hideProjects } = readIssueListPreferences();
+  return {
+    ...DEFAULT_ISSUE_LIST_PREFERENCES,
+    kinds: "all",
+    ...(hideProjects ? { hideProjects } : {}),
+  };
 }
 
 export function writeIssueListPreferences(preferences: IssueListPreferences): void {

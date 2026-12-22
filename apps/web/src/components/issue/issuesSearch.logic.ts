@@ -38,10 +38,19 @@ const projectPairs = (raw: unknown): IssuesSearch["hideProjects"] => {
 // Every optional key is an own key, even when undefined: the router lays these over the parent
 // route's unvalidated search, where a key left out would keep its raw value.
 export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch => ({
+  kinds: raw.kinds === "all" ? "all" : undefined,
   who:
-    raw.who === "all" || raw.who === "assigned" || raw.who === "authored" || raw.who === "mentioned"
-      ? raw.who
-      : "all",
+    raw.kinds === "all"
+      ? // Pull requests can be narrowed by who opened them, not by who they mention.
+        raw.who === "authored"
+        ? "authored"
+        : "all"
+      : raw.who === "all" ||
+          raw.who === "assigned" ||
+          raw.who === "authored" ||
+          raw.who === "mentioned"
+        ? raw.who
+        : "all",
   status: raw.status === "closed" || raw.status === "all" ? raw.status : "open",
   ...(bounded(raw.environmentId)
     ? { environmentId: bounded(raw.environmentId) as EnvironmentId }

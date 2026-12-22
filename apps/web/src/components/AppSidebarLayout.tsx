@@ -429,11 +429,9 @@ export function AppSidebarLayout({
     showSidebar &&
     pathname !== "/marketplace" &&
     !pathname.startsWith("/agents") &&
-    // Pull requests, Issues, and the task list are workspaces of their own,
-    // so each needs the whole width.
+    // Pull requests and Issues are workspaces of their own, so each needs the whole width.
     pathname !== "/pull-requests" &&
-    pathname !== "/issues" &&
-    pathname !== "/tasks";
+    pathname !== "/issues";
   const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);

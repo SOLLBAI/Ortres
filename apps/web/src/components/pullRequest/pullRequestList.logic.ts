@@ -1,7 +1,7 @@
 import { sourceControlClients } from "@ortres/client-runtime/source-control-clients";
 import { msg } from "gt-react";
 
-import { resolvePullRequestAuthorFilter } from "@ortres/contracts";
+import { matchesPullRequestAssignee, resolvePullRequestAuthorFilter } from "@ortres/contracts";
 import type {
   EnvironmentId,
   PullRequestListEntry,
@@ -325,6 +325,7 @@ export function matchesPullRequestFilters(
         : entry.reviewDecision === filters.review)) &&
     (filters.labels === undefined || filters.labels.every((group) => group.some(holds))) &&
     (filters.excludedLabels === undefined || !filters.excludedLabels.some(holds)) &&
+    matchesPullRequestAssignee(entry.assignees, filters.assignee) &&
     (filters.author === undefined ||
       entry.author?.login.toLowerCase() ===
         resolvePullRequestAuthorFilter(filters.author, viewer).toLowerCase())

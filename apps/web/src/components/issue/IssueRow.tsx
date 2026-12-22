@@ -7,13 +7,11 @@ import { cn } from "~/lib/utils";
 import {
   PULL_REQUEST_ROW_CLASS,
   PULL_REQUEST_ROW_NUMBER_CLASS,
+  PullRequestRowAssignees,
   PullRequestRowAuthor,
   PullRequestRowLines,
 } from "../pullRequest/PullRequestListRow";
-import {
-  PullRequestLabelChip,
-  PullRequestActorAvatar,
-} from "../pullRequest/pullRequestPresentation";
+import { PullRequestLabelChip } from "../pullRequest/pullRequestPresentation";
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 
 export type IssueRowTarget = Pick<
@@ -59,29 +57,17 @@ function IssueRowImpl({
           number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>{entry.displayKey}</span>}
           title={entry.title}
           status={
-            <>
-              {entry.assignees.length > 0 ? (
-                <span className="flex items-center -space-x-1">
-                  {entry.assignees.slice(0, 3).map((assignee) => (
-                    <PullRequestActorAvatar
-                      key={assignee.login}
-                      actor={assignee}
-                      className="ring-1 ring-background"
-                    />
-                  ))}
-                </span>
-              ) : null}
-              {entry.commentCount > 0 ? (
-                <span className="inline-flex items-center gap-0.5 tabular-nums">
-                  <MessageSquareIcon aria-hidden className="size-3" />
-                  {entry.commentCount}
-                </span>
-              ) : null}
-            </>
+            entry.commentCount > 0 ? (
+              <span className="inline-flex items-center gap-0.5 tabular-nums">
+                <MessageSquareIcon aria-hidden className="size-3" />
+                {entry.commentCount}
+              </span>
+            ) : null
           }
           meta={
             <>
               <PullRequestRowAuthor actor={entry.author} />
+              <PullRequestRowAssignees assignees={entry.assignees} />
               {showTracker ? (
                 <span className="inline-flex shrink-0 items-center gap-1">
                   <tracker.Icon aria-hidden className="size-3" />

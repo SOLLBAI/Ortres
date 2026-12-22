@@ -30,7 +30,7 @@ import {
   providerHostLayer,
   seedDevReplayInstance,
   refreshMissingLocalAgentPaths,
-  seedLocalAgentInstances,
+  enableConfiguredLocalAgents,
 } from "./ProviderInstanceRegistryHydration.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import { ProviderInstanceRegistryMutator } from "./ProviderInstanceRegistryMutator.ts";
@@ -136,11 +136,11 @@ describe("deriveProviderInstanceConfigMap", () => {
   });
 });
 
-describe("seedLocalAgentInstances", () => {
-  effectIt.effect("switches on found local agents and leaves configured ones alone", () =>
+describe("enableConfiguredLocalAgents", () => {
+  effectIt.effect("leaves found agents off until the user connects them", () =>
     Effect.gen(function* () {
       const driver = (name: string) => ProviderDriverKind.make(name);
-      yield* seedLocalAgentInstances([
+      yield* enableConfiguredLocalAgents([
         { driver: driver("pi"), found: Effect.succeed(true) },
         { driver: driver("opencode"), found: Effect.succeed(false) },
         { driver: driver("noname"), found: Effect.succeed(true) },
@@ -152,10 +152,7 @@ describe("seedLocalAgentInstances", () => {
         enabled: false,
       });
       expect(instances[ProviderInstanceId.make("opencode")]).toBeUndefined();
-      expect(instances[ProviderInstanceId.make("noname")]).toEqual({
-        driver: driver("noname"),
-        enabled: true,
-      });
+      expect(instances[ProviderInstanceId.make("noname")]).toBeUndefined();
     }).pipe(
       Effect.provide(
         ServerSettingsService.layerTest({
@@ -170,48 +167,44 @@ describe("seedLocalAgentInstances", () => {
     ),
   );
 
-  effectIt.effect("switches found Codex and Claude on and keeps their settings", () =>
-    Effect.gen(function* () {
-      const codex = ProviderDriverKind.make("codex");
-      const claude = ProviderDriverKind.make("claudeAgent");
-      yield* seedLocalAgentInstances([
-        { driver: codex, found: Effect.succeed(true) },
-        { driver: claude, found: Effect.succeed(true) },
-        { driver: ProviderDriverKind.make("omp"), found: Effect.succeed(true) },
-      ]);
-      const instances = (yield* (yield* ServerSettingsService).getSettings).providerInstances;
-      expect(instances[ProviderInstanceId.make("codex")]).toEqual({
-        driver: codex,
-        enabled: true,
-        config: { launchArgs: "--profile work" },
-      });
-      expect(instances[ProviderInstanceId.make("claudeAgent")]).toEqual({
-        driver: claude,
-        enabled: true,
-      });
-      expect(instances[ProviderInstanceId.make("omp")]).toEqual({
-        driver: ProviderDriverKind.make("omp"),
-        enabled: true,
-      });
-    }).pipe(
-      Effect.provide(
-        ServerSettingsService.layerTest({
-          providerInstances: {
-            [ProviderInstanceId.make("codex")]: {
-              driver: ProviderDriverKind.make("codex"),
-              config: { launchArgs: "--profile work" },
+  effectIt.effect(
+    "switches on a configured agent that has no on/off choice and keeps its settings",
+    () =>
+      Effect.gen(function* () {
+        const codex = ProviderDriverKind.make("codex");
+        const claude = ProviderDriverKind.make("claudeAgent");
+        yield* enableConfiguredLocalAgents([
+          { driver: codex, found: Effect.succeed(true) },
+          { driver: claude, found: Effect.succeed(true) },
+          { driver: ProviderDriverKind.make("omp"), found: Effect.succeed(true) },
+        ]);
+        const instances = (yield* (yield* ServerSettingsService).getSettings).providerInstances;
+        expect(instances[ProviderInstanceId.make("codex")]).toEqual({
+          driver: codex,
+          enabled: true,
+          config: { launchArgs: "--profile work" },
+        });
+        expect(instances[ProviderInstanceId.make("claudeAgent")]).toBeUndefined();
+        expect(instances[ProviderInstanceId.make("omp")]).toBeUndefined();
+      }).pipe(
+        Effect.provide(
+          ServerSettingsService.layerTest({
+            providerInstances: {
+              [ProviderInstanceId.make("codex")]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: { launchArgs: "--profile work" },
+              },
             },
-          },
-        }).pipe(Layer.provideMerge(NodeServices.layer)),
+          }).pipe(Layer.provideMerge(NodeServices.layer)),
+        ),
       ),
-    ),
   );
 
   effectIt.effect("keeps an explicitly disabled or enabled instance as is", () =>
     Effect.gen(function* () {
       const codex = ProviderDriverKind.make("codex");
       const claude = ProviderDriverKind.make("claudeAgent");
-      yield* seedLocalAgentInstances([
+      yield* enableConfiguredLocalAgents([
         { driver: codex, found: Effect.succeed(true) },
         { driver: claude, found: Effect.succeed(false) },
       ]);

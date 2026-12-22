@@ -77,6 +77,7 @@ const RawMergeRequestSchema = Schema.Struct({
   web_url: Schema.String,
   description: Schema.optional(Schema.NullOr(Schema.String)),
   author: Schema.optional(Schema.NullOr(RawUserSchema)),
+  assignees: Schema.optional(Schema.NullOr(Schema.Array(RawUserSchema))),
   source_branch: Schema.String,
   target_branch: Schema.String,
   sha: Schema.optional(Schema.NullOr(Schema.String)),
@@ -225,6 +226,7 @@ export interface GitLabMergeRequestListItem {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly reviewRequestLogins: ReadonlyArray<string>;
+  readonly assignees?: ReadonlyArray<PullRequestActor>;
   readonly labels: ReadonlyArray<PullRequestLabel>;
 }
 
@@ -529,6 +531,9 @@ function toListItem(
       const login = trimmed(reviewer.username);
       return login === null ? [] : [login];
     }),
+    ...(raw.assignees == null
+      ? {}
+      : { assignees: raw.assignees.flatMap((assignee) => toActor(assignee) ?? []) }),
     labels: toLabels(raw.labels),
   };
 }
@@ -1725,7 +1730,8 @@ export function decodeListStatesJson(
 /** The fields a listed merge request needs, so one GraphQL read stands in for REST and states. */
 export const LIST_ITEM_GRAPHQL_FIELDS = `${LIST_STATE_GRAPHQL_FIELDS}
   title webUrl state draft createdAt updatedAt mergedAt sourceBranch targetBranch
-  conflicts mergeStatusEnum author { username name avatarUrl } labels(first: 100) { nodes { title color description } }`;
+  conflicts mergeStatusEnum author { username name avatarUrl }
+  assignees(first: 10) { nodes { username name avatarUrl } } labels(first: 100) { nodes { title color description } }`;
 
 const RawGraphqlListNodeSchema = Schema.Struct({
   ...RawListStateFields,
@@ -1746,6 +1752,25 @@ const RawGraphqlListNodeSchema = Schema.Struct({
         username: Schema.optional(Schema.NullOr(Schema.String)),
         name: Schema.optional(Schema.NullOr(Schema.String)),
         avatarUrl: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
+  assignees: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        nodes: Schema.optional(
+          Schema.NullOr(
+            Schema.Array(
+              Schema.NullOr(
+                Schema.Struct({
+                  username: Schema.optional(Schema.NullOr(Schema.String)),
+                  name: Schema.optional(Schema.NullOr(Schema.String)),
+                  avatarUrl: Schema.optional(Schema.NullOr(Schema.String)),
+                }),
+              ),
+            ),
+          ),
+        ),
       }),
     ),
   ),
@@ -1815,22 +1840,28 @@ export function decodeMergeRequestGraphqlListJson(
     const node = exit.value;
     const number = Number(node.iid);
     if (!Number.isSafeInteger(number)) continue;
-    const avatarUrl = trimmed(node.author?.avatarUrl);
+    // GraphQL gives an uploaded avatar as a path on the instance; REST gives a full URL.
+    const actorOf = (user: NonNullable<typeof node.author>) => {
+      const avatarUrl = trimmed(user.avatarUrl);
+      return toActor({
+        username: user.username ?? "",
+        name: user.name,
+        avatar_url:
+          avatarUrl === null ? null : (URL.parse(avatarUrl, node.webUrl)?.toString() ?? null),
+      });
+    };
     items.push({
       number,
       title: node.title,
       url: node.webUrl,
-      author: toActor(
-        node.author == null
-          ? null
-          : {
-              username: node.author.username ?? "",
-              name: node.author.name,
-              // GraphQL gives an uploaded avatar as a path on the instance; REST gives a full URL.
-              avatar_url:
-                avatarUrl == null ? null : (URL.parse(avatarUrl, node.webUrl)?.toString() ?? null),
-            },
-      ),
+      author: node.author == null ? null : actorOf(node.author),
+      ...(node.assignees == null
+        ? {}
+        : {
+            assignees: (node.assignees.nodes ?? []).flatMap((user) =>
+              user === null ? [] : (actorOf(user) ?? []),
+            ),
+          }),
       headBranch: node.sourceBranch,
       baseBranch: node.targetBranch,
       state: toState({ state: node.state, merged_at: node.mergedAt }),
