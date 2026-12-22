@@ -1,22 +1,7 @@
-import type { AcpRegistrySettings } from "../settings.ts";
-import { isLocalAcpSource } from "../settings.ts";
 import { sessionUpdateIsReplay } from "@ortres/provider-acp/server/runtimeModel";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 type Notification = EffectAcpSchema.SessionNotification;
-
-/** Kilo, from the registry or a local `kilo` binary. */
-export function isKiloAgent(
-  registryAgentId: string,
-  settings: Pick<AcpRegistrySettings, "source" | "commandPath">,
-): boolean {
-  return (
-    registryAgentId === "kilo" ||
-    registryAgentId === "kilo-code" ||
-    (isLocalAcpSource(settings.source) &&
-      /^kilo(?:code)?(\.exe|\.cmd)?$/i.test(settings.commandPath.split(/[\\/]/).pop() ?? ""))
-  );
-}
 
 /** Kilo's ACP server runs `/compact` but leaves it out of the commands it advertises. */
 export const KILO_COMPACT_COMMAND: EffectAcpSchema.AvailableCommand = {

@@ -17,11 +17,7 @@ import {
   makeKiloContextLimits,
   promptErrorText,
 } from "./kiloContextLimits.ts";
-import {
-  isKiloAgent,
-  KILO_COMPACT_COMMAND,
-  makeKiloCompactionNormalizer,
-} from "./kiloCompaction.ts";
+import { KILO_COMPACT_COMMAND, makeKiloCompactionNormalizer } from "./kiloCompaction.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { M3_NATIVE_SUPPORTS_MULTIPLE_SESSIONS } from "./m3NativeAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
@@ -41,7 +37,7 @@ import {
   type ModelSelection,
 } from "@ortres/contracts";
 import { readCustomModelEntries } from "@ortres/shared/model";
-import { AcpRegistrySettings, isLocalAcpSource } from "../settings.ts";
+import { AcpRegistrySettings, isKiloAcpAgent, isLocalAcpSource } from "../settings.ts";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@ortres/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -275,7 +271,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     : registryAgentId;
   const isDevin = registryAgentId === "devin";
   // Kilo puts each MCP server's `instructions` in its system prompt (`<mcp_instructions>`).
-  const isKilo = isKiloAgent(registryAgentId, options.settings);
+  const isKilo = isKiloAcpAgent(options.settings);
   const isAntigravityCli =
     isLocalAcpSource(options.settings.source) &&
     /^agy(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? "");

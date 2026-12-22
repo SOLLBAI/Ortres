@@ -97,3 +97,12 @@ export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;
 export function isLocalAcpSource(source: AcpRegistrySettings["source"]): boolean {
   return source !== "registry";
 }
+
+/** Whether these settings run Kilo Code, from the registry or as a local command. */
+export function isKiloAcpAgent(
+  settings: Pick<AcpRegistrySettings, "source" | "agentId" | "commandPath">,
+): boolean {
+  return isLocalAcpSource(settings.source)
+    ? /^kilo(?:code)?(\.exe|\.cmd)?$/i.test(settings.commandPath.split(/[\\/]/).pop() ?? "")
+    : settings.agentId === "kilo" || settings.agentId === "kilo-code";
+}
