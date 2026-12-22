@@ -4,7 +4,6 @@ import {
   BotIcon,
   ChartNoAxesColumnIcon,
   FolderPlusIcon,
-  ListTodoIcon,
   MessageSquareIcon,
   SettingsIcon,
   SquarePenIcon,
@@ -386,13 +385,6 @@ export function MobileNavigationMenu() {
           } satisfies NavItem,
         ]
       : []),
-    {
-      id: "todo",
-      label: gt("Tasks"),
-      icon: ListTodoIcon,
-      active: pathname === "/tasks",
-      onClick: () => navigateTo("/tasks"),
-    },
     {
       id: "usage",
       label: gt("Usage"),

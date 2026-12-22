@@ -2,7 +2,6 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   BotIcon,
   ChartNoAxesColumnIcon,
-  ListTodoIcon,
   MessageSquareIcon,
   PuzzleIcon,
   SettingsIcon,
@@ -140,13 +139,6 @@ export function AppRail() {
           } satisfies RailItem,
         ]
       : []),
-    {
-      id: "todo",
-      label: gt("Tasks"),
-      icon: ListTodoIcon,
-      active: pathname === "/tasks",
-      onClick: () => void navigate({ to: "/tasks" }),
-    },
     {
       id: "usage",
       label: gt("Usage"),
