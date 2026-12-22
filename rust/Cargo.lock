@@ -2474,6 +2474,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3507,7 +3508,7 @@ name = "ortres-desktop"
 version = "0.1.0"
 dependencies = [
  "eframe",
- "icu_normalizer",
+ "jiff",
  "miniz_oxide 0.8.9",
  "ortres-client",
  "ortres-i18n",

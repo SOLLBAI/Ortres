@@ -11,9 +11,7 @@ const NOT_IN_CATALOGS: &[&str] = &[
     "Disconnected",
     "Not connected to a server",
     "Select a thread",
-    "Snoozed",
     "Toggle theme",
-    "now",
 ];
 
 fn english() -> Catalog {
@@ -33,8 +31,10 @@ fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// The literal after `i18n.t(`, `i18n.with(` or `msg(`, however rustfmt broke the lines.
-fn literals(code: &str) -> Vec<String> {
+/// The literal after `i18n.t(`, `i18n.with(` or `msg(`, however rustfmt broke the lines, and the
+/// context of `i18n.in_context(` and `i18n.in_context_with(`. Helpers that pass their own
+/// arguments on are found by the names `said(` and `ago(`.
+fn literals(code: &str) -> Vec<(Option<String>, String)> {
     let mut out = Vec::new();
     for (marker, needs_call) in [("i18n", true), ("msg(", false)] {
         for (at, _) in code.match_indices(marker) {
@@ -52,6 +52,7 @@ fn literals(code: &str) -> Vec<String> {
                 let Some(call) = method
                     .strip_prefix("t")
                     .or_else(|| method.strip_prefix("with"))
+                    .or_else(|| method.strip_prefix("plural"))
                     .and_then(|call| call.trim_start().strip_prefix('('))
                 else {
                     continue;
@@ -59,7 +60,28 @@ fn literals(code: &str) -> Vec<String> {
                 rest = call;
             }
             if let Some(literal) = rest.trim_start().strip_prefix('"') {
-                out.push(unescape(literal));
+                out.push((None, unescape(literal)));
+            }
+        }
+    }
+    for marker in ["in_context(", "in_context_with(", "said(", "ago("] {
+        for (at, _) in code.match_indices(marker) {
+            let before = code[..at].chars().next_back();
+            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let rest = code[at + marker.len()..].trim_start();
+            let Some(rest) = rest.strip_prefix('"') else {
+                continue;
+            };
+            let Some((context, rest)) = rest.split_once('"') else {
+                continue;
+            };
+            let Some(rest) = rest.trim_start().strip_prefix(',') else {
+                continue;
+            };
+            if let Some(message) = rest.trim_start().strip_prefix('"') {
+                out.push((Some(context.to_owned()), unescape(message)));
             }
         }
     }
@@ -97,9 +119,14 @@ fn unescape(literal: &str) -> String {
 fn finds_the_strings_however_they_are_written() {
     let code = "cx.i18n.t(\"a\"); self.i18n\n .with(\n \"b {x}\", &[]); msg(\"c\\\"d\"); \
                 i18n.t(name); nomsg(\"e\")";
-    let mut found = literals(code);
+    let mut found: Vec<String> = literals(code).into_iter().map(|(_, text)| text).collect();
     found.sort();
     assert_eq!(found, ["a", "b {x}", "c\"d"]);
+    let with_context = literals("cx.i18n\n .in_context(\n \"where\",\n \"word\")");
+    assert_eq!(
+        with_context,
+        [(Some("where".to_owned()), "word".to_owned())]
+    );
 }
 
 #[test]
@@ -118,9 +145,20 @@ fn every_translated_string_is_in_the_english_catalog() {
     }
     assert!(used.len() > 10, "the scan found too little");
     let held = |text: &str| contains(&catalog, text);
+    let english = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../apps/web/src/i18n/translations/en.json"),
+    )
+    .unwrap();
     let missing: Vec<_> = used
         .iter()
-        .filter(|(_, text)| !held(text) && !NOT_IN_CATALOGS.contains(&text.as_str()))
+        .filter(|(_, (context, text))| match context {
+            Some(context) => {
+                let key = ortres_i18n::message_key(text, Some(context));
+                !english.contains(&format!("\"{key}\""))
+            }
+            None => !held(text) && !NOT_IN_CATALOGS.contains(&text.as_str()),
+        })
         .collect();
     assert!(missing.is_empty(), "not in en.json: {missing:#?}");
     for text in NOT_IN_CATALOGS {
@@ -129,10 +167,25 @@ fn every_translated_string_is_in_the_english_catalog() {
             "{text:?} is in en.json now; drop it from the list"
         );
         assert!(
-            used.iter().any(|(_, used)| used == text),
+            used.iter().any(|(_, (_, used))| used == text),
             "{text:?} is unused"
         );
     }
+}
+
+#[test]
+fn a_plural_takes_the_languages_form() {
+    let message = "{count, plural, one {{count} older thread} other {{count} older threads}}";
+    let mut i18n = I18n::default();
+    assert_eq!(i18n.plural(message, 1), "1 older thread");
+    assert_eq!(i18n.plural(message, 2), "2 older threads");
+    i18n.set_language("ru", &[]).unwrap();
+    let forms: Vec<_> = [1, 2, 5, 11, 21]
+        .map(|count| i18n.plural(message, count))
+        .into();
+    assert_ne!(forms[0], forms[1].replace('2', "1"));
+    assert_eq!(forms[4], forms[0].replace('1', "21"));
+    assert!(forms.iter().all(|text| !text.contains('{')), "{forms:?}");
 }
 
 #[test]

@@ -1,17 +1,20 @@
 //! Draws one entry of the list and acts on clicks in it.
 
+use std::collections::BTreeSet;
+
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat, TextWrapping};
 use eframe::egui::{
-    Align2, Button, Color32, CornerRadius, FontId, Id, Key, Pos2, Rect, Response, RichText, Role,
-    Sense, Shape, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo,
+    Align2, Color32, CornerRadius, FontId, Id, Key, Pos2, Rect, Response, RichText, Role, Sense,
+    Shape, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo,
 };
 
 use super::list::{Dot, Entry, ThreadRow};
 use super::model::{Section, Status};
 use super::{
-    Asked, Command, MINUTE_MS, Op, Rename, Sidebar, Source, ViewContext, color, open, open_thread,
+    Action, Asked, MINUTE_MS, Rename, Sidebar, Source, ViewContext, color, open, open_thread,
     pin_command,
 };
+use crate::views::settings::COLLAPSED_PROJECTS;
 
 pub(super) const ROW_HEIGHT: f32 = 32.0;
 const INDENT: f32 = 16.0;
@@ -67,14 +70,54 @@ impl Sidebar {
                     color(cx.tokens.foreground),
                 );
                 if response.clicked() {
-                    if !self.collapsed.remove(key) {
-                        self.collapsed.insert(key.clone());
+                    let mut closed: BTreeSet<&str> =
+                        cx.preferences.strings(COLLAPSED_PROJECTS).collect();
+                    if !closed.remove(key.as_str()) {
+                        closed.insert(key);
                     }
+                    asked.action = Some(Action::SetPreference {
+                        key: COLLAPSED_PROJECTS.to_owned(),
+                        value: closed.into_iter().collect(),
+                    });
                     self.revision += 1;
+                    ui.ctx().request_repaint();
+                }
+            }
+            Entry::Older {
+                scope,
+                project_ids,
+                count,
+            } => {
+                let loading = self.older.loading.contains(scope);
+                let title = if loading {
+                    cx.i18n.t("Loading")
+                } else if self.older.failed.contains(scope) {
+                    cx.i18n.t("Could not load older threads. Retry")
+                } else {
+                    cx.i18n.plural(
+                        "{count, plural, one {{count} older thread} other {{count} older threads}}",
+                        *count,
+                    )
+                };
+                label_for_screen_readers(&response, &title);
+                hover_fill(ui, cx, rect, response.hovered() && !loading);
+                let left = rect.left() + PADDING + INDENT;
+                chevron(ui, left + 4.0, rect, true, cx);
+                text(
+                    ui,
+                    left + 14.0,
+                    rect.right() - PADDING,
+                    rect,
+                    &title,
+                    FontId::proportional(12.0),
+                    muted(cx),
+                );
+                if response.clicked() && !loading {
+                    asked.older = Some((scope.clone(), project_ids.clone()));
                 }
             }
             Entry::Snoozed { count, expanded } => {
-                let title = cx.i18n.t("Snoozed");
+                let title = cx.i18n.in_context("sidebar section", "Snoozed");
                 label_for_screen_readers(&response, &title);
                 hover_fill(ui, cx, rect, response.hovered());
                 chevron(ui, rect.left() + PADDING + 4.0, rect, *expanded, cx);
@@ -144,7 +187,7 @@ impl Sidebar {
             right = trailing(ui, rect, right, &label, tint);
         }
 
-        let pinned = row.section == Section::Pinned;
+        let pinned = row.pinned;
         let hovered = ui.rect_contains_pointer(rect);
         if (pinned || hovered) && row.section != Section::Snoozed {
             let button = Rect::from_min_max(
@@ -211,25 +254,7 @@ impl Sidebar {
         if response.double_clicked() {
             self.start_rename(row);
         }
-        response.context_menu(|ui| {
-            let toggle = if pinned { "Unpin thread" } else { "Pin thread" };
-            if ui.button(cx.i18n.t(toggle)).clicked() {
-                asked.command = Some(pin_command(source, row));
-                ui.close();
-            }
-            if ui.button(cx.i18n.t("Rename thread")).clicked() {
-                self.start_rename(row);
-                ui.close();
-            }
-            let archive = Button::new(cx.i18n.t("Archive thread"));
-            if ui.add_enabled(row.can_archive, archive).clicked() {
-                asked.command = Some(Command {
-                    op: Op::Archive,
-                    thread_id: row.id.clone(),
-                });
-                ui.close();
-            }
-        });
+        response.context_menu(|ui| self.row_menu(ui, cx, source, row, asked));
     }
 }
 
@@ -276,7 +301,6 @@ fn trailing_label(
     row: &ThreadRow,
     now_ms: i64,
 ) -> (String, Color32) {
-    let count = |message: &str, count: i64| cx.i18n.with(message, &[("count", &count.to_string())]);
     if let Some(wake) = row.wake_ms {
         let minutes = (wake / MINUTE_MS - now_ms / MINUTE_MS).max(1);
         let (message, name, amount) = if minutes < 60 {
@@ -289,18 +313,33 @@ fn trailing_label(
         let label = cx.i18n.with(message, &[(name, &amount.to_string())]);
         return (label, status_color(ui, Tone::Info));
     }
+    let said = |context: &str, message: &str| cx.i18n.in_context(context, message);
     let status = match row.status {
-        Status::Preparing => Some(("Setting up", Tone::Info)),
-        Status::Working if row.goal => Some(("Goal", Tone::Info)),
-        Status::Working => Some(("Working", Tone::Info)),
-        Status::Waiting => Some(("Waiting", Tone::Muted)),
-        Status::Approval => Some(("Approval", Tone::Warning)),
-        Status::Input => Some(("Input", Tone::Indigo)),
-        Status::Request => Some(("Request", Tone::Guest)),
-        Status::Limited => Some(("Limited", Tone::Warning)),
-        Status::Failed => Some(("Failed", Tone::Error)),
-        Status::Ready if row.woke => Some(("Woke", Tone::Warning)),
-        Status::Ready if row.unread => Some(("Done", Tone::Success)),
+        Status::Preparing => Some((cx.i18n.t("Setting up"), Tone::Info)),
+        Status::Working if row.goal => {
+            Some((said("thread status: working on a goal", "Goal"), Tone::Info))
+        }
+        Status::Working => Some((said("thread status", "Working"), Tone::Info)),
+        Status::Waiting => Some((said("thread status", "Waiting"), Tone::Muted)),
+        Status::Approval => Some((
+            said("thread status: needs approval", "Approval"),
+            Tone::Warning,
+        )),
+        Status::Input => Some((
+            said("thread status: needs user input", "Input"),
+            Tone::Indigo,
+        )),
+        Status::Request => Some((said("thread status: guest request", "Request"), Tone::Guest)),
+        Status::Limited => Some((
+            said("thread status: usage limited", "Limited"),
+            Tone::Warning,
+        )),
+        Status::Failed => Some((said("thread status", "Failed"), Tone::Error)),
+        Status::Ready if row.woke => Some((
+            said("thread status: woke from snooze", "Woke"),
+            Tone::Warning,
+        )),
+        Status::Ready if row.unread => Some((said("thread status", "Done"), Tone::Success)),
         Status::Ready => None,
     };
     if let Some((label, tone)) = status {
@@ -308,15 +347,19 @@ fn trailing_label(
             Tone::Muted => muted(cx),
             tone => status_color(ui, tone),
         };
-        return (cx.i18n.t(label), tint);
+        return (label, tint);
     }
     let label = row.activity_ms.map_or_else(String::new, |at| {
         let minutes = (now_ms - at).max(0) / MINUTE_MS;
+        let ago = |context: &str, message: &str, count: i64| {
+            cx.i18n
+                .in_context_with(context, message, &[("count", &count.to_string())])
+        };
         match minutes {
-            0 => cx.i18n.t("now"),
-            1..60 => count("{count}m", minutes),
-            60..1440 => count("{count}h", minutes / 60),
-            _ => count("{count}d", minutes / (24 * 60)),
+            0 => cx.i18n.in_context("relative time", "now"),
+            1..60 => ago("minutes, abbreviated", "{count}m", minutes),
+            60..1440 => ago("hours, abbreviated", "{count}h", minutes / 60),
+            _ => ago("days, abbreviated", "{count}d", minutes / (24 * 60)),
         }
     });
     (label, muted(cx))

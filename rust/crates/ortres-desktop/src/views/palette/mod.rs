@@ -5,7 +5,7 @@ mod items;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod live_tests;
-mod rows;
+pub(super) mod rows;
 mod search;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

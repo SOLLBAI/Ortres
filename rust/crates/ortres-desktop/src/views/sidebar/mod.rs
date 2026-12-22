@@ -8,9 +8,11 @@ mod list;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod live_test;
+mod menu;
 mod model;
+mod older;
 mod rows;
-mod search;
+mod snooze;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
@@ -31,9 +33,9 @@ use super::{Action, ViewContext, color};
 use crate::i18n::I18n;
 use crate::server::Server;
 use crate::unported::{Screen, SettingsSection};
+use crate::views::settings::COLLAPSED_PROJECTS;
 use commands::{DISPATCH_METHOD, Op, top_of_pinned_order_key};
 use list::{Entry, List, Settings, ThreadRow, View, build};
-use model::Section;
 use rows::{ROW_HEIGHT, Tone, muted_text, status_color};
 
 const MINUTE_MS: i64 = 60_000;
@@ -72,6 +74,8 @@ struct Outcome {
 struct Asked {
     action: Option<Action>,
     command: Option<Command>,
+    /// A folder's scope and projects whose next older page was asked for.
+    older: Option<(String, Vec<String>)>,
 }
 
 struct Rename {
@@ -84,12 +88,13 @@ struct Rename {
 pub struct Sidebar {
     query: String,
     highlighted: usize,
-    collapsed: HashSet<String>,
     snoozed_expanded: bool,
     /// Bumped by every change above that the list depends on.
     revision: u64,
     built: Option<Built>,
     rename: Option<Rename>,
+    confirm: Option<menu::Confirm>,
+    older: older::Reads,
     /// Shown above the footer until dismissed or the next command.
     error: Option<String>,
     /// Kept so the list stays the same while the connection is away.
@@ -103,11 +108,12 @@ impl Default for Sidebar {
         Self {
             query: String::new(),
             highlighted: 0,
-            collapsed: HashSet::new(),
             snoozed_expanded: false,
             revision: 0,
             built: None,
             rename: None,
+            confirm: None,
+            older: older::Reads::default(),
             error: None,
             config: None,
             environment_id: String::new(),
@@ -153,9 +159,18 @@ impl Sidebar {
             environment_id: self.environment_id.clone(),
             now_ms: server.connection.server_now_ms() as i64,
         };
-        let asked = self.body(ui, cx, &source);
+        // Before the list, so the click that opens a confirmation cannot also dismiss it.
+        let confirmed = self.confirm_dialog(ui, cx);
+        let mut asked = self.body(ui, cx, &source);
+        asked.command = asked.command.or(confirmed);
         if let Some(command) = asked.command {
             self.send(server, ui, cx.i18n, command);
+        }
+        if let Some((scope, project_ids)) = asked.older {
+            self.older.load_page(server, ui.ctx(), &scope, &project_ids);
+        }
+        if let Some(built) = &self.built {
+            self.older.count(server, ui.ctx(), built.list.older_key);
         }
         // Relative times and snooze wakes change without any news from the server.
         let next_minute = MINUTE_MS - source.now_ms.rem_euclid(MINUTE_MS);
@@ -197,11 +212,16 @@ impl Sidebar {
     /// Reads finished commands. Failures stay on screen; an archived open thread closes.
     fn finish(&mut self, cx: &ViewContext<'_>) -> Option<Action> {
         let mut action = None;
+        if let Some(server) = cx.server {
+            self.older.finish(server);
+        }
         while let Ok(Outcome { command, error }) = self.outcomes.1.try_recv() {
             match error {
                 Some(error) => self.fail(cx.i18n, command, &error),
                 None => {
-                    if command.op == Op::Archive && open_thread(cx) == Some(&command.thread_id) {
+                    if matches!(command.op, Op::Archive | Op::Delete)
+                        && open_thread(cx) == Some(&command.thread_id)
+                    {
                         action = Some(Action::Open(Screen::Home));
                     }
                 }
@@ -267,8 +287,13 @@ impl Sidebar {
         if current {
             return;
         }
+        let collapsed: HashSet<String> = cx
+            .preferences
+            .strings(COLLAPSED_PROJECTS)
+            .map(str::to_owned)
+            .collect();
         let view = View {
-            collapsed: Some(&self.collapsed),
+            collapsed: Some(&collapsed),
             snoozed_expanded: self.snoozed_expanded,
             query: &self.query,
             open_thread: open,
@@ -382,7 +407,7 @@ impl Sidebar {
                 let response = ui.add(
                     TextEdit::singleline(&mut self.query)
                         .id(id)
-                        .hint_text(cx.i18n.t("Search"))
+                        .hint_text(cx.i18n.in_context("search field placeholder", "Search"))
                         .desired_width(f32::INFINITY),
                 );
                 changed |= response.changed();
@@ -442,7 +467,7 @@ fn open(source: &Source, thread_id: &str) -> Action {
 }
 
 fn pin_command(source: &Source, row: &ThreadRow) -> Command {
-    let op = if row.section == Section::Pinned {
+    let op = if row.pinned {
         Op::Unpin
     } else {
         Op::Pin {

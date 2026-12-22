@@ -247,6 +247,42 @@ fn guest_messages(thread: &Row) -> bool {
         .is_some_and(|count| count > 0)
 }
 
+/// `QUEUED_TURN_START_GRACE_MS`.
+const QUEUED_TURN_START_GRACE_MS: i64 = 2 * 60 * 1_000;
+
+/// `hasQueuedTurnStart`: a message sent but not yet running.
+fn has_queued_turn_start(thread: &Row, now_ms: i64) -> bool {
+    if runtime(thread)
+        .is_some_and(|runtime| matches!(runtime.status, "preparing" | "queued" | "starting"))
+    {
+        return true;
+    }
+    let Some(sent) = time(thread.str("latestUserMessageAt")) else {
+        return false;
+    };
+    if (now_ms - sent).abs() > QUEUED_TURN_START_GRACE_MS {
+        return false;
+    }
+    latest_run(thread).is_none_or(|run| {
+        [run.requested_at, run.started_at, run.completed_at]
+            .into_iter()
+            .all(|at| at.is_none() || time(at).is_some_and(|at| at < sent))
+    })
+}
+
+/// `canSnooze`: nothing that would wake the thread at once.
+pub fn can_snooze(thread: &Row, subagent: Option<SubagentRequest>, now_ms: i64) -> bool {
+    request_kind(thread).is_none_or(|kind| kind == "user_input")
+        && subagent.is_none()
+        && !guest_messages(thread)
+        && !has_queued_turn_start(thread, now_ms)
+}
+
+/// A run has finished, so there is something to mark unread.
+pub fn has_completed_run(thread: &Row) -> bool {
+    latest_run(thread).is_some_and(|run| run.completed_at.is_some())
+}
+
 /// `resolveSidebarRowStatus`: a failure the user has seen reads as ready.
 pub fn row_status(thread: &Row, subagent: Option<SubagentRequest>) -> Status {
     if pending_approval(thread, subagent) {
