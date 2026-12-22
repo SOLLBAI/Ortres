@@ -1,14 +1,19 @@
 #![allow(dead_code)]
 
-//! Port of `apps/server/src/orchestration-v2/RestartBackgroundNote.ts` lines 1–303 (part 1 of 2).
+//! Port of `apps/server/src/orchestration-v2/RestartBackgroundNote.ts` in full (parts 1–2).
 //!
 //! Shared types and the first half of the module: work/attempt aliases,
 //! `MAX_LABEL_LENGTH`, `compactLabel`, `labelWithId`, `cancelledTurnItemWork`,
 //! `awaitingProviderThreadId`, `restartWorkKind`, `cancelledRosterTaskWork`,
 //! `MAX_NOTE_ENTRIES`, `BackgroundWorkLossCause`, `restartCancelledBackgroundWorkNote`,
 //! `pendingStoppedDelegatedTasks`, `stoppedDelegatedTasksNote`, `ProviderTurnState`,
-//! `isRestartNoteSource`. Depends on the `subagentProjection` ports (#1916, #2087);
-//! the remaining declarations (lines 304–606) belong to part 2.
+//! `isRestartNoteSource` (part 1, #2153). Part 2 (#2234): `delegatedTaskRuns`,
+//! `delegatedTaskAwaitsWork`, `delegatedTaskResultRun`, `continuationFailedBeforePrompt`,
+//! `continuationStartRetryDelayMs`, `isRestartContinuationSource`, `restartContinuationNote`,
+//! `isRestartNoteContinuation`, `pendingRestartCancelledBackgroundWork`,
+//! `mergeRestartCancelledBackgroundWork`, plus the `isAwaitedWork` / `runOutcome` /
+//! `latestStartedRun` / `neverStarted` / `cancelledBeforeStart` helpers that part 2 uses
+//! (TS lines 258–301). Depends on the `subagentProjection` ports (#1916, #2087).
 //!
 //! The `@ortres/contracts` orchestration types are not generated into
 //! `ortres-types` yet, so the fields this part reads/returns are modelled
@@ -360,6 +365,10 @@ pub struct PendingBackgroundTask {
     pub parent_task_id: Option<String>,
     #[serde(default)]
     pub awaited: bool,
+    #[serde(rename = "providerInstanceId", default)]
+    pub provider_instance_id: Option<String>,
+    #[serde(rename = "runId", default)]
+    pub run_id: Option<String>,
 }
 
 fn restart_work_kind(task: &PendingBackgroundTask) -> WorkKind {
@@ -449,6 +458,20 @@ pub struct Run {
     pub delegated_completion: Option<DelegatedCompletionCohort>,
     #[serde(rename = "restartCancelledBackgroundWork", default)]
     pub restart_cancelled_background_work: Option<Vec<Work>>,
+    #[serde(default)]
+    pub ordinal: i64,
+    #[serde(rename = "completedAt", default)]
+    pub completed_at: Option<String>,
+    #[serde(rename = "startedAt", default)]
+    pub started_at: Option<String>,
+    #[serde(rename = "queueHeld", default)]
+    pub queue_held: bool,
+    #[serde(rename = "restartContinuationOfRunId", default)]
+    pub restart_continuation_of_run_id: Option<String>,
+    #[serde(rename = "delegatedTaskId", default)]
+    pub delegated_task_id: Option<String>,
+    #[serde(rename = "rootNodeId", default)]
+    pub root_node_id: Option<String>,
 }
 
 /// `OrchestrationV2DelegatedCompletionCohort` (fields this part reads).
@@ -692,8 +715,592 @@ pub fn is_restart_note_source_for_turns(
     })
 }
 
-fn is_awaited_work(work: &Work) -> bool {
+/// `isAwaitedWork` (TS line 258): a shell/monitor wakes the note only when awaited.
+pub fn is_awaited_work(work: &Work) -> bool {
     work.awaited || (work.kind != WorkKind::Shell && work.kind != WorkKind::Monitor)
+}
+
+/// `runOutcome` (TS line 262): completed/cancelled runs with awaited lost work present as interrupted.
+pub fn run_outcome(run: &Run) -> String {
+    if (run.status == "completed" || run.status == "cancelled")
+        && run
+            .restart_cancelled_background_work
+            .as_deref()
+            .is_some_and(|work| work.iter().any(is_awaited_work))
+    {
+        "interrupted".to_string()
+    } else {
+        run.status.clone()
+    }
+}
+
+/// Partial run view for `neverStarted` / `cancelledBeforeStart` / `latestStartedRun`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunStartState<'a> {
+    pub status: &'a str,
+    pub started_at: Option<&'a str>,
+    pub restart_continuation_of_run_id: Option<&'a str>,
+}
+
+impl<'a> From<&'a Run> for RunStartState<'a> {
+    fn from(run: &'a Run) -> Self {
+        Self {
+            status: &run.status,
+            started_at: run.started_at.as_deref(),
+            restart_continuation_of_run_id: run.restart_continuation_of_run_id.as_deref(),
+        }
+    }
+}
+
+/// `neverStarted` (TS line 290).
+pub fn never_started(state: &RunStartState<'_>) -> bool {
+    state.started_at.is_none() && state.restart_continuation_of_run_id.is_none()
+}
+
+/// `cancelledBeforeStart` (TS line 297).
+pub fn cancelled_before_start(state: &RunStartState<'_>) -> bool {
+    state.status == "cancelled" && never_started(state)
+}
+
+/// `runRanAfter` (`@ortres/shared` orchestrationV2ThreadError): unfinished runs (`completedAt` unset) sort latest; ties break on ordinal.
+pub fn run_ran_after(a: &Run, b: &Run) -> bool {
+    ran_after(
+        a.completed_at.as_deref(),
+        a.ordinal,
+        b.completed_at.as_deref(),
+        b.ordinal,
+    )
+}
+
+fn ran_after(
+    a_completed: Option<&str>,
+    a_ordinal: i64,
+    b_completed: Option<&str>,
+    b_ordinal: i64,
+) -> bool {
+    let end = |completed: Option<&str>| -> Option<u64> { completed.map(epoch_millis) };
+    match (end(a_completed), end(b_completed)) {
+        (None, None) => a_ordinal > b_ordinal,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (Some(a_end), Some(b_end)) => {
+            if a_end == b_end {
+                a_ordinal > b_ordinal
+            } else {
+                a_end > b_end
+            }
+        }
+    }
+}
+
+/// `latestStartedRun` (TS line 272): latest non-queued, non-rolled-back, started run on a provider thread.
+pub fn latest_started_run<'a>(
+    runs: &'a [Run],
+    provider_thread_id: Option<&str>,
+) -> Option<&'a Run> {
+    runs.iter().fold(None::<&Run>, |latest, run| {
+        if run.provider_thread_id.as_deref() == provider_thread_id
+            && run.status != "queued"
+            && run.status != "rolled_back"
+            && !never_started(&RunStartState::from(run))
+            && latest.is_none_or(|current| run_ran_after(run, current))
+        {
+            Some(run)
+        } else {
+            latest
+        }
+    })
+}
+
+// ---- Part 2 (TS lines 304-606, #2234) ----
+
+/// `Pick<OrchestrationV2ConversationMessage, "runId" | "delegatedCompletion">` (fields part 2 reads).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MessageDelegatedCompletion {
+    pub parent_run_id: String,
+}
+
+/// `Pick<OrchestrationV2ConversationMessage, "runId" | "delegatedCompletion">`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConversationMessageRef {
+    pub run_id: Option<String>,
+    pub delegated_completion: Option<MessageDelegatedCompletion>,
+}
+
+/// `delegatedTaskRuns` (TS line 304).
+pub fn delegated_task_runs<'a>(
+    runs: &'a [Run],
+    messages: &[ConversationMessageRef],
+    task_id: &str,
+) -> Vec<&'a Run> {
+    let mut owned: HashSet<&str> = runs
+        .iter()
+        .filter(|run| run.delegated_task_id.as_deref() == Some(task_id))
+        .map(|run| run.id.as_str())
+        .collect();
+    let untagged: HashSet<&str> = runs
+        .iter()
+        .filter(|run| run.delegated_task_id.is_none())
+        .map(|run| run.id.as_str())
+        .collect();
+    let mut grew = !owned.is_empty();
+    while grew {
+        grew = false;
+        for message in messages {
+            let Some(run_id) = message.run_id.as_deref() else {
+                continue;
+            };
+            if !untagged.contains(run_id) || owned.contains(run_id) {
+                continue;
+            }
+            let Some(completion) = &message.delegated_completion else {
+                continue;
+            };
+            if !owned.contains(completion.parent_run_id.as_str()) {
+                continue;
+            }
+            owned.insert(run_id);
+            grew = true;
+        }
+    }
+    runs.iter()
+        .filter(|run| owned.contains(run.id.as_str()))
+        .collect()
+}
+
+/// `subagentHoldsCompletion` (`@ortres/provider-core` subagentProjection port, #1916/#2087 contract).
+pub fn subagent_holds_completion(task: &Subagent) -> bool {
+    ortres_shared::orchestration_timing::is_orchestration_v2_work_active(&task.status)
+        || (task.status != "idle"
+            && task
+                .completion_delivery
+                .as_ref()
+                .is_some_and(|d| d.state == "pending" || d.state == "claimed"))
+}
+
+/// `backgroundWorkHoldsCompletion` (`@ortres/shared` orchestrationV2PendingBackgroundWork).
+pub fn background_work_holds_completion(tasks: &[PendingBackgroundTask]) -> bool {
+    tasks
+        .iter()
+        .any(|task| task.awaited || matches!(task.kind.as_str(), "subagent" | "background_task"))
+}
+
+/// `OrchestrationV2ProviderThread` (fields part 2 reads).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderThreadRef {
+    pub pending_background_tasks: Option<Vec<PendingBackgroundTask>>,
+}
+
+/// `delegatedTaskAwaitsWork` (TS line 341).
+pub fn delegated_task_awaits_work(
+    runs: &[Run],
+    subagents: &[Subagent],
+    provider_threads: &[ProviderThreadRef],
+) -> bool {
+    let run_ids: HashSet<&str> = runs.iter().map(|run| run.id.as_str()).collect();
+    subagents.iter().any(|task| {
+        task.run_id
+            .as_ref()
+            .is_some_and(|id| run_ids.contains(id.as_str()))
+            && subagent_holds_completion(task)
+    }) || provider_threads.iter().any(|thread| {
+        let filtered: Vec<PendingBackgroundTask> = thread
+            .pending_background_tasks
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .filter(|task| {
+                task.run_id
+                    .as_ref()
+                    .is_some_and(|id| run_ids.contains(id.as_str()))
+            })
+            .cloned()
+            .collect();
+        background_work_holds_completion(&filtered)
+    })
+}
+
+/// `delegatedTaskResultRun` (TS line 366).
+pub fn delegated_task_result_run(runs: &[Run]) -> Option<&Run> {
+    let mut task_runs: Vec<&Run> = runs.iter().collect();
+    task_runs.sort_by_key(|run| std::cmp::Reverse(run.ordinal));
+    let awaited: Vec<&Run> = task_runs
+        .iter()
+        .copied()
+        .filter(|run| {
+            !cancelled_before_start(&RunStartState::from(*run))
+                && !(run.status == "queued" && run.queue_held)
+        })
+        .collect();
+    awaited
+        .iter()
+        .copied()
+        .find(|run| {
+            matches!(
+                run.status.as_str(),
+                "preparing" | "starting" | "running" | "waiting"
+            )
+        })
+        .or_else(|| awaited.iter().copied().find(|run| run.status == "queued"))
+        .or_else(|| awaited.first().copied())
+        .or_else(|| task_runs.first().copied())
+}
+
+/// `continuationFailedBeforePrompt` (TS line 381).
+pub fn continuation_failed_before_prompt(run: &Run, provider_turns: &[ProviderTurnState]) -> bool {
+    run.status == "failed"
+        && run.restart_continuation_of_run_id.is_some()
+        && !provider_turns.iter().any(|turn| {
+            Some(turn.run_attempt_id.as_str()) == run.active_attempt_id.as_deref()
+                && is_delivered_provider_turn(turn)
+        })
+}
+
+/// Error turn item fields read by `latestRootProviderFailure`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ErrorTurnItemRef {
+    pub id: String,
+    pub run_id: Option<String>,
+    pub node_id: Option<String>,
+    pub status: String,
+    pub ordinal: i64,
+    pub updated_at: String,
+    pub failure_class: Option<String>,
+}
+
+/// `latestRootProviderFailure` (`@ortres/shared` orchestrationV2ThreadError): latest failed error item on the run's root node.
+pub fn latest_root_provider_failure<'a>(
+    run: &Run,
+    turn_items: &'a [ErrorTurnItemRef],
+) -> Option<&'a ErrorTurnItemRef> {
+    if run.status != "failed" {
+        return None;
+    }
+    let mut latest: Option<&ErrorTurnItemRef> = None;
+    for item in turn_items {
+        if item.status != "failed"
+            || item.run_id.as_deref() != Some(run.id.as_str())
+            || item.node_id != run.root_node_id
+        {
+            continue;
+        }
+        let replace = match latest {
+            None => true,
+            Some(current) => {
+                let item_ms = epoch_millis(&item.updated_at);
+                let current_ms = epoch_millis(&current.updated_at);
+                item_ms > current_ms
+                    || (item_ms == current_ms
+                        && (item.ordinal > current.ordinal
+                            || (item.ordinal == current.ordinal && item.id > current.id)))
+            }
+        };
+        if replace {
+            latest = Some(item);
+        }
+    }
+    latest
+}
+
+pub const CONTINUATION_START_RETRY_DELAYS_MS: [u64; 2] = [60_000, 180_000];
+
+/// `continuationStartRetryDelayMs` (TS line 397).
+pub fn continuation_start_retry_delay_ms(
+    run: &Run,
+    runs: &[Run],
+    provider_turns: &[ProviderTurnState],
+    turn_items: &[ErrorTurnItemRef],
+) -> Option<u64> {
+    if !continuation_failed_before_prompt(run, provider_turns) {
+        return None;
+    }
+    // These fail the same way however often they start.
+    let failure_class = latest_root_provider_failure(run, turn_items)
+        .and_then(|item| item.failure_class.as_deref());
+    if matches!(
+        failure_class,
+        Some("usage_limit" | "permission_error" | "validation_error")
+    ) {
+        return None;
+    }
+    let mut failed_starts: usize = 0;
+    let mut current: Option<&Run> = Some(run);
+    while let Some(run_ref) = current {
+        if !continuation_failed_before_prompt(run_ref, provider_turns) {
+            break;
+        }
+        failed_starts += 1;
+        let parent_id = run_ref.restart_continuation_of_run_id.as_deref();
+        current = parent_id.and_then(|id| runs.iter().find(|candidate| candidate.id == id));
+    }
+    CONTINUATION_START_RETRY_DELAYS_MS
+        .get(failed_starts - 1)
+        .copied()
+}
+
+/// `isRestartContinuationSource` (TS line 428).
+pub fn is_restart_continuation_source(
+    source: &RestartNoteSource,
+    provider_turns: &[ProviderTurnState],
+) -> bool {
+    if is_restart_note_source_for_turns(source, provider_turns) {
+        source
+            .restart_cancelled_background_work
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(is_awaited_work)
+    } else {
+        source.status == "cancelled"
+    }
+}
+
+/// Built once per call so long threads are read a bounded number of times, not once per run.
+struct ContinuationLookup<'a> {
+    runs_by_id: std::collections::HashMap<&'a str, &'a Run>,
+    completed_attempts: HashSet<&'a str>,
+    cancelled_attempts: HashSet<&'a str>,
+    completed_runs: HashSet<&'a str>,
+}
+
+fn continuation_lookup<'a>(
+    runs: &'a [Run],
+    provider_turns: &'a [ProviderTurnState],
+    attempts: &'a [Attempt],
+) -> ContinuationLookup<'a> {
+    let mut runs_by_id = std::collections::HashMap::new();
+    for run in runs {
+        runs_by_id.entry(run.id.as_str()).or_insert(run);
+    }
+    let mut completed_attempts = HashSet::new();
+    let mut cancelled_attempts = HashSet::new();
+    for turn in provider_turns {
+        if turn.status == "completed" {
+            completed_attempts.insert(turn.run_attempt_id.as_str());
+        } else if turn.status == "cancelled" {
+            cancelled_attempts.insert(turn.run_attempt_id.as_str());
+        }
+    }
+    let completed_runs: HashSet<&str> = attempts
+        .iter()
+        .filter(|attempt| completed_attempts.contains(attempt.id.as_str()))
+        .map(|attempt| attempt.run_id.as_str())
+        .collect();
+    ContinuationLookup {
+        runs_by_id,
+        completed_attempts,
+        cancelled_attempts,
+        completed_runs,
+    }
+}
+
+/// Running does not prove prompt acceptance; carry continuation notes until a completed turn proves delivery.
+fn continuation_note<'a>(source: &'a Run, lookup: &ContinuationLookup<'a>) -> (Vec<Work>, bool) {
+    let mut current = source;
+    let mut work: Vec<Work> = current
+        .restart_cancelled_background_work
+        .clone()
+        .unwrap_or_default();
+    let mut visited: HashSet<&str> = HashSet::from([current.id.as_str()]);
+    while current.restart_continuation_of_run_id.is_some()
+        && !lookup.completed_runs.contains(current.id.as_str())
+        && !(current.active_attempt_id.is_some()
+            && lookup
+                .completed_attempts
+                .contains(current.active_attempt_id.as_deref().unwrap_or("")))
+    {
+        let parent_id = current
+            .restart_continuation_of_run_id
+            .as_deref()
+            .unwrap_or("");
+        let Some(previous) = lookup.runs_by_id.get(parent_id).copied() else {
+            break;
+        };
+        if visited.contains(previous.id.as_str()) {
+            break;
+        }
+        visited.insert(previous.id.as_str());
+        current = previous;
+        work = merge_restart_cancelled_background_work(
+            &(current
+                .restart_cancelled_background_work
+                .clone()
+                .unwrap_or_default()),
+            &work,
+        );
+    }
+    let settled = is_note_source(
+        &RestartNoteSource::from_run(current),
+        &|attempt_id: Option<&str>| {
+            attempt_id.is_some_and(|id| lookup.cancelled_attempts.contains(id))
+        },
+    );
+    (work, settled)
+}
+
+/// `restartContinuationNote` (TS line 460).
+pub fn restart_continuation_note(
+    source: &Run,
+    runs: &[Run],
+    provider_turns: &[ProviderTurnState],
+    attempts: &[Attempt],
+) -> (Vec<Work>, bool) {
+    continuation_note(source, &continuation_lookup(runs, provider_turns, attempts))
+}
+
+fn is_note_continuation(run: &Run, lookup: &ContinuationLookup<'_>) -> bool {
+    let Some(parent_id) = run.restart_continuation_of_run_id.as_deref() else {
+        return false;
+    };
+    lookup
+        .runs_by_id
+        .get(parent_id)
+        .is_some_and(|source| !continuation_note(source, lookup).0.is_empty())
+}
+
+/// `isRestartNoteContinuation` (TS line 493).
+pub fn is_restart_note_continuation(
+    run: &Run,
+    runs: &[Run],
+    provider_turns: &[ProviderTurnState],
+    attempts: &[Attempt],
+) -> bool {
+    run.restart_continuation_of_run_id.is_some()
+        && is_note_continuation(run, &continuation_lookup(runs, provider_turns, attempts))
+}
+
+/// Input to `pendingRestartCancelledBackgroundWork`.
+pub struct PendingRestartInput<'a> {
+    pub runs: &'a [Run],
+    pub provider_turns: &'a [ProviderTurnState],
+    pub compaction_message_ids: &'a HashSet<String>,
+    pub run: &'a Run,
+    pub attempts: &'a [Attempt],
+}
+
+/// `pendingRestartCancelledBackgroundWork` (TS line 517): derive delivery from later completed turns on the same provider thread, excluding compactions, resumes, and rolled-back runs.
+pub fn pending_restart_cancelled_background_work(input: &PendingRestartInput<'_>) -> Vec<Work> {
+    let run = input.run;
+    if run.provider_thread_id.is_none() || run.restart_continuation_of_run_id.is_some() {
+        return Vec::new();
+    }
+    let provider_thread_id = run.provider_thread_id.as_deref().unwrap_or("");
+    let same_thread: Vec<&Run> = input
+        .runs
+        .iter()
+        .filter(|candidate| candidate.provider_thread_id.as_deref() == Some(provider_thread_id))
+        .collect();
+    let sources: Vec<&Run> = same_thread
+        .iter()
+        .copied()
+        .filter(|source| {
+            source
+                .restart_cancelled_background_work
+                .as_ref()
+                .is_some_and(|work| !work.is_empty())
+                && run_ran_after(run, source)
+        })
+        .collect();
+    // Threads whose server never restarted carry no notes; skip every other lookup for them.
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    let is_compaction = |candidate: &Run| {
+        input
+            .compaction_message_ids
+            .contains(&candidate.user_message_id)
+    };
+    if is_compaction(run) {
+        return Vec::new();
+    }
+    let delivered_attempt_ids: HashSet<&str> = input
+        .provider_turns
+        .iter()
+        .filter(|turn| {
+            turn.provider_thread_id.as_deref() == Some(provider_thread_id)
+                && turn.status == "completed"
+        })
+        .map(|turn| turn.run_attempt_id.as_str())
+        .collect();
+    // Earlier attempts may already have delivered the note; a steer's replacement attempt must not repeat it.
+    let already_delivered = input.attempts.iter().any(|attempt| {
+        attempt.run_id == run.id
+            && Some(attempt.id.as_str()) != run.active_attempt_id.as_deref()
+            && delivered_attempt_ids.contains(attempt.id.as_str())
+    });
+    if already_delivered {
+        return Vec::new();
+    }
+    let delivered_run_ids: HashSet<&str> = input
+        .attempts
+        .iter()
+        .filter(|attempt| delivered_attempt_ids.contains(attempt.id.as_str()))
+        .map(|attempt| attempt.run_id.as_str())
+        .collect();
+    let mut lookup: Option<ContinuationLookup<'_>> = None;
+    // runRanAfter is a total order, so a source precedes some prompted run iff it precedes the latest one.
+    let mut latest_prompted: Option<&Run> = None;
+    for candidate in &same_thread {
+        if candidate.id == run.id
+            || candidate.active_attempt_id.is_none()
+            || candidate.status == "rolled_back"
+        {
+            continue;
+        }
+        let active = candidate.active_attempt_id.as_deref().unwrap_or("");
+        if !(delivered_attempt_ids.contains(active)
+            || delivered_run_ids.contains(candidate.id.as_str()))
+        {
+            continue;
+        }
+        if is_compaction(candidate) {
+            continue;
+        }
+        if candidate.restart_continuation_of_run_id.is_some() {
+            let active_lookup = lookup.get_or_insert_with(|| {
+                continuation_lookup(input.runs, input.provider_turns, input.attempts)
+            });
+            if !is_note_continuation(candidate, active_lookup) {
+                continue;
+            }
+        }
+        if latest_prompted.is_none_or(|latest| run_ran_after(candidate, latest)) {
+            latest_prompted = Some(candidate);
+        }
+    }
+    sources
+        .iter()
+        .filter(|source| latest_prompted.is_none_or(|latest| !run_ran_after(latest, source)))
+        .fold(Vec::new(), |work, source| {
+            merge_restart_cancelled_background_work(
+                &work,
+                source
+                    .restart_cancelled_background_work
+                    .as_deref()
+                    .unwrap_or(&[]),
+            )
+        })
+}
+
+/// `mergeRestartCancelledBackgroundWork` (TS line 592).
+pub fn merge_restart_cancelled_background_work(current: &[Work], added: &[Work]) -> Vec<Work> {
+    fn identity(entry: &Work) -> String {
+        entry
+            .id
+            .clone()
+            .unwrap_or_else(|| format!("{}\u{0}{}", entry.kind.as_str(), entry.label))
+    }
+    let mut seen: HashSet<String> = current.iter().map(identity).collect();
+    let mut merged: Vec<Work> = current.to_vec();
+    for entry in added {
+        let key = identity(entry);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.insert(key);
+        merged.push(entry.clone());
+    }
+    merged
 }
 
 #[cfg(test)]
@@ -718,6 +1325,8 @@ mod tests {
             description: None,
             parent_task_id: None,
             awaited: false,
+            provider_instance_id: None,
+            run_id: None,
         }
     }
 
@@ -870,6 +1479,13 @@ mod tests {
                 disposition: "stopped".to_string(),
             }),
             restart_cancelled_background_work: None,
+            ordinal: 0,
+            completed_at: None,
+            started_at: None,
+            queue_held: false,
+            restart_continuation_of_run_id: None,
+            delegated_task_id: None,
+            root_node_id: None,
         };
         let make_task = |id: &str, title: Option<&str>| Subagent {
             id: id.to_string(),
@@ -945,6 +1561,13 @@ mod tests {
             requested_at: at(0),
             delegated_completion: None,
             restart_cancelled_background_work: None,
+            ordinal: 0,
+            completed_at: None,
+            started_at: None,
+            queue_held: false,
+            restart_continuation_of_run_id: None,
+            delegated_task_id: None,
+            root_node_id: None,
         };
         assert_eq!(
             pending(&[spawning.clone(), racing.clone()], claude_thread),
@@ -959,6 +1582,13 @@ mod tests {
             requested_at: at(2),
             delegated_completion: None,
             restart_cancelled_background_work: None,
+            ordinal: 0,
+            completed_at: None,
+            started_at: None,
+            queue_held: false,
+            restart_continuation_of_run_id: None,
+            delegated_task_id: None,
+            root_node_id: None,
         };
         assert_eq!(
             pending(
@@ -976,6 +1606,13 @@ mod tests {
             requested_at: at(2),
             delegated_completion: None,
             restart_cancelled_background_work: None,
+            ordinal: 0,
+            completed_at: None,
+            started_at: None,
+            queue_held: false,
+            restart_continuation_of_run_id: None,
+            delegated_task_id: None,
+            root_node_id: None,
         };
         assert_eq!(
             pending(&[spawning, later_codex], claude_thread),
@@ -1028,5 +1665,376 @@ mod tests {
             ..source.clone()
         };
         assert!(!is_restart_note_source_for_turns(&failed, &turns));
+    }
+
+    fn part2_run(ordinal: i64, thread: &str) -> Run {
+        Run {
+            id: format!("run:{ordinal}"),
+            provider_thread_id: Some(thread.to_string()),
+            user_message_id: format!("message:{ordinal}"),
+            active_attempt_id: Some(format!("attempt:{ordinal}")),
+            status: "completed".to_string(),
+            requested_at: String::new(),
+            delegated_completion: None,
+            restart_cancelled_background_work: None,
+            ordinal,
+            completed_at: None,
+            started_at: None,
+            queue_held: false,
+            restart_continuation_of_run_id: None,
+            delegated_task_id: None,
+            root_node_id: None,
+        }
+    }
+
+    fn lost_work() -> Vec<Work> {
+        vec![Work {
+            kind: WorkKind::Subagent,
+            label: "Background subagent test".to_string(),
+            id: None,
+            awaited: false,
+        }]
+    }
+
+    fn turn_for(run: &Run) -> ProviderTurnState {
+        ProviderTurnState {
+            run_attempt_id: run.active_attempt_id.clone().unwrap_or_default(),
+            provider_thread_id: run.provider_thread_id.clone(),
+            status: "completed".to_string(),
+            prompt_dropped: false,
+        }
+    }
+
+    fn pending_for(
+        target: &Run,
+        runs: &[Run],
+        turns: &[ProviderTurnState],
+        attempts: &[Attempt],
+    ) -> Vec<Work> {
+        pending_restart_cancelled_background_work(&PendingRestartInput {
+            runs,
+            provider_turns: turns,
+            compaction_message_ids: &HashSet::new(),
+            run: target,
+            attempts,
+        })
+    }
+
+    // TS: "keeps the note for the provider thread that lost the work across a provider switch"
+    #[test]
+    fn keeps_note_for_provider_thread_across_switch() {
+        let claude = "provider-thread:claude";
+        let codex = "provider-thread:codex";
+        let mut root = part2_run(1, claude);
+        root.restart_cancelled_background_work = Some(lost_work());
+        let on_codex = part2_run(2, codex);
+        let back = part2_run(3, claude);
+        let later = part2_run(4, claude);
+        let attempts_of = |run: &Run| {
+            vec![Attempt {
+                id: run.active_attempt_id.clone().unwrap_or_default(),
+                run_id: run.id.clone(),
+            }]
+        };
+        let turns_for = |runs: &[Run], target: &Run| -> Vec<ProviderTurnState> {
+            runs.iter()
+                .filter(|run| run.id != target.id)
+                .map(turn_for)
+                .collect()
+        };
+        assert_eq!(
+            pending_for(
+                &on_codex,
+                &[root.clone(), on_codex.clone()],
+                &turns_for(&[root.clone(), on_codex.clone()], &on_codex),
+                &attempts_of(&on_codex)
+            ),
+            Vec::new()
+        );
+        assert_eq!(
+            pending_for(
+                &back,
+                &[root.clone(), on_codex.clone(), back.clone()],
+                &turns_for(&[root.clone(), on_codex.clone(), back.clone()], &back),
+                &attempts_of(&back)
+            ),
+            lost_work()
+        );
+        assert_eq!(
+            pending_for(
+                &later,
+                &[root.clone(), on_codex, back.clone(), later.clone()],
+                &turns_for(&[root, back.clone(), later.clone()], &later),
+                &attempts_of(&later)
+            ),
+            Vec::new()
+        );
+    }
+
+    // TS: "delivers a resumed queued run's note even after a higher-ordinal run"
+    #[test]
+    fn delivers_resumed_queued_run_note_after_higher_ordinal() {
+        let claude = "provider-thread:claude";
+        let mut ran_first = part2_run(3, claude);
+        ran_first.completed_at = Some("2026-10-03T10:00:00.000Z".to_string());
+        let mut resumed = part2_run(2, claude);
+        resumed.completed_at = Some("2026-10-03T10:05:00.000Z".to_string());
+        resumed.restart_cancelled_background_work = Some(lost_work());
+        let next = part2_run(4, claude);
+        let runs = vec![resumed.clone(), ran_first.clone(), next.clone()];
+        let turns = vec![turn_for(&resumed), turn_for(&ran_first)];
+        let attempts = vec![Attempt {
+            id: next.active_attempt_id.clone().unwrap_or_default(),
+            run_id: next.id.clone(),
+        }];
+        assert_eq!(pending_for(&next, &runs, &turns, &attempts), lost_work());
+    }
+
+    // TS: "keeps separate cancelled tasks that share a kind and label"
+    #[test]
+    fn merge_keeps_separate_tasks_sharing_kind_and_label() {
+        let first = Work {
+            kind: WorkKind::Shell,
+            label: "sleep 20".to_string(),
+            id: Some("item-1".to_string()),
+            awaited: false,
+        };
+        let second = Work {
+            kind: WorkKind::Shell,
+            label: "sleep 20".to_string(),
+            id: Some("item-2".to_string()),
+            awaited: false,
+        };
+        assert_eq!(
+            merge_restart_cancelled_background_work(
+                std::slice::from_ref(&first),
+                &[second.clone(), first.clone()]
+            ),
+            vec![first.clone(), second]
+        );
+        let legacy = Work {
+            kind: WorkKind::Shell,
+            label: "sleep 20".to_string(),
+            id: None,
+            awaited: false,
+        };
+        assert_eq!(
+            merge_restart_cancelled_background_work(
+                std::slice::from_ref(&legacy),
+                std::slice::from_ref(&legacy)
+            ),
+            vec![legacy]
+        );
+    }
+
+    // TS: "does not repeat the note when a steer restarts the run on a new attempt"
+    #[test]
+    fn does_not_repeat_note_when_steer_restarts_run() {
+        let claude = "provider-thread:claude";
+        let mut root = part2_run(1, claude);
+        root.restart_cancelled_background_work = Some(lost_work());
+        let mut steered = part2_run(2, claude);
+        steered.active_attempt_id = Some("attempt:2b".to_string());
+        let first_attempt = "attempt:2a".to_string();
+        let attempts = vec![
+            Attempt {
+                id: first_attempt.clone(),
+                run_id: steered.id.clone(),
+            },
+            Attempt {
+                id: "attempt:2b".to_string(),
+                run_id: steered.id.clone(),
+            },
+        ];
+        let mut delivered_turns = vec![turn_for(&root)];
+        delivered_turns.push(ProviderTurnState {
+            run_attempt_id: first_attempt.clone(),
+            provider_thread_id: Some(claude.to_string()),
+            status: "completed".to_string(),
+            prompt_dropped: false,
+        });
+        assert_eq!(
+            pending_for(
+                &steered,
+                &[root.clone(), steered.clone()],
+                &delivered_turns,
+                &attempts
+            ),
+            Vec::new()
+        );
+        assert_eq!(
+            pending_for(
+                &steered,
+                &[root, steered.clone()],
+                &[turn_for(&part2_run(1, claude))],
+                &attempts
+            ),
+            lost_work()
+        );
+    }
+
+    // TS: "counts a prompted mid-turn or chained continuation as delivering the note"
+    #[test]
+    fn counts_prompted_or_chained_continuation_as_delivering() {
+        let claude = "provider-thread:claude";
+        let mut cut = part2_run(1, claude);
+        cut.status = "cancelled".to_string();
+        cut.restart_cancelled_background_work = Some(lost_work());
+        let mut cut_turn = turn_for(&cut);
+        cut_turn.status = "cancelled".to_string();
+        let mut continuation = part2_run(2, claude);
+        continuation.restart_continuation_of_run_id = Some(cut.id.clone());
+        assert!(is_restart_note_continuation(
+            &continuation,
+            &[cut.clone(), continuation.clone()],
+            &[cut_turn.clone()],
+            &[]
+        ));
+        let mut empty_cut = cut.clone();
+        empty_cut.restart_cancelled_background_work = Some(Vec::new());
+        assert!(!is_restart_note_continuation(
+            &continuation,
+            &[empty_cut, continuation.clone()],
+            &[cut_turn.clone()],
+            &[]
+        ));
+
+        let later = part2_run(3, claude);
+        let delivered_turns = vec![cut_turn.clone(), turn_for(&continuation)];
+        let attempts = vec![Attempt {
+            id: later.active_attempt_id.clone().unwrap_or_default(),
+            run_id: later.id.clone(),
+        }];
+        assert_eq!(
+            pending_for(
+                &later,
+                &[cut.clone(), continuation.clone(), later.clone()],
+                &delivered_turns,
+                &attempts
+            ),
+            Vec::new()
+        );
+        assert_eq!(
+            pending_for(
+                &later,
+                &[cut.clone(), continuation.clone(), later.clone()],
+                &[cut_turn.clone()],
+                &attempts
+            ),
+            lost_work()
+        );
+
+        let mut unstarted = continuation.clone();
+        unstarted.status = "cancelled".to_string();
+        let mut chained = part2_run(3, claude);
+        chained.restart_continuation_of_run_id = Some(unstarted.id.clone());
+        let (note_work, settled) = restart_continuation_note(
+            &unstarted,
+            &[cut.clone(), unstarted.clone()],
+            &[cut_turn.clone()],
+            &[],
+        );
+        assert_eq!(note_work, lost_work());
+        assert!(!settled);
+        assert!(is_restart_note_continuation(
+            &chained,
+            &[cut.clone(), unstarted.clone(), chained.clone()],
+            &[cut_turn.clone()],
+            &[]
+        ));
+        for status in ["running", "cancelled"] {
+            let mut unstarted_turn = turn_for(&unstarted);
+            unstarted_turn.status = status.to_string();
+            let turns = vec![cut_turn.clone(), unstarted_turn];
+            let (work, settled) = restart_continuation_note(
+                &unstarted,
+                &[cut.clone(), unstarted.clone()],
+                &turns,
+                &[],
+            );
+            assert_eq!(work, lost_work());
+            assert!(!settled);
+            assert_eq!(
+                pending_for(
+                    &later,
+                    &[cut.clone(), unstarted.clone(), later.clone()],
+                    &turns,
+                    &attempts
+                ),
+                lost_work()
+            );
+        }
+
+        let mut steered = unstarted.clone();
+        steered.active_attempt_id = Some("attempt:replacement".to_string());
+        let steer_attempts = vec![Attempt {
+            id: unstarted.active_attempt_id.clone().unwrap_or_default(),
+            run_id: steered.id.clone(),
+        }];
+        let mut replacement_turn = turn_for(&steered);
+        replacement_turn.status = "cancelled".to_string();
+        let steer_turns = vec![cut_turn.clone(), turn_for(&unstarted), replacement_turn];
+        assert_eq!(
+            restart_continuation_note(
+                &steered,
+                &[cut.clone(), steered.clone()],
+                &steer_turns,
+                &steer_attempts
+            )
+            .0,
+            Vec::new()
+        );
+        assert!(!is_restart_note_continuation(
+            &chained,
+            &[cut.clone(), steered.clone(), chained.clone()],
+            &steer_turns,
+            &steer_attempts
+        ));
+        assert_eq!(
+            pending_for(
+                &later,
+                &[cut, steered, later.clone()],
+                &steer_turns,
+                &steer_attempts
+            ),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn delegated_task_and_continuation_helpers() {
+        let mut parent = part2_run(1, "provider-thread:claude");
+        parent.delegated_task_id = Some("task-1".to_string());
+        let mut wake = part2_run(2, "provider-thread:claude");
+        wake.id = "run:wake".to_string();
+        let runs = vec![parent.clone(), wake.clone()];
+        let messages = vec![ConversationMessageRef {
+            run_id: Some("run:wake".to_string()),
+            delegated_completion: Some(MessageDelegatedCompletion {
+                parent_run_id: "run:1".to_string(),
+            }),
+        }];
+        let found = delegated_task_runs(&runs, &messages, "task-1");
+        assert_eq!(found.len(), 2);
+        assert!(delegated_task_result_run(&runs).is_some());
+
+        let mut result = part2_run(1, "provider-thread:claude");
+        result.status = "failed".to_string();
+        result.restart_continuation_of_run_id = Some("run:0".to_string());
+        result.root_node_id = Some("node-1".to_string());
+        assert!(continuation_failed_before_prompt(&result, &[]));
+        let items = vec![ErrorTurnItemRef {
+            id: "err-1".to_string(),
+            run_id: Some("run:1".to_string()),
+            node_id: Some("node-1".to_string()),
+            status: "failed".to_string(),
+            ordinal: 1,
+            updated_at: "2026-10-03T10:00:00.000Z".to_string(),
+            failure_class: Some("provider_error".to_string()),
+        }];
+        assert_eq!(
+            continuation_start_retry_delay_ms(&result, &runs, &[], &items),
+            Some(60_000)
+        );
     }
 }
