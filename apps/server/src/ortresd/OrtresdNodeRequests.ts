@@ -19,6 +19,7 @@ import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
+import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
 import * as OrtresdWorktreePlans from "./OrtresdWorktreePlans.ts";
 import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
 
@@ -242,9 +243,12 @@ export const layer = Layer.effectDiscard(
     OrtresdWorktreePlans.makeHandlers,
     OrtresdCheckoutGuard.makeHandlers,
     OrtresdUsagePlan.makeHandlers,
+    OrtresdWorkflowCheck.makeHandlers,
   ]).pipe(
-    Effect.flatMap(([handlers, worktreePlans, checkout, usagePlan]) =>
-      Effect.forkScoped(serve({ ...handlers, ...worktreePlans, ...checkout, ...usagePlan })),
+    Effect.flatMap(([handlers, worktreePlans, checkout, usagePlan, workflow]) =>
+      Effect.forkScoped(
+        serve({ ...handlers, ...worktreePlans, ...checkout, ...usagePlan, ...workflow }),
+      ),
     ),
   ),
 );

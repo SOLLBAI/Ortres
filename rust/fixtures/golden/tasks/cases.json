@@ -1,0 +1,429 @@
+[
+  {
+    "name": "create a backlog item",
+    "method": "tasks.create",
+    "payload": {
+      "id": "backlog",
+      "projectId": "project-1",
+      "title": "Ship the backlog",
+      "requiresConfirmation": true,
+      "actor": {
+        "type": "user",
+        "label": "Me"
+      }
+    }
+  },
+  {
+    "name": "create with every field",
+    "method": "tasks.create",
+    "payload": {
+      "id": "full",
+      "projectId": "project-1",
+      "title": "Đầy đủ 😀",
+      "description": "  kept as is ",
+      "priority": "high",
+      "phase": "review",
+      "teamId": "team-a",
+      "needsUser": true,
+      "assignedAgent": "backend",
+      "threadId": "thread-1",
+      "dependencies": ["backlog", "gone", "backlog"],
+      "criteria": [
+        {
+          "satisfied": false,
+          "label": "Tests pass",
+          "extra": 1
+        }
+      ],
+      "expectedOutput": "A PR",
+      "dueAt": "2026-12-24",
+      "scheduledStart": "2026-12-23T00:00:00.000Z",
+      "scheduledEnd": "2026-12-24T00:00:00.000Z",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "schedulingType": "fixed_window",
+      "sortIndex": 3,
+      "status": "in_progress"
+    }
+  },
+  {
+    "name": "create a part",
+    "method": "tasks.create",
+    "payload": {
+      "id": "part-1",
+      "projectId": "project-1",
+      "title": "Part one",
+      "parentTaskId": "backlog"
+    }
+  },
+  {
+    "name": "create a second part",
+    "method": "tasks.create",
+    "payload": {
+      "id": "part-2",
+      "projectId": "project-1",
+      "title": "Part two",
+      "parentTaskId": "backlog",
+      "needsUser": true
+    }
+  },
+  {
+    "name": "create under a missing parent",
+    "method": "tasks.create",
+    "payload": {
+      "id": "x",
+      "projectId": "project-1",
+      "title": "X",
+      "parentTaskId": "gone"
+    }
+  },
+  {
+    "name": "create under another project's parent",
+    "method": "tasks.create",
+    "payload": {
+      "id": "x",
+      "projectId": "project-2",
+      "title": "X",
+      "parentTaskId": "backlog"
+    }
+  },
+  {
+    "name": "create failed as the user",
+    "method": "tasks.create",
+    "payload": {
+      "id": "x",
+      "projectId": "project-1",
+      "title": "X",
+      "status": "failed"
+    }
+  },
+  {
+    "name": "create done",
+    "method": "tasks.create",
+    "payload": {
+      "id": "done",
+      "projectId": "project-1",
+      "title": "Done",
+      "status": "done",
+      "actor": {
+        "type": "agent",
+        "id": "thread:worker"
+      }
+    }
+  },
+  {
+    "name": "claim",
+    "method": "tasks.claim",
+    "payload": {
+      "id": "backlog",
+      "teamId": "team-a",
+      "actor": {
+        "type": "agent",
+        "id": "thread:worker"
+      }
+    }
+  },
+  {
+    "name": "claim again",
+    "method": "tasks.claim",
+    "payload": {
+      "id": "backlog",
+      "teamId": "team-a",
+      "actor": {
+        "type": "agent",
+        "id": "thread:worker"
+      }
+    }
+  },
+  {
+    "name": "claim for another team",
+    "method": "tasks.claim",
+    "payload": {
+      "id": "backlog",
+      "teamId": "team-b"
+    }
+  },
+  {
+    "name": "claim a part",
+    "method": "tasks.claim",
+    "payload": {
+      "id": "part-1",
+      "teamId": "team-a"
+    }
+  },
+  {
+    "name": "claim a missing task",
+    "method": "tasks.claim",
+    "payload": {
+      "id": "gone",
+      "teamId": "team-a"
+    }
+  },
+  {
+    "name": "confirm too early",
+    "method": "tasks.confirm",
+    "payload": {
+      "id": "backlog"
+    }
+  },
+  {
+    "name": "confirm what needs none",
+    "method": "tasks.confirm",
+    "payload": {
+      "id": "full"
+    }
+  },
+  {
+    "name": "block without a reason",
+    "method": "tasks.setStatus",
+    "payload": {
+      "id": "part-1",
+      "status": "blocked",
+      "actor": {
+        "type": "agent",
+        "id": "thread:worker"
+      }
+    }
+  },
+  {
+    "name": "block with a reason",
+    "method": "tasks.setStatus",
+    "payload": {
+      "id": "part-1",
+      "status": "blocked",
+      "blockedReason": "Needs a key",
+      "actor": {
+        "type": "agent",
+        "id": "thread:worker"
+      }
+    }
+  },
+  {
+    "name": "finish a part",
+    "method": "tasks.setStatus",
+    "payload": {
+      "id": "part-1",
+      "status": "done",
+      "progress": 40,
+      "actor": {
+        "type": "agent",
+        "id": "thread:worker"
+      }
+    }
+  },
+  {
+    "name": "fail a part by hand",
+    "method": "tasks.setStatus",
+    "payload": {
+      "id": "part-2",
+      "status": "failed"
+    }
+  },
+  {
+    "name": "update a missing task",
+    "method": "tasks.addUpdate",
+    "payload": {
+      "id": "gone",
+      "kind": "note",
+      "message": "Hi"
+    }
+  },
+  {
+    "name": "refuse an update's status",
+    "method": "tasks.addUpdate",
+    "payload": {
+      "id": "backlog",
+      "kind": "progress",
+      "message": "Trying",
+      "status": "done",
+      "needsUser": true,
+      "artifact": {
+        "label": "PR"
+      },
+      "actor": {
+        "type": "agent",
+        "id": "thread:worker"
+      }
+    }
+  },
+  {
+    "name": "add an artifact",
+    "method": "tasks.addUpdate",
+    "payload": {
+      "id": "part-2",
+      "kind": "artifact",
+      "message": "PR opened",
+      "artifact": {
+        "url": "https://example.com/1",
+        "label": "PR"
+      },
+      "progress": 80
+    }
+  },
+  {
+    "name": "block through an update",
+    "method": "tasks.addUpdate",
+    "payload": {
+      "id": "part-2",
+      "kind": "blocker",
+      "message": "Need a choice",
+      "status": "blocked",
+      "actor": {
+        "type": "agent",
+        "id": "thread:worker"
+      }
+    }
+  },
+  {
+    "name": "cancel a part",
+    "method": "tasks.addUpdate",
+    "payload": {
+      "id": "part-2",
+      "kind": "status",
+      "message": "Not needed",
+      "status": "cancelled",
+      "needsUser": false,
+      "actor": {
+        "type": "agent",
+        "id": "thread:worker"
+      }
+    }
+  },
+  {
+    "name": "read the backlog item",
+    "method": "tasks.getDetail",
+    "payload": {
+      "id": "backlog"
+    }
+  },
+  {
+    "name": "confirm as an agent",
+    "method": "tasks.confirm",
+    "payload": {
+      "id": "backlog",
+      "actor": {
+        "type": "agent",
+        "id": "thread:worker"
+      }
+    }
+  },
+  {
+    "name": "confirm",
+    "method": "tasks.confirm",
+    "payload": {
+      "id": "backlog"
+    }
+  },
+  {
+    "name": "confirm again",
+    "method": "tasks.confirm",
+    "payload": {
+      "id": "backlog"
+    }
+  },
+  {
+    "name": "reopen",
+    "method": "tasks.setStatus",
+    "payload": {
+      "id": "backlog",
+      "status": "todo"
+    }
+  },
+  {
+    "name": "edit",
+    "method": "tasks.update",
+    "payload": {
+      "id": "full",
+      "title": "Edited",
+      "dueAt": null,
+      "assignedAgent": null,
+      "dependencies": ["done"],
+      "artifacts": [
+        {
+          "label": "Doc",
+          "path": "docs/a.md"
+        }
+      ],
+      "requireExisting": true
+    }
+  },
+  {
+    "name": "edit another team's item",
+    "method": "tasks.update",
+    "payload": {
+      "id": "full",
+      "teamId": "team-b"
+    }
+  },
+  {
+    "name": "make a loop",
+    "method": "tasks.update",
+    "payload": {
+      "id": "backlog",
+      "parentTaskId": "part-1"
+    }
+  },
+  {
+    "name": "release from the team",
+    "method": "tasks.update",
+    "payload": {
+      "id": "full",
+      "teamId": null
+    }
+  },
+  {
+    "name": "assign",
+    "method": "tasks.assign",
+    "payload": {
+      "id": "full",
+      "assignedAgent": "frontend",
+      "actor": {
+        "type": "agent",
+        "id": "thread:worker"
+      }
+    }
+  },
+  {
+    "name": "unassign",
+    "method": "tasks.assign",
+    "payload": {
+      "id": "full",
+      "assignedAgent": null
+    }
+  },
+  {
+    "name": "read the edited task",
+    "method": "tasks.getDetail",
+    "payload": {
+      "id": "full"
+    }
+  },
+  {
+    "name": "delete a task others wait for",
+    "method": "tasks.delete",
+    "payload": {
+      "id": "done"
+    }
+  },
+  {
+    "name": "delete with its parts",
+    "method": "tasks.delete",
+    "payload": {
+      "id": "backlog",
+      "cascade": true
+    }
+  },
+  {
+    "name": "delete a missing task",
+    "method": "tasks.delete",
+    "payload": {
+      "id": "backlog"
+    }
+  },
+  {
+    "name": "read what is left",
+    "method": "tasks.getDetail",
+    "payload": {
+      "id": "full"
+    }
+  }
+]

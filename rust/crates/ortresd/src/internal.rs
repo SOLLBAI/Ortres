@@ -3,8 +3,13 @@
 //! presenting the sidecar secret gets a socket; one serves the whole process.
 
 use crate::net::{SIDECAR_HEADER, secret_matches};
+use crate::node_calls::NodeCalls;
+use crate::owned_tables::{Caller, OwnedTables};
 use crate::proxy::status;
 use crate::server_lifecycle_events::ServerLifecycleEvents;
+use crate::task_input::{Source, TaskWrite};
+use crate::task_service;
+use crate::team_workspace_service::{self, WorkspaceWrite};
 use crate::vcs_branch::{self, VcsState};
 use axum::body::Body;
 use axum::extract::State;
@@ -37,6 +42,24 @@ const REFRESH_AFTER_CHECKOUT: &str = "internal.vcs.refreshAfterCheckout";
 const NODE_REQUESTS: &str = "internal.vcs.nodeRequests";
 const ANSWER: &str = "internal.vcs.answer";
 const LIFECYCLE_PUBLISH: &str = "internal.lifecycle.publish";
+const TASKS: &str = "internal.tasks.";
+const TEAM_WORKSPACE: &str = "internal.teamWorkspace.";
+const STREAM_TASK_CHANGES: &str = "internal.tasks.streamChanges";
+/// What Node's services write to the tables ortresd owns.
+const TABLE_WRITES: [&str; 12] = [
+    "internal.tasks.create",
+    "internal.tasks.update",
+    "internal.tasks.setStatus",
+    "internal.tasks.claim",
+    "internal.tasks.confirm",
+    "internal.tasks.assign",
+    "internal.tasks.addUpdate",
+    "internal.tasks.delete",
+    "internal.teamWorkspace.save",
+    "internal.teamWorkspace.claimRequest",
+    "internal.teamWorkspace.releaseRequest",
+    "internal.teamWorkspace.moveTeam",
+];
 const MAX_MESSAGE_BYTES: usize = 64 << 20;
 
 pub fn url(address: SocketAddr) -> String {
@@ -47,6 +70,7 @@ struct Internal {
     secret: String,
     vcs: Arc<VcsState>,
     lifecycle: ServerLifecycleEvents,
+    tables: Arc<OwnedTables>,
 }
 
 pub async fn serve(
@@ -54,6 +78,7 @@ pub async fn serve(
     secret: String,
     vcs: Arc<VcsState>,
     lifecycle: ServerLifecycleEvents,
+    tables: Arc<OwnedTables>,
 ) -> std::io::Result<()> {
     let app = axum::Router::new()
         .route(PATH, axum::routing::get(upgrade))
@@ -61,6 +86,7 @@ pub async fn serve(
             secret,
             vcs,
             lifecycle,
+            tables,
         }));
     axum::serve(listener, app).await
 }
@@ -78,12 +104,13 @@ async fn upgrade(
     }
     let vcs = internal.vcs.clone();
     let lifecycle = internal.lifecycle.clone();
+    let tables = internal.tables.clone();
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| serve_socket(socket, vcs, lifecycle))
+        .on_upgrade(move |socket| serve_socket(socket, router(vcs, lifecycle, tables)))
 }
 
-async fn serve_socket(socket: WebSocket, vcs: Arc<VcsState>, lifecycle: ServerLifecycleEvents) {
+async fn serve_socket(socket: WebSocket, router: Router) {
     let (outgoing, incoming) = socket.split();
     let incoming = incoming
         .take_while(|message| future::ready(message.is_ok()))
@@ -99,10 +126,32 @@ async fn serve_socket(socket: WebSocket, vcs: Arc<VcsState>, lifecycle: ServerLi
     serve_connection(
         incoming,
         Box::pin(outgoing),
-        Arc::new(router(vcs, lifecycle)),
+        Arc::new(router),
         ServerOptions::default(),
     )
     .await;
+}
+
+fn invalid(tag: &str) -> Failure {
+    Failure::Die(json!(format!("Invalid payload for {tag}")))
+}
+
+/// A write of Node's `TaskService` or `TeamWorkspaceService`.
+async fn write_tables(
+    tables: &OwnedTables,
+    node: &Arc<NodeCalls>,
+    tag: &str,
+    payload: &Value,
+) -> Result<Value, Failure> {
+    if let Some(method) = tag.strip_prefix(TASKS) {
+        let write = TaskWrite::read(method, payload, Source::Node).ok_or_else(|| invalid(tag))?;
+        return task_service::write(tables, Caller::Node, write).await;
+    }
+    let write = tag
+        .strip_prefix(TEAM_WORKSPACE)
+        .and_then(|method| WorkspaceWrite::read(method, payload, Source::Node))
+        .ok_or_else(|| invalid(tag))?;
+    team_workspace_service::write(tables, node, Caller::Node, write).await
 }
 
 /// The `cwd` of a `VcsStatusInput` Node already decoded.
@@ -132,7 +181,11 @@ where
 
 /// What Node's `VcsStatusBroadcaster` asks of ortresd. A read that fails with
 /// `OrtresdDefer` (a stream's only ever before its first value) is Node's to run.
-fn router(vcs: Arc<VcsState>, lifecycle: ServerLifecycleEvents) -> Router {
+fn router(
+    vcs: Arc<VcsState>,
+    lifecycle: ServerLifecycleEvents,
+    tables: Arc<OwnedTables>,
+) -> Router {
     use crate::vcs_status::owner;
     let lifecycle_publish = lifecycle;
     let detailed_vcs = vcs.clone();
@@ -144,7 +197,20 @@ fn router(vcs: Arc<VcsState>, lifecycle: ServerLifecycleEvents) -> Router {
     let remote_status_vcs = vcs.clone();
     let node = vcs.node().clone();
     let answers = vcs.node().clone();
-    Router::new()
+    let router = TABLE_WRITES.iter().fold(Router::new(), |router, tag| {
+        let (tables, node) = (tables.clone(), vcs.node().clone());
+        router.unary(tag, move |payload, _| {
+            let (tables, node) = (tables.clone(), node.clone());
+            async move { write_tables(&tables, &node, tag, &payload).await }.boxed()
+        })
+    });
+    router
+        .stream(STREAM_TASK_CHANGES, move |payload, _| {
+            match payload.get("projectId").and_then(Value::as_str) {
+                Some(id) => task_service::stream_changes(tables.clone(), id.to_string()),
+                None => stream::once(async { Err(invalid(STREAM_TASK_CHANGES)) }).boxed(),
+            }
+        })
         .stream(STREAM_BRANCH_STATUS, move |payload, _| {
             match cwd(&payload) {
                 Ok(cwd) => vcs_branch::stream_branch_status(status_vcs.clone(), cwd),
@@ -283,9 +349,17 @@ mod tests {
         vcs: Arc<VcsState>,
         lifecycle: ServerLifecycleEvents,
     ) -> std::io::Result<String> {
+        listen_to(vcs, lifecycle, Arc::default()).await
+    }
+
+    async fn listen_to(
+        vcs: Arc<VcsState>,
+        lifecycle: ServerLifecycleEvents,
+        tables: Arc<OwnedTables>,
+    ) -> std::io::Result<String> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
-        tokio::spawn(serve(listener, "secret".into(), vcs, lifecycle));
+        tokio::spawn(serve(listener, "secret".into(), vcs, lifecycle, tables));
         Ok(url(address))
     }
 
@@ -337,6 +411,51 @@ mod tests {
                 "Expected a non-negative integer\n  at [\"count\"]"
             )))]
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn writes_tasks_and_workspaces_for_node() -> Result<(), String> {
+        let tables = crate::owned_tables::testing::tables();
+        let url = listen_to(
+            Arc::default(),
+            crate::server_lifecycle_events::layer(),
+            tables.owned.clone(),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let client = connect(&url, Some("secret")).await?;
+        let mut changes = client.subscribe(STREAM_TASK_CHANGES, json!({ "projectId": "p" }));
+        assert_eq!(changes.next().await, Some(Ok(Value::Null)));
+        let create = json!({ "id": "t", "projectId": "p", "title": "From a tool" });
+        let created = client.call("internal.tasks.create", create).await;
+        assert_eq!(
+            created.map(|created| created["task"]["title"].clone()),
+            Ok(json!("From a tool"))
+        );
+        assert_eq!(changes.next().await, Some(Ok(Value::Null)));
+        let steal = json!({ "id": "gone", "teamId": "t" });
+        assert_eq!(
+            client.call("internal.tasks.claim", steal).await,
+            Err(CallError::Fail(json!({
+                "_tag": "TaskError",
+                "message": "That task no longer exists.",
+                "taskId": "gone",
+            })))
+        );
+        let save = json!({ "projectId": "p", "state": "{}", "checkWorkflow": true });
+        assert!(
+            client
+                .call("internal.teamWorkspace.save", save)
+                .await
+                .is_ok()
+        );
+        for tag in TABLE_WRITES {
+            assert_eq!(
+                client.call(tag, json!({})).await,
+                Err(CallError::Die(json!(format!("Invalid payload for {tag}"))))
+            );
+        }
         Ok(())
     }
 

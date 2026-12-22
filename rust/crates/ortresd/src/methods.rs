@@ -2,8 +2,11 @@
 
 use crate::inference::latest_for_thread;
 use crate::list_entries;
+use crate::owned_tables::Caller;
 use crate::proxy::AppState;
-use futures::{FutureExt, StreamExt};
+use crate::task_input::{Source, TaskWrite};
+use crate::team_workspace_service::WorkspaceWrite;
+use futures::{FutureExt, StreamExt, stream};
 use ortres_fs::metadata::{EntryMetadata, get_metadata};
 use ortres_fs::read_file::{ReadFile, read_file};
 use ortres_protocol::{CauseReason, Exit, Failure, FromServer, RequestId, Router, Session};
@@ -41,9 +44,24 @@ const GET_DIFF_FILE_CONTENTS: &str = "review.getDiffFileContents";
 const ISSUES_LINKED_THREADS: &str = "issues.linkedThreads";
 const PULL_REQUESTS_LINKED_THREADS: &str = "pullRequests.linkedThreads";
 const TASKS_GET_DETAIL: &str = "tasks.getDetail";
+const TASKS: &str = "tasks.";
+const TASKS_SUBSCRIBE: &str = "tasks.subscribe";
+const TASKS_CREATE: &str = "tasks.create";
+const TASKS_UPDATE: &str = "tasks.update";
+const TASKS_SET_STATUS: &str = "tasks.setStatus";
+const TASKS_CLAIM: &str = "tasks.claim";
+const TASKS_CONFIRM: &str = "tasks.confirm";
+const TASKS_ASSIGN: &str = "tasks.assign";
+const TASKS_ADD_UPDATE: &str = "tasks.addUpdate";
+const TASKS_DELETE: &str = "tasks.delete";
 const LIST_WEBHOOK_DELIVERIES: &str = "scheduledTasks.listWebhookDeliveries";
 const GET_WEBHOOK_DELIVERY: &str = "scheduledTasks.getWebhookDelivery";
 const TEAM_WORKSPACE_GET: &str = "teamWorkspace.get";
+const TEAM_WORKSPACE: &str = "teamWorkspace.";
+const TEAM_WORKSPACE_SAVE: &str = "teamWorkspace.save";
+const TEAM_WORKSPACE_CLAIM_REQUEST: &str = "teamWorkspace.claimRequest";
+const TEAM_WORKSPACE_RELEASE_REQUEST: &str = "teamWorkspace.releaseRequest";
+const TEAM_WORKSPACE_MOVE_TEAM: &str = "teamWorkspace.moveTeam";
 const WORKSPACE_TASK_FOLDER: &str = "workspace.taskFolder";
 const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
@@ -164,6 +182,18 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(crate::pr_linked_threads::is_valid_input)
                     }
                     Some(TASKS_GET_DETAIL) => payload.is_some_and(is_valid_task_detail),
+                    Some(TASKS_SUBSCRIBE) => payload
+                        .is_some_and(|payload| crate::task_input::list_input(payload).is_some()),
+                    Some(
+                        tag @ (TASKS_CREATE | TASKS_UPDATE | TASKS_SET_STATUS | TASKS_CLAIM
+                        | TASKS_CONFIRM | TASKS_ASSIGN | TASKS_ADD_UPDATE | TASKS_DELETE),
+                    ) => payload.is_some_and(|payload| task_write(tag, payload).is_some()),
+                    Some(
+                        tag @ (TEAM_WORKSPACE_SAVE
+                        | TEAM_WORKSPACE_CLAIM_REQUEST
+                        | TEAM_WORKSPACE_RELEASE_REQUEST
+                        | TEAM_WORKSPACE_MOVE_TEAM),
+                    ) => payload.is_some_and(|payload| workspace_write(tag, payload).is_some()),
                     Some(LIST_WEBHOOK_DELIVERIES) => {
                         payload.is_some_and(crate::webhook_deliveries::is_valid_list)
                     }
@@ -219,6 +249,14 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
             .is_some_and(|id| session.owns(&id)),
         _ => false,
     }
+}
+
+fn task_write(tag: &str, payload: &Value) -> Option<TaskWrite> {
+    TaskWrite::read(tag.strip_prefix(TASKS)?, payload, Source::Client)
+}
+
+fn workspace_write(tag: &str, payload: &Value) -> Option<WorkspaceWrite> {
+    WorkspaceWrite::read(tag.strip_prefix(TEAM_WORKSPACE)?, payload, Source::Client)
 }
 
 /// A string `TrimmedNonEmptyString` would keep as is. Rust and JavaScript trim
@@ -484,6 +522,19 @@ pub fn may_hand_back(tag: &str) -> bool {
             | ISSUES_LINKED_THREADS
             | PULL_REQUESTS_LINKED_THREADS
             | TASKS_GET_DETAIL
+            | TASKS_SUBSCRIBE
+            | TASKS_CREATE
+            | TASKS_UPDATE
+            | TASKS_SET_STATUS
+            | TASKS_CLAIM
+            | TASKS_CONFIRM
+            | TASKS_ASSIGN
+            | TASKS_ADD_UPDATE
+            | TASKS_DELETE
+            | TEAM_WORKSPACE_SAVE
+            | TEAM_WORKSPACE_CLAIM_REQUEST
+            | TEAM_WORKSPACE_RELEASE_REQUEST
+            | TEAM_WORKSPACE_MOVE_TEAM
             | LIST_WEBHOOK_DELIVERIES
             | GET_WEBHOOK_DELIVERY
             | TEAM_WORKSPACE_GET
@@ -858,8 +909,11 @@ pub fn router(
     let delete_attachment_scopes = scopes.clone();
     let delete_attachment_dirs = files.clone();
     let lifecycle_scopes = scopes.clone();
+    let subscribe_scopes = scopes.clone();
+    let subscribe_tables = state.tables.clone();
+    let subscribe_db = state.db.clone();
     let lifecycle = state.lifecycle.clone();
-    Router::new()
+    with_table_writes(Router::new(), &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
                 return futures::stream::once(async { Err(failure) }).boxed();
@@ -1454,6 +1508,20 @@ pub fn router(
             }
             .boxed()
         })
+        .stream(TASKS_SUBSCRIBE, move |payload, _| {
+            let input = require_scope(&subscribe_scopes, "orchestration:read").and_then(|()| {
+                crate::task_input::list_input(&payload)
+                    .ok_or_else(|| hand_back_because(HandBack::Gate))
+            });
+            match input {
+                Ok(input) => crate::task_service::subscribe_list(
+                    subscribe_tables.clone(),
+                    subscribe_db.clone(),
+                    input,
+                ),
+                Err(failure) => stream::once(async { Err(failure) }).boxed(),
+            }
+        })
         .unary(ATTACHMENTS_CREATE_UPLOAD_URL, move |payload, _| {
             let scopes = upload_url_scopes.clone();
             let dirs = upload_url_dirs.clone();
@@ -1740,6 +1808,52 @@ pub fn router(
         })
 }
 
+/// The writes of `TaskService` and `TeamWorkspaceService`, to the tables ortresd owns.
+fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState) -> Router {
+    for tag in [
+        TASKS_CREATE,
+        TASKS_UPDATE,
+        TASKS_SET_STATUS,
+        TASKS_CLAIM,
+        TASKS_CONFIRM,
+        TASKS_ASSIGN,
+        TASKS_ADD_UPDATE,
+        TASKS_DELETE,
+    ] {
+        let (scopes, tables) = (scopes.clone(), state.tables.clone());
+        router = router.unary(tag, move |payload, _| {
+            let (scopes, tables) = (scopes.clone(), tables.clone());
+            async move {
+                require_scope(&scopes, "orchestration:operate")?;
+                let write =
+                    task_write(tag, &payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+                crate::task_service::write(&tables, Caller::Client, write).await
+            }
+            .boxed()
+        });
+    }
+    for tag in [
+        TEAM_WORKSPACE_SAVE,
+        TEAM_WORKSPACE_CLAIM_REQUEST,
+        TEAM_WORKSPACE_RELEASE_REQUEST,
+        TEAM_WORKSPACE_MOVE_TEAM,
+    ] {
+        let (scopes, tables) = (scopes.clone(), state.tables.clone());
+        let node = state.vcs.node().clone();
+        router = router.unary(tag, move |payload, _| {
+            let (scopes, tables, node) = (scopes.clone(), tables.clone(), node.clone());
+            async move {
+                require_scope(&scopes, "orchestration:operate")?;
+                let write = workspace_write(tag, &payload)
+                    .ok_or_else(|| hand_back_because(HandBack::Gate))?;
+                crate::team_workspace_service::write(&tables, &node, Caller::Client, write).await
+            }
+            .boxed()
+        });
+    }
+    router
+}
+
 /// `rpcAuthorizationError` in apps/server/src/auth/RpcAuthorization.ts.
 fn require_scope(scopes: &[String], scope: &str) -> Result<(), Failure> {
     if scopes.iter().any(|granted| granted == scope) {
@@ -1774,6 +1888,45 @@ fn legacy_parent(scope: &str) -> &str {
 #[allow(clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_only_canonical_task_and_workspace_writes() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let valid = json!({
+            "id": "t", "projectId": "p", "title": "T", "status": "todo", "teamId": "a",
+            "kind": "note", "message": "m", "state": "{}",
+            "requestId": "r", "clientId": "c", "fromProjectId": "a", "toProjectId": "b",
+            "groupId": "g",
+        });
+        for (tag, key) in [
+            ("tasks.subscribe", "projectId"),
+            ("tasks.create", "title"),
+            ("tasks.update", "id"),
+            ("tasks.setStatus", "id"),
+            ("tasks.claim", "teamId"),
+            ("tasks.confirm", "id"),
+            ("tasks.assign", "id"),
+            ("tasks.addUpdate", "message"),
+            ("tasks.delete", "id"),
+            ("teamWorkspace.save", "projectId"),
+            ("teamWorkspace.claimRequest", "projectId"),
+            ("teamWorkspace.releaseRequest", "projectId"),
+            ("teamWorkspace.moveTeam", "toProjectId"),
+        ] {
+            let request = |payload: &Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+            let mut valid = valid.clone();
+            if tag == "tasks.assign" {
+                valid["assignedAgent"] = json!(null);
+            }
+            assert!(is_local(&request(&valid), &session), "{tag}");
+            assert!(may_hand_back(tag), "{tag}");
+            for bad in [json!(" x "), json!(""), json!(1), json!(null)] {
+                let mut payload = valid.clone();
+                payload[key] = bad;
+                assert!(!is_local(&request(&payload), &session), "{tag} {payload}");
+            }
+        }
+    }
 
     #[test]
     fn takes_only_a_valid_vcs_status_input_for_branches() {

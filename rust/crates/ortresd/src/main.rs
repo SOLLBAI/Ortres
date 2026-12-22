@@ -249,6 +249,7 @@ mod inference_image_verdicts;
 mod inference_stops;
 mod internal;
 mod iso;
+mod js_json;
 mod keybinding_shortcut;
 mod keybinding_when;
 mod keybindings_config;
@@ -285,6 +286,7 @@ mod non_blocking_spawner;
 mod older_settled;
 mod orchestration_get_native_child_work;
 mod orchestration_get_worktree_thread_ids;
+mod owned_tables;
 #[path = "auth/payload_signer.rs"]
 mod payload_signer;
 #[path = "preview/pdf_document_navigation.rs"]
@@ -485,13 +487,21 @@ mod agent_assets {
 mod subscribe_before_snapshot;
 mod task_detail;
 mod task_folder;
+#[path = "tasks/task_input.rs"]
+mod task_input;
 #[path = "tasks/task_rollup.rs"]
 mod task_rollup;
+#[path = "tasks/task_row.rs"]
+mod task_row;
+#[path = "tasks/task_service.rs"]
+mod task_service;
 #[path = "team/team_document/mod.rs"]
 mod team_document;
 #[path = "team/team_move.rs"]
 mod team_move;
 mod team_workspace;
+#[path = "team/team_workspace_service.rs"]
+mod team_workspace_service;
 mod terminal_history;
 mod terminal_process;
 mod terminal_sanitize;
@@ -560,6 +570,8 @@ mod host_drive_path;
 #[path = "workspace/known_workspaces.rs"]
 mod known_workspaces;
 mod workspace;
+#[path = "team/workspace_document.rs"]
+mod workspace_document;
 #[path = "workspace/workspace_paths.rs"]
 mod workspace_paths;
 mod worktree_thread_ids;
@@ -635,6 +647,7 @@ struct Prepared {
     ortresd_url: String,
     vcs: Arc<vcs_branch::VcsState>,
     lifecycle: server_lifecycle_events::ServerLifecycleEvents,
+    tables: Arc<owned_tables::OwnedTables>,
     servers: tokio::task::JoinSet<std::io::Result<()>>,
 }
 
@@ -649,12 +662,14 @@ async fn prepare() -> anyhow::Result<Prepared> {
     let ortresd_url = internal::url(ortresd_listener.local_addr()?);
     let vcs = Arc::new(vcs_branch::VcsState::default());
     let lifecycle = server_lifecycle_events::layer();
+    let tables = Arc::<owned_tables::OwnedTables>::default();
     let mut servers = tokio::task::JoinSet::new();
     servers.spawn(internal::serve(
         ortresd_listener,
         secret.clone(),
         vcs.clone(),
         lifecycle.clone(),
+        tables.clone(),
     ));
     Ok(Prepared {
         internal_port,
@@ -662,6 +677,7 @@ async fn prepare() -> anyhow::Result<Prepared> {
         ortresd_url,
         vcs,
         lifecycle,
+        tables,
         servers,
     })
 }
@@ -745,6 +761,9 @@ async fn serve(
     vcs.set_git(listen.git_command.clone());
     let collation_ported = ortres_fs::collation::set_node_locale(&listen.collation_locale);
     vcs.set_collation_ported(collation_ported);
+    prepared
+        .tables
+        .set_location(listen.db_path.clone().into(), listen.migration_head);
     let state = Arc::new(AppState {
         upstream_port: prepared.internal_port,
         secret: prepared.secret.clone(),
@@ -774,6 +793,7 @@ async fn serve(
         search_indexes: Arc::default(),
         vcs,
         lifecycle: prepared.lifecycle.clone(),
+        tables: prepared.tables.clone(),
     });
     let app = Router::new()
         .fallback(proxy::handle)

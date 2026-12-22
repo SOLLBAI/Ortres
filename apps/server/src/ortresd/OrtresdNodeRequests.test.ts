@@ -19,6 +19,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
 import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as OrtresdNodeRequests from "./OrtresdNodeRequests.ts";
 
 type Subscription = Queue.Queue<OrtresdInternal.NodeRequest, Cause.Done>;
@@ -37,6 +38,7 @@ const makeFakeOrtresd = Effect.gen(function* () {
   }).pipe(
     Effect.provide(
       OrtresdInternal.OrtresdInternalRpcs.toLayer({
+        ...OrtresdInternalTestkit.tableDeferrals,
         "internal.ping": () => Effect.succeed("pong" as const),
         "internal.ticks": () => Stream.empty,
         "internal.vcs.streamBranchStatus": () => Stream.never,

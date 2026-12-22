@@ -4,7 +4,7 @@
 //! the rollout parser, with the part 2 helpers the parser calls (`noteMalformedRecord`,
 //! `codexAttribution`, `codexRequestRecord`, `codexSpeed`).
 
-mod date_parse;
+pub mod date_parse;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
