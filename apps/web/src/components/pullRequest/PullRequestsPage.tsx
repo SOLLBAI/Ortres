@@ -18,7 +18,6 @@ import type {
   PullRequestListCursors,
   PullRequestListInput,
   PullRequestListResult,
-  PullRequestListState,
   PullRequestSummary,
 } from "@ortres/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -90,7 +89,8 @@ import {
 } from "./pullRequestListOptions";
 import { PullRequestsColumn } from "./PullRequestsColumn";
 import { TrackerTabs } from "../TrackerTabs";
-import { assigneeScopes, AssignedToSelect } from "../issue/AssignedToSelect";
+import { ActiveFilterChips, type ActiveFilter } from "../ActiveFilterChips";
+import { assigneeScopes, AssignedToFilter } from "../issue/AssignedToFilter";
 import { PullRequestListGroups } from "./PullRequestListGroups";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
@@ -333,7 +333,11 @@ export function PullRequestsPage() {
     writePullRequestListPreferences(currentPreferences);
     updateSearch(patch);
   };
-  const clearListFilters = () => updateListScope(CLEARED_PULL_REQUEST_LIST_FILTERS);
+  const clearListFilters = () =>
+    updateListScope({
+      ...CLEARED_PULL_REQUEST_LIST_FILTERS,
+      ...(scopedProject === undefined ? { environmentId: undefined } : {}),
+    });
 
   const projectScopeOptions: ReadonlyArray<ProjectScopeOption> = projects.map((project) => ({
     environmentId: project.environmentId,
@@ -1400,53 +1404,65 @@ export function PullRequestsPage() {
       />
     );
   const hostEntries = hosts.length > 0 ? hosts : expectedHosts;
-  const locallyFilteredToNothing =
-    shownCount === 0 &&
-    typedQuery.length === 0 &&
-    querySettled &&
-    !showingCarried &&
-    !listQuery.isPending &&
-    answered !== null &&
-    answered.entries.length > 0;
-  const activeFilterLabels = (() => {
-    const labels: string[] = [];
-    const stateOption = resolveFilterOptions(STATE_TABS, resolve).find(
-      (option) => option.value === search.state,
-    );
-    if (search.state !== "open" && stateOption) labels.push(stateOption.label);
-    const involvementOption = resolveFilterOptions(INVOLVEMENT_TABS, resolve).find(
-      (option) => option.value === search.involvement,
-    );
-    if (search.involvement !== "all" && involvementOption) labels.push(involvementOption.label);
+  const activeFilters = ((): ReadonlyArray<ActiveFilter> => {
+    const found: Array<ActiveFilter> = [];
+    const add = (key: string, label: string | undefined, patch: PullRequestListPreferencePatch) => {
+      if (label !== undefined) {
+        found.push({ key, label, remove: () => updateListScope(patch) });
+      }
+    };
+    const chosen = (
+      options: ReadonlyArray<PullRequestFilterOption<string>>,
+      value: string | undefined,
+    ) => resolveFilterOptions(options, resolve).find((option) => option.value === value)?.label;
+    if (search.state !== "open") {
+      add(
+        "state",
+        search.state === "all" ? gt("Open, closed and merged") : chosen(STATE_TABS, search.state),
+        { state: "open" },
+      );
+    }
+    if (search.involvement !== "all") {
+      add("involvement", chosen(INVOLVEMENT_TABS, search.involvement), { involvement: "all" });
+    }
+    if (menuFilters.assignee) {
+      add("assignee", gt("Assigned to: {who}", { who: menuFilters.assignee }), {
+        assignedTo: undefined,
+      });
+    }
+    if (menuFilters.author) {
+      add("author", gt("Author: {author}", { author: menuFilters.author }), { author: undefined });
+    }
+    for (const label of search.labels ?? []) {
+      add(`label ${label}`, gt("Label: {label}", { label }), {
+        labels: search.labels?.filter((name) => name !== label),
+      });
+    }
+    add("draft", chosen(DRAFT_OPTIONS, menuFilters.draft), { draft: undefined });
+    add("review", chosen(REVIEW_OPTIONS, menuFilters.review), { review: undefined });
+    const checks = chosen(CHECKS_OPTIONS, menuFilters.checks);
+    if (checks !== undefined) {
+      add("checks", gt("Checks: {result}", { result: checks }), { checks: undefined });
+    }
     if (hostScope !== undefined && !staleHostScope) {
       const hostEntry = hostEntries.find(
         (entry) => entry.host.toLowerCase() === hostScope.toLowerCase(),
       );
-      labels.push(hostEntry ? pullRequestHostLabel(hostEntries, hostEntry) : hostScope);
+      add("host", hostEntry ? pullRequestHostLabel(hostEntries, hostEntry) : hostScope, {
+        host: undefined,
+      });
     }
-    if (scopedEnvironmentId !== null && capableEnvironments.length > 1) {
-      labels.push(environmentLabels.get(scopedEnvironmentId) ?? scopedEnvironmentId);
+    // A chosen project names its server too; only a server chosen on its own is a filter.
+    if (
+      scopedProject === undefined &&
+      scopedEnvironmentId !== null &&
+      capableEnvironments.length > 1
+    ) {
+      add("server", environmentLabels.get(scopedEnvironmentId) ?? scopedEnvironmentId, {
+        environmentId: undefined,
+      });
     }
-    if (scopedProject !== undefined) labels.push(scopedProject.title);
-    const draftOption = resolveFilterOptions(DRAFT_OPTIONS, resolve).find(
-      (option) => option.value === menuFilters.draft,
-    );
-    if (draftOption) labels.push(draftOption.label);
-    const reviewOption = resolveFilterOptions(REVIEW_OPTIONS, resolve).find(
-      (option) => option.value === menuFilters.review,
-    );
-    if (reviewOption) labels.push(reviewOption.label);
-    const checksOption = resolveFilterOptions(CHECKS_OPTIONS, resolve).find(
-      (option) => option.value === menuFilters.checks,
-    );
-    if (checksOption) labels.push(checksOption.label);
-    if (menuFilters.assignee) labels.push(gt("Assigned to: {who}", { who: menuFilters.assignee }));
-    if (menuFilters.author) labels.push(gt("Author: {author}", { author: menuFilters.author }));
-    const selectedLabels = (menuFilters.labels ?? []).flatMap((group) => group);
-    if (selectedLabels.length > 0) {
-      labels.push(gt("Labels: {labels}", { labels: selectedLabels.join(", ") }));
-    }
-    return labels;
+    return found;
   })();
   const listBody = (
     <>
@@ -1493,16 +1509,8 @@ export function PullRequestsPage() {
           refreshing={refreshing}
           onRefresh={() => void refreshFromHost()}
           query={typedQuery}
-          filtered={
-            menuFiltered ||
-            search.state !== "open" ||
-            search.involvement !== "all" ||
-            scopedProjectId !== undefined ||
-            (scopedEnvironmentId !== null && capableEnvironments.length > 1) ||
-            (hostScope !== undefined && !staleHostScope)
-          }
-          activeFilters={activeFilterLabels}
-          locallyFiltered={locallyFilteredToNothing}
+          filtered={activeFilters.length > 0}
+          projectTitle={scopedProject?.title}
           searching={typedQuery.length > 0 && (!querySettled || showingCarried)}
           canLoadMore={listData?.truncated === true && (canContinue || pageSize < MAX_PAGE_SIZE)}
           loadingMore={loadingMore}
@@ -1600,7 +1608,6 @@ export function PullRequestsPage() {
       label={gt("Sort pull requests")}
       triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
       triggerLabel={gt("Sort", { $context: "verb, sort a list" })}
-      outlined
       value={sort}
       options={resolveFilterOptions(SORT_OPTIONS, resolve)}
       onChange={(next) => updateListScope({ sort: next })}
@@ -1609,6 +1616,16 @@ export function PullRequestsPage() {
   const filtersMenu = (
     <PullRequestFiltersMenuInSidebarOrder
       onOpenChange={setFiltersOpen}
+      assignedToFilter={
+        <AssignedToFilter
+          scopes={assigneeScopes(projects, scopedProject)}
+          listed={displayGroups.flatMap((group) =>
+            group.entries.flatMap((entry) => entry.assignees ?? []),
+          )}
+          value={search.assignedTo}
+          onChange={(assignedTo) => updateListScope({ assignedTo })}
+        />
+      }
       state={search.state}
       stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
       onState={(state) => updateListScope({ state })}
@@ -1657,13 +1674,6 @@ export function PullRequestsPage() {
     refreshing,
     onRefresh: () => void refreshFromHost(),
     searchValue: search.q ?? "",
-    involvement: search.involvement,
-    state: search.state,
-    host: search.host,
-    hostMenuOptions,
-    onInvolvement: (involvement: PullRequestInvolvement) => updateListScope({ involvement }),
-    onState: (state: PullRequestListState) => updateListScope({ state }),
-    onHost: (host: string | undefined) => updateListScope({ host }),
     searchInput,
     projectScopeSelect: (
       <ProjectScopeSelect
@@ -1674,18 +1684,9 @@ export function PullRequestsPage() {
         }
       />
     ),
-    assignedToSelect: (
-      <AssignedToSelect
-        scopes={assigneeScopes(projects, scopedProject)}
-        listed={displayGroups.flatMap((group) =>
-          group.entries.flatMap((entry) => entry.assignees ?? []),
-        )}
-        value={search.assignedTo}
-        onChange={(assignedTo) => updateListScope({ assignedTo })}
-      />
-    ),
     sortMenu,
     filtersMenu,
+    filterChips: <ActiveFilterChips filters={activeFilters} onClear={clearListFilters} />,
     savedViewsMenu: (
       <SavedViewsMenu
         kind={PULL_REQUEST_SAVED_VIEWS}
@@ -1697,12 +1698,8 @@ export function PullRequestsPage() {
     trackerTabs: (
       <TrackerTabs
         active="pull-requests"
-        shared={{
-          q: search.q,
-          assignee: search.assignedTo,
-          environmentId: search.environmentId,
-          projectId: search.projectId,
-        }}
+        environmentId={search.environmentId}
+        projectId={search.projectId}
       />
     ),
     rightPanelControl: !pullRequestsSupported ? null : (

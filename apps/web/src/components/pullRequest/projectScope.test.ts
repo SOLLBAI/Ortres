@@ -52,18 +52,13 @@ describe("remembered project", () => {
     expect(rememberedProjectScope([option("project-1")], storage)).toBeNull();
   });
 
-  it("leaves the other list filters alone", () => {
+  it("leaves the chosen order alone", () => {
     const storage = memoryStorage();
-    writePullRequestListPreferences(
-      { involvement: "authored", state: "merged", q: "login" },
-      storage,
-    );
+    writePullRequestListPreferences({ involvement: "all", state: "open", sort: "newest" }, storage);
     rememberProjectScope({ environmentId, projectId: projectId("project-1") }, storage);
 
     expect(readPullRequestListPreferences(storage)).toMatchObject({
-      involvement: "authored",
-      state: "merged",
-      q: "login",
+      sort: "newest",
       environmentId,
       projectId: "project-1",
     });
@@ -71,17 +66,14 @@ describe("remembered project", () => {
 
   it("forgets the project so it is not restored on the next visit", () => {
     const storage = memoryStorage();
-    writePullRequestListPreferences(
-      { involvement: "authored", state: "merged", q: "login" },
-      storage,
-    );
+    writePullRequestListPreferences({ involvement: "all", state: "open", sort: "newest" }, storage);
     rememberProjectScope({ environmentId, projectId: projectId("project-1") }, storage);
 
     forgetProjectScope(storage);
 
     expect(rememberedProjectScope([option("project-1")], storage)).toBeNull();
     const preferences = readPullRequestListPreferences(storage);
-    expect(preferences).toMatchObject({ involvement: "authored", state: "merged", q: "login" });
+    expect(preferences).toMatchObject({ sort: "newest" });
     expect(preferences).not.toHaveProperty("projectId");
     expect(preferences).not.toHaveProperty("environmentId");
   });
@@ -95,34 +87,54 @@ describe("remembered project", () => {
   });
 });
 
+const everyFilter = {
+  involvement: "reviewing",
+  state: "closed",
+  environmentId,
+  projectId: projectId("project-1"),
+  host: "github.com",
+  q: "login",
+  draft: "only",
+  review: "approved",
+  checks: "failing",
+  author: "octocat",
+  assignedTo: "octocat",
+  labels: ["bug"],
+  sort: "newest",
+} as const;
+
+describe("filters from an earlier visit", () => {
+  // regression: SOLLBAI/Ortres#3799 a remembered "Review requested" hid every open pull request
+  it("keeps the project and order, and drops what would hide pull requests", () => {
+    const remembered = {
+      involvement: "all",
+      state: "open",
+      environmentId,
+      projectId: "project-1",
+      sort: "newest",
+    };
+    const saved = memoryStorage();
+    writePullRequestListPreferences(everyFilter, saved);
+    expect(readPullRequestListPreferences(saved)).toEqual(remembered);
+
+    // Saved by a version that still remembered every filter.
+    const older = memoryStorage();
+    older.setItem("t3.pullRequests.preferences", JSON.stringify(everyFilter));
+    expect(readPullRequestListPreferences(older)).toEqual(remembered);
+  });
+});
+
 describe("clear filters", () => {
-  it("drops a persisted filter that matches nothing so the full list is one click away", () => {
-    const storage = memoryStorage();
-    writePullRequestListPreferences(
-      {
-        involvement: "authored",
-        state: "closed",
-        environmentId,
-        projectId: projectId("project-1"),
-        host: "github.com",
-        q: "login",
-        draft: "only",
-        review: "approved",
-        checks: "failing",
-        author: "octocat",
-        labels: ["bug"],
-        sort: "newest",
-      },
-      storage,
-    );
-
-    const cleared = pullRequestListPreferences({
-      ...readPullRequestListPreferences(storage),
-      ...CLEARED_PULL_REQUEST_LIST_FILTERS,
+  it("drops every filter and keeps the project, search and order", () => {
+    expect(
+      pullRequestListPreferences({ ...everyFilter, ...CLEARED_PULL_REQUEST_LIST_FILTERS }),
+    ).toEqual({
+      involvement: "all",
+      state: "open",
+      environmentId,
+      projectId: "project-1",
+      q: "login",
+      sort: "newest",
     });
-    writePullRequestListPreferences(cleared, storage);
-
-    const preferences = readPullRequestListPreferences(storage);
-    expect(preferences).toEqual({ involvement: "all", state: "open", sort: "newest" });
   });
 });

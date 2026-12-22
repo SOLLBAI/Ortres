@@ -2,7 +2,7 @@ import type { IssueCandidatesTarget } from "@ortres/client-runtime/state/issues"
 import type { EnvironmentId, IssueInvolvement, IssueListState, ProjectId } from "@ortres/contracts";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -36,6 +36,10 @@ export const matchesChoice = (
 
 /** Every issue list filter behind one button, as the pull request page keeps its own. */
 export function IssueFiltersMenu(props: {
+  assignedToFilter: ReactNode;
+  host: string | undefined;
+  hostOptions: ReadonlyArray<PullRequestFilterOption<string>>;
+  onHost: (host: string | undefined) => void;
   state: IssueListState;
   stateOptions: ReadonlyArray<PullRequestFilterOption<IssueListState>>;
   onState: (state: IssueListState) => void;
@@ -51,13 +55,6 @@ export function IssueFiltersMenu(props: {
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const count = [
-    props.state !== "open",
-    // "Assigned to me" is on the Assigned to button, not in this menu.
-    props.involvement !== "all" && props.involvement !== "assigned",
-    props.hiddenProjects.size > 0,
-    ...props.labels,
-  ].filter(Boolean).length;
   // Read when the menu opens, not with every listing: one request per scope.
   const scopes = open ? props.scopes : [];
   return (
@@ -65,13 +62,8 @@ export function IssueFiltersMenu(props: {
       <MenuTrigger render={<Button variant="outline" />}>
         <ListFilterIcon className="size-4" />
         <span>
-          <T>Filters</T>
+          <T context="button that opens the list filters">Filter</T>
         </span>
-        {count > 0 ? (
-          <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
-            {count}
-          </span>
-        ) : null}
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
         <PullRequestFilterRadioSubmenu
@@ -106,7 +98,16 @@ export function IssueFiltersMenu(props: {
             </MenuSubPopup>
           </MenuSub>
         ) : null}
+        {props.hostOptions.length > 2 ? (
+          <PullRequestFilterRadioSubmenu
+            label={gt("Tracker")}
+            value={props.host ?? ""}
+            options={props.hostOptions}
+            onChange={(host) => props.onHost(host || undefined)}
+          />
+        ) : null}
         <MenuSeparator />
+        {props.assignedToFilter}
         <MenuSub>
           <MenuSubTrigger>
             <TagIcon aria-hidden className="size-3.5" />

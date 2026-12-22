@@ -113,7 +113,7 @@ describe("Pull requests and issues rail button", () => {
     });
   });
 
-  it("is one button that opens both lists together", async () => {
+  it("is one button that opens the pull requests", async () => {
     resetThreads();
     state.issuesSupported = true;
 
@@ -124,8 +124,8 @@ describe("Pull requests and issues rail button", () => {
 
     await vi.waitFor(() => {
       expect(screen.router?.state.location).toMatchObject({
-        pathname: "/issues",
-        search: { kinds: "all", who: "all", status: "open" },
+        pathname: "/pull-requests",
+        search: { involvement: "all", state: "open" },
       });
     });
   });

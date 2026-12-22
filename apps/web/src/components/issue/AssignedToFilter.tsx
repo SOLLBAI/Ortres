@@ -3,18 +3,17 @@ import type { EnvironmentProject } from "@ortres/client-runtime/state/models";
 import type { IssueCandidatesTarget } from "@ortres/client-runtime/state/issues";
 import { IssueTrackerKind, type PullRequestActor } from "@ortres/contracts";
 import { T, useGT } from "gt-react";
-import { ChevronDownIcon, UserIcon, UsersIcon } from "lucide-react";
+import { UserCheckIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";
 
-import { Button } from "~/components/ui/button";
 import {
-  Menu,
   MenuItem,
-  MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
   MenuSearchInput,
-  MenuTrigger,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
 } from "~/components/ui/menu";
 import { useIssueFilterCandidates } from "~/state/issues";
 
@@ -48,7 +47,7 @@ export function assigneeScopes(
 }
 
 /** Whose work the list shows: everyone's, or one person's. */
-export function AssignedToSelect(props: {
+export function AssignedToFilter(props: {
   scopes: ReadonlyArray<IssueCandidatesTarget>;
   /** People on the rows already shown, for a host whose members cannot be listed. */
   listed: ReadonlyArray<PullRequestActor>;
@@ -58,21 +57,22 @@ export function AssignedToSelect(props: {
   onChange: (value: string | undefined) => void;
 }) {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
-  const shown =
-    props.value ?? (props.mine ? gt("me") : gt("All", { $context: "assigned to anyone" }));
   return (
-    <Menu onOpenChange={setOpen}>
-      <MenuTrigger render={<Button variant="outline" />}>
-        <UserIcon aria-hidden className="size-4" />
-        <span className="max-w-48 truncate">{gt("Assigned to: {who}", { who: shown })}</span>
-        <ChevronDownIcon aria-hidden className="size-3.5" />
-      </MenuTrigger>
-      <MenuPopup align="end">
-        {/* Members are read when the menu opens: one request per repository. */}
-        <AssigneeChoices {...props} scopes={open ? props.scopes : []} />
-      </MenuPopup>
-    </Menu>
+    <MenuSub>
+      <MenuSubTrigger>
+        <UserCheckIcon aria-hidden className="size-3.5" />
+        <span className="flex-1">
+          <T>Assigned to</T>
+        </span>
+        <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
+          {props.value ?? (props.mine ? gt("me") : gt("Anyone"))}
+        </span>
+      </MenuSubTrigger>
+      <MenuSubPopup>
+        {/* Mounted only while open, so members are read then: one request per repository. */}
+        <AssigneeChoices {...props} />
+      </MenuSubPopup>
+    </MenuSub>
   );
 }
 
@@ -117,7 +117,7 @@ function AssigneeChoices(props: {
         <MenuRadioItem value="" closeOnClick>
           <span className="flex min-w-0 items-center gap-2">
             <UsersIcon aria-hidden className="size-3.5" />
-            {gt("All", { $context: "assigned to anyone" })}
+            {gt("Anyone")}
           </span>
         </MenuRadioItem>
         {visible.map((actor) => (

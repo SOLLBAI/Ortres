@@ -44,17 +44,11 @@ const DEFAULT_PULL_REQUEST_LIST_PREFERENCES = {
   state: "open",
 } as const satisfies PullRequestListPreferences;
 
-/**
- * The patch that drops every list filter, including a remembered project, host and search, so a
- * persisted filter that matches nothing can always get back to the full list.
- */
+/** The patch that drops every filter; the project and the typed search have their own controls. */
 export const CLEARED_PULL_REQUEST_LIST_FILTERS = {
   involvement: "all",
   state: "open",
-  environmentId: undefined,
-  projectId: undefined,
   host: undefined,
-  q: undefined,
   draft: undefined,
   review: undefined,
   checks: undefined,
@@ -112,6 +106,25 @@ export function pullRequestListPreferences(
   };
 }
 
+/**
+ * Only the project and the order come back on the next visit: a remembered filter hides new work
+ * without saying so. Saved views keep a set of filters.
+ */
+function rememberedPreferences(
+  preferences: PullRequestListPreferences | typeof PullRequestListPreferencesSchema.Type,
+) {
+  return pullRequestListPreferences({
+    ...DEFAULT_PULL_REQUEST_LIST_PREFERENCES,
+    ...(preferences.projectId
+      ? {
+          projectId: preferences.projectId,
+          ...(preferences.environmentId ? { environmentId: preferences.environmentId } : {}),
+        }
+      : {}),
+    ...(preferences.sort ? { sort: preferences.sort } : {}),
+  });
+}
+
 export function readPullRequestListPreferences(
   storage?: PreferenceStorage,
 ): PullRequestListPreferences {
@@ -122,7 +135,7 @@ export function readPullRequestListPreferences(
     if (!raw) return DEFAULT_PULL_REQUEST_LIST_PREFERENCES;
     const decoded = decodePullRequestListPreferences(JSON.parse(raw));
     return decoded._tag === "Some"
-      ? pullRequestListPreferences(decoded.value)
+      ? rememberedPreferences(decoded.value)
       : DEFAULT_PULL_REQUEST_LIST_PREFERENCES;
   } catch {
     return DEFAULT_PULL_REQUEST_LIST_PREFERENCES;
@@ -133,12 +146,10 @@ export function writePullRequestListPreferences(
   preferences: PullRequestListPreferences,
   storage?: PreferenceStorage,
 ): void {
-  // The list opens on everyone: a remembered person hides new work without saying so.
-  const { assignedTo: _assignedTo, ...remembered } = preferences;
   try {
     resolvePreferenceStorage(storage)?.setItem(
       PULL_REQUEST_LIST_PREFERENCES_STORAGE_KEY,
-      JSON.stringify(remembered),
+      JSON.stringify(rememberedPreferences(preferences)),
     );
   } catch {}
 }

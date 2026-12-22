@@ -83,39 +83,33 @@ export function issueListPreferences(search: {
 }
 
 /**
- * The remembered list, for everyone: a remembered person hides new work without saying so, so
- * neither "assigned to me" nor a named assignee comes back.
+ * Only the hidden projects and the order come back on the next visit: a remembered filter hides
+ * new work without saying so. Saved views keep a set of filters.
  */
+function rememberedPreferences(preferences: IssueListPreferences): IssueListPreferences {
+  return issueListPreferences({
+    ...DEFAULT_ISSUE_LIST_PREFERENCES,
+    hideProjects: preferences.hideProjects,
+    order: preferences.order,
+  });
+}
+
 export function readIssueListPreferences(): IssueListPreferences {
   try {
     const raw = storage()?.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_ISSUE_LIST_PREFERENCES;
     const decoded = decodePreferences(JSON.parse(raw));
     return decoded._tag === "Some"
-      ? issueListPreferences({
-          ...decoded.value,
-          assignee: undefined,
-          who: decoded.value.who === "assigned" ? "all" : decoded.value.who,
-        })
+      ? rememberedPreferences(decoded.value)
       : DEFAULT_ISSUE_LIST_PREFERENCES;
   } catch {
     return DEFAULT_ISSUE_LIST_PREFERENCES;
   }
 }
 
-/** Where the side bar opens: every open pull request and issue, keeping only hidden projects. */
-export function allWorkSearch(): IssueListPreferences & { readonly kinds: "all" } {
-  const { hideProjects } = readIssueListPreferences();
-  return {
-    ...DEFAULT_ISSUE_LIST_PREFERENCES,
-    kinds: "all",
-    ...(hideProjects ? { hideProjects } : {}),
-  };
-}
-
 export function writeIssueListPreferences(preferences: IssueListPreferences): void {
   try {
-    storage()?.setItem(STORAGE_KEY, JSON.stringify(issueListPreferences(preferences)));
+    storage()?.setItem(STORAGE_KEY, JSON.stringify(rememberedPreferences(preferences)));
   } catch {
     // Storage can be full or forbidden; the page still works with defaults.
   }
