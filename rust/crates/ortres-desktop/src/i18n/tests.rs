@@ -11,6 +11,7 @@ const NOT_IN_CATALOGS: &[&str] = &[
     "Changed {count} files",
     "Disconnected",
     "Not connected to a server",
+    "Quit {app}",
     "Select a thread",
     "Snoozed",
     "Toggle theme",

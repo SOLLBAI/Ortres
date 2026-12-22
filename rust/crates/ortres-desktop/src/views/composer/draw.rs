@@ -1,9 +1,11 @@
 //! What the message box looks like.
 
+use std::sync::Arc;
+
 use eframe::egui::{
     Align, Align2, Color32, CursorIcon, EventFilter, FontId, Frame, Id, Label, Layout, Margin,
-    Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, Vec2,
-    WidgetInfo,
+    Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Shape, Stroke, TextEdit,
+    TextureOptions, Ui, Vec2, WidgetInfo,
 };
 use ortres_client::composer_dispatch::ComposerDispatchMode;
 
@@ -161,6 +163,8 @@ impl Composer {
         let Some(draft) = self.drafts.get(key) else {
             return;
         };
+        let textures = &mut self.textures;
+        textures.retain(|id, _| draft.attachments.iter().any(|held| held.id == *id));
         if draft.attachments.is_empty() && draft.preparing.is_empty() {
             return;
         }
@@ -173,10 +177,14 @@ impl Composer {
                 ui.horizontal_wrapped(|ui| {
                     for held in &draft.attachments {
                         let detail = format_attachment_size(held.bytes.len());
-                        let picture = held
-                            .thumbnail
-                            .as_ref()
-                            .map(|texture| (texture.id(), texture.resolution_vec2()));
+                        let picture = held.thumbnail.as_ref().map(|image| {
+                            let texture = textures.entry(held.id).or_insert_with(|| {
+                                let image = Arc::clone(image);
+                                ui.ctx()
+                                    .load_texture(&held.name, image, TextureOptions::LINEAR)
+                            });
+                            (texture.id(), texture.resolution_vec2())
+                        });
                         if draw_tile(ui, cx, held.id, &held.name, &detail, picture) {
                             removed = Some(held.id);
                         }

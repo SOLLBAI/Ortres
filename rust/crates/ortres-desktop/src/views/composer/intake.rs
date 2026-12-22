@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use eframe::egui::{Context, TextureOptions};
+use eframe::egui::Context;
 use ortres_client::text_paste::{
     PastedTextDisposition, next_pasted_text_file_name, pasted_text_disposition,
     would_text_paste_exceed_limit,
@@ -44,9 +44,6 @@ impl Composer {
                             && *held.bytes == prepared.bytes
                     });
                 if !repeated {
-                    let thumbnail = prepared.thumbnail.map(|image| {
-                        ctx.load_texture(&prepared.name, image, TextureOptions::LINEAR)
-                    });
                     draft.attachments.push(DraftAttachment {
                         id,
                         is_image: prepared.is_image,
@@ -54,7 +51,7 @@ impl Composer {
                         mime_type: prepared.mime_type,
                         bytes: Arc::new(prepared.bytes),
                         pasted_text: prepared.pasted_text,
-                        thumbnail,
+                        thumbnail: prepared.thumbnail.map(Arc::new),
                     });
                 }
             }

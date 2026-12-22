@@ -3,11 +3,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use eframe::egui;
 use ortres_client::connection::{
     AccessToken, ChangeCallback, Connection, ConnectionOptions, EndpointError,
 };
 use ortres_client::store::ClientStore;
+
+use crate::tray::Repaint;
 
 /// Which server to connect to, from the command line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,16 +63,16 @@ pub struct Server {
 }
 
 impl Server {
-    /// Starts connecting; every change repaints `ctx`.
-    pub fn open(target: &ServerTarget, ctx: &egui::Context) -> Result<Self, ServerError> {
+    /// Starts connecting; every change wakes the window.
+    pub fn open(target: &ServerTarget, repaint: impl Into<Repaint>) -> Result<Self, ServerError> {
         let token = std::fs::read_to_string(&target.token_file).map_err(ServerError::TokenFile)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .map_err(ServerError::Runtime)?;
-        let ctx = ctx.clone();
-        let on_change: ChangeCallback = Arc::new(move || ctx.request_repaint());
+        let repaint = repaint.into();
+        let on_change: ChangeCallback = Arc::new(move || repaint.request());
         let connection = Connection::open(
             runtime.handle(),
             ConnectionOptions {

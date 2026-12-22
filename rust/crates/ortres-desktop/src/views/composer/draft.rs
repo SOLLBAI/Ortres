@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::TextureHandle;
+use eframe::egui::ColorImage;
 use ortres_shared::js_text::js_trim;
 
 use crate::i18n::I18n;
@@ -79,7 +79,7 @@ pub struct DraftAttachment {
     pub mime_type: String,
     pub bytes: Arc<Vec<u8>>,
     pub pasted_text: bool,
-    pub thumbnail: Option<TextureHandle>,
+    pub thumbnail: Option<Arc<ColorImage>>,
 }
 
 /// A message on its way to the server.

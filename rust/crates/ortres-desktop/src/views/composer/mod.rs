@@ -18,7 +18,7 @@ mod thread_info;
 use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
 
-use eframe::egui::{Context, Id, Ui, ViewportCommand};
+use eframe::egui::{Context, Id, TextureHandle, Ui, ViewportCommand};
 use ortres_client::composer_dispatch::{
     ActiveTurnComposerAction, ComposerDispatchMode, is_clear_composer_command,
     is_usage_limits_command, parse_side_chat_command, resolve_composer_dispatch_mode,
@@ -82,6 +82,8 @@ pub struct Composer {
     replies: mpsc::Receiver<Reply>,
     /// Images decode one at a time: each may take hundreds of megabytes.
     decoding: Arc<std::sync::Mutex<()>>,
+    /// The thumbnails on screen, by attachment; they belong to the open window.
+    textures: HashMap<u64, TextureHandle>,
 }
 
 impl Default for Composer {
@@ -98,6 +100,7 @@ impl Default for Composer {
             sender,
             replies,
             decoding: Arc::default(),
+            textures: HashMap::new(),
         }
     }
 }
@@ -138,6 +141,11 @@ fn file_limit(config: Option<&Value>) -> Option<u64> {
 }
 
 impl Composer {
+    /// Frees what belongs to a window that is closing; drafts stay.
+    pub fn detach(&mut self) {
+        self.textures.clear();
+    }
+
     pub fn show(&mut self, ui: &mut Ui, cx: &ViewContext<'_>) -> Option<Action> {
         let Screen::Thread {
             environment_id,

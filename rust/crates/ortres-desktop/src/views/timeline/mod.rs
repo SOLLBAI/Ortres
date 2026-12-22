@@ -90,6 +90,12 @@ impl Timeline {
         self.markdown = CommonMarkCache::default();
     }
 
+    /// Also lets go of what belongs to a window that is closing.
+    pub fn detach(&mut self) {
+        self.close();
+        self.images = None;
+    }
+
     fn open(&mut self, ui: &Ui, server: &Server, thread_id: &str) {
         if self
             .shown

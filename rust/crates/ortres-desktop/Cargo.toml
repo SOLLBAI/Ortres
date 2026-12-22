@@ -25,6 +25,12 @@ sys-locale = "0.3"
 thiserror = "2.0"
 uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync"] }
+# The version eframe uses, which it does not re-export.
+winit = { version = "0.30", default-features = false }
+
+# Linux would need GTK for this; closing the window quits there.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.28", default-features = false }
 
 [build-dependencies]
 miniz_oxide = "0.8"

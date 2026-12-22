@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, CentralPanel, FontData, FontDefinitions, FontFamily, Frame, Layout, Margin, Panel,
-    RichText, Stroke, ViewportBuilder, Visuals,
+    self, Align, CentralPanel, FontData, FontDefinitions, FontFamily, Frame, Layout, Margin,
+    Memory, Panel, RichText, Stroke, ViewportBuilder, Visuals,
 };
 
 use ortres_client::connection::ConnectionStatus;
@@ -13,6 +13,7 @@ use ortres_client::connection::ConnectionStatus;
 use crate::i18n::{I18n, system_locales};
 use crate::server::{Server, ServerError, ServerTarget};
 use crate::shortcuts::{Shortcuts, WindowState};
+use crate::tray::{self, Labels, Repaint, RunError};
 use crate::unported::{Screen, SettingsSection, open_unported};
 use crate::views::composer::Composer;
 use crate::views::palette::Palette;
@@ -22,7 +23,7 @@ use crate::views::timeline::Timeline;
 use crate::views::{Action, ViewContext, color};
 use crate::window_shell::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, Theme, WindowShell, tokens};
 
-const APP_NAME: &str = "Ortres";
+pub(crate) const APP_NAME: &str = "Ortres";
 const INITIAL_SIZE: [f32; 2] = [1280.0, 800.0];
 
 // The web app's font stacks, as files the systems ship.
@@ -37,16 +38,16 @@ const MONO_FONTS: &[&str] = &[
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
 ];
 
-pub fn run(target: Option<ServerTarget>) -> eframe::Result {
-    let options = eframe::NativeOptions {
+pub fn run(target: Option<ServerTarget>) -> Result<(), RunError> {
+    let options = || eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title(APP_NAME)
+            .with_icon(tray::app_icon())
             .with_inner_size(INITIAL_SIZE)
             .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT]),
         ..Default::default()
     };
-    eframe::run_native(
-        APP_NAME,
+    tray::run(
         options,
         Box::new(move |creation| {
             let mut app = App::new(&creation.egui_ctx);
@@ -56,7 +57,7 @@ pub fn run(target: Option<ServerTarget>) -> eframe::Result {
             if let Some(target) = target {
                 app.connect(target, &creation.egui_ctx);
             }
-            Ok(Box::new(app))
+            app
         }),
     )
 }
@@ -104,6 +105,7 @@ pub struct App {
     right_panel_open: bool,
     target: Option<ServerTarget>,
     server: Option<Server>,
+    repaint: Repaint,
     /// Shown until the next action.
     error: Option<String>,
     screen: Screen,
@@ -121,23 +123,16 @@ pub struct App {
 
 impl App {
     pub fn new(ctx: &egui::Context) -> Self {
-        let mut fonts = FontDefinitions::default();
-        install_font(&mut fonts, FontFamily::Proportional, UI_FONTS);
-        install_font(&mut fonts, FontFamily::Monospace, MONO_FONTS);
-        ctx.set_fonts(fonts);
-        for theme in [Theme::Light, Theme::Dark] {
-            ctx.set_visuals_of(egui_theme(theme), visuals(theme));
-        }
         let [width, height] = INITIAL_SIZE;
         let mut shell = WindowShell::new(Theme::Light, width, height);
         shell.set_theme_choice(None, ctx.system_theme() == Some(egui::Theme::Dark));
         shell.set_right_panel_open(false);
-        ctx.set_theme(egui_theme(shell.theme()));
-        Self {
+        let mut app = Self {
             shell,
             right_panel_open: false,
             target: None,
             server: None,
+            repaint: Repaint::default(),
             error: None,
             screen: Screen::Home,
             i18n: I18n::default(),
@@ -150,11 +145,44 @@ impl App {
             palette: Palette::default(),
             palette_open: false,
             shortcuts: Shortcuts::default(),
+        };
+        app.attach(ctx);
+        app
+    }
+
+    /// Prepares the context of a new window, the first one or one opened from the tray.
+    pub fn attach(&mut self, ctx: &egui::Context) {
+        let mut fonts = FontDefinitions::default();
+        install_font(&mut fonts, FontFamily::Proportional, UI_FONTS);
+        install_font(&mut fonts, FontFamily::Monospace, MONO_FONTS);
+        ctx.set_fonts(fonts);
+        for theme in [Theme::Light, Theme::Dark] {
+            ctx.set_visuals_of(egui_theme(theme), visuals(theme));
+        }
+        ctx.set_theme(egui_theme(self.shell.theme()));
+        self.repaint.attach(ctx);
+    }
+
+    /// Lets the closed window's context go and returns egui's state for the next window.
+    pub fn detach(&mut self) -> Option<Memory> {
+        self.timeline.detach();
+        self.composer.detach();
+        let mut memory = self.repaint.detach()?.memory(Memory::clone);
+        memory.caches = Default::default();
+        Some(memory)
+    }
+
+    pub fn tray_labels(&self) -> Labels {
+        let vars = [("app", APP_NAME)];
+        Labels {
+            open: self.i18n.with("Open {app}", &vars),
+            quit: self.i18n.with("Quit {app}", &vars),
         }
     }
 
     pub fn connect(&mut self, target: ServerTarget, ctx: &egui::Context) {
-        let opened: Result<Server, ServerError> = Server::open(&target, ctx);
+        self.repaint.attach(ctx);
+        let opened: Result<Server, ServerError> = Server::open(&target, self.repaint.clone());
         self.target = Some(target);
         match opened {
             Ok(server) => self.server = Some(server),
@@ -405,12 +433,6 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.show(ui);
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
@@ -524,6 +546,48 @@ mod tests {
         assert!(app.shell.layout().right_panel.is_some());
         click_text(&ctx, &mut app, "Panel");
         assert!(app.shell.layout().right_panel.is_none());
+    }
+
+    #[test]
+    fn the_next_window_shows_what_the_closed_one_did() {
+        let first = egui::Context::default();
+        let mut app = App::new(&first);
+        frame(&first, &mut app);
+        click_text(&first, &mut app, "Dark");
+        click_text(&first, &mut app, "Panel");
+        app.screen = Screen::Settings(SettingsSection::Root);
+        let scroll = egui::Id::unique("scroll");
+        first.data_mut(|data| data.insert_temp(scroll, 42.0_f32));
+
+        let memory = app.detach().expect("egui's state");
+        let second = egui::Context::default();
+        second.memory_mut(|current| *current = memory);
+        app.attach(&second);
+        // Long enough for the settings screen to fade in.
+        for _ in 0..60 {
+            frame(&second, &mut app);
+        }
+        let output = frame(&second, &mut app);
+        assert_eq!(second.theme(), egui::Theme::Dark);
+        let background = color(app.shell.tokens().background);
+        assert_eq!(second.global_style().visuals.panel_fill, background);
+        assert!(app.shell.layout().right_panel.is_some());
+        assert!(matches!(app.screen, Screen::Settings(_)));
+        assert_eq!(second.data(|data| data.get_temp(scroll)), Some(42.0_f32));
+        let delay = output.viewport_output[&ViewportId::ROOT].repaint_delay;
+        assert_eq!(delay, Duration::MAX);
+        let font = egui::FontId::proportional(14.0);
+        assert!(second.fonts_mut(|fonts| fonts.has_glyphs(&font, "Tiếng Việt")));
+    }
+
+    #[test]
+    fn the_tray_menu_names_the_app() {
+        let app = App::new(&egui::Context::default());
+        let labels = app.tray_labels();
+        assert_eq!(
+            (labels.open.as_str(), labels.quit.as_str()),
+            ("Open Ortres", "Quit Ortres")
+        );
     }
 
     #[test]

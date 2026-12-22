@@ -603,6 +603,13 @@ fn a_pasted_image_shows_a_tile_that_can_be_removed() {
     assert_eq!(window.draft().attachments.len(), 1);
     let id = window.draft().attachments[0].id;
     assert!(window.draft().attachments[0].thumbnail.is_some());
+    // A new window starts without the pictures of the closed one and draws them again.
+    window.feed(Vec::new());
+    assert!(window.composer.textures.contains_key(&id));
+    window.composer.detach();
+    assert!(window.composer.textures.is_empty());
+    window.feed(Vec::new());
+    assert!(window.composer.textures.contains_key(&id));
     window.click(("composer-remove", id));
     assert!(window.draft().attachments.is_empty());
     window.feed(vec![press(Key::Enter), release(Key::Enter)]);
