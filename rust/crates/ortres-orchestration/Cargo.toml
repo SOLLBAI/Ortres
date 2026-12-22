@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 futures = "0.3"
 ortres-client = { path = "../ortres-client" }
+ortres-provider = { path = "../ortres-provider" }
 ortres-shared = { path = "../ortres-shared" }
 ortres-store = { path = "../ortres-store" }
 rusqlite = { version = "0.44", features = ["bundled"] }
