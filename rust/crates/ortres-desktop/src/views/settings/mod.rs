@@ -22,9 +22,9 @@ use crate::i18n::msg;
 use crate::unported::{Screen, SettingsSection};
 use server::{ServerRows, Target, UPDATE_SETTINGS};
 pub use store::{
-    CONFIRM_THREAD_ARCHIVE, CONFIRM_THREAD_DELETE, Choice, ClientSettings, FOLLOW_UP_BEHAVIOR,
-    Flag, LANGUAGE, PreferencesError, SEND_SHORTCUT, THEME, TIMESTAMP_FORMAT, TOOL_CALL_VISIBILITY,
-    default_path,
+    COLLAPSED_PROJECTS, CONFIRM_THREAD_ARCHIVE, CONFIRM_THREAD_DELETE, Choice, ClientSettings,
+    FOLLOW_UP_BEHAVIOR, Flag, LANGUAGE, PreferencesError, SEND_SHORTCUT, THEME, TIMESTAMP_FORMAT,
+    TOOL_CALL_VISIBILITY, default_path,
 };
 use widgets::{link, row, section, select, switch};
 

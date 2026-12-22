@@ -13,6 +13,42 @@ pub struct ShellSnapshot {
     pub projects: Arc<Vec<Row>>,
     /// `OrchestrationV2ThreadShell` records.
     pub threads: Arc<Vec<Row>>,
+    /// Set when the snapshot left older settled threads out (`omitOlderSettled`).
+    pub older_settled: Option<Arc<OlderSettled>>,
+    /// Threads dropped since the store began; each one can change the older counts.
+    pub removals: u64,
+}
+
+/// The cut a shell snapshot made, what it left out, and how far the pages below it were read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OlderSettled {
+    /// Threads settled before this time may be missing.
+    pub before: String,
+    /// The counts are exact for the snapshot of this sequence.
+    pub as_of_sequence: i64,
+    /// Older settled threads per project, held or not.
+    pub counts: HashMap<String, u64>,
+    /// Where each scope's next page starts, as the request's `before`; `None` when a short page
+    /// ended it.
+    pub cursors: HashMap<String, Option<Value>>,
+}
+
+fn counts(value: Option<&Value>) -> Option<HashMap<String, u64>> {
+    let counts = value?.as_array()?.iter().filter_map(|count| {
+        let project = count.get("projectId")?.as_str()?.to_owned();
+        Some((project, count.get("count")?.as_u64()?))
+    });
+    Some(counts.collect())
+}
+
+fn older_settled(value: Option<&Value>) -> Option<Arc<OlderSettled>> {
+    let value = value?;
+    Some(Arc::new(OlderSettled {
+        before: value.get("before")?.as_str()?.to_owned(),
+        as_of_sequence: value.get("asOfSequence").map(number)?,
+        counts: counts(value.get("counts"))?,
+        cursors: HashMap::new(),
+    }))
 }
 
 fn rows(value: Option<Value>) -> Option<Vec<Row>> {
@@ -81,6 +117,8 @@ impl ShellSnapshot {
             sequence,
             projects: reuse(&previous.projects, projects, retain_identity),
             threads: reuse(&previous.threads, threads, |_, row| row),
+            older_settled: older_settled(snapshot.get("olderSettled")),
+            removals: previous.removals,
         })
     }
 
@@ -124,6 +162,55 @@ impl ShellSnapshot {
         }
     }
 
+    /// Takes in a page of `orchestration.getOlderSettledThreads` read below the cut `before` for
+    /// `scope`. Its rows join the held ones, so later deltas keep them current. False when the
+    /// cut has changed since the read, or the page cannot be read.
+    pub(super) fn add_older_page(
+        &mut self,
+        before: &str,
+        scope: &str,
+        limit: usize,
+        mut page: Value,
+    ) -> bool {
+        let Some(older) = self.older_settled.as_mut().filter(|o| o.before == before) else {
+            return false;
+        };
+        let Some(page) = rows(page.get_mut("threads").map(Value::take)) else {
+            return false;
+        };
+        let next = page
+            .last()
+            .filter(|_| page.len() >= limit)
+            .and_then(|last| {
+                let settled_at = last.str("settledAt")?;
+                Some(serde_json::json!({"settledAt": settled_at, "threadId": last.id()}))
+            });
+        Arc::make_mut(older).cursors.insert(scope.to_owned(), next);
+        let held: HashSet<&str> = self.threads.iter().map(Row::id).collect();
+        let added: Vec<Row> = page
+            .into_iter()
+            .filter(|row| !held.contains(row.id()))
+            .collect();
+        if !added.is_empty() {
+            Arc::make_mut(&mut self.threads).extend(added);
+        }
+        true
+    }
+
+    /// Takes in the counts of a `limit: 0` read below the cut `before`.
+    pub(super) fn set_older_counts(&mut self, before: &str, page: &Value) -> bool {
+        let Some(older) = self.older_settled.as_mut().filter(|o| o.before == before) else {
+            return false;
+        };
+        let Some(counts) = counts(page.get("counts")) else {
+            return false;
+        };
+        if older.counts != counts {
+            Arc::make_mut(older).counts = counts;
+        }
+        true
+    }
+
     /// `applyShellStreamEvent`: applies one delta, once. False when it was old or unknown.
     pub(super) fn apply(&mut self, event: &mut Value) -> bool {
         let Some(sequence) = event.get("sequence").map(number) else {
@@ -152,12 +239,16 @@ impl ShellSnapshot {
                 if !active {
                     // The archive has its own query; older servers still send its deltas here.
                     remove(&mut self.threads, thread.id());
+                    self.removals += 1;
                 } else if self.threads.iter().find(|held| held.id() == thread.id()) != Some(&thread)
                 {
                     upsert(&mut self.threads, thread);
                 }
             }
-            "thread.removed" => remove(&mut self.threads, text("threadId")),
+            "thread.removed" => {
+                remove(&mut self.threads, text("threadId"));
+                self.removals += 1;
+            }
             _ => return false,
         }
         self.sequence = sequence;
@@ -185,6 +276,46 @@ mod tests {
 
     fn ids(rows: &[Row]) -> Vec<&str> {
         rows.iter().map(Row::id).collect()
+    }
+
+    #[test]
+    fn keeps_the_older_counts_and_reads_pages_below_the_cut() {
+        let cut = "2026-01-01T00:00:00.000Z";
+        let mut held = ShellSnapshot::replace(
+            None,
+            json!({"snapshotSequence": 3, "projects": [], "threads": [{"id": "a"}],
+                "olderSettled": {"before": cut, "asOfSequence": 3,
+                    "counts": [{"projectId": "p", "count": 2}]}}),
+        )
+        .unwrap();
+        let older = |held: &ShellSnapshot| held.older_settled.clone().unwrap();
+        assert_eq!(older(&held).counts.get("p"), Some(&2));
+
+        let page =
+            json!({"threads": [{"id": "a"}, {"id": "b", "settledAt": "2025-12-01T00:00:00.000Z"}]});
+        assert!(!held.add_older_page("another cut", "p", 2, page.clone()));
+        assert!(held.add_older_page(cut, "p", 2, page));
+        assert_eq!(ids(&held.threads), ["a", "b"]);
+        assert_eq!(
+            older(&held).cursors.get("p"),
+            Some(&Some(
+                json!({"settledAt": "2025-12-01T00:00:00.000Z", "threadId": "b"})
+            ))
+        );
+        assert!(held.add_older_page(cut, "p", 2, json!({"threads": []})));
+        assert_eq!(older(&held).cursors.get("p"), Some(&None));
+
+        held.apply(&mut json!({"kind": "thread.removed", "sequence": 4, "threadId": "b"}));
+        assert_eq!((ids(&held.threads), held.removals), (vec!["a"], 1));
+        assert!(held.set_older_counts(cut, &json!({"counts": []})));
+        assert!(older(&held).counts.is_empty());
+
+        let next = ShellSnapshot::replace(
+            Some(&held),
+            json!({"snapshotSequence": 9, "projects": [], "threads": []}),
+        )
+        .unwrap();
+        assert!(next.older_settled.is_none());
     }
 
     #[test]

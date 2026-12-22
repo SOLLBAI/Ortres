@@ -38,6 +38,8 @@ pub struct Situation {
     pub menu_open: bool,
     pub menu_has_items: bool,
     pub in_list: bool,
+    /// A plain Enter breaks the line, and only Ctrl+Enter sends (`composerRequiresModifier`).
+    pub requires_modifier: bool,
 }
 
 #[derive(Default)]
@@ -180,6 +182,7 @@ impl EventRouter {
             Key::Enter if repeat => Step::Drop,
             Key::Enter if modifiers.command => Step::Act(KeyAction::Send { alternate: true }),
             Key::Enter if situation.menu_has_items => Step::Act(KeyAction::MenuAccept),
+            Key::Enter if situation.requires_modifier => Step::Act(KeyAction::Newline),
             Key::Enter => Step::Act(KeyAction::Send { alternate: false }),
             Key::Tab if modifiers.is_none() && situation.menu_has_items => {
                 Step::Act(KeyAction::MenuAccept)

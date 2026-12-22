@@ -41,11 +41,10 @@ use self::menu::Menu;
 use self::thread_info::ThreadInfo;
 use super::{Action, ViewContext};
 use crate::unported::Screen;
+use crate::views::settings::{FOLLOW_UP_BEHAVIOR, SEND_SHORTCUT};
 
 /// `PROVIDER_SEND_TURN_MAX_INPUT_CHARS`, in UTF-16 units.
 const MAX_INPUT_CHARS: usize = 120_000;
-/// `followUpBehavior`, whose setting this window does not read yet.
-const FOLLOW_UP: ActiveTurnComposerAction = ActiveTurnComposerAction::Steer;
 /// `STOP_PENDING_MAX_MS`
 const STOP_PENDING_SECONDS: f64 = 10.0;
 const ATTACHMENTS_ONLY_TEXT: &str = "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]";
@@ -69,6 +68,14 @@ struct Opened {
     projects: Option<Arc<Vec<Row>>>,
 }
 
+/// `ClientSettings["sendShortcut"]`.
+#[derive(Clone, Copy)]
+enum SendShortcut {
+    Enter,
+    ModEnterMultiline,
+    ModEnter,
+}
+
 pub struct Composer {
     drafts: HashMap<DraftKey, Draft>,
     opened: Option<Opened>,
@@ -84,6 +91,8 @@ pub struct Composer {
     decoding: Arc<std::sync::Mutex<()>>,
     /// The thumbnails on screen, by attachment; they belong to the open window.
     textures: HashMap<u64, TextureHandle>,
+    send_shortcut: SendShortcut,
+    follow_up: ActiveTurnComposerAction,
 }
 
 impl Default for Composer {
@@ -101,6 +110,8 @@ impl Default for Composer {
             replies,
             decoding: Arc::default(),
             textures: HashMap::new(),
+            send_shortcut: SendShortcut::Enter,
+            follow_up: ActiveTurnComposerAction::Steer,
         }
     }
 }
@@ -155,6 +166,15 @@ impl Composer {
             return None;
         };
         let key = (environment_id.clone(), thread_id.clone());
+        self.send_shortcut = match cx.preferences.choice(SEND_SHORTCUT) {
+            "mod-enter" => SendShortcut::ModEnter,
+            "mod-enter-multiline" => SendShortcut::ModEnterMultiline,
+            _ => SendShortcut::Enter,
+        };
+        self.follow_up = match cx.preferences.choice(FOLLOW_UP_BEHAVIOR) {
+            "queue" => ActiveTurnComposerAction::Queue,
+            _ => ActiveTurnComposerAction::Steer,
+        };
         self.open(ui, key);
         self.follow_thread(cx);
         let backend = cx.server.map(|server| server as &dyn Backend);
@@ -324,6 +344,13 @@ impl Composer {
             menu_open: self.menu.is_open(),
             menu_has_items: self.menu.has_items(),
             in_list: self.list_edit(ctx, key, list_indent_for_tab).is_some(),
+            requires_modifier: match self.send_shortcut {
+                SendShortcut::Enter => false,
+                SendShortcut::ModEnterMultiline => {
+                    (self.drafts.get(key)).is_some_and(|draft| draft.text.contains(['\r', '\n']))
+                }
+                SendShortcut::ModEnter => true,
+            },
         }
     }
 
@@ -440,7 +467,7 @@ impl Composer {
         resolve_composer_dispatch_mode(
             info.running,
             alternate,
-            Some(FOLLOW_UP),
+            Some(self.follow_up),
             Some(info.can_steer),
         )
     }

@@ -69,6 +69,9 @@ pub const CONFIRM_THREAD_DELETE: Flag = Flag {
     default: true,
 };
 
+/// The keys of the sidebar's closed project folders.
+pub const COLLAPSED_PROJECTS: &str = "sidebarCollapsedProjects";
+
 /// Where the file goes: the platform's per-user config folder.
 pub fn default_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let set = |name: &str| env(name).filter(|value| !value.is_empty());
@@ -124,6 +127,16 @@ impl ClientSettings {
             .get(flag.key)
             .and_then(Value::as_bool)
             .unwrap_or(flag.default)
+    }
+
+    /// A list of names; empty when unset.
+    pub fn strings(&self, key: &str) -> impl Iterator<Item = &str> {
+        self.values
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
     }
 
     /// Applies at once, even when saving fails.

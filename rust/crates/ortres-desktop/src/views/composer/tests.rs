@@ -818,3 +818,22 @@ fn cut_and_undo_still_work() {
     window.chord(Key::Z, ctrl);
     assert_eq!(window.draft().text, "một hai");
 }
+
+#[test]
+fn the_send_shortcut_setting_decides_what_enter_does() {
+    let enter = || vec![press(Key::Enter), release(Key::Enter)];
+    let mut window = Window::new();
+    window.composer.send_shortcut = SendShortcut::ModEnter;
+    window.feed(vec![text("one")]);
+    window.feed(enter());
+    assert!(window.sent().is_empty());
+    assert_eq!(window.draft().text, "one\n");
+    window.chord(Key::Enter, Modifiers::CTRL | Modifiers::COMMAND);
+    assert_eq!(window.sent().len(), 1);
+
+    let mut window = Window::new();
+    window.composer.send_shortcut = SendShortcut::ModEnterMultiline;
+    window.feed(vec![text("one")]);
+    window.feed(enter());
+    assert_eq!(window.sent().len(), 1);
+}

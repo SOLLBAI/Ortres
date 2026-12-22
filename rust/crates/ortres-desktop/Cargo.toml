@@ -17,7 +17,7 @@ ortres-client = { path = "../ortres-client" }
 ortres-i18n = { path = "../ortres-i18n" }
 ortres-paths = { path = "../ortres-paths" }
 ortres-shared = { path = "../ortres-shared" }
-icu_normalizer = "2.4"
+jiff = { workspace = true, features = ["tz-system"] }
 miniz_oxide = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

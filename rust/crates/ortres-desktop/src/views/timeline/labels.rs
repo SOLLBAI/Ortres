@@ -122,7 +122,10 @@ pub fn line(item: &Row, i18n: &I18n) -> Line {
             let changed = list(item, "changes");
             let label = title.clone().unwrap_or_else(|| {
                 if changed > 1 {
-                    i18n.with("Changed {count} files", &[("count", &changed.to_string())])
+                    i18n.plural(
+                        "{count, plural, one {Changed {count} file} other {Changed {count} files}}",
+                        changed as u64,
+                    )
                 } else {
                     let name = item.str("fileName").unwrap_or_default();
                     i18n.with("Changed {fileName}", &[("fileName", name)])

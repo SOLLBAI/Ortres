@@ -2,20 +2,26 @@
 //! the web default) of `Sidebar.tsx`, with `state/projectGrouping.ts` and `Sidebar.logic.ts`.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ortres_client::locale_compare::locale_compare;
 use ortres_client::store::{Row, ShellSnapshot};
 use ortres_client::thread_sort::{
-    PinnedThreadSortInput, sort_pinned_threads_by_order_key, sort_settled_threads,
+    PinnedThreadSortInput, SidebarThreadSortOrder, get_thread_sort_timestamp,
+    sort_pinned_threads_by_order_key, sort_settled_threads, to_sortable_timestamp,
 };
 use ortres_client::thread_tag_filter::{
     FilterableLineage, FilterableThread, TagFilteredEnvironment, hidden_thread_keys, thread_key,
+};
+use ortres_shared::palette_search::{
+    ThreadSearchOptions, ThreadSearchSubject, fold_search_query, rank_search_items,
+    score_thread_search,
 };
 use serde_json::Value;
 
 use super::groups::{group_order, groups};
 use super::model::{self, Section, Status, field};
-use super::search;
+use crate::views::palette::rows::{opens, pull_requests, sort_input};
 
 /// The server settings the list reads (`ServerConfig`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -60,6 +66,9 @@ pub struct ThreadRow {
     /// The agent is working on a goal.
     pub goal: bool,
     pub can_archive: bool,
+    pub can_snooze: bool,
+    pub has_completed_run: bool,
+    pub pinned: bool,
     pub activity_ms: Option<i64>,
     pub wake_ms: Option<i64>,
 }
@@ -87,6 +96,13 @@ pub enum Entry {
         count: usize,
         expanded: bool,
     },
+    /// Loads a project's older settled threads, which the server left out of the shell.
+    Older {
+        /// Names the pages read for these projects.
+        scope: String,
+        project_ids: Vec<String>,
+        count: u64,
+    },
     Thread {
         row: ThreadRow,
         /// Inside a project, indented under it.
@@ -107,6 +123,63 @@ pub struct List {
     pub entries: Vec<Entry>,
     /// When the next snoozed thread wakes.
     pub next_wake_ms: Option<i64>,
+    /// Changes whenever the server's older counts can have.
+    pub older_key: u64,
+}
+
+/// `isOlderSettledThreadShell`, for a row the sidebar lists.
+fn is_older(thread: &Row, before_ms: i64) -> bool {
+    thread.str("settledOverride") == Some("settled")
+        && to_sortable_timestamp(thread.str("settledAt")).is_some_and(|at| at < before_ms)
+}
+
+/// `olderSettledCountKey`: removals, and the listed rows that are or could become older.
+fn older_key(snapshot: &ShellSnapshot, before_ms: i64) -> u64 {
+    let mut rows: Vec<(&str, Option<&str>, bool)> = snapshot
+        .threads
+        .iter()
+        .filter(|thread| model::is_listed(thread))
+        .filter_map(|thread| {
+            let older = is_older(thread, before_ms);
+            let created = to_sortable_timestamp(thread.str("createdAt"));
+            (older || created.is_some_and(|at| at < before_ms))
+                .then(|| (thread.id(), thread.str("projectId"), older))
+        })
+        .collect();
+    rows.sort_unstable();
+    let mut hasher = DefaultHasher::new();
+    (snapshot.removals, rows).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// `countFolderOlderSettledThreads`: the server's counts less the older rows held, per group.
+fn unloaded_older(
+    snapshot: &ShellSnapshot,
+    visible: &[&Row],
+    group_of: &HashMap<String, usize>,
+    groups: usize,
+) -> Vec<(u64, Vec<String>)> {
+    let mut out = vec![(0u64, Vec::new()); groups];
+    let Some(older) = &snapshot.older_settled else {
+        return out;
+    };
+    let before_ms = to_sortable_timestamp(Some(&older.before)).unwrap_or_default();
+    for (project, &index) in group_of {
+        if let Some((count, projects)) = out.get_mut(index) {
+            *count += older.counts.get(project.as_str()).copied().unwrap_or(0);
+            projects.push(project.clone());
+        }
+    }
+    for thread in visible.iter().filter(|thread| is_older(thread, before_ms)) {
+        let project = thread.str("projectId").unwrap_or_default();
+        if let Some((count, _)) = group_of.get(project).and_then(|&index| out.get_mut(index)) {
+            *count = count.saturating_sub(1);
+        }
+    }
+    for (_, projects) in &mut out {
+        projects.sort_unstable();
+    }
+    out
 }
 
 /// The threads the tag filter hides (`hiddenThreadKeysAtom`).
@@ -195,6 +268,9 @@ impl Builder<'_> {
             woke: model::is_woke(thread, request, self.now_ms),
             goal: thread.get("goal").and_then(|goal| field(goal, "status")) == Some("active"),
             can_archive: model::can_archive(thread),
+            can_snooze: model::can_snooze(thread, request, self.now_ms),
+            has_completed_run: model::has_completed_run(thread),
+            pinned: thread.str("pinnedAt").is_some(),
             activity_ms: model::activity_ms(
                 &model::timestamp_input(thread),
                 section == Section::Settled,
@@ -273,29 +349,20 @@ pub fn build(
     snoozed.sort_by_key(|(wake, _)| *wake);
     let next_wake_ms = snoozed.first().map(|(wake, _)| *wake);
 
-    let query = search::fold_query(view.query);
+    let older_key = snapshot.older_settled.as_ref().map_or(0, |older| {
+        let before = to_sortable_timestamp(Some(&older.before)).unwrap_or_default();
+        older_key(snapshot, before)
+    });
+    let query = fold_search_query(view.query);
     if !query.is_empty() {
-        let mut matches: Vec<(i64, ThreadRow)> = sectioned
-            .iter()
-            .filter_map(|&(thread, section)| {
-                let title = thread.str("title").unwrap_or_default();
-                let score = search::score(title, thread.str("branch"), &query)?;
-                Some((score, builder.row(thread, section)))
-            })
-            .collect();
-        matches.sort_by(|a, b| {
-            a.0.cmp(&b.0)
-                .then_with(|| b.1.activity_ms.cmp(&a.1.activity_ms))
-        });
         return List {
-            entries: matches
-                .into_iter()
-                .map(|(_, row)| Entry::Thread { row, nested: false })
-                .collect(),
+            entries: search(&builder, &query, &sectioned, &pinned),
             next_wake_ms,
+            older_key,
         };
     }
 
+    let older = unloaded_older(snapshot, &visible, &group_of, groups.len());
     for &(thread, section) in &sectioned {
         let Some(&index) = group_of.get(thread.str("projectId").unwrap_or_default()) else {
             continue;
@@ -313,9 +380,11 @@ pub fn build(
         .map(|&(_, thread)| thread_entry(builder.row(thread, Section::Pinned)))
         .collect();
 
-    groups.sort_by(group_order);
-    for mut group in groups {
-        let kept = group.pinned && !group.archived;
+    let mut groups: Vec<_> = groups.into_iter().zip(older).collect();
+    groups.sort_by(|(a, _), (b, _)| group_order(a, b));
+    for (mut group, (older_count, project_ids)) in groups {
+        // A project whose every thread is older still gets a folder to load them from.
+        let kept = !group.archived && (group.pinned || older_count > 0);
         if group.active.is_empty() && group.settled.is_empty() && !kept {
             continue;
         }
@@ -365,6 +434,13 @@ pub fn build(
             rows.into_iter()
                 .map(|row| Entry::Thread { row, nested: true }),
         );
+        if !collapsed && older_count > 0 {
+            entries.push(Entry::Older {
+                scope: project_ids.join("\n"),
+                project_ids,
+                count: older_count,
+            });
+        }
     }
 
     if !snoozed.is_empty() {
@@ -384,5 +460,70 @@ pub fn build(
     List {
         entries,
         next_wake_ms,
+        older_key,
+    }
+}
+
+/// `searchSidebarThreads`, the title matches: ranked as the command palette ranks threads.
+fn search(
+    builder: &Builder<'_>,
+    query: &str,
+    sectioned: &[(&Row, Section)],
+    pinned: &[(PinnedThreadSortInput, &Row)],
+) -> Vec<Entry> {
+    // The web app ranks pinned, active, snoozed and then settled rows; ties keep that order.
+    let order: HashMap<&str, usize> = sort_pinned_threads_by_order_key(pinned, |(input, _)| input)
+        .into_iter()
+        .enumerate()
+        .map(|(index, (_, thread))| (thread.id(), index))
+        .collect();
+    let mut rows = sectioned.to_vec();
+    rows.sort_by_cached_key(|&(thread, section)| {
+        let rank = match section {
+            Section::Pinned => 0,
+            Section::Active => 1,
+            Section::Snoozed => 2,
+            Section::Settled => 3,
+        };
+        let at = order.get(thread.id()).copied().unwrap_or(0);
+        (rank, at, std::cmp::Reverse(model::send_ms(thread)))
+    });
+    let subjects: Vec<(ThreadSearchSubject, &Row, Section)> = rows
+        .into_iter()
+        .map(|(thread, section)| (subject(thread), thread, section))
+        .collect();
+    rank_search_items(&subjects, |(subject, _, _), typos| {
+        let options = ThreadSearchOptions {
+            typos,
+            picks: false,
+        };
+        score_thread_search(query, subject, builder.now_ms as f64, options)
+    })
+    .into_iter()
+    .map(|found| {
+        let &(_, thread, section) = found.item;
+        Entry::Thread {
+            row: builder.row(thread, section),
+            nested: false,
+        }
+    })
+    .collect()
+}
+
+/// `threadSearchSubject` without a project title or environment label, as the sidebar asks.
+fn subject(thread: &Row) -> ThreadSearchSubject {
+    ThreadSearchSubject {
+        id: Some(thread.id().to_owned()),
+        title: thread.str("title").unwrap_or_default().to_owned(),
+        branch: thread.str("branch").map(str::to_owned),
+        project_title: None,
+        environment_label: None,
+        pull_requests: pull_requests(thread),
+        activity_at: get_thread_sort_timestamp(
+            &sort_input(thread),
+            SidebarThreadSortOrder::UpdatedAt,
+        )
+        .map(|at| at as f64),
+        opens: opens(thread),
     }
 }

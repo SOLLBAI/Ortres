@@ -2563,6 +2563,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3630,8 +3631,8 @@ dependencies = [
  "egui-winit",
  "egui_commonmark",
  "egui_extras",
- "icu_normalizer",
  "image",
+ "jiff",
  "miniz_oxide 0.8.9",
  "ortres-client",
  "ortres-i18n",

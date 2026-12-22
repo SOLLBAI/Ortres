@@ -28,6 +28,8 @@ fn snapshot() -> ShellSnapshot {
     value["archivedAt"] = Value::from("2026-01-10T00:00:00.000Z");
     archived = Row::from(value);
     ShellSnapshot {
+        older_settled: None,
+        removals: 0,
         sequence: 1,
         projects: Arc::new(vec![project("p1", "Website"), project("p2", "Server")]),
         threads: Arc::new(vec![

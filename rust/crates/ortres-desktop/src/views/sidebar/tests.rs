@@ -4,13 +4,14 @@
 use std::collections::HashSet;
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
-use ortres_client::store::{Row, ShellSnapshot};
+use ortres_client::store::{OlderSettled, Row, ShellSnapshot};
 use serde_json::{Value, json};
 
 use super::list::{Dot, Entry, Settings, View, build};
 use super::model::Status;
 use super::rows::PIN_WIDTH;
 use super::*;
+use crate::views::settings::{COLLAPSED_PROJECTS, CONFIRM_THREAD_ARCHIVE, ClientSettings};
 use crate::window_shell::{Theme, tokens};
 
 /// 2026-12-22T12:00:00Z
@@ -49,6 +50,7 @@ fn snapshot(projects: Vec<Row>, threads: Vec<Row>) -> ShellSnapshot {
         sequence: 1,
         projects: projects.into(),
         threads: threads.into(),
+        ..ShellSnapshot::default()
     }
 }
 
@@ -67,6 +69,7 @@ fn outline(snapshot: &ShellSnapshot, settings: &Settings, view: &View<'_>) -> Ve
         .map(|entry| match entry {
             Entry::Project { title, .. } => format!("# {title}"),
             Entry::Snoozed { count, .. } => format!("z {count}"),
+            Entry::Older { count, .. } => format!("+ {count}"),
             Entry::Thread { row, nested } => {
                 format!("{}- {}", if *nested { "  " } else { "" }, row.id)
             }
@@ -280,7 +283,8 @@ fn search_lists_matching_threads_from_every_section() {
     };
     assert_eq!(
         outline(&snapshot, &loaded(), &view),
-        ["- asleep", "- login"]
+        // Equal matches keep the web app's order: active rows before snoozed ones.
+        ["- login", "- asleep"]
     );
 }
 
@@ -421,6 +425,8 @@ struct Window {
     source: Source,
     screen: Screen,
     i18n: I18n,
+    preferences: ClientSettings,
+    older: Vec<(String, Vec<String>)>,
     commands: Vec<Command>,
     actions: Vec<Action>,
 }
@@ -442,6 +448,8 @@ impl Window {
             },
             screen: Screen::Home,
             i18n: I18n::default(),
+            preferences: ClientSettings::default(),
+            older: Vec::new(),
             commands: Vec::new(),
             actions: Vec::new(),
         };
@@ -463,12 +471,20 @@ impl Window {
                 i18n: &self.i18n,
                 tokens: &tokens,
                 screen: &self.screen,
-                preferences: &crate::views::settings::ClientSettings::default(),
+                preferences: &self.preferences,
             };
+            self.commands.extend(self.sidebar.confirm_dialog(ui, &cx));
             let asked = self.sidebar.body(ui, &cx, &self.source);
             self.commands.extend(asked.command);
+            self.older.extend(asked.older);
             self.actions.extend(asked.action);
         });
+        // As the window does once the frame is drawn.
+        for action in &self.actions {
+            if let Action::SetPreference { key, value } = action {
+                self.preferences.set(key, value.clone()).unwrap();
+            }
+        }
         output.textures_delta.clear();
         output
     }
@@ -557,6 +573,8 @@ fn clicks_open_threads_and_collapse_projects() {
     );
     assert_eq!(window.sidebar.thread_ids().collect::<Vec<_>>(), ["b", "a"]);
     window.click("Project");
+    let saved: Vec<&str> = window.preferences.strings(COLLAPSED_PROJECTS).collect();
+    assert_eq!(saved, ["/work/p"]);
     assert!(!window.texts().iter().any(|(text, _)| text == "Thread a"));
     assert_eq!(window.sidebar.thread_ids().collect::<Vec<_>>(), ["b"]);
     window.click("Project");
@@ -569,20 +587,260 @@ fn the_row_menu_pins_unpins_and_archives() {
     window.menu("Thread a", "Pin thread");
     window.menu("Thread b", "Unpin thread");
     window.menu("Thread a", "Archive thread");
-    let ops: Vec<(&str, &str)> = window
+    assert_eq!(
+        sent(&window),
+        [
+            ("thread.pin".to_owned(), "a"),
+            ("thread.unpin".to_owned(), "b"),
+            ("thread.archive".to_owned(), "a")
+        ]
+    );
+}
+
+fn sent(window: &Window) -> Vec<(String, &str)> {
+    window
         .commands
         .iter()
         .map(|command| {
-            let kind = match command.op {
-                Op::Pin { .. } => "pin",
-                Op::Unpin => "unpin",
-                Op::Archive => "archive",
-                Op::Rename { .. } => "rename",
-            };
+            let payload = command.op.payload("c", &command.thread_id);
+            let kind = payload["type"].as_str().unwrap().to_owned();
             (kind, command.thread_id.as_str())
         })
-        .collect();
-    assert_eq!(ops, [("pin", "a"), ("unpin", "b"), ("archive", "a")]);
+        .collect()
+}
+
+#[test]
+fn the_row_menu_settles_wakes_and_marks_unread() {
+    let mut window = Window::new(snapshot(
+        vec![project("p", "Project", json!({}))],
+        vec![
+            thread(
+                "a",
+                "p",
+                json!({ "latestRunId": "r", "status": "completed",
+                    "latestRunCompletedAt": "2026-12-22T10:00:00.000Z" }),
+            ),
+            thread(
+                "s",
+                "p",
+                json!({ "settledOverride": "settled", "settledAt": "2026-12-22T02:00:00.000Z" }),
+            ),
+            thread(
+                "z",
+                "p",
+                json!({ "snoozedUntil": "2026-12-23T00:00:00.000Z" }),
+            ),
+        ],
+    ));
+    window.menu("Thread a", "Settle thread");
+    window.menu("Thread a", "Mark unread");
+    window.menu("Thread s", "Un-settle thread");
+    window.click("Snoozed");
+    window.menu("Thread z", "Wake thread");
+    assert_eq!(
+        sent(&window),
+        [
+            ("thread.settle".to_owned(), "a"),
+            ("thread.mark-unread".to_owned(), "a"),
+            ("thread.unsettle".to_owned(), "s"),
+            ("thread.unsnooze".to_owned(), "z"),
+        ]
+    );
+}
+
+#[test]
+fn snoozing_sends_the_picked_presets_wake_time() {
+    let mut window = Window::new(two_threads());
+    window.menu("Thread a", "Snooze");
+    window.frame(Vec::new());
+    window.click("In 1 hour");
+    assert_eq!(
+        window.commands,
+        [Command {
+            op: Op::Snooze {
+                until: "2026-12-22T13:00:00.000Z".to_owned()
+            },
+            thread_id: "a".to_owned()
+        }]
+    );
+}
+
+#[test]
+fn delete_and_archive_ask_first_when_the_preferences_say_so() {
+    let mut window = Window::new(two_threads());
+    window.menu("Thread a", "Delete");
+    window.frame(Vec::new());
+    assert!(window.commands.is_empty());
+    window.click("Cancel");
+    assert!(window.commands.is_empty());
+    assert!(window.sidebar.confirm.is_none());
+    window.menu("Thread a", "Delete");
+    window.frame(Vec::new());
+    window.position("Delete thread \"Thread a\"?");
+    window.click("Confirm");
+    assert_eq!(sent(&window), [("thread.delete".to_owned(), "a")]);
+    window.commands.clear();
+    window
+        .preferences
+        .set(CONFIRM_THREAD_ARCHIVE.key, true.into())
+        .unwrap();
+    window.menu("Thread a", "Archive thread");
+    window.frame(Vec::new());
+    window.key(Key::Escape);
+    window.frame(Vec::new());
+    assert!(window.commands.is_empty() && window.sidebar.confirm.is_none());
+    window.menu("Thread a", "Archive thread");
+    window.frame(Vec::new());
+    window.click("Confirm");
+    assert_eq!(sent(&window), [("thread.archive".to_owned(), "a")]);
+}
+
+fn with_older(mut snapshot: ShellSnapshot, counts: &[(&str, u64)]) -> ShellSnapshot {
+    snapshot.older_settled = Some(Arc::new(OlderSettled {
+        before: "2026-12-10T00:00:00.000Z".to_owned(),
+        as_of_sequence: 1,
+        counts: counts
+            .iter()
+            .map(|&(project, count)| (project.to_owned(), count))
+            .collect(),
+        ..OlderSettled::default()
+    }));
+    snapshot
+}
+
+#[test]
+fn folders_count_and_ask_for_the_older_threads_the_shell_left_out() {
+    let settled = json!({ "settledOverride": "settled", "settledAt": "2026-12-01T00:00:00.000Z",
+        "createdAt": "2026-11-01T00:00:00.000Z" });
+    let snapshot = with_older(
+        snapshot(
+            vec![
+                project("p", "Project", json!({})),
+                project("q", "Only old", json!({})),
+            ],
+            vec![thread("a", "p", json!({})), thread("held", "p", settled)],
+        ),
+        &[("p", 3), ("q", 1)],
+    );
+    let count = |snapshot: &ShellSnapshot| -> Vec<u64> {
+        build(
+            snapshot,
+            "env",
+            &loaded(),
+            &View::default(),
+            NOW,
+            "No project",
+        )
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Older { count, .. } => Some(*count),
+            _ => None,
+        })
+        .collect()
+    };
+    // The held older row comes off the server's count; a folder of only older threads stays.
+    assert_eq!(count(&snapshot), [2, 1]);
+    let key = |snapshot: &ShellSnapshot| {
+        build(
+            snapshot,
+            "env",
+            &loaded(),
+            &View::default(),
+            NOW,
+            "No project",
+        )
+        .older_key
+    };
+    let mut removed = snapshot.clone();
+    removed.removals += 1;
+    assert_ne!(key(&snapshot), key(&removed));
+
+    let mut window = Window::new(snapshot);
+    window.click("2 older threads");
+    assert_eq!(window.older, [("p".to_owned(), vec!["p".to_owned()])]);
+    window.position("1 older thread");
+}
+
+#[test]
+fn an_older_page_starts_at_the_cut_and_then_follows_the_cursor() {
+    let older = with_older(snapshot(vec![], vec![]), &[])
+        .older_settled
+        .unwrap();
+    let ids = ["p".to_owned()];
+    assert_eq!(
+        older::page_request(&older, "p", &ids),
+        json!({ "before": { "settledAt": older.before }, "projectIds": ["p"], "limit": 25 })
+    );
+    let mut read = OlderSettled::clone(&older);
+    let cursor = json!({ "settledAt": "2026-12-01T00:00:00.000Z", "threadId": "t" });
+    read.cursors.insert("p".to_owned(), Some(cursor.clone()));
+    assert_eq!(older::page_request(&read, "p", &ids)["before"], cursor);
+}
+
+#[test]
+fn search_forgives_typos_and_joined_words() {
+    let snapshot = snapshot(
+        vec![project("p", "P", json!({}))],
+        vec![
+            thread("login", "p", json!({ "title": "Fix the login screen" })),
+            thread("other", "p", json!({ "title": "Release" })),
+        ],
+    );
+    for query in ["logni", "loginscreen"] {
+        let view = View {
+            query,
+            ..View::default()
+        };
+        assert_eq!(outline(&snapshot, &loaded(), &view), ["- login"], "{query}");
+    }
+}
+
+#[test]
+fn snooze_presets_follow_the_web_menu() {
+    let i18n = I18n::default();
+    let utc = jiff::tz::TimeZone::UTC;
+    let menu = |config: Option<&Value>| -> Vec<(String, String)> {
+        snooze::presets(&i18n, config, NOW, &utc, false)
+            .into_iter()
+            .map(|preset| (preset.label, preset.when))
+            .collect()
+    };
+    let pair = |label: &str, when: &str| (label.to_owned(), when.to_owned());
+    // NOW is Tuesday 2026-12-22 12:00.
+    assert_eq!(
+        menu(None),
+        [
+            pair("In 1 hour", "13:00"),
+            pair("In 3 hours", "15:00"),
+            pair("This evening", "18:00"),
+            pair("Tomorrow", "09:00"),
+            pair("Next week", "Mon 09:00"),
+        ]
+    );
+    let saved = json!({ "settings": { "snoozePresets": [
+        { "kind": "after", "minutes": 90 },
+        { "kind": "at", "day": "today", "time": "09:00" },
+    ] } });
+    assert_eq!(menu(Some(&saved)), [pair("In 90 minutes", "13:30")]);
+}
+
+#[test]
+fn only_a_thread_nothing_would_wake_can_be_snoozed() {
+    let can = |changes: Value| model::can_snooze(&thread("t", "p", changes), None, NOW);
+    assert!(can(json!({})));
+    assert!(can(
+        json!({ "pendingRuntimeRequest": { "kind": "user_input" } })
+    ));
+    assert!(!can(
+        json!({ "pendingRuntimeRequest": { "kind": "command" } })
+    ));
+    assert!(!can(json!({ "pendingGuestMessageCount": 1 })));
+    assert!(!can(json!({ "latestRunId": "r", "status": "queued" })));
+    // Sent a moment ago and no run has taken it yet.
+    assert!(!can(
+        json!({ "latestUserMessageAt": "2026-12-22T11:59:00.000Z" })
+    ));
 }
 
 #[test]
