@@ -19,6 +19,7 @@ import { startAgents } from "./orchestration";
 import {
   applyQueueOps,
   isWaitingInQueue,
+  latestTaskOf,
   queueSummary,
   runningWorkOwner,
   runQueueOps,
@@ -320,7 +321,7 @@ export function resumableTask(
   state: Pick<AgentsWorkspaceState, "tasks">,
   agentId: string,
 ): WorkspaceTask | null {
-  const latest = state.tasks.filter((task) => task.agentId === agentId).at(-1);
+  const latest = latestTaskOf(state.tasks, agentId);
   if (latest === undefined || latest.assignedBy === undefined || latest.assignedBy === agentId) {
     return null;
   }
