@@ -90,6 +90,7 @@ import {
 } from "./pullRequestListOptions";
 import { PullRequestsColumn } from "./PullRequestsColumn";
 import { TrackerTabs } from "../TrackerTabs";
+import { assigneeScopes, AssignedToSelect } from "../issue/AssignedToSelect";
 import { PullRequestListGroups } from "./PullRequestListGroups";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
@@ -308,6 +309,7 @@ export function PullRequestsPage() {
           ...(next.review ? { review: next.review } : {}),
           ...(next.checks ? { checks: next.checks } : {}),
           ...(next.author ? { author: next.author } : {}),
+          ...(next.assignedTo ? { assignedTo: next.assignedTo } : {}),
           ...(next.labels && next.labels.length > 0 ? { labels: next.labels } : {}),
         };
       },
@@ -406,7 +408,7 @@ export function PullRequestsPage() {
   const turnRefreshToken = turnRefreshes
     .map(([environmentId, revision]) => `${environmentId}:${revision}`)
     .join("|");
-  const scopeKey = `${environmentKey}:${assignmentKey}:${search.state}:${search.involvement}:${scopedProjectId ?? ""}:${search.host ?? ""}:${search.draft ?? ""}:${search.review ?? ""}:${search.checks ?? ""}:${search.author ?? ""}:${search.labels?.join("\u0000") ?? ""}`;
+  const scopeKey = `${environmentKey}:${assignmentKey}:${search.state}:${search.involvement}:${scopedProjectId ?? ""}:${search.host ?? ""}:${search.draft ?? ""}:${search.review ?? ""}:${search.checks ?? ""}:${search.author ?? ""}:${search.assignedTo ?? ""}:${search.labels?.join("\u0000") ?? ""}`;
   const carryScopeKey = pullRequestListCarryScope({
     environmentKey,
     projectId: scopedProjectId,
@@ -1438,6 +1440,7 @@ export function PullRequestsPage() {
       (option) => option.value === menuFilters.checks,
     );
     if (checksOption) labels.push(checksOption.label);
+    if (menuFilters.assignee) labels.push(gt("Assigned to: {who}", { who: menuFilters.assignee }));
     if (menuFilters.author) labels.push(gt("Author: {author}", { author: menuFilters.author }));
     const selectedLabels = (menuFilters.labels ?? []).flatMap((group) => group);
     if (selectedLabels.length > 0) {
@@ -1671,6 +1674,16 @@ export function PullRequestsPage() {
         }
       />
     ),
+    assignedToSelect: (
+      <AssignedToSelect
+        scopes={assigneeScopes(projects, scopedProject)}
+        listed={displayGroups.flatMap((group) =>
+          group.entries.flatMap((entry) => entry.assignees ?? []),
+        )}
+        value={search.assignedTo}
+        onChange={(assignedTo) => updateListScope({ assignedTo })}
+      />
+    ),
     sortMenu,
     filtersMenu,
     savedViewsMenu: (
@@ -1681,7 +1694,17 @@ export function PullRequestsPage() {
       />
     ),
     repositoryAccessControl,
-    trackerTabs: <TrackerTabs active="pull-requests" />,
+    trackerTabs: (
+      <TrackerTabs
+        active="pull-requests"
+        shared={{
+          q: search.q,
+          assignee: search.assignedTo,
+          environmentId: search.environmentId,
+          projectId: search.projectId,
+        }}
+      />
+    ),
     rightPanelControl: !pullRequestsSupported ? null : (
       <span
         aria-hidden

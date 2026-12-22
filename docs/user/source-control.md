@@ -408,10 +408,19 @@ out from the matching organization and repository.
 
 ## Issues
 
-The Issues page lists the issues of every project whose remote is on GitHub, GitLab, Azure
-DevOps or Forgejo, grouped per tracker account. Open it from the sidebar's utility row or with
+Pull requests and issues share one page with three tabs. **All** lists both together, most recently
+updated first, and is what the sidebar button opens. **Pull requests** and **Issues** list one kind
+each, with the filters that only apply to it. The search, project and person you choose carry from
+tab to tab.
+
+**Assigned to** shows only what is assigned to one project member. The page always opens on
+everyone, so a person you picked last time never hides new work; save a view to keep one. On a host
+that does not report who a pull request is assigned to, choosing a person hides its pull requests.
+
+The Issues tab lists the issues of every project whose remote is on GitHub, GitLab, Azure
+DevOps or Forgejo, grouped per tracker account. You can also open it with
 **Open issues** in the command palette. Filter by open or closed, by your involvement
-(assigned, opened by you, mentioning you), and by tracker. Under **Projects**, uncheck the
+(opened by you, mentioning you), and by tracker. Under **Projects**, uncheck the
 projects you do not want to see; the list remembers them, and a project you add later shows.
 The search box asks the tracker itself where it can search. Press **Load more** at the end of a group to read further back.
 The **Views** menu saves and restores a search, filter, and sort setup, as it does for pull

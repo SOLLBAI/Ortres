@@ -759,6 +759,7 @@ export function usePullRequestTurnRefresh(environmentId: EnvironmentId): number 
 
 export interface MergedPullRequestListView {
   readonly data: MergedPullRequestList | null;
+  readonly answers: ReadonlyArray<readonly [EnvironmentId, PullRequestListResult]>;
   readonly error: EnvironmentQueryError | null;
   readonly isPending: boolean;
   readonly observations: ReadonlyArray<readonly [EnvironmentId, PullRequestListResult, number]>;
@@ -775,6 +776,7 @@ export function usePullRequestList(
   const data = mergePullRequestLists(query.values);
   return {
     data,
+    answers: query.values,
     error: query.error,
     isPending: query.isPending,
     observations: query.observations,
@@ -790,6 +792,7 @@ export function usePullRequestHostList(
   const data = mergePullRequestLists(query.values);
   return {
     data,
+    answers: query.values,
     error: query.error,
     isPending: query.isPending,
     observations: query.observations,

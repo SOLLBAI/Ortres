@@ -38,8 +38,7 @@ import {
 } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
-import { readIssueListPreferences } from "../issue/issueListPreferences";
-import { IssueGlyph } from "../issue/issuePresentation";
+import { allWorkSearch } from "../issue/issueListPreferences";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -250,14 +249,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
   const handlePullRequestsClick = () => {
     closeMobileSidebar();
-    void navigate({
-      to: "/pull-requests",
-      search: readPullRequestListPreferences(),
-    });
-  };
-  const handleIssuesClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/issues", search: readIssueListPreferences() });
+    if (issuesSupported) void navigate({ to: "/issues", search: allWorkSearch() });
+    else void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -297,15 +290,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           {pullRequestsSupported ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
-              label={gt("Pull requests")}
+              label={issuesSupported ? gt("Pull requests and issues") : gt("Pull requests")}
               onClick={handlePullRequestsClick}
-            />
-          ) : null}
-          {issuesSupported ? (
-            <SidebarUtilityItem
-              icon={<IssueGlyph.issue />}
-              label={gt("Issues", { $context: "sidebar link to the list of issues" })}
-              onClick={handleIssuesClick}
             />
           ) : null}
           <SidebarUtilityItem
@@ -388,26 +374,14 @@ export function MobileNavigationMenu() {
       ? [
           {
             id: "pull-requests",
-            label: gt("Pull requests"),
+            label: issuesSupported ? gt("Pull requests and issues") : gt("Pull requests"),
             icon: PullRequestGlyph.pullRequest as LucideIcon,
-            active: pathname === "/pull-requests",
+            active: pathname === "/pull-requests" || pathname === "/issues",
             onClick: () => {
               closeMobileSidebar();
-              void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
-            },
-          } satisfies NavItem,
-        ]
-      : []),
-    ...(issuesSupported
-      ? [
-          {
-            id: "issues",
-            label: gt("Issues", { $context: "sidebar link to the list of issues" }),
-            icon: IssueGlyph.issue as LucideIcon,
-            active: pathname === "/issues",
-            onClick: () => {
-              closeMobileSidebar();
-              void navigate({ to: "/issues", search: readIssueListPreferences() });
+              if (issuesSupported) void navigate({ to: "/issues", search: allWorkSearch() });
+              else
+                void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
             },
           } satisfies NavItem,
         ]

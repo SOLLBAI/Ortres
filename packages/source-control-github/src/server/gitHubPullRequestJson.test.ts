@@ -57,6 +57,7 @@ const row = (fields: Record<string, unknown>) => ({
   title: "Add the pull requests page",
   url: "https://github.com/pingdotgg/t3code/pull/1",
   author: null,
+  assignees: { nodes: [] },
   headRefName: "feat/page",
   baseRefName: "main",
   state: "OPEN",
