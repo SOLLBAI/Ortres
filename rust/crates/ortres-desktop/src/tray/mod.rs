@@ -166,7 +166,7 @@ impl Tray {
         } else if self.labels.is_none() {
             match TrayIcon::create(&labels, Arc::clone(&self.send)) {
                 Ok(icon) => self.icon = Some(icon),
-                Err(error) if cfg!(target_os = "linux") => drop(error),
+                Err(_) if cfg!(target_os = "linux") => {}
                 Err(error) => eprintln!("Failed to show the tray icon: {error}"),
             }
         }
