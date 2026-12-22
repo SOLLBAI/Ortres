@@ -316,6 +316,7 @@ mod tests {
 
     type Reads = Arc<Mutex<Vec<(String, Vec<String>)>>>;
 
+    #[allow(clippy::type_complexity)]
     struct FakeDriver {
         answer: Box<dyn Fn(&str, &str) -> Option<String> + Send + Sync>,
         wait: Box<dyn Fn(&[String]) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>,
@@ -416,11 +417,11 @@ mod tests {
         let token = reference("fake://openai");
 
         assert_eq!(
-            resolver.read(&[token.clone()], false).await,
+            resolver.read(std::slice::from_ref(&token), false).await,
             options(&[Some("sk-live")])
         );
         assert_eq!(
-            resolver.read(&[token.clone()], false).await,
+            resolver.read(std::slice::from_ref(&token), false).await,
             options(&[Some("sk-live")])
         );
         assert_eq!(
@@ -448,14 +449,22 @@ mod tests {
         });
         let token = reference("fake://openai");
 
-        assert_eq!(resolver.read(&[token.clone()], false).await, vec![None]);
+        assert_eq!(
+            resolver.read(std::slice::from_ref(&token), false).await,
+            vec![None]
+        );
         locked.store(false, Ordering::SeqCst);
-        assert_eq!(resolver.read(&[token.clone()], false).await, vec![None]);
+        assert_eq!(
+            resolver.read(std::slice::from_ref(&token), false).await,
+            vec![None]
+        );
         assert_eq!(lock(&reads).len(), 1);
 
-        resolver.invalidate(Some(&[token.clone()])).await;
+        resolver
+            .invalidate(Some(std::slice::from_ref(&token)))
+            .await;
         assert_eq!(
-            resolver.read(&[token.clone()], false).await,
+            resolver.read(std::slice::from_ref(&token), false).await,
             options(&[Some("sk-live")])
         );
         assert_eq!(lock(&reads).len(), 2);
@@ -513,9 +522,9 @@ mod tests {
             HashMap::from([("personal".to_string(), fake("a"))])
         });
         let token = reference("fake://openai");
-        resolver.read(&[token.clone()], false).await;
+        resolver.read(std::slice::from_ref(&token), false).await;
         resolver.invalidate(None).await;
-        resolver.read(&[token.clone()], false).await;
+        resolver.read(std::slice::from_ref(&token), false).await;
         assert_eq!(lock(&reads).len(), 2);
     }
 
@@ -585,12 +594,12 @@ mod tests {
         let token = reference("fake://openai");
 
         assert_eq!(
-            resolver.read(&[token.clone()], false).await,
+            resolver.read(std::slice::from_ref(&token), false).await,
             options(&[Some("a:fake://openai")])
         );
         *lock(&account) = "b".to_string();
         assert_eq!(
-            resolver.read(&[token.clone()], false).await,
+            resolver.read(std::slice::from_ref(&token), false).await,
             options(&[Some("b:fake://openai")])
         );
         let accounts: Vec<String> = lock(&reads)

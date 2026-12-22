@@ -1,7 +1,17 @@
 #![allow(dead_code)]
 
-//! Port of the pull-request files patch decoders from
-//! `packages/source-control-github/src/server/gitHubPullRequestJson.ts`.
+//! Port of `packages/source-control-github/src/server/gitHubPullRequestJson.ts`: the shared reads
+//! of lines 1–305 and the files patch decoders. The other sections live in the child modules and
+//! the sibling `server_git_hub_pull_request_json_*` files.
+
+#[path = "server_git_hub_pull_request_json/rollup_states.rs"]
+pub mod rollup_states;
+#[path = "server_git_hub_pull_request_json/to_files_patch.rs"]
+pub mod to_files_patch;
+#[path = "server_git_hub_pull_request_json/to_pull_request_activity_page.rs"]
+pub mod to_pull_request_activity_page;
+#[path = "server_git_hub_pull_request_json/to_review_thread_comments_page.rs"]
+pub mod to_review_thread_comments_page;
 
 use std::fmt;
 
@@ -10,7 +20,356 @@ use ortres_shared::js_text::js_trim;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::server_pull_request_provider::PullRequestOmittedFileStat;
+use crate::server_git_hub_pull_request_json_review_events as review_events;
+use crate::server_git_hub_pull_request_json_unset_timestamp as unset_timestamp;
+use crate::server_pull_request_provider::provider_diff_file_contents::PullRequestReactionContent;
+use crate::server_pull_request_provider::{
+    PullRequestActor, PullRequestOmittedFileStat, PullRequestReaction,
+};
+
+/// `ActorFields`.
+pub use crate::server_git_hub_pull_request_json_unset_timestamp::ActorFields;
+
+/// `PageInfoFields`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageInfoFields {
+    pub has_next_page: Option<bool>,
+    pub end_cursor: Option<String>,
+}
+
+/// A GraphQL connection as the pull request reads return it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Connection<T> {
+    pub nodes: Option<Vec<Option<T>>>,
+    pub page_info: Option<PageInfoFields>,
+    pub total_count: Option<i64>,
+}
+
+impl<T> Default for Connection<T> {
+    fn default() -> Self {
+        Self {
+            nodes: None,
+            page_info: None,
+            total_count: None,
+        }
+    }
+}
+
+/// `nodesOf`.
+pub fn nodes_of<T>(connection: Option<&Connection<T>>) -> impl Iterator<Item = &T> {
+    connection
+        .and_then(|connection| connection.nodes.as_deref())
+        .unwrap_or_default()
+        .iter()
+        .flatten()
+}
+
+fn next_cursor(page_info: Option<&PageInfoFields>) -> Option<String> {
+    let fields = page_info.map(|info| review_events::PageInfoFields {
+        has_next_page: info.has_next_page == Some(true),
+        end_cursor: info.end_cursor.clone(),
+    });
+    review_events::next_cursor_of(fields.as_ref())
+}
+
+fn connection_cursor<T>(connection: Option<&Connection<T>>) -> Option<String> {
+    next_cursor(connection.and_then(|connection| connection.page_info.as_ref()))
+}
+
+/// A requested reviewer: a user, a bot, or a team with its name and avatar aliased apart.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestedReviewer {
+    #[serde(rename = "__typename")]
+    pub typename: Option<String>,
+    pub login: Option<String>,
+    pub name: Option<String>,
+    pub avatar_url: Option<String>,
+    pub slug: Option<String>,
+    pub combined_slug: Option<String>,
+    pub team_name: Option<String>,
+    pub team_avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewRequestNode {
+    pub requested_reviewer: Option<RequestedReviewer>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelNode {
+    pub name: String,
+    pub color: Option<String>,
+    pub description: Option<String>,
+}
+
+fn contract_actor(actor: unset_timestamp::PullRequestActor) -> PullRequestActor {
+    PullRequestActor {
+        is_bot: actor.is_bot,
+        login: actor.login,
+        name: actor.name,
+        avatar_url: actor.avatar_url,
+    }
+}
+
+fn event_actor(actor: review_events::PullRequestActor) -> PullRequestActor {
+    PullRequestActor {
+        is_bot: actor.is_bot,
+        login: actor.login,
+        name: actor.name,
+        avatar_url: actor.avatar_url,
+    }
+}
+
+fn to_actor(raw: Option<&ActorFields>) -> Option<PullRequestActor> {
+    unset_timestamp::to_actor(raw).map(contract_actor)
+}
+
+fn to_requested_team(raw: &RequestedReviewer) -> Option<PullRequestActor> {
+    raw.combined_slug.as_ref()?;
+    review_events::to_requested_team(Some(&review_events::RequestedTeamFields {
+        combined_slug: raw.combined_slug.clone(),
+        team_name: raw.team_name.clone(),
+        team_avatar_url: raw.team_avatar_url.clone(),
+    }))
+    .map(event_actor)
+}
+
+/// `REACTION_CONTENT_BY_GITHUB`.
+const REACTION_CONTENT_BY_GITHUB: [(&str, &str); 8] = [
+    ("THUMBS_UP", "thumbs-up"),
+    ("THUMBS_DOWN", "thumbs-down"),
+    ("LAUGH", "laugh"),
+    ("HOORAY", "hooray"),
+    ("CONFUSED", "confused"),
+    ("HEART", "heart"),
+    ("ROCKET", "rocket"),
+    ("EYES", "eyes"),
+];
+
+/// `gitHubReactionContent`, the `GITHUB_REACTION_BY_CONTENT` lookup.
+pub fn git_hub_reaction_content(content: PullRequestReactionContent) -> &'static str {
+    match content {
+        PullRequestReactionContent::ThumbsUp => "THUMBS_UP",
+        PullRequestReactionContent::ThumbsDown => "THUMBS_DOWN",
+        PullRequestReactionContent::Laugh => "LAUGH",
+        PullRequestReactionContent::Hooray => "HOORAY",
+        PullRequestReactionContent::Confused => "CONFUSED",
+        PullRequestReactionContent::Heart => "HEART",
+        PullRequestReactionContent::Rocket => "ROCKET",
+        PullRequestReactionContent::Eyes => "EYES",
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Reactor {
+    pub login: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionGroup {
+    pub content: Option<String>,
+    #[serde(default)]
+    pub viewer_has_reacted: bool,
+    #[serde(default)]
+    pub reactors: Connection<Reactor>,
+}
+
+/// Keep the viewer in counts, not actors, to avoid duplicating 'You'.
+pub fn to_reactions(groups: &[ReactionGroup], viewer: Option<&str>) -> Vec<PullRequestReaction> {
+    let normalized_viewer = viewer.map(str::to_lowercase);
+    let mut reactions = Vec::new();
+    for group in groups {
+        let key = js_trim(group.content.as_deref().unwrap_or_default()).to_uppercase();
+        let Some((_, content)) = REACTION_CONTENT_BY_GITHUB
+            .iter()
+            .find(|(github, _)| *github == key)
+        else {
+            continue;
+        };
+        let logins: Vec<String> = nodes_of(Some(&group.reactors))
+            .filter_map(|node| node.login.as_deref().map(js_trim))
+            .filter(|login| !login.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let listed = i64::try_from(logins.len()).unwrap_or(i64::MAX);
+        let count = group.reactors.total_count.unwrap_or(0).max(listed);
+        if count <= 0 {
+            continue;
+        }
+        let actors = match &normalized_viewer {
+            None => logins,
+            Some(viewer) => logins
+                .into_iter()
+                .filter(|login| login.to_lowercase() != *viewer)
+                .collect(),
+        };
+        reactions.push(PullRequestReaction {
+            content: (*content).to_owned(),
+            count,
+            actors,
+            viewer_has_reacted: group.viewer_has_reacted,
+        });
+    }
+    reactions
+}
+
+/// `RawWorkflowRunsSchema`.
+#[derive(Debug, Deserialize)]
+struct RawWorkflowRuns {
+    workflow_runs: Vec<RawWorkflowRun>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawWorkflowRun {
+    id: u64,
+    name: Option<String>,
+    html_url: Option<String>,
+    status: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RepositoryResult<T> {
+    pub repository: Option<PullRequestResult<T>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestResult<T> {
+    pub pull_request: Option<T>,
+}
+
+/// The `PullRequestPreview` query's pull request.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewPullRequest {
+    pub number: i64,
+    pub title: String,
+    pub url: String,
+    pub state: String,
+    pub is_draft: bool,
+    pub created_at: String,
+    pub author: Option<ActorFields>,
+}
+
+/// `PullRequestPreview` without `projectId` and `repository`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GitHubPullRequestPreview {
+    pub number: i64,
+    pub title: String,
+    pub url: String,
+    pub author: Option<PullRequestActor>,
+    pub state: String,
+    pub is_draft: bool,
+    pub created_at: String,
+}
+
+/// `toPullRequestPreview`.
+pub fn to_pull_request_preview(
+    result: &RepositoryResult<PreviewPullRequest>,
+) -> Option<GitHubPullRequestPreview> {
+    let pull_request = result.repository.as_ref()?.pull_request.as_ref()?;
+    Some(GitHubPullRequestPreview {
+        number: pull_request.number,
+        title: pull_request.title.clone(),
+        url: pull_request.url.clone(),
+        author: to_actor(pull_request.author.as_ref()),
+        state: unset_timestamp::to_state(Some(&pull_request.state), None),
+        is_draft: pull_request.is_draft,
+        created_at: pull_request.created_at.clone(),
+    })
+}
+
+/// Search rejects first > 100 with EXCESSIVE_PAGINATION.
+pub const PULL_REQUEST_SEARCH_MAX_ROWS: u32 = 100;
+
+/// `pageRows`.
+pub fn page_rows(rows: f64) -> u32 {
+    // `max` then `min` keeps the value inside 1..=100.
+    rows.trunc()
+        .max(1.0)
+        .min(f64::from(PULL_REQUEST_SEARCH_MAX_ROWS)) as u32
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NodeId {
+    pub id: String,
+}
+
+/// `toPullRequestNodeId`.
+pub fn to_pull_request_node_id(result: &RepositoryResult<NodeId>) -> Option<String> {
+    Some(
+        result
+            .repository
+            .as_ref()?
+            .pull_request
+            .as_ref()?
+            .id
+            .clone(),
+    )
+}
+
+/// The `PullRequestSubject` query's `node`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubjectNode {
+    #[serde(rename = "__typename")]
+    pub typename: String,
+    pub id: String,
+    pub pull_request: Option<NodeId>,
+    pub review_comment_pull_request: Option<NodeId>,
+    pub review_pull_request: Option<NodeId>,
+    pub thread_pull_request: Option<NodeId>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PullRequestSubjectResult {
+    pub repository: Option<PullRequestResult<NodeId>>,
+    pub node: Option<SubjectNode>,
+}
+
+/// `isSubjectOfPullRequest`.
+pub fn is_subject_of_pull_request(result: &PullRequestSubjectResult) -> bool {
+    let expected = result
+        .repository
+        .as_ref()
+        .and_then(|repository| repository.pull_request.as_ref())
+        .map(|pull_request| pull_request.id.as_str());
+    let actual = result.node.as_ref().and_then(|node| {
+        let owner = match node.typename.as_str() {
+            "IssueComment" => &node.pull_request,
+            "PullRequestReviewComment" => &node.review_comment_pull_request,
+            "PullRequestReview" => &node.review_pull_request,
+            "PullRequestReviewThread" => &node.thread_pull_request,
+            _ => return Some(node.id.as_str()),
+        };
+        owner.as_ref().map(|owner| owner.id.as_str())
+    });
+    expected.is_some() && expected == actual
+}
+
+/// `GitHubViewerAccess`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubViewerAccess {
+    pub can_write: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_delete_branch: Option<bool>,
+    pub can_triage: bool,
+    pub can_update: bool,
+    pub did_author: bool,
+    /// Permitted and update needed; false also covers current branches. Absent if unread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_update_branch: Option<bool>,
+    /// Detail-only readiness; omitted by the lightweight action permission read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_merge_now: Option<bool>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeFailure {
@@ -482,5 +841,33 @@ mod tests {
         assert!(decode_commit_files_json("{").is_err());
         assert!(decode_commit_files_json("[]").is_err());
         assert!(decode_commit_files_json(r#"{"files":{}}"#).is_err());
+    }
+
+    #[test]
+    fn page_rows_stays_between_one_and_the_search_maximum() {
+        assert_eq!(page_rows(0.0), 1);
+        assert_eq!(page_rows(2.9), 2);
+        assert_eq!(page_rows(500.0), PULL_REQUEST_SEARCH_MAX_ROWS);
+    }
+
+    #[test]
+    fn subject_belongs_only_to_the_pull_request_that_owns_it() {
+        let check = |node: serde_json::Value| {
+            let result = serde_json::from_value(serde_json::json!({
+                "repository": { "pullRequest": { "id": "PR_1" } },
+                "node": node,
+            }));
+            result.is_ok_and(|result| is_subject_of_pull_request(&result))
+        };
+        assert!(check(
+            serde_json::json!({ "__typename": "PullRequest", "id": "PR_1" })
+        ));
+        assert!(check(serde_json::json!({
+            "__typename": "PullRequestReview", "id": "R_1", "reviewPullRequest": { "id": "PR_1" },
+        })));
+        assert!(!check(serde_json::json!({
+            "__typename": "IssueComment", "id": "IC_1", "pullRequest": null,
+        })));
+        assert!(!check(serde_json::Value::Null));
     }
 }

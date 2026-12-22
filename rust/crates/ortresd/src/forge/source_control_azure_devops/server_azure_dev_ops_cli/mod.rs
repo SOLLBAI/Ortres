@@ -10,6 +10,8 @@
 //! `AzureDevOpsCliError` union (lines 26–307, the issue's remainder in scope
 //! declarations) are carried with exact strings.
 
+pub mod normalize_default_branch;
+
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;

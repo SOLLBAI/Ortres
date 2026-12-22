@@ -16,6 +16,9 @@
 //! `gitLabMergeRequests` (#2141) ports; the remaining declarations
 //! (lines 303–920) belong to parts 2–4.
 
+pub mod git_lab_cli;
+pub mod namespace_id;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
