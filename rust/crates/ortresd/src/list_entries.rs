@@ -420,7 +420,7 @@ pub(crate) fn is_absolute(path: &str) -> bool {
 
 /// `path.resolve(...parts)`: absolute, normalized, no trailing separator.
 pub(crate) fn resolve(parts: &[&str]) -> String {
-    crate::workspace::workspace_paths::path_resolve(parts)
+    crate::workspace_paths::path_resolve(parts)
 }
 
 fn components(path: &str) -> Vec<&str> {
