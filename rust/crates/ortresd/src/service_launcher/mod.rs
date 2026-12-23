@@ -2,6 +2,7 @@
 //! Shared launcher constants, types and helpers, ported from
 //! `apps/server/src/serviceLauncher.ts` lines 1–303.
 
+pub(crate) mod launcher;
 mod owned;
 mod resolved_database_path;
 pub(crate) mod restore_marker_path;

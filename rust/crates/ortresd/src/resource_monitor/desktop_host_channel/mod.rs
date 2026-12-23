@@ -20,7 +20,9 @@
 //! `NativeMonitorClient` (#2664/#2256/#2257), and contracts ports; the
 //! remaining declarations (lines 305–814) belong to parts 2–4.
 
+pub mod host_descriptor;
 pub mod record_desktop_host_sample_health;
+pub mod tls_trust;
 
 use std::time::Duration;
 
@@ -28,6 +30,7 @@ use ortres_shared::js_text::js_trim;
 use ortres_shared::shell::is_command_available::apply_shell_environment;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio_rustls::rustls::pki_types::TrustAnchor;
 
 use record_desktop_host_sample_health::ApplyShellEnvironment;
 #[cfg(test)]
@@ -289,27 +292,20 @@ impl DesktopShellCertificatesUpdateFailed {
     }
 }
 
-/// Node's TLS entry points used by the snapshot applier (injected in tests).
-pub trait TlsCertificateStore: Send + Sync {
-    fn get_extra_certificates(&self) -> Vec<String>;
-    fn get_default_certificates(&self) -> Vec<String>;
-    /// Fails without changing the list when a certificate cannot be parsed.
-    fn set_default_certificates(&self, certificates: &[String]) -> Result<(), String>;
+/// One entry of the default CA list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaCertificate {
+    /// A root compiled into this binary, which has no PEM text.
+    Bundled(TrustAnchor<'static>),
+    Pem(String),
 }
 
-/// no-op TLS store for the default wiring.
-pub struct NoopTlsStore;
-
-impl TlsCertificateStore for NoopTlsStore {
-    fn get_extra_certificates(&self) -> Vec<String> {
-        Vec::new()
-    }
-    fn get_default_certificates(&self) -> Vec<String> {
-        Vec::new()
-    }
-    fn set_default_certificates(&self, _certificates: &[String]) -> Result<(), String> {
-        Ok(())
-    }
+/// Node's TLS entry points used by the snapshot applier (injected in tests).
+pub trait TlsCertificateStore: Send + Sync {
+    fn get_extra_certificates(&self) -> Vec<CaCertificate>;
+    fn get_default_certificates(&self) -> Vec<CaCertificate>;
+    /// Fails without changing the list when a certificate cannot be parsed.
+    fn set_default_certificates(&self, certificates: &[CaCertificate]) -> Result<(), String>;
 }
 
 pub fn parse_pem_certificates(bundle: &str) -> Vec<String> {
@@ -336,7 +332,7 @@ pub fn make_apply_desktop_shell_environment_snapshot(
     platform: String,
     tls: Box<dyn TlsCertificateStore>,
 ) -> ApplyShellEnvironment {
-    let mut base_certificates: Option<Vec<String>> = None;
+    let mut base_certificates: Option<Vec<CaCertificate>> = None;
     Box::new(move |environment, message| {
         if message.platform != platform {
             return;
@@ -346,7 +342,7 @@ pub fn make_apply_desktop_shell_environment_snapshot(
         if bundle_file.is_some() && base_certificates.is_none() {
             // Remove only the startup extras, preserving duplicates from bundled or system trust.
             let mut extras = tls.get_extra_certificates();
-            let mut base: Vec<String> = Vec::new();
+            let mut base: Vec<CaCertificate> = Vec::new();
             for certificate in tls.get_default_certificates() {
                 if let Some(index) = extras.iter().position(|extra| extra == &certificate) {
                     extras.remove(index);
@@ -383,7 +379,7 @@ pub fn make_apply_desktop_shell_environment_snapshot(
 
 fn update_certificates(
     tls: &dyn TlsCertificateStore,
-    certificates: &[String],
+    certificates: &[CaCertificate],
     file: Option<&str>,
 ) -> Result<(), DesktopShellCertificatesUpdateFailed> {
     let bundle = match file.filter(|file| !file.is_empty()) {
@@ -408,7 +404,7 @@ fn update_certificates(
         });
     }
     let mut updated = certificates.to_vec();
-    updated.extend(extras);
+    updated.extend(extras.into_iter().map(CaCertificate::Pem));
     tls.set_default_certificates(&updated)
         .map_err(|cause| DesktopShellCertificatesUpdateFailed { cause })
 }
@@ -447,19 +443,19 @@ mod tests {
     use super::*;
 
     struct FakeTls {
-        extra: Vec<String>,
-        default_certs: Vec<String>,
-        set: Arc<Mutex<Vec<String>>>,
+        extra: Vec<CaCertificate>,
+        default_certs: Vec<CaCertificate>,
+        set: Arc<Mutex<Vec<CaCertificate>>>,
     }
 
     impl TlsCertificateStore for FakeTls {
-        fn get_extra_certificates(&self) -> Vec<String> {
+        fn get_extra_certificates(&self) -> Vec<CaCertificate> {
             self.extra.clone()
         }
-        fn get_default_certificates(&self) -> Vec<String> {
+        fn get_default_certificates(&self) -> Vec<CaCertificate> {
             self.default_certs.clone()
         }
-        fn set_default_certificates(&self, certificates: &[String]) -> Result<(), String> {
+        fn set_default_certificates(&self, certificates: &[CaCertificate]) -> Result<(), String> {
             *self.set.lock().expect("lock") = certificates.to_vec();
             Ok(())
         }
@@ -569,6 +565,10 @@ mod tests {
         }
     }
 
+    fn pem(text: &str) -> CaCertificate {
+        CaCertificate::Pem(text.to_string())
+    }
+
     #[test]
     fn shell_snapshot_applies_environment_and_certificates() {
         let directory = tempfile::tempdir().expect("tempdir");
@@ -580,12 +580,8 @@ mod tests {
         .expect("bundle");
         let set = Arc::new(Mutex::new(Vec::new()));
         let tls = FakeTls {
-            extra: vec!["extra-cert".to_string(), "default-cert".to_string()],
-            default_certs: vec![
-                "default-cert".to_string(),
-                "system-cert".to_string(),
-                "extra-cert".to_string(),
-            ],
+            extra: vec![pem("extra-cert"), pem("default-cert")],
+            default_certs: vec![pem("default-cert"), pem("system-cert"), pem("extra-cert")],
             set: Arc::clone(&set),
         };
         let mut environment: HashMap<String, String> = HashMap::from([
@@ -623,8 +619,8 @@ mod tests {
         assert!(!environment.contains_key("ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING"));
         // Startup extras removed once (both records), system certs kept, bundle appended.
         let expected = [
-            "system-cert".to_string(),
-            "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----".to_string(),
+            pem("system-cert"),
+            pem("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----"),
         ];
         assert_eq!(set.lock().expect("lock").as_slice(), expected);
 

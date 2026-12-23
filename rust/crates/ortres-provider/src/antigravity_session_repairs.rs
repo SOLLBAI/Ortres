@@ -1,13 +1,18 @@
-//! Antigravity (`agy`) session-update repairs: port of the update_steps plans, client read
-//! repair, tool summary stripping and "outlives the prompt" checks in
+//! Antigravity (`agy`) session-update repairs: port of the update normalization, update_steps
+//! plans, client read repair, tool summary stripping and "outlives the prompt" checks in
 //! `apps/server/src/provider/acp/AntigravityProtocol.ts`.
 
 use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
+use crate::acp_decode::decode_tool_call_content_v1;
 use crate::acp_mcp_identity::extract_mcp_tool_call_identity;
 use crate::acp_tool_call::AcpToolCallState;
+use crate::antigravity_tool_text::{
+    TOOL_TEXT_LIMIT, ToolPayloadBudget, bound_antigravity_tool_text,
+    sanitize_antigravity_tool_payload, sanitize_tool_value,
+};
 use crate::t3_mcp_tools::resolve_t3_mcp_tool_id;
 
 /// agy keeps its own `schedule` call in progress until the wake fires, then replies by itself.
@@ -100,6 +105,60 @@ pub fn without_t3_mcp_tool_summary(update: &Map<String, Value>) -> Option<Value>
         }
     }
     Some(strip_antigravity_tool_summary(raw_input))
+}
+
+/// Sets `key`, or drops it for the source's `undefined`, which JSON leaves out.
+fn set_or_drop(update: &mut Map<String, Value>, key: &str, value: Option<Value>) {
+    match value {
+        Some(value) => {
+            update.insert(key.to_owned(), value);
+        }
+        None => {
+            update.shift_remove(key);
+        }
+    }
+}
+
+/// `normalizeAntigravitySessionUpdate`: bounds the text of a tool call's update and drops its
+/// inline images. `notification` is a decoded `SessionNotification`.
+pub fn normalize_antigravity_session_update(notification: &Value) -> Value {
+    let Some(update) = tool_call_update(notification) else {
+        return notification.clone();
+    };
+    let mut next = update.clone();
+    if let Some(Value::String(title)) = update.get("title") {
+        let title = bound_antigravity_tool_text(title, TOOL_TEXT_LIMIT);
+        next.insert("title".to_owned(), Value::String(title));
+    }
+    if let Some(raw_input) = without_t3_mcp_tool_summary(update) {
+        let raw_input = sanitize_antigravity_tool_payload(&raw_input);
+        set_or_drop(&mut next, "rawInput", raw_input);
+    }
+    if let Some(raw_output) = update.get("rawOutput") {
+        let raw_output = sanitize_antigravity_tool_payload(raw_output);
+        set_or_drop(&mut next, "rawOutput", raw_output);
+    }
+    if let Some(content) = update.get("content") {
+        let mut budget = ToolPayloadBudget {
+            nodes: 512,
+            text: 32_000,
+        };
+        let content = content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let entry = sanitize_tool_value(entry, &mut budget, 0, None)?;
+                decode_tool_call_content_v1(&entry).ok()
+            })
+            .collect();
+        next.insert("content".to_owned(), Value::Array(content));
+    }
+    if let Some(meta) = update.get("_meta") {
+        let meta = sanitize_antigravity_tool_payload(meta).filter(Value::is_object);
+        next.insert("_meta".to_owned(), meta.unwrap_or(Value::Null));
+    }
+    with_update(notification, next)
 }
 
 /// `antigravityUpdateSteps`: the plan entries of an `update_steps` call, or `None`.
@@ -439,6 +498,190 @@ mod tests {
         ] {
             assert_eq!(strip_antigravity_tool_summary(&unchanged), unchanged);
         }
+    }
+
+    fn normalized(update: Value) -> Value {
+        let mut next = normalize_antigravity_session_update(&n("session-1", update));
+        assert_eq!(next["sessionId"], "session-1");
+        next["update"].take()
+    }
+
+    fn command_completed(raw_output: Value) -> Value {
+        json!({
+            "toolCallId": "fc28d0af6ad14be8bbba20f4258d4d3e",
+            "status": "completed",
+            "rawOutput": raw_output,
+            "sessionUpdate": "tool_call_update",
+        })
+    }
+
+    #[test]
+    fn leaves_updates_of_other_kinds_alone() {
+        let message = n(
+            "session-1",
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "x".repeat(40_000) },
+            }),
+        );
+        assert_eq!(normalize_antigravity_session_update(&message), message);
+    }
+
+    #[test]
+    fn drops_the_formatted_copy_of_a_captured_commands_output() {
+        assert_eq!(
+            normalized(command_completed(json!({
+                "commandLine": "cat probe.txt",
+                "workingDir": "/workspace",
+                "exitCode": 0,
+                "exit_code": 0,
+                "combinedOutput": "after\n",
+                "formatted_output": "after\n",
+            }))),
+            command_completed(json!({
+                "commandLine": "cat probe.txt",
+                "workingDir": "/workspace",
+                "exitCode": 0,
+                "exit_code": 0,
+                "combinedOutput": "after\n",
+            }))
+        );
+    }
+
+    #[test]
+    fn bounds_retained_raw_output() {
+        for (boundary, kept, field) in [
+            ("x", "x", "combinedOutput"),
+            ("🚀", "", "combinedOutput"),
+            ("🚀", "", "combined_output"),
+        ] {
+            let tail = format!("{}last line\n", "x".repeat(7_989));
+            let output = format!("{}{boundary}{tail}", "output line\n".repeat(20_000));
+            let update = normalized(command_completed(json!({
+                "exitCode": 0,
+                field: output,
+                "formatted_output": output,
+            })));
+            assert_eq!(
+                update["rawOutput"],
+                json!({
+                    "exitCode": 0,
+                    field: format!("[Earlier output truncated]\n\n{kept}{tail}"),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_the_start_of_a_long_command_line() {
+        let head = "cat > notes.md <<'EOF'";
+        let command = format!("{head}\n{}EOF", "note line\n".repeat(1_000));
+        let update = normalized(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "c1",
+            "title": "run_command",
+            "kind": "execute",
+            "status": "in_progress",
+            "rawInput": { "CommandLine": command },
+        }));
+        let kept = update["rawInput"]["CommandLine"].as_str().unwrap();
+        assert!(kept.starts_with(head));
+        assert!(!kept.contains("[Earlier output truncated]"));
+    }
+
+    #[test]
+    fn keeps_1_5_command_input_and_output_valid_unicode_when_cut() {
+        let tail = format!("{}build completed\r\n", "x".repeat(7_982));
+        let output = format!("Command output:\nprefix\r\n🚀{tail}");
+        let expected = format!("[Earlier output truncated]\n\n{tail}");
+        let head = "x".repeat(7_999);
+        let mut update = command_completed(json!({ "output": output, "exit_code": 0 }));
+        update["rawInput"] = json!({ "CommandLine": format!("{head}🚀 --flag") });
+        update["content"] =
+            json!([{ "type": "content", "content": { "type": "text", "text": output } }]);
+        let update = normalized(update);
+        assert_eq!(
+            update["rawInput"],
+            json!({ "CommandLine": format!("{head}\n\n[Command truncated]") })
+        );
+        assert_eq!(update["rawOutput"]["output"], json!(expected));
+        assert_eq!(update["content"][0]["content"]["text"], json!(expected));
+    }
+
+    #[test]
+    fn removes_inline_images_while_preserving_valid_tool_content() {
+        let inline_image = "inline-image-bytes".repeat(50_000);
+        let text =
+            json!({ "type": "content", "content": { "type": "text", "text": "Saved the image." } });
+        let diff = json!({ "type": "diff", "path": "/workspace/note.txt", "oldText": "old", "newText": "new" });
+        let raw_output = json!({
+            "imageName": "result",
+            "imagePath": "file:///workspace/brain/result%20image.png",
+        });
+        let mut update = command_completed(raw_output.clone());
+        update["content"] = json!([
+            {
+                "type": "content",
+                "content": { "type": "image", "mimeType": "image/png", "data": inline_image },
+            },
+            text,
+            diff,
+            "not content",
+        ]);
+        let update = normalized(update);
+        assert_eq!(update["content"], json!([text, diff]));
+        assert_eq!(update["rawOutput"], raw_output);
+        assert!(!update.to_string().contains("inline-image-bytes"));
+        assert!(crate::acp_decode::decode_session_update(&n("session-1", update)).is_ok());
+    }
+
+    #[test]
+    fn drops_agys_tool_summary_from_t3_mcp_call_arguments_only() {
+        for (title, kept) in [
+            (
+                "Run mcp_t3-code_send_to_user",
+                json!({ "message": "Hello" }),
+            ),
+            (
+                "Run mcp_other_send_to_user",
+                json!({ "message": "Hello", "toolSummary": "Send greeting" }),
+            ),
+        ] {
+            let update = normalized(json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call_send",
+                "title": title,
+                "kind": "other",
+                "status": "in_progress",
+                "rawInput": { "message": "Hello", "toolSummary": "Send greeting" },
+            }));
+            assert_eq!(update["rawInput"], kept);
+        }
+    }
+
+    #[test]
+    fn keeps_the_key_order_and_drops_what_the_source_leaves_undefined() {
+        let update = normalized(json!({
+            "sessionUpdate": "tool_call",
+            "_meta": null,
+            "content": null,
+            "rawInput": "data:image/png;base64,AAAA",
+            "title": "t".repeat(8_001),
+            "toolCallId": "c1",
+        }));
+        assert_eq!(
+            serde_json::to_string(&update).unwrap(),
+            format!(
+                r#"{{"sessionUpdate":"tool_call","_meta":null,"content":[],"title":"[Earlier output truncated]\n\n{}","toolCallId":"c1"}}"#,
+                "t".repeat(8_000)
+            )
+        );
+        let update = normalized(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c1",
+            "_meta": { "is_mcp_tool_call": true, "icon": "data:image/png;base64,AAAA" },
+        }));
+        assert_eq!(update["_meta"], json!({ "is_mcp_tool_call": true }));
     }
 
     fn upd(extra: Value) -> Map<String, Value> {

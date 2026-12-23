@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
+use ortres_provider::antigravity_session_repairs::normalize_antigravity_session_update;
+use ortres_provider::server_client_policy::{acp_permission_disposition, unknown_record};
 use ortres_shared::server_settings::ANTIGRAVITY_DEFAULT_MODEL;
 use ortres_store::thread_wait::T3_MCP_TOOL_NAMES;
 use serde::Serialize;
@@ -23,11 +25,7 @@ use crate::list_folders::is_js_space;
 
 pub mod image_mime_types;
 
-// `ortresd` does not depend on `ortres-provider`, so its file is included directly.
-#[path = "../../../../../ortres-provider/src/provider_acp/server_client_policy.rs"]
-mod server_client_policy;
-pub use server_client_policy::{AcpPermissionDisposition, AcpRuntimePolicy};
-use server_client_policy::{acp_permission_disposition, unknown_record};
+pub use ortres_provider::server_client_policy::{AcpPermissionDisposition, AcpRuntimePolicy};
 
 fn js_trim(value: &str) -> &str {
     value.trim_matches(is_js_space)
@@ -152,11 +150,9 @@ pub struct AntigravityAcpSessionOptions<Base> {
     pub transform_session_update: TransformSessionUpdateFn,
 }
 
-/// `makeAntigravityAcpRuntime`. `make_runtime` is `AcpSessionRuntime.layer`, and
-/// `normalize_session_update` is `normalizeAntigravitySessionUpdate`.
+/// `makeAntigravityAcpRuntime`. `make_runtime` is `AcpSessionRuntime.layer`.
 pub async fn make_antigravity_acp_runtime<Base, Runtime, Error, Made>(
     input: AntigravityAcpRuntimeInput<Base>,
-    normalize_session_update: TransformSessionUpdateFn,
     make_runtime: impl FnOnce(AntigravityAcpSessionOptions<Base>) -> Made,
 ) -> Result<Runtime, Error>
 where
@@ -196,7 +192,9 @@ where
             let stderr = Arc::clone(&stderr);
             Box::pin(async move { stderr.lock().await.handle(&text).await })
         }),
-        transform_session_update: normalize_session_update,
+        transform_session_update: Arc::new(|notification| {
+            normalize_antigravity_session_update(&notification)
+        }),
     })
     .await
 }
@@ -894,7 +892,6 @@ mod tests {
         };
         let options = make_antigravity_acp_runtime(
             runtime_input(Some(on_authorization_url)),
-            Arc::new(|update| json!({ "normalized": update })),
             |options| async { Ok::<_, AcpErrorSurface>(options) },
         )
         .await
@@ -924,8 +921,24 @@ mod tests {
             Some(json!({ "antigravity": { "systemPrompt": { "append": "append" } } }))
         );
         assert_eq!(
-            (options.transform_session_update)(json!(1)),
-            json!({ "normalized": 1 })
+            (options.transform_session_update)(json!({
+                "sessionId": "session-1",
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "call_t3_send",
+                    "title": "Run mcp_t3-code_send_to_user",
+                    "rawInput": { "message": "Hello", "toolSummary": "Send greeting" },
+                },
+            })),
+            json!({
+                "sessionId": "session-1",
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "call_t3_send",
+                    "title": "Run mcp_t3-code_send_to_user",
+                    "rawInput": { "message": "Hello" },
+                },
+            })
         );
 
         let prefix = crate::antigravity_auth_support::ANTIGRAVITY_AUTH_STDOUT_PREFIX;

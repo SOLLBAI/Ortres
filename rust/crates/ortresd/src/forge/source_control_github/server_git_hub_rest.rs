@@ -522,7 +522,7 @@ pub async fn layer_with_dependencies(services: GitHubRestServices) -> GitHubRest
     ));
     let app_sign_in = Arc::new(GitHubAppSignIn::make(Dependencies {
         settings: Arc::new(HostSettingsOf(services.host)),
-        http_client: server_git_hub_app_sign_in::reqwest_http(services.client.clone()),
+        http_client: server_git_hub_app_sign_in::over_http(Arc::clone(&http.api)),
         client_id: services.feature_flags.0.github_app_client_id,
         now: Arc::new(|| {
             SystemTime::now()
@@ -769,6 +769,9 @@ mod tests {
     #[tokio::test]
     async fn traces_the_operation_path_and_quota_never_the_query_string_or_the_token() {
         let spans = Spans::default();
+        // With a single dispatcher alive, tracing asks only the thread that reaches a span first,
+        // so a test running beside this one would turn the span off for good.
+        let _second = tracing::Dispatch::new(Spans::default());
         let _tracer = tracing::subscriber::set_default(spans.clone());
         let harness = harness(|_| {
             json_response(

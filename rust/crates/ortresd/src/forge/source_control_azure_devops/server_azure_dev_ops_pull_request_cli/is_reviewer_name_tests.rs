@@ -737,3 +737,254 @@ async fn reads_threads_labels_and_iterations_by_their_pull_request_route() {
         assert!(!has(&args, "--query-parameters"));
     }
 }
+
+// The cases that go through `AzureDevOpsPullRequestProvider.make`.
+
+use super::super::provider::AzureDevOpsPullRequestProvider;
+use crate::server_pull_request_provider::ProviderDiffSlice;
+use crate::server_pull_request_provider::provider_diff_file_contents::ProviderRepositoryRef;
+
+fn hosted(answers: Vec<Answer>) -> (AzureDevOpsPullRequestProvider, Calls) {
+    let (cli, calls) = cli(answers);
+    (AzureDevOpsPullRequestProvider::make(Arc::new(cli)), calls)
+}
+
+fn web(repository: &str) -> ProviderRepositoryRef {
+    ProviderRepositoryRef {
+        cwd: cwd(),
+        repository: repository.to_string(),
+        host: "dev.azure.com".to_string(),
+    }
+}
+
+/// Iterations numbered from 1, each on the given source commit.
+fn iterations(heads: &[&str]) -> Answer {
+    let value: Vec<Value> = heads
+        .iter()
+        .enumerate()
+        .map(|(index, head)| {
+            json!({
+                "id": index + 1,
+                "sourceRefCommit": { "commitId": head.repeat(40) },
+                "commonRefCommit": { "commitId": "b".repeat(40) },
+            })
+        })
+        .collect();
+    output(json!({ "value": value }))
+}
+
+fn entries(rows: &[(&str, &str, &str)]) -> Vec<Value> {
+    rows.iter()
+        .map(|(kind, path, object_id)| {
+            json!({ "changeType": kind, "item": { "path": path, "objectId": object_id } })
+        })
+        .collect()
+}
+
+fn change_page(rows: Vec<Value>, next_skip: Option<usize>) -> Answer {
+    let mut page = json!({ "changeEntries": rows });
+    if let Some(next_skip) = next_skip {
+        page["nextSkip"] = json!(next_skip);
+    }
+    output(page)
+}
+
+async fn revisions(api: &AzureDevOpsPullRequestProvider, paths: &[&str]) -> Vec<(String, String)> {
+    let paths: Vec<String> = paths.iter().map(|path| (*path).to_string()).collect();
+    api.get_file_revisions(&web("web"), 42, &paths)
+        .await
+        .unwrap()
+        .revisions
+        .into_iter()
+        .collect()
+}
+
+fn pairs(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+    rows.iter()
+        .map(|(path, revision)| (path.to_string(), revision.to_string()))
+        .collect()
+}
+
+async fn slice(api: &AzureDevOpsPullRequestProvider) -> ProviderDiffSlice {
+    api.get_diff(&web("web"), 42, None).await.unwrap()
+}
+
+#[tokio::test]
+async fn reports_the_latest_pushed_source_commit_even_while_the_trial_merge_is_stale() {
+    let mut row = pull_request_row();
+    row["lastMergeSourceCommit"] = json!({ "commitId": "a".repeat(40) });
+    let heads = json!({ "value": [
+        {
+            "id": 2,
+            "sourceRefCommit": { "commitId": "c".repeat(40) },
+            "commonRefCommit": { "commitId": "b".repeat(40) },
+        },
+        {
+            "id": 1,
+            "sourceRefCommit": { "commitId": "a".repeat(40) },
+            "commonRefCommit": { "commitId": "b".repeat(40) },
+        },
+    ] });
+    let (api, calls) = hosted(vec![
+        output(row),
+        output(heads),
+        change_page(Vec::new(), None),
+        output("[]"),
+        output(json!({ "count": 1, "value": [{ "id": "4f1c", "name": "release-1.0" }] })),
+    ]);
+    let detail = api
+        .get_change_request(&web("platform/web"), 42)
+        .await
+        .unwrap();
+    assert_eq!(detail.head_sha, Some("c".repeat(40)));
+    assert!(has(&args_of(&calls, 2), "iterationId=2"));
+    assert!(has(&args_of(&calls, 4), "pullRequestLabels"));
+    assert_eq!(
+        serde_json::to_value(&detail.labels).unwrap(),
+        json!([{ "name": "release-1.0", "color": null }])
+    );
+    assert_eq!(calls.lock().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn names_the_heads_blob_as_what_a_cleared_file_was_cleared_at() {
+    let (api, calls) = hosted(vec![
+        output(pull_request_row()),
+        iterations(&["a", "c"]),
+        change_page(
+            entries(&[("edit", "/README.md", "8f80"), ("add", "/DEMO.md", "0ca4")]),
+            None,
+        ),
+    ]);
+    let answer = revisions(&api, &["README.md"]).await;
+    assert!(has(&args_of(&calls, 2), "iterationId=2"));
+    assert_eq!(answer, pairs(&[("README.md", "8f80")]));
+}
+
+#[tokio::test]
+async fn answers_for_a_marked_file_no_longer_changed_as_the_empty_version() {
+    let (api, _) = hosted(vec![
+        output(pull_request_row()),
+        iterations(&["a"]),
+        change_page(Vec::new(), None),
+    ]);
+    assert_eq!(
+        revisions(&api, &["GONE.md"]).await,
+        pairs(&[("GONE.md", "")])
+    );
+}
+
+#[tokio::test]
+async fn says_nothing_about_the_files_past_the_end_of_a_change_it_gave_up_following() {
+    let page = |from: usize| {
+        (from..from + 5_000)
+            .map(|at| {
+                json!({
+                    "changeType": "edit",
+                    "item": { "path": format!("/src/f{at}.ts"), "objectId": format!("blob-{at}") },
+                })
+            })
+            .collect()
+    };
+    let (api, calls) = hosted(vec![
+        output(pull_request_row()),
+        iterations(&["a"]),
+        change_page(page(0), Some(5_000)),
+        change_page(page(5_000), Some(10_000)),
+    ]);
+    let answer = revisions(&api, &["src/f1.ts", "src/f5001.ts", "src/past-the-cut.ts"]).await;
+    assert!(has(&args_of(&calls, 3), "$skip=5000"));
+    assert_eq!(
+        answer,
+        pairs(&[("src/f1.ts", "blob-1"), ("src/f5001.ts", "blob-5001")])
+    );
+}
+
+#[tokio::test]
+async fn stops_following_pages_by_what_azure_counts_not_by_what_survives_decoding() {
+    let (cli, calls) = answering(|input| {
+        let joined = input.args.join(" ");
+        if joined.contains("repos pr show") {
+            return output(pull_request_row());
+        }
+        if joined.contains("pullRequestIterations ") {
+            return iterations(&["a"]);
+        }
+        let from: usize = input
+            .args
+            .iter()
+            .find_map(|arg| arg.strip_prefix("$skip="))
+            .map_or(0, |skip| skip.parse().unwrap());
+        let folder = json!({ "changeType": "add", "item": { "path": "/src", "isFolder": true } });
+        change_page(vec![folder], Some(from + 2_000))
+    });
+    let api = AzureDevOpsPullRequestProvider::make(Arc::new(cli));
+    let answer = revisions(&api, &["src/page.ts"]).await;
+    assert_eq!(calls.lock().unwrap().len(), 7);
+    assert!(answer.is_empty());
+}
+
+fn command_failed(cause: &str) -> Answer {
+    Err(json!({ "_tag": "VcsProcessExitError", "detail": cause }))
+}
+
+#[tokio::test]
+async fn leaves_one_file_the_host_would_not_hand_over_listed_without_its_hunks() {
+    let (api, _) = hosted(vec![
+        output(pull_request_row()),
+        iterations(&["a"]),
+        change_page(
+            entries(&[("add", "/huge.bin", "8f80"), ("add", "/DEMO.md", "0ca4")]),
+            None,
+        ),
+        command_failed("the blob is past what the route will carry"),
+        output(json!({ "content": "hello\n" })),
+    ]);
+    let slice = slice(&api).await;
+    assert!(slice.truncated);
+    assert!(slice.patch.contains("diff --git a/huge.bin b/huge.bin"));
+    assert!(slice.patch.contains("+hello"));
+}
+
+#[tokio::test]
+async fn fails_the_whole_read_when_it_is_the_connection_that_would_not_answer() {
+    let (api, _) = hosted(vec![
+        output(pull_request_row()),
+        iterations(&["a"]),
+        change_page(entries(&[("add", "/DEMO.md", "0ca4")]), None),
+        Err(json!({ "_tag": "VcsProcessExitError", "failureKind": "rate-limited" })),
+    ]);
+    let error = api.get_diff(&web("web"), 42, None).await.unwrap_err();
+    assert_eq!(error.reason, "rate-limited");
+}
+
+#[tokio::test]
+async fn takes_azures_own_word_on_a_file_it_will_not_spell_out() {
+    let (api, calls) = hosted(vec![
+        output(pull_request_row()),
+        iterations(&["a"]),
+        change_page(entries(&[("add", "/logo.png", "8f80")]), None),
+        output(json!({ "content": "iVBORw0KGgo=", "contentMetadata": { "isBinary": true } })),
+    ]);
+    let slice = slice(&api).await;
+    assert!(has(&args_of(&calls, 3), "includeContentMetadata=true"));
+    assert!(
+        slice
+            .patch
+            .contains("Binary files a/logo.png and b/logo.png differ")
+    );
+    assert!(slice.truncated);
+}
+
+#[tokio::test]
+async fn stops_following_pages_when_one_of_them_does_not_move_the_cursor_on() {
+    let (api, calls) = hosted(vec![
+        output(pull_request_row()),
+        iterations(&["a"]),
+        change_page(entries(&[("edit", "/a.ts", "8f80")]), Some(2_000)),
+        change_page(entries(&[("edit", "/b.ts", "0ca4")]), Some(2_000)),
+    ]);
+    let answer = revisions(&api, &["a.ts", "b.ts", "unlisted.ts"]).await;
+    assert_eq!(calls.lock().unwrap().len(), 4);
+    assert_eq!(answer, pairs(&[("a.ts", "8f80"), ("b.ts", "0ca4")]));
+}
