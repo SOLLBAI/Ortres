@@ -175,7 +175,7 @@ fn strip_command_extension(name: &str) -> &str {
         .map_or(name, |(stem, _)| stem)
 }
 
-pub(super) struct MaintenanceOwner<'a> {
+pub(crate) struct MaintenanceOwner<'a> {
     pub provider: &'a str,
     pub package_name: Option<&'a str>,
 }
@@ -191,7 +191,7 @@ fn is_under(path: &str, dir: &str) -> bool {
 /// Null when mise does not own the executable. Upgrades need an active `latest` install of the
 /// driver's fixed mise tool, launched through a shim or the `latest` link `mise upgrade` moves;
 /// a fixed version's path would keep running the pruned binary, so it stays manual-only.
-pub(super) async fn resolve_mise_provider_maintenance(
+pub(crate) async fn resolve_mise_provider_maintenance(
     services: &Services,
     owner: &MaintenanceOwner<'_>,
     mise: Option<&MiseProviderTool>,

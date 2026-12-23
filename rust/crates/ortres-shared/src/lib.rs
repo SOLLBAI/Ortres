@@ -56,6 +56,7 @@ pub mod managed_policy_file;
 pub mod markdown_file_links;
 pub mod markdown_frontmatter;
 pub mod markdown_github_alerts;
+pub mod markdown_hast;
 pub mod markdown_leading_whitespace;
 pub mod markdown_list_indentation;
 pub mod markdown_ordered_list_numbers;

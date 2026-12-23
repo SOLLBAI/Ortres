@@ -314,7 +314,7 @@ pub fn probe_url(server_url: &str, path: &str) -> Result<String, OpenCodeRuntime
             "The OpenCode server URL is not a valid http:// or https:// URL.".to_string(),
         ));
     };
-    let scheme = &trimmed[..scheme_end];
+    let scheme = &trimmed[..scheme_end].to_ascii_lowercase();
     if scheme != "http" && scheme != "https" {
         return Err(timeout_error(
             "probeOpenCodeServer",
@@ -857,7 +857,9 @@ mod tests {
         };
 
         let state = OpenCodeRuntimeProbeState::new();
-        let first = probe(Arc::clone(&run), Arc::clone(&http), env.clone()).await;
+        let first = state
+            .get(probe(Arc::clone(&run), Arc::clone(&http), env.clone()))
+            .await;
         assert!(first.is_err());
         assert_eq!(state.last_success().await, None);
         assert_eq!(

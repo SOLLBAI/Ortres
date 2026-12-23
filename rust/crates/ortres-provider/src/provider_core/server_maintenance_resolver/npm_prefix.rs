@@ -417,7 +417,7 @@ pub async fn resolve_package_managed_provider_maintenance(
 /// `brew upgrade` capabilities once the keg's prefix is confirmed by a `brew`
 /// that reports it as its own. Version checks defer `brew info` until needed.
 /// Null when no `brew` is found or it owns another prefix.
-pub(super) async fn resolve_homebrew_provider_maintenance(
+pub(crate) async fn resolve_homebrew_provider_maintenance(
     services: &Services,
     input: &MaintenanceOwner<'_>,
     homebrew: &HomebrewOwnership,

@@ -487,6 +487,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_superseding_prompt_ends_the_resends() {
+        let superseded = Cell::new(false);
+        let sends = Cell::new(0);
+        let result: Result<u8, AcpError> = send_prompt_with_clock(
+            &Turn::default(),
+            || {
+                sends.set(sends.get() + 1);
+                ready(Err(busy()))
+            },
+            || superseded.get(),
+            || 1_000,
+            |_| {
+                superseded.set(true);
+                ready(())
+            },
+        )
+        .await;
+        assert_eq!((result, sends.get()), (Err(busy()), 1));
+    }
+
+    #[tokio::test]
     async fn other_failures_are_not_resent() {
         let failure = error(-32603, "Internal error");
         let (result, waits) = send(&Turn::default(), vec![Err(failure.clone())], || {}).await;

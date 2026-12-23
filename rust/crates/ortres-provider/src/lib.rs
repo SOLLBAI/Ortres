@@ -82,6 +82,7 @@ pub mod provider_acp_registry {
     pub mod server_mcp_transport;
     pub mod server_omp_acp;
     pub mod server_probe;
+    pub mod server_text_generation;
 }
 pub mod provider_adapter_input;
 pub mod provider_core;
@@ -113,6 +114,7 @@ pub mod provider_failure_text;
 pub mod provider_fx {
     #[path = "server_acp_support.rs"]
     pub mod server_acp_support;
+    pub mod server_maintenance;
     #[path = "server_skills.rs"]
     pub mod server_skills;
     #[path = "server_status/mod.rs"]
@@ -123,11 +125,15 @@ pub mod provider_grok {
     pub mod server_acp_support;
     pub mod server_probe_environment;
     pub mod server_skills;
+    pub mod server_status;
+    pub mod server_text_generation;
     pub mod server_usage_limits;
 }
 pub mod provider_muse {
     pub mod server_adapter;
+    pub mod server_maintenance;
     pub mod server_muse_usage_home;
+    pub mod server_text_generation;
     pub mod server_usage_limits;
 }
 pub mod provider_omp {
@@ -241,6 +247,7 @@ mod provider_noname {
     pub mod server_bridge;
 }
 mod provider_opencode {
+    pub mod server_adapter;
     pub mod server_gateway;
     pub mod server_mcp_server_name;
     #[path = "server_open_code2_catalog.rs"]
@@ -261,10 +268,14 @@ mod provider_opencode {
     #[path = "server_open_code_server_owner.rs"]
     pub mod server_open_code_server_owner;
     pub mod server_provider_error_message;
+    pub mod server_status;
+    pub mod server_text_generation;
     pub mod server_tool_items;
     pub mod server_usage_limits;
     #[path = "server_v2_open_code2_client.rs"]
     pub mod server_v2_open_code2_client;
+    pub mod server_v2_open_code2_server;
+    pub mod server_v2_open_code2_service;
     pub mod server_v2_usage_limits;
     pub mod server_version_probe;
     pub mod settings;

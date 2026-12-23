@@ -1082,4 +1082,33 @@ mod tests {
             pi_t3_mcp_extension_source_content()
         );
     }
+
+    // A pi launch concurrent with the materialize reads the extension file from disk; a
+    // truncate-then-write exposes an empty or partial file mid-write.
+    #[test]
+    fn never_exposes_a_torn_extension_file_to_a_concurrent_reader() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let cache_dir = directory.path().to_string_lossy().into_owned();
+        let file = directory.path().join(PI_T3_MCP_EXTENSION_FILENAME);
+        let length = pi_t3_mcp_extension_source_content().len();
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                for _ in 0..120 {
+                    let _ = std::fs::remove_file(&file);
+                    std::thread::scope(|pair| {
+                        let other = pair.spawn(|| materialize_pi_t3_mcp_extension(&cache_dir));
+                        materialize_pi_t3_mcp_extension(&cache_dir).expect("materialize");
+                        other.join().expect("join").expect("materialize");
+                    });
+                }
+            });
+            while !writer.is_finished() {
+                // Missing between writes is legitimate; a successful read must be whole.
+                if let Ok(text) = std::fs::read_to_string(&file) {
+                    assert_eq!(text.len(), length);
+                }
+            }
+            writer.join().expect("writer");
+        });
+    }
 }

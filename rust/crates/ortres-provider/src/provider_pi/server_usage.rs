@@ -5,53 +5,21 @@
 //! decoding (`Usage`/`Identity`/`Model`/`Entry` unions), `parseRecord`
 //! totals/model attribution/cost/dedupe, `makePiUsageFormat`, launch
 //! `--session-dir` resolution, `piHome`, and `resolvePiSessionsDir`.
-//! Shared usage helpers (`tokenCount`/`totalTokens`/`parseTimestampMs`/
-//! `UsageRecord`) are not merged ports yet, so they are carried locally.
+//! `parseTimestampMs` reads the ISO-8601 texts Pi writes, not every `Date.parse` form.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
+use ortres_paths::expand_home_path;
 use serde_json::{Value, json};
 
 use crate::provider_pi::settings::PiSettings;
 use crate::server_mcp_injection::{
     PI_ARGUMENTS_WITH_VALUES, PiLaunchArgsResolution, resolve_pi_launch_args,
 };
-
-/// `UsageTokenTotals` (`@ortres/contracts`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UsageTokenTotals {
-    pub uncached_input_tokens: i64,
-    pub cached_input_tokens: i64,
-    pub cache_creation_tokens: i64,
-    pub output_tokens: i64,
-    pub reasoning_tokens: i64,
-}
-
-/// `EMPTY_TOTALS` (`usage.ts` line 29).
-pub const EMPTY_TOTALS: UsageTokenTotals = UsageTokenTotals {
-    uncached_input_tokens: 0,
-    cached_input_tokens: 0,
-    cache_creation_tokens: 0,
-    output_tokens: 0,
-    reasoning_tokens: 0,
+use crate::usage_record::{
+    UsageProviderKind, UsageRecord, UsageSpeed, UsageTokenTotals, token_count, total_tokens,
 };
-
-/// `totalTokens` (`usage.ts` lines 37–45): reasoning is a subset of output.
-pub fn total_tokens(totals: &UsageTokenTotals) -> i64 {
-    totals.uncached_input_tokens
-        + totals.cached_input_tokens
-        + totals.cache_creation_tokens
-        + totals.output_tokens
-}
-
-/// `tokenCount` (`usage.ts` lines 47–49).
-pub fn token_count(value: Option<&Value>) -> i64 {
-    match value.and_then(Value::as_f64) {
-        Some(number) if number.is_finite() && number > 0.0 => number.trunc() as i64,
-        _ => 0,
-    }
-}
 
 /// `parseTimestampMs` (`usage.ts` lines 51–55).
 pub fn parse_timestamp_ms(value: Option<&str>) -> Option<i64> {
@@ -86,7 +54,7 @@ fn parse_iso_epoch_ms(text: &str) -> Option<i64> {
             return None;
         }
         let second: i64 = text.get(index + 6..index + 8)?.parse().ok()?;
-        if !(0..24).contains(&hour) || !(0..60).contains(&minute) || !(0..61).contains(&second) {
+        if !(0..24).contains(&hour) || !(0..60).contains(&minute) || !(0..60).contains(&second) {
             return None;
         }
         secs += hour * 3600 + minute * 60 + second;
@@ -138,22 +106,6 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// `UsageRecord` (`usage.ts` lines 14–27).
-#[derive(Debug, Clone, PartialEq)]
-pub struct UsageRecord {
-    pub provider: String,
-    pub timestamp_ms: i64,
-    pub model: String,
-    pub rate_model: Option<String>,
-    pub session_id: String,
-    pub totals: UsageTokenTotals,
-    pub cache_creation_1h_tokens: Option<i64>,
-    pub reported_cost_usd: Option<f64>,
-    pub speed: String,
-    pub unresolved_service_tier_turn_id: Option<String>,
-    pub dedupe_key: Option<String>,
-}
-
 /// `PiScanState` (line 20).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PiScanState {
@@ -173,6 +125,11 @@ fn field<'a>(input: &'a Value, key: &str) -> Option<&'a Value> {
 /// `Usage` struct decode (lines 21–28): optional unknown fields; cost.total optional.
 fn usage_field<'a>(usage: &'a Value, key: &str) -> Option<&'a Value> {
     field(usage, key)
+}
+
+/// The `Usage` struct: `cost` may be absent, but a present one needs its `total`.
+fn is_usage(usage: &Value) -> bool {
+    usage.is_object() && field(usage, "cost").is_none_or(|cost| field(cost, "total").is_some())
 }
 
 /// Decoded entry variants (lines 31–52).
@@ -227,15 +184,17 @@ fn decode_entry(parsed: &Value) -> Option<PiEntry> {
             let message = object.get("message")?.as_object()?;
             let role = message.get("role")?.as_str()?;
             let usage = message.get("usage")?.clone();
-            if !usage.is_object() {
+            if !is_usage(&usage) {
                 return None;
             }
             let decoded = match role {
                 "assistant" => PiMessage::Assistant {
                     provider: non_empty_string(message.get("provider"))?.to_string(),
                     model: non_empty_string(message.get("model"))?.to_string(),
-                    response_model: non_empty_string(message.get("responseModel"))
-                        .map(str::to_string),
+                    response_model: match message.get("responseModel") {
+                        None => None,
+                        present => Some(non_empty_string(present)?.to_string()),
+                    },
                     usage,
                 },
                 "toolResult" => PiMessage::ToolResult { usage },
@@ -251,7 +210,7 @@ fn decode_entry(parsed: &Value) -> Option<PiEntry> {
             let id = non_empty_string(object.get("id"))?;
             let timestamp = object.get("timestamp")?.as_str()?;
             let usage = object.get("usage")?.clone();
-            if !usage.is_object() {
+            if !is_usage(&usage) {
                 return None;
             }
             Some(PiEntry::UsageEntry {
@@ -266,7 +225,7 @@ fn decode_entry(parsed: &Value) -> Option<PiEntry> {
             let id = non_empty_string(object.get("id"))?;
             let timestamp = object.get("timestamp")?.as_str()?;
             let usage = object.get("usage")?.clone();
-            if !usage.is_object() {
+            if !is_usage(&usage) {
                 return None;
             }
             Some(PiEntry::AuxEntry {
@@ -281,17 +240,13 @@ fn decode_entry(parsed: &Value) -> Option<PiEntry> {
 
 /// `makeParseRecord` (lines 55–108).
 pub fn parse_pi_record(
-    usage_provider: &str,
+    usage_provider: UsageProviderKind,
     parsed: &Value,
     state: &mut PiScanState,
 ) -> Vec<UsageRecord> {
     let Some(entry) = decode_entry(parsed) else {
         return Vec::new();
     };
-    if let PiEntry::Session { id } = &entry {
-        state.session_id = id.clone();
-        return Vec::new();
-    }
     let (id, timestamp, usage, provider_model) = match &entry {
         PiEntry::Message {
             id,
@@ -335,7 +290,10 @@ pub fn parse_pi_record(
             timestamp,
             usage,
         } => (id.clone(), timestamp.clone(), usage.clone(), None),
-        PiEntry::Session { .. } => unreachable!("session returned above"),
+        PiEntry::Session { id } => {
+            state.session_id = id.clone();
+            return Vec::new();
+        }
     };
     let Some(timestamp_ms) = parse_timestamp_ms(Some(&timestamp)) else {
         return Vec::new();
@@ -366,19 +324,19 @@ pub fn parse_pi_record(
         return Vec::new();
     }
     vec![UsageRecord {
-        provider: usage_provider.to_string(),
-        timestamp_ms,
+        provider: usage_provider,
+        timestamp_ms: timestamp_ms as f64,
         model: model.clone(),
         rate_model,
         session_id: state.session_id.clone(),
         totals,
         cache_creation_1h_tokens: None,
         reported_cost_usd,
-        speed: "standard".to_string(),
+        speed: UsageSpeed::Standard,
         unresolved_service_tier_turn_id: None,
         // Forks preserve IDs/timestamps; short random IDs need timestamp/model to avoid cross-session collisions.
         dedupe_key: Some(
-            serde_json::to_string(&json!([usage_provider, id, timestamp, model]))
+            serde_json::to_string(&json!([usage_provider.as_str(), id, timestamp, model]))
                 .unwrap_or_default(),
         ),
     }]
@@ -388,15 +346,15 @@ pub fn parse_pi_record(
 /// as data; parsing runs over decoded JSON values or raw JSONL lines.
 #[derive(Debug, Clone)]
 pub struct PiUsageFormat {
-    pub usage_provider: String,
+    pub usage_provider: UsageProviderKind,
     pub select_fields: Value,
     pub usage_markers: Vec<String>,
 }
 
 impl PiUsageFormat {
-    pub fn new(usage_provider: &str) -> Self {
+    pub fn new(usage_provider: UsageProviderKind) -> Self {
         Self {
-            usage_provider: usage_provider.to_string(),
+            usage_provider,
             select_fields: json!({
                 "type": true,
                 "id": true,
@@ -415,18 +373,18 @@ impl PiUsageFormat {
         let Ok(parsed) = serde_json::from_str::<Value>(line) else {
             return Vec::new();
         };
-        parse_pi_record(&self.usage_provider, &parsed, state)
+        parse_pi_record(self.usage_provider, &parsed, state)
     }
 
     /// `parseProjected` (line 134).
     pub fn parse_projected(&self, projected: &Value, state: &mut PiScanState) -> Vec<UsageRecord> {
-        parse_pi_record(&self.usage_provider, projected, state)
+        parse_pi_record(self.usage_provider, projected, state)
     }
 }
 
 /// `piUsageFormat` (lines 139–140): the stock Pi format.
 pub fn pi_usage_format() -> PiUsageFormat {
-    PiUsageFormat::new("pi")
+    PiUsageFormat::new(UsageProviderKind::Pi)
 }
 
 /// `piHome` (lines 196–202): the instance's HOME (USERPROFILE on Windows), else the host's.
@@ -442,29 +400,19 @@ pub fn pi_home(environment: &HashMap<String, String>, host_home: &str, platform:
         .unwrap_or_else(|| host_home.to_string())
 }
 
-/// `expandHomePath` (`@ortres/provider-core/server/pathExpansion`): `~` and
-/// `~/…` (and `~\…` on Windows) expand against `home`.
-pub fn expand_home_path(path: &str, home: &str) -> String {
-    if path == "~" {
-        return home.to_string();
+/// `path.resolve`: absolute, with `.` and `..` removed without reading links.
+fn resolve_path(path: &Path, cwd: &Path) -> PathBuf {
+    let mut resolved = PathBuf::new();
+    for component in cwd.join(path).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            other => resolved.push(other),
+        }
     }
-    if let Some(rest) = path.strip_prefix("~/") {
-        return format!("{}/{rest}", home.trim_end_matches(['/', '\\']));
-    }
-    if let Some(rest) = path.strip_prefix("~\\") {
-        return format!("{}\\{rest}", home.trim_end_matches(['/', '\\']));
-    }
-    path.to_string()
-}
-
-/// Resolve like Node `path.resolve` (absolute paths normalize in place;
-/// relative ones anchor at `cwd`).
-pub fn resolve_path(path: &Path, cwd: &Path) -> PathBuf {
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        cwd.join(path)
-    }
+    resolved
 }
 
 /// `resolvePiSessionsDir` (lines 205–218).
@@ -474,8 +422,6 @@ pub fn resolve_pi_sessions_dir(
     cwd: &Path,
     default_agent_dir_segments: &[&str],
 ) -> PathBuf {
-    let session = cwd.to_path_buf();
-    let _ = session;
     let trimmed = |name: &str| {
         environment
             .get(name)
@@ -540,9 +486,8 @@ pub fn pi_usage_directories(
         let launch_dir = expand_home_path(&session_dir_arg, &launch_home);
         let launch_path = Path::new(&launch_dir);
         // --session-dir moves only T3-launched sessions; terminal sessions stay in the agent's own directory.
-        // Node win32 `path.isAbsolute("/x")` is true (rooted); match that here.
-        let rooted = launch_dir.starts_with('/') || launch_dir.starts_with('\\');
-        if launch_path.is_absolute() || rooted {
+        // `path.isAbsolute` also accepts a rooted path without a drive on Windows.
+        if launch_path.has_root() {
             dirs.push(resolve_path(launch_path, cwd));
         }
     }
@@ -558,7 +503,7 @@ pub fn pi_usage_directories(
 /// `piUsageReader` (lines 177–180): the stock Pi reader descriptor.
 #[derive(Debug, Clone)]
 pub struct PiUsageReader {
-    pub provider: String,
+    pub provider: UsageProviderKind,
     pub format: PiUsageFormat,
     pub default_agent_dir_segments: Vec<String>,
 }
@@ -574,14 +519,13 @@ impl PiUsageReader {
 }
 
 /// `makePiUsageReader` (lines 142–175).
-pub fn make_pi_usage_reader(provider: &str, default_agent_dir_segments: &[&str]) -> PiUsageReader {
+pub fn make_pi_usage_reader(
+    provider: UsageProviderKind,
+    default_agent_dir_segments: &[&str],
+) -> PiUsageReader {
     PiUsageReader {
-        provider: provider.to_string(),
-        format: if provider == "pi" {
-            pi_usage_format()
-        } else {
-            PiUsageFormat::new(provider)
-        },
+        provider,
+        format: PiUsageFormat::new(provider),
         default_agent_dir_segments: default_agent_dir_segments
             .iter()
             .map(|segment| segment.to_string())
@@ -591,7 +535,7 @@ pub fn make_pi_usage_reader(provider: &str, default_agent_dir_segments: &[&str])
 
 /// `piUsageReader` (lines 177–180).
 pub fn pi_usage_reader() -> PiUsageReader {
-    make_pi_usage_reader("pi", &[".pi", "agent"])
+    make_pi_usage_reader(UsageProviderKind::Pi, &[".pi", "agent"])
 }
 
 #[cfg(test)]
@@ -628,7 +572,7 @@ mod tests {
     fn session_and_assistant_records() {
         let mut state = PiScanState::default();
         let session = json!({"type": "session", "id": "sess-1"});
-        assert!(parse_pi_record("pi", &session, &mut state).is_empty());
+        assert!(parse_pi_record(UsageProviderKind::Pi, &session, &mut state).is_empty());
         assert_eq!(state.session_id, "sess-1");
 
         let assistant = json!({
@@ -643,31 +587,49 @@ mod tests {
                 "usage": {"input": 100, "output": 50, "cacheRead": 20, "cacheWrite": 5, "reasoning": 10, "cost": {"total": 0.001}},
             },
         });
-        let records = parse_pi_record("pi", &assistant, &mut state);
+        let records = parse_pi_record(UsageProviderKind::Pi, &assistant, &mut state);
         assert_eq!(records.len(), 1);
         let record = &records[0];
-        assert_eq!(record.provider, "pi");
-        assert_eq!(record.timestamp_ms, 1_767_225_630_000);
+        assert_eq!(record.provider, UsageProviderKind::Pi);
+        assert_eq!(record.timestamp_ms, 1_767_225_630_000.0);
         assert_eq!(record.model, "anthropic/claude-resp");
         assert_eq!(record.rate_model.as_deref(), Some("claude-resp"));
         assert_eq!(record.session_id, "sess-1");
-        assert_eq!(record.totals.reasioning_tokens(), 10);
         assert_eq!(record.totals.output_tokens, 50);
         assert_eq!(record.totals.reasoning_tokens, 10);
         assert_eq!(record.reported_cost_usd, Some(0.001));
-        assert_eq!(record.speed, "standard");
-        assert!(record.dedupe_key.as_deref().expect("key").contains("m1"));
-        let _ = record.dedupe_key.as_ref().expect("key");
+        assert_eq!(record.speed, UsageSpeed::Standard);
+        assert_eq!(
+            record.dedupe_key.as_deref(),
+            Some(r#"["pi","m1","2026-01-01T00:00:30Z","anthropic/claude-resp"]"#)
+        );
     }
 
-    trait ReasioningTokens {
-        fn reasioning_tokens(&self) -> i64;
-    }
-
-    impl ReasioningTokens for UsageTokenTotals {
-        fn reasioning_tokens(&self) -> i64 {
-            self.reasoning_tokens
-        }
+    // TS: the Entry schema rejects the whole record, so nothing falls back.
+    #[test]
+    fn records_with_invalid_optional_fields_are_dropped() {
+        let entry = |response_model: Value, cost: Value| {
+            json!({
+                "id": "m1",
+                "timestamp": "2026-01-01T00:00:30Z",
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "provider": "p",
+                    "model": "m",
+                    "responseModel": response_model,
+                    "usage": {"input": 1, "cost": cost},
+                },
+            })
+        };
+        let count = |entry: Value| {
+            parse_pi_record(UsageProviderKind::Pi, &entry, &mut PiScanState::default()).len()
+        };
+        assert_eq!(count(entry(json!("r"), json!({"total": "free"}))), 1);
+        assert_eq!(count(entry(json!(""), json!({"total": 1}))), 0);
+        assert_eq!(count(entry(json!(null), json!({"total": 1}))), 0);
+        assert_eq!(count(entry(json!("r"), json!({}))), 0);
+        assert_eq!(count(entry(json!("r"), json!(null))), 0);
     }
 
     // TS: toolResult/usage/compaction attribution + zero filtering.
@@ -682,7 +644,7 @@ mod tests {
             "type": "message",
             "message": {"role": "toolResult", "usage": {"output": 12}},
         });
-        let records = parse_pi_record("pi", &tool_result, &mut state);
+        let records = parse_pi_record(UsageProviderKind::Pi, &tool_result, &mut state);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].model, "Tools/summaries");
         assert_eq!(records[0].rate_model, None);
@@ -696,7 +658,7 @@ mod tests {
             "model": "gpt-x",
             "usage": {"input": 3, "output": 4},
         });
-        let records = parse_pi_record("omp", &usage_entry, &mut state);
+        let records = parse_pi_record(UsageProviderKind::Omp, &usage_entry, &mut state);
         assert_eq!(records[0].model, "openai/gpt-x");
         assert_eq!(records[0].rate_model.as_deref(), Some("gpt-x"));
 
@@ -706,7 +668,7 @@ mod tests {
             "type": "compaction",
             "usage": {"input": 9},
         });
-        let records = parse_pi_record("pi", &compaction, &mut state);
+        let records = parse_pi_record(UsageProviderKind::Pi, &compaction, &mut state);
         assert_eq!(records[0].model, "Tools/summaries");
 
         // Zero tokens + no positive cost are dropped.
@@ -718,7 +680,7 @@ mod tests {
             "model": "m",
             "usage": {"input": 0, "output": 0},
         });
-        assert!(parse_pi_record("pi", &zero, &mut state).is_empty());
+        assert!(parse_pi_record(UsageProviderKind::Pi, &zero, &mut state).is_empty());
         // Positive cost alone keeps the record.
         let cost_only = json!({
             "id": "z2",
@@ -728,7 +690,10 @@ mod tests {
             "model": "m",
             "usage": {"cost": {"total": 0.5}},
         });
-        assert_eq!(parse_pi_record("pi", &cost_only, &mut state).len(), 1);
+        assert_eq!(
+            parse_pi_record(UsageProviderKind::Pi, &cost_only, &mut state).len(),
+            1
+        );
         // Bad timestamp drops.
         let bad_ts = json!({
             "id": "z3",
@@ -738,7 +703,7 @@ mod tests {
             "model": "m",
             "usage": {"input": 1},
         });
-        assert!(parse_pi_record("pi", &bad_ts, &mut state).is_empty());
+        assert!(parse_pi_record(UsageProviderKind::Pi, &bad_ts, &mut state).is_empty());
         // Reasoning clamps to output.
         let reasoning = json!({
             "id": "r1",
@@ -748,7 +713,7 @@ mod tests {
             "model": "m",
             "usage": {"output": 5, "reasoning": 99},
         });
-        let records = parse_pi_record("pi", &reasoning, &mut state);
+        let records = parse_pi_record(UsageProviderKind::Pi, &reasoning, &mut state);
         assert_eq!(records[0].totals.reasoning_tokens, 5);
     }
 
@@ -795,6 +760,14 @@ mod tests {
         assert_eq!(
             resolve_pi_sessions_dir(&with_session, "/home/u", cwd, &[".pi", "agent"]),
             PathBuf::from("/home/u/my-sessions")
+        );
+        let dotted: HashMap<String, String> = HashMap::from([(
+            "PI_CODING_AGENT_SESSION_DIR".to_string(),
+            " ./a/../sessions/ ".to_string(),
+        )]);
+        assert_eq!(
+            resolve_pi_sessions_dir(&dotted, "/home/u", cwd, &[".pi", "agent"]),
+            PathBuf::from("/work/sessions")
         );
         let with_agent: HashMap<String, String> =
             HashMap::from([("PI_CODING_AGENT_DIR".to_string(), "/data/pi".to_string())]);
@@ -867,6 +840,6 @@ mod tests {
         assert_eq!(reader.rate_model("anthropic/claude"), "claude");
         assert_eq!(reader.rate_model("a/b/c"), "b/c");
         assert_eq!(reader.rate_model("noslash"), "noslash");
-        assert_eq!(reader.provider, "pi");
+        assert_eq!(reader.provider, UsageProviderKind::Pi);
     }
 }

@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
+use crate::adapter_event::OrchestrationV2ProviderRetry;
 use crate::provider_adapter_error::ProviderAdapterV2Error;
 use crate::provider_adapter_input::ProviderAdapterV2TurnInput;
 use crate::provider_core::server_provider_continuation_requests::ProviderContinuationRequest;
-use crate::provider_core::server_provider_event_loggers::EventNdjsonLogger;
 
 /// `MuseSessionMcpServer`; `mode` is always `optional`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -162,16 +162,74 @@ pub struct MuseSettings {
 /// `Effect.Effect<ReadonlyArray<ServerProviderModel>>`.
 pub type MuseModelCatalogFn = Arc<dyn Fn() -> BoxFuture<'static, Vec<Value>> + Send + Sync>;
 
-/// `typeof createMuseSdkHost`.
+/// `ProcessExit` from `@muse-code/sdk`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MuseProcessExit {
+    pub code: Option<i64>,
+    pub signal: Option<String>,
+}
+
+/// An error a Muse RPC rejected with. `kind` is set for the SDK's `MspError`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MuseRpcError {
+    pub message: String,
+    pub code: Option<i64>,
+    pub kind: Option<String>,
+}
+
+/// The third argument of the SDK connection's `command`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MuseCommandOptions {
+    pub max_attempts: Option<u32>,
+    pub command_id: Option<String>,
+}
+
+pub type MuseRpcFuture = BoxFuture<'static, Result<Value, MuseRpcError>>;
+
+/// Called with a notification's method and params.
+pub type MuseNotificationHandler = Box<dyn Fn(String, Value) + Send + Sync>;
+
+/// Called with the error's message.
+pub type MuseProtocolErrorHandler = Box<dyn Fn(String) + Send + Sync>;
+
+/// Called with a server request's method; an `Err` is the message the request is rejected with.
+pub type MuseServerRequestHandler = Box<dyn Fn(&str) -> Result<Value, String> + Send + Sync>;
+
+/// `MuseSdkHost` with its `@muse-code/sdk` connection. The SDK has no Rust port, so whoever opens
+/// the process implements this. `exited` and `closed` may be called any number of times. `close`
+/// is spawned as its own task, so it always runs to its end.
+pub trait MuseHost: Send + Sync {
+    fn mint_command_id(&self) -> String;
+    fn command(&self, method: &str, params: Value, options: MuseCommandOptions) -> MuseRpcFuture;
+    fn request(&self, method: &str, params: Value) -> MuseRpcFuture;
+    fn on_notification(&self, handler: MuseNotificationHandler);
+    fn on_protocol_error(&self, handler: MuseProtocolErrorHandler);
+    fn on_server_request(&self, handler: MuseServerRequestHandler);
+    fn closed(&self) -> BoxFuture<'static, ()>;
+    /// `initializeResult.grantedCapabilities`.
+    fn granted_capabilities(&self) -> Vec<String>;
+    fn exited(&self) -> BoxFuture<'static, MuseProcessExit>;
+    fn stderr_tail(&self) -> Vec<String>;
+    fn close(&self) -> BoxFuture<'static, Result<(), String>>;
+}
+
+/// `MuseSdkHostOptions["onProcessExit"]`: must be called on the raw process exit, even while the
+/// host is still starting.
+pub type OnMuseProcessExit = Arc<dyn Fn(MuseProcessExit) + Send + Sync>;
+
+/// `createMuseSdkHostEffect` with its `createHost`: resolves the launch and starts the host.
 pub type CreateMuseHostFn = Arc<
     dyn Fn(
             crate::server_sdk::MuseSdkHostOptions,
-        ) -> BoxFuture<
-            'static,
-            Result<crate::server_sdk::MuseSdkHost, crate::server_sdk::MuseSdkError>,
-        > + Send
+            OnMuseProcessExit,
+        )
+            -> BoxFuture<'static, Result<Arc<dyn MuseHost>, crate::server_sdk::MuseSdkError>>
+        + Send
         + Sync,
 >;
+
+/// `EventNdjsonLogger["write"]`: the event and the thread it belongs to.
+pub type MuseNativeEventLogFn = Arc<dyn Fn(Value, String) -> BoxFuture<'static, ()> + Send + Sync>;
 
 /// `ManagedServerProvider["applyUsageLimits"]`.
 pub type ApplyUsageLimitsFn = Arc<
@@ -193,9 +251,10 @@ pub struct MuseAdapterV2Options {
     pub settings: MuseSettings,
     pub environment: HashMap<String, String>,
     pub model_catalog: Option<MuseModelCatalogFn>,
-    pub create_host: Option<CreateMuseHostFn>,
+    /// Required: there is no Rust port of the SDK to default to.
+    pub create_host: CreateMuseHostFn,
     pub request_timeout_ms: Option<u64>,
-    pub native_event_logger: Option<EventNdjsonLogger>,
+    pub native_event_logger: Option<MuseNativeEventLogFn>,
     /// Receives every account-wide usage report, whichever session's host sent it.
     pub on_usage_limits: Option<ApplyUsageLimitsFn>,
     pub continuation_requests: Option<OfferContinuationFn>,
@@ -208,7 +267,8 @@ pub struct ActiveTurn {
     /// `OrchestrationV2ProviderTurn`.
     pub provider_turn: Value,
     pub native_id: String,
-    pub joined: HashSet<String>,
+    /// A set in insertion order.
+    pub joined: Vec<String>,
     /// `MuseItem` values by item id, in arrival order.
     pub items: Map<String, Value>,
     pub ordinals: HashMap<String, u64>,
@@ -232,8 +292,7 @@ pub struct ActiveTurn {
 pub struct MuseRetryRow {
     pub method: String,
     pub native_id: String,
-    /// `OrchestrationV2ProviderRetry`.
-    pub retry: Value,
+    pub retry: OrchestrationV2ProviderRetry,
     pub cause: String,
     pub code: Option<String>,
     pub running: bool,
@@ -259,6 +318,8 @@ pub struct MuseRequestResponse {
 /// `PendingRequest`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingRequest {
+    /// Tells this entry from a later one for the same request (object identity in the TS).
+    pub revision: u64,
     pub native: MuseNativeRequest,
     /// `OrchestrationV2RuntimeRequest`.
     pub request: Value,
@@ -333,6 +394,15 @@ pub enum ResponseAnswer {
     Many(Vec<String>),
 }
 
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod adapter_tests;
+pub mod launch_host;
+pub mod muse_schema;
+pub mod provider_turn_id;
+pub mod snapshot;
+pub mod sync_background;
+pub mod tools_with_native_rows;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
