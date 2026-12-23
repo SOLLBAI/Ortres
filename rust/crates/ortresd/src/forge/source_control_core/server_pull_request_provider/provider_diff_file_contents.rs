@@ -171,7 +171,7 @@ pub enum PullRequestReactionContent {
     Eyes,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestListFilters {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -186,6 +186,8 @@ pub struct PullRequestListFilters {
     pub excluded_labels: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

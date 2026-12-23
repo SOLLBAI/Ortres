@@ -12,4 +12,5 @@ pub mod expo_api;
 pub mod local_device_host;
 pub mod local_ssh_device_host;
 pub mod simlock_device_host;
+pub mod ssh_device_host;
 pub mod ssh_device_script;

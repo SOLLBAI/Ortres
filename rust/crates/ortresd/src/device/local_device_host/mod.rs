@@ -1,17 +1,21 @@
 #![allow(dead_code)]
 
 //! Port of `apps/server/src/device/LocalDeviceHost.ts` lines 1–450: constants, state files, the
-//! Android SDK probe and the hub's environment. `make` runs past these lines and is not here.
+//! Android SDK probe and the hub's environment. `make` is in `scope`.
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use futures::future::BoxFuture;
 use ortres_shared::js_text::js_trim;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use tokio::task::JoinSet;
 
 use crate::device::device_host::AgentDeviceEndpoint;
 use crate::device::eas_device_host::DevicePlatform;
+use crate::process_runner::ChildProcessHandle;
 
 pub const HUB_READY_TIMEOUT_MS: u64 = 30_000;
 pub const HUB_TOKEN_PATTERN: &str = r"(?-u:\b)token=([0-9A-Za-z_.~-]+)";
@@ -21,7 +25,7 @@ pub const HUB_RESTART_STABLE_UPTIME_MS: u64 = 60_000;
 pub const HUB_RESTART_MAX_DELAY_MS: u64 = 30_000;
 
 /// `Schema.optional`: the key may be missing but not `null`.
-fn not_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(crate) fn not_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
@@ -86,10 +90,92 @@ pub fn decode_agent_device_failure(contents: &str) -> Option<AgentDeviceFailure>
     serde_json::from_str(contents).ok()
 }
 
-/// `HubProcess`. The child is spawned with `kill_on_drop`, which stands for `scope`.
+/// The hub's `child` and `scope`: dropping the last clone, or closing it, ends the process.
+#[derive(Clone)]
+pub struct HubChild {
+    pub pid: Option<u32>,
+    open: Arc<Mutex<Option<OpenHubChild>>>,
+}
+
+struct OpenHubChild {
+    child: Arc<dyn ChildProcessHandle>,
+    /// `observeHubOutput`, which ends with the scope.
+    _observer: JoinSet<()>,
+}
+
+impl HubChild {
+    pub fn new(child: Arc<dyn ChildProcessHandle>, observer: JoinSet<()>) -> Self {
+        Self {
+            pid: child.pid(),
+            open: Arc::new(Mutex::new(Some(OpenHubChild {
+                child,
+                _observer: observer,
+            }))),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|open| open.child.is_running())
+    }
+
+    /// Ends the process and waits for its exit.
+    pub async fn close(&self) {
+        let open = self
+            .open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(open) = open {
+            let exited = open.child.exit_code();
+            drop(open);
+            let _ = exited.await;
+        }
+    }
+
+    /// Ends when the process does, without keeping it running.
+    pub fn exited(&self) -> BoxFuture<'static, ()> {
+        let exited = self
+            .open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|open| open.child.exit_code());
+        Box::pin(async move {
+            if let Some(exited) = exited {
+                let _ = exited.await;
+            }
+        })
+    }
+
+    pub fn downgrade(&self) -> HubChildRef {
+        HubChildRef {
+            pid: self.pid,
+            open: Arc::downgrade(&self.open),
+        }
+    }
+}
+
+/// Names a hub's process without keeping it running.
+pub struct HubChildRef {
+    pub pid: Option<u32>,
+    open: Weak<Mutex<Option<OpenHubChild>>>,
+}
+
+impl HubChildRef {
+    pub fn is(&self, child: &HubChild) -> bool {
+        std::ptr::eq(self.open.as_ptr(), Arc::as_ptr(&child.open))
+    }
+}
+
+/// `HubProcess`.
+#[derive(Clone)]
 pub struct HubProcess {
     pub node_path: String,
-    pub child: tokio::process::Child,
+    pub child: HubChild,
     pub origin: String,
     pub token: String,
     pub started_at_millis: i64,
@@ -98,6 +184,7 @@ pub struct HubProcess {
 }
 
 /// `RunningHost`.
+#[derive(Clone)]
 pub struct RunningHost {
     pub hub: HubProcess,
     pub agent_device: Option<AgentDeviceEndpoint>,
@@ -318,7 +405,7 @@ pub async fn hub_environment<F, Fut>(
     platform: &str,
     uid: Option<u32>,
     run_help: F,
-    runtime_dir_is_owned: &dyn Fn(&str, u32) -> bool,
+    runtime_dir_is_owned: &(dyn Fn(&str, u32) -> bool + Sync),
 ) -> HashMap<String, String>
 where
     F: Fn(String, String, HashMap<String, String>) -> Fut,
@@ -385,6 +472,7 @@ pub fn hub_platform_arguments(host_platform: &str) -> &'static [&'static str] {
     }
 }
 
+pub mod scope;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
@@ -535,6 +623,43 @@ mod tests {
             });
             assert_eq!(reason, None);
         }
+    }
+
+    #[tokio::test]
+    async fn recovers_an_owned_runtime_directory_without_overriding_explicit_ones() {
+        let recovered = Some("/run/user/1000");
+        let custom = Some("/custom/runtime");
+        // (platform, uid, XDG_RUNTIME_DIR, is a directory, its owner, expected)
+        let cases = [
+            ("linux", Some(1000), None, true, 1000, recovered),
+            ("linux", Some(1000), custom, true, 1000, custom),
+            ("linux", Some(1000), Some(""), true, 1000, Some("")),
+            ("linux", Some(1000), None, true, 1001, None),
+            ("linux", Some(1000), None, false, 1000, None),
+            ("linux", None, None, true, 1000, None),
+            ("darwin", Some(1000), None, true, 1000, None),
+            ("win32", Some(1000), None, true, 1000, None),
+        ];
+        for (platform, uid, runtime_dir, is_directory, owner, expected) in cases {
+            let mut environment = map(&[("PATH", "/usr/bin")]);
+            if let Some(runtime_dir) = runtime_dir {
+                environment.insert("XDG_RUNTIME_DIR".to_string(), runtime_dir.to_string());
+            }
+            let is_owned = |path: &str, uid: u32| {
+                assert_eq!(path, "/run/user/1000");
+                is_directory && owner == uid
+            };
+            let no_help = |_, _, _| async { None };
+            let env = hub_environment(&environment, platform, uid, no_help, &is_owned).await;
+            assert_eq!(env.get("XDG_RUNTIME_DIR").map(String::as_str), expected);
+            assert_eq!(env["PATH"], "/usr/bin");
+            assert_eq!(env["FORCE_COLOR"], "0");
+            assert_eq!(env["NO_COLOR"], "1");
+        }
+        let no_help = |_, _, _| async { None };
+        let missing =
+            hub_environment(&HashMap::new(), "linux", Some(1000), no_help, &|_, _| false).await;
+        assert!(!missing.contains_key("XDG_RUNTIME_DIR"));
     }
 
     #[tokio::test]

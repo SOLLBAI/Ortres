@@ -142,6 +142,7 @@ impl ChildProcessSpawner for NodeChildProcessSpawner {
             let (exit, exited) = watch::channel(None);
             let (release, released) = oneshot::channel();
             let handle = NodeChildProcessHandle {
+                pid: child.id(),
                 command: Arc::from(command),
                 args: Arc::from(args),
                 stdin: Arc::new(tokio::sync::Mutex::new(child.stdin.take())),
@@ -351,6 +352,7 @@ async fn kill_group(pid: Option<u32>, signal: &str) -> bool {
 }
 
 struct NodeChildProcessHandle {
+    pid: Option<u32>,
     command: Arc<str>,
     args: Arc<[String]>,
     stdin: Arc<tokio::sync::Mutex<Option<ChildStdin>>>,
@@ -416,6 +418,14 @@ impl ChildProcessHandle for NodeChildProcessHandle {
                 .await
                 .map_err(|error| to_platform_error("fromWritable(stdin)", &error, &command, &args))
         })
+    }
+
+    fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
+    fn is_running(&self) -> bool {
+        self.exited.borrow().is_none()
     }
 
     fn exit_code(&self) -> BoxFuture<'static, Result<i32, Value>> {

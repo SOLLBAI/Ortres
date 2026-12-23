@@ -542,6 +542,7 @@ pub fn to_viewer_permissions(
 /// `GitHubIssueDetail` adds the same fields to a summary as the tracker contract does.
 pub type GitHubIssueDetail = TrackerIssueDetail;
 
+pub mod to_issue_detail;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

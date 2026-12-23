@@ -157,7 +157,7 @@ fn cause_value(error: &std::io::Error) -> Value {
     json!({ "message": error.to_string() })
 }
 
-fn output_value(output: &ProcessRunOutput) -> Value {
+pub(crate) fn output_value(output: &ProcessRunOutput) -> Value {
     json!({
         "code": output.code,
         "stdout": output.stdout,
@@ -170,7 +170,7 @@ fn output_value(output: &ProcessRunOutput) -> Value {
     })
 }
 
-fn run_error_value(error: &ProcessRunError) -> Value {
+pub(crate) fn run_error_value(error: &ProcessRunError) -> Value {
     let tag = match error {
         ProcessRunError::ProcessSpawnError(_) => "ProcessSpawnError",
         ProcessRunError::ProcessStdinError(_) => "ProcessStdinError",

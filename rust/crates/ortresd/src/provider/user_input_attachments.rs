@@ -173,7 +173,10 @@ fn resolve_attachment_relative_path(attachments_dir: &str, relative_path: &str) 
 }
 
 /// `resolveAttachmentPath` from `attachmentStore.ts`.
-fn resolve_attachment_path(attachments_dir: &str, attachment: &ChatAttachment) -> Option<String> {
+pub(crate) fn resolve_attachment_path(
+    attachments_dir: &str,
+    attachment: &ChatAttachment,
+) -> Option<String> {
     let relative_path = attachment_relative_path(attachment)?;
     resolve_attachment_relative_path(attachments_dir, &relative_path)
 }

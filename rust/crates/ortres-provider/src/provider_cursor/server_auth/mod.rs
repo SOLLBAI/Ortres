@@ -13,8 +13,8 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::provider_core::server_provider_auth_flow::{
-    CredentialBinding, ProviderAuthInteraction, ProviderAuthMethod, ProviderAuthState,
-    ProviderSetupError,
+    CredentialBinding, ProviderAuthInteraction, ProviderAuthMethod, ProviderAuthMethodType,
+    ProviderAuthState, ProviderSetupError,
 };
 use crate::provider_cursor::server_sdk::{
     CursorSdkError, CursorSdkErrorKind, is_cursor_sdk_error, load_cursor_sdk,
@@ -82,7 +82,7 @@ impl AbortSignal {
 
     pub fn abort(&self) {
         self.aborted.store(true, Ordering::SeqCst);
-        let _ = self.sender.send(true);
+        self.sender.send_replace(true);
     }
 
     pub fn is_aborted(&self) -> bool {
@@ -330,7 +330,7 @@ impl Inner {
             snapshot.state.message = message;
         }
         state.snapshot = snapshot.clone();
-        let _ = state.sender.send(snapshot);
+        state.sender.send_replace(snapshot);
         Ok(())
     }
 
@@ -624,7 +624,7 @@ impl ProviderAuthController {
                 state: state.clone(),
             };
             inner_state.snapshot = snapshot.clone();
-            let _ = inner_state.sender.send(snapshot);
+            inner_state.sender.send_replace(snapshot);
         }
         let inner_arc = Arc::clone(inner);
         let flow_id = id.clone();
@@ -696,7 +696,7 @@ impl ProviderAuthController {
             snapshot.state.expires_at = None;
             snapshot.state.message = Some("Cursor sign-in was cancelled.".to_string());
             state.snapshot = snapshot.clone();
-            let _ = state.sender.send(snapshot);
+            state.sender.send_replace(snapshot);
             flow
         };
         flow.signal.abort();
@@ -788,7 +788,7 @@ impl ProviderAuthController {
             state: snapshot_state.clone(),
         };
         state.snapshot = snapshot.clone();
-        let _ = state.sender.send(snapshot);
+        state.sender.send_replace(snapshot);
         drop(state);
         match result {
             Ok(()) => Ok(snapshot_state),
@@ -828,21 +828,23 @@ fn map_state(inner: &Arc<Inner>, owner: &str, current: &Snapshot) -> ProviderAut
     state.credential_owner = "t3".to_string();
     state.methods = Some(vec![ProviderAuthMethod {
         id: "browser".to_string(),
+        account_email: None,
+        can_remove: None,
         name: "Sign in with Cursor".to_string(),
+        description: None,
+        method_type: ProviderAuthMethodType::Agent,
     }]);
-    state.interaction =
-        if state.phase == "waiting" && state.authorization_url.is_some() && state.flow_id.is_some()
-        {
-            Some(ProviderAuthInteraction {
-                id: state.flow_id.clone().unwrap_or_default(),
-                interaction_type: "browser".to_string(),
-                url: state.authorization_url.clone(),
-                requires_consent: Some(false),
-                user_code: None,
+    state.interaction = match (&state.flow_id, &state.authorization_url) {
+        (Some(id), Some(url)) if state.phase == "waiting" => {
+            Some(ProviderAuthInteraction::Browser {
+                id: id.clone(),
+                url: url.clone(),
+                requires_consent: false,
+                accepts_callback: None,
             })
-        } else {
-            None
-        };
+        }
+        _ => None,
+    };
     if current.owner.is_some() && current.owner.as_deref() != Some(owner) {
         state.interaction = None;
         state.flow_id = None;

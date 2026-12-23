@@ -76,7 +76,12 @@ pub struct OriginCliError {
 }
 
 impl OriginCliError {
-    fn new(operation: &str, cwd: &str, reason: OriginCliErrorReason, detail: &str) -> Self {
+    pub(super) fn new(
+        operation: &str,
+        cwd: &str,
+        reason: OriginCliErrorReason,
+        detail: &str,
+    ) -> Self {
         Self {
             operation: operation.to_string(),
             cwd: cwd.to_string(),
@@ -161,7 +166,7 @@ struct OriginNamespaceList {
     namespaces: Option<Vec<OriginNamespaceEntry>>,
 }
 
-fn encode_uri_component(value: &str) -> String {
+pub(super) fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {

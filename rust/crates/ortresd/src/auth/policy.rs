@@ -10,12 +10,13 @@ use crate::auth_utils::{is_remote_reachable_host, resolve_session_cookie_name};
 /// `AuthEnvironmentMaintainScope`.
 pub const AUTH_ENVIRONMENT_MAINTAIN_SCOPE: &str = "environment:maintain";
 
-/// `ServerAuthPolicy`. The contract also lists `unsafe-no-auth`, which no server resolves to.
+/// `ServerAuthPolicy`. No server resolves to `UnsafeNoAuth`; a managed policy still names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServerAuthPolicy {
     DesktopManagedLocal,
     LoopbackBrowser,
     RemoteReachable,
+    UnsafeNoAuth,
 }
 
 impl ServerAuthPolicy {
@@ -24,6 +25,7 @@ impl ServerAuthPolicy {
             Self::DesktopManagedLocal => "desktop-managed-local",
             Self::LoopbackBrowser => "loopback-browser",
             Self::RemoteReachable => "remote-reachable",
+            Self::UnsafeNoAuth => "unsafe-no-auth",
         }
     }
 }

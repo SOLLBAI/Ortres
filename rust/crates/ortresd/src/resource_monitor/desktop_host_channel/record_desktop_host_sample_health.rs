@@ -1073,6 +1073,9 @@ mod tests {
     use ortres_shared::shell::is_command_available::apply_shell_environment;
     use tokio::io::{DuplexStream, duplex};
 
+    use super::super::{
+        TlsCertificateStore, make_apply_desktop_shell_environment_snapshot, update_certificates,
+    };
     use super::*;
 
     // TS: "models a zero-byte control write as a stalled descriptor"
@@ -1529,5 +1532,199 @@ mod tests {
             Some(DesktopUpdateRemoteOutcome::ReadyToInstall)
         );
         assert_eq!(desktop.channel.desktop_updates().latest, Some(report));
+    }
+
+    /// Node's TLS store: a list with an unparseable certificate is refused as a whole.
+    #[derive(Clone, Default)]
+    struct TlsStore {
+        extra: Vec<String>,
+        default: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl TlsStore {
+        fn sorted(&self) -> Vec<String> {
+            let mut certificates = self.default.lock().unwrap().clone();
+            certificates.sort();
+            certificates
+        }
+    }
+
+    impl TlsCertificateStore for TlsStore {
+        fn get_extra_certificates(&self) -> Vec<String> {
+            self.extra.clone()
+        }
+
+        fn get_default_certificates(&self) -> Vec<String> {
+            self.default.lock().unwrap().clone()
+        }
+
+        fn set_default_certificates(&self, certificates: &[String]) -> Result<(), String> {
+            if certificates.iter().any(|pem| pem.contains("invalid")) {
+                return Err("PEM routines::bad base64 decode".to_string());
+            }
+            *self.default.lock().unwrap() = certificates.to_vec();
+            Ok(())
+        }
+    }
+
+    fn pem(body: &str) -> String {
+        format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----")
+    }
+
+    fn shell_snapshot(
+        platform: &str,
+        discovered: bool,
+        environment: &[(&str, Option<&str>)],
+    ) -> DesktopShellEnvironmentSnapshot {
+        DesktopShellEnvironmentSnapshot {
+            version: 1,
+            discovered,
+            platform: platform.to_string(),
+            environment: environment
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.map(str::to_string)))
+                .collect(),
+        }
+    }
+
+    // TS: "preserves system and bundled roots when the first snapshot withdraws overlapping extras"
+    #[test]
+    fn preserves_system_and_bundled_roots_when_the_first_snapshot_withdraws_overlapping_extras() {
+        let roots = vec![pem("bundled"), pem("shared"), pem("shared"), pem("system")];
+        let extra = vec![pem("system"), pem("bundled"), pem("shared")];
+        let tls = TlsStore {
+            default: Arc::new(Mutex::new([roots.clone(), extra.clone()].concat())),
+            extra,
+        };
+        let mut environment =
+            HashMap::from([("NODE_EXTRA_CA_CERTS".to_string(), "startup.pem".to_string())]);
+        make_apply_desktop_shell_environment_snapshot("darwin".to_string(), Box::new(tls.clone()))(
+            &mut environment,
+            &shell_snapshot("darwin", true, &[("NODE_EXTRA_CA_CERTS", None)]),
+        );
+        assert!(environment.is_empty());
+        assert_eq!(tls.sorted(), roots);
+    }
+
+    // TS: "updates live TLS trust when shell certificates arrive after startup"
+    #[test]
+    fn updates_live_tls_trust_when_shell_certificates_arrive_after_startup() {
+        const PENDING: &str = "ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING";
+        const EXTRA_CERTS: &str = "NODE_EXTRA_CA_CERTS";
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("extra-ca.pem");
+        let path = file.to_str().unwrap();
+        let (baseline, extra, replacement) = (pem("a"), pem("b"), pem("c"));
+        let tls = TlsStore {
+            extra: Vec::new(),
+            default: Arc::new(Mutex::new(vec![baseline.clone()])),
+        };
+        std::fs::write(&file, format!("{extra}\n{replacement}")).unwrap();
+        let mut environment = HashMap::from([(PENDING.to_string(), "1".to_string())]);
+        let applier = |tls: &TlsStore| {
+            make_apply_desktop_shell_environment_snapshot(
+                "darwin".to_string(),
+                Box::new(tls.clone()),
+            )
+        };
+        let mut apply = applier(&tls);
+        let message = shell_snapshot("darwin", true, &[(EXTRA_CERTS, Some(path))]);
+
+        apply(
+            &mut environment,
+            &shell_snapshot("win32", true, &[(EXTRA_CERTS, Some(path))]),
+        );
+        assert_eq!(tls.sorted(), [baseline.clone()]);
+        assert_eq!(environment.get(PENDING).map(String::as_str), Some("1"));
+
+        apply(&mut environment, &message);
+        assert_eq!(
+            tls.sorted(),
+            [baseline.clone(), extra.clone(), replacement.clone()]
+        );
+        assert_eq!(environment.get(EXTRA_CERTS).map(String::as_str), Some(path));
+        assert!(!environment.contains_key(PENDING));
+
+        std::fs::write(&file, &replacement).unwrap();
+        apply(&mut environment, &message);
+        let replaced = [baseline.clone(), replacement];
+        assert_eq!(tls.sorted(), replaced);
+
+        std::fs::write(&file, pem("invalid")).unwrap();
+        apply(&mut environment, &message);
+        assert_eq!(tls.sorted(), replaced);
+
+        std::fs::remove_file(&file).unwrap();
+        apply(&mut environment, &message);
+        assert_eq!(
+            update_certificates(&tls, std::slice::from_ref(&baseline), Some(path))
+                .unwrap_err()
+                .message(),
+            "Failed to update desktop shell TLS certificates."
+        );
+        assert_eq!(tls.sorted(), replaced);
+
+        apply(
+            &mut environment,
+            &shell_snapshot("darwin", true, &[(EXTRA_CERTS, None)]),
+        );
+        assert_eq!(tls.sorted(), [baseline]);
+        assert!(!environment.contains_key(EXTRA_CERTS));
+
+        let opaque = TlsStore::default();
+        std::fs::write(&file, &extra).unwrap();
+        applier(&opaque)(&mut environment, &message);
+        assert!(opaque.sorted().is_empty());
+        assert_eq!(environment.get(EXTRA_CERTS).map(String::as_str), Some(path));
+    }
+
+    // TS: "applies platform=$platform discovered=$discovered with pending=$pending"
+    #[test]
+    fn applies_a_snapshot_by_platform_and_discovery() {
+        let variables = |entries: &[(&str, &str)]| -> HashMap<String, String> {
+            entries
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect()
+        };
+        for (platform, discovered, applied, pending) in [
+            ("darwin", true, true, false),
+            ("win32", true, false, true),
+            ("darwin", false, true, true),
+        ] {
+            let mut environment = variables(&[
+                ("PATH", "/old/bin"),
+                ("JAVA_HOME", "/old/java"),
+                ("UNRELATED", "keep"),
+                ("ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING", "1"),
+            ]);
+            make_apply_desktop_shell_environment_snapshot(
+                "darwin".to_string(),
+                Box::new(TlsStore::default()),
+            )(
+                &mut environment,
+                &shell_snapshot(
+                    platform,
+                    discovered,
+                    &[("PATH", Some("/fresh/bin")), ("JAVA_HOME", None)],
+                ),
+            );
+            let mut expected = variables(&[("UNRELATED", "keep")]);
+            if applied {
+                expected.extend(variables(&[("PATH", "/fresh/bin")]));
+            } else {
+                expected.extend(variables(&[
+                    ("PATH", "/old/bin"),
+                    ("JAVA_HOME", "/old/java"),
+                ]));
+            }
+            if pending {
+                expected.extend(variables(&[(
+                    "ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING",
+                    "1",
+                )]));
+            }
+            assert_eq!(environment, expected, "{platform} {discovered}");
+        }
     }
 }

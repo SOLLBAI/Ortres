@@ -3814,6 +3814,7 @@ dependencies = [
  "ortres-orchestration",
  "ortres-paths",
  "ortres-protocol",
+ "ortres-provider",
  "ortres-shared",
  "ortres-store",
  "p256",

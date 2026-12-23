@@ -144,7 +144,7 @@ pub fn decode_work_item(raw: &str) -> Result<WorkItem, DecodeFailure> {
     serde_json::from_str(raw).map_err(|error| error.to_string())
 }
 
-fn trimmed(value: Option<&str>) -> Option<String> {
+pub(crate) fn trimmed(value: Option<&str>) -> Option<String> {
     let text = value.map(js_trim).unwrap_or("");
     if text.is_empty() {
         None
@@ -153,7 +153,7 @@ fn trimmed(value: Option<&str>) -> Option<String> {
     }
 }
 
-fn encode_uri_component(value: &str) -> String {
+pub(crate) fn encode_uri_component(value: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -219,7 +219,7 @@ fn browser_url(api_url: Option<&str>, id: i64, project: Option<&str>) -> Option<
     ))
 }
 
-fn to_actor(value: Option<&IdentityValue>) -> Option<Value> {
+pub(crate) fn to_actor(value: Option<&IdentityValue>) -> Option<Value> {
     let value = value?;
     match value {
         IdentityValue::String(value) => {
@@ -238,7 +238,7 @@ fn to_actor(value: Option<&IdentityValue>) -> Option<Value> {
     }
 }
 
-fn to_issue_state(name: Option<&str>, closed: &ClosedStates) -> Value {
+pub(crate) fn to_issue_state(name: Option<&str>, closed: &ClosedStates) -> Value {
     let state = trimmed(name).unwrap_or_else(|| "New".to_owned());
     let category = if closed.contains(&state.to_lowercase()) {
         "closed"
@@ -248,7 +248,7 @@ fn to_issue_state(name: Option<&str>, closed: &ClosedStates) -> Value {
     json!({"category": category, "name": state})
 }
 
-fn to_labels(tags: Option<&str>) -> Vec<Value> {
+pub(crate) fn to_labels(tags: Option<&str>) -> Vec<Value> {
     let mut seen = HashSet::new();
     let mut labels = Vec::new();
     for tag in tags.unwrap_or("").split(';') {
@@ -263,6 +263,7 @@ fn to_labels(tags: Option<&str>) -> Vec<Value> {
 
 pub type BodyField = &'static str;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AzureDevOpsWorkItem {
     pub key: String,
     pub display_key: String,
@@ -294,6 +295,109 @@ fn body_field_of(fields: &Fields) -> BodyField {
     } else {
         "System.Description"
     }
+}
+
+/// `None` for a row this cannot place: no title, no dates, or no project to build a link from.
+fn to_work_item(raw: WorkItem, closed: &ClosedStates) -> Option<AzureDevOpsWorkItem> {
+    let fields = raw.fields.unwrap_or_default();
+    let title = trimmed(fields.system_title.as_deref())?;
+    let created_at = trimmed(fields.system_created_date.as_deref())?;
+    let updated_at =
+        trimmed(fields.system_changed_date.as_deref()).unwrap_or_else(|| created_at.clone());
+    let project = trimmed(fields.system_team_project.as_deref());
+    let url = browser_url(raw.url.as_deref(), raw.id, project.as_deref())?;
+    if raw.id <= 0 {
+        return None;
+    }
+    let body_field = body_field_of(&fields);
+    let body = if body_field == "System.Description" {
+        &fields.system_description
+    } else {
+        &fields.repro_steps
+    };
+    Some(AzureDevOpsWorkItem {
+        key: raw.id.to_string(),
+        display_key: format!("#{}", raw.id),
+        title,
+        url,
+        author: to_actor(fields.system_created_by.as_ref()),
+        state: to_issue_state(fields.system_state.as_deref(), closed),
+        created_at,
+        updated_at,
+        closed_at: trimmed(fields.closed_date.as_deref()),
+        assignees: to_actor(fields.system_assigned_to.as_ref())
+            .into_iter()
+            .collect(),
+        labels: to_labels(fields.system_tags.as_deref()),
+        comment_count: fields.system_comment_count.unwrap_or(0).max(0),
+        body: body.clone().unwrap_or_default(),
+        body_field,
+        project,
+        work_item_type: trimmed(fields.system_work_item_type.as_deref()),
+        relations: raw.relations.unwrap_or_default(),
+    })
+}
+
+/// The states a work item can be in: its own type's, in the order Azure lists them. The item's
+/// current state is always among them, even when the stock list stands in.
+pub fn work_item_states(types: &WorkItemTypes, item: &AzureDevOpsWorkItem) -> Vec<Value> {
+    let wanted = item.work_item_type.as_deref().map(str::to_lowercase);
+    let own: Vec<Value> = types
+        .iter()
+        .find(|entry| {
+            wanted.is_some()
+                && entry
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_lowercase)
+                    == wanted
+        })
+        .and_then(|entry| entry.get("states"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|state| {
+            let name = trimmed(state.get("name").and_then(Value::as_str))?;
+            let category = state.get("category").and_then(Value::as_str).unwrap_or("");
+            let category = if FINISHED_CATEGORIES.contains(category) {
+                "closed"
+            } else {
+                "open"
+            };
+            Some(json!({"category": category, "name": name}))
+        })
+        .collect();
+    let mut states = if own.is_empty() {
+        STOCK_STATES.clone()
+    } else {
+        own
+    };
+    if !states
+        .iter()
+        .any(|state| state.get("name") == item.state.get("name"))
+    {
+        states.push(item.state.clone());
+    }
+    states
+}
+
+/// The `{ count, value }` page `wit/workitemsbatch` answers; a row this cannot place is skipped.
+pub fn decode_work_items_json(
+    raw: &str,
+    closed: &ClosedStates,
+) -> Result<Vec<AzureDevOpsWorkItem>, DecodeFailure> {
+    Ok(decode_work_item_list(raw)?
+        .iter()
+        .filter_map(|entry| to_work_item(decode_work_item_entry(entry).ok()?, closed))
+        .collect())
+}
+
+/// `None` where az answered with a work item this cannot place.
+pub fn decode_work_item_json(
+    raw: &str,
+    closed: &ClosedStates,
+) -> Result<Option<AzureDevOpsWorkItem>, DecodeFailure> {
+    decode_work_item(raw).map(|item| to_work_item(item, closed))
 }
 
 #[cfg(test)]

@@ -545,6 +545,7 @@ pub fn updated_millis(pull: &ForgejoPullRequestSchema) -> Option<i64> {
     crate::iso::parse(&crate::server_pull_request_utils::to_iso_utc(updated_at))
 }
 
+pub mod unfiltered_pulls_max_age_ms;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {

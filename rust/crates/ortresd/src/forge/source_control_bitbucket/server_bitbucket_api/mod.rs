@@ -314,6 +314,10 @@ pub struct RawBitbucketRepository {
     pub mainbranch: Option<RawBitbucketMainBranch>,
 }
 
+pub mod locator;
+pub mod origin_of;
+pub mod raw_bitbucket_branching_model_schema;
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {

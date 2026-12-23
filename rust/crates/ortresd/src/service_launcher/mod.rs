@@ -4,8 +4,8 @@
 
 mod owned;
 mod resolved_database_path;
-mod restore_marker_path;
-mod service_log_path;
+pub(crate) mod restore_marker_path;
+pub(crate) mod service_log_path;
 
 use std::future::Future;
 use std::pin::Pin;

@@ -443,6 +443,7 @@ pub struct StoredBootstrapGrant {
     pub remaining_uses: RemainingUses,
 }
 
+pub mod stored_bootstrap_grant;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
