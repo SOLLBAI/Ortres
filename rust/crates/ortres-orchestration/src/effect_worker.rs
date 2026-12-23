@@ -2,8 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use futures::future::join_all;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinSet;
 
 use crate::effect_outbox::{
     EffectOutboxError, EffectOutboxV2Shape, OrchestrationEffectRequestV2,
@@ -13,6 +15,9 @@ use crate::sql_client::Clock;
 
 const MAX_ATTEMPTS: i64 = 5;
 const LIVENESS_POLL: Duration = Duration::from_secs(30);
+const SLOT_WAIT: Duration = Duration::from_secs(30);
+const DELEGATED_TASKS_STOP_TIMEOUT: Duration = Duration::from_secs(30);
+const DAEMON_SLOTS: u32 = 4;
 
 #[derive(Debug)]
 pub enum EffectExecutionError {
@@ -28,6 +33,7 @@ pub trait EffectExecutor: Send + Sync {
     ) -> BoxFuture<'_, Result<(), EffectExecutionError>>;
 }
 
+#[derive(Clone)]
 pub struct EffectWorker {
     outbox: Arc<dyn EffectOutboxV2Shape>,
     executor: Arc<dyn EffectExecutor>,
@@ -86,9 +92,22 @@ impl EffectWorker {
             return Ok(true);
         }
 
-        let execution = self
-            .executor
-            .execute(effect.clone(), effect.attempt_count < MAX_ATTEMPTS);
+        let execution = async {
+            let execute = self
+                .executor
+                .execute(effect.clone(), effect.attempt_count < MAX_ATTEMPTS);
+            if matches!(
+                effect.request,
+                OrchestrationEffectRequestV2::DelegatedTasksStop { .. }
+            ) {
+                // A hung stop would keep the thread lease and block every later effect.
+                tokio::time::timeout(DELEGATED_TASKS_STOP_TIMEOUT, execute)
+                    .await
+                    .map_err(|_| EffectExecutionError::Retry("Timed out after 30s.".to_owned()))?
+            } else {
+                execute.await
+            }
+        };
         let outcome = tokio::select! {
             biased;
             () = &mut cancelled => None,
@@ -198,33 +217,56 @@ impl EffectWorker {
         Ok(worked)
     }
 
+    pub async fn run_daemon(&self, shutdown: watch::Receiver<bool>) {
+        // Reserve a slot for turns even when title generation is slow.
+        join_all((0..DAEMON_SLOTS).map(|_| self.run(shutdown.clone(), Some(DAEMON_SLOTS - 1))))
+            .await;
+    }
+
     pub async fn run(
         &self,
         mut shutdown: watch::Receiver<bool>,
         max_running_title_generations: Option<u32>,
     ) {
-        while !*shutdown.borrow_and_update() {
-            let delay = match self.run_once(false, max_running_title_generations).await {
-                Ok(true) => {
-                    tokio::task::yield_now().await;
-                    continue;
-                }
-                Ok(false) => self.next_delay(max_running_title_generations).await,
-                Err(error) => {
-                    tracing::warn!(%error, "Orchestration effect worker failed");
-                    Duration::from_secs(1)
-                }
-            };
-            tokio::select! {
-                changed = shutdown.changed() => {
-                    if changed.is_err() {
-                        break;
+        let mut attempts = JoinSet::new();
+        tokio::select! {
+            biased;
+            _ = shutdown.wait_for(|stopping| *stopping) => {}
+            () = async {
+                loop {
+                    while let Some(result) = attempts.try_join_next() {
+                        if let Err(error) = result {
+                            tracing::warn!(%error, "Orchestration effect worker task failed");
+                        }
+                    }
+                    let (completed, result) = oneshot::channel();
+                    let worker = self.clone();
+                    attempts.spawn(async move {
+                        let outcome = worker.run_once(false, max_running_title_generations).await;
+                        if let Err(error) = &outcome {
+                            tracing::warn!(%error, "Orchestration effect worker failed");
+                        }
+                        let _ = completed.send(outcome);
+                    });
+                    let delay = match tokio::time::timeout(SLOT_WAIT, result).await {
+                        // The running row still guards its thread while this slot claims other work.
+                        Err(_) | Ok(Ok(Ok(true))) => {
+                            tokio::task::yield_now().await;
+                            continue;
+                        }
+                        Ok(Ok(Ok(false))) => {
+                            self.next_delay(max_running_title_generations).await
+                        }
+                        Ok(Ok(Err(_)) | Err(_)) => Duration::from_secs(1),
+                    };
+                    tokio::select! {
+                        () = self.outbox.await_available() => {}
+                        () = tokio::time::sleep(delay) => {}
                     }
                 }
-                () = self.outbox.await_available() => {}
-                () = tokio::time::sleep(delay) => {}
-            }
+            } => {}
         }
+        attempts.shutdown().await;
     }
 
     async fn next_delay(&self, max_running_title_generations: Option<u32>) -> Duration {
@@ -463,6 +505,115 @@ mod tests {
             .await?
             .ok_or("effect missing")?;
         assert_eq!(row.status, OrchestrationEffectStatusV2::Succeeded);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn retries_a_hung_delegated_tasks_stop() -> Result<(), Box<dyn Error>> {
+        let Storage { outbox, now, .. } = storage()?;
+        let execute =
+            Executor(|_, _| -> BoxFuture<'static, _> { Box::pin(std::future::pending()) });
+        let worker = EffectWorker::new(outbox.clone(), Arc::new(execute), "worker".to_owned(), now);
+        outbox
+            .enqueue(vec![PendingOrchestrationEffectV2 {
+                request: OrchestrationEffectRequestV2::DelegatedTasksStop { reason: None },
+                ..pending("stop")
+            }])
+            .await?;
+        let started_at = tokio::time::Instant::now();
+        assert!(
+            tokio::time::timeout(
+                DELEGATED_TASKS_STOP_TIMEOUT + Duration::from_secs(1),
+                worker.run_once(false, None)
+            )
+            .await??
+        );
+        assert!(started_at.elapsed() >= DELEGATED_TASKS_STOP_TIMEOUT);
+        let stop = outbox.get("stop".to_owned()).await?.ok_or("stop missing")?;
+        assert_eq!(stop.status, OrchestrationEffectStatusV2::Pending);
+        assert_eq!(stop.lease_owner, None);
+        assert_eq!(stop.last_error.as_deref(), Some("Timed out after 30s."));
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_effect_keeps_its_thread_lease_but_releases_the_daemon_slot()
+    -> Result<(), Box<dyn Error>> {
+        let Storage { outbox, now, .. } = storage()?;
+        let (started, mut running) = tokio::sync::mpsc::unbounded_channel();
+        let release_first = Arc::new(Notify::new());
+        let same_thread_started = Arc::new(Notify::new());
+        let other_thread_started = Arc::new(Notify::new());
+        let execute = Executor({
+            let release_first = release_first.clone();
+            let same_thread_started = same_thread_started.clone();
+            let other_thread_started = other_thread_started.clone();
+            move |effect: OrchestrationEffectV2, _| -> BoxFuture<'static, _> {
+                let started = started.clone();
+                let release_first = release_first.clone();
+                let same_thread_started = same_thread_started.clone();
+                let other_thread_started = other_thread_started.clone();
+                Box::pin(async move {
+                    match effect.id.as_str() {
+                        "first" => {
+                            let _ = started.send(());
+                            release_first.notified().await;
+                        }
+                        "same" => same_thread_started.notify_one(),
+                        "other" => other_thread_started.notify_one(),
+                        _ => {
+                            let _ = started.send(());
+                            std::future::pending().await
+                        }
+                    }
+                    Ok(())
+                })
+            }
+        });
+        let worker = EffectWorker::new(outbox.clone(), Arc::new(execute), "worker".to_owned(), now);
+        let (stop, shutdown) = watch::channel(false);
+        let mut initial = vec![pending("first")];
+        initial.extend((1..DAEMON_SLOTS).map(|index| {
+            let id = format!("blocking-{index}");
+            PendingOrchestrationEffectV2 {
+                thread_id: id.clone(),
+                ..pending(&id)
+            }
+        }));
+        outbox.enqueue(initial).await?;
+        let daemon = tokio::spawn(async move { worker.run_daemon(shutdown).await });
+        for _ in 0..DAEMON_SLOTS {
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(1), running.recv()).await?,
+                Some(())
+            );
+        }
+        let other = PendingOrchestrationEffectV2 {
+            thread_id: "another-thread".to_owned(),
+            ..pending("other")
+        };
+        outbox.enqueue(vec![pending("same"), other]).await?;
+        tokio::time::advance(SLOT_WAIT).await;
+        tokio::time::timeout(Duration::from_secs(1), other_thread_started.notified()).await?;
+        let first = outbox
+            .get("first".to_owned())
+            .await?
+            .ok_or("first missing")?;
+        let same = outbox.get("same".to_owned()).await?.ok_or("same missing")?;
+        assert_eq!(first.status, OrchestrationEffectStatusV2::Running);
+        assert_eq!(first.lease_owner.as_deref(), Some("worker"));
+        assert_eq!(same.status, OrchestrationEffectStatusV2::Pending);
+
+        release_first.notify_one();
+        tokio::time::timeout(Duration::from_secs(31), same_thread_started.notified()).await?;
+        stop.send(true)?;
+        daemon.await?;
+        let first = outbox
+            .get("first".to_owned())
+            .await?
+            .ok_or("first missing")?;
+        assert_eq!(first.status, OrchestrationEffectStatusV2::Succeeded);
+        assert_eq!(first.attempt_count, 1);
         Ok(())
     }
 }
