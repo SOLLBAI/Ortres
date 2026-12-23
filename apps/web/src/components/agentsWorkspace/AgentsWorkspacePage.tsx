@@ -93,7 +93,7 @@ import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
 import { groupActivityEvents } from "./teamActivity";
 import { conversationHeaderTabs } from "./conversationTabs";
-import { queuedTasks } from "./taskQueue";
+import { queuedTasks, queueWaits } from "./taskQueue";
 import {
   orderRowsByProject,
   otherProjectRows,
@@ -109,6 +109,7 @@ import {
   type WorkspaceAgent,
   type WorkspaceGroup,
 } from "./types";
+import { latestTakeovers } from "./teamTaskBoard";
 import type { WorkspaceTask } from "./types";
 import { teamAccessState, type ExecutionMode } from "./executionMode";
 import type { TeamWorkspace } from "./teamRuntimeRegistry";
@@ -1359,7 +1360,9 @@ function AgentsWorkspaceLayout({
                         tasks: gt("Tasks"),
                       },
                       taskBadge: isGroup
-                        ? conversationTasks.filter((task) => task.assignedBy !== undefined).length
+                        ? latestTakeovers(
+                            conversationTasks.filter((task) => task.assignedBy !== undefined),
+                          ).length
                         : conversationTasks.length,
                     })}
                   />
@@ -1559,6 +1562,15 @@ function AgentsWorkspaceLayout({
                       stoppedTaskIds={stoppedTaskIds(workspace.state)}
                       tasks={conversationTasks}
                       cards={activeGroup === null ? undefined : boardCards(state, activeGroup.id)}
+                      waits={
+                        activeGroup === null
+                          ? undefined
+                          : queueWaits(
+                              state,
+                              activeGroup.id,
+                              workspace.heldTeamIds.has(activeGroup.id),
+                            )
+                      }
                       members={members}
                       deputyName={leader?.name ?? null}
                       environmentId={project.environmentId}

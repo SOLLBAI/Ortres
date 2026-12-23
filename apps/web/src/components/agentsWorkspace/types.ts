@@ -202,6 +202,24 @@ export interface WorkspaceTask {
   readonly workSoFar?: string;
   /** Taken back to To do by the manager or the user (team_task_return): nobody is on its card. */
   readonly returned?: boolean;
+  /**
+   * Being taken back: how its card waits in To do once this task's run has really ended (see
+   * arriveReturnedCards). Until then the card stays in Working.
+   */
+  readonly returning?: {
+    /** The card's new text; left out, it keeps its own. */
+    readonly task?: string;
+    readonly pool?: ReadonlyArray<string>;
+    readonly manual?: boolean;
+    /** Its place in To do, from 1; left out, the end of the queue. */
+    readonly position?: number;
+  };
+  /** Its run was cancelled: the card rests in Working, stopped, until someone moves it. */
+  readonly cancelled?: boolean;
+  /** The card's own words, when `title` also carries the hand-off's message or earlier work. */
+  readonly cardText?: string;
+  /** What the team chat shows for this hand-off when its shared brief is already shown once. */
+  readonly chatText?: string;
   /** The agent (the deputy) that handed this task to `agentId`; absent for the user's requests. */
   readonly assignedBy?: string;
   /** How many rounds deep this task is from the user's message (the team's round limit). */

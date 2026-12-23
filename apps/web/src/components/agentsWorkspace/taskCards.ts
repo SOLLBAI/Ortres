@@ -1,6 +1,7 @@
 import { cardReference } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
+import { workSoFarText } from "./taskQueue";
 import type { AgentsWorkspaceState, TeamCard, WorkspaceTask } from "./types";
 
 /** The team a task belongs to: its member's, or the queue's while nobody has taken it. */
@@ -135,10 +136,9 @@ const waitingInQueue = (task: WorkspaceTask) =>
   task.queue !== undefined && task.status === "queued";
 
 /**
- * A card's stage from the tasks on it, oldest first, so the board follows the team chat: work
- * handed with `card #N` to a member new to the card by someone who finished it is a review
- * (Checking); handed back to someone who worked on it, it is Working again; a review that ends
- * without handing it back leaves it Done; a stopped or failed run needs the user.
+ * A card's stage from the tasks on it, oldest first. Work handed to a member new to the card by
+ * someone who finished it is a review (Checking); handed back, it is Working again; a review that
+ * ends without that leaves it Done. A cancelled run rests in Working; other stops need the user.
  */
 function taskCardStage(tasks: ReadonlyArray<WorkspaceTask>): {
   readonly stage: CardStage;
@@ -151,6 +151,7 @@ function taskCardStage(tasks: ReadonlyArray<WorkspaceTask>): {
     const last = tasks.at(-1);
     // Taken back (team_task_return): it waits in To do for someone to hand it out.
     if (last?.returned === true) return { stage: "todo" };
+    if (last?.status === "stopped" && last.cancelled === true) return { stage: "working" };
     return { stage: last?.status === "completed" ? "done" : "needs-you" };
   }
   const open = tasks[openIndex]!;
@@ -218,9 +219,9 @@ export function boardCards(
   return out;
 }
 
-/** A card's own words: its first task's text, without the `card #N:` it was handed with. */
-function cardText(task: WorkspaceTask): string {
-  return task.title.replace(/^\s*card\s*#\d+\s*:?\s*/i, "").trim();
+/** A card's own words, without the `card #N:` it was handed with. */
+export function cardText(task: WorkspaceTask): string {
+  return (task.cardText ?? task.title).replace(/^\s*card\s*#\d+\s*:?\s*/i, "").trim();
 }
 
 /**
@@ -233,9 +234,13 @@ export function takePoolCards(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
   assigned: ReadonlyArray<WorkspaceTask>,
   groupId: string,
-): { readonly taken: ReadonlySet<string>; readonly assigned: ReadonlyArray<WorkspaceTask> } {
+): {
+  /** The waiting tasks that left the pool, and the hand-off that took each one's place. */
+  readonly taken: ReadonlyMap<string, string>;
+  readonly assigned: ReadonlyArray<WorkspaceTask>;
+} {
   const { tasks } = state;
-  const taken = new Set<string>();
+  const taken = new Map<string, string>();
   // Card numbers are counted per team: only this team's members' tasks are on its cards.
   const memberIds = new Set(
     state.agents.filter((agent) => agent.groupId === groupId).map((agent) => agent.id),
@@ -251,13 +256,16 @@ export function takePoolCards(
         candidate.card === number,
     );
     if (entry !== undefined) {
-      taken.add(entry.id);
+      taken.set(entry.id, task.id);
       return {
         ...task,
         // The member's own task text, read by its model: not UI copy.
-        // oxlint-disable-next-line t3code/no-untranslated-copy
-        title: `card #${number}: ${cardText(entry)}\n\n${task.title.trim()}`,
+        title: [`card #${number}: ${cardText(entry)}`, workSoFarText(entry), task.title.trim()]
+          .filter((part) => part !== "")
+          .join("\n\n"),
+        cardText: cardText(entry),
         card: number,
+        ...(entry.supersedes === undefined ? {} : { supersedes: entry.supersedes }),
         ...(entry.cardParent === undefined ? {} : { cardParent: entry.cardParent }),
       };
     }
@@ -275,17 +283,17 @@ export function takePoolCards(
     ) {
       return task;
     }
-    const workSoFar = (latest.workSoFar ?? "").trim();
     return {
       ...task,
       // The member's own task text, read by its model: not UI copy.
       title: [
-        `card #${number}: ${cardText(first)}`,
-        workSoFar === "" ? "" : `Work so far (by an earlier member):\n${workSoFar}`,
+        `card #${number}: ${latest.cardText ?? cardText(first)}`,
+        workSoFarText(latest),
         task.title.trim(),
       ]
         .filter((part) => part !== "")
         .join("\n\n"),
+      cardText: latest.cardText ?? cardText(first),
       card: number,
       supersedes: latest.id,
       ...(first.cardParent === undefined ? {} : { cardParent: first.cardParent }),

@@ -208,7 +208,12 @@ import {
 } from "./workspaceSave";
 import { applyTeamCancels, type TeamCancel } from "./teamCancel";
 import { addRulesFromChat } from "./teamUserRules";
-import { TEAM_CARD_RETURNED_REASON, returnTeamCards, type TeamReturn } from "./teamReturn";
+import {
+  TEAM_CARD_RETURNED_REASON,
+  arriveReturnedCards,
+  returnTeamCards,
+  type TeamReturn,
+} from "./teamReturn";
 import type { TeamSend } from "./teamSend";
 import { withTaskCards } from "./taskCards";
 import { isTeamHeldSinceStart, startupHoldScope, teamStartupHold } from "./teamStartupHold";
@@ -237,6 +242,9 @@ function randomHex(byteLength: number): string {
 }
 
 export type InspectorTab = "chat" | "context" | "worktree" | "files" | "tasks" | "settings";
+
+/** How many times a save refused for a stale revision is merged and sent again. */
+const SAVE_CONFLICT_RETRIES = 5;
 
 /** The key of one team-and-agent wait in the reply-batching timers. */
 const batchKey = (groupId: string, agentId: string) => `${groupId}|${agentId}`;
@@ -281,7 +289,10 @@ export function useAgentsWorkspace(input: {
   const writeState = useRef(
     (update: AgentsWorkspaceState | ((current: AgentsWorkspaceState) => AgentsWorkspaceState)) => {
       // Every new task gets its board card here, wherever in the team chat it was made.
-      const next = withTaskCards(typeof update === "function" ? update(stateRef.current) : update);
+      // A card taken back goes to To do here, as soon as its run has ended for any reason.
+      const next = arriveReturnedCards(
+        withTaskCards(typeof update === "function" ? update(stateRef.current) : update),
+      );
       stateRef.current = next;
       setRenderedState(next);
     },
@@ -350,6 +361,7 @@ export function useAgentsWorkspace(input: {
   const reportBackgroundSave = useCallback((saved: WorkspaceSaveResult) => {
     if (saved.ok) {
       saveFailureReported.current = false;
+      setSaveError(null);
       return;
     }
     if (saveFailureReported.current) return;
@@ -767,6 +779,25 @@ export function useAgentsWorkspace(input: {
   const saveGeneration = useRef(0);
   /** The revision this tab last read; every save echoes it so the server can reject a stale write. */
   const serverRevision = useRef<string | null>(null);
+  /**
+   * Server reads and saves of this tab, one at a time. Side by side they share a revision, so a
+   * team whose members all start at once had its own saves refused by each other.
+   */
+  const saveLane = useRef<Promise<unknown>>(Promise.resolve());
+  const inSaveLane = useCallback(<T>(work: () => Promise<T>): Promise<T> => {
+    const run = saveLane.current.then(work);
+    saveLane.current = run.catch(() => undefined);
+    return run;
+  }, []);
+  /**
+   * The state to save once a queued save's turn comes, so an older one never lands over a newer
+   * one. A tab that moved to another project meanwhile still saves the document it queued.
+   */
+  const latestForProject = useCallback(
+    (queued: AgentsWorkspaceState) =>
+      stateRef.current.projectId === queued.projectId ? stateRef.current : queued,
+    [],
+  );
 
   /**
    * Pulls what a manager's MCP tools wrote during a turn: task plans, proposals and the workflow
@@ -777,29 +808,30 @@ export function useAgentsWorkspace(input: {
    * state, for changes made here since that the server copy does not have yet.
    */
   const refreshFromServer = useCallback(
-    async (
+    (
       reapply?: (state: AgentsWorkspaceState) => AgentsWorkspaceState,
       scopeGroupIds?: ReadonlySet<string>,
-    ) => {
-      const result = await getTeamWorkspaceRef.current({
-        environmentId: input.environmentId as never,
-        input: {
-          projectId: input.projectId as never,
-          messagesPerConversation: INITIAL_MESSAGE_PAGE,
-        },
-      });
-      if (result._tag !== "Success" || result.value.state === null) return;
-      serverRevision.current = result.value.revision ?? result.value.updatedAt ?? null;
-      const remote = parseWorkspaceState(result.value.state, input.projectId);
-      if (remote === null) return;
-      const older = result.value.olderMessages ?? [];
-      if (older.length > 0) setOlderConversations((current) => new Set([...current, ...older]));
-      writeState.current((current) => {
-        const merged = mergeTeamWorkspaceFromServer(current, remote, scopeGroupIds);
-        return reapply === undefined ? merged : reapply(merged);
-      });
-    },
-    [input.environmentId, input.projectId],
+    ) =>
+      inSaveLane(async () => {
+        const result = await getTeamWorkspaceRef.current({
+          environmentId: input.environmentId as never,
+          input: {
+            projectId: input.projectId as never,
+            messagesPerConversation: INITIAL_MESSAGE_PAGE,
+          },
+        });
+        if (result._tag !== "Success" || result.value.state === null) return;
+        const remote = parseWorkspaceState(result.value.state, input.projectId);
+        if (remote === null) return;
+        serverRevision.current = result.value.revision ?? result.value.updatedAt ?? null;
+        const older = result.value.olderMessages ?? [];
+        if (older.length > 0) setOlderConversations((current) => new Set([...current, ...older]));
+        writeState.current((current) => {
+          const merged = mergeTeamWorkspaceFromServer(current, remote, scopeGroupIds);
+          return reapply === undefined ? merged : reapply(merged);
+        });
+      }),
+    [inSaveLane, input.environmentId, input.projectId],
   );
 
   const readServerWorkspace = useCallback(async () => {
@@ -818,10 +850,9 @@ export function useAgentsWorkspace(input: {
   }, [input.environmentId, input.projectId]);
 
   /**
-   * Saves with the revision this tab last read. A stale revision means a manager tool or another
-   * tab committed first: read that copy, merge this tab's edits onto it, then retry once. A save
-   * refused because a team runs drops this tab's workflow edits for the server's, so the edits
-   * that follow (chat, results, statuses) are not refused with it for the rest of the run.
+   * A stale revision means a manager tool or another tab committed first: merge onto that copy and
+   * retry, several times as commits can land in a row. A save refused because a team runs drops
+   * this tab's workflow edits, so later chat, results and statuses are not refused with it.
    */
   const saveWorkspaceWithRevision = useCallback(
     async (stateToSave: AgentsWorkspaceState, scopeGroupIds?: ReadonlySet<string>) => {
@@ -842,8 +873,9 @@ export function useAgentsWorkspace(input: {
         serverRevision.current = result.value.revision;
         return result;
       }
-      const failure = workspaceSaveResult(result);
-      if (!failure.ok && (failure.message ?? "").includes("revision")) {
+      for (let retry = 0; retry < SAVE_CONFLICT_RETRIES; retry += 1) {
+        const failure = workspaceSaveResult(result);
+        if (failure.ok || !(failure.message ?? "").includes("revision")) break;
         const remote = await readServerWorkspace();
         if (remote === null) return result;
         saving = mergeTeamWorkspaceFromServer(saving, remote, scopeGroupIds);
@@ -924,7 +956,7 @@ export function useAgentsWorkspace(input: {
         // The server has no copy yet, so this install writes the first one (empty for a new
         // project). Only this project's document is written; another project's state never is.
         if (canOperate && stateRef.current.projectId === input.projectId) {
-          const saved = await saveWorkspaceWithRevision(stateRef.current);
+          const saved = await inSaveLane(() => saveWorkspaceWithRevision(stateRef.current));
           reportBackgroundSave(workspaceSaveResult(saved));
           if (saved._tag === "Success") localStoreRef.current.markPending(input.projectId, false);
         }
@@ -935,7 +967,7 @@ export function useAgentsWorkspace(input: {
           void localStoreRef.current.save(resolved.state);
           localStoreRef.current.markPending(input.projectId, false);
         } else if (canOperate) {
-          const saved = await saveWorkspaceWithRevision(resolved.state);
+          const saved = await inSaveLane(() => saveWorkspaceWithRevision(resolved.state));
           reportBackgroundSave(workspaceSaveResult(saved));
           if (saved._tag === "Success") localStoreRef.current.markPending(input.projectId, false);
         }
@@ -952,6 +984,7 @@ export function useAgentsWorkspace(input: {
     canOperate,
     capturePurgedMemberSessions,
     deleteExpiredSessions,
+    inSaveLane,
     initialLoad,
     input.environmentId,
     input.projectId,
@@ -964,27 +997,20 @@ export function useAgentsWorkspace(input: {
   // reloaded. While a manager's turn runs, its MCP tools write the same document, so the save
   // merges with the server's copy first instead of overwriting it.
   const persistWorkspace = useCallback(() => {
-    const snapshot = stateRef.current;
-    if (snapshot.projectId !== input.projectId) return;
-    void localStoreRef.current.save(snapshot);
+    const pending = stateRef.current;
+    if (pending.projectId !== input.projectId) return;
+    void localStoreRef.current.save(pending);
     localStoreRef.current.markPending(input.projectId, true);
     saveGeneration.current += 1;
     const generation = saveGeneration.current;
-    void (async () => {
+    void inSaveLane(async () => {
+      // A newer save waits behind this one and carries these changes too.
+      if (generation !== saveGeneration.current) return;
+      const snapshot = latestForProject(pending);
       let toSave = snapshot;
       const runningTeams = managerTurnGroupIds(snapshot);
       if (runningTeams.size > 0) {
-        const result = await getTeamWorkspaceRef.current({
-          environmentId: input.environmentId as never,
-          input: {
-            projectId: input.projectId as never,
-            messagesPerConversation: INITIAL_MESSAGE_PAGE,
-          },
-        });
-        const remote =
-          result._tag === "Success" && result.value.state !== null
-            ? parseWorkspaceState(result.value.state, input.projectId)
-            : null;
+        const remote = await readServerWorkspace();
         if (remote !== null) {
           toSave = mergeTeamWorkspaceFromServer(snapshot, remote, runningTeams);
           writeState.current((current) =>
@@ -1007,8 +1033,15 @@ export function useAgentsWorkspace(input: {
       stateRef.current = trimmed;
       writeState.current((current) => (current === latest ? trimmed : current));
       setOlderConversations((current) => new Set([...current, ...conversations]));
-    })();
-  }, [input.environmentId, input.projectId, reportBackgroundSave, saveWorkspaceWithRevision]);
+    });
+  }, [
+    inSaveLane,
+    input.projectId,
+    latestForProject,
+    readServerWorkspace,
+    reportBackgroundSave,
+    saveWorkspaceWithRevision,
+  ]);
 
   // Debounced with a max wait, so a run that keeps changing state still saves at a bounded rate,
   // and a pending save is flushed when the page is hidden or the workspace unmounts.
@@ -1092,18 +1125,21 @@ export function useAgentsWorkspace(input: {
       setSaveError(null);
       return { ok: false, message: null };
     }
-    const current = stateRef.current;
-    void localStoreRef.current.save(current);
+    void localStoreRef.current.save(stateRef.current);
     localStoreRef.current.markPending(input.projectId, true);
-    const result = await saveWorkspaceWithRevision(current);
+    let saved = stateRef.current;
+    const result = await inSaveLane(() => {
+      saved = latestForProject(saved);
+      return saveWorkspaceWithRevision(saved);
+    });
     if (result._tag === "Success") {
-      confirmedMessages.current = current.messages;
+      confirmedMessages.current = saved.messages;
       localStoreRef.current.markPending(input.projectId, false);
     }
     const outcome = workspaceSaveResult(result);
     setSaveError(outcome.ok ? null : (outcome.message ?? ""));
     return outcome;
-  }, [canOperate, input.projectId, saveWorkspaceWithRevision]);
+  }, [canOperate, inSaveLane, input.projectId, latestForProject, saveWorkspaceWithRevision]);
 
   const updateAgent = useCallback((id: string, patch: Partial<WorkspaceAgent>) => {
     const current = stateRef.current;
@@ -1159,16 +1195,20 @@ export function useAgentsWorkspace(input: {
         void localStoreRef.current.save(next);
       }
       localStoreRef.current.markPending(input.projectId, true);
-      const result = await saveWorkspaceWithRevision(next);
+      let saved = next;
+      const result = await inSaveLane(() => {
+        saved = latestForProject(saved);
+        return saveWorkspaceWithRevision(saved);
+      });
       if (result._tag === "Success") {
-        confirmedMessages.current = next.messages;
+        confirmedMessages.current = saved.messages;
         localStoreRef.current.markPending(input.projectId, false);
       }
       const outcome = workspaceSaveResult(result);
       setSaveError(outcome.ok ? null : (outcome.message ?? ""));
       return outcome;
     },
-    [canOperate, input.projectId, saveWorkspaceWithRevision],
+    [canOperate, inSaveLane, input.projectId, latestForProject, saveWorkspaceWithRevision],
   );
 
   const removeAgents = useCallback((ids: ReadonlyArray<string>) => {
@@ -1971,6 +2011,9 @@ export function useAgentsWorkspace(input: {
       handoff: { readonly fromAgentId: string; readonly taskId: string };
       depth: number;
     }): Promise<void> => {
+      const taken = stateRef.current.tasks.find((task) => task.id === input.handoff.taskId);
+      // Taken back before it was sent: its card waits in To do again.
+      if (taken?.returned === true) return;
       if (await sendGroupRequest(input)) return;
       const current = stateRef.current;
       const next = failUnstartedTask(current, {
@@ -2447,6 +2490,8 @@ export function useAgentsWorkspace(input: {
         const next = { ...current, tasks: result.tasks, updatedAt: nowIso() };
         stateRef.current = next;
         writeState.current(next);
+        // Sending a card now is the user putting a team held since the app started to work.
+        if (ops.some((op) => op.kind === "send")) releaseTeamRef.current(groupId);
         dispatchQueue(groupId);
       }
       return result.notes;
@@ -2511,6 +2556,40 @@ export function useAgentsWorkspace(input: {
   useEffect(() => {
     releaseTeamRef.current = releaseTeam;
   }, [releaseTeam]);
+
+  /** Ends a cancelled run in its session; one that cannot be reached says so in the chat. */
+  const interruptCancelledRun = useCallback(
+    async (target: { groupId: string; agentId: string; threadId: string }) => {
+      const result = await interruptThreadTurnRef.current({
+        environmentId: hookInput.environmentId as never,
+        input: { threadId: target.threadId as never, reason: TEAM_CANCEL_STOP_REASON },
+      });
+      if (result._tag !== "Failure") return;
+      writeState.current((current) => ({
+        ...current,
+        messages: {
+          ...current.messages,
+          [target.groupId]: [
+            ...(current.messages[target.groupId] ?? []),
+            {
+              id: newId(),
+              role: "system",
+              text: msg(
+                "@{name} could not be stopped, so its card stays in Working: {reason}. Press Stop on it to try again.",
+                {
+                  name: current.agents.find((agent) => agent.id === target.agentId)?.name ?? "",
+                  reason: String(squashAtomCommandFailure(result)),
+                },
+              ),
+              at: nowIso(),
+              visibility: "group",
+            },
+          ],
+        },
+      }));
+    },
+    [hookInput.environmentId],
+  );
 
   /**
    * Posts a harness session's answer to its group request. Tasks the deputy hands out in that
@@ -2825,10 +2904,7 @@ export function useAgentsWorkspace(input: {
         if (target.threadId === undefined) continue;
         const threadId = target.threadId;
         queueMicrotask(() => {
-          void interruptThreadTurnRef.current({
-            environmentId: hookInput.environmentId as never,
-            input: { threadId: threadId as never, reason: TEAM_CANCEL_STOP_REASON },
-          });
+          void interruptCancelledRun({ ...target, threadId });
         });
       }
       for (const target of cancelled.held) {
@@ -3006,6 +3082,7 @@ export function useAgentsWorkspace(input: {
       holdFollowUp,
       hookInput.canCompact,
       hookInput.environmentId,
+      interruptCancelledRun,
       hookInput.workspaceRoot,
       inboxOptions,
       isTeamHeld,
@@ -3106,10 +3183,7 @@ export function useAgentsWorkspace(input: {
       writeState.current(cancelled.state);
       for (const target of cancelled.stop) {
         if (target.threadId === undefined) continue;
-        void interruptThreadTurnRef.current({
-          environmentId: hookInput.environmentId as never,
-          input: { threadId: target.threadId as never, reason: TEAM_CANCEL_STOP_REASON },
-        });
+        void interruptCancelledRun({ ...target, threadId: target.threadId });
       }
       for (const target of cancelled.held) {
         const work = target.interrupted;
@@ -3121,7 +3195,7 @@ export function useAgentsWorkspace(input: {
         });
       }
     },
-    [hookInput.environmentId],
+    [interruptCancelledRun],
   );
 
   /**

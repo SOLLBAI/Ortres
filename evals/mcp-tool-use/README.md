@@ -115,7 +115,9 @@ This API replay measures routing and recovery decisions. Screenshots return prod
 
 ## Team workflow cases
 
-`cases/team-workflow.ndjson` covers `t3_team_workflow_apply`. Its case sets `setup.team`, which advertises the team workflow tool to a team-manager thread; other cases leave it out. It checks that a manager whose workflow carries a `%% prompt` line says the prompt changes, because the tool sets prompts as well as links.
+`cases/team-workflow.ndjson` covers `t3_team_workflow_apply`, team rules and the team board. Its cases set `setup.team`, which advertises the team workflow tool to a team-manager thread; other cases leave it out. It checks that a manager whose workflow carries a `%% prompt` line says the prompt changes, because the tool sets prompts as well as links.
+
+The board cases check that a manager takes a card back with `team_task_return` when its work is still needed, cancels only dropped work, and orders To do with `team_queue_move`.
 
 From `evals/`:
 

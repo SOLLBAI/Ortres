@@ -1721,6 +1721,7 @@ const CODEX_DIRECT_ONLY_T3_TOOLS = [
   "team_queue_edit",
   "team_queue_remove",
   "team_queue_send",
+  "team_queue_move",
   "team_rule_add",
   "team_rule_read",
 ];

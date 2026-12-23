@@ -319,6 +319,15 @@ it("the user's own message to a held team lets its queued work go out", async ()
   expect(startedTexts().some((text) => text.includes("Fix issue #1974"))).toBe(true);
 });
 
+it("sending a card now from the board lets a held team go", async () => {
+  const { screen, probe } = await heldTeam("project-held-send");
+  await using _screen = screen;
+  const key = probe.api?.state.tasks.find((task) => task.id === "task")?.queue?.key ?? "";
+  probe.api?.editTaskQueue("team", [{ kind: "send", key, to: "Member" }]);
+  await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalledTimes(1));
+  expect(startedTexts()[0]).toContain("Fix issue #1974");
+});
+
 it("resuming a member of a held team lets the team go", async () => {
   const { screen, probe } = await heldTeam("project-held-resume");
   await using _screen = screen;
@@ -1139,4 +1148,77 @@ it("a run waiting for a busy provider counts as being sent, so it is not retired
   await vi.waitFor(() => expect(team.api().isDeliveringRequest("req-member")).toBe(true));
   expect(team.requestOf("member")?.status).toBe("running");
   expect(mock.startTurn).not.toHaveBeenCalled();
+});
+
+it("members starting together save one after another, so none is refused by the tab's own saves", async () => {
+  resetTeamMocks();
+  const projectId = "project-save-lane";
+  let stored = JSON.stringify({ ...workspace("Queued", AT), projectId });
+  let revision = 1;
+  // Two tool writes land between a read and the save that follows it.
+  let toolWrites = 0;
+  const later = () => Promise.resolve();
+  mock.getTeamWorkspace.mockImplementation(async () => {
+    const value = { state: stored, revision: `rev-${revision}`, updatedAt: AT, olderMessages: [] };
+    await later();
+    return { _tag: "Success", value };
+  });
+  let refused = 0;
+  mock.saveTeamWorkspace.mockImplementation(
+    async (call: { input: { state: string; revision?: string } }) => {
+      await later();
+      if (toolWrites > 0) {
+        toolWrites -= 1;
+        revision += 1;
+      }
+      if (call.input.revision !== `rev-${revision}`) {
+        refused += 1;
+        return {
+          _tag: "Failure",
+          cause: Cause.fail(
+            new Error(
+              "The team workspace changed since this revision was read; refetch and retry. (revision)",
+            ),
+          ),
+        };
+      }
+      revision += 1;
+      stored = call.input.state;
+      return { _tag: "Success", value: { updatedAt: AT, revision: `rev-${revision}` } };
+    },
+  );
+
+  const probe: { api: ReturnType<typeof useAgentsWorkspace> | null } = { api: null };
+  function Probe() {
+    const api = useAgentsWorkspace({
+      environmentId: "env",
+      projectId,
+      workspaceRoot: "/repo",
+      isGitRepo: true,
+      gitStatusResolved: true,
+    });
+    useEffect(() => {
+      probe.api = api;
+    });
+    return null;
+  }
+  await using _screen = await render(<Probe />);
+  await vi.waitFor(() => expect(probe.api?.state.tasks[0]?.title).toBe("Queued"));
+
+  const together = await Promise.all(Array.from({ length: 11 }, () => probe.api!.saveNow()));
+  expect(together.filter((result) => !result.ok)).toEqual([]);
+  expect(refused).toBe(0);
+
+  toolWrites = 2;
+  expect((await probe.api!.saveNow()).ok).toBe(true);
+  expect(refused).toBe(2);
+
+  // A save that does fail shows the banner; the next background save that works clears it.
+  toolWrites = 100;
+  expect((await probe.api!.saveNow()).ok).toBe(false);
+  await vi.waitFor(() => expect(probe.api?.saveError).not.toBeNull());
+  toolWrites = 0;
+  probe.api!.updateAgent("member", { specialization: "Tests" });
+  await vi.waitFor(() => expect(probe.api?.saveError).toBeNull(), { timeout: 8_000 });
+  expect(stored).toContain('"specialization":"Tests"');
 });

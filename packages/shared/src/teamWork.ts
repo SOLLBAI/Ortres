@@ -7,6 +7,12 @@ export function cardReference(text: string): number | null {
   return found === undefined ? null : Number(found);
 }
 
+/** The card a queue key names (`card #12`, `#12`), or null for a key the manager made up. */
+export function cardOfKey(key: string): number | null {
+  const found = /^\s*(?:card\s*)?#(\d{1,6})\s*$/i.exec(key)?.[1];
+  return found === undefined ? null : Number(found);
+}
+
 /** The card a task is on: its number on the board, or the card its text names. */
 export function taskCardNumber(task: {
   readonly title: string;

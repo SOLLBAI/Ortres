@@ -95,6 +95,7 @@ const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (
 ) {
   const state = yield* Ref.make(JSON.stringify(initial));
   const callerThread = yield* Ref.make<ThreadId | null>(null);
+  const promised = new Map();
   const store = Layer.succeed(TeamWorkspaceService.TeamWorkspaceService, {
     get: (_input: TeamWorkspaceGetInput) =>
       Ref.get(state).pipe(
@@ -151,6 +152,7 @@ const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (
             (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof TeamToolkit.tools)[Name]>,
           ),
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(threadId)),
+          Effect.provideService(TeamHandlers.PromisedTeamCards, promised),
           Effect.provide(dependencies),
         ),
       ),
@@ -474,6 +476,84 @@ describe("team MCP tools", () => {
     }),
   );
 
+  it.effect("a new card's number is known at once and works in the same turn", () =>
+    Effect.gen(function* () {
+      const initial = doc();
+      const task = (id: string, extra: object) => ({
+        id,
+        agentId: "m",
+        title: id,
+        status: "queued" as const,
+        progress: 0,
+        startedAt: at,
+        finishedAt: null,
+        result: "",
+        ...extra,
+      });
+      const harness = yield* makeHarness({
+        ...initial,
+        groups: initial.groups.map((group) => ({ ...group, cardCount: 71 })),
+        tasks: [
+          task("waits", { card: 70, queue: { groupId: "team-1", key: "waits" } }),
+          task("held", { agentId: "w", status: "running", card: 71 }),
+        ],
+      });
+      const add = (key: string) =>
+        harness.call("team_queue_add", { tasks: [{ key, task: `Do ${key}` }] });
+      expect(
+        yield* harness.call("team_send", { message: "go", tasks: [{ card: 72, to: "Other" }] }),
+      ).toMatchObject({
+        message: expect.stringContaining("card #72 is not on"),
+      });
+      // The first number of the answer is what the team chat reads.
+      expect(yield* add("one")).toHaveProperty("message", expect.stringMatching(/^Card #72\./));
+      expect(yield* add("two")).toHaveProperty("message", expect.stringMatching(/^Card #73\./));
+      expect(yield* add("ONE")).toMatchObject({ code: "invalid_request" });
+      expect(
+        yield* harness.call("team_send", { message: "go", tasks: [{ card: 72, to: "Other" }] }),
+      ).not.toHaveProperty("code");
+      expect(yield* harness.call("team_queue_move", { cards: [73, 70] })).not.toHaveProperty(
+        "code",
+      );
+      expect(yield* harness.call("team_queue_move", { cards: [71] })).toMatchObject({
+        message: expect.stringContaining("card #71 is not waiting in To do"),
+      });
+      const context = yield* harness.call("t3_team_context", {});
+      expect(context.tasks.map((entry: { card?: number }) => entry.card)).toEqual([70, 71]);
+    }),
+  );
+
+  it.effect("a card is taken back with new text and a next member in one call", () =>
+    Effect.gen(function* () {
+      const initial = doc();
+      const harness = yield* makeHarness({
+        ...initial,
+        tasks: [4, 5].map((card) => ({
+          id: `t${card}`,
+          agentId: "w",
+          title: "Fix it",
+          status: "running" as const,
+          progress: 0,
+          startedAt: at,
+          finishedAt: null,
+          result: "",
+          card,
+        })),
+      });
+      const back = { cards: [4], reason: "wrong text", task: "Fix that", position: 1 };
+      expect(yield* harness.call("team_task_return", { ...back, to: ["Other"] })).toHaveProperty(
+        "message",
+        expect.stringContaining("stays in Working until its run has really ended"),
+      );
+      expect(yield* harness.call("team_task_return", { ...back, to: ["Nobody"] })).toMatchObject({
+        code: "invalid_request",
+      });
+      expect(yield* harness.call("team_task_return", { ...back, cards: [4, 5] })).toMatchObject({
+        code: "invalid_request",
+      });
+    }),
+  );
+
   it.effect("team_queue_add refuses a member who is not the manager", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -493,7 +573,7 @@ describe("team MCP tools", () => {
       const result = yield* harness.call("team_queue_add", {
         tasks: [{ key: "next", task: "Do the work." }],
       });
-      expect(result.message).toContain("go in the queue");
+      expect(result.message).toContain("go in To do");
     }),
   );
 

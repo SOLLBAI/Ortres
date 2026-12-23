@@ -1,3 +1,14 @@
+import {
+  DndContext,
+  type DragEndEvent,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { scopeThreadRef } from "@ortres/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@ortres/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -16,7 +27,7 @@ import {
   Undo2Icon,
   UsersIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 
 import { STATUS_PALETTE, statusDotClass } from "~/lib/statusPalette";
 import { cn } from "~/lib/utils";
@@ -37,7 +48,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { AgentAvatar } from "./WorkspaceChrome";
-import { isWaitingInQueue, orderWaiting, type QueueOp } from "./taskQueue";
+import { isWaitingInQueue, orderWaiting, type QueueOp, type QueueWait } from "./taskQueue";
 import {
   BOARD_COLUMN_LABEL,
   BOARD_COLUMNS,
@@ -103,7 +114,10 @@ export function TeamTasksPanel({
   managerId = null,
   readOnly = false,
   cards,
+  waits,
 }: {
+  /** Why a waiting card is not given out yet, by task (see queueWaits). */
+  waits?: ReadonlyMap<string, QueueWait> | undefined;
   /** The team's board cards (see boardCards): a card stands in the column the team chat moved it to. */
   cards?: ReadonlyMap<number, BoardCard> | undefined;
   /** The team's id. */
@@ -140,6 +154,8 @@ export function TeamTasksPanel({
     task.card === undefined ? undefined : cards?.get(task.card);
   const columnOf = (task: WorkspaceTask): BoardColumn => {
     const status = displayStatus(task, stoppedTaskIds);
+    // A cancelled card rests in Working until someone moves it; it asks nothing of the user.
+    if (status === "stopped" && task.cancelled === true && task.returned !== true) return "working";
     if (status === "stopped" && task.returned !== true) return "needs-you";
     return cardOf(task)?.stage ?? boardColumn(status);
   };
@@ -164,6 +180,15 @@ export function TeamTasksPanel({
   const done = assigned.filter((task) => task.status === "completed").length;
   const shown = assigned.filter((task) => memberId === null || holderOf(task) === memberId);
   const waitingForTeam = orderWaiting(assigned);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const dropCard = (event: DragEndEvent) => {
+    const at = (id: string | number | undefined) =>
+      waitingForTeam.findIndex((task) => task.id === id);
+    const moved = waitingForTeam[at(event.active.id)];
+    const to = at(event.over?.id);
+    if (moved?.queue === undefined || to === -1 || moved.id === event.over?.id) return;
+    onQueueOps?.([{ kind: "reorder", key: moved.queue.key, position: to + 1 }]);
+  };
   const names = (ids: ReadonlyArray<string> | undefined) =>
     (ids ?? []).flatMap((id) => {
       const name = byId.get(id)?.name;
@@ -193,9 +218,19 @@ export function TeamTasksPanel({
     const card = cardOf(task);
     const parent = card?.parent;
     const shownStatus = displayStatus(task, stoppedTaskIds);
+    const place = column === "todo" ? waitingForTeam.indexOf(task) : -1;
+    const resting = task.status === "stopped" && task.cancelled === true && task.returned !== true;
+    const Card = canEditQueue && place !== -1 ? SortableTaskCard : TaskCard;
     return (
-      <TaskCard
+      <Card
         key={task.id}
+        place={place === -1 ? undefined : place + 1}
+        wait={waits?.get(task.id)}
+        onRemove={
+          canEditQueue && resting && task.card !== undefined
+            ? () => onQueueOps!([{ kind: "remove", key: `card #${task.card}` }])
+            : undefined
+        }
         card={card}
         parentTitle={parent === undefined ? undefined : cards?.get(parent)?.title}
         displayStatus={shownStatus}
@@ -218,7 +253,8 @@ export function TeamTasksPanel({
           readOnly ||
           onReturnTask === undefined ||
           task.card === undefined ||
-          task.returned === true
+          task.returned === true ||
+          task.returning !== undefined
             ? undefined
             : () => onReturnTask(task)
         }
@@ -324,6 +360,9 @@ export function TeamTasksPanel({
                 onClose={() => setAdding(false)}
               />
             ) : null;
+          const list = (
+            <ul className="space-y-1.5">{visible.map((task) => renderCard(task, column))}</ul>
+          );
           return (
             <section
               key={column}
@@ -343,8 +382,22 @@ export function TeamTasksPanel({
                       {column === "checking" ? <T>Nothing to check yet</T> : <T>Nothing here</T>}
                     </p>
                   ) : null
+                ) : column === "todo" && canEditQueue ? (
+                  <DndContext
+                    sensors={sensors}
+                    collisionDetection={closestCenter}
+                    modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+                    onDragEnd={dropCard}
+                  >
+                    <SortableContext
+                      items={waitingForTeam.map((task) => task.id)}
+                      strategy={verticalListSortingStrategy}
+                    >
+                      {list}
+                    </SortableContext>
+                  </DndContext>
                 ) : (
-                  <ul className="space-y-1.5">{visible.map((task) => renderCard(task, column))}</ul>
+                  list
                 )}
                 {capped ? (
                   <button
@@ -402,7 +455,35 @@ interface QueueEditing {
   readonly onOps: (ops: ReadonlyArray<QueueOp>) => void;
 }
 
+/** A card in To do the user can drag to another place in the queue. */
+function SortableTaskCard(props: ComponentProps<typeof TaskCard>) {
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: props.task.id,
+  });
+  return (
+    <TaskCard
+      {...props}
+      frame={{
+        ref: setNodeRef,
+        style: { transform: CSS.Translate.toString(transform), transition },
+        className: cn("cursor-grab", isDragging && "relative z-10 cursor-grabbing shadow-md"),
+        onPointerDown: (event) => {
+          // Menus and dialogs opened from the card reach it through React, and text is typed in it.
+          const target = event.target as Element;
+          if (!event.currentTarget.contains(target)) return;
+          if (target.closest("button, a, input, textarea, select") !== null) return;
+          listeners?.onPointerDown?.(event);
+        },
+      }}
+    />
+  );
+}
+
 function TaskCard({
+  frame,
+  place,
+  wait,
+  onRemove,
   card,
   parentTitle,
   displayStatus: shownStatus,
@@ -419,6 +500,14 @@ function TaskCard({
   onReturn,
   queue,
 }: {
+  /** What dragging puts on the card's own element. */
+  frame?: ComponentProps<"li"> | undefined;
+  /** Its number in To do: 1 goes out next. */
+  place?: number | undefined;
+  /** Why it is not given out yet. */
+  wait?: QueueWait | undefined;
+  /** Takes a cancelled card off the board; absent where it cannot be. */
+  onRemove?: (() => void) | undefined;
   /** The board card the task stands for, when it has one. */
   card?: BoardCard | undefined;
   /** The title of the card this one is part of, such as a brief handed to several members. */
@@ -452,7 +541,8 @@ function TaskCard({
   const finished = shownStatus !== "running";
   const inlineActions = column === "needs-you";
   // Grey until someone is on it, pulsing while they work, then needs you, failed or done.
-  const tone = taskStatusTone(shownStatus);
+  const cancelled = shownStatus === "stopped" && task.cancelled === true;
+  const tone = cancelled ? "idle" : taskStatusTone(shownStatus);
   // A card reads as the work it stands for, not as its latest step ("Review card #2").
   const { issue, rest } = splitIssueNumber(card?.title ?? task.title);
   // The branch is the member's current one, so it only says something while they are on this.
@@ -463,10 +553,14 @@ function TaskCard({
   const takeBack = shownStatus !== "completed" && shownStatus !== "queued" ? onReturn : undefined;
   const hasMenu =
     queue !== undefined ||
+    onRemove !== undefined ||
     (!inlineActions && (send !== undefined || complete !== undefined || takeBack !== undefined));
   // The few words after the name: what the member holding the card is doing with it.
-  const statusWord =
-    tone === "running"
+  const statusWord = cancelled
+    ? task.status === "running"
+      ? gt("stopping")
+      : gt("stopped")
+    : tone === "running"
       ? column === "checking"
         ? gt("reviewing")
         : gt("working")
@@ -487,14 +581,28 @@ function TaskCard({
               names: excludeNames.map((name) => `@${name}`).join(", "),
             })
           : waiting.manual === true
-            ? gt("Manual")
+            ? gt("Manager assigns")
             : gt("Any member");
+  const waitText = waitingText(gt, wait);
   return (
     <li
-      className="rounded-lg border border-border bg-card px-3 py-2.5 shadow-xs"
+      {...frame}
+      className={cn(
+        "rounded-lg border border-border bg-card px-3 py-2.5 shadow-xs",
+        frame?.className,
+      )}
       data-status={shownStatus}
     >
       <div className="flex min-h-5 items-center gap-1.5 text-3xs text-muted-foreground">
+        {place === undefined ? null : (
+          <span
+            data-place={place}
+            aria-label={gt("Number {place} in To do", { place })}
+            className="me-0.5 text-xs font-semibold tabular-nums text-foreground"
+          >
+            {place}
+          </span>
+        )}
         {card === undefined ? null : <span className="font-mono">{`#${card.number}`}</span>}
         {card?.parent === undefined ? null : (
           <span className="min-w-0 truncate">
@@ -515,6 +623,7 @@ function TaskCard({
             sendLabel={gt("Send this task to {name}", { name: owner?.name ?? "" })}
             onComplete={inlineActions ? undefined : complete}
             onReturn={inlineActions ? undefined : takeBack}
+            onRemove={onRemove}
           />
         ) : null}
       </div>
@@ -530,6 +639,12 @@ function TaskCard({
         {rest}
       </p>
       <div className="mt-1 space-y-0.5 text-3xs text-muted-foreground empty:hidden">
+        {waitText === null ? null : <p>{waitText}</p>}
+        {task.returning === undefined ? null : (
+          <p>
+            <T>Goes to To do once the run has stopped</T>
+          </p>
+        )}
         {owner !== null && showBranch ? (
           <MemberBranch environmentId={environmentId} threadId={owner.threadId} />
         ) : null}
@@ -561,11 +676,7 @@ function TaskCard({
               aria-hidden
               className="size-4 shrink-0 rounded-full border border-dashed border-muted-foreground/50"
             />
-            <span className="truncate">
-              {whoMayTake === null
-                ? gt("Nobody yet")
-                : gt("Nobody yet · {who}", { who: whoMayTake })}
-            </span>
+            <span className="truncate">{whoMayTake ?? gt("Nobody yet")}</span>
           </span>
         ) : (
           <span data-assignee className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -584,11 +695,6 @@ function TaskCard({
             <T>Urgent</T>
           </span>
         ) : null}
-        {(waiting?.after ?? []).length === 0 ? null : (
-          <span className="shrink-0">
-            {gt("After {keys}", { keys: (waiting?.after ?? []).join(", ") })}
-          </span>
-        )}
         {statusWord === null ? null : (
           <span className={cn("shrink-0", STATUS_PALETTE[tone].textClass)}>{statusWord}</span>
         )}
@@ -652,6 +758,24 @@ function TaskCard({
   );
 }
 
+/** One line saying what a waiting card waits for, or null when nothing keeps it. */
+function waitingText(gt: ReturnType<typeof useGT>, wait: QueueWait | undefined): string | null {
+  if (wait === undefined) return null;
+  if (wait.kind === "after") {
+    return gt("Waiting: {tasks} must finish first", { tasks: wait.tasks.join(", ") });
+  }
+  if (wait.kind === "held") return gt("Waiting: write in the team chat to start the team");
+  const names = wait.names.join(", ");
+  switch (wait.kind) {
+    case "busy":
+      return gt("Waiting: {names} busy", { names });
+    case "paused":
+      return gt("Waiting: {names} paused", { names });
+    case "stopped":
+      return gt("Waiting: {names} stopped", { names });
+  }
+}
+
 function Folded({
   heading,
   text,
@@ -703,6 +827,7 @@ function CardMenu({
   sendLabel,
   onComplete,
   onReturn,
+  onRemove,
 }: {
   title: string;
   task: WorkspaceTask;
@@ -711,6 +836,7 @@ function CardMenu({
   sendLabel: string;
   onComplete: (() => void) | undefined;
   onReturn: (() => void) | undefined;
+  onRemove: (() => void) | undefined;
 }) {
   const gt = useGT();
   return (
@@ -741,6 +867,16 @@ function CardMenu({
             <T>Return to To do</T>
           </MenuItem>
         )}
+        {onRemove === undefined ? null : (
+          <MenuItem
+            variant="destructive"
+            aria-label={gt("Remove this card from the board")}
+            onClick={onRemove}
+          >
+            <Trash2Icon className="size-3.5" />
+            <T>Remove</T>
+          </MenuItem>
+        )}
       </MenuPopup>
     </Menu>
   );
@@ -751,13 +887,7 @@ function QueueMenuItems({ task, queue }: { task: WorkspaceTask; queue: QueueEdit
   const gt = useGT();
   const { members, onOps } = queue;
   const key = task.queue?.key ?? "";
-  const rankKey = (candidate: WorkspaceTask) =>
-    `${candidate.queue?.next === true ? 0 : 1}:${candidate.queue?.urgent === true ? 0 : 1}`;
-  // Urgent (and "next") tasks always sort first, so moving happens among peers of that rank.
-  const peers = queue.order.filter((candidate) => rankKey(candidate) === rankKey(task));
-  const index = peers.findIndex((candidate) => candidate.id === task.id);
-  const before = index > 0 ? peers[index - 1]?.queue?.key : undefined;
-  const afterNext = index >= 0 ? peers[index + 2]?.queue?.key : undefined;
+  const index = queue.order.findIndex((candidate) => candidate.id === task.id);
   const pool = task.queue?.pool?.[0];
   const excluded = task.queue?.exclude?.[0];
   const whoValue =
@@ -830,7 +960,7 @@ function QueueMenuItems({ task, queue }: { task: WorkspaceTask; queue: QueueEdit
             }}
           >
             {[
-              { value: "", label: gt("Manual (no auto)") },
+              { value: "", label: gt("Manager assigns") },
               { value: "any", label: gt("Any member") },
               ...members.map((member) => ({ value: member.id, label: `@${member.name}` })),
               ...members.map((member) => ({
@@ -849,22 +979,16 @@ function QueueMenuItems({ task, queue }: { task: WorkspaceTask; queue: QueueEdit
       <MenuSeparator />
       <MenuItem
         aria-label={gt("Move {key} up", { key })}
-        disabled={before === undefined}
-        onClick={() => onOps([{ kind: "reorder", key, before: before! }])}
+        disabled={index <= 0}
+        onClick={() => onOps([{ kind: "reorder", key, position: index }])}
       >
         <ArrowUpIcon className="size-3.5" />
         <T>Move up</T>
       </MenuItem>
       <MenuItem
         aria-label={gt("Move {key} down", { key })}
-        disabled={index < 0 || index === peers.length - 1}
-        onClick={() =>
-          onOps([
-            afterNext === undefined
-              ? { kind: "reorder", key }
-              : { kind: "reorder", key, before: afterNext },
-          ])
-        }
+        disabled={index < 0 || index === queue.order.length - 1}
+        onClick={() => onOps([{ kind: "reorder", key, position: index + 2 }])}
       >
         <ArrowDownIcon className="size-3.5" />
         <T>Move down</T>
@@ -963,7 +1087,7 @@ function QueueAddForm({
           value={memberId}
           onChange={(event) => setMemberId(event.target.value)}
         >
-          <option value="">{gt("Manual (no auto)")}</option>
+          <option value="">{gt("Manager assigns")}</option>
           <option value="any">{gt("Any member")}</option>
           {members.map((option) => (
             <option key={option.id} value={option.id}>

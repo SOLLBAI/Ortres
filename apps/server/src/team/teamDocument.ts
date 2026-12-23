@@ -14,6 +14,7 @@ import {
 import {
   memberHasWorkOut,
   memberHeldAfterFailure,
+  cardOfKey,
   cardReference,
   sameCardWork,
   sameTeamWork,
@@ -71,6 +72,8 @@ export interface TeamDocumentGroup {
   readonly rules?: ReadonlyArray<{ readonly text: string }>;
   readonly ruleFiles?: ReadonlyArray<TeamDocumentRuleFile>;
   readonly rulesFromChat?: boolean;
+  /** The highest card number the team has used. */
+  readonly cardCount?: number;
   readonly maxDelegationDepth?: number;
   /** Access level members following the team run with. */
   readonly defaultExecutionMode?: string;
@@ -236,6 +239,7 @@ function tasksOfTeam(doc: TeamDocument, groupId: string): ReadonlyArray<TeamBrie
       title: task.title,
       status: task.status,
       assigneeId: task.agentId,
+      ...(task.card === undefined ? {} : { card: task.card }),
       ...(task.parentTodoId === undefined ? {} : { parentTodoId: task.parentTodoId }),
       ...(task.queue === undefined ? {} : { queue: task.queue }),
     }));
@@ -358,6 +362,7 @@ export function buildMemberBrief(input: {
         title: task.title,
         status: task.status,
         assigneeId: task.agentId,
+        ...(task.card === undefined ? {} : { card: task.card }),
         ...(task.parentTodoId === undefined ? {} : { parentTodoId: task.parentTodoId }),
       })),
   };
@@ -881,10 +886,13 @@ export function queueKeyCheck(
   key: string,
   sendTo?: string,
 ): { readonly refusal: string | null; readonly warning: string | null } {
+  const card = cardOfKey(key);
   const sameKey = (left: string) => left.trim().toLowerCase() === key.trim().toLowerCase();
   const entries = doc.tasks.filter(
     (task) =>
-      task.queue !== undefined && task.queue.groupId === group.id && sameKey(task.queue.key),
+      task.queue !== undefined &&
+      task.queue.groupId === group.id &&
+      (card === null ? sameKey(task.queue.key) : task.card === card),
   );
   const waiting = entries.some((task) => task.status === "queued");
   if (!waiting && entries.length > 0) {
@@ -940,16 +948,113 @@ function cardTasks(
   );
 }
 
+/** Card numbers told to a manager in its turn, before the team chat has made the cards. */
+export type PromisedCards = Map<number, string>;
+
+/**
+ * Numbers the new cards of a team_queue_add call, so the manager can hand them out in the same
+ * turn. The team chat makes the cards when the turn ends, with these numbers in this order.
+ * Work that names a card already on the board (`card #5`) joins it. A key still waiting is refused.
+ */
+export function numberNewCards(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  promised: PromisedCards,
+  tasks: ReadonlyArray<{ readonly key: string; readonly task: string }>,
+): { readonly refusal: string } | { readonly refusal: null; readonly text: string } {
+  const inGroup = new Set(
+    doc.agents.filter((agent) => agent.groupId === group.id).map((agent) => agent.id),
+  );
+  const parents = Array.isArray(doc.cards)
+    ? (doc.cards as ReadonlyArray<{ readonly groupId?: unknown; readonly number?: unknown }>)
+    : [];
+  const used = [
+    group.cardCount ?? 0,
+    ...parents.flatMap((card) =>
+      card.groupId === group.id && typeof card.number === "number" ? [card.number] : [],
+    ),
+    ...doc.tasks.flatMap((task) =>
+      task.card !== undefined && (task.queue?.groupId === group.id || inGroup.has(task.agentId))
+        ? [task.card]
+        : [],
+    ),
+  ];
+  const onBoard = new Set(used);
+  for (const card of promised.keys()) if (onBoard.has(card)) promised.delete(card);
+  const keyOf = (key: string) => key.trim().toLowerCase();
+  const waiting = new Set([
+    ...doc.tasks.flatMap((task) =>
+      task.queue?.groupId === group.id && task.status === "queued" ? [keyOf(task.queue.key)] : [],
+    ),
+    ...[...promised.values()].map(keyOf),
+  ]);
+  const seen = new Set<string>();
+  const twice = tasks.find((entry) => {
+    const key = keyOf(entry.key);
+    const known = waiting.has(key) || seen.has(key);
+    seen.add(key);
+    return known;
+  });
+  if (twice !== undefined) {
+    return {
+      refusal: `Nothing was queued: a card called "${twice.key}" is already waiting in To do. Change it with team_queue_edit, or give the new work another key.`,
+    };
+  }
+  const first = Math.max(...used, ...promised.keys()) + 1;
+  const numbers = tasks.map((entry, index) => {
+    const named = cardReference(entry.task);
+    const joins = named !== null && onBoard.has(named);
+    if (!joins) promised.set(first + index, entry.key);
+    return { key: entry.key, card: joins ? named : first + index, joins };
+  });
+  const last = first + tasks.length - 1;
+  const made = numbers.filter((entry) => !entry.joins);
+  // The team chat reads the first number of this text (firstNewCard), so it stays in front.
+  const head =
+    made.length === 0
+      ? ""
+      : tasks.length === 1
+        ? `Card #${first}. `
+        : `Cards #${first} to #${last}. `;
+  return {
+    refusal: null,
+    text: `${head}${numbers
+      .map(({ key, card, joins }) => `"${key}" ${joins ? "goes on" : "is"} card #${card}`)
+      .join(", ")}.`,
+  };
+}
+
 /** Why cards a call names cannot be used: none of them may be missing from the team's board. */
 export function missingCardRefusal(
   doc: TeamDocument,
   group: TeamDocumentGroup,
   tool: string,
   cards: ReadonlyArray<number>,
+  promised: ReadonlyMap<number, string> = new Map(),
 ): string | null {
-  const missing = [...new Set(cards)].filter((card) => cardTasks(doc, group, card).length === 0);
+  const missing = [...new Set(cards)].filter(
+    (card) => !promised.has(card) && cardTasks(doc, group, card).length === 0,
+  );
   if (missing.length === 0) return null;
-  return `Nothing was sent: ${missing.map((card) => `card #${card}`).join(", ")} ${missing.length === 1 ? "is" : "are"} not on the team's board. Put the work in To do first (team_queue_add), then ${tool} it by the number your queue summary shows.`;
+  return `Nothing was sent: ${missing.map((card) => `card #${card}`).join(", ")} ${missing.length === 1 ? "is" : "are"} not on the team's board. Put the work in To do first (team_queue_add), then ${tool} it by the number that call answers with.`;
+}
+
+/** Why cards cannot be moved in To do: each must wait there, or have been queued this turn. */
+export function moveRefusal(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  cards: ReadonlyArray<number>,
+  promised: ReadonlyMap<number, string>,
+): string | null {
+  const notWaiting = [...new Set(cards)].filter(
+    (card) =>
+      !promised.has(card) &&
+      !cardTasks(doc, group, card).some(
+        (task) => task.queue !== undefined && task.status === "queued",
+      ),
+  );
+  if (notWaiting.length === 0) return null;
+  return `Nothing was moved: ${notWaiting.map((card) => `card #${card}`).join(", ")} ${notWaiting.length === 1 ? "is" : "are"} not waiting in To do. Only cards in To do have a place in the queue; take a card back from its member with team_task_return, which can also give its place.`;
 }
 
 /**
@@ -967,12 +1072,41 @@ export function returnRefusal(
   if (missing !== null) return missing;
   const inTodo = [...new Set(cards)].filter((card) => {
     const latest = cardTasks(doc, group, card).at(-1);
-    return latest === undefined || latest.queue !== undefined || latest.returned === true;
+    return (
+      latest === undefined ||
+      (latest.queue !== undefined && latest.status === "queued") ||
+      latest.returned === true
+    );
   });
   if (inTodo.length > 0) {
-    return `Nothing was returned: ${inTodo.map((card) => `card #${card}`).join(", ")} ${inTodo.length === 1 ? "is" : "are"} already in To do with nobody on it. Hand it out with team_send \`tasks\`.`;
+    return `Nothing was returned: ${inTodo.map((card) => `card #${card}`).join(", ")} ${inTodo.length === 1 ? "is" : "are"} already in To do with nobody on it. Change it with team_queue_edit, or hand it out with team_send \`tasks\`.`;
+  }
+  const finished = [...new Set(cards)].filter(
+    (card) => cardTasks(doc, group, card).at(-1)?.status === "completed",
+  );
+  if (finished.length > 0) {
+    return `Nothing was returned: ${finished.map((card) => `card #${card}`).join(", ")} ${finished.length === 1 ? "is" : "are"} Done. To have more done on that work, hand it out by naming the card, or queue new work.`;
   }
   return null;
+}
+
+/** Why `to` names nobody the queue can give work to: a name that is not in the roster. */
+export function unknownMemberRefusal(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  names: ReadonlyArray<string>,
+): string | null {
+  const known = new Set(
+    doc.agents
+      .filter((agent) => agent.groupId === group.id && agent.id !== managerIdOf(group))
+      .map((agent) => handoffName(agent.name)),
+  );
+  const unknown = names.filter(
+    (name) => handoffName(name) !== "any" && !known.has(handoffName(name)),
+  );
+  return unknown.length === 0
+    ? null
+    : `Nothing was changed: ${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not a member who can take work. Use names exactly as in the team roster, or "any".`;
 }
 
 export function cancelRefusal(

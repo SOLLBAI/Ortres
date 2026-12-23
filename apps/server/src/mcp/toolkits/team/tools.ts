@@ -41,7 +41,7 @@ const TeamSendTool = Tool.make("team_send", {
         .check(Schema.isMinLength(1), Schema.isMaxLength(20))
         .annotate({
           description:
-            "Board cards to hand out with this message, one member per card. Each member gets the card's own text (and the work so far, if someone stopped or returned it) with your message, and the card moves to Working. Refused if a card is not on the board or someone else holds it.",
+            "Board cards to hand out with this message, one member per card, also ones you queued earlier in this turn. Each member gets the card's own text (and the work so far, if someone stopped or returned it) with your message, and the card moves to Working. Refused if a card is not on the board or someone else holds it.",
         }),
     ),
     worktree: Schema.optional(
@@ -67,9 +67,11 @@ const TeamSendTool = Tool.make("team_send", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
+const QueuePosition = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999 }));
+
 const TeamTaskReturnTool = Tool.make("team_task_return", {
   description:
-    "Team manager only: take board cards back from the members holding them, so they can go to someone else: for a member that is stuck, keeps failing, or is wrong for the work. A member still running on the card is stopped when your turn ends; the work so far is kept on the card; the card goes back to To do with nobody on it and waits for you. Hand it out again with team_send `tasks`. The group sees your reason. Outside a team chat it does nothing.",
+    "Team manager only: take board cards back from the members holding them, for work that is still needed: the wrong member has it, it is stuck or keeps failing, or its text was wrong. This one call does every step; do not cancel first. When your turn ends a member still running on the card is stopped; the card stays in Working until that run has really ended, then goes to To do with the work so far and nobody on it. `task`, `to` and `position` say how it waits there. Without `to` it waits for you to hand it out with team_send `tasks` on a later turn. For work nobody should do any more, use team_cancel. The group sees your reason. Outside a team chat it does nothing.",
   parameters: Schema.Struct({
     cards: Schema.Array(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999_999 })).annotate({
@@ -78,6 +80,21 @@ const TeamTaskReturnTool = Tool.make("team_task_return", {
     ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
     reason: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)).annotate({
       description: "Why, in one sentence; the group sees it.",
+    }),
+    task: Schema.optional(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)).annotate({
+        description:
+          "The card's new text, replacing the old one, when its text was wrong; one card per call then. Everything the next member needs. Left out, the text stays.",
+      }),
+    ),
+    to: Schema.optional(
+      Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))).annotate({
+        description:
+          'Who the queue gives it to next by itself, by roster name, or `["any"]` for the first free member.',
+      }),
+    ),
+    position: Schema.optional(QueuePosition).annotate({
+      description: "Its number in To do, from 1 (next to go out). Left out, the end of the queue.",
     }),
   }),
   success: Schema.Struct({ message: Schema.String }),
@@ -99,7 +116,7 @@ const TeamTaskReturnTool = Tool.make("team_task_return", {
 
 const TeamCancelTool = Tool.make("team_cancel", {
   description:
-    "Team manager only: stop the session of members that are working now (or wait for Continue after a stop): their current run is interrupted in their own session. Use it for work handed to the wrong member or to two members, or when the user asks you to stop members or to hand their work out again. It does not touch the queue: team_queue_remove takes out tasks still waiting. The runs end when your turn ends and the group sees your reason; each cancelled task becomes stopped, with the work so far kept. In the same turn you may queue that work again (team_queue_add), even for the same member; it starts once the member is free. Outside a team chat it does nothing.",
+    "Team manager only: stop members that are working now (or wait for Continue after a stop), for work that is dropped: nobody should do it any more, two members do the same work, or the user asks you to stop them. For work that is still needed, use team_task_return instead: it stops the member too and puts the card back in To do. The runs end when your turn ends and the group sees your reason. Each cancelled card rests in Working as Stopped, with the work so far, until it is taken back or removed (team_queue_remove with `card #N`). It does not touch cards waiting in To do. Outside a team chat it does nothing.",
   parameters: Schema.Struct({
     members: Schema.Array(
       Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
@@ -166,7 +183,7 @@ const QueueResult = Schema.Struct({ message: Schema.String });
 
 const TeamQueueAddTool = Tool.make("team_queue_add", {
   description:
-    "Team manager only: put the team's work on its board, in To do, one card per piece of work, each with everything a member needs. This is where team work starts: plan the cards first, then hand them out: by key with one team_queue_send call for all of them, or with team_send `tasks: [{ card: N, to: name }]` once your queue summary shows its number. Without `to`, a card waits for you to hand it out. With `to`, the queue hands it out by itself whenever a matching member is free: urgent ones first, then in order, once the cards it waits for are done. The member's reply comes back to you.",
+    "Team manager only: put the team's work on its board, in To do, one card per piece of work, each with everything a member needs. This is where team work starts: plan the cards first, then hand them out. The answer gives each card's number at once: use it in the same turn with one team_send `tasks: [{ card: N, to: name }]`. Without `to`, a card waits for you to hand it out. With `to`, the queue hands it out by itself whenever a matching member is free, in To do's order, once the cards it waits for are done. The member's reply comes back to you.",
   parameters: Schema.Struct({
     tasks: Schema.Array(
       Schema.Struct({
@@ -176,7 +193,7 @@ const TeamQueueAddTool = Tool.make("team_queue_add", {
         exclude: Schema.optional(QueueExclude),
         after: Schema.optional(QueueAfter),
         urgent: Schema.optional(Schema.Boolean).annotate({
-          description: "Goes before the tasks that are not urgent.",
+          description: "Puts it on top of To do, so it goes out next.",
         }),
         review: Schema.optional(QueueReview),
         worktree: Schema.optional(TaskWorktree),
@@ -197,14 +214,16 @@ const TeamQueueAddTool = Tool.make("team_queue_add", {
 
 const TeamQueueEditTool = Tool.make("team_queue_edit", {
   description:
-    'Team manager only: change a card still waiting in To do. Fields left out stay as they are; `to: []` makes it wait for you to hand it out, `to: ["any"]` lets any free member take it. A card a member already took cannot be changed.',
+    'Team manager only: change a card still waiting in To do, by its key or `card #N`. Fields left out stay as they are; `to: []` makes it wait for you to hand it out, `to: ["any"]` lets any free member take it. A card a member already took cannot be changed: take it back with team_task_return, which can also give it new text. Its place in To do changes with team_queue_move.',
   parameters: Schema.Struct({
     key: QueueKey,
     task: Schema.optional(QueueTaskText),
     to: Schema.optional(QueueTo),
     exclude: Schema.optional(QueueExclude),
     after: Schema.optional(QueueAfter),
-    urgent: Schema.optional(Schema.Boolean),
+    urgent: Schema.optional(Schema.Boolean).annotate({
+      description: "true puts it on top of To do.",
+    }),
     review: Schema.optional(QueueReview),
   }),
   success: QueueResult,
@@ -219,9 +238,41 @@ const TeamQueueEditTool = Tool.make("team_queue_edit", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
+const TeamQueueMoveTool = Tool.make("team_queue_move", {
+  description:
+    "Team manager only: change the order of To do. Each card there has a number, 1 for the next to go out; this puts cards at a number, or before another card, and the others renumber themselves. A card whose member is busy keeps its number while the next card that can start goes out. Use it whenever the user or you want work done sooner or later.",
+  parameters: Schema.Struct({
+    cards: Schema.Array(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999_999 })).annotate({
+        description: "A card's number on the team board (card #N).",
+      }),
+    )
+      .check(Schema.isMinLength(1), Schema.isMaxLength(50))
+      .annotate({ description: "The cards to move, in the order they should go out." }),
+    position: Schema.optional(QueuePosition).annotate({
+      description: "The first card's new number in To do, from 1. Left out, 1.",
+    }),
+    before: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999_999 })),
+    ).annotate({
+      description: "Put them right before this card (card #N) instead of at a position.",
+    }),
+  }),
+  success: QueueResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: queueDependencies,
+})
+  .annotate(Tool.Title, "Reorder team cards in To do")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
+
 const TeamQueueRemoveTool = Tool.make("team_queue_remove", {
   description:
-    "Team manager only: take tasks that are still waiting out of the team's queue. A task a member already took is not stopped.",
+    "Team manager only: take cards off the board for good, by key or `card #N`: ones still waiting in To do, or cancelled ones resting in Working. A member still working is not stopped (team_cancel).",
   parameters: Schema.Struct({
     keys: Schema.Array(QueueKey).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
   }),
@@ -311,6 +362,7 @@ const TeamTaskSummary = Schema.Struct({
   title: Schema.String,
   status: Schema.String,
   assigneeId: Schema.String,
+  card: Schema.optional(Schema.Number),
   dependsOn: Schema.optional(Schema.Array(Schema.String)),
   expectedOutput: Schema.optional(Schema.String),
   parentTodoId: Schema.optional(Schema.String),
@@ -418,7 +470,7 @@ const TeamWorkflowApplyResult = Schema.Struct({
 const TeamContextTool = Tool.make("t3_team_context", {
   ...shared,
   description:
-    "The calling team member's canonical picture of its team: members with roles, skills, harness/model and live status; workflow edges; whom the caller may work with; team tasks and project to-dos; the workflow as Mermaid and its validation state. Managers get the full brief; members get their own context and allowed contacts. Omit `projectId`/`teamId` to use the calling thread's team.",
+    "The calling team member's canonical picture of its team: members with roles, skills, harness/model and live status; workflow edges; whom the caller may work with; team tasks of every state, finished ones too, each with its card number, those waiting in To do in the order they go out; project to-dos; the workflow as Mermaid and its validation state. Managers get the full brief; members get their own context and allowed contacts. Omit `projectId`/`teamId` to use the calling thread's team.",
   parameters: Schema.Struct(teamTarget),
   success: TeamContextResult,
 })
@@ -518,6 +570,7 @@ export const TeamToolkit = Toolkit.make(
   TeamTaskReturnTool,
   TeamQueueAddTool,
   TeamQueueEditTool,
+  TeamQueueMoveTool,
   TeamQueueRemoveTool,
   TeamQueueSendTool,
   TeamContextTool,
