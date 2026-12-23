@@ -34,6 +34,7 @@ pub mod run_output;
 pub mod session_admission;
 pub mod sql_client;
 pub mod thread_command_executor;
+pub mod thread_create;
 pub mod thread_deletion;
 pub mod thread_fork_service;
 pub mod thread_history_paging;

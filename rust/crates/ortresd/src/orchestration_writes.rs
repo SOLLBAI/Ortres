@@ -681,6 +681,64 @@ fn expand(value: &mut Value, bases: &[Map<String, Value>]) {
 }
 
 #[tokio::test]
+async fn dispatch_thread_creation_commits_and_replays_one_receipt() -> Result<(), WriteCause> {
+    let schema: Value = serde_json::from_str(&fixture("schema.json"))?;
+    let (connection, _) = migrated(&schema);
+    let hosts = Arc::new(Hosts(built_in_source_control_definitions()?));
+    let replay = Replay::new(connection, hosts, 1_777_593_600_000);
+    let recorded: Value = serde_json::from_str(&fixture("thread-create-acp.json"))?;
+    let command = &recorded["command"];
+    let expected = &recorded["event"];
+    let now = expected["occurredAt"]
+        .as_str()
+        .ok_or("missing event time")?;
+    let id = expected["id"].as_str().ok_or("missing event ID")?;
+    let first = ortres_orchestration::thread_create::dispatch(&replay.sink, command, now, || {
+        Ok(id.to_owned())
+    })
+    .await?;
+    assert!(first.committed);
+    assert_eq!(first.receipt.status, CommandReceiptV2Status::Accepted);
+    assert_eq!(first.stored_events.len(), 1);
+    assert_eq!(&first.stored_events[0]["event"], expected);
+    let repeated =
+        ortres_orchestration::thread_create::dispatch(&replay.sink, command, now, || {
+            Ok("event:unused-repeat".to_owned())
+        })
+        .await?;
+    assert!(!repeated.committed);
+    assert_eq!(repeated.receipt, first.receipt);
+    assert_eq!(repeated.stored_events, first.stored_events);
+    let mut conflicting = command.clone();
+    conflicting["threadId"] = json!("thread:different");
+    let conflict =
+        ortres_orchestration::thread_create::dispatch(&replay.sink, &conflicting, now, || {
+            Ok("event:unused-conflict".to_owned())
+        })
+        .await
+        .expect_err("a receipt cannot be replayed against a different thread");
+    assert_eq!(
+        conflict.to_string(),
+        "Command create-acp was already handled for thread thread:acp and cannot be replayed for thread:different."
+    );
+    let connection = replay.sink.writes.connection.lock().unwrap();
+    assert_eq!(
+        connection.query_row(
+            "SELECT count(*) FROM orchestration_events WHERE stream_id = 'thread:acp'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?,
+        1
+    );
+    assert_eq!(connection.query_row(
+        "SELECT count(*) FROM orchestration_v2_projection_threads WHERE thread_id = 'thread:acp'",
+        [],
+        |row| row.get::<_, i64>(0),
+    )?, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn writes_the_rows_node_writes() {
     let schema: Value = serde_json::from_str(&fixture("schema.json")).unwrap();
     let hosts = Arc::new(Hosts(built_in_source_control_definitions().unwrap()));
