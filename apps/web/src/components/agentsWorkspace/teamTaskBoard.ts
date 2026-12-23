@@ -62,7 +62,9 @@ export function taskStatusTone(status: Status): StatusTone {
  * One card per piece of work: a task another task took over (a retry on another member, or a
  * manager's take-over and the task it handed on) shows only as its newest take-over.
  */
-export function latestTakeovers(tasks: ReadonlyArray<WorkspaceTask>): ReadonlyArray<WorkspaceTask> {
+export function latestTakeovers<T extends Pick<WorkspaceTask, "id" | "supersedes">>(
+  tasks: ReadonlyArray<T>,
+): ReadonlyArray<T> {
   const ids = new Set(tasks.map((task) => task.id));
   const takenOver = new Set(
     tasks.flatMap((task) =>

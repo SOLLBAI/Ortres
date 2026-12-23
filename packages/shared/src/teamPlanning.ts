@@ -50,6 +50,8 @@ export interface TeamBriefTask {
   readonly title: string;
   readonly status: string;
   readonly assigneeId: string;
+  /** Its card number on the team's board (`#N`), the same in every column. */
+  readonly card?: number;
   /** Links the team task to a project backlog/todo item. */
   readonly parentTodoId?: string;
   /** Set while the task waits in the team's shared queue. */

@@ -380,7 +380,7 @@ fn project_context_handoff(handoff: &Value) -> Option<Value> {
 }
 
 /// `TEAM_COORDINATION_TOOL.test(name)`:
-/// `/(?:^|\.|__|_)team_(?:queue_(?:add|edit|remove|send)|handoff|send|cancel)$/i`.
+/// `/(?:^|\.|__|_)team_(?:queue_(?:add|edit|remove|send|move)|handoff|send|cancel|task_return)$/i`.
 fn is_team_coordination_tool(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     [
@@ -388,6 +388,7 @@ fn is_team_coordination_tool(name: &str) -> bool {
         "team_queue_edit",
         "team_queue_remove",
         "team_queue_send",
+        "team_queue_move",
         "team_handoff",
         "team_send",
         "team_cancel",
@@ -1141,6 +1142,7 @@ mod tests {
             "t3-code.team_queue_add",
             "mcp__t3-code__TEAM_HANDOFF",
             "t3-code_team_queue_send",
+            "t3-code_team_queue_move",
             "mcp__t3-code__team_send",
             "t3-code_team_task_return",
         ] {

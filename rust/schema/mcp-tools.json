@@ -3609,7 +3609,7 @@
     },
     {
       "name": "t3_team_context",
-      "description": "The calling team member's canonical picture of its team: members with roles, skills, harness/model and live status; workflow edges; whom the caller may work with; team tasks and project to-dos; the workflow as Mermaid and its validation state. Managers get the full brief; members get their own context and allowed contacts. Omit `projectId`/`teamId` to use the calling thread's team.",
+      "description": "The calling team member's canonical picture of its team: members with roles, skills, harness/model and live status; workflow edges; whom the caller may work with; team tasks of every state, finished ones too, each with its card number, those waiting in To do in the order they go out; project to-dos; the workflow as Mermaid and its validation state. Managers get the full brief; members get their own context and allowed contacts. Omit `projectId`/`teamId` to use the calling thread's team.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3712,7 +3712,7 @@
     },
     {
       "name": "t3_team_workflow_apply",
-      "description": "Manager only: validate and apply a Mermaid workflow to the team in one step. This replaces the team's links, and also sets each listed member's parent (who they report to), canvas position, and system prompt when the code carries a `%% prompt <member>: <text>` line; prompt changes replace what that member is told. Invalid code returns its issues and changes nothing. Valid code applies atomically; a retry does not duplicate edges. When the team requires approval, the workflow is stored as a proposal that shows the prompt and link changes for the user to approve. While any member is running (including its own session, or one waiting on an approval or question), the edit is refused with the names of the members still working and nothing changes: tell the user and try again after the run, not in a loop.",
+      "description": "Manager only: validate and apply a Mermaid workflow to the team in one step. This replaces the team's links, and also sets each listed member's parent (who they report to), canvas position, and system prompt when the code carries a `%% prompt <member>: <text>` line; prompt changes replace what that member is told. Invalid code returns its issues and changes nothing. Valid code applies atomically; a retry does not duplicate edges. When the team requires approval, the workflow is stored as a proposal that shows the prompt and link changes for the user to approve. Your own turn never blocks it. While another member is running (or waits on an approval or question), the edit is refused with the names of the members still working and nothing changes: tell the user and try again after those runs, not in a loop.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5020,7 +5020,7 @@
     },
     {
       "name": "team_cancel",
-      "description": "Team manager only: stop the session of members that are working now (or wait for Continue after a stop): their current run is interrupted in their own session. Use it for work handed to the wrong member or to two members, or when the user asks you to stop members or to hand their work out again. It does not touch the queue: team_queue_remove takes out tasks still waiting. The runs end when your turn ends and the group sees your reason; each cancelled task becomes stopped, with the work so far kept. In the same turn you may queue that work again (team_queue_add), even for the same member; it starts once the member is free. Outside a team chat it does nothing.",
+      "description": "Team manager only: stop members that are working now (or wait for Continue after a stop), for work that is dropped: nobody should do it any more, two members do the same work, or the user asks you to stop them. For work that is still needed, use team_task_return instead: it stops the member too and puts the card back in To do. The runs end when your turn ends and the group sees your reason. Each cancelled card rests in Working as Stopped, with the work so far, until it is taken back or removed (team_queue_remove with `card #N`). It does not touch cards waiting in To do. Outside a team chat it does nothing.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5056,57 +5056,8 @@
       }
     },
     {
-      "name": "team_handoff",
-      "description": "In an agent team chat, hand tasks to other members, one task per member at a time, all in one call. Never name a member twice, or one still working on a task; such a call is refused: an accepted task is sent right away and the members work at the same time. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Give each piece of work to one member; that is the normal case. Give the same work to several members only when the user asks for it, or when independent results really help (a hard problem where you will compare attempts and keep the best, or a second independent review of a risky change), and say in your reply why. Never hand the same check to several members to wait for or watch something; ask one member, or wait for the reply. Outside a team chat it does nothing.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "tasks": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "to": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 200,
-                  "description": "The member's name, exactly as in the team roster."
-                },
-                "task": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 20000,
-                  "description": "One task: the goal, the details, and what done looks like. They see only this. To name an issue with its title, write `#N: 'exact title from the tracker'`: the team checks that pair against the tracker and refuses the whole call if the title is another issue's. Elsewhere, such as a commit or PR template, write the number without quotes right after it."
-                },
-                "worktree": {
-                  "type": "boolean",
-                  "description": "Where the member works, in a git project: false in the project folder, for work that changes no files, such as a review, a question or research; true in a git worktree of its own, for code changes on a branch of their own or work that must check out another branch. Left out, a member gets a worktree of its own so code changes never run in the project folder; the manager follows the team's setting."
-                }
-              },
-              "required": [
-                "to",
-                "task"
-              ]
-            },
-            "minItems": 1,
-            "maxItems": 20
-          }
-        },
-        "required": [
-          "tasks"
-        ]
-      },
-      "annotations": {
-        "title": "Hand a task to a team member",
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "openWorldHint": false
-      }
-    },
-    {
       "name": "team_queue_add",
-      "description": "Team manager only: put tasks in the team's queue. Whenever a member is free, the team chat gives it the next task it may take: urgent ones first, then in order, once the tasks it waits for are done. Who may take a task is set by `to`: without it, any free member takes it; with a member's name, it waits for that member and is sent to it when it finishes its current work. The member's reply comes back to you. Use it for several tasks, or to line up work for a member that is busy; for one task to a free member now, use team_handoff.",
+      "description": "Team manager only: put the team's work on its board, in To do, one card per piece of work, each with everything a member needs. This is where team work starts: plan the cards first, then hand them out. The answer gives each card's number at once: use it in the same turn with one team_send `tasks: [{ card: N, to: name }]`. Without `to`, a card waits for you to hand it out. With `to`, the queue hands it out by itself whenever a matching member is free, in To do's order, once the cards it waits for are done. The member's reply comes back to you.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5134,7 +5085,7 @@
                     "minLength": 1,
                     "maxLength": 200
                   },
-                  "description": "Who takes it, by roster name exactly as in the roster. Left out or empty: the first member that is free takes it, whoever that is. One name: only that member takes it; if it is busy now, the task waits in the queue and goes to it as soon as it finishes its current task. Several names: the first of them that is free. Set it whenever you want a particular member, for example one a hand-off just refused because it was still working."
+                  "description": "Who the queue gives it to by itself, by roster name exactly as in the roster. Left out or empty: nobody; the card waits in To do until you hand it out (team_send `tasks: [{ card: N, to: name }]`, team_queue_send) or the user does. `[\"any\"]`: the first member that is free takes it. One name: only that member takes it, as soon as it is free. Several names: the first of them that is free."
                 },
                 "exclude": {
                   "type": "array",
@@ -5157,7 +5108,7 @@
                 },
                 "urgent": {
                   "type": "boolean",
-                  "description": "Goes before the tasks that are not urgent."
+                  "description": "Puts it on top of To do, so it goes out next."
                 },
                 "review": {
                   "type": "boolean",
@@ -5191,7 +5142,7 @@
     },
     {
       "name": "team_queue_edit",
-      "description": "Team manager only: change a task still waiting in the team's queue. Fields left out stay as they are; `to: []` lets any member take it. A task a member already took cannot be changed.",
+      "description": "Team manager only: change a card still waiting in To do, by its key or `card #N`. Fields left out stay as they are; `to: []` makes it wait for you to hand it out, `to: [\"any\"]` lets any free member take it. A card a member already took cannot be changed: take it back with team_task_return, which can also give it new text. Its place in To do changes with team_queue_move.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5214,7 +5165,7 @@
               "minLength": 1,
               "maxLength": 200
             },
-            "description": "Who takes it, by roster name exactly as in the roster. Left out or empty: the first member that is free takes it, whoever that is. One name: only that member takes it; if it is busy now, the task waits in the queue and goes to it as soon as it finishes its current task. Several names: the first of them that is free. Set it whenever you want a particular member, for example one a hand-off just refused because it was still working."
+            "description": "Who the queue gives it to by itself, by roster name exactly as in the roster. Left out or empty: nobody; the card waits in To do until you hand it out (team_send `tasks: [{ card: N, to: name }]`, team_queue_send) or the user does. `[\"any\"]`: the first member that is free takes it. One name: only that member takes it, as soon as it is free. Several names: the first of them that is free."
           },
           "exclude": {
             "type": "array",
@@ -5236,7 +5187,8 @@
             "description": "Keys of queued tasks that must be done first."
           },
           "urgent": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "true puts it on top of To do."
           },
           "review": {
             "type": "boolean",
@@ -5256,8 +5208,51 @@
       }
     },
     {
+      "name": "team_queue_move",
+      "description": "Team manager only: change the order of To do. Each card there has a number, 1 for the next to go out; this puts cards at a number, or before another card, and the others renumber themselves. A card whose member is busy keeps its number while the next card that can start goes out. Use it whenever the user or you want work done sooner or later.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cards": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999,
+              "description": "A card's number on the team board (card #N)."
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "description": "The cards to move, in the order they should go out."
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999,
+            "description": "The first card's new number in To do, from 1. Left out, 1."
+          },
+          "before": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999,
+            "description": "Put them right before this card (card #N) instead of at a position."
+          }
+        },
+        "required": [
+          "cards"
+        ]
+      },
+      "annotations": {
+        "title": "Reorder team cards in To do",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "team_queue_remove",
-      "description": "Team manager only: take tasks that are still waiting out of the team's queue. A task a member already took is not stopped.",
+      "description": "Team manager only: take cards off the board for good, by key or `card #N`: ones still waiting in To do, or cancelled ones resting in Working. A member still working is not stopped (team_cancel).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5287,30 +5282,43 @@
     },
     {
       "name": "team_queue_send",
-      "description": "Team manager only: give a queued task to one member next, before anything else in the queue. It starts as soon as that member is free (right away if it is).",
+      "description": "Team manager only: give queued tasks to members next, each before anything else in the queue. List every task you hand out now in one call, never one call per task. Each starts as soon as its member is free (right away if it is). If one key cannot be sent, none are.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "key": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 80,
-            "description": "Your short name for the task, unique in the team's queue, e.g. `api-login`."
-          },
-          "to": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200,
-            "description": "The member's name, exactly as in the team roster."
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80,
+                  "description": "Your short name for the task, unique in the team's queue, e.g. `api-login`."
+                },
+                "to": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "The member's name, exactly as in the team roster."
+                }
+              },
+              "required": [
+                "key",
+                "to"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 50
           }
         },
         "required": [
-          "key",
-          "to"
+          "tasks"
         ]
       },
       "annotations": {
-        "title": "Give a queued team task to a member next",
+        "title": "Give queued team tasks to members next",
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": false,
@@ -5318,14 +5326,169 @@
       }
     },
     {
-      "name": "team_silent",
-      "description": "In an agent team chat, keep this turn out of the chat. Without this call, your reply is posted to the team chat; with it, nothing you write this turn reaches the chat and the user will not see it (it stays only in your session). Call it only when nothing you write needs the user, such as when you only read replies or handed out more work. Never call it when you ask the user something, need their decision, or report a result, blocker or plan they should read. Call it last: your turn ends when you call it. Your team_handoff calls are still sent. Outside a team chat it does nothing.",
+      "name": "team_rule_add",
+      "description": "Add a rule every member of your team follows from now on. Only when the user asks for something to be remembered or always done by the team; never on your own idea, and not for an instruction about the current task only. Write it as one short sentence that makes sense without the chat. The user sees it in the chat and can undo it.",
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false
+        "properties": {
+          "rule": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "The rule, in the user's language, such as `Run the tests before saying done`."
+          }
+        },
+        "required": [
+          "rule"
+        ]
       },
       "annotations": {
-        "title": "Keep this turn out of the team chat",
+        "title": "Add a team rule",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "team_rule_read",
+      "description": "Read one of the team's rule files in full. The files are listed with your team's rules; read one before work it covers.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The file's name, exactly as listed."
+          }
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "annotations": {
+        "title": "Read a team rule file",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "team_send",
+      "description": "In an agent team chat, post a message to the team chat, like a person in a group chat. Write @name (exactly as in the roster) for each member who should get it; each one mentioned is told, a free one right away and a busy one with its next turn. You may mention only members linked to you in the team's workflow (the manager may mention anyone, or @all for every member). Set `reply` to the id of the message you answer (shown as `#m…` in front of messages you receive) to quote it; leave it out for a new message. Send results, questions and blockers with it; no greetings or acknowledgements. Only what you send with it reaches the team chat, except the answer to a task handed to you: when you send nothing about it, your last message goes to whoever asked. It is also how work is handed out: a line `@name: what to do` gives that member a task, with the rest of the message as the brief they share, and `tasks` hands out board cards by number. One task per member at a time: never name a member twice, or one still working on a task; such a call is refused. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Give each piece of work to one member; that is the normal case. Give the same work to several members only when the user asks for it, or when independent results really help (a hard problem where you will compare attempts and keep the best, or a second independent review of a risky change), and say why. Never hand the same check to several members to wait for or watch something. Outside a team chat it does nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "The message. @name each member who should get it."
+          },
+          "reply": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "The id of the message this answers, such as `m4f2a9c`."
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "card": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 999999,
+                  "description": "The card's number on the team board (card #N)."
+                },
+                "to": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "The member who takes it, exactly as in the team roster."
+                }
+              },
+              "required": [
+                "card",
+                "to"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "Board cards to hand out with this message, one member per card, also ones you queued earlier in this turn. Each member gets the card's own text (and the work so far, if someone stopped or returned it) with your message, and the card moves to Working. Refused if a card is not on the board or someone else holds it."
+          },
+          "worktree": {
+            "type": "boolean",
+            "description": "For every task this message hands out. Where the member works, in a git project: false in the project folder, for work that changes no files, such as a review, a question or research; true in a git worktree of its own, for code changes on a branch of their own or work that must check out another branch. Left out, a member gets a worktree of its own so code changes never run in the project folder; the manager follows the team's setting. Work that needs both kinds goes in two team_send calls."
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
+      "annotations": {
+        "title": "Send a message to the team chat",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "team_task_return",
+      "description": "Team manager only: take board cards back from the members holding them, for work that is still needed: the wrong member has it, it is stuck or keeps failing, or its text was wrong. This one call does every step; do not cancel first. When your turn ends a member still running on the card is stopped; the card stays in Working until that run has really ended, then goes to To do with the work so far and nobody on it. `task`, `to` and `position` say how it waits there. Without `to` it waits for you to hand it out with team_send `tasks` on a later turn. For work nobody should do any more, use team_cancel. The group sees your reason. Outside a team chat it does nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cards": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999,
+              "description": "A card's number on the team board (card #N)."
+            },
+            "minItems": 1,
+            "maxItems": 20
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Why, in one sentence; the group sees it."
+          },
+          "task": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "The card's new text, replacing the old one, when its text was wrong; one card per call then. Everything the next member needs. Left out, the text stays."
+          },
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "Who the queue gives it to next by itself, by roster name, or `[\"any\"]` for the first free member."
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999,
+            "description": "Its number in To do, from 1 (next to go out). Left out, the end of the queue."
+          }
+        },
+        "required": [
+          "cards",
+          "reason"
+        ]
+      },
+      "annotations": {
+        "title": "Return team cards to To do",
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,

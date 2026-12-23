@@ -8,6 +8,8 @@ import type { AgentsWorkspaceState, WorkspaceGroupRequest, WorkspaceMessage } fr
 export interface TeamCancel {
   readonly members: ReadonlyArray<string>;
   readonly reason: string;
+  /** The chat already says why, as for a card taken back. */
+  readonly quiet?: true;
 }
 
 export const CANCEL_TOOL = teamToolPattern("team_cancel");
@@ -55,6 +57,7 @@ export function applyTeamCancels(
     return { state, stop: [], held: [] };
   }
   const reasons = new Map<string, string>();
+  const quiet = new Set<string>();
   for (const cancel of input.cancels) {
     for (const name of cancel.members) {
       const agent = state.agents.find(
@@ -63,7 +66,9 @@ export function applyTeamCancels(
           candidate.id !== input.managerId &&
           plainName(candidate.name) === plainName(name),
       );
-      if (agent !== undefined && !reasons.has(agent.id)) reasons.set(agent.id, cancel.reason);
+      if (agent === undefined || reasons.has(agent.id)) continue;
+      reasons.set(agent.id, cancel.reason);
+      if (cancel.quiet === true) quiet.add(agent.id);
     }
   }
   const targets = (state.groupRequests ?? []).filter(
@@ -84,30 +89,35 @@ export function applyTeamCancels(
       } satisfies WorkspaceGroupRequest,
     ]),
   );
-  const notes = [...new Set(targets.map((request) => request.agentId))].map(
-    (agentId): WorkspaceMessage => {
-      const reason = reasons.get(agentId) ?? "";
-      const name = state.agents.find((agent) => agent.id === agentId)?.name ?? "";
-      return {
-        id: input.newId(),
-        role: "system",
-        text:
-          reason === ""
-            ? msg("@{manager} cancelled @{name}'s run.", { manager: manager.name, name })
-            : msg("@{manager} cancelled @{name}'s run: {reason}", {
-                manager: manager.name,
-                name,
-                reason,
-              }),
-        at: input.at,
-        visibility: "group",
-      };
-    },
+  const told = new Set(
+    targets.flatMap((request) => (quiet.has(request.agentId) ? [] : [request.agentId])),
   );
+  const notes = [...told].map((agentId): WorkspaceMessage => {
+    const reason = reasons.get(agentId) ?? "";
+    const name = state.agents.find((agent) => agent.id === agentId)?.name ?? "";
+    return {
+      id: input.newId(),
+      role: "system",
+      text:
+        reason === ""
+          ? msg("@{manager} cancelled @{name}'s run.", { manager: manager.name, name })
+          : msg("@{manager} cancelled @{name}'s run: {reason}", {
+              manager: manager.name,
+              name,
+              reason,
+            }),
+      at: input.at,
+      visibility: "group",
+    };
+  });
   const requests = [...marked.values()];
+  const cancelledTasks = new Set(requests.flatMap((request) => request.handoffTaskId ?? []));
   return {
     state: {
       ...state,
+      tasks: state.tasks.map((task) =>
+        cancelledTasks.has(task.id) ? { ...task, cancelled: true } : task,
+      ),
       groupRequests: (state.groupRequests ?? []).map(
         (request) => marked.get(request.id) ?? request,
       ),

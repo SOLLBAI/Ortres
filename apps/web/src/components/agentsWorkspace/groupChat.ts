@@ -188,7 +188,7 @@ export function startGroupRequest(
     // startAgents adds a task unless one is running, so the handed-out task starts running here.
     tasks: state.tasks.map((task) =>
       task.id === (input.handoff?.taskId ?? input.resumesTaskId)
-        ? { ...task, status: "running" as const, finishedAt: null }
+        ? { ...withoutCancel(task), status: "running" as const, finishedAt: null }
         : task,
     ),
   };
@@ -223,7 +223,9 @@ export function startGroupRequest(
           // The assigner's message to the member, like one person tagging another in a group.
           id: input.requestId,
           role: "agent",
-          text: `@${agent.name} ${input.text}`,
+          text: `@${agent.name} ${
+            state.tasks.find((task) => task.id === input.handoff?.taskId)?.chatText ?? input.text
+          }`,
           at: input.at,
           senderId: input.handoff.fromAgentId,
           recipientId: agent.id,
@@ -267,6 +269,12 @@ export function startGroupRequest(
     groupRequests: [...(linked.groupRequests ?? []), request],
     updatedAt: input.at,
   };
+}
+
+/** A task that runs again is not cancelled any more. */
+function withoutCancel(task: WorkspaceTask): WorkspaceTask {
+  const { cancelled: _cancelled, ...rest } = task;
+  return rest;
 }
 
 /**
@@ -483,31 +491,33 @@ export interface TeamHandoff {
   readonly reason?: string;
   /** Handed out with others under one shared brief (a team_send message), its parent card. */
   readonly batch?: WorkspaceTask["cardBatch"];
+  /** The team_send call it came from, by its place in the turn. */
+  readonly send?: number;
+  /** What the chat shows for it when that call's first hand-off already shows the brief. */
+  readonly chatText?: string;
 }
+
+/** What a hand-off carries from its call to the task it makes. */
+type HandoffExtras = Pick<TeamHandoff, "worktree" | "batch" | "send" | "chatText">;
+
+const handoffExtras = (from: HandoffExtras): HandoffExtras => ({
+  ...(from.worktree === undefined ? {} : { worktree: from.worktree }),
+  ...(from.batch === undefined ? {} : { batch: from.batch }),
+  ...(from.send === undefined ? {} : { send: from.send }),
+  ...(from.chatText === undefined ? {} : { chatText: from.chatText }),
+});
 
 /** The tool calls first, then any lines of a hand-off block (for harnesses without the tool). */
 function handoffLines(
   text: string,
   handoffs: ReadonlyArray<TeamHandoff>,
-): ReadonlyArray<{
-  readonly name: string;
-  readonly title: string;
-  readonly worktree?: boolean;
-  readonly batch?: WorkspaceTask["cardBatch"];
-}> {
+): ReadonlyArray<{ readonly name: string; readonly title: string } & HandoffExtras> {
   return [
     ...handoffs.flatMap((handoff) => {
       const name = handoff.to.trim().replace(/^@/, "").trim();
       const title = handoff.task.trim();
       if (name.length === 0 || title.length === 0) return [];
-      return [
-        {
-          name,
-          title,
-          ...(handoff.worktree === undefined ? {} : { worktree: handoff.worktree }),
-          ...(handoff.batch === undefined ? {} : { batch: handoff.batch }),
-        },
-      ];
+      return [{ name, title, ...handoffExtras(handoff) }];
     }),
     ...taskLines(text),
   ];
@@ -522,28 +532,13 @@ export function taskAssignments(
   text: string,
   members: ReadonlyArray<Pick<WorkspaceAgent, "id" | "name">>,
   handoffs: ReadonlyArray<TeamHandoff> = [],
-): ReadonlyArray<{
-  readonly agentId: string;
-  readonly title: string;
-  readonly worktree?: boolean;
-  readonly batch?: WorkspaceTask["cardBatch"];
-}> {
+): ReadonlyArray<{ readonly agentId: string; readonly title: string } & HandoffExtras> {
   const byName = new Map(members.map((member) => [member.name.trim().toLowerCase(), member.id]));
-  const out: Array<{
-    agentId: string;
-    title: string;
-    worktree?: boolean;
-    batch?: WorkspaceTask["cardBatch"];
-  }> = [];
+  const out: Array<{ agentId: string; title: string } & HandoffExtras> = [];
   for (const line of handoffLines(text, handoffs)) {
     const agentId = byName.get(line.name.toLowerCase());
     if (agentId !== undefined) {
-      out.push({
-        agentId,
-        title: line.title,
-        ...(line.worktree === undefined ? {} : { worktree: line.worktree }),
-        ...(line.batch === undefined ? {} : { batch: line.batch }),
-      });
+      out.push({ agentId, title: line.title, ...handoffExtras(line) });
     }
   }
   return out;
@@ -2048,7 +2043,7 @@ export function failUnstartedTask(
  * Idempotent: a request that is no longer running is left as it is.
  */
 export function settleGroupRequest(
-  state: AgentsWorkspaceState,
+  before: AgentsWorkspaceState,
   input: {
     readonly requestId: string;
     readonly succeeded: boolean;
@@ -2079,9 +2074,11 @@ export function settleGroupRequest(
     } | null;
   },
 ): AgentsWorkspaceState {
-  const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
+  const request = (before.groupRequests ?? []).find(
+    (candidate) => candidate.id === input.requestId,
+  );
   if (request === undefined || (request.status !== "running" && input.revive !== true))
-    return state;
+    return before;
   // A run that stopped without a provider error is stopped work, not a failure. The
   // session reports "interrupted" or "cancelled" for both the user's Stop and a lost app.
   const stoppedWithoutFailure =
@@ -2092,8 +2089,35 @@ export function settleGroupRequest(
   // it is never the member's answer. A request that failed before it ran keeps its reason.
   const stoppedRun = !input.succeeded && input.workSoFar !== undefined;
   const workSoFar = input.workSoFar ?? "";
-  const log = state.messages[request.groupId] ?? [];
-  const group = state.groups.find((candidate) => candidate.id === request.groupId);
+  const log = before.messages[request.groupId] ?? [];
+  const group = before.groups.find((candidate) => candidate.id === request.groupId);
+  const depth = (request.depth ?? 0) + 1;
+  // How many hand-offs one user message may set off is a team setting (managerPackage).
+  const limit = group === undefined ? 0 : managerSettings(group).handoffLimit;
+  // The manager's queue changes apply when its turn ends (see taskQueue), before its hand-offs, so
+  // a card it made and handed out in one turn is there to take.
+  const queueOps = input.succeeded ? (input.queueOps ?? []) : [];
+  const queued: ReturnType<typeof applyQueueOps> =
+    queueOps.length === 0
+      ? { tasks: before.tasks, notes: [], renumbered: new Map() }
+      : group === undefined || group.deputyId !== request.agentId
+        ? {
+            tasks: before.tasks,
+            notes: [msg("Only the team manager can queue tasks.")],
+            renumbered: new Map(),
+          }
+        : applyQueueOps(before, {
+            groupId: request.groupId,
+            managerId: request.agentId,
+            ops: queueOps,
+            at: input.at,
+            newId: input.newId,
+            depth,
+            handoffLimit: limit,
+            stoppedTaskIds: stoppedTaskIds(before),
+            ...(request.handoffTaskId === undefined ? {} : { parentTaskId: request.handoffTaskId }),
+          });
+  const state: AgentsWorkspaceState = { ...before, tasks: queued.tasks };
   const workflow = extractMermaidBlock(input.text);
   // A diagram with unreadable lines is not applied: replacing links wholesale would drop work.
   const workflowErrors = workflow === null ? [] : parseMermaidWorkflow(workflow).errors;
@@ -2122,15 +2146,51 @@ export function settleGroupRequest(
           (member) =>
             above.has(member.id) || mayHandTo(group, request.agentId, member.id, state.edges),
         );
-  const depth = (request.depth ?? 0) + 1;
   // team_send's `@name: what to do` lines hand out work, each with the message's other lines as
   // a shared brief written once.
+  const cardHandouts = (input.sends ?? []).flatMap((send, index) =>
+    (send.tasks ?? []).map((entry, at) => {
+      const card = queued.renumbered.get(entry.card) ?? entry.card;
+      const alone = at === 0 && teamSendTasks(send.message).tasks.length === 0;
+      return {
+        card,
+        handoff: {
+          to: entry.to,
+          task: `card #${card}: ${send.message}`,
+          send: index,
+          ...(send.worktree === undefined ? {} : { worktree: send.worktree }),
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- names the card, matched by cardReference
+          ...(alone ? {} : { chatText: `card #${card}` }),
+        } satisfies TeamHandoff,
+      };
+    }),
+  );
+  // A new card the queue refused has no text to hand out: say so instead of sending the message.
+  const teamIds = new Set([...others.map((member) => member.id), request.agentId]);
+  const missingCards = [...new Set(cardHandouts.map(({ card }) => card))].filter(
+    (card) =>
+      !state.tasks.some(
+        (task) =>
+          task.card === card &&
+          (task.queue === undefined
+            ? teamIds.has(task.agentId)
+            : task.queue.groupId === request.groupId),
+      ),
+  );
   const handoffs: ReadonlyArray<TeamHandoff> = [
     // Several lines under one brief are one piece of work: the brief gets a parent card.
     ...(input.sends ?? []).flatMap((send, index) => {
       const where = send.worktree === undefined ? {} : { worktree: send.worktree };
       const { brief, tasks: lines } = teamSendTasks(send.message);
-      const tasks = lines.map((task) => ({ ...task, ...where }));
+      const tasks = lines.map((task, at) => ({
+        ...task,
+        ...where,
+        send: index,
+        // The first hand-off shows the shared brief; the others only what is theirs.
+        ...(at === 0 || brief === ""
+          ? {}
+          : { chatText: task.task.slice(0, -brief.length).trimEnd() }),
+      }));
       if (tasks.length < 2) return tasks;
       const title =
         brief
@@ -2140,13 +2200,9 @@ export function settleGroupRequest(
       return tasks.map((task) => ({ ...task, batch: { key: `${request.id}:${index}`, title } }));
     }),
     // Board cards handed out by number go out with the message as their brief (takePoolCards).
-    ...(input.sends ?? []).flatMap((send) =>
-      (send.tasks ?? []).map((entry) => ({
-        to: entry.to,
-        task: `card #${entry.card}: ${send.message}`,
-        ...(send.worktree === undefined ? {} : { worktree: send.worktree }),
-      })),
-    ),
+    ...cardHandouts
+      .filter(({ card }) => !missingCards.includes(card))
+      .map(({ handoff }) => handoff),
   ];
   const asked =
     input.succeeded && group !== undefined ? taskAssignments(input.text, others, handoffs) : [];
@@ -2165,8 +2221,6 @@ export function settleGroupRequest(
         .map((assignment) => others.find((member) => member.id === assignment.agentId)!.name),
     ),
   ];
-  // How many hand-offs one user message may set off is a team setting (managerPackage).
-  const limit = group === undefined ? 0 : managerSettings(group).handoffLimit;
   const tooDeep = wanted.length > 0 && depth > limit;
   const reachableIds = new Set(reachable.map((member) => member.id));
   // A hand-off line that cannot be sent sends nothing; say so instead of letting a claim stand.
@@ -2290,6 +2344,15 @@ export function settleGroupRequest(
             }),
           ),
         ]),
+    ...(missingCards.length === 0
+      ? []
+      : [
+          note(
+            msg("Not handed out: {cards} is not on the board.", {
+              cards: missingCards.map((card) => `card #${card}`).join(", "),
+            }),
+          ),
+        ]),
     ...(unlinked.length === 0 || tooDeep
       ? []
       : [
@@ -2373,6 +2436,7 @@ export function settleGroupRequest(
         )
         .map((assignment): WorkspaceTask => ({
           id: input.newId(),
+          ...(assignment.chatText === undefined ? {} : { chatText: assignment.chatText }),
           agentId: assignment.agentId,
           title: assignment.title,
           status: "queued",
@@ -2389,6 +2453,23 @@ export function settleGroupRequest(
         }));
   // `card #N` of a card waiting in the pool takes it (see takePoolCards).
   const { taken: takenFromPool, assigned } = takePoolCards(state, handedOut, request.groupId);
+  // A team_send whose hand-offs all went out shows as those `A → @B` messages, not a second time
+  // as a message of its own.
+  const shownAsHandoffs = (index: number) => {
+    const own = handoffs.filter((handoff) => handoff.send === index);
+    return (
+      own.length > 0 &&
+      own.every((handoff) =>
+        wanted.some(
+          (assignment) =>
+            assignment.send === index &&
+            plainName(others.find((member) => member.id === assignment.agentId)?.name ?? "") ===
+              plainName(handoff.to) &&
+            assigned.some((task) => task.agentId === assignment.agentId),
+        ),
+      )
+    );
+  };
   // A member answering a hand-off replies to whoever asked, like a person in a group chat.
   const handOff = state.tasks.find((task) => task.id === request.handoffTaskId);
   const askedBy = handOff?.assignedBy ?? null;
@@ -2458,7 +2539,7 @@ export function settleGroupRequest(
   // then the run's own last message stays in its session, as it does when the run sent messages
   // and wrote nothing else. Otherwise the last message goes out as before.
   const sendPosts: ReadonlyArray<WorkspaceMessage> = input.succeeded
-    ? (input.sends ?? []).map((send) => {
+    ? (input.sends ?? []).map((send, index) => {
         const answered = send.reply === undefined ? null : findTeamMessageByRef(log, send.reply);
         return {
           id: input.newId(),
@@ -2468,7 +2549,7 @@ export function settleGroupRequest(
           senderId: request.agentId,
           recipientId: answered?.senderId ?? null,
           ...(answered === null ? {} : { replyToId: answered.id }),
-          visibility: "group" as const,
+          visibility: shownAsHandoffs(index) ? ("session" as const) : ("group" as const),
         };
       })
     : [];
@@ -2572,6 +2653,16 @@ export function settleGroupRequest(
     ...base.tasks
       .flatMap((task) => (takenFromPool.has(task.id) ? [] : [task]))
       .map((task) => {
+        // Work that waits for a card taken from the pool now waits for the hand-off that took it.
+        const ids = task.queue?.afterIds;
+        return task.queue === undefined || ids?.some((id) => takenFromPool.has(id)) !== true
+          ? task
+          : {
+              ...task,
+              queue: { ...task.queue, afterIds: ids.map((id) => takenFromPool.get(id) ?? id) },
+            };
+      })
+      .map((task) => {
         // A deputy's task waiting to be sent stays queued; a sent one is running.
         const settles =
           task.id === request.handoffTaskId
@@ -2600,29 +2691,6 @@ export function settleGroupRequest(
   ];
   // A take-over's task finishes the failed task it replaced, so the original counts as done.
   const tasks = input.succeeded ? completeSuperseded(settledTasks, input.at) : settledTasks;
-  // The manager's queue changes apply when its turn ends, like its hand-offs (see taskQueue).
-  const queueOps = input.succeeded ? (input.queueOps ?? []) : [];
-  const queued =
-    queueOps.length === 0
-      ? { tasks, notes: [] as ReadonlyArray<string> }
-      : group === undefined || group.deputyId !== request.agentId
-        ? { tasks, notes: [msg("Only the team manager can queue tasks.")] }
-        : applyQueueOps(
-            { agents: base.agents, tasks },
-            {
-              groupId: request.groupId,
-              managerId: request.agentId,
-              ops: queueOps,
-              at: input.at,
-              newId: input.newId,
-              depth: (request.depth ?? 0) + 1,
-              handoffLimit: limit,
-              stoppedTaskIds: stoppedTaskIds(state),
-              ...(request.handoffTaskId === undefined
-                ? {}
-                : { parentTaskId: request.handoffTaskId }),
-            },
-          );
   const hitHandoffLimit =
     tooDeep || queued.notes.some((text) => text.startsWith("Stopped handing out:"));
   const status = input.succeeded && hitHandoffLimit ? ("waiting" as const) : preliminaryStatus;
@@ -2725,7 +2793,7 @@ export function settleGroupRequest(
       // can differ from what it wrote (a node for the user dropped, labels and new prompts).
       return settled;
     }),
-    tasks: queued.tasks,
+    tasks,
     messages: {
       ...base.messages,
       [request.groupId]: [
@@ -2877,7 +2945,13 @@ function teamSnapshot(input: {
   // out: the message it is answering is one, and listing it reads as work already handed out.
   const teamTasks = (seesWholeTeam ? (input.tasks ?? []) : []).filter(
     (task) =>
-      (task.status === "queued" || task.status === "running") && task.agentId !== input.agent.id,
+      (task.status === "queued" ||
+        task.status === "running" ||
+        (task.status === "stopped" &&
+          task.cancelled === true &&
+          task.returned !== true &&
+          !(input.tasks ?? []).some((other) => other.supersedes === task.id))) &&
+      task.agentId !== input.agent.id,
   );
   // Work a member failed and the manager took over but could not hand on yet stays in view.
   const notHandedOn = isDeputy ? takeoversNotHandedOn(input.tasks ?? []) : [];
@@ -2890,9 +2964,15 @@ function teamSnapshot(input: {
             const assignee = everyone.find((member) => member.id === task.agentId);
             // A stopped run's task is still open, but nobody works on it until the user continues.
             const status =
-              input.stoppedTaskIds?.has(task.id) === true
-                ? "stopped, waits for the user to press Continue or Dismiss"
-                : task.status;
+              task.cancelled === true
+                ? task.returning !== undefined
+                  ? "stopping, then it goes back to To do"
+                  : task.status === "stopped"
+                    ? "cancelled, nobody is on it; team_task_return puts it back in To do"
+                    : "stopping"
+                : input.stoppedTaskIds?.has(task.id) === true
+                  ? "stopped, waits for the user to press Continue or Dismiss"
+                  : task.status;
             return `- ${task.card === undefined ? "" : `card #${task.card}: `}${taskHeadline(task.title)} -> @${assignee?.name ?? task.agentId} (${status})`;
           }),
           ...notHandedOn.slice(0, 20).map((task) => {
@@ -2959,12 +3039,12 @@ function teamRules(input: {
     `- ${reach} Hand off with one team_send call listing everything you hand out now, so the members start at the same time: write what the tasks share once (context, rules, how to report), then one \`@name: what to do\` line per task, with the name as in the roster; each member gets its line with the shared part. One task at a time per member: never two tasks for one member in a call, and nothing for a member still working on one; each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
     ...(input.isDeputy
       ? [
-          "- When there are more tasks than one per member, or a task waits for another, choose: keep the rest and hand each out yourself with team_send, one task, only after that member reports back, or queue them with the team_queue_add tool, one task each, never several bundled into one. In the queue, whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
+          "- When there are more tasks than one per member, or a task waits for another, choose: keep the rest and hand each out yourself with team_send, one task, only after that member reports back, or queue them with the team_queue_add tool, one task each, never several bundled into one. In the queue, whenever a member is free, the team chat gives it the next task it may take (in To do's order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_move (its order), team_queue_remove and team_queue_send; replies come back to you.",
         ]
       : []),
     ...(input.isDeputy
       ? [
-          "- If you handed work to the wrong member, or the same work to two, end the extra runs with team_cancel and a one-sentence reason; those members are free from your next turn.",
+          "- Work that is still needed but went wrong (the wrong member, a wrong text, stuck or failing): take the card back with one team_task_return call, which stops the member and can give the card new text, a next member and a place in To do. Work nobody should do any more, or the same work given to two: end the run with team_cancel and a one-sentence reason.",
         ]
       : []),
     ...(input.isDeputy && input.gitProject
@@ -2978,7 +3058,7 @@ function teamRules(input: {
         : "A task you can do yourself, do yourself: hand part of it on only when that part is large and someone you may hand to fits it better. Finished work goes on to the next step your workflow links you to (such as a reviewer) without waiting for the manager to send it there."
     }`,
     `- To tell members something (a question, a blocker, or finished work for the next step in the workflow), call the team_send tool: @name each member who should get it${input.isDeputy ? ", or @all for every member" : "; you may mention only members you may hand work to, and whoever asked you"}. Set \`reply\` to the id shown in front of the message you answer (such as #m4f2a9c) instead of quoting it.`,
-    "- Team work lives on the team's board, never in project tasks or issues: do not use project task or issue tools for it. A manager puts the work in To do first (team_queue_add, one card per piece, with the details), then hands cards out with team_send `tasks: [{ card: N, to: name }]` (or team_queue_send by their keys), all the cards it hands out now in one call; each member gets the card's text and your line. A card queued without `to` waits for that. A manager takes a card back from a member that is stuck, failing or wrong for it with team_task_return (its work so far stays on the card), then hands it to someone else the same way.",
+    "- Team work lives on the team's board, never in project tasks or issues: do not use project task or issue tools for it. A manager puts the work in To do first (team_queue_add, one card per piece, with the details; it answers with their numbers), then in the same turn hands cards out with team_send `tasks: [{ card: N, to: name }]` (or team_queue_send by their keys), all the cards it hands out now in one call; each member gets the card's text and your line. A card queued without `to` waits for that.",
     "- Every task is a card on the team's board (card #N in your task list). To hand on, retry or review the work of a card, name it in the task as `card #N`: one member holds a card at a time. Work several members do side by side, such as variants of one thing, is a card each; never name one card for all of them.",
     "- The board follows the chat: finished work you hand with `card #N` to someone who checks it (such as a reviewer) moves the card to Checking. A reviewer approves by answering without handing it on (the card is Done), or sends it back by handing `card #N` to whoever did it, with what to fix (Working again).",
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",

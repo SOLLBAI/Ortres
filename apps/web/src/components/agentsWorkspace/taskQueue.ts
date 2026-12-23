@@ -1,11 +1,13 @@
 /**
  * The team's task queue. The manager queues tasks with its team_queue_* tools; whenever a member
- * is free, the team chat gives it the next task it may take: urgent ones first, then in the order
- * they were queued, once the tasks they wait for are done. A fast member so takes more tasks
+ * is free, the team chat gives it the next task it may take, in the order To do shows them (urgent
+ * ones are put on top), once the tasks they wait for are done. A fast member so takes more tasks
  * than a slow one, instead of the team waiting on the slowest.
  */
 
 import {
+  cardOfKey,
+  cardReference,
   isCancelOnlyTask,
   memberHeldAfterFailure,
   sameCardWork,
@@ -29,6 +31,8 @@ export type QueueOp =
       readonly kind: "add";
       readonly key: string;
       readonly task: string;
+      /** The number the server told the manager this new card gets. */
+      readonly card?: number;
       readonly to?: ReadonlyArray<string>;
       readonly exclude?: ReadonlyArray<string>;
       readonly after?: ReadonlyArray<string>;
@@ -52,12 +56,14 @@ export type QueueOp =
       readonly key: string;
       /** Put it before this waiting task; left out places it at the end of the queue. */
       readonly before?: string;
+      /** Its place in the queue, from 1; past the end is the end. */
+      readonly position?: number;
     }
   | { readonly kind: "send"; readonly key: string; readonly to: string }
   /** A call whose input arrived cut down (a summary), so nothing in it can be applied. */
   | { readonly kind: "unreadable"; readonly tool: string };
 
-export const QUEUE_TOOL = teamToolPattern("team_queue_(add|edit|remove|send)");
+export const QUEUE_TOOL = teamToolPattern("team_queue_(add|edit|remove|send|move)");
 
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -82,6 +88,15 @@ function given<T extends Record<string, unknown>>(
   };
 }
 
+/**
+ * The first card number a team_queue_add answer gave out (`Cards #73 to #75: ...`); its tasks
+ * follow in order. Read from the text because harnesses wrap and shorten results differently.
+ */
+function firstNewCard(output: unknown): number | undefined {
+  const found = /\bcards? #(\d{1,6})\b/i.exec(JSON.stringify(output) ?? "")?.[1];
+  return found === undefined ? undefined : Number(found);
+}
+
 /** The queue changes a run made, in order; a call the server refused is skipped. */
 export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray<QueueOp> {
   return (view.turnItems ?? []).flatMap((item): ReadonlyArray<QueueOp> => {
@@ -103,7 +118,8 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
       const tasks = Array.isArray(input.tasks)
         ? (input.tasks as Array<Record<string, unknown>>)
         : [];
-      return tasks.flatMap((entry): ReadonlyArray<QueueOp> => {
+      const first = firstNewCard(item.output);
+      return tasks.flatMap((entry, index): ReadonlyArray<QueueOp> => {
         const key = text(entry.key);
         const task = text(entry.task);
         if (key === undefined || task === undefined) return [];
@@ -112,6 +128,7 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
             kind: "add",
             key,
             task,
+            ...(first === undefined ? {} : { card: first + index }),
             ...given({
               to: names(entry.to),
               exclude: names(entry.exclude),
@@ -123,6 +140,19 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
           },
         ];
       });
+    }
+    if (kind === "move") {
+      const cards = Array.isArray(input.cards)
+        ? input.cards.filter((card): card is number => typeof card === "number")
+        : [];
+      const start = typeof input.position === "number" ? input.position : 1;
+      return cards.map((card, index) => ({
+        kind: "reorder" as const,
+        key: `card #${card}`,
+        ...(typeof input.before === "number"
+          ? { before: `card #${input.before}` }
+          : { position: start + index }),
+      }));
     }
     const key = text(input.key);
     if (kind === "edit" && key !== undefined) {
@@ -184,7 +214,7 @@ export function latestTaskOf(
 const sameKey = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** `to: ["any"]` in a queue call: any free member may take the card. */
-const isAnyMember = (name: string) => /^(?:any|any member|anyone)$/i.test(name.trim());
+export const isAnyMember = (name: string) => /^(?:any|any member|anyone)$/i.test(name.trim());
 
 /**
  * Whether the queue gives a card out by itself, from a call's `to` and `exclude`: names or "any"
@@ -218,7 +248,7 @@ export function runningWorkOwner(
  * that match no waiting task are reported back as notes for the chat, not guessed at.
  */
 export function applyQueueOps(
-  state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "cards">,
   input: {
     readonly groupId: string;
     readonly managerId: string;
@@ -233,7 +263,12 @@ export function applyQueueOps(
     /** Tasks whose runs were stopped (by the user or this turn's cancels): not work in progress. */
     readonly stoppedTaskIds?: ReadonlySet<string>;
   },
-): { readonly tasks: ReadonlyArray<WorkspaceTask>; readonly notes: ReadonlyArray<string> } {
+): {
+  readonly tasks: ReadonlyArray<WorkspaceTask>;
+  readonly notes: ReadonlyArray<string>;
+  /** Cards that got another number than the manager was told, because someone took it meanwhile. */
+  readonly renumbered: ReadonlyMap<number, number>;
+} {
   const members = state.agents.filter(
     (agent) => agent.groupId === input.groupId && agent.id !== input.managerId,
   );
@@ -264,6 +299,40 @@ export function applyQueueOps(
     });
   };
   let tasks = [...state.tasks];
+  const teamIds = new Set([...members.map((member) => member.id), input.managerId]);
+  const onCard = (task: WorkspaceTask, card: number) =>
+    task.card === card &&
+    (task.queue === undefined ? teamIds.has(task.agentId) : task.queue.groupId === input.groupId);
+  const cardTaken = (card: number) =>
+    (state.cards ?? []).some(
+      (candidate) => candidate.groupId === input.groupId && candidate.number === card,
+    ) || tasks.some((task) => onCard(task, card));
+  const renumbered = new Map<number, number>();
+  const cardFor = (op: Extract<QueueOp, { kind: "add" }>): number | undefined => {
+    const named = cardReference(op.task);
+    if (op.card === undefined || (named !== null && cardTaken(named))) return undefined;
+    if (!cardTaken(op.card)) return op.card;
+    const used = [
+      ...(state.cards ?? []).flatMap((card) =>
+        card.groupId === input.groupId ? [card.number] : [],
+      ),
+      ...tasks.flatMap((task) =>
+        task.card !== undefined && onCard(task, task.card) ? [task.card] : [],
+      ),
+      ...input.ops.flatMap((other) =>
+        other.kind === "add" && other.card !== undefined ? [other.card] : [],
+      ),
+    ];
+    const card = Math.max(...used) + 1;
+    renumbered.set(op.card, card);
+    return card;
+  };
+  // Cards this call puts on top keep the order it names them in.
+  let placedOnTop = 0;
+  const putOnTop = (id: string) => {
+    placedOnTop += 1;
+    tasks = placeInQueue(tasks, input.groupId, id, placedOnTop);
+  };
   // Leftovers: a waiting entry whose work a member already runs or has finished elsewhere is
   // stale. Drop it (with a note) instead of leaving the manager to notice and remove it by hand.
   const settledTitles = tasks.filter(
@@ -284,13 +353,16 @@ export function applyQueueOps(
       );
     }
   }
-  const waiting = (key: string) =>
-    tasks.findIndex(
+  const waiting = (key: string) => {
+    const named = cardOfKey(key);
+    const card = named === null ? null : (renumbered.get(named) ?? named);
+    return tasks.findIndex(
       (task) =>
         isWaitingInQueue(task) &&
         task.queue?.groupId === input.groupId &&
-        sameKey(task.queue.key, key),
+        (card === null ? sameKey(task.queue.key, key) : task.card === card),
     );
+  };
   for (const op of input.ops) {
     if (op.kind === "unreadable") {
       notes.push(
@@ -352,6 +424,7 @@ export function applyQueueOps(
       const exclude = idsOf(op.exclude) ?? [];
       const manual = !autoFrom(op.to, op.exclude);
       const id = input.newId();
+      const card = cardFor(op);
       resolveAfter.add(id);
       tasks.push({
         id,
@@ -365,6 +438,7 @@ export function applyQueueOps(
         result: "",
         assignedBy: input.managerId,
         depth: input.depth,
+        ...(card === undefined ? {} : { card }),
         ...(input.parentTaskId === undefined ? {} : { parentTaskId: input.parentTaskId }),
         ...(op.worktree === undefined ? {} : { worktree: op.worktree }),
         queue: {
@@ -378,11 +452,18 @@ export function applyQueueOps(
           ...(op.review === true ? { review: true } : {}),
         },
       });
+      if (op.urgent === true) putOnTop(id);
       continue;
     }
     const index = waiting(op.key);
     const current = tasks[index];
     if (current?.queue === undefined) {
+      const card = op.kind === "remove" ? cardOfKey(op.key) : null;
+      const resting = card === null ? undefined : restingCard(tasks, (task) => onCard(task, card));
+      if (resting !== undefined && card !== null) {
+        tasks = tasks.filter((task) => !onCard(task, card));
+        continue;
+      }
       notes.push(msg("No task called {key} is waiting in the queue.", { key: op.key }));
       continue;
     }
@@ -391,22 +472,18 @@ export function applyQueueOps(
       continue;
     }
     if (op.kind === "reorder") {
-      const [moved] = tasks.splice(index, 1);
-      if (moved === undefined) continue;
-      const insertAt =
-        op.before === undefined
-          ? tasks.reduce(
-              (last, task, at) =>
-                isWaitingInQueue(task) && task.queue?.groupId === input.groupId ? at + 1 : last,
-              0,
-            )
-          : waiting(op.before);
-      if (insertAt === -1) {
-        tasks.splice(index, 0, moved);
-        notes.push(msg("No task called {key} is waiting in the queue.", { key: op.before ?? "" }));
+      const order = queuedTasks(tasks, input.groupId).filter((task) => task.id !== current.id);
+      const before = op.before === undefined ? undefined : tasks[waiting(op.before)];
+      if (op.before !== undefined && before === undefined) {
+        notes.push(msg("No task called {key} is waiting in the queue.", { key: op.before }));
         continue;
       }
-      tasks.splice(insertAt, 0, moved);
+      const position =
+        before === undefined
+          ? (op.position ?? order.length + 1)
+          : order.findIndex((task) => task.id === before.id) + 1;
+      // Before itself: it already stands there.
+      if (position > 0) tasks = placeInQueue(tasks, input.groupId, current.id, position);
       continue;
     }
     if (op.kind === "send") {
@@ -415,8 +492,9 @@ export function applyQueueOps(
       const { manual: _manual, ...sent } = current.queue;
       tasks[index] = {
         ...current,
-        queue: { ...sent, pool: [memberId], urgent: true, next: true },
+        queue: { ...sent, pool: [memberId], next: true },
       };
+      putOnTop(current.id);
       continue;
     }
     const pool = idsOf(op.to?.filter((name) => !isAnyMember(name)));
@@ -455,6 +533,7 @@ export function applyQueueOps(
         ...(nextReview ? { review: true } : {}),
       },
     };
+    if (op.urgent === true) putOnTop(current.id);
   }
   const resolved = tasks.map((task) => {
     if (task.queue === undefined || !resolveAfter.has(task.id)) return task;
@@ -476,7 +555,7 @@ export function applyQueueOps(
     if (resolvedIds.length !== ids.length) return task;
     return { ...task, queue: { ...task.queue, afterIds: resolvedIds } };
   });
-  return { tasks: resolved, notes };
+  return { tasks: resolved, notes, renumbered };
 }
 
 /**
@@ -526,19 +605,46 @@ function unblocked(task: WorkspaceTask, tasks: ReadonlyArray<WorkspaceTask>): bo
   return after.every((key) => done.has(key));
 }
 
-/** Queue order: a task sent to a member next, then urgent ones, then the order they were queued. */
-function rank(task: WorkspaceTask): number {
-  if (task.queue?.next === true) return 0;
-  return task.queue?.urgent === true ? 1 : 2;
+/**
+ * Every waiting task across teams, in the order they are given out: their order in the list, which
+ * is the number To do shows. Urgent and "next" cards are put on top when they are marked.
+ */
+export function orderWaiting(tasks: ReadonlyArray<WorkspaceTask>): ReadonlyArray<WorkspaceTask> {
+  return tasks.filter(isWaitingInQueue);
 }
 
-/** Every waiting task across teams, in the order they are given out. */
-export function orderWaiting(tasks: ReadonlyArray<WorkspaceTask>): ReadonlyArray<WorkspaceTask> {
-  return tasks
-    .map((task, index) => ({ task, index }))
-    .filter(({ task }) => isWaitingInQueue(task))
-    .sort((a, b) => rank(a.task) - rank(b.task) || a.index - b.index)
-    .map(({ task }) => task);
+/** Moves a waiting task to a place in its team's queue, from 1; past the end is the end. */
+export function placeInQueue(
+  tasks: ReadonlyArray<WorkspaceTask>,
+  groupId: string,
+  taskId: string,
+  position: number,
+): Array<WorkspaceTask> {
+  const moved = tasks.find((task) => task.id === taskId);
+  const rest = tasks.filter((task) => task.id !== taskId);
+  if (moved === undefined) return rest;
+  const order = queuedTasks(rest, groupId);
+  const before = order[Math.max(1, Math.floor(position)) - 1];
+  const last = order.at(-1);
+  const at =
+    before !== undefined
+      ? rest.indexOf(before)
+      : last === undefined
+        ? rest.length
+        : rest.indexOf(last) + 1;
+  rest.splice(at, 0, moved);
+  return rest;
+}
+
+/** The newest task on a card that was cancelled and nobody took over: it rests in Working. */
+function restingCard(
+  tasks: ReadonlyArray<WorkspaceTask>,
+  onCard: (task: WorkspaceTask) => boolean,
+): WorkspaceTask | undefined {
+  const latest = tasks.findLast(onCard);
+  return latest?.status === "stopped" && latest.cancelled === true && latest.returned !== true
+    ? latest
+    : undefined;
 }
 
 /** The waiting tasks of a team, in the order they are given out. */
@@ -679,6 +785,84 @@ export function queueDispatch(
   return out;
 }
 
+/** What an earlier member did on a card taken back to To do, for whoever takes it next. */
+export function workSoFarText(task: Pick<WorkspaceTask, "workSoFar">): string {
+  const work = (task.workSoFar ?? "").trim();
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
+  return work === "" ? "" : `Work so far (by an earlier member):\n${work}`;
+}
+
+/** Why a waiting card is not given out yet, for its line on the board. */
+export type QueueWait =
+  | { readonly kind: "after"; readonly tasks: ReadonlyArray<string> }
+  /** The team waits for the user since the app started (teamStartupHold). */
+  | { readonly kind: "held" }
+  | { readonly kind: "busy" | "paused" | "stopped"; readonly names: ReadonlyArray<string> };
+
+/**
+ * What keeps each waiting card from going out: work it must wait for, or the members it is for all
+ * being busy, paused or stopped. A card for anyone, or one the manager hands out, has no reason.
+ */
+export function queueWaits(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
+  groupId: string,
+  held = false,
+): ReadonlyMap<string, QueueWait> {
+  const waits = new Map<string, QueueWait>();
+  const working = new Set(
+    (state.groupRequests ?? []).flatMap((request) =>
+      request.status === "running" ? [request.agentId] : [],
+    ),
+  );
+  for (const task of state.tasks) {
+    if (task.status === "running") working.add(task.agentId);
+  }
+  for (const task of queuedTasks(state.tasks, groupId)) {
+    const done = satisfiedDependencies(task, state.tasks);
+    const open = (task.queue?.after ?? []).flatMap((key, index) => {
+      if (done.has(key)) return [];
+      const id = task.queue?.afterIds?.[index];
+      const card = state.tasks.find((other) =>
+        id === undefined
+          ? other.queue?.groupId === groupId && sameKey(other.queue.key, key)
+          : other.id === id,
+      )?.card;
+      return [card === undefined ? key : `#${card}`];
+    });
+    if (open.length > 0) {
+      waits.set(task.id, { kind: "after", tasks: open });
+      continue;
+    }
+    const pool = state.agents.filter((agent) => task.queue?.pool?.includes(agent.id) === true);
+    const ready = () => {
+      if (held && task.queue?.manual !== true) waits.set(task.id, { kind: "held" });
+    };
+    if (pool.length === 0) {
+      ready();
+      continue;
+    }
+    const reasonOf = (agent: WorkspaceAgent) =>
+      agent.pausedByUser === true
+        ? "paused"
+        : working.has(agent.id)
+          ? "busy"
+          : memberHeldAfterFailure(state, agent) || stoppedByUser(state, agent.id)
+            ? "stopped"
+            : null;
+    const reasons = pool.map(reasonOf);
+    const first = reasons[0];
+    if (first === undefined || first === null || reasons.includes(null)) {
+      ready();
+      continue;
+    }
+    waits.set(task.id, {
+      kind: reasons.every((reason) => reason === first) ? first : "busy",
+      names: pool.map((agent) => agent.name),
+    });
+  }
+  return waits;
+}
+
 /**
  * What a member is sent for a queued task: the task, and the results of the tasks it waited
  * for, since the member may not have seen them.
@@ -691,7 +875,7 @@ export function queuedTaskText(task: WorkspaceTask, tasks: ReadonlyArray<Workspa
       ? []
       : [`Result of "${dependency.queue?.key ?? key}":\n${dependency.result.trim()}`];
   });
-  return before.length === 0 ? task.title : [task.title, ...before].join("\n\n");
+  return [task.title, workSoFarText(task), ...before].filter((part) => part !== "").join("\n\n");
 }
 
 /** Marks a waiting task as given to a member, so it leaves the queue. */
@@ -784,14 +968,14 @@ export function queueSummary(
     (agent) => agent.groupId === input.groupId && agent.id !== input.managerId,
   );
   // Who each task waits for, and work a member already runs: neither is free work to hand out.
-  const describe = (task: WorkspaceTask) => {
+  const describe = (task: WorkspaceTask, index: number) => {
     const pool = (task.queue?.pool ?? []).flatMap((id) => {
       const name = members.find((member) => member.id === id)?.name;
       return name === undefined ? [] : [`@${name}`];
     });
     const owner = runningWorkOwner(state.tasks, members, task.title);
     return [
-      task.queue?.key ?? "",
+      `${index + 1}. ${task.queue?.key ?? ""}`,
       pool.length === 0 ? "" : ` for ${pool.join(", ")}`,
       owner === undefined
         ? ""
@@ -802,7 +986,7 @@ export function queueSummary(
   };
   const manual = waiting.some((task) => task.queue?.manual === true);
   return [
-    `Queue: ${waiting.length} task(s) waiting (${waiting.map(describe).join("; ")}).`,
+    `Queue: ${waiting.length} task(s) waiting, in order (${waiting.map(describe).join("; ")}).`,
     manual
       ? "A card that waits for you goes out only when you hand it out: team_send `tasks: [{ card: N, to: name }]`, or team_queue_send, every card you hand out now in one call. The others are given out automatically; don't hand those out yourself."
       : "Queued work is given out automatically; don't hand it out yourself.",

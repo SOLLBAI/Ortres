@@ -377,10 +377,12 @@ describe("teamTaskCount", () => {
     const members = [{ id: "manager" }, { id: "worker" }];
     expect(
       teamTaskCount(members, [
-        { agentId: "manager" },
-        { agentId: "worker", assignedBy: "manager" },
-        { agentId: "worker", assignedBy: "manager" },
-        { agentId: "outsider", assignedBy: "manager" },
+        { id: "own", agentId: "manager" },
+        { id: "a", agentId: "worker", assignedBy: "manager" },
+        { id: "b", agentId: "worker", assignedBy: "manager" },
+        { id: "c", agentId: "outsider", assignedBy: "manager" },
+        // A card taken back is still one piece of work.
+        { id: "a2", agentId: "manager", assignedBy: "manager", supersedes: "a" },
       ]),
     ).toBe(2);
   });

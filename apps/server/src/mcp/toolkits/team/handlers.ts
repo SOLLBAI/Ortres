@@ -1,4 +1,5 @@
 import { OrchestratorMcpFailure, type ProjectId, type TaskListResult } from "@ortres/contracts";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -19,7 +20,10 @@ import {
   handoffRefusal,
   cancelRefusal,
   missingCardRefusal,
+  moveRefusal,
+  numberNewCards,
   returnRefusal,
+  unknownMemberRefusal,
   ruleAddRefusal,
   handoffTargetRefusal,
   managerIdOf,
@@ -33,6 +37,7 @@ import {
   upsertProposal,
   workflowFailureMessage,
   workflowProposal,
+  type PromisedCards,
   type TeamDocument,
 } from "../../../team/teamDocument.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -73,6 +78,26 @@ const permissionDenied = () =>
     message:
       "Only the team's manager may plan tasks or change its workflow. Members may read their own team context.",
   });
+
+/**
+ * Cards promised to each team's manager, by project and team. In memory: the team chat makes them
+ * when the turn ends, and a promise lost to a restart only means the call is made again.
+ */
+export const PromisedTeamCards = Context.Reference<Map<string, PromisedCards>>(
+  "t3/mcp/promisedTeamCards",
+  { defaultValue: () => new Map() },
+);
+
+const promisedCards = Effect.fn("team.promisedCards")(function* (
+  projectId: ProjectId,
+  groupId: string,
+) {
+  const all = yield* PromisedTeamCards;
+  const key = `${projectId}:${groupId}`;
+  const cards = all.get(key) ?? new Map<number, string>();
+  all.set(key, cards);
+  return cards;
+});
 
 const now = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -374,6 +399,67 @@ const queue =
       return { message: queued(describe(input)) };
     });
 
+/** The manager's team, for calls that check cards; the failure says why the call did nothing. */
+const managerTeam = Effect.fn("team.managerTeam")(function* () {
+  const refusal = yield* queueRefusal();
+  if (refusal !== null) return yield* invalid(refusal);
+  const { projectId, doc, group } = yield* loadTeam({});
+  return { doc, group, promised: yield* promisedCards(projectId, group.id) };
+});
+
+const queueAdd = Effect.fn("team.queueAdd")(function* (input: {
+  readonly tasks: ReadonlyArray<{
+    readonly key: string;
+    readonly task: string;
+    readonly to?: ReadonlyArray<string> | undefined;
+  }>;
+}) {
+  const { doc, group, promised } = yield* managerTeam();
+  const tasks = input.tasks.map((entry) => ({ to: entry.to?.join(", "), task: entry.task }));
+  const cancelOnly = tasks.find((entry) => isCancelOnlyTask(entry.task));
+  if (cancelOnly !== undefined) {
+    return yield* invalid(
+      `Not queued: "${cancelOnly.task}" only cancels or stops work, so queuing it would hand a member a task that tells them to stop. Nothing was queued. To stop a run now, use team_cancel; to drop a waiting entry, use team_queue_remove. Queue only new work.`,
+    );
+  }
+  const mixUp = yield* issueMixUpRefusal(tasks).pipe(Effect.orElseSucceed(() => null));
+  if (mixUp !== null) return yield* invalid(mixUp);
+  const numbered = numberNewCards(doc, group, promised, input.tasks);
+  if (numbered.refusal !== null) return yield* invalid(numbered.refusal);
+  return {
+    message: `${numbered.text} You can use these numbers now, in this same turn. ${queued("They go in To do")}`,
+  };
+});
+
+const queueMove = Effect.fn("team.queueMove")(function* (input: {
+  readonly cards: ReadonlyArray<number>;
+  readonly position?: number | undefined;
+  readonly before?: number | undefined;
+}) {
+  const { doc, group, promised } = yield* managerTeam();
+  if (input.position !== undefined && input.before !== undefined) {
+    return yield* invalid("Nothing was moved: give `position` or `before`, not both.");
+  }
+  if (input.before !== undefined && input.cards.includes(input.before)) {
+    return yield* invalid("Nothing was moved: a card cannot go before itself.");
+  }
+  const refusal = moveRefusal(
+    doc,
+    group,
+    input.before === undefined ? input.cards : [...input.cards, input.before],
+    promised,
+  );
+  if (refusal !== null) return yield* invalid(refusal);
+  const cards = input.cards.map((card) => `card #${card}`).join(", ");
+  const place =
+    input.before === undefined
+      ? `to number ${input.position ?? 1} in To do`
+      : `before card #${input.before}`;
+  return {
+    message: `${cards} ${input.cards.length === 1 ? "moves" : "move"} ${place} when your turn ends; the other cards renumber themselves.`,
+  };
+});
+
 /**
  * team_queue_edit and team_queue_send name waiting tasks by key. A key a member already took
  * changes nothing in the team chat, so the whole call is refused instead of answering that it will
@@ -508,6 +594,7 @@ const send = Effect.fn("team.send")(function* (input: {
       member.group,
       "hand",
       cardTasks.map((entry) => entry.card),
+      yield* promisedCards(caller.caller.projectId, member.group.id),
     );
     if (missing !== null) return missing;
     if (input.reply === undefined) return null;
@@ -549,7 +636,15 @@ const send = Effect.fn("team.send")(function* (input: {
 const taskReturn = Effect.fn("team.taskReturn")(function* (input: {
   readonly cards: ReadonlyArray<number>;
   readonly reason: string;
+  readonly task?: string | undefined;
+  readonly to?: ReadonlyArray<string> | undefined;
+  readonly position?: number | undefined;
 }) {
+  if (input.task !== undefined && input.cards.length > 1) {
+    return yield* invalid(
+      "Nothing was returned: `task` replaces the text of one card, so return that card in a call of its own.",
+    );
+  }
   const refusal = yield* Effect.gen(function* () {
     const caller = yield* readCaller();
     if (caller.caller === undefined) return "team_task_return does nothing outside a team chat.";
@@ -560,7 +655,10 @@ const taskReturn = Effect.fn("team.taskReturn")(function* (input: {
     if (doc === null || member === null) {
       return "This session is not a member of a team, so team_task_return did nothing.";
     }
-    return returnRefusal(doc, member.group, member.agent.id, input.cards);
+    return (
+      returnRefusal(doc, member.group, member.agent.id, input.cards) ??
+      unknownMemberRefusal(doc, member.group, input.to ?? [])
+    );
   }).pipe(
     Effect.orElseSucceed(
       () => "team_task_return did nothing because the team workspace could not be read.",
@@ -568,8 +666,12 @@ const taskReturn = Effect.fn("team.taskReturn")(function* (input: {
   );
   if (refusal !== null) return yield* invalid(refusal);
   const cards = input.cards.map((card) => `card #${card}`).join(", ");
+  const next =
+    (input.to ?? []).length === 0
+      ? "There they wait for you: hand them out with team_send `tasks` on a later turn."
+      : `From there the queue gives them to ${(input.to ?? []).join(" or ")} by itself; do not hand them out again.`;
   return {
-    message: `${cards} go back to To do when your turn ends: anyone still running on them is stopped, the work so far stays on the card, and the group is told why. Hand them out again with team_send \`tasks\`.`,
+    message: `${cards}: when your turn ends, anyone still running on them is stopped. A card stays in Working until its run has really ended, then goes to To do with the work so far${input.task === undefined ? "" : " and its new text"}. ${next}`,
   };
 });
 
@@ -596,7 +698,7 @@ const cancel = Effect.fn("team.cancel")(function* (input: {
   if (refusal !== null) return yield* invalid(refusal);
   const names = input.members.join(", ");
   return {
-    message: `${names}: their sessions are interrupted when your turn ends, and the group is told why. Their tasks become stopped with the work so far kept. Tasks you queue this turn for that work are not refused as running, and start once each member is free.`,
+    message: `${names}: their sessions are interrupted when your turn ends, and the group is told why. Their cards rest in Working as Stopped with the work so far, and nobody works on them. To have that work done after all, take the card back with team_task_return.`,
   };
 });
 
@@ -632,22 +734,8 @@ const handlers = {
   team_send: McpToolAccess.actsAsCaller(send),
   team_cancel: McpToolAccess.actsAsCaller(cancel),
   team_task_return: McpToolAccess.actsAsCaller(taskReturn),
-  team_queue_add: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const refusal = yield* queueRefusal();
-      if (refusal !== null) return yield* invalid(refusal);
-      const tasks = input.tasks.map((entry) => ({ to: entry.to?.join(", "), task: entry.task }));
-      const cancelOnly = tasks.find((entry) => isCancelOnlyTask(entry.task));
-      if (cancelOnly !== undefined) {
-        return yield* invalid(
-          `Not queued: "${cancelOnly.task}" only cancels or stops work, so queuing it would hand a member a task that tells them to stop. Nothing was queued. To stop a run now, use team_cancel; to drop a waiting entry, use team_queue_remove. Queue only new work.`,
-        );
-      }
-      const mixUp = yield* issueMixUpRefusal(tasks).pipe(Effect.orElseSucceed(() => null));
-      if (mixUp !== null) return yield* invalid(mixUp);
-      return { message: queued(`${input.tasks.length} task(s) go in the queue`) };
-    }),
-  ),
+  team_queue_add: McpToolAccess.actsAsCaller(queueAdd),
+  team_queue_move: McpToolAccess.actsAsCaller(queueMove),
   team_queue_edit: McpToolAccess.actsAsCaller(
     keyedQueue(
       (input: { readonly key: string }) => `"${input.key}" changes`,

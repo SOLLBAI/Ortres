@@ -183,6 +183,117 @@ it("gives each card a palette status dot: grey with no name in To do, pulsing wi
   expect(dot("Shipped").className).not.toContain("animate-status-pulse");
 });
 
+it("numbers To do, says why a card waits, and reorders by dragging or from the menu", async () => {
+  const deputy = createAgent({ name: "Lead" });
+  const two = createAgent({ name: "Two" });
+  const tasks = ["a", "b", "c"].map((key, index) => ({
+    id: key,
+    agentId: deputy.id,
+    title: `Card ${key}`,
+    status: "queued" as const,
+    progress: 0,
+    startedAt: AT,
+    finishedAt: null,
+    result: "",
+    assignedBy: deputy.id,
+    card: index + 20,
+    queue: { groupId: "team", key, ...(key === "a" ? { pool: [two.id] } : {}) },
+  }));
+  const onQueueOps = vi.fn();
+  await using screen = await render(
+    <div className="flex h-[640px] w-[1200px] flex-col">
+      <TeamTasksPanel
+        tasks={tasks}
+        waits={
+          new Map([
+            ["a", { kind: "busy", names: ["Two"] }],
+            ["c", { kind: "after", tasks: ["#21"] }],
+          ])
+        }
+        members={[deputy, two]}
+        deputyName="Lead"
+        managerId={deputy.id}
+        onSendTask={vi.fn()}
+        onQueueOps={onQueueOps}
+      />
+    </div>,
+  );
+  await expect.element(screen.getByText("Waiting: Two busy")).toBeVisible();
+  await expect.element(screen.getByText("Waiting: #21 must finish first")).toBeVisible();
+  const places = [...screen.container.querySelectorAll("[data-place]")];
+  expect(places.map((place) => place.textContent)).toEqual(["1", "2", "3"]);
+
+  const middle = (text: string) => {
+    const box = screen.getByText(text).element().getBoundingClientRect();
+    return { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+  };
+  const send = (type: string, target: EventTarget, at: { clientX: number; clientY: number }) =>
+    target.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, isPrimary: true, button: 0, buttons: 1, ...at }),
+    );
+  const from = middle("Card c");
+  const to = middle("Card a");
+  const card = screen.getByText("Card c").element();
+  send("pointerdown", card, from);
+  send("pointermove", document, { ...from, clientY: from.clientY - 10 });
+  await vi.waitFor(() => expect(card.closest("li")?.className).toContain("cursor-grabbing"));
+  send("pointermove", document, to);
+  // The card it goes above has moved down to make room.
+  await vi.waitFor(() => {
+    send("pointermove", document, to);
+    const style = screen.getByText("Card a").element().closest("li")?.style.transform;
+    expect(style).toMatch(/translate3d\(0px, [1-9]/);
+  });
+  send("pointerup", document, to);
+  await vi.waitFor(() =>
+    expect(onQueueOps).toHaveBeenLastCalledWith([{ kind: "reorder", key: "c", position: 1 }]),
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Card a" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Move a down" }));
+  expect(onQueueOps).toHaveBeenLastCalledWith([{ kind: "reorder", key: "a", position: 2 }]);
+});
+
+it("keeps a cancelled card in Working, stopping then stopped, and can remove it", async () => {
+  const deputy = createAgent({ name: "Lead" });
+  const two = createAgent({ name: "Two" });
+  const base = {
+    agentId: two.id,
+    progress: 0,
+    startedAt: AT,
+    finishedAt: null,
+    result: "",
+    assignedBy: deputy.id,
+    cancelled: true,
+  };
+  const onQueueOps = vi.fn();
+  await using screen = await render(
+    <div className="flex h-[640px] w-[1200px] flex-col">
+      <TeamTasksPanel
+        tasks={[
+          { ...base, id: "going", title: "Still going", status: "running", card: 1, returning: {} },
+          { ...base, id: "ended", title: "Ended", status: "stopped", card: 2 },
+        ]}
+        stoppedTaskIds={new Set(["going"])}
+        members={[deputy, two]}
+        deputyName="Lead"
+        managerId={deputy.id}
+        onSendTask={vi.fn()}
+        onQueueOps={onQueueOps}
+      />
+    </div>,
+  );
+  await expect.element(screen.getByText("Goes to To do once the run has stopped")).toBeVisible();
+  await expect.element(screen.getByText("stopping", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("stopped", { exact: true })).toBeVisible();
+  expect(titles("Working")).toEqual(["Still going", "Ended"]);
+  expect(titles("Needs you")).toEqual([]);
+
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Ended" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Remove this card from the board" }));
+  expect(onQueueOps).toHaveBeenCalledWith([{ kind: "remove", key: "card #2" }]);
+});
+
 it("shows a taken-over task as one card", async () => {
   const deputy = createAgent({ name: "1" });
   const two = createAgent({ name: "2" });
@@ -429,19 +540,19 @@ it("lists waiting work in To do in dispatch order and lets the user add and edit
         tasks={[
           {
             ...base,
-            id: "q1",
-            agentId: deputy.id,
-            title: "Write the API",
-            status: "queued",
-            queue: { groupId: "team-a", key: "api" },
-          },
-          {
-            ...base,
             id: "q2",
             agentId: deputy.id,
             title: "Fix the login bug",
             status: "queued",
             queue: { groupId: "team-a", key: "hot", urgent: true },
+          },
+          {
+            ...base,
+            id: "q1",
+            agentId: deputy.id,
+            title: "Write the API",
+            status: "queued",
+            queue: { groupId: "team-a", key: "api" },
           },
           {
             ...base,
@@ -461,7 +572,6 @@ it("lists waiting work in To do in dispatch order and lets the user add and edit
   );
 
   await expect.element(screen.getByText("Fix the login bug")).toBeVisible();
-  // Urgent work goes out first.
   expect(titles("To do")).toEqual(["Fix the login bug", "Write the API"]);
   expect(titles("Working")).toEqual(["Working now"]);
 
@@ -527,7 +637,7 @@ it("lists the member a card is for first under Send now, then idle members", asy
   // Who may take each card, the manual one included.
   const todo = screen.container.querySelector('section[data-column="todo"]')?.textContent ?? "";
   expect(todo).toContain("For @C");
-  expect(todo).toContain("Manual");
+  expect(todo).toContain("Manager assigns");
   expect(todo).not.toContain("Any member");
 
   await userEvent.click(
