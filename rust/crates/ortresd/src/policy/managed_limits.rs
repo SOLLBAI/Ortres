@@ -586,11 +586,24 @@ mod tests {
         );
     }
 
-    // The TS case reads the first value from `ManagedPolicy.fromDocument(...).summary`, which
-    // takes `connect` from `allowsConnect`.
     #[test]
     fn tells_clients_connect_is_off_when_the_policy_leaves_out_remote_clients() {
-        assert!(!allows_connect(&desktop_and_local()));
+        use crate::policy::managed_policy;
+
+        let managed = managed_policy::from_document(
+            "/test/policy.json",
+            Some(json!({
+                "schemaVersion": 1,
+                "organization": "Example Corp",
+                "limits": { "clients": ["desktop", "local-browser"] },
+            })),
+            managed_policy::LockedByPolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            managed.summary.unwrap()["limits"],
+            json!({ "clients": ["desktop", "local-browser"], "connect": false })
+        );
         assert!(allows_connect(&policy(Some(
             json!({ "clients": ["remote"] })
         ))));

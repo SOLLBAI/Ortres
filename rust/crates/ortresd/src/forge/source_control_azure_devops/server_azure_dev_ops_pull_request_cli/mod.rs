@@ -5,6 +5,8 @@
 #![allow(dead_code)]
 
 pub mod is_reviewer_name;
+/// `AzureDevOpsPullRequestProvider.ts`, the operations over this CLI.
+pub mod provider;
 
 use std::sync::LazyLock;
 

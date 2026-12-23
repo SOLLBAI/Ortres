@@ -37,6 +37,9 @@ use crate::server_issue_tracker::{
     IssueTrackerErrorReason, IssueTrackerKind, IssueViewerPermissions,
 };
 
+/// `make`'s operations, lines 461-1042.
+mod updates;
+
 pub const KIND: &str = "azure-devops";
 
 pub const CAPABILITIES: IssueCapabilities = IssueCapabilities {
@@ -431,7 +434,7 @@ impl WorkflowCache {
     }
 }
 
-/// What `make` returns; the operations of the tracker itself are the next part's.
+/// What `make` returns.
 #[derive(Clone)]
 pub struct AzureDevOpsIssueTracker {
     azure: Arc<AzureDevOpsCli>,

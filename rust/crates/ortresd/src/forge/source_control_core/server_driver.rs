@@ -2,18 +2,26 @@
 
 //! Port of `packages/source-control-core/src/server/driver.ts`.
 //!
-//! The service interfaces this file is typed against (`SourceControlHost`, `SourceControlProvider`,
-//! `PullRequestProviderApi`, `IssueTrackerApi`, discovery/rate-limit, `HttpClient`, `FileSystem`,
-//! `Digest`, `FeatureFlags`) and the contract sign-in shapes are not ported into Rust yet, so their
-//! values are carried as `serde_json::Value` and Effect functions as boxed futures.
+//! An instance holds its services as trait objects. The contract sign-in shapes and the media
+//! response are not typed here yet, so those callbacks carry `serde_json::Value`.
 
+use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::forge::source_control_core::server_discovery::SourceControlProviderDiscoverySpec;
+use crate::forge::source_control_core::shared_definition::SourceControlDefinition;
+use crate::server_issue_tracker::IssueTrackerApi;
+use crate::server_source_control_host::SourceControlHost;
+use crate::server_source_control_provider::SourceControlProvider;
+
 type BoxFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'static>>;
+
+/// What `SourceControlDriver::make` answers; it cannot fail.
+pub type MakeInstance = Pin<Box<dyn Future<Output = SourceControlDriverInstance> + Send + 'static>>;
 
 /// `SourceControlMediaRequest`: media the definition's `mediaUrl` claimed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,14 +57,12 @@ pub struct SourceControlSignIn {
 /// `SourceControlDriverInstance`: everything a running source-control driver exposes.
 #[derive(Clone)]
 pub struct SourceControlDriverInstance {
-    /// `SourceControlProvider["Service"]`.
-    pub source_control: Value,
-    /// `SourceControlProviderDiscoverySpec`.
-    pub discovery: Value,
+    pub source_control: Arc<dyn SourceControlProvider>,
+    pub discovery: SourceControlProviderDiscoverySpec,
     /// Null for a host whose pull requests this build cannot read.
-    pub pull_requests: Option<Value>,
+    pub pull_requests: Option<DriverPullRequests>,
     /// Absent for a host whose issues this build cannot read.
-    pub issues: Option<Value>,
+    pub issues: Option<Arc<dyn IssueTrackerApi>>,
     /// Fetches media the definition's `mediaUrl` claimed; `None` when the fetch went nowhere a
     /// response could come from.
     pub fetch_media:
@@ -68,19 +74,24 @@ pub struct SourceControlDriverInstance {
     pub star_repository: Option<Arc<dyn Fn(String, String) -> BoxFuture<bool> + Send + Sync>>,
 }
 
-/// `SourceControlDriverServices`: the union of services the server gives every driver.
-///
-/// The member services are Effect services not ported into Rust yet; the union is represented as a
-/// JSON value holding whichever service handles the caller provides.
-pub type SourceControlDriverServices = Value;
+/// A host's `PullRequestProviderApi`. The ported hosts answer with inherent async methods and share
+/// no trait (`PullRequestProviderApi` is synchronous), so a reader downcasts to the host's type.
+pub type DriverPullRequests = Arc<dyn Any + Send + Sync>;
+
+/// `SourceControlDriverServices`: what the server gives every driver. A driver builds anything else
+/// it needs itself.
+#[derive(Clone)]
+pub struct SourceControlDriverServices {
+    pub host: Arc<dyn SourceControlHost>,
+}
 
 /// `SourceControlDriver`: a kind, its definition, and how to build its server instance once.
 #[derive(Clone)]
 pub struct SourceControlDriver {
     pub kind: String,
-    pub definition: Value,
-    /// Run once per server in a scope that lasts as long as the server.
-    pub make: Arc<dyn Fn() -> BoxFuture<SourceControlDriverInstance> + Send + Sync>,
+    pub definition: SourceControlDefinition,
+    /// Run once per server; state a host shares lives in what this builds.
+    pub make: Arc<dyn Fn(SourceControlDriverServices) -> MakeInstance + Send + Sync>,
 }
 
 /// `defineSourceControlDriver`: identity helper that types a driver literal.
@@ -111,10 +122,66 @@ mod tests {
     use serde_json::json;
     use std::collections::BTreeMap;
 
+    use crate::forge::source_control_core::server_discovery::SourceControlApiDiscoverySpec;
+    use crate::server_source_control_provider::{
+        ChangeRequest, CheckoutChangeRequestInput, CreateChangeRequestInput, CreateRepositoryInput,
+        GetChangeRequestInput, GetDefaultBranchInput, GetRepositoryCloneUrlsInput,
+        ListChangeRequestsInput, SourceControlProviderError, SourceControlRepositoryCloneUrls,
+    };
+
+    struct Provider;
+
+    type Answer<T> = futures::future::BoxFuture<'static, Result<T, SourceControlProviderError>>;
+
+    impl SourceControlProvider for Provider {
+        fn kind(&self) -> &str {
+            "github"
+        }
+
+        fn list_change_requests(&self, _: ListChangeRequestsInput) -> Answer<Vec<ChangeRequest>> {
+            Box::pin(std::future::pending())
+        }
+
+        fn get_change_request(&self, _: GetChangeRequestInput) -> Answer<ChangeRequest> {
+            Box::pin(std::future::pending())
+        }
+
+        fn create_change_request(&self, _: CreateChangeRequestInput) -> Answer<()> {
+            Box::pin(std::future::pending())
+        }
+
+        fn get_repository_clone_urls(
+            &self,
+            _: GetRepositoryCloneUrlsInput,
+        ) -> Answer<SourceControlRepositoryCloneUrls> {
+            Box::pin(std::future::pending())
+        }
+
+        fn create_repository(
+            &self,
+            _: CreateRepositoryInput,
+        ) -> Answer<SourceControlRepositoryCloneUrls> {
+            Box::pin(std::future::pending())
+        }
+
+        fn get_default_branch(&self, _: GetDefaultBranchInput) -> Answer<Option<String>> {
+            Box::pin(std::future::pending())
+        }
+
+        fn checkout_change_request(&self, _: CheckoutChangeRequestInput) -> Answer<()> {
+            Box::pin(std::future::pending())
+        }
+    }
+
     fn driver_instance() -> SourceControlDriverInstance {
         SourceControlDriverInstance {
-            source_control: json!({"provider": "github"}),
-            discovery: json!({"kind": "github"}),
+            source_control: Arc::new(Provider),
+            discovery: SourceControlProviderDiscoverySpec::Api(SourceControlApiDiscoverySpec {
+                kind: "github".to_string(),
+                label: "GitHub".to_string(),
+                install_hint: String::new(),
+                probe_auth: Arc::new(|| Box::pin(std::future::pending())),
+            }),
             pull_requests: None,
             issues: None,
             fetch_media: None,
@@ -122,6 +189,25 @@ mod tests {
             is_repository_starred: None,
             star_repository: None,
         }
+    }
+
+    fn definition() -> SourceControlDefinition {
+        serde_json::from_value(json!({
+            "kind": "github",
+            "label": "GitHub",
+            "pickerLabel": "GitHub",
+            "icon": null,
+            "changeRequest": {
+                "shortLabel": "PR",
+                "shortLabelWithArticle": "a PR",
+                "singular": "pull request",
+                "plural": "pull requests",
+            },
+            "repositoryPathHint": "owner/repo",
+            "publicHost": "github.com",
+            "publishDescription": "Your account",
+        }))
+        .unwrap()
     }
 
     #[test]
@@ -147,12 +233,12 @@ mod tests {
     fn define_source_control_driver_returns_the_same_driver() {
         let driver = SourceControlDriver {
             kind: "github".to_string(),
-            definition: json!({"id": "github"}),
-            make: Arc::new(|| Box::pin(async { Ok(driver_instance()) })),
+            definition: definition(),
+            make: Arc::new(|_| Box::pin(async { driver_instance() })),
         };
         let defined = define_source_control_driver(driver.clone());
         assert_eq!(defined.kind, "github");
-        assert_eq!(defined.definition, json!({"id": "github"}));
+        assert_eq!(defined.definition, definition());
     }
 
     #[tokio::test]
@@ -218,15 +304,19 @@ mod tests {
         assert!(instance.star_repository.is_none());
 
         let with_capabilities = SourceControlDriverInstance {
-            pull_requests: Some(json!({"provider": "github"})),
-            issues: Some(json!({"provider": "github"})),
+            pull_requests: Some(Arc::new(Provider)),
             is_repository_starred: Some(Arc::new(|host, repository| {
                 Box::pin(async move { Ok(host == "github.com" && repository == "owner/name") })
             })),
             star_repository: Some(Arc::new(|_, _| Box::pin(async { Ok(false) }))),
             ..instance
         };
-        assert!(with_capabilities.pull_requests.is_some());
+        assert!(
+            with_capabilities
+                .pull_requests
+                .as_ref()
+                .is_some_and(|api| api.is::<Provider>())
+        );
         let starred = (with_capabilities.is_repository_starred.as_ref().unwrap())(
             "github.com".to_string(),
             "owner/name".to_string(),

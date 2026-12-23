@@ -1,33 +1,29 @@
 //! Port of `packages/source-control-forgejo/src/server/driver.ts`.
-//!
-//! `SourceControlDriver` in `source_control_core::server_driver` still carries its services as
-//! JSON, which cannot hold these, so an instance is typed here.
 #![allow(dead_code)]
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::forge::source_control_core::server_driver::{
+    SourceControlDriver, SourceControlDriverInstance, define_source_control_driver,
+    with_own_services,
+};
+use crate::forge::source_control_core::shared_definition::SourceControlDefinition;
+use crate::forge::source_control_forgejo::shared_definition::KIND;
+
 use crate::forge::source_control_forgejo::server_forgejo_cli::{ForgejoCli, ForgejoKeysConfig};
 use crate::forge::source_control_forgejo::server_forgejo_issue_tracker::{Api, ForgejoIssueTracker};
 use crate::forge::source_control_forgejo::server_forgejo_pull_request_provider::ForgejoPullRequestProvider;
 use crate::forge::source_control_forgejo::server_forgejo_source_control_provider::unfiltered_pulls_max_age_ms::{
-    self as source_control_provider, ForgejoCliService, ForgejoSourceControlProvider,
+    self as source_control_provider, ForgejoCliService,
     LiveForgejoCli,
 };
 use crate::forge::source_control_forgejo::server_forgejo_source_control_provider::{GetAccount, cli_list_logins, make_discovery};
 use crate::forge::source_control_core::server_discovery::is_vcs_process_spawn_error::HostServices;
 use crate::forge::source_control_core::server_discovery::{
-    ProcessRun, SourceControlProviderDiscoverySpec,
+    ProcessRun,
 };
 use crate::server_source_control_host::SourceControlHost;
-
-/// What `makeInstance` builds.
-pub struct ForgejoDriverInstance {
-    pub source_control: ForgejoSourceControlProvider,
-    pub discovery: SourceControlProviderDiscoverySpec,
-    pub pull_requests: ForgejoPullRequestProvider,
-    pub issues: ForgejoIssueTracker,
-}
 
 /// `services`: the one CLI, with its one authentication lock, behind everything in an instance.
 fn services(host: Arc<dyn SourceControlHost>, keys_config: ForgejoKeysConfig) -> LiveForgejoCli {
@@ -41,7 +37,7 @@ fn make_instance(
     services: LiveForgejoCli,
     host: Arc<dyn SourceControlHost>,
     discovery_host: Arc<HostServices>,
-) -> ForgejoDriverInstance {
+) -> SourceControlDriverInstance {
     let home_directory = services.cli.home.clone();
     let list_logins = cli_list_logins(Arc::clone(&services.cli));
     let (cli, auth_lock) = (Arc::clone(&services.cli), Arc::clone(&services.auth_lock));
@@ -62,8 +58,8 @@ fn make_instance(
     let services = Arc::new(services);
     let caller = Arc::clone(&services);
     let api: Api = Arc::new(move |input| caller.api(input, None));
-    ForgejoDriverInstance {
-        source_control: source_control_provider::make(services, host),
+    SourceControlDriverInstance {
+        source_control: Arc::new(source_control_provider::make(services, host)),
         discovery: make_discovery(
             Some(list_logins),
             Some(get_account),
@@ -71,19 +67,30 @@ fn make_instance(
             discovery_host,
             home_directory,
         ),
-        pull_requests: ForgejoPullRequestProvider::make(Arc::clone(&api)),
-        issues: ForgejoIssueTracker::make(api),
+        pull_requests: Some(Arc::new(ForgejoPullRequestProvider::make(Arc::clone(&api)))),
+        issues: Some(Arc::new(ForgejoIssueTracker::make(api))),
+        fetch_media: None,
+        sign_in: None,
+        is_repository_starred: None,
+        star_repository: None,
     }
 }
 
-/// `driver.make`. The driver's kind and definition are `shared_definition`'s.
-pub fn make(
-    host: Arc<dyn SourceControlHost>,
-    keys_config: ForgejoKeysConfig,
-    discovery_host: Arc<HostServices>,
-) -> ForgejoDriverInstance {
-    let own = services(Arc::clone(&host), keys_config);
-    make_instance(own, host, discovery_host)
+/// `driver`. `definition` is Forgejo's entry in the definition registry.
+pub fn driver(definition: SourceControlDefinition) -> SourceControlDriver {
+    define_source_control_driver(SourceControlDriver {
+        kind: KIND.to_owned(),
+        definition,
+        make: Arc::new(|given| {
+            let host = Arc::clone(&given.host);
+            Box::pin(with_own_services(
+                move |own| async move {
+                    make_instance(own, given.host, Arc::new(HostServices::process()))
+                },
+                move || async move { services(host, ForgejoKeysConfig::from_env()) },
+            ))
+        }),
+    })
 }
 
 #[cfg(test)]
@@ -94,14 +101,17 @@ mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
+    use crate::forge::source_control_core::server_driver::SourceControlDriverServices;
+
     use super::*;
+    use crate::forge::source_control_core::server_discovery::SourceControlProviderDiscoverySpec;
     use crate::forge::source_control_forgejo::server_forgejo_source_control_provider::unfiltered_pulls_max_age_ms::tests::{
         ProcessHost, live_cli, output,
     };
     use crate::server_source_control_host::{
         SourceControlProcessInput, SourceControlProcessOutput,
     };
-    use crate::server_source_control_provider::{GetDefaultBranchInput, SourceControlProvider};
+    use crate::server_source_control_provider::GetDefaultBranchInput;
 
     fn answer(input: &SourceControlProcessInput) -> SourceControlProcessOutput {
         match (input.command.as_str(), input.args[0].as_str()) {
@@ -139,6 +149,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_driver_builds_an_instance_that_holds_its_services() {
+        let definition = crate::forge::source_control_definitions::registry::built_in_source_control_definitions()
+            .unwrap()
+            .find(KIND)
+            .unwrap()
+            .definition()
+            .clone();
+        let driver = driver(definition);
+        assert_eq!(driver.kind, "forgejo");
+        assert_eq!(driver.definition.kind, "forgejo");
+        let instance = (driver.make)(SourceControlDriverServices {
+            host: Arc::new(ProcessHost(Box::new(|input| answer(&input)))),
+        })
+        .await;
+        assert_eq!(instance.source_control.kind(), "forgejo");
+        assert!(
+            instance
+                .pull_requests
+                .is_some_and(|api| api.is::<ForgejoPullRequestProvider>())
+        );
+        assert!(instance.issues.is_some());
+    }
+
+    #[tokio::test]
     async fn everything_in_an_instance_reads_through_the_same_cli() {
         let folder = tempfile::tempdir().unwrap();
         let requests: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -169,13 +203,15 @@ mod tests {
             panic!("expected a managed CLI");
         };
         assert_eq!(discovery.kind, "forgejo");
-        let pull_requests = &instance.pull_requests;
+        let pull_requests = instance
+            .pull_requests
+            .as_ref()
+            .and_then(|api| api.downcast_ref::<ForgejoPullRequestProvider>())
+            .unwrap();
         let viewer = pull_requests.get_viewer("/repo", None, None).await;
         assert_eq!(viewer.unwrap(), "maria");
-        let viewer = instance
-            .issues
-            .get_viewer("/repo", "forgejo.local:3000")
-            .await;
+        let issues = instance.issues.as_ref().unwrap();
+        let viewer = issues.get_viewer("/repo", "forgejo.local:3000").await;
         assert_eq!(viewer.unwrap(), "maria");
         let branch = instance
             .source_control

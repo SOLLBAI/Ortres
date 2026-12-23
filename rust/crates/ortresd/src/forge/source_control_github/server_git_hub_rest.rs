@@ -522,7 +522,7 @@ pub async fn layer_with_dependencies(services: GitHubRestServices) -> GitHubRest
     ));
     let app_sign_in = Arc::new(GitHubAppSignIn::make(Dependencies {
         settings: Arc::new(HostSettingsOf(services.host)),
-        http_client: server_git_hub_app_sign_in::reqwest_http(services.client.clone()),
+        http_client: server_git_hub_app_sign_in::over_http(Arc::clone(&http.api)),
         client_id: services.feature_flags.0.github_app_client_id,
         now: Arc::new(|| {
             SystemTime::now()

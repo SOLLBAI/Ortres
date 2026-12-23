@@ -1,11 +1,14 @@
 mod acp_registry_catalog;
 mod peer {
+    pub mod link_thread_http;
+    pub mod peer_links;
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
 }
 mod server_runtime_state;
 mod policy {
     pub mod managed_limits;
+    pub mod managed_policy;
 }
 mod mcp {
     pub mod mcp_invocation_context;
@@ -351,6 +354,7 @@ mod project {
     pub mod project_clone_tracker;
     pub mod project_enrichment_service;
     pub mod project_favicon_resolver;
+    pub mod repository_identity;
     #[path = "t3_project_file_loader.rs"]
     pub mod t3_project_file_loader;
     pub mod worktree_container;

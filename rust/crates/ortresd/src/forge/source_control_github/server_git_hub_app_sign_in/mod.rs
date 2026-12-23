@@ -3,6 +3,8 @@
 //! `layer` is `GitHubAppSignIn::make`. HTTP, clock and sleep are passed in.
 #![allow(dead_code)]
 
+use super::server_git_hub_rest::{self, HttpRequest};
+use futures::TryStreamExt;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -179,25 +181,34 @@ pub struct FormRequest {
 pub type HttpClient =
     Arc<dyn Fn(FormRequest) -> BoxFuture<'static, Result<(u16, Vec<u8>), String>> + Send + Sync>;
 
-/// The `HttpClient` a server runs with.
-pub fn reqwest_http(client: reqwest::Client) -> HttpClient {
+/// The form POST over the `HttpClient` REST and GraphQL send through, so that gh's Unix socket
+/// carries the sign-in too.
+pub fn over_http(client: server_git_hub_rest::HttpClient) -> HttpClient {
     Arc::new(move |request| {
-        let send = client
-            .post(&request.url)
-            .header("accept", "application/json")
-            .header("user-agent", "t3code")
-            .form(&request.form)
-            .send();
+        let client = Arc::clone(&client);
         Box::pin(async move {
-            let response = send
-                .await
-                .map_err(|error| error.without_url().to_string())?;
-            let status = response.status().as_u16();
-            let body = response
-                .bytes()
-                .await
-                .map_err(|error| error.without_url().to_string())?;
-            Ok((status, body.to_vec()))
+            let mut encoded = reqwest::Url::parse(&request.url).map_err(|_| "Invalid URL")?;
+            encoded
+                .query_pairs_mut()
+                .clear()
+                .extend_pairs(&request.form);
+            let body = encoded.query().unwrap_or_default().as_bytes().to_vec();
+            let response = client(HttpRequest {
+                method: reqwest::Method::POST,
+                url: request.url,
+                headers: [
+                    ("accept", "application/json"),
+                    ("user-agent", "t3code"),
+                    ("content-type", "application/x-www-form-urlencoded"),
+                ]
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .to_vec(),
+                body: Some(body),
+            })
+            .await?;
+            let status = response.status;
+            let chunks: Vec<Vec<u8>> = response.body.try_collect().await?;
+            Ok((status, chunks.concat()))
         })
     })
 }
@@ -748,7 +759,7 @@ impl GitHubAppSignIn {
 mod request_tests;
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
 
     use super::*;
@@ -1145,5 +1156,46 @@ mod tests {
         let harness = harness(options, |_| (200, refreshed()));
         assert_eq!(harness.sign_in.token("github.com").await, Ok(None));
         assert_eq!(harness.sign_ins(), json!({}));
+    }
+
+    #[tokio::test]
+    async fn posts_the_form_through_the_rest_client() {
+        let seen: Arc<std::sync::Mutex<Vec<HttpRequest>>> = Arc::default();
+        let recorded = Arc::clone(&seen);
+        let rest: server_git_hub_rest::HttpClient = Arc::new(move |request| {
+            recorded.lock().unwrap().push(request);
+            Box::pin(async {
+                Ok(server_git_hub_rest::HttpResponse {
+                    status: 201,
+                    headers: Default::default(),
+                    body: Box::pin(futures::stream::iter([
+                        Ok(b"{\"a\"".to_vec()),
+                        Ok(b":1}".to_vec()),
+                    ])),
+                })
+            })
+        });
+        let answer = over_http(rest)(FormRequest {
+            url: "https://github.com/login/device/code".to_owned(),
+            form: vec![("client_id", "Iv a&b".to_owned()), ("x", "~*".to_owned())],
+        })
+        .await
+        .unwrap();
+        assert_eq!(answer, (201, b"{\"a\":1}".to_vec()));
+
+        let seen = seen.lock().unwrap();
+        let [request] = seen.as_slice() else {
+            panic!("expected one request");
+        };
+        assert_eq!(request.method, reqwest::Method::POST);
+        assert_eq!(request.url, "https://github.com/login/device/code");
+        assert_eq!(
+            request.body.as_deref(),
+            Some(b"client_id=Iv+a%26b&x=%7E*".as_slice())
+        );
+        assert!(request.headers.contains(&(
+            "content-type".to_owned(),
+            "application/x-www-form-urlencoded".to_owned()
+        )));
     }
 }
