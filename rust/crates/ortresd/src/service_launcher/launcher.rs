@@ -145,7 +145,7 @@ impl Launcher {
 
     /// `#repointServiceUnit`. Selection is durable before this best-effort unit reconciliation.
     pub async fn repoint_service_unit(&self, version: &str) {
-        self.repoint_service_unit_read_by(version, |path| tokio::fs::read(path))
+        self.repoint_service_unit_read_by(version, tokio::fs::read)
             .await;
     }
 

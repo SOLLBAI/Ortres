@@ -1,8 +1,7 @@
 //! Port of `packages/source-control-gitcafe/src/server/driver.ts`.
 //!
-//! `SourceControlDriver` in `source_control_core::server_driver` still carries its services as
-//! JSON, which cannot hold these, so an instance is typed here. `gitCafeHosts.ts` is in
-//! `server_git_cafe_hosts`.
+//! An instance is typed here and does not use `SourceControlDriver` in
+//! `source_control_core::server_driver` yet. `gitCafeHosts.ts` is in `server_git_cafe_hosts`.
 #![allow(dead_code)]
 
 use std::collections::HashMap;
