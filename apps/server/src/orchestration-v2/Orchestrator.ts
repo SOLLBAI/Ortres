@@ -16,6 +16,7 @@ import {
 import { threadIssueKeysEqual } from "@ortres/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@ortres/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -1651,6 +1652,9 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
   );
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
+  const threadCreatePlanner = yield* Effect.serviceOption(
+    OrtresdInternal.OrtresdThreadCreatePlanner,
+  );
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
   const contextHandoffService = yield* ContextHandoffServiceV2;
@@ -4120,7 +4124,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const now = yield* DateTime.now;
-    const emitEvent = emit(events, command);
+    const eventId = yield* mapDispatchError(command)(
+      idAllocator.allocate.event({ threadId: command.threadId, commandId: command.commandId }),
+    );
+    if (
+      Option.isSome(threadCreatePlanner) &&
+      command.importedNativeThread === undefined &&
+      command.workflowRun === undefined &&
+      command.linkOrigin === undefined &&
+      command.delegatedFrom === undefined
+    ) {
+      const { initialMessage: _initialMessage, ...creation } = command;
+      const planned = yield* threadCreatePlanner.value.plan({
+        command: creation,
+        occurredAt: DateTime.formatIso(now),
+        eventId,
+      });
+      if (
+        Option.isSome(planned) &&
+        planned.value.type === "thread.created" &&
+        planned.value.id === eventId &&
+        planned.value.threadId === command.threadId
+      ) {
+        const event = planned.value;
+        yield* Ref.update(events, (existing) => [...existing, event]);
+        return;
+      }
+    }
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -4161,15 +4191,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deletedAt: null,
     };
 
-    yield* emitEvent({
+    const createdEvent: OrchestrationV2DomainEvent = {
       type: "thread.created",
+      id: eventId,
       threadId: command.threadId,
       providerInstanceId: command.modelSelection.instanceId,
       occurredAt: now,
       payload: thread,
-    });
+    };
+    yield* Ref.update(events, (existing) => [...existing, createdEvent]);
     if (command.importedNativeThread !== undefined) {
-      yield* emitEvent({
+      yield* emit(
+        events,
+        command,
+      )({
         type: "provider-thread.updated",
         threadId: command.threadId,
         driver: command.importedNativeThread.ref.driver,

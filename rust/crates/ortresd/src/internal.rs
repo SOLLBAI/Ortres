@@ -44,6 +44,7 @@ const REFRESH_AFTER_CHECKOUT: &str = "internal.vcs.refreshAfterCheckout";
 const NODE_REQUESTS: &str = "internal.vcs.nodeRequests";
 const ANSWER: &str = "internal.vcs.answer";
 const LIFECYCLE_PUBLISH: &str = "internal.lifecycle.publish";
+const PLAN_THREAD_CREATE: &str = "internal.orchestration.planThreadCreate";
 const REPLAY_THREAD: &str = "internal.orchestration.replayThread";
 const STREAM_THREAD: &str = "internal.orchestration.streamThread";
 const THREAD_COMMITS: &str = "internal.orchestration.threadCommits";
@@ -254,6 +255,32 @@ fn router(
         })
     });
     router
+        .unary(PLAN_THREAD_CREATE, |payload, _| {
+            async move {
+                let command = &payload["command"];
+                let occurred_at = payload["occurredAt"]
+                    .as_str()
+                    .ok_or_else(|| invalid(PLAN_THREAD_CREATE))?;
+                let mut event_id = Some(
+                    payload["eventId"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .ok_or_else(|| invalid(PLAN_THREAD_CREATE))?
+                        .to_owned(),
+                );
+                let plan = ortres_orchestration::thread_create::plan(command, occurred_at, || {
+                    event_id
+                        .take()
+                        .ok_or_else(|| "Expected a single thread.created event".into())
+                })
+                .map_err(|_| invalid(PLAN_THREAD_CREATE))?;
+                plan.events
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| invalid(PLAN_THREAD_CREATE))
+            }
+            .boxed()
+        })
         .unary(REPLAY_THREAD, move |payload, _| {
             let store = read_store.get().cloned();
             async move {
@@ -607,6 +634,23 @@ mod tests {
             Arc::new(OnceLock::from(tables.store())),
         ));
         let client = connect(&url(address), Some("secret")).await?;
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../fixtures/golden/orchestration_writes/thread-create-acp.json"
+        ))
+        .map_err(|error| error.to_string())?;
+        assert_eq!(
+            client
+                .call(
+                    PLAN_THREAD_CREATE,
+                    json!({
+                        "command": fixture["command"],
+                        "occurredAt": fixture["event"]["occurredAt"],
+                        "eventId": fixture["event"]["id"],
+                    }),
+                )
+                .await,
+            Ok(fixture["event"].clone()),
+        );
         assert_eq!(
             client
                 .call(

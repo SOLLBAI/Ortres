@@ -15,6 +15,7 @@ import {
   ServerLifecycleReadyPayload,
   ServerLifecycleWelcomePayload,
   ProjectId,
+  OrchestrationV2DomainEventJson,
   OrchestrationV2StoredEvent,
   ThreadId,
   TaskAssignmentInput,
@@ -99,6 +100,11 @@ export const ServerLifecycleEventInput = Schema.Union([
 export type ServerLifecycleEventInput = typeof ServerLifecycleEventInput.Type;
 
 const taskWrite = { success: TaskMutationResult, error: TaskError } as const;
+const ThreadCreatePlanInput = Schema.Struct({
+  command: Schema.Unknown,
+  occurredAt: Schema.String,
+  eventId: Schema.String,
+});
 
 /**
  * Methods ortresd (rust/crates/ortresd/src/internal.rs) serves to this server
@@ -106,6 +112,10 @@ const taskWrite = { success: TaskMutationResult, error: TaskError } as const;
  */
 export class OrtresdInternalRpcs extends RpcGroup.make(
   Rpc.make("internal.ping", { success: Schema.Literal("pong") }),
+  Rpc.make("internal.orchestration.planThreadCreate", {
+    payload: ThreadCreatePlanInput,
+    success: OrchestrationV2DomainEventJson,
+  }),
   Rpc.make("internal.orchestration.replayThread", {
     payload: { threadId: ThreadId, afterSequence: Schema.Int, throughSequence: Schema.Int },
     success: Schema.NullOr(Schema.Array(OrchestrationV2StoredEvent)),
@@ -316,5 +326,33 @@ export const layerFromConfig = Layer.unwrap(
       onNone: () => Layer.effect(OrtresdInternal, Effect.die("ortresd did not start this server")),
       onSome: layer,
     }),
+  ),
+);
+
+export class OrtresdThreadCreatePlanner extends Context.Service<
+  OrtresdThreadCreatePlanner,
+  {
+    readonly plan: (
+      input: typeof ThreadCreatePlanInput.Type,
+    ) => Effect.Effect<Option.Option<OrchestrationV2DomainEventJson>>;
+  }
+>()("ortres/ortresd/OrtresdInternal/OrtresdThreadCreatePlanner") {}
+
+const layerThreadCreatePlanner = Layer.effect(
+  OrtresdThreadCreatePlanner,
+  Effect.map(OrtresdInternal, (client) => ({
+    plan: (input: typeof ThreadCreatePlanInput.Type) =>
+      client["internal.orchestration.planThreadCreate"](input).pipe(
+        Effect.timeoutOption("500 millis"),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeedNone,
+        ),
+      ),
+  })),
+).pipe(Layer.provide(layerFromConfig));
+
+export const layerOptionalThreadCreatePlanner = Layer.unwrap(
+  OrtresdInternalConfig.pipe(
+    Effect.map(Option.match({ onNone: () => Layer.empty, onSome: () => layerThreadCreatePlanner })),
   ),
 );

@@ -1,7 +1,10 @@
 import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  OrchestrationV2Command,
+  OrchestrationV2DomainEventJson,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -11,8 +14,13 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -42,6 +50,56 @@ const layerTest = Layer.mergeAll(
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     { databaseLayer: layerDatabase, runEffectWorker: false },
   ),
+);
+
+const decodeCreationFixture = Schema.decodeUnknownSync(
+  Schema.Struct({
+    command: OrchestrationV2Command,
+    event: Schema.toEncoded(OrchestrationV2DomainEventJson),
+  }),
+);
+const decodeEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson);
+
+it.effect("commits a sidecar creation plan and replays its receipt without planning again", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const filesystem = yield* FileSystem.FileSystem;
+    const fixturePath = yield* path.fromFileUrl(
+      new URL(
+        "../../../../rust/fixtures/golden/orchestration_writes/thread-create-acp.json",
+        import.meta.url,
+      ),
+    );
+    const recorded = decodeCreationFixture(
+      JSON.parse(yield* filesystem.readFileString(fixturePath)),
+    );
+    let calls = 0;
+    const planner = Layer.succeed(OrtresdInternal.OrtresdThreadCreatePlanner, {
+      plan: ({ command, occurredAt, eventId }) =>
+        Effect.sync(() => {
+          calls += 1;
+          assert.deepEqual(command, recorded.command);
+          return Option.some(
+            decodeEvent({
+              ...recorded.event,
+              id: eventId,
+              occurredAt,
+              payload: { ...recorded.event.payload, createdAt: occurredAt, updatedAt: occurredAt },
+            }),
+          );
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const first = yield* orchestrator.dispatch(recorded.command);
+      const replay = yield* orchestrator.dispatch(recorded.command);
+      assert.equal(calls, 1);
+      assert.equal(first.storedEvents.length, 1);
+      assert.equal(first.storedEvents[0]?.event.type, "thread.created");
+      assert.deepEqual(replay.storedEvents, first.storedEvents);
+      assert.equal(replay.sequence, first.sequence);
+    }).pipe(Effect.provide(layerTest.pipe(Layer.provide(planner))));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("a command id reused concurrently for two threads succeeds for only one", () =>
