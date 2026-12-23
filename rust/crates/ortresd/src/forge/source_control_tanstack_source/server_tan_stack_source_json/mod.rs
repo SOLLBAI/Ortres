@@ -401,6 +401,7 @@ pub struct SourceStack {
     pub members: Vec<SourceStackMember>,
 }
 
+pub mod completed_status;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {

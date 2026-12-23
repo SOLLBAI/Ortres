@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use futures::future::BoxFuture;
+
 /// Template search directories, in priority order.
 pub const TEMPLATE_DIRECTORIES: &[&str] = &[".azuredevops", ".vsts", "docs", ""];
 /// Maximum bytes read from the template blob.
@@ -31,8 +33,9 @@ pub struct ExecuteGitResult {
 }
 
 /// `ExecuteGit`: the host's git execute callback.
-pub type ExecuteGit =
-    Arc<dyn Fn(ExecuteGitInput) -> Result<ExecuteGitResult, String> + Send + Sync>;
+pub type ExecuteGit = Arc<
+    dyn Fn(ExecuteGitInput) -> BoxFuture<'static, Result<ExecuteGitResult, String>> + Send + Sync,
+>;
 
 fn is_lower_hex(bytes: &[u8]) -> bool {
     bytes
@@ -70,7 +73,7 @@ fn is_template_name(path: &str) -> bool {
     lower == "pull_request_template.md" || lower == "pull_request_template.txt"
 }
 
-fn detect_inner(
+async fn detect_inner(
     cwd: &str,
     treeish: &str,
     execute_git: &ExecuteGit,
@@ -87,7 +90,8 @@ fn detect_inner(
         ],
         max_output_bytes: TREE_LIST_MAX_BYTES,
         append_truncation_marker: true,
-    })?;
+    })
+    .await?;
     if root.stdout_truncated {
         return Ok(None);
     }
@@ -115,7 +119,8 @@ fn detect_inner(
                     ],
                     max_output_bytes: TREE_LIST_MAX_BYTES,
                     append_truncation_marker: true,
-                })?;
+                })
+                .await?;
                 if listing.stdout_truncated {
                     return Ok(None);
                 }
@@ -148,7 +153,8 @@ fn detect_inner(
         args: vec!["cat-file".to_string(), "blob".to_string(), object_id],
         max_output_bytes: TEMPLATE_MAX_BYTES,
         append_truncation_marker: true,
-    })?;
+    })
+    .await?;
     let template = blob.stdout.trim();
     if template.is_empty() {
         return Ok(None);
@@ -164,14 +170,27 @@ fn detect_inner(
 
 /// `detect`: the first Pull Request template under the known template directories, or `None`
 /// when absent, empty, truncated while listing, or when `executeGit` fails.
-pub fn detect(cwd: &str, treeish: &str, execute_git: &ExecuteGit) -> Option<String> {
-    detect_inner(cwd, treeish, execute_git).unwrap_or(None)
+pub async fn detect(cwd: &str, treeish: &str, execute_git: &ExecuteGit) -> Option<String> {
+    detect_inner(cwd, treeish, execute_git)
+        .await
+        .unwrap_or(None)
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// Shadows the parent's: these scripts answer at once.
+    type ExecuteGit =
+        Arc<dyn Fn(ExecuteGitInput) -> Result<ExecuteGitResult, String> + Send + Sync>;
+
+    fn detect(cwd: &str, treeish: &str, script: &ExecuteGit) -> Option<String> {
+        let script = script.clone();
+        let execute: super::ExecuteGit =
+            Arc::new(move |input| Box::pin(std::future::ready(script(input))));
+        futures::executor::block_on(super::detect(cwd, treeish, &execute))
+    }
     use std::sync::Mutex;
 
     type Script = Arc<dyn Fn(&ExecuteGitInput) -> Result<ExecuteGitResult, String> + Send + Sync>;

@@ -40,10 +40,10 @@ pub struct SecretReferenceField {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct SettingsSecretReference {
-    field: String,
-    key: Option<String>,
-    reference: SecretReference,
+pub(crate) struct SettingsSecretReference {
+    pub(crate) field: String,
+    pub(crate) key: Option<String>,
+    pub(crate) reference: SecretReference,
 }
 
 /// `SecretResolver["Service"]` from `@ortres/secret-provider-core`.
@@ -84,7 +84,7 @@ fn valid_provider_slug(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-fn is_secret_reference(value: &Value) -> Option<SecretReference> {
+pub(crate) fn is_secret_reference(value: &Value) -> Option<SecretReference> {
     let object = value.as_object()?;
     let provider = object.get("provider")?.as_str()?;
     let reference = object.get("reference")?.as_str()?;
@@ -109,7 +109,7 @@ fn is_secret_reference(value: &Value) -> Option<SecretReference> {
     })
 }
 
-fn secret_references_in_settings(
+pub(crate) fn secret_references_in_settings(
     schema: &[SecretReferenceField],
     settings: &Value,
 ) -> Vec<SettingsSecretReference> {
@@ -145,7 +145,10 @@ fn secret_references_in_settings(
     pending
 }
 
-fn with_settings_secrets(settings: &Value, slots: &[(String, Option<String>, String)]) -> Value {
+pub(crate) fn with_settings_secrets(
+    settings: &Value,
+    slots: &[(String, Option<String>, String)],
+) -> Value {
     let mut next: Map<String, Value> = match settings.as_object() {
         Some(object) => object.clone(),
         None => return settings.clone(),

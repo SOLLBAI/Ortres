@@ -272,7 +272,7 @@ fn decode_uri_component(value: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-pub(super) fn encode_uri_component(value: &str) -> String {
+pub(crate) fn encode_uri_component(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {

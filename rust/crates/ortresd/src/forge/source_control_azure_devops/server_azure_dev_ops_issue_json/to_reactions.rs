@@ -4,18 +4,27 @@
 
 use serde_json::Value;
 
-use crate::forge::source_control_azure_devops::server_azure_dev_ops_issue_json::DecodeFailure;
+pub use crate::forge::source_control_azure_devops::server_azure_dev_ops_issue_json::Relation;
+use crate::forge::source_control_azure_devops::server_azure_dev_ops_issue_json::{
+    ClosedStates, DecodeFailure, Identity, IdentityValue, to_actor, to_issue_state, to_labels,
+    trimmed,
+};
 
 static CONTENT_BY_REACTION: &[(&str, &str)] = &[
     ("like", "thumbs-up"),
     ("dislike", "thumbs-down"),
-    ("laugh", "laugh"),
-    ("hooray", "hooray"),
-    ("confused", "confused"),
     ("heart", "heart"),
-    ("rocket", "rocket"),
-    ("eyes", "eyes"),
+    ("hooray", "hooray"),
+    ("smile", "laugh"),
+    ("confused", "confused"),
 ];
+
+pub fn azure_dev_ops_reaction_type(content: &str) -> Option<&'static str> {
+    CONTENT_BY_REACTION
+        .iter()
+        .find(|(_, mapped)| *mapped == content)
+        .map(|(reaction, _)| *reaction)
+}
 
 fn content_by_reaction(reaction_type: &str) -> Option<&'static str> {
     for (key, content) in CONTENT_BY_REACTION {
@@ -37,8 +46,8 @@ pub struct IssueReaction {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct RawReaction {
     #[serde(rename = "type")]
-    pub reaction_type: Option<String>,
-    pub count: Option<i64>,
+    pub reaction_type: String,
+    pub count: i64,
     #[serde(rename = "isCurrentUserEngaged")]
     pub is_current_user_engaged: Option<bool>,
 }
@@ -50,14 +59,11 @@ pub fn to_reactions(raw: Option<&[RawReaction]>) -> Vec<IssueReaction> {
     };
     let mut reactions = Vec::new();
     for reaction in raws {
-        let Some(ref reaction_type) = reaction.reaction_type else {
-            continue;
-        };
-        let content = match content_by_reaction(reaction_type) {
+        let content = match content_by_reaction(&reaction.reaction_type) {
             Some(c) => c,
             None => continue,
         };
-        let count = reaction.count.unwrap_or(0);
+        let count = reaction.count;
         if count <= 0 {
             continue;
         }
@@ -83,12 +89,12 @@ pub struct IssueComment {
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct RawComment {
-    pub id: Option<i64>,
+    pub id: i64,
     #[serde(rename = "createdBy")]
-    pub created_by: Option<Value>,
+    pub created_by: Option<Identity>,
     pub text: Option<String>,
     #[serde(rename = "createdDate")]
-    pub created_date: Option<String>,
+    pub created_date: String,
     pub reactions: Option<Vec<RawReaction>>,
     #[serde(rename = "isDeleted")]
     pub is_deleted: Option<bool>,
@@ -97,7 +103,7 @@ pub struct RawComment {
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct CommentsPage {
     #[serde(default)]
-    pub comments: Option<Vec<RawComment>>,
+    pub comments: Option<Vec<Value>>,
     #[serde(rename = "continuationToken")]
     pub continuation_token: Option<String>,
 }
@@ -114,32 +120,35 @@ pub fn decode_comments_json(
     raw: &str,
 ) -> Result<(Vec<IssueComment>, Option<String>), DecodeFailure> {
     let page = decode_comments_page(raw)?;
-    let comments: Vec<IssueComment> = (page.comments.unwrap_or_default())
-        .into_iter()
-        .filter_map(|entry| {
-            if entry.is_deleted == Some(true) {
-                return None;
-            }
-            let id = entry.id?;
-            Some(IssueComment {
-                id: id.to_string(),
-                author: None, // toActor conversion would need identity check
-                body: entry.text.unwrap_or_default(),
-                created_at: entry.created_date.unwrap_or_default(),
-                url: None,
-                reactions: to_reactions(entry.reactions.as_deref()),
-            })
+    let comments = page
+        .comments
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|entry| decode_comment_entry(entry).ok())
+        .filter(|entry| entry.is_deleted != Some(true))
+        .map(|entry| IssueComment {
+            id: entry.id.to_string(),
+            author: identity_actor(entry.created_by),
+            body: entry.text.unwrap_or_default(),
+            created_at: entry.created_date,
+            url: None,
+            reactions: to_reactions(entry.reactions.as_deref()),
         })
         .collect();
-    let next_cursor = page.continuation_token.and_then(|t| {
-        let trimmed = t.trim().to_string();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed)
-        }
-    });
-    Ok((comments, next_cursor))
+    Ok((comments, trimmed(page.continuation_token.as_deref())))
+}
+
+fn identity_actor(identity: Option<Identity>) -> Option<Value> {
+    to_actor(identity.map(IdentityValue::Identity).as_ref())
+}
+
+fn identity_login(value: Option<&Value>) -> Option<String> {
+    let identity: Option<IdentityValue> = serde_json::from_value(value?.clone()).ok()?;
+    name_of(&to_actor(identity.as_ref())?, "login")
+}
+
+fn name_of(value: &Value, field: &str) -> Option<String> {
+    value.get(field)?.as_str().map(str::to_owned)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,7 +163,7 @@ pub struct Update {
     #[serde(rename = "revisedDate")]
     pub revised_date: String,
     #[serde(rename = "revisedBy")]
-    pub revised_by: Option<Value>,
+    pub revised_by: Option<Identity>,
     pub fields: Option<std::collections::HashMap<String, FieldChangeRaw>>,
 }
 
@@ -185,134 +194,86 @@ pub struct IssueEvent {
     pub detail: Option<String>,
 }
 
-fn to_issue_state(name: &str, closed: &std::collections::HashSet<String>) -> (String, String) {
-    let trimmed = name.trim().to_string();
-    let category = if closed.contains(&trimmed.to_lowercase()) {
-        "closed"
-    } else {
-        "open"
-    };
-    (category.to_string(), trimmed)
-}
-
-fn to_labels(tags: Option<&str>) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
-    let mut labels = Vec::new();
-    if let Some(tags_str) = tags {
-        for tag in tags_str.split(';') {
-            let trimmed = tag.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if seen.insert(trimmed.to_lowercase()) {
-                labels.push(trimmed.to_string());
-            }
-        }
-    }
-    labels
-}
-
 pub fn decode_updates_json(
     raw: &str,
-    closed: &std::collections::HashSet<String>,
+    closed: &ClosedStates,
 ) -> Result<(Vec<IssueEvent>, usize), DecodeFailure> {
-    let page = decode_updates_page(raw)?;
-    let values = page.value.unwrap_or_default();
-    let count = values.len();
-    let mut events = Vec::new();
-    for entry in values {
-        let update: Update = match serde_json::from_value(entry) {
-            Ok(u) => u,
-            Err(_) => continue,
+    let page = decode_updates_page(raw)?.value.unwrap_or_default();
+    let count = page.len();
+    let events = page
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value::<Update>(entry).ok())
+        .filter(|update| update.id != 1)
+        .flat_map(|update| update_events(update, closed))
+        .collect();
+    Ok((events, count))
+}
+
+fn update_events(update: Update, closed: &ClosedStates) -> Vec<IssueEvent> {
+    let id = update.id;
+    let fields = update.fields.unwrap_or_default();
+    // A revision is dated 9999-01-01 until the next one supersedes it.
+    let created_at = fields
+        .get("System.ChangedDate")
+        .and_then(|change| text(&change.new_value))
+        .map_or(update.revised_date, str::to_owned);
+    let actor = identity_actor(update.revised_by);
+    let mut events: Vec<IssueEvent> = Vec::new();
+    let mut add = |kind: &str, detail: Option<String>| {
+        events.push(IssueEvent {
+            id: format!("update-{id}-{}", events.len()),
+            kind: kind.to_owned(),
+            actor: actor.clone(),
+            created_at: created_at.clone(),
+            detail,
+        });
+    };
+    let changed = |field: &str| {
+        let change = fields.get(field)?;
+        Some((text(&change.old_value)?, text(&change.new_value)?))
+    };
+    if let Some((was, now)) = changed("System.State") {
+        let was = to_issue_state(Some(was), closed);
+        let now = to_issue_state(Some(now), closed);
+        let kind = if was["category"] == now["category"] {
+            "state-changed"
+        } else if now["category"] == "closed" {
+            "closed"
+        } else {
+            "reopened"
         };
-        if update.id == 1 {
-            continue;
+        add(kind, name_of(&now, "name"));
+    }
+    if let Some((_, title)) = changed("System.Title") {
+        add("renamed", trimmed(Some(title)));
+    }
+    if let Some(tags) = fields.get("System.Tags") {
+        let before = to_labels(text(&tags.old_value));
+        let after = to_labels(text(&tags.new_value));
+        for tag in before.iter().filter(|tag| !after.contains(tag)) {
+            add("unlabeled", name_of(tag, "name"));
         }
-        let fields = update.fields.unwrap_or_default();
-        let changed_date = fields
-            .get("System.ChangedDate")
-            .and_then(|f| f.new_value.as_ref())
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| update.revised_date.clone());
-        let mut add_event = |kind: &str, detail: Option<String>| {
-            events.push(IssueEvent {
-                id: format!("update-{}-{}", update.id, events.len()),
-                kind: kind.to_string(),
-                actor: None,
-                created_at: changed_date.clone(),
-                detail,
-            });
-        };
-
-        if let Some(state) = fields.get("System.State")
-            && let (Some(old_val), Some(new_val)) = (
-                state.old_value.as_ref().and_then(|v| v.as_str()),
-                state.new_value.as_ref().and_then(|v| v.as_str()),
-            )
-        {
-            let (was_cat, _) = to_issue_state(old_val, closed);
-            let (now_cat, now_name) = to_issue_state(new_val, closed);
-            if was_cat == now_cat {
-                add_event("state-changed", Some(now_name));
-            } else if now_cat == "closed" {
-                add_event("closed", Some(now_name));
-            } else {
-                add_event("reopened", Some(now_name));
+        for tag in after.iter().filter(|tag| !before.contains(tag)) {
+            add("labeled", name_of(tag, "name"));
+        }
+    }
+    if let Some(assigned) = fields.get("System.AssignedTo") {
+        let before = identity_login(assigned.old_value.as_ref());
+        let after = identity_login(assigned.new_value.as_ref());
+        if before != after {
+            if before.is_some() {
+                add("unassigned", before);
             }
-        }
-
-        if let Some(title) = fields.get("System.Title")
-            && let (Some(_), Some(new_val)) = (
-                title.old_value.as_ref().and_then(|v| v.as_str()),
-                title.new_value.as_ref().and_then(|v| v.as_str()),
-            )
-        {
-            add_event("renamed", Some(new_val.trim().to_string()));
-        }
-
-        if let Some(tags) = fields.get("System.Tags") {
-            let before = to_labels(tags.old_value.as_ref().and_then(|v| v.as_str()));
-            let after = to_labels(tags.new_value.as_ref().and_then(|v| v.as_str()));
-            for tag in &before {
-                if !after.iter().any(|t| t == tag) {
-                    add_event("unlabeled", Some(tag.clone()));
-                }
-            }
-            for tag in &after {
-                if !before.iter().any(|t| t == tag) {
-                    add_event("labeled", Some(tag.clone()));
-                }
-            }
-        }
-
-        // AssignedTo handling simplified
-        if let Some(assigned) = fields.get("System.AssignedTo") {
-            let before = assigned
-                .old_value
-                .as_ref()
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim().to_string());
-            let after = assigned
-                .new_value
-                .as_ref()
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim().to_string());
-            if before != after {
-                if let Some(b) = before
-                    && !b.is_empty()
-                {
-                    add_event("unassigned", Some(b));
-                }
-                if let Some(a) = after
-                    && !a.is_empty()
-                {
-                    add_event("assigned", Some(a));
-                }
+            if after.is_some() {
+                add("assigned", after);
             }
         }
     }
-    Ok((events, count))
+    events
+}
+
+fn text(value: &Option<Value>) -> Option<&str> {
+    value.as_ref()?.as_str()
 }
 
 fn hex_val(b: u8) -> Option<u8> {
@@ -364,12 +325,6 @@ pub fn pull_request_number_of(relation: &Relation) -> Option<u64> {
     }
 }
 
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct Relation {
-    pub rel: String,
-    pub url: String,
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
@@ -379,18 +334,18 @@ mod tests {
     fn to_reactions_maps_content_and_counts() {
         let raw = vec![
             RawReaction {
-                reaction_type: Some("like".to_string()),
-                count: Some(2),
+                reaction_type: "like".to_string(),
+                count: 2,
                 is_current_user_engaged: Some(true),
             },
             RawReaction {
-                reaction_type: Some("unknown".to_string()),
-                count: Some(1),
+                reaction_type: "unknown".to_string(),
+                count: 1,
                 is_current_user_engaged: None,
             },
             RawReaction {
-                reaction_type: Some("like".to_string()),
-                count: Some(0),
+                reaction_type: "like".to_string(),
+                count: 0,
                 is_current_user_engaged: None,
             },
         ];

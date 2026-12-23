@@ -1,3 +1,21 @@
+mod peer {
+    pub mod peer_mcp_client;
+    pub mod peer_thread_relay;
+}
+mod server_runtime_state;
+mod policy {
+    pub mod managed_limits;
+}
+mod mcp {
+    pub mod mcp_invocation_context;
+    pub mod preview_automation_broker;
+}
+mod environment {
+    pub mod remote_open_targets;
+}
+mod agent_profiles {
+    pub mod agent_profile_service;
+}
 mod active_shell_index;
 mod active_threads;
 #[path = "project/agent_session_json.rs"]
@@ -113,9 +131,12 @@ mod forge {
         pub mod server_azure_dev_ops_issue_json;
         #[path = "server_azure_dev_ops_issue_json/to_reactions.rs"]
         pub mod server_azure_dev_ops_issue_json_to_reactions;
+        pub mod server_azure_dev_ops_issue_tracker;
+        pub mod server_azure_dev_ops_pull_request_cli;
         #[path = "server_azure_dev_ops_pull_request_json/mod.rs"]
         pub mod server_azure_dev_ops_pull_request_json;
         pub mod server_azure_dev_ops_pull_requests;
+        pub mod server_azure_dev_ops_source_control_provider;
         pub mod shared_definition;
         pub mod shared_icon;
     }
@@ -127,14 +148,20 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod source_control_gitcafe {
+        pub mod server_driver;
+        pub mod server_git_cafe_api;
         pub mod server_git_cafe_credentials;
+        pub mod server_git_cafe_hosts;
         pub mod server_git_cafe_pull_request_json;
         #[path = "server_git_cafe_pull_request_json/repository_on_host.rs"]
         pub mod server_git_cafe_pull_request_json_repository_on_host;
+        pub mod server_git_cafe_pull_request_provider;
+        pub mod server_git_cafe_source_control_provider;
         pub mod shared_definition;
         pub mod shared_icon;
     }
     pub mod source_control_tanstack_source {
+        pub mod server_tan_stack_source_credentials;
         pub mod server_tan_stack_source_hosts;
         pub mod server_tan_stack_source_json;
         #[path = "server_tan_stack_source_listing.rs"]
@@ -149,17 +176,23 @@ mod forge {
         pub mod server_git_hub_change_request_template;
         pub mod server_git_hub_cli_process;
         pub mod server_git_hub_credentials;
+        pub mod server_git_hub_graph_ql_client;
+        pub mod server_git_hub_http_client;
         pub mod server_git_hub_issue_json;
+        pub mod server_git_hub_issue_templates;
         pub mod server_git_hub_pull_requests;
         #[path = "server_git_hub_quota.rs"]
         pub mod server_git_hub_quota;
+        pub mod server_git_hub_repository_resolution;
         pub mod server_git_hub_request_policy;
         pub mod server_git_hub_rest;
+        pub mod server_github_stack_rebase;
         pub mod shared_definition;
         pub mod shared_icon;
         pub mod shared_reference_autolinks;
     }
     pub mod issue_tracker_linear {
+        pub mod server_driver;
         pub mod server_linear_api;
         #[path = "server_linear_issue_tracker/mod.rs"]
         pub mod server_linear_issue_tracker;
@@ -169,6 +202,7 @@ mod forge {
         pub mod server_git_lab_auth_status;
         #[path = "server_git_lab_cli/mod.rs"]
         pub mod server_git_lab_cli;
+        pub mod server_git_lab_issue_tracker;
         #[path = "server_git_lab_merge_request_json/mod.rs"]
         pub mod server_git_lab_merge_request_json;
         #[path = "server_git_lab_merge_request_json/decode_json_result.rs"]
@@ -185,12 +219,15 @@ mod forge {
         pub mod server_git_lab_merge_request_json_pull_request_label;
         #[path = "server_git_lab_merge_request_json/raw_user.rs"]
         pub mod server_git_lab_merge_request_json_raw_user;
+        pub mod server_git_lab_pull_request_cli;
+        pub mod server_git_lab_source_control_provider;
         pub mod shared_definition;
         pub mod shared_icon;
         #[path = "shared_reference_autolinks.rs"]
         pub mod shared_reference_autolinks;
     }
     pub mod source_control_forgejo {
+        pub mod server_driver;
         #[path = "server_forgejo_change_request_template.rs"]
         pub mod server_forgejo_change_request_template;
         #[path = "server_forgejo_cli/mod.rs"]
@@ -204,13 +241,16 @@ mod forge {
     }
     pub mod source_control_cursor_origin {
         pub mod server_origin_cli;
+        pub mod server_origin_pull_request_provider;
         pub mod server_origin_pull_requests;
+        pub mod server_origin_source_control_provider;
         pub mod shared_definition;
         pub mod shared_icon;
     }
     pub mod issue_tracker_vikunja {
         #[path = "server_vikunja_api/list_project_users.rs"]
         pub mod list_project_users;
+        pub mod server_driver;
         pub mod server_vikunja_api;
         pub mod server_vikunja_issue_tracker;
         pub mod shared_issue_url;
@@ -307,6 +347,7 @@ mod project {
     pub mod git_clone_progress;
     #[path = "project_clone_tracker.rs"]
     pub mod project_clone_tracker;
+    pub mod project_enrichment_service;
     pub mod project_favicon_resolver;
     #[path = "t3_project_file_loader.rs"]
     pub mod t3_project_file_loader;
@@ -331,6 +372,7 @@ mod preview {
 mod provider_installation_gate;
 mod provider {
     mod acp {
+        pub mod antigravity_acp_support;
         #[path = "antigravity_client_files.rs"]
         pub mod antigravity_client_files;
     }
@@ -359,9 +401,15 @@ mod provider {
         pub mod antigravity_usage_reader {
             pub mod usage_candidates;
         }
+        pub mod antigravity_usage;
+        pub mod claude_maintenance;
         pub mod codex_usage;
     }
+    pub mod antigravity_auth;
+    pub mod claude_code_model_routes;
     pub mod codex_fallback_instructions;
+    pub mod codex_gateway;
+    pub mod codex_installation;
     pub mod codex_managed_home;
     #[path = "document_text.rs"]
     pub mod document_text;
@@ -375,6 +423,7 @@ mod provider {
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
     pub mod provider_credential_store;
+    pub mod provider_instance_registry;
     pub mod provider_instance_registry_mutator;
     #[path = "provider_maintenance_command_coordinator.rs"]
     pub mod provider_maintenance_command_coordinator;
@@ -934,6 +983,8 @@ mod usage;
 mod webhook_filter;
 mod zip_archive;
 mod text_generation {
+    pub mod claude_text_generation;
+    pub mod codex_text_generation;
     #[path = "text_generation_presets.rs"]
     pub mod text_generation_presets;
     #[path = "text_generator_drivers.rs"]

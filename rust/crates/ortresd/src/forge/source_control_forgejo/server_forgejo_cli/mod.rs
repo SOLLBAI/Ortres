@@ -525,8 +525,8 @@ pub fn match_forgejo_login(
 pub struct ForgejoCli {
     process: Arc<dyn SourceControlHost>,
     keys_config: ForgejoKeysConfig,
-    platform: String,
-    home: String,
+    pub(in crate::forge::source_control_forgejo) platform: String,
+    pub(in crate::forge::source_control_forgejo) home: String,
     http: reqwest::Client,
     authenticated: Arc<Mutex<HashMap<String, (String, u128)>>>,
 }

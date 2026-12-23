@@ -5,6 +5,7 @@
 //! `codexAttribution`, `codexRequestRecord`, `codexSpeed`).
 
 pub mod date_parse;
+pub mod note_malformed_record;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};

@@ -293,7 +293,8 @@ impl DesktopShellCertificatesUpdateFailed {
 pub trait TlsCertificateStore: Send + Sync {
     fn get_extra_certificates(&self) -> Vec<String>;
     fn get_default_certificates(&self) -> Vec<String>;
-    fn set_default_certificates(&self, certificates: &[String]);
+    /// Fails without changing the list when a certificate cannot be parsed.
+    fn set_default_certificates(&self, certificates: &[String]) -> Result<(), String>;
 }
 
 /// no-op TLS store for the default wiring.
@@ -306,7 +307,9 @@ impl TlsCertificateStore for NoopTlsStore {
     fn get_default_certificates(&self) -> Vec<String> {
         Vec::new()
     }
-    fn set_default_certificates(&self, _certificates: &[String]) {}
+    fn set_default_certificates(&self, _certificates: &[String]) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub fn parse_pem_certificates(bundle: &str) -> Vec<String> {
@@ -406,8 +409,8 @@ fn update_certificates(
     }
     let mut updated = certificates.to_vec();
     updated.extend(extras);
-    tls.set_default_certificates(&updated);
-    Ok(())
+    tls.set_default_certificates(&updated)
+        .map_err(|cause| DesktopShellCertificatesUpdateFailed { cause })
 }
 
 /// The service interface (`DesktopHostChannel`, lines 160–208).
@@ -456,8 +459,9 @@ mod tests {
         fn get_default_certificates(&self) -> Vec<String> {
             self.default_certs.clone()
         }
-        fn set_default_certificates(&self, certificates: &[String]) {
+        fn set_default_certificates(&self, certificates: &[String]) -> Result<(), String> {
             *self.set.lock().expect("lock") = certificates.to_vec();
+            Ok(())
         }
     }
 

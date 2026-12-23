@@ -60,6 +60,7 @@ pub mod markdown_hast;
 pub mod markdown_leading_whitespace;
 pub mod markdown_list_indentation;
 pub mod markdown_ordered_list_numbers;
+pub mod markdown_pipeline;
 pub mod markdown_windows_paths;
 pub mod mcp_response_payloads;
 pub mod media_preview;

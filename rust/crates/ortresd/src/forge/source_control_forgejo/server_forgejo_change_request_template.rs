@@ -22,9 +22,6 @@ pub const TEMPLATE_MAX_BYTES: usize = 8_000;
 pub const TREE_LIST_MAX_BYTES: usize = 100_000;
 pub const TRUNCATION_MARKER: &str = "[truncated]";
 
-pub type ExecuteGit<'a> =
-    dyn Fn(&str, &str, &[String], usize, bool) -> Result<(String, bool), String> + 'a;
-
 fn parse_entry(record: &str) -> Option<(String, String)> {
     let mut rest = record;
     rest = rest.strip_prefix("100")?;
@@ -47,9 +44,12 @@ fn parse_entry(record: &str) -> Option<(String, String)> {
     Some((path.to_owned(), object_id.to_owned()))
 }
 
-pub fn detect<F>(cwd: &str, treeish: &str, execute_git: F) -> Option<String>
+/// `execute_git` takes the operation, cwd, arguments, output limit and whether to append the
+/// truncation marker. It answers with stdout and whether that was cut short.
+pub async fn detect<F, R>(cwd: &str, treeish: &str, execute_git: F) -> Option<String>
 where
-    F: Fn(&str, &str, &[String], usize, bool) -> Result<(String, bool), String>,
+    F: Fn(&'static str, String, Vec<String>, usize, bool) -> R,
+    R: Future<Output = Result<(String, bool), String>>,
 {
     let mut list_args: Vec<String> = vec![
         "ls-tree".to_owned(),
@@ -61,11 +61,12 @@ where
     list_args.extend(TEMPLATE_PATHS.iter().map(|path| (*path).to_owned()));
     let (listing, listing_truncated) = execute_git(
         "forgejoChangeRequestTemplate.listTemplates",
-        cwd,
-        &list_args,
+        cwd.to_owned(),
+        list_args,
         TREE_LIST_MAX_BYTES,
         true,
     )
+    .await
     .ok()?;
     if listing_truncated {
         return None;
@@ -83,11 +84,12 @@ where
         let blob_args = vec!["cat-file".to_owned(), "blob".to_owned(), object_id.clone()];
         let (stdout, stdout_truncated) = execute_git(
             "forgejoChangeRequestTemplate.readTemplate",
-            cwd,
-            &blob_args,
+            cwd.to_owned(),
+            blob_args,
             TEMPLATE_MAX_BYTES,
             true,
         )
+        .await
         .ok()?;
         let template = js_trim(&stdout);
         if !template.is_empty() {
@@ -186,13 +188,13 @@ mod tests {
         }
 
         fn read(&self, treeish: &str) -> Option<String> {
-            detect(
+            futures::executor::block_on(detect(
                 &self.cwd,
                 treeish,
                 |_operation, _cwd, args, max_bytes, append| {
-                    Ok(self.execute(args, max_bytes, append))
+                    std::future::ready(Ok(self.execute(&args, max_bytes, append)))
                 },
-            )
+            ))
         }
     }
 

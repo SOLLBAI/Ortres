@@ -42,7 +42,7 @@ fn js_trim(value: &str) -> &str {
     value.trim_matches(js_space)
 }
 
-fn bundled_claude_model_catalog() -> Value {
+pub(crate) fn bundled_claude_model_catalog() -> Value {
     static CATALOG: OnceLock<Value> = OnceLock::new();
     CATALOG
         .get_or_init(|| {

@@ -23,6 +23,7 @@
 //! The `@ortres/contracts` maintenance types are not generated into
 //! `ortres-types` yet, so the fields this part returns are modelled locally.
 
+pub mod claude_maintenance;
 pub mod is_win_get_claude_command_path;
 pub mod make_cached_provider_maintenance_resolution;
 pub mod npm_prefix;

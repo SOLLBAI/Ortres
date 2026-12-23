@@ -294,7 +294,7 @@ fn classify(
 
 /// `collectUint8StreamText`: the text, whether it was cut short, and whether it is not UTF-8.
 /// Keeps draining after truncation.
-async fn collect_uint8_stream_text(
+pub(super) async fn collect_uint8_stream_text(
     mut stream: BoxStream<'static, Result<Vec<u8>, String>>,
     max_bytes: usize,
 ) -> Result<(String, bool, bool), String> {

@@ -411,6 +411,10 @@ pub struct BootServiceManager {
     pub finalize: Vec<BootServiceStep>,
 }
 
+pub mod boot_service_unit_path;
+pub mod default_systemd_unit_dir;
+pub mod plan_for_unit;
+pub mod with_stopped;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {

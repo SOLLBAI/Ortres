@@ -70,7 +70,7 @@ fn write_u32(bytes: &mut [u8], offset: usize, value: u32) -> Option<()> {
     Some(())
 }
 
-fn sha1(bytes: &[u8]) -> [u8; SHA1_BYTES] {
+pub(crate) fn sha1(bytes: &[u8]) -> [u8; SHA1_BYTES] {
     let mut padded = bytes.to_vec();
     padded.push(0x80);
     while padded.len() % 64 != 56 {

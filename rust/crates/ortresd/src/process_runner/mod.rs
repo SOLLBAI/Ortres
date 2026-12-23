@@ -13,6 +13,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use futures::stream::{BoxStream, StreamExt};
 use serde_json::Value;
@@ -281,6 +282,13 @@ pub trait ChildProcessHandle: Send + Sync {
     fn stderr(&self) -> BoxStream<'static, Result<Vec<u8>, Value>>;
     fn write_stdin(&self, input: Vec<u8>) -> BoxFuture<'static, Result<(), Value>>;
     fn exit_code(&self) -> BoxFuture<'static, Result<i32, Value>>;
+    /// `None` when the spawner does not report it.
+    fn pid(&self) -> Option<u32> {
+        None
+    }
+    fn is_running(&self) -> bool {
+        self.exit_code().now_or_never().is_none()
+    }
 }
 
 /// `ProcessRunner`.
