@@ -14,22 +14,18 @@ use serde_json::Value;
 
 use super::provider_compatibility::{
     CompatibilityAdvisory, ProviderCompatibilityPolicy, RangeEntry, is_valid_policy,
-    resolve_provider_compatibility,
+    package_version, resolve_provider_compatibility,
 };
-
-#[path = "../../../ortres-provider/src/provider_core/server_model_catalog.rs"]
-mod server_model_catalog;
 
 #[path = "claude_model_manifest.rs"]
 mod claude_model_manifest;
 
 use claude_model_manifest::has_valid_claude_manifest_adapters;
-pub use server_model_catalog::{ProviderCatalog, ProviderCatalogModel};
+pub use ortres_provider::provider_core::server_model_catalog::{
+    ProviderCatalog, ProviderCatalogModel,
+};
 
 const MODEL_NEW_BADGE_DURATION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-
-/// The release `resolveProviderCompatibility` rates by default.
-const T3_CODE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// `TrimmedNonEmptyString`.
 fn trimmed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
@@ -259,7 +255,7 @@ pub fn provider_compatibility(
 ) -> Option<CompatibilityAdvisory> {
     let resolve = |manifest: &ModelManifestData| {
         let policies = manifest.compatibility.as_deref();
-        resolve_provider_compatibility(policies, driver, version, T3_CODE_VERSION)
+        resolve_provider_compatibility(policies, driver, version, package_version())
     };
     resolve(manifest).or_else(|| resolve(BUNDLED_MODEL_MANIFEST.as_ref().ok()?))
 }

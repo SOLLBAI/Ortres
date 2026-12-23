@@ -96,6 +96,10 @@ pub enum ProviderAdapterV2Error {
         thread_id: String,
         provider_thread_id: String,
         run_id: String,
+        /// The error that stopped the start, as `ProviderAdapterV2Error::to_cause` gives it. The
+        /// failure shown to the user is read from it.
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
         #[serde(skip_serializing_if = "skip_none")]
         refused_before_prompt: Option<bool>,
     },
@@ -163,6 +167,15 @@ pub enum ProviderAdapterV2Error {
 }
 
 impl ProviderAdapterV2Error {
+    /// This error as the `cause` of another: its fields and its `message`.
+    pub fn to_cause(&self) -> Value {
+        let mut cause = serde_json::to_value(self).unwrap_or_default();
+        if let Some(fields) = cause.as_object_mut() {
+            fields.insert("message".to_owned(), Value::String(self.to_string()));
+        }
+        cause
+    }
+
     pub fn tag(&self) -> &'static str {
         match self {
             Self::Capabilities { .. } => "ProviderAdapterCapabilitiesError",
@@ -333,6 +346,9 @@ mod tests {
             thread_id: "thread-1".into(),
             provider_thread_id: "pt-1".into(),
             run_id: "run-1".into(),
+            cause: Some(Box::new(
+                json!({ "_tag": "AcpModelSelectionError", "message": "no" }),
+            )),
             refused_before_prompt: Some(true),
         };
         assert_eq!(
@@ -343,6 +359,7 @@ mod tests {
                 "threadId": "thread-1",
                 "providerThreadId": "pt-1",
                 "runId": "run-1",
+                "cause": { "_tag": "AcpModelSelectionError", "message": "no" },
                 "refusedBeforePrompt": true
             })
         );
@@ -539,6 +556,7 @@ mod tests {
             thread_id: "t-1".into(),
             provider_thread_id: "pt-1".into(),
             run_id: "run-1".into(),
+            cause: None,
             refused_before_prompt: None,
         })
         .unwrap();

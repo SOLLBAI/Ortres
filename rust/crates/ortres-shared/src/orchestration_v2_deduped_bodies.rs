@@ -1,927 +1,544 @@
-#![allow(
-    dead_code,
-    clippy::unwrap_used,
-    clippy::collapsible_if,
-    clippy::type_complexity,
-    clippy::redundant_closure,
-    clippy::too_many_arguments,
-    unused_imports,
-    unused_variables
-)]
+//! Port of `packages/shared/src/orchestrationV2DedupedBodies.ts`.
+//!
+//! For clients that opt in, the server blanks a turn item's body that its record already carries
+//! (message text, checkpoint files, a subagent's prompt and result) and marks the field. The client
+//! copies the value back from the record. Only a body equal to the record's is blanked, so the
+//! restore is exact.
 
-//! Ported from `packages/shared/src/orchestrationV2DedupedBodies.ts`.
-
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CheckpointFileSummary {
-    pub path: String,
-    pub kind: String,
-    pub additions: u64,
-    pub deletions: u64,
+use serde_json::{Map, Value};
+
+/// `OrchestrationV2ProjectedTurnItem`: the row's own fields beside its `item`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectedTurnItem {
+    pub fields: Map<String, Value>,
+    pub item: Arc<Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubagentBodies {
-    pub prompt: String,
-    pub result: Option<String>, // None = null
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WithSubagentBodies {
-    pub prompt: String,
-    pub result: Option<String>,
-    pub prompt_omitted: Option<bool>,
-    pub result_omitted: Option<bool>,
-}
-
-impl From<WithSubagentBodies> for SubagentBodies {
-    fn from(v: WithSubagentBodies) -> Self {
-        Self {
-            prompt: v.prompt,
-            result: v.result,
-        }
-    }
-}
-
-pub fn same_checkpoint_files(a: &[CheckpointFileSummary], b: &[CheckpointFileSummary]) -> bool {
-    a == b
-}
-
-pub fn dedupe_subagent_bodies<T>(value: T, previous: Option<&SubagentBodies>) -> T
-where
-    T: Into<WithSubagentBodies> + From<WithSubagentBodies> + Clone,
-    WithSubagentBodies: Into<T>,
-{
-    let with: WithSubagentBodies = value.clone().into();
-    let prompt_match = !with.prompt.is_empty() && previous.is_some_and(|p| p.prompt == with.prompt);
-    let result_match = with.result.is_some() && previous.is_some_and(|p| p.result == with.result);
-
-    if !prompt_match && !result_match {
-        return value;
-    }
-
-    let mut new_with = with;
-    if prompt_match {
-        new_with.prompt = String::new();
-        new_with.prompt_omitted = Some(true);
-    }
-    if result_match {
-        new_with.result = None;
-        new_with.result_omitted = Some(true);
-    }
-    new_with.into()
-}
-
-// Specific version for our concrete types
-pub fn dedupe_subagent_bodies_concrete(
-    value: WithSubagentBodies,
-    previous: Option<&SubagentBodies>,
-) -> WithSubagentBodies {
-    let prompt_match =
-        !value.prompt.is_empty() && previous.is_some_and(|p| p.prompt == value.prompt);
-    let result_match = value.result.is_some() && previous.is_some_and(|p| p.result == value.result);
-    if !prompt_match && !result_match {
-        return value;
-    }
-    let mut new = value;
-    if prompt_match {
-        new.prompt = String::new();
-        new.prompt_omitted = Some(true);
-    }
-    if result_match {
-        new.result = None;
-        new.result_omitted = Some(true);
-    }
-    new
-}
-
-pub fn restore_subagent_bodies(
-    value: WithSubagentBodies,
-    previous: Option<&WithSubagentBodies>,
-) -> WithSubagentBodies {
-    let Some(prev) = previous else {
-        return value;
-    };
-    let prompt_needed = value.prompt_omitted == Some(true) && prev.prompt_omitted != Some(true);
-    let result_needed = value.result_omitted == Some(true) && prev.result_omitted != Some(true);
-    if !prompt_needed && !result_needed {
-        return value;
-    }
-
-    let mut rest = value.clone();
-    // Remove markers first
-    rest.prompt_omitted = None;
-    rest.result_omitted = None;
-
-    if prompt_needed {
-        rest.prompt = prev.prompt.clone();
-    } else if value.prompt_omitted == Some(true) {
-        rest.prompt_omitted = Some(true);
-    }
-
-    if result_needed {
-        rest.result = prev.result.clone();
-    } else if value.result_omitted == Some(true) {
-        rest.result_omitted = Some(true);
-    }
-
-    rest
-}
-
-// TurnItem definitions
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TurnItemBase {
-    pub id: String,
-    pub thread_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TurnItem {
-    UserMessage {
-        base: TurnItemBase,
-        message_id: String,
-        text: String,
-        text_omitted: Option<bool>,
-    },
-    AssistantMessage {
-        base: TurnItemBase,
-        message_id: String,
-        text: String,
-        text_omitted: Option<bool>,
-    },
-    Checkpoint {
-        base: TurnItemBase,
-        checkpoint_id: String,
-        files: Vec<CheckpointFileSummary>,
-        files_omitted: Option<bool>,
-    },
-    Subagent {
-        base: TurnItemBase,
-        subagent_id: String,
-        prompt: String,
-        result: Option<String>,
-        prompt_omitted: Option<bool>,
-        result_omitted: Option<bool>,
-    },
-    Other {
-        base: TurnItemBase,
-        type_name: String,
-    },
-}
-
-impl TurnItem {
-    pub fn id(&self) -> &str {
-        match self {
-            TurnItem::UserMessage { base, .. }
-            | TurnItem::AssistantMessage { base, .. }
-            | TurnItem::Checkpoint { base, .. }
-            | TurnItem::Subagent { base, .. }
-            | TurnItem::Other { base, .. } => &base.id,
-        }
-    }
-
-    pub fn thread_id(&self) -> &str {
-        match self {
-            TurnItem::UserMessage { base, .. }
-            | TurnItem::AssistantMessage { base, .. }
-            | TurnItem::Checkpoint { base, .. }
-            | TurnItem::Subagent { base, .. }
-            | TurnItem::Other { base, .. } => &base.thread_id,
-        }
-    }
-}
-
-pub type TurnItemArc = Arc<TurnItem>;
-
-#[derive(Debug, Clone)]
-pub struct VisibleTurnItem {
-    pub position: usize,
-    pub visibility: String,
-    pub source_thread_id: String,
-    pub source_item_id: String,
-    pub item: TurnItemArc,
-}
-
-#[derive(Debug, Clone)]
-pub struct Message {
-    pub id: String,
-    pub text: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct Checkpoint {
-    pub id: String,
-    pub files: Vec<CheckpointFileSummary>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Subagent {
-    pub id: String,
-    pub prompt: String,
-    pub result: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Thread {
-    pub id: String,
-}
-
-#[derive(Debug, Clone)]
+/// `OrchestrationV2ThreadProjection`. An item that `visible_turn_items` and `turn_items` share is
+/// one `Arc`, as it is one object in TypeScript. `fields` holds everything else.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ThreadProjection {
-    pub thread: Thread,
-    pub messages: Vec<Message>,
-    pub checkpoints: Vec<Checkpoint>,
-    pub subagents: Vec<Subagent>,
-    pub turn_items: Vec<TurnItemArc>,
-    pub visible_turn_items: Vec<VisibleTurnItem>,
+    pub fields: Map<String, Value>,
+    pub turn_items: Vec<Arc<Value>>,
+    pub visible_turn_items: Vec<ProjectedTurnItem>,
 }
 
-pub struct DedupedBodySource {
-    message_text: Box<dyn Fn(&str) -> Option<String>>,
-    checkpoint_files: Box<dyn Fn(&str) -> Option<Vec<CheckpointFileSummary>>>,
-    subagent: Box<dyn Fn(&str) -> Option<WithSubagentBodies>>,
-}
-
-impl DedupedBodySource {
-    pub fn message_text(&self, id: &str) -> Option<String> {
-        (self.message_text)(id)
-    }
-    pub fn checkpoint_files(&self, id: &str) -> Option<Vec<CheckpointFileSummary>> {
-        (self.checkpoint_files)(id)
-    }
-    pub fn subagent(&self, id: &str) -> Option<WithSubagentBodies> {
-        (self.subagent)(id)
-    }
-}
-
-pub fn snapshot_body_source(projection: &ThreadProjection) -> DedupedBodySource {
-    let messages_map: HashMap<String, String> = projection
-        .messages
-        .iter()
-        .map(|m| (m.id.clone(), m.text.clone()))
-        .collect();
-    let checkpoints_map: HashMap<String, Vec<CheckpointFileSummary>> = projection
-        .checkpoints
-        .iter()
-        .map(|c| (c.id.clone(), c.files.clone()))
-        .collect();
-    let subagents_map: HashMap<String, WithSubagentBodies> = projection
-        .subagents
-        .iter()
-        .map(|s| {
-            (
-                s.id.clone(),
-                WithSubagentBodies {
-                    prompt: s.prompt.clone(),
-                    result: s.result.clone(),
-                    prompt_omitted: None,
-                    result_omitted: None,
-                },
-            )
-        })
-        .collect();
-
-    DedupedBodySource {
-        message_text: Box::new(move |id| messages_map.get(id).cloned()),
-        checkpoint_files: Box::new(move |id| checkpoints_map.get(id).cloned()),
-        subagent: Box::new(move |id| subagents_map.get(id).cloned()),
-    }
-}
-
-pub fn dedupe_turn_item_bodies(item: &TurnItemArc, source: &DedupedBodySource) -> TurnItemArc {
-    match item.as_ref() {
-        TurnItem::UserMessage {
-            base,
-            message_id,
-            text,
-            text_omitted,
-        } => {
-            if !text.is_empty() {
-                if let Some(src_text) = source.message_text(message_id) {
-                    if src_text == *text {
-                        return Arc::new(TurnItem::UserMessage {
-                            base: base.clone(),
-                            message_id: message_id.clone(),
-                            text: String::new(),
-                            text_omitted: Some(true),
-                        });
-                    }
-                }
-            }
-            item.clone()
-        }
-        TurnItem::AssistantMessage {
-            base,
-            message_id,
-            text,
-            text_omitted,
-        } => {
-            if !text.is_empty() {
-                if let Some(src_text) = source.message_text(message_id) {
-                    if src_text == *text {
-                        return Arc::new(TurnItem::AssistantMessage {
-                            base: base.clone(),
-                            message_id: message_id.clone(),
-                            text: String::new(),
-                            text_omitted: Some(true),
-                        });
-                    }
-                }
-            }
-            item.clone()
-        }
-        TurnItem::Checkpoint {
-            base,
-            checkpoint_id,
-            files,
-            files_omitted,
-        } => {
-            if !files.is_empty() {
-                if let Some(src_files) = source.checkpoint_files(checkpoint_id) {
-                    if same_checkpoint_files(&src_files, files) {
-                        return Arc::new(TurnItem::Checkpoint {
-                            base: base.clone(),
-                            checkpoint_id: checkpoint_id.clone(),
-                            files: Vec::new(),
-                            files_omitted: Some(true),
-                        });
-                    }
-                }
-            }
-            item.clone()
-        }
-        TurnItem::Subagent {
-            base,
-            subagent_id,
-            prompt,
-            result,
-            prompt_omitted,
-            result_omitted,
-        } => {
-            let with = WithSubagentBodies {
-                prompt: prompt.clone(),
-                result: result.clone(),
-                prompt_omitted: *prompt_omitted,
-                result_omitted: *result_omitted,
+impl ThreadProjection {
+    /// Reads the decoded JSON of a projection, whose items are not shared yet. `None` when it has
+    /// no item lists.
+    pub fn from_json(projection: Value) -> Option<Self> {
+        let Value::Object(mut fields) = projection else {
+            return None;
+        };
+        let Some(Value::Array(turn_items)) = fields.shift_remove("turnItems") else {
+            return None;
+        };
+        let Some(Value::Array(rows)) = fields.shift_remove("visibleTurnItems") else {
+            return None;
+        };
+        let row = |row: Value| {
+            let Value::Object(mut fields) = row else {
+                return None;
             };
-            let prev = source.subagent(subagent_id).map(|s| SubagentBodies {
-                prompt: s.prompt,
-                result: s.result,
-            });
-            let deduped = dedupe_subagent_bodies_concrete(with, prev.as_ref());
-            if deduped.prompt == *prompt
-                && deduped.result == *result
-                && deduped.prompt_omitted == *prompt_omitted
-                && deduped.result_omitted == *result_omitted
-            {
-                item.clone()
-            } else {
-                Arc::new(TurnItem::Subagent {
-                    base: base.clone(),
-                    subagent_id: subagent_id.clone(),
-                    prompt: deduped.prompt,
-                    result: deduped.result,
-                    prompt_omitted: deduped.prompt_omitted,
-                    result_omitted: deduped.result_omitted,
-                })
-            }
-        }
-        _ => item.clone(),
+            let item = Arc::new(fields.shift_remove("item")?);
+            Some(ProjectedTurnItem { fields, item })
+        };
+        Some(Self {
+            fields,
+            turn_items: turn_items.into_iter().map(Arc::new).collect(),
+            visible_turn_items: rows.into_iter().map(row).collect::<Option<_>>()?,
+        })
+    }
+
+    pub fn to_json(&self) -> Value {
+        let mut projection = self.fields.clone();
+        let turn_items = self.turn_items.iter().map(|item| (**item).clone());
+        projection.insert("turnItems".to_owned(), turn_items.collect());
+        let rows = self.visible_turn_items.iter().map(|row| {
+            let mut fields = row.fields.clone();
+            fields.insert("item".to_owned(), (*row.item).clone());
+            Value::Object(fields)
+        });
+        projection.insert("visibleTurnItems".to_owned(), rows.collect());
+        Value::Object(projection)
+    }
+
+    fn records(&self, list: &str) -> impl Iterator<Item = &Value> {
+        self.fields
+            .get(list)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    }
+
+    /// Whether the row belongs to this thread rather than to one it was forked from.
+    pub(crate) fn is_local(&self, row: &ProjectedTurnItem) -> bool {
+        let thread_id = self
+            .fields
+            .get("thread")
+            .and_then(|thread| thread.get("id"));
+        str_field_of(&row.fields, "visibility") == Some("local")
+            || thread_id.is_some_and(|id| row.fields.get("sourceThreadId") == Some(id))
     }
 }
 
-pub fn restore_turn_item_bodies(item: &TurnItemArc, source: &DedupedBodySource) -> TurnItemArc {
-    match item.as_ref() {
-        TurnItem::UserMessage {
-            base,
-            message_id,
-            text,
-            text_omitted,
-        } => {
-            if *text_omitted == Some(true) {
-                if let Some(src_text) = source.message_text(message_id) {
-                    return Arc::new(TurnItem::UserMessage {
-                        base: base.clone(),
-                        message_id: message_id.clone(),
-                        text: src_text,
-                        text_omitted: None,
-                    });
-                }
-            }
-            item.clone()
+fn str_field_of<'a>(fields: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    fields.get(key).and_then(Value::as_str)
+}
+
+fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+fn marked(value: &Value, marker: &str) -> bool {
+    value.get(marker) == Some(&Value::Bool(true))
+}
+
+/// `DedupedBodySource`.
+pub trait DedupedBodySource {
+    fn message_text(&self, id: &str) -> Option<&str>;
+    fn checkpoint_files(&self, id: &str) -> Option<&Value>;
+    fn subagent(&self, id: &str) -> Option<&Value>;
+}
+
+fn blank(value: &Value, fields: &[(&str, Value, &str)]) -> Arc<Value> {
+    let mut value = value.clone();
+    if let Some(record) = value.as_object_mut() {
+        for (field, empty, marker) in fields {
+            record.insert((*field).to_owned(), empty.clone());
+            record.insert((*marker).to_owned(), Value::Bool(true));
         }
-        TurnItem::AssistantMessage {
-            base,
-            message_id,
-            text,
-            text_omitted,
-        } => {
-            if *text_omitted == Some(true) {
-                if let Some(src_text) = source.message_text(message_id) {
-                    return Arc::new(TurnItem::AssistantMessage {
-                        base: base.clone(),
-                        message_id: message_id.clone(),
-                        text: src_text,
-                        text_omitted: None,
-                    });
-                }
-            }
-            item.clone()
-        }
-        TurnItem::Checkpoint {
-            base,
-            checkpoint_id,
-            files,
-            files_omitted,
-        } => {
-            if *files_omitted == Some(true) {
-                if let Some(src_files) = source.checkpoint_files(checkpoint_id) {
-                    return Arc::new(TurnItem::Checkpoint {
-                        base: base.clone(),
-                        checkpoint_id: checkpoint_id.clone(),
-                        files: src_files,
-                        files_omitted: None,
-                    });
-                }
-            }
-            item.clone()
-        }
-        TurnItem::Subagent {
-            base,
-            subagent_id,
-            prompt,
-            result,
-            prompt_omitted,
-            result_omitted,
-        } => {
-            if *prompt_omitted == Some(true) || *result_omitted == Some(true) {
-                let with = WithSubagentBodies {
-                    prompt: prompt.clone(),
-                    result: result.clone(),
-                    prompt_omitted: *prompt_omitted,
-                    result_omitted: *result_omitted,
-                };
-                if let Some(prev) = source.subagent(subagent_id) {
-                    let restored = restore_subagent_bodies(with, Some(&prev));
-                    return Arc::new(TurnItem::Subagent {
-                        base: base.clone(),
-                        subagent_id: subagent_id.clone(),
-                        prompt: restored.prompt,
-                        result: restored.result,
-                        prompt_omitted: restored.prompt_omitted,
-                        result_omitted: restored.result_omitted,
-                    });
-                }
-            }
-            item.clone()
-        }
-        _ => item.clone(),
     }
+    Arc::new(value)
 }
 
-fn is_local_timeline_row(projection: &ThreadProjection, row: &VisibleTurnItem) -> bool {
-    row.visibility == "local" || row.source_thread_id == projection.thread.id
+fn copy_back(value: &Value, fields: &[(&str, &Value, &str)]) -> Arc<Value> {
+    let mut value = value.clone();
+    if let Some(record) = value.as_object_mut() {
+        for (field, body, marker) in fields {
+            record.shift_remove(*marker);
+            record.insert((*field).to_owned(), (*body).clone());
+        }
+    }
+    Arc::new(value)
 }
 
-fn map_local_turn_items<F>(projection: &ThreadProjection, map: F) -> ThreadProjection
-where
-    F: Fn(&TurnItemArc) -> TurnItemArc,
-{
-    use std::collections::HashMap as Map;
-    let mut mapped: HashMap<*const TurnItem, TurnItemArc> = HashMap::new();
-    let mut changed = false;
-
-    let mut once = |item: &TurnItemArc| -> TurnItemArc {
-        let ptr = Arc::as_ptr(item);
-        if let Some(next) = mapped.get(&ptr) {
-            return next.clone();
-        }
-        let next = map(item);
-        if !Arc::ptr_eq(&next, item) {
-            changed = true;
-        }
-        mapped.insert(ptr, next.clone());
-        next
+/// `dedupeSubagentBodies`, for subagent items and for a repeated `subagent.updated`, whose
+/// `previous` was sent earlier.
+pub fn dedupe_subagent_bodies(value: &Arc<Value>, previous: Option<&Value>) -> Arc<Value> {
+    let same = |field: &str| {
+        previous.is_some_and(|previous| str_field(previous, field) == str_field(value, field))
     };
+    let mut fields = Vec::new();
+    if str_field(value, "prompt").is_some_and(|prompt| !prompt.is_empty()) && same("prompt") {
+        fields.push(("prompt", Value::String(String::new()), "promptOmitted"));
+    }
+    if str_field(value, "result").is_some() && same("result") {
+        fields.push(("result", Value::Null, "resultOmitted"));
+    }
+    if fields.is_empty() {
+        return Arc::clone(value);
+    }
+    blank(value, &fields)
+}
 
-    let visible_turn_items: Vec<VisibleTurnItem> = projection
+/// `restoreSubagentBodies`. A marked body whose record is missing, or whose record field is itself
+/// still marked, stays blank and marked; the server only blanks bodies it sent, so either means a
+/// server bug.
+pub fn restore_subagent_bodies(value: &Arc<Value>, previous: Option<&Value>) -> Arc<Value> {
+    let Some(previous) = previous else {
+        return Arc::clone(value);
+    };
+    let fields: Vec<_> = [("prompt", "promptOmitted"), ("result", "resultOmitted")]
+        .into_iter()
+        .filter(|(_, marker)| marked(value, marker) && !marked(previous, marker))
+        .map(|(field, marker)| (field, previous.get(field).unwrap_or(&Value::Null), marker))
+        .collect();
+    if fields.is_empty() {
+        return Arc::clone(value);
+    }
+    copy_back(value, &fields)
+}
+
+/// `dedupeTurnItemBodies`. The item it was given when nothing is blanked.
+pub fn dedupe_turn_item_bodies(item: &Arc<Value>, source: &impl DedupedBodySource) -> Arc<Value> {
+    match str_field(item, "type") {
+        Some("user_message" | "assistant_message") => {
+            let text = str_field(item, "text").filter(|text| !text.is_empty());
+            let record = str_field(item, "messageId").and_then(|id| source.message_text(id));
+            if text.is_some() && text == record {
+                let empty = Value::String(String::new());
+                return blank(item, &[("text", empty, "textOmitted")]);
+            }
+        }
+        Some("checkpoint") => {
+            let files = item
+                .get("files")
+                .filter(|files| files.as_array().is_some_and(|files| !files.is_empty()));
+            let record = str_field(item, "checkpointId").and_then(|id| source.checkpoint_files(id));
+            if files.is_some() && files == record {
+                return blank(item, &[("files", Value::Array(Vec::new()), "filesOmitted")]);
+            }
+        }
+        Some("subagent") => {
+            let record = str_field(item, "subagentId").and_then(|id| source.subagent(id));
+            return dedupe_subagent_bodies(item, record);
+        }
+        _ => {}
+    }
+    Arc::clone(item)
+}
+
+/// `restoreTurnItemBodies`. The item it was given when nothing is restored.
+pub fn restore_turn_item_bodies(item: &Arc<Value>, source: &impl DedupedBodySource) -> Arc<Value> {
+    match str_field(item, "type") {
+        Some("user_message" | "assistant_message") if marked(item, "textOmitted") => {
+            let record = str_field(item, "messageId").and_then(|id| source.message_text(id));
+            if let Some(text) = record {
+                let text = Value::String(text.to_owned());
+                return copy_back(item, &[("text", &text, "textOmitted")]);
+            }
+        }
+        Some("checkpoint") if marked(item, "filesOmitted") => {
+            let record = str_field(item, "checkpointId").and_then(|id| source.checkpoint_files(id));
+            if let Some(files) = record {
+                return copy_back(item, &[("files", files, "filesOmitted")]);
+            }
+        }
+        Some("subagent") if marked(item, "promptOmitted") || marked(item, "resultOmitted") => {
+            let record = str_field(item, "subagentId").and_then(|id| source.subagent(id));
+            return restore_subagent_bodies(item, record);
+        }
+        _ => {}
+    }
+    Arc::clone(item)
+}
+
+type RecordIndex<'a> = OnceCell<HashMap<&'a str, &'a Value>>;
+
+/// `snapshotBodySource`. Builds each index on first lookup, so a snapshot without marked items
+/// builds none.
+struct SnapshotBodySource<'a> {
+    projection: &'a ThreadProjection,
+    messages: RecordIndex<'a>,
+    checkpoints: RecordIndex<'a>,
+    subagents: RecordIndex<'a>,
+}
+
+impl<'a> SnapshotBodySource<'a> {
+    fn new(projection: &'a ThreadProjection) -> Self {
+        Self {
+            projection,
+            messages: OnceCell::new(),
+            checkpoints: OnceCell::new(),
+            subagents: OnceCell::new(),
+        }
+    }
+
+    fn record(&self, index: &RecordIndex<'a>, list: &str, id: &str) -> Option<&'a Value> {
+        let index = index.get_or_init(|| {
+            self.projection
+                .records(list)
+                .filter_map(|record| Some((str_field(record, "id")?, record)))
+                .collect()
+        });
+        index.get(id).copied()
+    }
+}
+
+impl DedupedBodySource for SnapshotBodySource<'_> {
+    fn message_text(&self, id: &str) -> Option<&str> {
+        str_field(self.record(&self.messages, "messages", id)?, "text")
+    }
+
+    fn checkpoint_files(&self, id: &str) -> Option<&Value> {
+        self.record(&self.checkpoints, "checkpoints", id)?
+            .get("files")
+    }
+
+    fn subagent(&self, id: &str) -> Option<&Value> {
+        self.record(&self.subagents, "subagents", id)
+    }
+}
+
+/// `mapLocalTurnItems`. Inherited rows belong to another thread, whose records this projection
+/// lacks. Maps each item once, so an item shared by both lists stays one `Arc`. `None` when no item
+/// changed.
+fn map_local_turn_items(
+    projection: &ThreadProjection,
+    map: impl Fn(&Arc<Value>) -> Arc<Value>,
+) -> Option<ThreadProjection> {
+    let mut mapped: HashMap<*const Value, Arc<Value>> = HashMap::new();
+    let mut changed = false;
+    let mut once = |item: &Arc<Value>| {
+        let next = mapped.entry(Arc::as_ptr(item)).or_insert_with(|| map(item));
+        changed |= !Arc::ptr_eq(next, item);
+        Arc::clone(next)
+    };
+    let visible_turn_items = projection
         .visible_turn_items
         .iter()
-        .map(|row| {
-            if !is_local_timeline_row(projection, row) {
-                return row.clone();
-            }
-            let item = once(&row.item);
-            if Arc::ptr_eq(&item, &row.item) {
-                row.clone()
+        .map(|row| ProjectedTurnItem {
+            fields: row.fields.clone(),
+            item: if projection.is_local(row) {
+                once(&row.item)
             } else {
-                VisibleTurnItem {
-                    position: row.position,
-                    visibility: row.visibility.clone(),
-                    source_thread_id: row.source_thread_id.clone(),
-                    source_item_id: row.source_item_id.clone(),
-                    item,
-                }
-            }
+                Arc::clone(&row.item)
+            },
         })
         .collect();
-
-    let turn_items: Vec<TurnItemArc> = projection.turn_items.iter().map(|i| once(i)).collect();
-
-    if changed {
-        ThreadProjection {
-            thread: projection.thread.clone(),
-            messages: projection.messages.clone(),
-            checkpoints: projection.checkpoints.clone(),
-            subagents: projection.subagents.clone(),
-            turn_items,
-            visible_turn_items,
-        }
-    } else {
-        projection.clone()
-    }
+    let turn_items = projection.turn_items.iter().map(&mut once).collect();
+    changed.then(|| ThreadProjection {
+        fields: projection.fields.clone(),
+        turn_items,
+        visible_turn_items,
+    })
 }
 
-pub fn dedupe_snapshot_bodies(projection: &ThreadProjection) -> ThreadProjection {
-    let source = snapshot_body_source(projection);
-    map_local_turn_items(projection, |item| dedupe_turn_item_bodies(item, &source))
-}
-
-pub fn restore_snapshot_bodies(projection: &ThreadProjection) -> ThreadProjection {
-    let source = snapshot_body_source(projection);
-    map_local_turn_items(projection, |item| restore_turn_item_bodies(item, &source))
-}
-
-// Helpers for second test
-pub fn omit_local_visible_turn_items(projection: &ThreadProjection) -> Option<ThreadProjection> {
-    let mut omitted = 0;
-    for row in &projection.visible_turn_items {
-        if !is_local_timeline_row(projection, row) {
-            continue;
-        }
-        if omitted >= projection.turn_items.len() {
-            return None;
-        }
-        if !Arc::ptr_eq(&projection.turn_items[omitted], &row.item) {
-            return None;
-        }
-        omitted += 1;
-    }
-    if omitted == 0 {
-        return None;
-    }
-    let mut new_proj = projection.clone();
-    new_proj.turn_items = projection.turn_items[omitted..].to_vec();
-    Some(new_proj)
-}
-
-pub fn restore_local_visible_turn_items(projection: &ThreadProjection) -> ThreadProjection {
-    let local: Vec<TurnItemArc> = projection
-        .visible_turn_items
-        .iter()
-        .filter(|row| is_local_timeline_row(projection, row))
-        .map(|row| row.item.clone())
-        .collect();
-    if local.is_empty() {
-        return projection.clone();
-    }
-    let mut new_turn_items = local;
-    new_turn_items.extend(projection.turn_items.iter().cloned());
-    let mut new_proj = projection.clone();
-    new_proj.turn_items = new_turn_items;
-    new_proj
-}
-
-pub fn bounded_snapshot_projection(snapshot: &BoundedSnapshot) -> ThreadProjection {
-    let mut proj = if snapshot.turn_items_omit_local_visible == Some(true) {
-        restore_local_visible_turn_items(&snapshot.projection)
-    } else {
-        snapshot.projection.clone()
+/// `dedupeSnapshotBodies`.
+pub fn dedupe_snapshot_bodies(projection: ThreadProjection) -> ThreadProjection {
+    let deduped = {
+        let source = SnapshotBodySource::new(&projection);
+        map_local_turn_items(&projection, |item| dedupe_turn_item_bodies(item, &source))
     };
-    proj = restore_snapshot_bodies(&proj);
-    proj
+    deduped.unwrap_or(projection)
 }
 
-#[derive(Debug, Clone)]
-pub struct BoundedSnapshot {
-    pub projection: ThreadProjection,
-    pub turn_items_omit_local_visible: Option<bool>,
+/// `restoreSnapshotBodies`. Call on every decoded snapshot before reducers or caches see it.
+pub fn restore_snapshot_bodies(projection: ThreadProjection) -> ThreadProjection {
+    let restored = {
+        let source = SnapshotBodySource::new(&projection);
+        map_local_turn_items(&projection, |item| restore_turn_item_bodies(item, &source))
+    };
+    restored.unwrap_or(projection)
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
     use super::*;
+    use crate::orchestration_v2_bounded_snapshot::{
+        bounded_snapshot_projection, omit_local_visible_turn_items,
+    };
 
-    fn test_thread(id: &str) -> Thread {
-        Thread { id: id.to_string() }
+    const THREAD: &str = "thread:bodies";
+    const PARENT: &str = "thread:bodies-parent";
+    const AT: &str = "2026-10-01T00:00:00.000Z";
+
+    fn item(id: &str, fields: Value, thread_id: &str) -> Arc<Value> {
+        let mut item = json!({
+            "id": id, "threadId": thread_id, "runId": null, "nodeId": null,
+            "providerThreadId": null, "providerTurnId": null, "nativeItemRef": null,
+            "parentItemId": null, "ordinal": 1, "status": "completed", "title": null,
+            "startedAt": AT, "completedAt": AT, "updatedAt": AT,
+        });
+        let Value::Object(fields) = fields else {
+            panic!("item fields");
+        };
+        item.as_object_mut().unwrap().extend(fields);
+        Arc::new(item)
     }
 
-    fn make_base(id: &str, thread_id: &str) -> TurnItemBase {
-        TurnItemBase {
-            id: id.to_string(),
-            thread_id: thread_id.to_string(),
+    fn message(id: &str, role: &str, text: &str) -> Value {
+        let user = role == "user";
+        json!({
+            "id": id, "threadId": THREAD, "runId": null, "nodeId": null, "role": role,
+            "text": text, "attachments": [], "streaming": false,
+            "createdBy": if user { "user" } else { "agent" },
+            "creationSource": if user { "web" } else { "provider" },
+            "createdAt": AT, "updatedAt": AT,
+        })
+    }
+
+    fn files() -> Value {
+        json!([{ "path": "src/a.ts", "kind": "modified", "additions": 3, "deletions": 1 }])
+    }
+
+    fn user_message(id: &str, message_id: &str, text: &str) -> Arc<Value> {
+        let fields = json!({
+            "type": "user_message", "messageId": message_id, "inputIntent": "turn_start",
+            "text": text, "attachments": [], "createdBy": "user", "creationSource": "web",
+        });
+        item(id, fields, THREAD)
+    }
+
+    fn assistant_message(id: &str, message_id: &str, text: &str, thread_id: &str) -> Arc<Value> {
+        let fields = json!({
+            "type": "assistant_message", "messageId": message_id, "text": text, "streaming": false,
+        });
+        item(id, fields, thread_id)
+    }
+
+    fn checkpoint(id: &str, checkpoint_id: &str, files: Value) -> Arc<Value> {
+        let fields = json!({
+            "type": "checkpoint", "checkpointId": checkpoint_id, "scopeId": "scope", "files": files,
+        });
+        item(id, fields, THREAD)
+    }
+
+    fn row(
+        position: usize,
+        visibility: &str,
+        thread_id: &str,
+        item: &Arc<Value>,
+    ) -> ProjectedTurnItem {
+        let Value::Object(fields) = json!({
+            "position": position, "visibility": visibility, "sourceThreadId": thread_id,
+            "sourceItemId": item["id"],
+        }) else {
+            panic!("row fields");
+        };
+        ProjectedTurnItem {
+            fields,
+            item: Arc::clone(item),
         }
     }
 
-    fn files() -> Vec<CheckpointFileSummary> {
-        vec![CheckpointFileSummary {
-            path: "src/a.ts".to_string(),
-            kind: "modified".to_string(),
-            additions: 3,
-            deletions: 1,
-        }]
-    }
-
-    #[test]
-    fn blanks_only_bodies_equal_to_record_and_restores_exactly() {
-        let thread_id = "thread:bodies";
-        let parent_thread = "thread:bodies-parent";
-        let at = "2026-10-01T00:00:00.000Z";
-
-        // messages
-        let messages = vec![
-            Message {
-                id: "m-user".to_string(),
-                text: "hello".to_string(),
-            },
-            Message {
-                id: "m-assistant".to_string(),
-                text: "hi there".to_string(),
-            },
-            Message {
-                id: "m-stale".to_string(),
-                text: "newer text".to_string(),
-            },
-            Message {
-                id: "m-empty".to_string(),
-                text: "".to_string(),
-            },
+    fn projection() -> ThreadProjection {
+        let local = vec![
+            user_message("user", "m-user", "hello"),
+            assistant_message("assistant", "m-assistant", "hi there", THREAD),
+            assistant_message("stale", "m-stale", "older text", THREAD),
+            user_message("empty", "m-empty", ""),
+            checkpoint("checkpoint", "c-1", files()),
+            checkpoint("orphan-checkpoint", "c-missing", files()),
+            checkpoint("no-files", "c-empty", json!([])),
+            item(
+                "task",
+                json!({
+                    "type": "subagent", "subagentId": "node:task", "origin": "app_owned",
+                    "driver": "codex", "providerInstanceId": "codex", "childThreadId": null,
+                    "prompt": "do the task", "result": "partial result",
+                }),
+                THREAD,
+            ),
         ];
-
-        let checkpoints = vec![
-            Checkpoint {
-                id: "c-1".to_string(),
-                files: files(),
-            },
-            Checkpoint {
-                id: "c-empty".to_string(),
-                files: vec![],
-            },
-        ];
-
-        let subagents = vec![Subagent {
-            id: "node:task".to_string(),
-            prompt: "do the task".to_string(),
-            result: Some("final result".to_string()),
-        }];
-
-        let local: Vec<TurnItemArc> = vec![
-            Arc::new(TurnItem::UserMessage {
-                base: make_base("user", thread_id),
-                message_id: "m-user".to_string(),
-                text: "hello".to_string(),
-                text_omitted: None,
-            }),
-            Arc::new(TurnItem::AssistantMessage {
-                base: make_base("assistant", thread_id),
-                message_id: "m-assistant".to_string(),
-                text: "hi there".to_string(),
-                text_omitted: None,
-            }),
-            Arc::new(TurnItem::AssistantMessage {
-                base: make_base("stale", thread_id),
-                message_id: "m-stale".to_string(),
-                text: "older text".to_string(),
-                text_omitted: None,
-            }),
-            Arc::new(TurnItem::UserMessage {
-                base: make_base("empty", thread_id),
-                message_id: "m-empty".to_string(),
-                text: "".to_string(),
-                text_omitted: None,
-            }),
-            Arc::new(TurnItem::Checkpoint {
-                base: make_base("checkpoint", thread_id),
-                checkpoint_id: "c-1".to_string(),
-                files: files(),
-                files_omitted: None,
-            }),
-            Arc::new(TurnItem::Checkpoint {
-                base: make_base("orphan-checkpoint", thread_id),
-                checkpoint_id: "c-missing".to_string(),
-                files: files(),
-                files_omitted: None,
-            }),
-            Arc::new(TurnItem::Checkpoint {
-                base: make_base("no-files", thread_id),
-                checkpoint_id: "c-empty".to_string(),
-                files: vec![],
-                files_omitted: None,
-            }),
-            Arc::new(TurnItem::Subagent {
-                base: make_base("task", thread_id),
-                subagent_id: "node:task".to_string(),
-                prompt: "do the task".to_string(),
-                result: Some("partial result".to_string()),
-                prompt_omitted: None,
-                result_omitted: None,
-            }),
-        ];
-
-        let inherited_item = Arc::new(TurnItem::AssistantMessage {
-            base: make_base("inherited", parent_thread),
-            message_id: "m-assistant".to_string(),
-            text: "hi there".to_string(),
-            text_omitted: None,
-        });
-
-        let mut visible = Vec::new();
-        visible.push(VisibleTurnItem {
-            position: 0,
-            visibility: "inherited".to_string(),
-            source_thread_id: parent_thread.to_string(),
-            source_item_id: "inherited".to_string(),
-            item: inherited_item,
-        });
+        // A fork's inherited row may name a message id this thread also has; its record lives
+        // elsewhere.
+        let inherited = assistant_message("inherited", "m-assistant", "hi there", PARENT);
+        let Value::Object(fields) = json!({
+            "thread": { "id": THREAD },
+            "messages": [
+                message("m-user", "user", "hello"),
+                message("m-assistant", "assistant", "hi there"),
+                message("m-stale", "assistant", "newer text"),
+                message("m-empty", "user", ""),
+            ],
+            "checkpoints": [{ "id": "c-1", "files": files() }, { "id": "c-empty", "files": [] }],
+            "subagents": [
+                { "id": "node:task", "prompt": "do the task", "result": "final result" },
+            ],
+        }) else {
+            panic!("projection fields");
+        };
+        let mut visible_turn_items = vec![row(0, "inherited", PARENT, &inherited)];
         for (index, item) in local.iter().enumerate() {
-            visible.push(VisibleTurnItem {
-                position: index + 1,
-                visibility: "local".to_string(),
-                source_thread_id: thread_id.to_string(),
-                source_item_id: item.id().to_string(),
-                item: item.clone(),
-            });
+            visible_turn_items.push(row(index + 1, "local", THREAD, item));
         }
-
-        let projection = ThreadProjection {
-            thread: test_thread(thread_id),
-            messages,
-            checkpoints,
-            subagents,
+        ThreadProjection {
+            fields,
             turn_items: local,
-            visible_turn_items: visible,
-        };
+            visible_turn_items,
+        }
+    }
 
-        let deduped = dedupe_snapshot_bodies(&projection);
-
-        // Check markers
-        let mut markers: HashMap<String, Vec<String>> = HashMap::new();
-        for row in &deduped.visible_turn_items {
-            let mut marked = Vec::new();
-            match row.item.as_ref() {
-                TurnItem::UserMessage { text_omitted, .. }
-                | TurnItem::AssistantMessage { text_omitted, .. } => {
-                    if *text_omitted == Some(true) {
-                        marked.push("textOmitted".to_string());
-                    }
-                }
-                TurnItem::Checkpoint { files_omitted, .. } => {
-                    if *files_omitted == Some(true) {
-                        marked.push("filesOmitted".to_string());
-                    }
-                }
-                TurnItem::Subagent {
-                    prompt_omitted,
-                    result_omitted,
-                    ..
-                } => {
-                    if *prompt_omitted == Some(true) {
-                        marked.push("promptOmitted".to_string());
-                    }
-                    if *result_omitted == Some(true) {
-                        marked.push("resultOmitted".to_string());
-                    }
-                }
-                _ => {}
-            }
+    fn markers(projection: &ThreadProjection) -> Value {
+        let mut found = Map::new();
+        for row in &projection.visible_turn_items {
+            let marked: Vec<&str> = [
+                "textOmitted",
+                "filesOmitted",
+                "promptOmitted",
+                "resultOmitted",
+            ]
+            .into_iter()
+            .filter(|marker| row.item.get(marker).is_some())
+            .collect();
             if !marked.is_empty() {
-                markers.insert(row.item.id().to_string(), marked);
+                found.insert(row.item["id"].as_str().unwrap().to_owned(), json!(marked));
             }
         }
-
-        let mut expected: HashMap<String, Vec<String>> = HashMap::new();
-        expected.insert("user".to_string(), vec!["textOmitted".to_string()]);
-        expected.insert("assistant".to_string(), vec!["textOmitted".to_string()]);
-        expected.insert("checkpoint".to_string(), vec!["filesOmitted".to_string()]);
-        expected.insert("task".to_string(), vec!["promptOmitted".to_string()]);
-
-        assert_eq!(markers, expected);
-
-        let restored = restore_snapshot_bodies(&deduped);
-        // Compare restored turn_items to original
-        assert_eq!(restored.turn_items.len(), projection.turn_items.len());
-        for (a, b) in restored.turn_items.iter().zip(projection.turn_items.iter()) {
-            assert_eq!(a.as_ref(), b.as_ref());
-        }
-
-        let restored_again = restore_snapshot_bodies(&projection);
-        // Should be same object? In Rust we check pointer equality for first item? The test says toBe(projection)
-        // We check that restore returns same Arc pointers when no change? Our implementation clones projection when no change? Actually we clone when changed is false, we return projection.clone() which is not same pointer but equal content.
-        // For simplicity, we check that restored_again equals projection in content, not identity
-        assert_eq!(restored_again.turn_items.len(), projection.turn_items.len());
+        Value::Object(found)
     }
 
     #[test]
-    fn keeps_items_shared_as_one_object() {
-        // Simplified version of second test
-        // Create projection similar to first test
-        let thread_id = "thread:bodies";
-        let parent_thread = "thread:bodies-parent";
+    fn blanks_only_bodies_equal_to_a_record_and_restores_them_exactly() {
+        let deduped = dedupe_snapshot_bodies(projection());
+        assert_eq!(
+            markers(&deduped),
+            json!({
+                "user": ["textOmitted"],
+                "assistant": ["textOmitted"],
+                "checkpoint": ["filesOmitted"],
+                "task": ["promptOmitted"],
+            })
+        );
+        assert_eq!(restore_snapshot_bodies(deduped), projection());
 
-        let messages = vec![
-            Message {
-                id: "m-user".to_string(),
-                text: "hello".to_string(),
-            },
-            Message {
-                id: "m-assistant".to_string(),
-                text: "hi there".to_string(),
-            },
-        ];
-
-        let checkpoints = vec![Checkpoint {
-            id: "c-1".to_string(),
-            files: files(),
-        }];
-
-        let subagents = vec![Subagent {
-            id: "node:task".to_string(),
-            prompt: "do the task".to_string(),
-            result: Some("final result".to_string()),
-        }];
-
-        let local: Vec<TurnItemArc> = vec![
-            Arc::new(TurnItem::UserMessage {
-                base: make_base("user", thread_id),
-                message_id: "m-user".to_string(),
-                text: "hello".to_string(),
-                text_omitted: None,
-            }),
-            Arc::new(TurnItem::AssistantMessage {
-                base: make_base("assistant", thread_id),
-                message_id: "m-assistant".to_string(),
-                text: "hi there".to_string(),
-                text_omitted: None,
-            }),
-        ];
-
-        let mut visible = Vec::new();
-        for (index, item) in local.iter().enumerate() {
-            visible.push(VisibleTurnItem {
-                position: index + 1,
-                visibility: "local".to_string(),
-                source_thread_id: thread_id.to_string(),
-                source_item_id: item.id().to_string(),
-                item: item.clone(),
-            });
+        // `toBe`: nothing marked, so every item is the one that went in.
+        let unmarked = projection();
+        let restored = restore_snapshot_bodies(unmarked.clone());
+        assert_eq!(restored, unmarked);
+        for (after, before) in restored.turn_items.iter().zip(&unmarked.turn_items) {
+            assert!(Arc::ptr_eq(after, before));
         }
-
-        let projection = ThreadProjection {
-            thread: test_thread(thread_id),
-            messages,
-            checkpoints,
-            subagents,
-            turn_items: local.clone(),
-            visible_turn_items: visible,
-        };
-
-        let deduped = dedupe_snapshot_bodies(&projection);
-        let compact = omit_local_visible_turn_items(&deduped);
-        assert!(compact.is_some());
-        let compact = compact.unwrap();
-        assert_eq!(compact.turn_items.len(), 0);
-
-        let bounded = bounded_snapshot_projection(&BoundedSnapshot {
-            projection: compact,
-            turn_items_omit_local_visible: Some(true),
-        });
-
-        // After bounded restore, should equal original projection in content
-        assert_eq!(bounded.turn_items.len(), projection.turn_items.len());
     }
 
     #[test]
-    fn does_not_restore_from_marked_subagent_record() {
-        let marked = WithSubagentBodies {
-            prompt: "".to_string(),
-            result: None,
-            prompt_omitted: Some(true),
-            result_omitted: Some(true),
-        };
-        let previous = WithSubagentBodies {
-            prompt: "".to_string(),
-            result: Some("done".to_string()),
-            prompt_omitted: Some(true),
-            result_omitted: None,
-        };
+    fn keeps_items_shared_with_turn_items_as_one_object_so_the_compact_snapshot_still_applies() {
+        let compact = omit_local_visible_turn_items(&dedupe_snapshot_bodies(projection())).unwrap();
+        assert_eq!(compact.turn_items, Vec::<Arc<Value>>::new());
+        assert_eq!(bounded_snapshot_projection(compact, true), projection());
+    }
 
-        let restored = restore_subagent_bodies(marked, Some(&previous));
-        assert_eq!(restored.prompt, "");
-        assert_eq!(restored.result, Some("done".to_string()));
-        assert_eq!(restored.prompt_omitted, Some(true));
-        assert_eq!(restored.result_omitted, None);
+    #[test]
+    fn does_not_restore_a_field_from_a_subagent_record_whose_field_is_itself_still_marked() {
+        let marked = Arc::new(json!({
+            "prompt": "", "result": null, "promptOmitted": true, "resultOmitted": true,
+        }));
+        let previous = json!({ "prompt": "", "result": "done", "promptOmitted": true });
+        assert_eq!(
+            *restore_subagent_bodies(&marked, Some(&previous)),
+            json!({ "prompt": "", "result": "done", "promptOmitted": true })
+        );
+        assert!(Arc::ptr_eq(
+            &restore_subagent_bodies(&marked, None),
+            &marked
+        ));
+    }
+
+    #[test]
+    fn a_repeated_subagent_update_blanks_what_the_previous_one_sent() {
+        let update = Arc::new(json!({ "prompt": "do", "result": "done" }));
+        assert_eq!(
+            *dedupe_subagent_bodies(&update, Some(&json!({ "prompt": "do", "result": null }))),
+            json!({ "prompt": "", "promptOmitted": true, "result": "done" })
+        );
+        let running = Arc::new(json!({ "prompt": "", "result": null }));
+        assert!(Arc::ptr_eq(
+            &dedupe_subagent_bodies(&running, Some(&running)),
+            &running
+        ));
+    }
+
+    #[test]
+    fn reads_and_writes_the_decoded_json() {
+        let json = projection().to_json();
+        assert_eq!(
+            ThreadProjection::from_json(json.clone()).unwrap(),
+            projection()
+        );
+        assert_eq!(json["visibleTurnItems"][1]["item"]["text"], "hello");
+        assert_eq!(
+            ThreadProjection::from_json(json!({ "turnItems": [] })),
+            None
+        );
     }
 }

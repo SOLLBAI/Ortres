@@ -19,6 +19,7 @@ use super::tool_detail;
 use super::tool_draw::StepRow;
 use super::tool_groups::{Group, Scene, Step, entry_key};
 use super::tool_labels::{self, Tool};
+use super::turn_changes::{ChangedTurns, TurnChanges};
 use crate::i18n::{I18n, msg};
 use crate::views::clock::duration;
 
@@ -60,6 +61,8 @@ pub enum RowKind {
     /// Stands for subagents that started together; a click opens it.
     Agents(AgentGroup),
     Agent(Box<Agent>),
+    /// What the turn above changed; a click shows the diff.
+    Changes(TurnChanges),
 }
 
 #[derive(Clone, Debug)]
@@ -107,7 +110,7 @@ impl TimelineRow {
 struct Source {
     items: Arc<Vec<VisibleRow>>,
     /// The other parts of the thread that decide what shows.
-    parts: [Table; 6],
+    parts: [Table; 8],
     thread: Option<Row>,
     visibility: ToolCallVisibility,
     language: String,
@@ -130,6 +133,8 @@ impl Source {
                 &projection.provider_turns,
                 &projection.runtime_requests,
                 &projection.subagents,
+                &projection.checkpoints,
+                &projection.checkpoint_scopes,
             ]
             .map(Arc::clone),
             thread: Some(projection.thread.clone()),
@@ -153,6 +158,8 @@ impl Source {
             &projection.provider_turns,
             &projection.runtime_requests,
             &projection.subagents,
+            &projection.checkpoints,
+            &projection.checkpoint_scopes,
         ];
         Arc::ptr_eq(&self.items, &projection.visible_turn_items)
             && self
@@ -178,6 +185,9 @@ pub struct Rows {
     tools: Vec<Option<Tool>>,
     states: Vec<EntryState>,
     steps: Vec<Step>,
+    /// The turn that ends with each entry, when it changed files.
+    changes: Vec<Option<TurnChanges>>,
+    changed_turns: ChangedTurns,
     /// The threads the server has, for the titles of those that steps read.
     threads: Option<Table>,
     titles: HashMap<String, String>,
@@ -345,10 +355,15 @@ impl Rows {
             &self.titles,
         );
         let steps = scene.steps(i18n);
+        self.changed_turns.follow(projection, i18n);
+        let changes = self.changed_turns.at_ends(next);
         let old_states = std::mem::replace(&mut self.states, states);
         let old_steps = std::mem::replace(&mut self.steps, steps);
+        let old_changes = std::mem::replace(&mut self.changes, changes);
         let shows_alike = |before: usize, after: usize| {
-            old_states[before] == self.states[after] && old_steps[before] == self.steps[after]
+            old_states[before] == self.states[after]
+                && old_steps[before] == self.steps[after]
+                && old_changes[before] == self.changes[after]
         };
 
         let kept = if same_words {
@@ -390,6 +405,11 @@ impl Rows {
                     step: &self.steps[index],
                 };
                 build(&shown, workspace, i18n, &mut self.items);
+                if let Some(changes) = &self.changes[index] {
+                    let key = format!("changes:{}", changes.run);
+                    let kind = RowKind::Changes(changes.clone());
+                    self.items.push(headed(&key, &next[index].item, kind));
+                }
                 for built in &mut self.items[start..] {
                     let held = tail[span.clone()]
                         .iter()

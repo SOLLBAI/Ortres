@@ -56,6 +56,8 @@ pub struct Painter<'a> {
     pub toggled_step: Option<(RowKey, String)>,
     /// The thread the reader clicked to go to.
     pub opened_thread: Option<String>,
+    /// The run whose changes the reader clicked.
+    pub opened_changes: Option<String>,
 }
 
 /// The text sizes and colors of messages, for everything drawn in `ui`.
@@ -122,6 +124,7 @@ impl Painter<'_> {
                 RowKind::Step(step) => self.step(ui, &row.key, step),
                 RowKind::Agents(group) => self.agent_group(ui, &row.key, group),
                 RowKind::Agent(agent) => self.agent(ui, agent),
+                RowKind::Changes(changes) => self.turn_changes(ui, changes),
                 RowKind::MoreWork { count } => self.more_work(ui, &row.key.item, *count),
             }
         });

@@ -1,3 +1,6 @@
+mod background {
+    pub mod host_power_monitor;
+}
 mod acp_registry_catalog;
 mod peer {
     pub mod link_thread_http;
@@ -96,6 +99,7 @@ mod codex_model_options;
 mod compile_cache;
 mod db;
 mod desktop_update {
+    pub mod desktop_app_update;
     #[path = "desktop_update_marker.rs"]
     pub mod desktop_update_marker;
 }
@@ -363,6 +367,7 @@ mod project {
 }
 mod project_shells;
 mod preview {
+    pub mod desktop_browser_channel;
     #[path = "manager/mod.rs"]
     pub mod manager;
     #[path = "preview_browser/mod.rs"]
@@ -463,6 +468,7 @@ mod resource_monitor {
     pub mod host_resources;
     pub mod model;
     pub mod native_monitor_client;
+    pub mod resource_monitor;
     pub mod resource_monitor_binary;
     pub mod resource_monitor_history;
 }

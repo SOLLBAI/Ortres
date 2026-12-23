@@ -37,6 +37,9 @@ pub const CURSOR_PROVIDER: &str = "cursor";
 pub struct CursorAgentSdkRunnerError {
     pub method: String,
     pub cause: String,
+    /// The thrown value behind `cause` (name, SDK kind, code, status, nested causes), when the
+    /// runner has it.
+    pub cause_value: Option<Value>,
 }
 
 impl std::fmt::Display for CursorAgentSdkRunnerError {
@@ -52,6 +55,7 @@ impl CursorAgentSdkRunnerError {
         Self {
             method: method.to_string(),
             cause: cause.into(),
+            cause_value: None,
         }
     }
 
@@ -138,7 +142,7 @@ pub fn sdk_error_reason(cause_message: Option<&str>) -> Option<String> {
     Some(message.to_string())
 }
 
-fn sdk_error_reason_detailed(error: &SdkErrorShape) -> Option<String> {
+pub(crate) fn sdk_error_reason_detailed(error: &SdkErrorShape) -> Option<String> {
     let message = error.message.as_deref()?.trim();
     if message.is_empty() {
         return None;

@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use super::body::{Asked, Body, Surroundings};
 use super::images::{Images, tests::arrive};
 use crate::i18n::I18n;
+use crate::views::changes::turns::tests::{checkpoint, rows as checkpoints};
 use crate::views::clock::Clock;
 use crate::window_shell::{Theme, tokens};
 
@@ -99,6 +100,7 @@ impl Window {
             asked.file = asked.file.take().or(pass.file);
             asked.details.extend(pass.details);
             asked.thread = asked.thread.take().or(pass.thread);
+            asked.changes = asked.changes.take().or(pass.changes);
         });
         self.asked = asked;
         self.repaint = output.viewport_output[&ViewportId::ROOT].repaint_delay;
@@ -172,6 +174,7 @@ impl Window {
             asked.file = asked.file.take().or(self.asked.file.take());
             asked.details.append(&mut self.asked.details);
             asked.thread = asked.thread.take().or(self.asked.thread.take());
+            asked.changes = asked.changes.take().or(self.asked.changes.take());
             links.append(&mut self.links);
         }
         self.asked = asked;
@@ -582,6 +585,40 @@ fn names_a_markdown_image_that_fails() {
         &window.settle(&state),
         "Image unavailable · shots/a.png"
     ));
+}
+
+#[test]
+fn a_finished_turn_says_what_it_changed_and_opens_it() {
+    let item =
+        |run: &str, text: &str| json!({"type": "assistant_message", "runId": run, "text": text});
+    let mut state = state_of(vec![
+        visible("1", item("a", "first part")),
+        visible("2", item("a", "first end")),
+        visible("3", item("b", "second end")),
+    ]);
+    let mut window = window();
+    assert!(!has(&window.settle(&state), "Changed"));
+    let projection = state.projection.as_mut().unwrap();
+    projection.checkpoints = checkpoints(vec![checkpoint("a", 1)]);
+    let shown = window.settle(&state);
+    assert_eq!(
+        shown
+            .iter()
+            .filter(|(text, _)| text.contains("Changed"))
+            .count(),
+        1
+    );
+    let line = place(&shown, "Changed 1 file");
+    assert!(line.top() > place(&shown, "first end").top());
+    assert!(line.top() < place(&shown, "second end").top());
+    assert!(has(&shown, "+10") && has(&shown, "−2"));
+    window.click(&state, "Changed 1 file");
+    assert_eq!(window.asked.changes.as_deref(), Some("a"));
+    // A turn without files says nothing.
+    let mut nothing = checkpoint("a", 1);
+    nothing["files"] = json!([]);
+    state.projection.as_mut().unwrap().checkpoints = checkpoints(vec![nothing]);
+    assert!(!has(&window.settle(&state), "Changed"));
 }
 
 #[test]

@@ -6,18 +6,29 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ortres_shared::orchestration_v2_message_sender::with_message_sender_note;
 use serde_json::{Map, Value, json};
 
 pub const DEFAULT_HANDOFF_TOKEN_CAP: i64 = 16_000;
 pub const HANDOFF_BYTE_CAP: i64 = 64_000;
 
-/// `handoffTokenCapConfig`: parse `ORTRES_CONTEXT_HANDOFF_TOKEN_CAP` and clamp to 1,024..=64,000.
+/// `handoffTokenCapConfig`: `ORTRES_CONTEXT_HANDOFF_TOKEN_CAP`, clamped to 1,024..=64,000. Every
+/// caller in TypeScript takes the default when the value is not an integer.
 pub fn handoff_token_cap_config(raw: Option<&str>) -> i64 {
-    let value = raw
-        .and_then(|raw| raw.trim().parse::<i64>().ok())
-        .filter(|value| *value >= i32::MIN as i64 && *value <= i32::MAX as i64)
-        .unwrap_or(DEFAULT_HANDOFF_TOKEN_CAP);
-    value.clamp(1_024, HANDOFF_BYTE_CAP)
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    raw.filter(|raw| {
+        // Rust also parses "inf", "nan" and "5.", which `Config.Int` refuses.
+        ![".e", ".E"].iter().any(|part| raw.contains(part))
+            && !raw.ends_with('.')
+            && raw
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || b"+-.eE".contains(&byte))
+    })
+    .and_then(|raw| raw.parse::<f64>().ok())
+    .filter(|value| value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER)
+    .map_or(DEFAULT_HANDOFF_TOKEN_CAP, |value| {
+        value.clamp(1_024.0, HANDOFF_BYTE_CAP as f64) as i64
+    })
 }
 
 fn as_object(value: &Value) -> Option<&Map<String, Value>> {
@@ -235,11 +246,10 @@ pub fn historical_message(item: &Value) -> Option<Value> {
     let object = as_object(item)?;
     let item_type = object.get("type").and_then(Value::as_str)?;
     let text = match item_type {
-        "user_message" => object
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
+        "user_message" => with_message_sender_note(
+            item,
+            object.get("text").and_then(Value::as_str).unwrap_or(""),
+        ),
         "assistant_message" => object
             .get("text")
             .and_then(Value::as_str)
@@ -425,7 +435,7 @@ pub fn select_history(input: &Value) -> Value {
         .cloned()
         .chain(messages.iter().map(message_id))
         .collect();
-    widest_ids.sort_by_key(|id| std::cmp::Reverse(id.len()));
+    widest_ids.sort_by_key(|id| std::cmp::Reverse(id.encode_utf16().count()));
     widest_ids.truncate(MAX_LISTED_OMITTED_ITEMS);
     while !widest_ids.is_empty()
         && json_byte_length(&Value::String(omitted_list(&widest_ids, max_omitted))) as i64
@@ -458,7 +468,7 @@ pub fn select_history(input: &Value) -> Value {
         let text_len = message
             .get("text")
             .and_then(Value::as_str)
-            .map(|text| text.chars().count())
+            .map(|text| text.encode_utf16().count())
             .unwrap_or(0) as i64;
         if text_len > *remaining {
             return;
@@ -551,7 +561,7 @@ pub fn handoff_coverage(input: &Value) -> String {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -565,6 +575,21 @@ mod tests {
         assert_eq!(handoff_token_cap_config(Some("100")), 1_024);
         assert_eq!(handoff_token_cap_config(Some("999999")), HANDOFF_BYTE_CAP);
         assert_eq!(handoff_token_cap_config(Some("32000")), 32_000);
+        // As `Config.Int` reads them under Node.
+        for (raw, expected) in [
+            ("", DEFAULT_HANDOFF_TOKEN_CAP),
+            (" 32000 ", DEFAULT_HANDOFF_TOKEN_CAP),
+            ("2000.5", DEFAULT_HANDOFF_TOKEN_CAP),
+            ("1e400", DEFAULT_HANDOFF_TOKEN_CAP),
+            ("5.e3", DEFAULT_HANDOFF_TOKEN_CAP),
+            ("inf", DEFAULT_HANDOFF_TOKEN_CAP),
+            ("1e4", 10_000),
+            ("+2000", 2_000),
+            ("5000000000", HANDOFF_BYTE_CAP),
+            ("-3", 1_024),
+        ] {
+            assert_eq!(handoff_token_cap_config(Some(raw)), expected, "{raw:?}");
+        }
     }
 
     #[test]
@@ -660,5 +685,312 @@ mod tests {
         assert_eq!(tiny["omittedItems"], json!(1));
         assert_eq!(tiny["omittedItemIds"], json!(["i1"]));
         assert_eq!(tiny["messages"], json!([]));
+    }
+
+    // ContextHandoffBudget.test.ts, "handoff budget"
+
+    fn message(id: &str, role: &str, text: &str) -> Value {
+        json!({
+            "itemId": id, "role": role, "text": text, "threadId": "thread:handoff",
+            "runId": "run:source", "providerThreadId": "provider-thread:source",
+            "status": "interrupted",
+            "kind": if role == "user" { "user_message" } else { "assistant_message" },
+        })
+    }
+
+    fn messages() -> [Value; 2] {
+        let partial = format!("Partial work: 日本語 🧪 مرحبا\n{}", "x".repeat(600));
+        [
+            message(
+                "item:one",
+                "user",
+                "Preserve every line.\n\n  And this indentation.\n",
+            ),
+            message("item:two", "assistant", &partial),
+        ]
+    }
+
+    fn cost_of(selected: &Value) -> i64 {
+        let messages = selected["messages"].as_array().unwrap();
+        history_cost(messages, selected["context"].as_str().unwrap()) as i64
+    }
+
+    fn with(base: &Value, overrides: Value) -> Value {
+        let mut merged = base.clone();
+        for (key, value) in overrides.as_object().unwrap() {
+            merged[key] = value.clone();
+        }
+        merged
+    }
+
+    #[test]
+    fn carries_command_outcomes_as_attributed_activity_and_excludes_reasoning() {
+        let base = json!({
+            "id": "item:command", "threadId": "thread:handoff", "runId": "run:source",
+            "providerThreadId": "provider-thread:target", "status": "failed",
+        });
+        let output = "界".repeat(300);
+        let command = historical_message(&with(
+            &base,
+            json!({
+                "type": "command_execution", "input": "vp test",
+                "output": format!("Failure near the end: {output}"), "exitCode": 1,
+            }),
+        ))
+        .unwrap();
+        assert_eq!(command["role"], "assistant");
+        assert_eq!(command["kind"], "command_execution");
+        let text = command["text"].as_str().unwrap();
+        assert!(text.contains("Exit code: 1") && text.contains(&output));
+        let file_change = |changes: Value| {
+            let change = json!({"type": "file_change", "fileName": "src/a.ts", "changes": changes});
+            historical_message(&with(&base, change)).unwrap()["text"].clone()
+        };
+        assert_eq!(
+            file_change(json!([
+                {"operation": "update", "path": "src/a.ts"},
+                {"operation": "add", "path": "src/b.ts"},
+                {"operation": "update", "path": "src/new.ts", "oldPath": "src/old.ts"},
+            ])),
+            "File change: src/a.ts, src/b.ts, src/new.ts"
+        );
+        assert_eq!(file_change(json!([])), "File change: src/a.ts");
+        let reasoning = json!({"type": "reasoning", "text": "private reasoning"});
+        assert_eq!(historical_message(&with(&base, reasoning)), None);
+        assert_eq!(
+            history_response_items(&[command], "Activity")[1]["type"],
+            "message"
+        );
+    }
+
+    #[test]
+    fn names_the_sender_of_a_user_message_only() {
+        let sent = json!({
+            "type": "user_message", "text": "Hi", "createdBy": "agent", "creationSource": "mcp",
+            "senderThreadId": "t",
+        });
+        let text = |item: &Value| historical_message(item).unwrap()["text"].clone();
+        assert_eq!(
+            text(&sent),
+            "[Ortres: the agent in Ortres thread \"t\" sent this message, not the user.]\n\nHi"
+        );
+        assert_eq!(text(&with(&sent, json!({"createdBy": "user"}))), "Hi");
+        assert_eq!(
+            text(&with(&sent, json!({"type": "assistant_message"}))),
+            "Hi"
+        );
+    }
+
+    #[test]
+    fn omits_oversized_items_whole_and_preserves_original_constraints_and_recent_work() {
+        let [first, last] = messages();
+        let selected = select_history(&json!({
+            "messages": [
+                first,
+                message("huge", "assistant", &"界🧪".repeat(20_000)),
+                message("old", "assistant", &"a".repeat(4_000)),
+                last,
+            ],
+            "coverage": "thread:handoff runs 1-4",
+            "budget": 3_000,
+        }));
+        assert_eq!(selected["messages"], json!(messages()));
+        assert_eq!(selected["omittedItems"], 2);
+        assert!(cost_of(&selected) <= 3_000);
+    }
+
+    #[test]
+    fn points_history_recovery_at_the_omitted_items() {
+        let [first, _] = messages();
+        let mut candidates = vec![
+            first,
+            message("item:omitted", "assistant", &"o".repeat(4_000)),
+        ];
+        candidates
+            .extend((0..3).map(|i| message(&format!("item:recent-{i}"), "assistant", "recent")));
+        let coverage = handoff_coverage(&json!({
+            "threadId": "thread:handoff", "coveredRunOrdinals": {"from": 1, "to": 46}, "items": [],
+        }));
+        let selected =
+            select_history(&json!({"messages": candidates, "coverage": coverage, "budget": 3_000}));
+        assert_eq!(selected["omittedItemIds"], json!(["item:omitted"]));
+        assert!(
+            selected["context"]
+                .as_str()
+                .unwrap()
+                .contains("item:omitted")
+        );
+    }
+
+    #[test]
+    fn counts_json_escaping_and_utf8_bytes_across_many_messages() {
+        let text = "\0\\\"🧪界".repeat(15);
+        let candidates: Vec<Value> = (0..500)
+            .map(|i| {
+                let role = if i % 2 == 1 { "assistant" } else { "user" };
+                message(&format!("item:{i}"), role, &text)
+            })
+            .collect();
+        for budget in [1_024, 4_000, 16_000] {
+            let selected = select_history(&json!({
+                "messages": candidates, "coverage": "Retrieve omitted history", "budget": budget,
+            }));
+            assert!(cost_of(&selected) <= budget);
+            assert!(selected["omittedItems"].as_i64().unwrap() > 0);
+        }
+    }
+
+    #[test]
+    fn fits_the_final_envelope_at_selected_and_omitted_digit_boundaries() {
+        let candidates: Vec<Value> = (0..20)
+            .map(|i| message(&format!("boundary:{i}"), "user", "Short request"))
+            .collect();
+        let mut input = json!({
+            "messages": candidates, "coverage": "Recover history", "omittedItems": 90,
+        });
+        for budget in 4_000..=9_000 {
+            input["budget"] = json!(budget);
+            assert!(cost_of(&select_history(&input)) <= budget, "{budget}");
+        }
+    }
+
+    #[test]
+    fn subtracts_native_usage_input_attachments_instructions_and_space_for_work() {
+        let base = json!({
+            "tokenCap": 16_000, "userText": "Continue", "attachments": [], "providerThread": {},
+            "nativeContextEstimate": 0, "modelContextWindow": 32_000,
+        });
+        let budget = |overrides: Value| handoff_budget(&with(&base, overrides));
+        let plain = budget(json!({}));
+        assert!(plain < 16_000);
+        assert!(budget(json!({"nativeContextEstimate": 8_000})) < plain);
+        assert_eq!(budget(json!({"userText": "界".repeat(30_000)})), 0);
+        let nearly_full = json!({"contextUsage": {"usedTokens": 23_000, "maxTokens": 24_000}});
+        assert_eq!(budget(json!({"providerThread": nearly_full})), 0);
+        for size_bytes in [100_000, 10 * 1024 * 1024] {
+            let image = json!({"type": "image", "id": "attachment", "sizeBytes": size_bytes});
+            let with_image = budget(json!({"attachments": [image]}));
+            assert!(with_image > 4_000 && with_image < plain);
+            assert_eq!(budget(json!({"attachments": [image, image]})), 0);
+            assert_eq!(
+                budget(json!({
+                    "tokenCap": 64_000, "modelContextWindow": 1_000_000,
+                    "userText": "x".repeat(70_000), "attachments": [image],
+                    "providerThread": {"contextUsage": {"usedTokens": 0, "maxTokens": 1_000_000}},
+                })),
+                64_000
+            );
+        }
+        assert_eq!(budget(json!({"tokenCap": 2_000})), 2_000);
+        // The work reserve never takes more than half of a small local window.
+        for (window, native, expected) in [
+            (8_192, 0, 4_086),
+            (16_384, 0, 8_182),
+            (32_768, 0, 16_758),
+            (131_072, 50_000, 48_294),
+        ] {
+            assert_eq!(
+                budget(json!({
+                    "tokenCap": 64_000, "modelContextWindow": window,
+                    "nativeContextEstimate": native,
+                })),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_measured_occupancy_across_a_model_change() {
+        let previous =
+            json!({"usedTokens": 37_321, "maxTokens": 258_400, "autoCompactThreshold": 32_000});
+        let usage = |native: bool, selection: bool, reuse: bool| {
+            context_usage_for_handoff(&json!({
+                "sameNativeThread": native, "sameSelection": selection,
+                "reuseReportedWindow": reuse, "previousUsage": previous,
+            }))
+        };
+        let measured = json!({"usedTokens": 37_321, "maxTokens": 258_400});
+        assert_eq!(usage(false, false, false), None);
+        assert_eq!(usage(true, true, true).as_ref(), Some(&previous));
+        assert_eq!(usage(true, false, true).as_ref(), Some(&measured));
+        assert_eq!(usage(true, false, false).as_ref(), Some(&measured));
+        assert_eq!(
+            context_usage_for_handoff(&json!({
+                "sameNativeThread": true, "sameSelection": false, "reuseReportedWindow": false,
+                "previousUsage":
+                    {"usedTokens": 30_000, "maxTokens": 32_000, "autoCompactThreshold": 31_000},
+                "knownModelWindow": 1_000_000,
+            })),
+            Some(json!({"usedTokens": 30_000, "maxTokens": 1_000_000}))
+        );
+        let base = json!({"tokenCap": 16_000, "userText": "Continue work", "attachments": []});
+        assert_eq!(
+            handoff_budget(&with(
+                &base,
+                json!({
+                    "attachments": [{"type": "image"}, {"type": "image"}],
+                    "providerThread": {"contextUsage": measured},
+                    "nativeContextEstimate": 0, "modelContextWindow": 258_400,
+                })
+            )),
+            16_000
+        );
+        let estimated = json!({"providerThread": {}, "nativeContextEstimate": 120_000});
+        assert_eq!(handoff_budget(&with(&base, estimated)), 0);
+    }
+
+    #[test]
+    fn reserves_context_for_image_batches_up_to_the_attachment_limit() {
+        const PROVIDER_SEND_TURN_MAX_ATTACHMENTS: usize = 100;
+        let mut previous_budget = 16_000;
+        for count in 1..=PROVIDER_SEND_TURN_MAX_ATTACHMENTS {
+            let input = json!({
+                "tokenCap": 16_000, "userText": "Compare these screenshots", "providerThread": {},
+                "nativeContextEstimate": 0,
+                "attachments": vec![json!({"type": "image", "sizeBytes": 100_000}); count],
+            });
+            let budget = handoff_budget(&input);
+            assert!((0..=previous_budget).contains(&budget));
+            previous_budget = budget;
+            if count <= 8 {
+                assert_eq!(budget, 16_000);
+            }
+            if count == 10 {
+                assert!(budget > 0 && budget < 16_000);
+            }
+            if count == PROVIDER_SEND_TURN_MAX_ATTACHMENTS {
+                assert_eq!(budget, 0);
+            }
+            if budget > 0 {
+                let selected = select_history(&json!({
+                    "messages": messages(), "coverage": "Recover omitted history",
+                    "budget": budget,
+                }));
+                assert!(cost_of(&selected) <= budget);
+            }
+            let small = if count == 1 { 1_781 } else { 0 };
+            let threshold =
+                json!({"usedTokens": 0, "maxTokens": 1_000_000, "autoCompactThreshold": 20_000});
+            for (overrides, expected) in [
+                (json!({"modelContextWindow": 2_000_000}), 16_000),
+                (json!({"modelContextWindow": 20_000}), small),
+                (
+                    json!({"providerThread":
+                        {"contextUsage": {"usedTokens": 0, "maxTokens": 20_000}}}),
+                    small,
+                ),
+                (
+                    json!({"modelContextWindow": 1_000_000,
+                        "providerThread": {"contextUsage": threshold}}),
+                    small,
+                ),
+            ] {
+                assert_eq!(
+                    handoff_budget(&with(&input, overrides)),
+                    expected,
+                    "{count}"
+                );
+            }
+        }
     }
 }

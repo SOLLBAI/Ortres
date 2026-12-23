@@ -29,7 +29,7 @@ mod tool_activity;
 mod tool_detail;
 mod tool_draw;
 mod tool_groups;
-mod tool_icon;
+pub(super) mod tool_icon;
 mod tool_labels;
 mod tool_load;
 mod tool_sentences;
@@ -39,6 +39,7 @@ mod tool_summary_sentences;
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tool_tests;
 mod tool_value;
+mod turn_changes;
 mod visits;
 
 use std::collections::VecDeque;
@@ -57,6 +58,7 @@ use self::body::{Body, Place, Surroundings};
 use self::draw::WorkLoad;
 use self::images::{Images, Scope};
 use self::visits::Visits;
+use super::changes::Selection;
 use super::clock::Clock;
 use super::settings::TOOL_CALL_VISIBILITY;
 use super::{Action, ViewContext};
@@ -203,6 +205,9 @@ impl Timeline {
         }
         for fetch in asked.details {
             shown.load_details(ui, server, cx.i18n, fetch);
+        }
+        if let Some(run) = asked.changes {
+            return Some(Action::ShowChanges(Selection::Turn(run)));
         }
         asked.thread.map(|thread_id| {
             Action::Open(Screen::Thread {

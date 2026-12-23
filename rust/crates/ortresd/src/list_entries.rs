@@ -420,21 +420,7 @@ pub(crate) fn is_absolute(path: &str) -> bool {
 
 /// `path.resolve(...parts)`: absolute, normalized, no trailing separator.
 pub(crate) fn resolve(parts: &[&str]) -> String {
-    let mut joined = PathBuf::new();
-    for part in parts {
-        if !part.is_empty() {
-            joined.push(part);
-        }
-    }
-    let absolute = std::path::absolute(&joined).unwrap_or(joined);
-    let mut text = absolute.to_string_lossy().into_owned();
-    if cfg!(windows) {
-        text = text.replace('/', "\\");
-    }
-    while text.len() > 1 && text.ends_with(SEP) && !text.ends_with(&format!(":{SEP}")) {
-        text.pop();
-    }
-    text
+    crate::workspace_paths::path_resolve(parts)
 }
 
 fn components(path: &str) -> Vec<&str> {
@@ -501,6 +487,17 @@ fn realpath(path: &str) -> std::io::Result<String> {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_that_climbs_out_of_the_root_is_refused_before_it_is_read() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().to_str().unwrap();
+        assert_eq!(resolve_within_root(root, "a/../../outside"), None);
+        assert_eq!(resolve_within_root(root, "missing/../.."), None);
+        let (absolute, relative) = resolve_within_root(root, "a/../b").unwrap();
+        assert_eq!(relative, "b");
+        assert_eq!(absolute, format!("{root}{SEP}b"));
+    }
 
     /// Node runs the git it resolved; when that fails (or there is none), `checkIgnore` succeeds
     /// with `undefined` and nothing is labelled ignored.

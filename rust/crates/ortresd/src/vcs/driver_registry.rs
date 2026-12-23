@@ -1,453 +1,820 @@
 #![allow(dead_code)]
-//! Ported from `apps/server/src/vcs/VcsDriverRegistry.ts`.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+//! Port of `apps/server/src/vcs/VcsDriverRegistry.ts`, with the parts of `GitVcsDriver.ts`
+//! (`probeWorkTree`, `detectRepository`) and `VcsProcess.ts` (`run`) that detection goes through.
+//! `VcsProcess`'s permits are shared by all of the server's processes and are not taken here.
+
+use std::ffi::OsString;
+use std::fmt;
+use std::future::Future;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use futures::FutureExt as _;
+use futures::future::BoxFuture;
+use indexmap::IndexMap;
+use ortres_shared::host_process;
+use ortres_shared::js_text::js_trim;
+use regex::Regex;
+use tokio::io::{AsyncRead, AsyncReadExt as _};
+use tokio::process::Command;
+use tokio::sync::OnceCell;
 
-/// `DETECTION_CACHE_CAPACITY`.
+use crate::project::repository_identity::{git_config_env, git_env};
+use crate::vcs_project_config::{self, VcsProjectConfigResolveInput};
+use crate::workspace_paths::{path_is_absolute, path_relative, path_resolve};
+
 const DETECTION_CACHE_CAPACITY: usize = 2_048;
-
-/// `DETECTION_CACHE_TTL`: Detection costs three git processes per cwd; cached hits still stat disk, so TTL bounds only undetectable changes.
+// Detection costs three git processes per cwd; cached hits still stat disk, so TTL bounds only
+// undetectable changes.
 const DETECTION_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 
-/// `VcsDriverKind`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum VcsDriverKind {
-    Git,
+const DEFAULT_TIMEOUT: Duration = Duration::from_millis(30_000);
+const DEFAULT_MAX_OUTPUT_BYTES: usize = 1_000_000;
+
+/// Operation of the error raised when Git cannot say whether a cwd is a work tree.
+pub const WORK_TREE_PROBE_OPERATION: &str = "GitVcsDriver.probeWorkTree";
+const DETECT_OPERATION: &str = "GitVcsDriver.detectRepository";
+
+/// Shown to users when a Git command fails because another process holds the index lock.
+pub const GIT_INDEX_LOCKED_DETAIL: &str =
+    "Git's index is locked. Wait for other Git operations to finish, then try again.";
+
+// ---- `packages/contracts/src/vcs.ts` ----
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VcsProcessErrorContext {
+    pub operation: String,
+    pub command: String,
+    pub cwd: String,
+    pub argument_count: Option<usize>,
 }
 
-impl std::fmt::Display for VcsDriverKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VcsProcessExitFailureKind {
+    Authentication,
+    RateLimited,
+    CommandFailed,
+}
+
+/// The `VcsError` members detection can raise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VcsError {
+    ProcessSpawn {
+        context: Box<VcsProcessErrorContext>,
+        /// The executable does not exist, as opposed to one that cannot be started.
+        not_found: bool,
+        cause: String,
+    },
+    ProcessExit {
+        context: Box<VcsProcessErrorContext>,
+        exit_code: i32,
+        detail: String,
+        failure_kind: Option<VcsProcessExitFailureKind>,
+        retryable: bool,
+        stderr_length: Option<usize>,
+        stderr_truncated: Option<bool>,
+    },
+    ProcessTimeout {
+        context: Box<VcsProcessErrorContext>,
+        timeout_ms: u128,
+    },
+    ProcessOutputRead {
+        context: Box<VcsProcessErrorContext>,
+        stream: &'static str,
+        cause: String,
+    },
+    ProcessMissingExitCode {
+        context: Box<VcsProcessErrorContext>,
+    },
+    UnsupportedOperation {
+        operation: String,
+        kind: String,
+        detail: String,
+    },
+}
+
+impl VcsError {
+    pub fn tag(&self) -> &'static str {
         match self {
-            VcsDriverKind::Git => write!(f, "git"),
+            Self::ProcessSpawn { .. } => "VcsProcessSpawnError",
+            Self::ProcessExit { .. } => "VcsProcessExitError",
+            Self::ProcessTimeout { .. } => "VcsProcessTimeoutError",
+            Self::ProcessOutputRead { .. } => "VcsProcessOutputReadError",
+            Self::ProcessMissingExitCode { .. } => "VcsProcessMissingExitCodeError",
+            Self::UnsupportedOperation { .. } => "VcsUnsupportedOperationError",
+        }
+    }
+
+    pub fn message(&self) -> String {
+        let place = |context: &VcsProcessErrorContext| {
+            format!(
+                "{}: {} ({})",
+                context.operation, context.command, context.cwd
+            )
+        };
+        match self {
+            Self::ProcessSpawn { context, .. } => {
+                format!("VCS process failed to spawn in {}", place(context))
+            }
+            Self::ProcessExit {
+                context,
+                exit_code,
+                detail,
+                ..
+            } => format!(
+                "VCS process failed in {} exited with {exit_code} - {detail}",
+                place(context)
+            ),
+            Self::ProcessTimeout {
+                context,
+                timeout_ms,
+            } => format!(
+                "VCS process timed out in {} after {timeout_ms}ms",
+                place(context)
+            ),
+            Self::ProcessOutputRead {
+                context, stream, ..
+            } => format!("VCS process failed to read {stream} in {}", place(context)),
+            Self::ProcessMissingExitCode { context } => format!(
+                "VCS process completed without an exit code in {}",
+                place(context)
+            ),
+            Self::UnsupportedOperation {
+                operation,
+                kind,
+                detail,
+            } => format!("VCS operation is unsupported for {kind} in {operation}: {detail}"),
         }
     }
 }
 
-/// `VcsRepositoryIdentity` (simplified - the actual type is in contracts).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+impl fmt::Display for VcsError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message())
+    }
+}
+
+impl std::error::Error for VcsError {}
+
+/// `VcsFreshness` as a live local read reports it: its source is `live-local` and it never expires.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VcsFreshness {
+    pub source: &'static str,
+    pub observed_at: jiff::Timestamp,
+    pub expires_at: Option<jiff::Timestamp>,
+}
+
+fn now_freshness() -> VcsFreshness {
+    VcsFreshness {
+        source: "live-local",
+        observed_at: jiff::Timestamp::now(),
+        expires_at: None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VcsRepositoryIdentity {
+    pub kind: &'static str,
     pub root_path: String,
     pub metadata_path: Option<String>,
+    pub freshness: VcsFreshness,
 }
 
-/// `VcsError` (simplified).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VcsError {
-    pub operation: String,
-    pub kind: String,
-    pub detail: String,
-}
+// ---- `VcsProcess` ----
 
-/// `VcsUnsupportedOperationError`.
-pub fn vcs_unsupported_operation_error(operation: &str, kind: &str, detail: &str) -> VcsError {
-    VcsError {
-        operation: operation.to_string(),
-        kind: kind.to_string(),
-        detail: detail.to_string(),
-    }
-}
-
-/// `VcsDriverResolveInput`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct VcsDriverResolveInput {
+#[derive(Debug, Clone)]
+pub struct VcsProcessInput {
+    pub operation: &'static str,
+    pub command: String,
+    pub args: Vec<String>,
+    /// Names the repository in errors. The process itself starts in the server's own directory.
     pub cwd: String,
-    pub requested_kind: Option<VcsDriverKindOrAuto>,
+    pub env: Vec<(&'static str, &'static str)>,
+    pub allow_non_zero_exit: bool,
+    pub timeout: Duration,
+    /// Output past this is dropped.
+    pub max_output_bytes: usize,
 }
 
-/// `VcsDriverKind | "auto"`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum VcsDriverKindOrAuto {
-    Git,
-    Auto,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VcsProcessOutput {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
 }
 
-impl std::fmt::Display for VcsDriverKindOrAuto {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            VcsDriverKindOrAuto::Git => write!(f, "git"),
-            VcsDriverKindOrAuto::Auto => write!(f, "auto"),
-        }
+/// `VcsProcess.run`.
+pub type VcsProcessRun = Arc<
+    dyn Fn(VcsProcessInput) -> BoxFuture<'static, Result<VcsProcessOutput, VcsError>> + Send + Sync,
+>;
+
+fn is_match(pattern: &LazyLock<Option<Regex>>, text: &str) -> bool {
+    pattern.as_ref().is_some_and(|regex| regex.is_match(text))
+}
+
+static LOCK_EXISTS: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r#"(?i)unable to create [^\n]*\.lock['"]?: file exists"#).ok());
+static FILE_VANISHED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:unable to stat|lstat\(|error: open\()[^\n]+: no such file or directory")
+        .ok()
+});
+static INDEX_LOCKED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)(?:\A|[\r\n])fatal: unable to create ['"][^\r\n]*[/\\]index\.lock['"]: file exists\.?(?:[\r\n]|\z)"#,
+    )
+    .ok()
+});
+
+fn classify_non_zero_exit(stderr: &str) -> VcsProcessExitFailureKind {
+    let normalized = stderr.to_lowercase();
+    let has = |texts: &[&str]| texts.iter().any(|text| normalized.contains(text));
+    if has(&[
+        "authentication failed",
+        "not logged in",
+        "no oauth token",
+        "unauthorized",
+    ]) {
+        VcsProcessExitFailureKind::Authentication
+    } else if has(&[
+        "api rate limit",
+        "rate limit exceeded",
+        "secondary rate limit",
+        "too many requests",
+        "http 429",
+    ]) {
+        VcsProcessExitFailureKind::RateLimited
+    } else {
+        VcsProcessExitFailureKind::CommandFailed
     }
 }
 
-/// `VcsDriverHandle`.
-#[derive(Debug, Clone)]
-pub struct VcsDriverHandle {
-    pub kind: VcsDriverKind,
-    pub repository: VcsRepositoryIdentity,
-    pub driver: VcsDriver,
-}
-
-/// `VcsDriver.VcsDriver["Service"]` (simplified trait).
-#[derive(Debug, Clone)]
-pub struct VcsDriver {
-    // In a real implementation, this would be a trait object or enum
-    // For this port, we'll keep it simple
-}
-
-impl VcsDriver {
-    pub fn detect_repository(&self, cwd: &str) -> Result<Option<VcsRepositoryIdentity>, VcsError> {
-        // Simplified implementation - would call actual git detection
-        let git_dir = Path::new(cwd).join(".git");
-        if git_dir.exists() {
-            Ok(Some(VcsRepositoryIdentity {
-                root_path: cwd.to_string(),
-                metadata_path: Some(".git".to_string()),
-            }))
-        } else {
-            Ok(None)
+// Classify before discarding stderr; keep paths and process output out of errors.
+fn exit_error(context: Box<VcsProcessErrorContext>, output: &VcsProcessOutput) -> VcsError {
+    let failure_kind = classify_non_zero_exit(&output.stderr);
+    let detail = if is_match(&INDEX_LOCKED, &output.stderr) {
+        GIT_INDEX_LOCKED_DETAIL
+    } else {
+        match failure_kind {
+            VcsProcessExitFailureKind::Authentication => "Authentication failed.",
+            VcsProcessExitFailureKind::RateLimited => "API rate limit exceeded.",
+            VcsProcessExitFailureKind::CommandFailed => "Process exited with a non-zero status.",
         }
-    }
-}
-
-/// `detectionCacheKey`.
-fn detection_cache_key(cwd: &str, requested_kind: &VcsDriverKindOrAuto) -> String {
-    format!("{}\0{}", requested_kind, cwd)
-}
-
-/// `parseDetectionCacheKey`.
-fn parse_detection_cache_key(key: &str) -> (String, VcsDriverKindOrAuto) {
-    let separator_index = key.find('\0').unwrap_or(0);
-    let requested_kind_str = &key[..separator_index];
-    let cwd = key[separator_index + 1..].to_string();
-
-    let requested_kind = match requested_kind_str {
-        "git" => VcsDriverKindOrAuto::Git,
-        _ => VcsDriverKindOrAuto::Auto,
     };
-
-    (cwd, requested_kind)
-}
-
-/// Cache entry for detection results.
-#[derive(Debug, Clone)]
-struct CacheEntry {
-    handle: Option<VcsDriverHandle>,
-    git_entries: Vec<bool>,
-    timestamp: Instant,
-}
-
-/// `VcsDriverRegistry` service.
-pub struct VcsDriverRegistry {
-    drivers: HashMap<VcsDriverKind, VcsDriver>,
-    detection_cache: HashMap<String, CacheEntry>,
-    project_config: ProjectConfig,
-}
-
-/// `VcsProjectConfig` (simplified - actual implementation is in separate module).
-pub struct ProjectConfig {
-    // Placeholder for project config service
-}
-
-impl ProjectConfig {
-    pub fn resolve_kind(
-        &self,
-        input: &VcsDriverResolveInput,
-    ) -> Result<VcsDriverKindOrAuto, VcsError> {
-        // Simplified - would read from project config
-        Ok(input.requested_kind.unwrap_or(VcsDriverKindOrAuto::Auto))
+    VcsError::ProcessExit {
+        context,
+        exit_code: output.exit_code,
+        detail: detail.to_owned(),
+        failure_kind: Some(failure_kind),
+        retryable: failure_kind == VcsProcessExitFailureKind::CommandFailed
+            && (is_match(&LOCK_EXISTS, &output.stderr) || is_match(&FILE_VANISHED, &output.stderr)),
+        stderr_length: Some(output.stderr.encode_utf16().count()),
+        stderr_truncated: Some(output.stderr_truncated),
     }
 }
 
-impl VcsDriverRegistry {
-    /// Create a new VcsDriverRegistry.
-    pub fn new(git_driver: VcsDriver, project_config: ProjectConfig) -> Self {
-        let mut drivers = HashMap::new();
-        drivers.insert(VcsDriverKind::Git, git_driver);
+/// The environment of a Git process: `unsetInheritedRepositoryEnv`, the command's own variables,
+/// then `serverGitConfigEnv`.
+fn server_git_env(
+    inherited: &[(OsString, OsString)],
+    command_env: &[(&'static str, &'static str)],
+    platform: &str,
+) -> Vec<(OsString, OsString)> {
+    let mut env = git_env(inherited, platform);
+    // Failures are read by English patterns; without LANG, macOS Git follows the system language.
+    let mut added: Vec<(OsString, OsString)> = vec![("LANGUAGE".into(), "C".into())];
+    added.extend(
+        command_env
+            .iter()
+            .map(|(name, value)| ((*name).into(), (*value).into())),
+    );
+    set_all(&mut env, added);
+    // A failing `gc --auto` reruns after every fetch and strands a full-size `tmp_pack_*` each
+    // time, so frequent background Git calls could fill the disk.
+    for (key, value) in [("maintenance.auto", "false"), ("gc.auto", "0")] {
+        let added = git_config_env(&env, key, value, platform);
+        set_all(&mut env, added);
+    }
+    env
+}
 
-        Self {
-            drivers,
-            detection_cache: HashMap::new(),
-            project_config,
+fn set_all(env: &mut Vec<(OsString, OsString)>, added: Vec<(OsString, OsString)>) {
+    for (name, value) in added {
+        env.retain(|(other, _)| *other != name);
+        env.push((name, value));
+    }
+}
+
+/// Reads to the end so the process never blocks, keeping the first `max` bytes.
+async fn read_truncated(
+    stream: Option<impl AsyncRead + Unpin>,
+    max: usize,
+) -> std::io::Result<(String, bool)> {
+    let mut output = Vec::new();
+    let mut truncated = false;
+    if let Some(mut stream) = stream {
+        let mut chunk = [0_u8; 8192];
+        loop {
+            let read = stream.read(&mut chunk).await?;
+            if read == 0 {
+                break;
+            }
+            let kept = read.min(max - output.len());
+            truncated |= kept < read;
+            output.extend_from_slice(&chunk[..kept]);
+        }
+    }
+    Ok((String::from_utf8_lossy(&output).into_owned(), truncated))
+}
+
+async fn run_git(
+    input: VcsProcessInput,
+    env: Vec<(OsString, OsString)>,
+) -> Result<VcsProcessOutput, VcsError> {
+    let context = Box::new(VcsProcessErrorContext {
+        operation: input.operation.to_owned(),
+        command: input.command.clone(),
+        cwd: input.cwd.clone(),
+        argument_count: Some(input.args.len()),
+    });
+    let mut command = Command::new(&input.command);
+    command
+        .args(&input.args)
+        .env_clear()
+        .envs(env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn().map_err(|cause| VcsError::ProcessSpawn {
+        context: context.clone(),
+        not_found: cause.kind() == std::io::ErrorKind::NotFound,
+        cause: cause.to_string(),
+    })?;
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (stdout, stderr, status) = tokio::time::timeout(input.timeout, async {
+        tokio::join!(
+            read_truncated(stdout, input.max_output_bytes),
+            read_truncated(stderr, input.max_output_bytes),
+            child.wait(),
+        )
+    })
+    .await
+    .map_err(|_| VcsError::ProcessTimeout {
+        context: context.clone(),
+        timeout_ms: input.timeout.as_millis(),
+    })?;
+    let read_error = |stream| {
+        let context = context.clone();
+        move |cause: std::io::Error| VcsError::ProcessOutputRead {
+            context,
+            stream,
+            cause: cause.to_string(),
+        }
+    };
+    let (stdout, stdout_truncated) = stdout.map_err(read_error("stdout"))?;
+    let (stderr, stderr_truncated) = stderr.map_err(read_error("stderr"))?;
+    let Some(exit_code) = status.map_err(read_error("exitCode"))?.code() else {
+        return Err(VcsError::ProcessMissingExitCode { context });
+    };
+    let output = VcsProcessOutput {
+        exit_code,
+        stdout,
+        stderr,
+        stdout_truncated,
+        stderr_truncated,
+    };
+    if exit_code != 0 && !input.allow_non_zero_exit {
+        return Err(exit_error(context, &output));
+    }
+    Ok(output)
+}
+
+/// `VcsProcess.make` for Git commands, started with this process's environment.
+pub fn vcs_process() -> VcsProcessRun {
+    Arc::new(|input| {
+        let inherited: Vec<_> = std::env::vars_os().collect();
+        let env = server_git_env(&inherited, &input.env, host_process::platform());
+        run_git(input, env).boxed()
+    })
+}
+
+// ---- `GitVcsDriver` ----
+
+/// `VcsDriver`, as far as the registry uses it.
+pub trait VcsDriver: Send + Sync {
+    fn detect_repository<'a>(
+        &'a self,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Option<VcsRepositoryIdentity>, VcsError>>;
+}
+
+pub struct GitVcsDriver {
+    run: VcsProcessRun,
+}
+
+// Trace output and deprecation warnings can precede Git's own message, so check every line.
+fn has_stderr_line(stderr: &str, prefixes: &[&str]) -> bool {
+    stderr
+        .split('\n')
+        .any(|line| prefixes.iter().any(|prefix| line.starts_with(prefix)))
+}
+
+/// Git's answer without the newline that ends it; a path may itself end in whitespace.
+fn without_final_newline(stdout: &str) -> &str {
+    stdout.strip_suffix('\n').unwrap_or(stdout)
+}
+
+fn non_empty(text: &str) -> Option<String> {
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+impl GitVcsDriver {
+    pub fn new(run: VcsProcessRun) -> Self {
+        Self { run }
+    }
+
+    fn git_command(&self, cwd: &str, args: &[&str]) -> VcsProcessInput {
+        VcsProcessInput {
+            operation: DETECT_OPERATION,
+            command: "git".to_owned(),
+            args: ["-C", cwd]
+                .iter()
+                .chain(args)
+                .map(|arg| (*arg).to_owned())
+                .collect(),
+            cwd: cwd.to_owned(),
+            env: Vec::new(),
+            allow_non_zero_exit: false,
+            timeout: DEFAULT_TIMEOUT,
+            max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
         }
     }
 
-    /// `get`: Get a driver by kind.
-    pub fn get(&self, kind: VcsDriverKind) -> Result<&VcsDriver, VcsError> {
-        self.drivers.get(&kind).ok_or_else(|| {
-            vcs_unsupported_operation_error(
-                "VcsDriverRegistry.get",
-                &kind.to_string(),
-                &format!("No {} VCS driver is registered.", kind),
+    /// Returns stdout, or `None` when there is no work tree. A non-repository exits 128 like a
+    /// broken one, so only Git's message (pinned to the C locale) or a missing cwd tells them
+    /// apart.
+    async fn probe_work_tree(
+        &self,
+        cwd: &str,
+        args: &[&str],
+        max_output_bytes: usize,
+    ) -> Result<Option<String>, VcsError> {
+        let result = (self.run)(VcsProcessInput {
+            env: vec![("LC_ALL", "C")],
+            allow_non_zero_exit: true,
+            timeout: Duration::from_millis(5_000),
+            max_output_bytes,
+            ..self.git_command(cwd, args)
+        })
+        .await;
+        let result = match result {
+            Err(VcsError::ProcessSpawn {
+                not_found: true, ..
+            }) => return Ok(None),
+            result => result?,
+        };
+        if result.exit_code == 0 {
+            return Ok(Some(result.stdout));
+        }
+        // Git before 2.38 answers "false" for a bare repo, then fails on --show-toplevel.
+        // Match line prefixes only: a path inside a diagnostic may contain the same words.
+        if result.stdout.starts_with("false")
+            || has_stderr_line(
+                &result.stderr,
+                &[
+                    "fatal: not a git repository",
+                    "fatal: cannot use bare repository",
+                ],
             )
+            || !tokio::fs::try_exists(cwd).await.unwrap_or(true)
+        {
+            return Ok(None);
+        }
+        let detail = js_trim(&result.stderr);
+        Err(VcsError::ProcessExit {
+            context: Box::new(VcsProcessErrorContext {
+                operation: WORK_TREE_PROBE_OPERATION.to_owned(),
+                command: "git rev-parse".to_owned(),
+                cwd: cwd.to_owned(),
+                argument_count: None,
+            }),
+            exit_code: result.exit_code,
+            detail: if detail.is_empty() {
+                "git rev-parse failed".to_owned()
+            } else {
+                detail.to_owned()
+            },
+            failure_kind: None,
+            retryable: false,
+            stderr_length: None,
+            stderr_truncated: None,
         })
     }
 
-    /// `detectWithDriver`: Internal helper to detect with a specific driver.
-    fn detect_with_driver(
-        &self,
-        kind: VcsDriverKind,
-        driver: &VcsDriver,
-        cwd: &str,
-    ) -> Result<Option<VcsDriverHandle>, VcsError> {
-        let repository = driver.detect_repository(cwd)?;
-
-        match repository {
-            Some(repo) => Ok(Some(VcsDriverHandle {
-                kind,
-                repository: repo,
-                driver: driver.clone(),
-            })),
-            None => Ok(None),
-        }
-    }
-
-    /// `detectResolvedKind`: Internal helper to detect with resolved kind.
-    fn detect_resolved_kind(
-        &self,
-        cwd: &str,
-        requested_kind: &VcsDriverKindOrAuto,
-    ) -> Result<Option<VcsDriverHandle>, VcsError> {
-        match requested_kind {
-            VcsDriverKindOrAuto::Git => {
-                let driver = self.get(VcsDriverKind::Git)?;
-                self.detect_with_driver(VcsDriverKind::Git, driver, cwd)
-            }
-            VcsDriverKindOrAuto::Auto => {
-                // Try git by default
-                let driver = self.get(VcsDriverKind::Git)?;
-                self.detect_with_driver(VcsDriverKind::Git, driver, cwd)
-            }
-        }
-    }
-
-    /// `foldersBelowRoot`: Symlinks can put cwd outside root; then inspect cwd alone.
-    fn folders_below_root(&self, cwd: &str, root_path: &str) -> Vec<PathBuf> {
-        let cwd_path = Path::new(cwd);
-        let root_path_buf = Path::new(root_path).to_path_buf();
-
-        match cwd_path.strip_prefix(&root_path_buf) {
-            Ok(relative) => {
-                let mut folders = Vec::new();
-                let mut current = cwd_path.to_path_buf();
-
-                // Build list from cwd up to root
-                folders.push(current.clone());
-
-                let depth = relative.components().count();
-                for _ in 0..depth {
-                    if let Some(parent) = current.parent() {
-                        current = parent.to_path_buf();
-                        folders.push(current.clone());
-                    } else {
-                        break;
-                    }
-                }
-
-                folders
-            }
-            Err(_) => {
-                // Not relative to root, inspect cwd alone
-                vec![cwd_path.to_path_buf()]
-            }
-        }
-    }
-
-    /// `readDiskState`: Read git entries and repository on disk status.
-    fn read_disk_state(
-        &self,
-        cwd: &str,
-        repository: &VcsRepositoryIdentity,
-    ) -> Result<(Vec<bool>, bool), VcsError> {
-        let folders = self.folders_below_root(cwd, &repository.root_path);
-
-        // Check .git in each folder
-        let git_entries: Vec<bool> = folders
-            .iter()
-            .map(|folder| folder.join(".git").exists())
-            .collect();
-
-        // Check repository on disk
-        let repository_on_disk = if let Some(ref metadata_path) = repository.metadata_path {
-            let metadata_full_path = Path::new(cwd).join(metadata_path);
-            Path::new(cwd).exists() && metadata_full_path.exists()
-        } else {
-            Path::new(cwd).exists()
+    async fn detect(&self, cwd: &str) -> Result<Option<VcsRepositoryIdentity>, VcsError> {
+        // One spawn answers all three; outside a work tree it exits non-zero or prints "false".
+        let Some(stdout) = self
+            .probe_work_tree(
+                cwd,
+                &[
+                    "rev-parse",
+                    "--is-inside-work-tree",
+                    "--show-toplevel",
+                    "--git-common-dir",
+                ],
+                16_384,
+            )
+            .await?
+        else {
+            return Ok(None);
         };
-
-        Ok((git_entries, repository_on_disk))
-    }
-
-    /// `detect`: Detect VCS repository with caching.
-    pub fn detect(
-        &mut self,
-        input: &VcsDriverResolveInput,
-    ) -> Result<Option<VcsDriverHandle>, VcsError> {
-        let requested_kind = self.project_config.resolve_kind(input)?;
-        let key = detection_cache_key(&input.cwd, &requested_kind);
-
-        // Check cache
-        if let Some(entry) = self.detection_cache.get(&key) {
-            // Check TTL
-            if entry.timestamp.elapsed() < DETECTION_CACHE_TTL {
-                if let Some(ref handle) = entry.handle {
-                    // Verify disk state
-                    let (git_entries, repository_on_disk) =
-                        self.read_disk_state(&input.cwd, &handle.repository)?;
-
-                    if repository_on_disk
-                        && git_entries.len() == entry.git_entries.len()
-                        && git_entries
-                            .iter()
-                            .zip(entry.git_entries.iter())
-                            .all(|(a, b)| a == b)
-                    {
-                        return Ok(Some(handle.clone()));
-                    }
-                }
-            } else {
-                // Expired, remove from cache
-                self.detection_cache.remove(&key);
-            }
+        let lines: Vec<&str> = without_final_newline(&stdout).split('\n').collect();
+        if lines.first().map(|line| js_trim(line)) != Some("true") {
+            return Ok(None);
         }
-
-        // Detect fresh
-        let handle = self.detect_resolved_kind(&input.cwd, &requested_kind)?;
-
-        // Cache result
-        let git_entries = if let Some(ref h) = handle {
-            self.read_disk_state(&input.cwd, &h.repository)
-                .map(|(entries, _)| entries)
-                .unwrap_or_default()
+        let (root_path, metadata_path) = if let [_, root, git_common_dir] = lines[..] {
+            (root.to_owned(), non_empty(git_common_dir))
         } else {
-            Vec::new()
-        };
-
-        self.detection_cache.insert(
-            key,
-            CacheEntry {
-                handle: handle.clone(),
-                git_entries,
-                timestamp: Instant::now(),
-            },
-        );
-
-        // Enforce cache capacity
-        if self.detection_cache.len() > DETECTION_CACHE_CAPACITY {
-            // Remove oldest entry (simplified LRU)
-            if let Some(oldest_key) = self
-                .detection_cache
-                .iter()
-                .min_by_key(|(_, entry)| entry.timestamp)
-                .map(|(key, _)| key.clone())
-            {
-                self.detection_cache.remove(&oldest_key);
-            }
-        }
-
-        Ok(handle)
-    }
-
-    /// `resolve`: Resolve VCS repository, failing if not found.
-    pub fn resolve(&mut self, input: &VcsDriverResolveInput) -> Result<VcsDriverHandle, VcsError> {
-        let detected = self.detect(input)?;
-
-        if let Some(handle) = detected {
-            return Ok(handle);
-        }
-
-        let requested_kind = input.requested_kind.unwrap_or(VcsDriverKindOrAuto::Auto);
-
-        let kind_str = if requested_kind == VcsDriverKindOrAuto::Auto {
-            "unknown"
-        } else {
-            &requested_kind.to_string()
-        };
-
-        let detail = if requested_kind == VcsDriverKindOrAuto::Auto {
-            format!("No supported VCS repository was detected at {}.", input.cwd)
-        } else {
-            format!(
-                "No {} repository was detected at {}.",
-                requested_kind, input.cwd
+            // A newline inside a path breaks the line framing; ask for each path on its own.
+            let root = (self.run)(self.git_command(cwd, &["rev-parse", "--show-toplevel"])).await?;
+            let git_common_dir =
+                (self.run)(self.git_command(cwd, &["rev-parse", "--git-common-dir"]))
+                    .await
+                    .ok();
+            (
+                without_final_newline(&root.stdout).to_owned(),
+                git_common_dir.and_then(|output| non_empty(without_final_newline(&output.stdout))),
             )
         };
+        Ok(Some(VcsRepositoryIdentity {
+            kind: "git",
+            root_path,
+            metadata_path,
+            freshness: now_freshness(),
+        }))
+    }
+}
 
-        Err(vcs_unsupported_operation_error(
-            "VcsDriverRegistry.resolve",
-            kind_str,
-            &detail,
-        ))
+impl VcsDriver for GitVcsDriver {
+    fn detect_repository<'a>(
+        &'a self,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Option<VcsRepositoryIdentity>, VcsError>> {
+        self.detect(cwd).boxed()
+    }
+}
+
+// ---- `VcsDriverRegistry` ----
+
+/// `requested_kind` is a `VcsDriverKind` or `auto`.
+pub type VcsDriverResolveInput = VcsProjectConfigResolveInput;
+
+#[derive(Clone)]
+pub struct VcsDriverHandle {
+    pub kind: String,
+    pub repository: VcsRepositoryIdentity,
+    pub driver: Arc<dyn VcsDriver>,
+}
+
+/// `VcsProjectConfig.resolveKind`.
+pub type ResolveKind = Arc<dyn Fn(&VcsDriverResolveInput) -> String + Send + Sync>;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct DetectionCacheKey {
+    requested_kind: String,
+    cwd: String,
+}
+
+struct Detected {
+    handle: VcsDriverHandle,
+    git_entries: Vec<bool>,
+}
+
+type Detection = Result<Option<Arc<Detected>>, VcsError>;
+type DetectionSlot = Arc<OnceCell<(Detection, Instant)>>;
+
+/// Lookups for one key at the same time share one detection; only a found repository is kept.
+struct DetectionCache {
+    entries: Mutex<IndexMap<DetectionCacheKey, DetectionSlot>>,
+}
+
+impl DetectionCache {
+    async fn get(
+        &self,
+        key: &DetectionCacheKey,
+        lookup: impl Future<Output = Detection>,
+    ) -> Detection {
+        let slot = {
+            let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+            let held = entries.shift_remove(key).filter(|slot| {
+                slot.get().is_none_or(|(detection, at)| {
+                    matches!(detection, Ok(Some(_))) && at.elapsed() < DETECTION_CACHE_TTL
+                })
+            });
+            let slot = held.unwrap_or_default();
+            entries.insert(key.clone(), Arc::clone(&slot));
+            while entries.len() > DETECTION_CACHE_CAPACITY {
+                entries.shift_remove_index(0);
+            }
+            slot
+        };
+        slot.get_or_init(|| async { (lookup.await, Instant::now()) })
+            .await
+            .0
+            .clone()
+    }
+
+    fn invalidate(&self, key: &DetectionCacheKey) {
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .shift_remove(key);
+    }
+}
+
+struct DiskState {
+    git_entries: Vec<bool>,
+    repository_on_disk: bool,
+}
+
+// Symlinks can put cwd outside root; then inspect cwd alone.
+fn folders_below_root(cwd: &str, root_path: &str) -> Vec<String> {
+    let relative = path_relative(root_path, cwd);
+    if relative.starts_with("..") || path_is_absolute(&relative) {
+        return vec![cwd.to_owned()];
+    }
+    let levels = relative.split(std::path::MAIN_SEPARATOR).count();
+    (0..levels)
+        .map(|levels_up| {
+            let mut parts = vec![".."; levels_up + 1];
+            parts[0] = cwd;
+            path_resolve(&parts)
+        })
+        .collect()
+}
+
+async fn read_disk_state(cwd: &str, repository: &VcsRepositoryIdentity) -> Option<DiskState> {
+    let mut git_entries = Vec::new();
+    for folder in folders_below_root(cwd, &repository.root_path) {
+        git_entries.push(
+            tokio::fs::try_exists(Path::new(&folder).join(".git"))
+                .await
+                .ok()?,
+        );
+    }
+    let mut repository_on_disk = tokio::fs::try_exists(cwd).await.ok()?;
+    if let Some(metadata_path) = &repository.metadata_path {
+        repository_on_disk &= tokio::fs::try_exists(path_resolve(&[cwd, metadata_path]))
+            .await
+            .ok()?;
+    }
+    Some(DiskState {
+        git_entries,
+        repository_on_disk,
+    })
+}
+
+pub struct VcsDriverRegistry {
+    git: Arc<dyn VcsDriver>,
+    resolve_kind: ResolveKind,
+    detection_cache: DetectionCache,
+}
+
+/// `make`.
+pub fn make(run: VcsProcessRun, resolve_kind: ResolveKind) -> VcsDriverRegistry {
+    VcsDriverRegistry {
+        git: Arc::new(GitVcsDriver::new(run)),
+        resolve_kind,
+        detection_cache: DetectionCache {
+            entries: Mutex::new(IndexMap::new()),
+        },
+    }
+}
+
+/// `layer`: the registry over real processes and each project's own config.
+pub fn layer() -> VcsDriverRegistry {
+    let project_config = vcs_project_config::layer();
+    make(
+        vcs_process(),
+        Arc::new(move |input| project_config.resolve_kind(input)),
+    )
+}
+
+impl VcsDriverRegistry {
+    pub fn get(&self, kind: &str) -> Result<Arc<dyn VcsDriver>, VcsError> {
+        if kind == "git" {
+            return Ok(Arc::clone(&self.git));
+        }
+        Err(VcsError::UnsupportedOperation {
+            operation: "VcsDriverRegistry.get".to_owned(),
+            kind: kind.to_owned(),
+            detail: format!("No {kind} VCS driver is registered."),
+        })
+    }
+
+    async fn detect_with_driver(
+        kind: &str,
+        driver: Arc<dyn VcsDriver>,
+        cwd: &str,
+    ) -> Result<Option<VcsDriverHandle>, VcsError> {
+        // Status, review and source control show a repository Git cannot read as none at all.
+        // Checkpoints need the failure, so CheckpointStore asks the driver directly.
+        let repository = match driver.detect_repository(cwd).await {
+            Err(VcsError::ProcessExit { context, .. })
+                if context.operation == WORK_TREE_PROBE_OPERATION =>
+            {
+                None
+            }
+            detected => detected?,
+        };
+        Ok(repository.map(|repository| VcsDriverHandle {
+            kind: kind.to_owned(),
+            repository,
+            driver,
+        }))
+    }
+
+    async fn look_up(&self, key: &DetectionCacheKey) -> Detection {
+        let kind = match key.requested_kind.as_str() {
+            "auto" | "unknown" => "git",
+            kind => kind,
+        };
+        let Some(handle) = Self::detect_with_driver(kind, self.get(kind)?, &key.cwd).await? else {
+            return Ok(None);
+        };
+        let git_entries = read_disk_state(&key.cwd, &handle.repository)
+            .await
+            .map(|disk| disk.git_entries)
+            .unwrap_or_default();
+        Ok(Some(Arc::new(Detected {
+            handle,
+            git_entries,
+        })))
+    }
+
+    pub async fn detect(
+        &self,
+        input: &VcsDriverResolveInput,
+    ) -> Result<Option<VcsDriverHandle>, VcsError> {
+        let key = DetectionCacheKey {
+            requested_kind: (self.resolve_kind)(input),
+            cwd: input.cwd.clone(),
+        };
+        let Some(cached) = self.detection_cache.get(&key, self.look_up(&key)).await? else {
+            return Ok(None);
+        };
+        let disk = read_disk_state(&key.cwd, &cached.handle.repository).await;
+        if disk
+            .is_some_and(|disk| disk.repository_on_disk && disk.git_entries == cached.git_entries)
+        {
+            return Ok(Some(cached.handle.clone()));
+        }
+        self.detection_cache.invalidate(&key);
+        let detected = self.detection_cache.get(&key, self.look_up(&key)).await?;
+        Ok(detected.map(|detected| detected.handle.clone()))
+    }
+
+    pub async fn resolve(
+        &self,
+        input: &VcsDriverResolveInput,
+    ) -> Result<VcsDriverHandle, VcsError> {
+        if let Some(detected) = self.detect(input).await? {
+            return Ok(detected);
+        }
+        let requested_kind = input.requested_kind.as_deref().unwrap_or("auto");
+        let (kind, detail) = if requested_kind == "auto" {
+            (
+                "unknown",
+                format!("No supported VCS repository was detected at {}.", input.cwd),
+            )
+        } else {
+            (
+                requested_kind,
+                format!(
+                    "No {requested_kind} repository was detected at {}.",
+                    input.cwd
+                ),
+            )
+        };
+        Err(VcsError::UnsupportedOperation {
+            operation: "VcsDriverRegistry.resolve".to_owned(),
+            kind: kind.to_owned(),
+            detail,
+        })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_detection_cache_key() {
-        let key = detection_cache_key("/path/to/cwd", &VcsDriverKindOrAuto::Git);
-        assert_eq!(key, "git\0/path/to/cwd");
-
-        let key = detection_cache_key("/path/to/cwd", &VcsDriverKindOrAuto::Auto);
-        assert_eq!(key, "auto\0/path/to/cwd");
-    }
-
-    #[test]
-    fn test_parse_detection_cache_key() {
-        let (cwd, kind) = parse_detection_cache_key("git\0/path/to/cwd");
-        assert_eq!(cwd, "/path/to/cwd");
-        assert_eq!(kind, VcsDriverKindOrAuto::Git);
-
-        let (cwd, kind) = parse_detection_cache_key("auto\0/path/to/cwd");
-        assert_eq!(cwd, "/path/to/cwd");
-        assert_eq!(kind, VcsDriverKindOrAuto::Auto);
-    }
-
-    #[test]
-    fn test_vcs_driver_kind_display() {
-        assert_eq!(VcsDriverKind::Git.to_string(), "git");
-    }
-
-    #[test]
-    fn test_vcs_driver_kind_or_auto_display() {
-        assert_eq!(VcsDriverKindOrAuto::Git.to_string(), "git");
-        assert_eq!(VcsDriverKindOrAuto::Auto.to_string(), "auto");
-    }
-
-    #[test]
-    fn test_registry_get_driver() {
-        let driver = VcsDriver {};
-        let project_config = ProjectConfig {};
-        let registry = VcsDriverRegistry::new(driver, project_config);
-
-        let result = registry.get(VcsDriverKind::Git);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_vcs_unsupported_operation_error() {
-        let error = vcs_unsupported_operation_error(
-            "VcsDriverRegistry.get",
-            "git",
-            "No git VCS driver is registered.",
-        );
-
-        assert_eq!(error.operation, "VcsDriverRegistry.get");
-        assert_eq!(error.kind, "git");
-        assert_eq!(error.detail, "No git VCS driver is registered.");
-    }
-
-    #[test]
-    fn test_folders_below_root() {
-        let driver = VcsDriver {};
-        let project_config = ProjectConfig {};
-        let registry = VcsDriverRegistry::new(driver, project_config);
-
-        // Test with cwd inside root
-        let folders = registry.folders_below_root("/root/subdir", "/root");
-        assert!(!folders.is_empty());
-
-        // Test with cwd outside root
-        let folders = registry.folders_below_root("/other/path", "/root");
-        assert_eq!(folders.len(), 1);
-    }
-}
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "driver_registry_tests.rs"]
+mod tests;

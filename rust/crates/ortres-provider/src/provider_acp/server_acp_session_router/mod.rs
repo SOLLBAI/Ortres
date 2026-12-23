@@ -35,6 +35,9 @@ pub struct AcpRequestContext {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AcpError {
+    /// The TypeScript `_tag`: `AcpRequestError` or `AcpTransportError`.
+    pub error_tag: &'static str,
+    /// Only an `AcpRequestError` has a code; elsewhere it is 0.
     pub code: i64,
     pub error_message: String,
     pub data: Option<Value>,
@@ -45,11 +48,28 @@ pub struct AcpError {
 
 impl AcpError {
     pub fn tag(&self) -> &'static str {
-        "AcpRequestError"
+        self.error_tag
+    }
+
+    /// `AcpTransportError`.
+    pub fn transport(detail: &str, cause: impl Into<String>) -> Self {
+        AcpError {
+            error_tag: "AcpTransportError",
+            code: 0,
+            error_message: format!(
+                "ACP transport operation failed: {}.",
+                detail.strip_suffix('.').unwrap_or(detail)
+            ),
+            data: None,
+            method: None,
+            operation: None,
+            cause: Some(cause.into()),
+        }
     }
 
     pub fn invalid_params(message: impl Into<String>) -> Self {
         AcpError {
+            error_tag: "AcpRequestError",
             code: -32602,
             error_message: message.into(),
             data: None,
@@ -61,6 +81,7 @@ impl AcpError {
 
     pub fn method_not_found(method: &str) -> Self {
         AcpError {
+            error_tag: "AcpRequestError",
             code: -32601,
             error_message: format!("Method not found: {method}"),
             data: None,
@@ -72,6 +93,7 @@ impl AcpError {
 
     pub fn invalid_extension_payload(method: &str, cause: impl Into<String>) -> Self {
         AcpError {
+            error_tag: "AcpRequestError",
             code: -32602,
             error_message: format!("Invalid payload for ACP extension method '{method}'."),
             data: None,

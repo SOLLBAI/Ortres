@@ -3,7 +3,7 @@
 //! Port of `packages/provider-core/src/server/ModelCatalog.ts`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 /// Contract `ServerProviderModel` fields used by this module (generated type not in `ortres-types`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -99,134 +99,125 @@ fn family_of(matching: Option<&CatalogMatching>, slug: &str) -> String {
     }
 }
 
-/// `classifyCatalogModels`.
+fn slug(model: &Value) -> Option<&str> {
+    model.get("slug")?.as_str()
+}
+
+fn is_true(model: &Value, key: &str) -> bool {
+    model.get(key) == Some(&Value::Bool(true))
+}
+
+/// `{ ...model, [key]: value }`, or the model without `key`.
+fn with_field(model: &Value, key: &str, value: Option<Value>) -> Value {
+    let mut model = model.clone();
+    if let Some(fields) = model.as_object_mut() {
+        match value {
+            Some(value) => fields.insert(key.to_string(), value),
+            None => fields.shift_remove(key),
+        };
+    }
+    model
+}
+
+/// `classifyCatalogModels`. Models are contract JSON, so fields this file does not read, and models
+/// that do not decode, pass through unchanged.
 pub fn classify_catalog_models(
-    models: &[ServerProviderModel],
+    models: &[Value],
     catalog: Option<&ProviderCatalog>,
     matching: Option<&CatalogMatching>,
-) -> Vec<ServerProviderModel> {
+) -> Vec<Value> {
     models
         .iter()
         .map(|model| {
-            if model.is_custom {
+            let Some(slug) = slug(model).filter(|_| !is_true(model, "isCustom")) else {
+                return model.clone();
+            };
+            let find = |slug: &str| {
+                let models = &catalog?.models;
+                models.iter().find(|candidate| candidate.slug == slug)
+            };
+            let entry = find(slug).or_else(|| find(&family_of(matching, slug)));
+            let legacy = entry.is_some_and(|entry| entry.status == "legacy");
+            if legacy == is_true(model, "isLegacy") {
                 return model.clone();
             }
-            let entry = catalog.and_then(|catalog| {
-                catalog
-                    .models
-                    .iter()
-                    .find(|candidate| candidate.slug == model.slug)
-                    .or_else(|| {
-                        let family = family_of(matching, &model.slug);
-                        catalog
-                            .models
-                            .iter()
-                            .find(|candidate| candidate.slug == family)
-                    })
-            });
-            if entry.is_some_and(|entry| entry.status == "legacy") {
-                if model.is_legacy == Some(true) {
-                    return model.clone();
-                }
-                let mut updated = model.clone();
-                updated.is_legacy = Some(true);
-                return updated;
-            }
-            if model.is_legacy != Some(true) {
-                return model.clone();
-            }
-            let mut rest = model.clone();
-            rest.is_legacy = None;
-            rest
+            with_field(model, "isLegacy", legacy.then_some(Value::Bool(true)))
         })
         .collect()
 }
 
 /// `applyCatalogDefault`.
 pub fn apply_catalog_default(
-    models: &[ServerProviderModel],
+    models: &[Value],
     catalog: Option<&ProviderCatalog>,
     matching: Option<&CatalogMatching>,
-) -> Vec<ServerProviderModel> {
-    let Some(requested_slug) = catalog.and_then(|catalog| catalog.default_chat_model.as_deref())
-    else {
+) -> Vec<Value> {
+    let moved = || {
+        let requested = catalog?.default_chat_model.as_deref()?;
+        let next = models
+            .iter()
+            .filter_map(slug)
+            .find(|slug| *slug == requested)
+            .or_else(|| {
+                let family = matching?.family.as_ref()?;
+                let requested_family = family(requested);
+                models
+                    .iter()
+                    .filter(|model| !is_true(model, "isCustom"))
+                    .filter_map(slug)
+                    .find(|slug| family(slug) == requested_family)
+            })?;
+        let previous = models
+            .iter()
+            .find(|model| is_true(model, "isDefault") && slug(model).is_some_and(|s| s != next))?;
+        Some((next, previous))
+    };
+    let Some((next, previous)) = moved() else {
         return models.to_vec();
     };
-    let slug = models
-        .iter()
-        .find(|model| model.slug == requested_slug)
-        .map(|model| model.slug.clone())
-        .or_else(|| {
-            let family = matching.and_then(|matching| matching.family.as_ref())?;
-            let requested_family = family(requested_slug);
-            models
-                .iter()
-                .find(|model| !model.is_custom && family(&model.slug) == requested_family)
-                .map(|model| model.slug.clone())
-        });
-    let Some(slug) = slug else {
-        return models.to_vec();
+    let aliases_of = |model: &Value| match model.get("aliases") {
+        Some(Value::Array(aliases)) => aliases.clone(),
+        _ => Vec::new(),
     };
-    let Some(previous) = models
-        .iter()
-        .find(|model| model.is_default == Some(true) && model.slug != slug)
-    else {
-        return models.to_vec();
-    };
-    let moved_aliases = previous.aliases.clone().unwrap_or_default();
-    let previous_slug = previous.slug.clone();
     models
         .iter()
         .map(|model| {
-            if model.slug == previous_slug {
-                let mut rest = model.clone();
-                rest.is_default = None;
-                rest.aliases = None;
-                return rest;
+            if slug(model) == slug(previous) {
+                return with_field(&with_field(model, "isDefault", None), "aliases", None);
             }
-            if model.slug == slug {
-                let mut aliases: Vec<String> = Vec::new();
-                for alias in model.aliases.iter().flatten().chain(moved_aliases.iter()) {
-                    if !aliases.contains(alias) {
-                        aliases.push(alias.clone());
-                    }
+            if slug(model) != Some(next) {
+                return model.clone();
+            }
+            let mut aliases: Vec<Value> = Vec::new();
+            for alias in aliases_of(model).into_iter().chain(aliases_of(previous)) {
+                if !aliases.contains(&alias) {
+                    aliases.push(alias);
                 }
-                let mut updated = model.clone();
-                updated.is_default = Some(true);
-                if !aliases.is_empty() {
-                    updated.aliases = Some(aliases);
-                }
+            }
+            let updated = with_field(model, "isDefault", Some(Value::Bool(true)));
+            if aliases.is_empty() {
                 return updated;
             }
-            model.clone()
+            with_field(&updated, "aliases", Some(Value::Array(aliases)))
         })
         .collect()
 }
 
-/// `applyModelCatalog`: `draft` is the JSON shape of `ServerProviderDraft`.
+/// `applyModelCatalog`: `draft` is the JSON of a `ServerProviderDraft`.
 pub fn apply_model_catalog(
     draft: &Value,
     catalog: Option<&ProviderCatalog>,
     matching: Option<&CatalogMatching>,
 ) -> Value {
-    let Some(object) = draft.as_object() else {
-        return draft.clone();
-    };
-    let mut rest: Map<String, Value> = object.clone();
-    rest.remove("updateRequiredModels");
-    let models: Vec<ServerProviderModel> = rest
-        .get("models")
-        .and_then(|models| serde_json::from_value(models.clone()).ok())
-        .unwrap_or_default();
-    let models = apply_catalog_default(
-        &classify_catalog_models(&models, catalog, matching),
-        catalog,
-        matching,
-    );
-    if let Ok(models) = serde_json::to_value(models) {
-        rest.insert("models".to_string(), models);
+    let mut draft = with_field(draft, "updateRequiredModels", None);
+    if let Some(Value::Array(models)) = draft.get_mut("models") {
+        *models = apply_catalog_default(
+            &classify_catalog_models(models, catalog, matching),
+            catalog,
+            matching,
+        );
     }
-    Value::Object(rest)
+    draft
 }
 
 #[cfg(test)]
@@ -235,7 +226,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn model(overrides: Value) -> ServerProviderModel {
+    fn model(overrides: Value) -> Value {
         let mut base = json!({
             "slug": "model-test",
             "name": "Model Test",
@@ -247,7 +238,7 @@ mod tests {
                 .expect("base object")
                 .insert(key.clone(), value.clone());
         }
-        serde_json::from_value(base).expect("model")
+        base
     }
 
     fn catalog_model(slug: &str, status: &str) -> ProviderCatalogModel {
@@ -287,7 +278,12 @@ mod tests {
         ];
         let pairs: Vec<(String, bool)> = classify_catalog_models(&models, Some(&catalog), None)
             .into_iter()
-            .map(|entry| (entry.slug, entry.is_legacy.unwrap_or(false)))
+            .map(|entry| {
+                (
+                    slug(&entry).unwrap().to_string(),
+                    is_true(&entry, "isLegacy"),
+                )
+            })
             .collect();
         assert_eq!(
             pairs,
@@ -314,7 +310,12 @@ mod tests {
         let pairs: Vec<(String, bool)> =
             classify_catalog_models(&models, Some(&catalog), Some(&matching))
                 .into_iter()
-                .map(|entry| (entry.slug, entry.is_legacy.unwrap_or(false)))
+                .map(|entry| {
+                    (
+                        slug(&entry).unwrap().to_string(),
+                        is_true(&entry, "isLegacy"),
+                    )
+                })
                 .collect();
         assert_eq!(
             pairs,
@@ -365,8 +366,8 @@ mod tests {
         assert_eq!(
             resolved
                 .iter()
-                .find(|entry| entry.is_default == Some(true))
-                .map(|entry| entry.slug.as_str()),
+                .find(|entry| is_true(entry, "isDefault"))
+                .and_then(slug),
             Some("vendor.model-test")
         );
     }
@@ -417,12 +418,35 @@ mod tests {
         assert_eq!(applied.get("updateRequiredModels"), None);
         assert_eq!(applied["models"][1]["isLegacy"], true);
 
-        // A non-object draft is returned unchanged; a draft without models uses an empty list.
-        assert_eq!(
-            apply_model_catalog(&json!(5), Some(&catalog), None),
-            json!(5)
-        );
-        let without_models = apply_model_catalog(&json!({"id": "x"}), None, None);
-        assert_eq!(without_models["models"], json!([]));
+        // Nothing is made up for a draft whose models are missing or not a list.
+        for odd in [json!(5), json!({"id": "x"}), json!({"models": {"a": 1}})] {
+            assert_eq!(apply_model_catalog(&odd, Some(&catalog), None), odd);
+        }
+    }
+
+    #[test]
+    fn one_odd_model_costs_no_model_and_no_field() {
+        let catalog = ProviderCatalog {
+            models: vec![catalog_model("old", "legacy")],
+            default_chat_model: Some("new".to_string()),
+        };
+        let odd = [
+            json!({"slug": "no-name", "isCustom": "maybe", "aliases": 5}),
+            json!({"name": "No slug", "isDefault": true}),
+            json!("text"),
+            json!(null),
+        ];
+        let mut models = odd.to_vec();
+        models.extend([
+            model(json!({"slug": "old", "isDefault": true, "supportsTextGeneration": false})),
+            model(json!({"slug": "new", "unavailableReason": "Signed out"})),
+        ]);
+        let applied = apply_model_catalog(&json!({"models": models}), Some(&catalog), None);
+        let mut expected = odd.to_vec();
+        expected.extend([
+            model(json!({"slug": "old", "supportsTextGeneration": false, "isLegacy": true})),
+            model(json!({"slug": "new", "unavailableReason": "Signed out", "isDefault": true})),
+        ]);
+        assert_eq!(applied, json!({"models": expected}));
     }
 }

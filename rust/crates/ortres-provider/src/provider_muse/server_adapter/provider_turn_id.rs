@@ -507,7 +507,7 @@ impl MuseSession {
             ProviderContinuationRequest::new(app_thread_id, id_of(thread), MUSE_PROVIDER, None);
         request.notification = notification;
         let session = Arc::downgrade(self);
-        request.dispatch_if_current = Some(Arc::new(move || {
+        request.dispatch_if_current = Some(Arc::new(move |effect| {
             let session = Weak::clone(&session);
             Box::pin(async move {
                 let held = session
@@ -516,7 +516,7 @@ impl MuseSession {
                     .wake
                     .as_ref()
                     .is_some_and(|wake| wake.id == id);
-                held.then_some(Value::Null)
+                if held { Some(effect.await) } else { None }
             })
         }));
         let session = Arc::downgrade(self);
