@@ -426,7 +426,9 @@ async fn items_without_open_parts_can_be_confirmed() {
     create_with(&tables, "alone", confirm.clone()).await;
     create_with(&tables, "parted", confirm).await;
     for (id, status) in [("part-a", "done"), ("part-b", "cancelled")] {
-        create_with(&tables, id, json!({ "parentTaskId": "parted" })).await;
+        // Tasks made in the same millisecond are listed by id, and "part-a" sorts before "parted".
+        let part = json!({ "parentTaskId": "parted", "sortIndex": 1 });
+        create_with(&tables, id, part).await;
         ok(&tables, "setStatus", json!({ "id": id, "status": status })).await;
     }
     let listed = list_of(&tables, json!({ "projectId": PROJECT })).await;
