@@ -5,12 +5,12 @@
 //! decoding (`Usage`/`Identity`/`Model`/`Entry` unions), `parseRecord`
 //! totals/model attribution/cost/dedupe, `makePiUsageFormat`, launch
 //! `--session-dir` resolution, `piHome`, and `resolvePiSessionsDir`.
-//! `parseTimestampMs` reads the ISO-8601 texts Pi writes, not every `Date.parse` form.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use ortres_paths::expand_home_path;
+use ortres_shared::date_parse::date_parse;
 use serde_json::{Value, json};
 
 use crate::provider_pi::settings::PiSettings;
@@ -23,87 +23,7 @@ use crate::usage_record::{
 
 /// `parseTimestampMs` (`usage.ts` lines 51–55).
 pub fn parse_timestamp_ms(value: Option<&str>) -> Option<i64> {
-    let text = value?;
-    parse_iso_epoch_ms(text)
-}
-
-fn parse_iso_epoch_ms(text: &str) -> Option<i64> {
-    // Date.parse accepts ISO-8601 (and more); the port accepts ISO forms.
-    let bytes = text.as_bytes();
-    if bytes.len() < 10 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
-        return None;
-    }
-    let year: i64 = text.get(0..4)?.parse().ok()?;
-    let month: u32 = text.get(5..7)?.parse().ok()?;
-    let day: u32 = text.get(8..10)?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let days = days_from_civil(year, month, day);
-    let mut secs: i64 = days * 86_400;
-    let mut millis: i64 = 0;
-    let mut index = 10usize;
-    if matches!(bytes.get(index), Some(b'T') | Some(b' ')) {
-        index += 1;
-        let hour: i64 = text.get(index..index + 2)?.parse().ok()?;
-        if bytes.get(index + 2) != Some(&b':') {
-            return None;
-        }
-        let minute: i64 = text.get(index + 3..index + 5)?.parse().ok()?;
-        if bytes.get(index + 5) != Some(&b':') {
-            return None;
-        }
-        let second: i64 = text.get(index + 6..index + 8)?.parse().ok()?;
-        if !(0..24).contains(&hour) || !(0..60).contains(&minute) || !(0..60).contains(&second) {
-            return None;
-        }
-        secs += hour * 3600 + minute * 60 + second;
-        index += 8;
-        if bytes.get(index) == Some(&b'.') {
-            let fract_start = index + 1;
-            let mut end = fract_start;
-            while end < bytes.len() && bytes[end].is_ascii_digit() {
-                end += 1;
-            }
-            if end == fract_start {
-                return None;
-            }
-            let mut digits = text.get(fract_start..end)?.to_string();
-            while digits.len() < 3 {
-                digits.push('0');
-            }
-            millis = digits[..3].parse().ok()?;
-            index = end;
-        }
-        match bytes.get(index) {
-            None | Some(b'Z') => {}
-            Some(b'+') | Some(b'-') => {
-                let sign = if bytes[index] == b'-' { -1 } else { 1 };
-                let offset_hour: i64 = text.get(index + 1..index + 3)?.parse().ok()?;
-                if bytes.get(index + 3) != Some(&b':') {
-                    return None;
-                }
-                let offset_minute: i64 = text.get(index + 4..index + 6)?.parse().ok()?;
-                secs -= sign * (offset_hour * 3600 + offset_minute * 60);
-            }
-            _ => return None,
-        }
-    }
-    Some(secs * 1000 + millis)
-}
-
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = if month > 2 {
-        month as i64 - 3
-    } else {
-        month as i64 + 9
-    };
-    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    date_parse(value?)
 }
 
 /// `PiScanState` (line 20).
@@ -565,6 +485,15 @@ mod tests {
         );
         assert_eq!(parse_timestamp_ms(Some("nope")), None);
         assert_eq!(parse_timestamp_ms(None), None);
+        // The forms `Date.parse` reads beyond ISO-8601, and a text without an offset.
+        assert_eq!(
+            parse_timestamp_ms(Some("Thu, 01 Jan 1970 00:00:01 GMT")),
+            Some(1000)
+        );
+        assert_eq!(
+            parse_timestamp_ms(Some("2026-01-02T03:04:05")),
+            parse_timestamp_ms(Some("January 2, 2026 03:04:05"))
+        );
     }
 
     // TS: parseRecord session state + assistant totals (lines 55-108).

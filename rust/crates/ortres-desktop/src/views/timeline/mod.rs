@@ -17,11 +17,28 @@ mod list;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod live_test;
+mod live_thought;
 mod markdown;
+mod pull_request_url;
 mod rows;
+mod subagents;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
+mod tool_activity;
+mod tool_detail;
+mod tool_draw;
+mod tool_groups;
+mod tool_icon;
+mod tool_labels;
+mod tool_load;
+mod tool_sentences;
+mod tool_summary;
+mod tool_summary_sentences;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tool_tests;
+mod tool_value;
 mod visits;
 
 use std::collections::VecDeque;
@@ -127,7 +144,14 @@ impl Timeline {
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &ViewContext<'_>) -> Option<Action> {
-        let (Some(server), Screen::Thread { thread_id, .. }) = (cx.server, cx.screen) else {
+        let (
+            Some(server),
+            Screen::Thread {
+                environment_id,
+                thread_id,
+            },
+        ) = (cx.server, cx.screen)
+        else {
             self.close();
             return None;
         };
@@ -144,6 +168,7 @@ impl Timeline {
             | ConnectionStatus::AuthenticationNeeded { reason } => Some(reason),
             _ => None,
         };
+        let shell = server.store.shell();
         let asked = shown.body.show(
             ui,
             &state,
@@ -158,6 +183,7 @@ impl Timeline {
                 clock: &Clock::new(cx.preferences),
                 now_ms: Timestamp::now().as_millisecond(),
                 workspace: shown.workspace.as_deref(),
+                threads: shell.snapshot.as_ref().map(|snapshot| &snapshot.threads),
                 unreachable: unreachable.as_deref(),
             },
         );
@@ -175,7 +201,15 @@ impl Timeline {
                 Some(item),
             );
         }
-        None
+        for fetch in asked.details {
+            shown.load_details(ui, server, cx.i18n, fetch);
+        }
+        asked.thread.map(|thread_id| {
+            Action::Open(Screen::Thread {
+                environment_id: environment_id.clone(),
+                thread_id,
+            })
+        })
     }
 }
 

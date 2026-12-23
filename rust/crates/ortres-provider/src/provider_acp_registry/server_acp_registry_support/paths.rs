@@ -13,8 +13,7 @@
 //! `managerAvailability`/`rank`/`packageManager`/`limit` locals).
 //! Part 1 (`mod.rs`, #2265) holds shared types; parts 2–4 helpers
 //! (`binaryPaths`, `assertExecutableInRoot`, `acquireInstallLock`,
-//! `archiveKind`, `searchRank`, `compareText`, `resolveAcpRegistryDistribution`)
-//! are carried locally below since #2334/#2335/#2336 are not on this base.
+//! `resolveAcpRegistryDistribution`) are carried locally below.
 //! Effects become futures over injected slices.
 
 use std::collections::HashMap;
@@ -26,7 +25,14 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{AcpRegistryAgent, AcpRegistryBinaryTarget, AcpRegistryError, MAX_ARCHIVE_BYTES};
+use super::validate_archive_entries::{
+    ArchiveKind, archive_file_name, archive_kind, search_rank, validate_archive_entries,
+};
+use super::{
+    AcpRegistryAgent, AcpRegistryBinaryTarget, AcpRegistryError, DEFAULT_SEARCH_LIMIT,
+    MAX_ARCHIVE_BYTES, MAX_ARCHIVE_LISTING_BYTES, compare_text, normalize_registry_command_path,
+    package_manager_for,
+};
 
 /// `AcpRegistryDistributionPreference` accepted literals.
 pub type AcpRegistryDistributionPreference = &'static str;
@@ -34,9 +40,7 @@ pub type AcpRegistryDistributionPreference = &'static str;
 /// Wire reasons (part 1 literals).
 pub type AcpRegistryErrorReason = &'static str;
 
-pub const DEFAULT_SEARCH_LIMIT: usize = 20;
-pub const ARCHIVE_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-pub const MAX_ARCHIVE_LISTING_BYTES: usize = 1024 * 1024;
+pub const ARCHIVE_REQUEST_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
 fn install_error(reason: AcpRegistryErrorReason, detail: impl Into<String>) -> AcpRegistryError {
     AcpRegistryError {
@@ -130,42 +134,6 @@ pub fn resolve_acp_registry_distribution(
     None
 }
 
-/// `packageManagerFor` (part 4 carried locally, #2336).
-pub fn package_manager_for(distribution: &str) -> Option<&'static str> {
-    match distribution {
-        "npx" => Some("npm"),
-        "uvx" => Some("uv"),
-        _ => None,
-    }
-}
-
-/// `normalizeRegistryCommandPath` (part 2 carried locally, #2334).
-pub fn normalize_registry_command_path(command: &str) -> Option<Vec<String>> {
-    let trimmed = command.trim();
-    let normalized = trimmed.replace('\\', "/");
-    let normalized = normalized
-        .strip_prefix("./")
-        .map(str::to_string)
-        .unwrap_or(normalized);
-    let segments: Vec<String> = normalized
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_string)
-        .collect();
-    if segments.is_empty()
-        || normalized.starts_with('/')
-        || (normalized.len() >= 2
-            && normalized.as_bytes()[0].is_ascii_alphabetic()
-            && normalized.as_bytes()[1] == b':')
-        || segments
-            .iter()
-            .any(|segment| segment == "." || segment == "..")
-    {
-        return None;
-    }
-    Some(segments)
-}
-
 /// `binaryPaths` (part 4 carried locally, #2336).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinaryPaths {
@@ -211,119 +179,6 @@ pub fn binary_paths(
         platform_target: matched_platform_target,
         executable_path,
     })
-}
-
-/// `validateArchiveEntries` (part 3 carried locally, #2335).
-pub fn validate_archive_entries(output: &str) -> bool {
-    output
-        .split('\n')
-        .map(|entry| entry.trim_matches('\r'))
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty())
-        .all(|entry| entry == "./" || normalize_registry_command_path(entry).is_some())
-}
-
-/// `ArchiveKind` (part 3 carried locally, #2335).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArchiveKind {
-    Raw,
-    TarBz2,
-    TarGz,
-    Zip,
-}
-
-pub fn archive_kind(url: &str) -> ArchiveKind {
-    let pathname = url_pathname(url).to_lowercase();
-    if pathname.ends_with(".tar.gz") || pathname.ends_with(".tgz") {
-        ArchiveKind::TarGz
-    } else if pathname.ends_with(".tar.bz2") || pathname.ends_with(".tbz2") {
-        ArchiveKind::TarBz2
-    } else if pathname.ends_with(".zip") {
-        ArchiveKind::Zip
-    } else {
-        ArchiveKind::Raw
-    }
-}
-
-fn url_pathname(url: &str) -> String {
-    let Some((_, rest)) = url.split_once("://") else {
-        return url.to_string();
-    };
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let mut path = &rest[authority_end..];
-    if path.is_empty() {
-        path = "/";
-    }
-    let end = path.find(['?', '#']).unwrap_or(path.len());
-    path[..end].to_string()
-}
-
-pub fn archive_file_name(kind: ArchiveKind) -> &'static str {
-    match kind {
-        ArchiveKind::TarGz => "agent.tar.gz",
-        ArchiveKind::TarBz2 => "agent.tar.bz2",
-        ArchiveKind::Zip => "agent.zip",
-        ArchiveKind::Raw => "agent.bin",
-    }
-}
-
-pub fn compare_text(left: &str, right: &str) -> i64 {
-    if left < right {
-        -1
-    } else if left > right {
-        1
-    } else {
-        0
-    }
-}
-
-/// `searchRank` (part 3 carried locally, #2335).
-pub fn search_rank(agent: &AcpRegistryAgent, query: &str) -> Option<i64> {
-    let normalized = query.trim().to_lowercase();
-    if normalized.is_empty() {
-        return Some(100);
-    }
-    let id = agent.id.to_lowercase();
-    let name = agent.name.to_lowercase();
-    let authors = agent
-        .authors
-        .clone()
-        .unwrap_or_default()
-        .join(" ")
-        .to_lowercase();
-    let description = agent.description.to_lowercase();
-    let terms: Vec<&str> = normalized.split_whitespace().collect();
-    if id == normalized || name == normalized {
-        return Some(0);
-    }
-    if id.starts_with(&normalized) || name.starts_with(&normalized) {
-        return Some(10);
-    }
-    let identity_tokens: std::collections::HashSet<String> = format!("{id} {name}")
-        .split(|character: char| !character.is_ascii_alphanumeric())
-        .filter(|token| !token.is_empty())
-        .map(str::to_string)
-        .collect();
-    if terms
-        .iter()
-        .all(|term| identity_tokens.iter().any(|token| token.starts_with(term)))
-    {
-        return Some(20);
-    }
-    if terms
-        .iter()
-        .all(|term| id.contains(term) || name.contains(term))
-    {
-        return Some(30);
-    }
-    if terms.iter().all(|term| authors.contains(term)) {
-        return Some(40);
-    }
-    let haystack = format!("{id} {name} {authors} {description}");
-    if terms.iter().all(|term| haystack.contains(term)) {
-        return Some(50);
-    }
-    None
 }
 
 /// `assertExecutableInRoot` (part 4 carried locally, #2336).
@@ -851,11 +706,14 @@ pub async fn search(
     agents: &[AcpRegistryAgent],
     input: &AcpRegistrySearchInput,
     platform_target: Option<&str>,
-    resolve_executable: &dyn Fn(
+    resolve_executable: &(
+         dyn Fn(
         &str,
-        &std::collections::HashMap<String, String>,
-    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>,
-    host_environment: &std::collections::HashMap<String, String>,
+        &HashMap<String, String>,
+    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>
+             + Sync
+     ),
+    host_environment: &HashMap<String, String>,
 ) -> AcpRegistrySearchResult {
     let mut ranked: Vec<(AcpRegistryAgent, ResolvedAcpRegistryDistribution, i64)> = Vec::new();
     let mut manager_availability: HashMap<String, bool> = HashMap::new();
@@ -885,12 +743,10 @@ pub async fn search(
         ranked.push((agent.clone(), distribution, rank));
     }
     ranked.sort_by(|left, right| {
-        (left.2 - right.2)
-            .cmp(&0)
-            .then_with(|| {
-                compare_text(&left.0.name.to_lowercase(), &right.0.name.to_lowercase()).cmp(&0)
-            })
-            .then_with(|| compare_text(&left.0.id, &right.0.id).cmp(&0))
+        left.2
+            .cmp(&right.2)
+            .then_with(|| compare_text(&left.0.name.to_lowercase(), &right.0.name.to_lowercase()))
+            .then_with(|| compare_text(&left.0.id, &right.0.id))
     });
     let limit = input.limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
     AcpRegistrySearchResult {

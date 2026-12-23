@@ -1,0 +1,29 @@
+[
+  {
+    "name": "from-mcp-servers",
+    "method": "server.removeAgentMcpServer",
+    "payload": {
+      "name": "files",
+      "projectRoots": [
+        {
+          "path": "<root>/project",
+          "title": "Client title"
+        }
+      ]
+    }
+  },
+  {
+    "name": "already-removed",
+    "method": "server.removeAgentMcpServer",
+    "payload": {
+      "name": "files"
+    }
+  },
+  {
+    "name": "from-mcp-section",
+    "method": "server.removeAgentMcpServer",
+    "payload": {
+      "name": "extra"
+    }
+  }
+]

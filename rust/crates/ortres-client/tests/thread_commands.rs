@@ -5,7 +5,9 @@ mod support;
 
 use ortres_client::composer_dispatch::ComposerDispatchMode;
 use ortres_client::connection::{Connection, ConnectionStatus, RpcError};
-use ortres_client::thread_commands::{CommandError, StartTurn, StopTurn, ThreadCommands};
+use ortres_client::thread_commands::{
+    CommandError, RequestResponse, StartTurn, StopTurn, ThreadCommands,
+};
 use serde_json::{Value, json};
 use support::{Changes, FakeServer, Socket, TOKEN, connect, within};
 
@@ -107,4 +109,33 @@ async fn interrupts_a_run_and_holds_its_queue() {
         .exit(&id, json!({"_tag": "Success", "value": {"sequence": 1}}))
         .await;
     assert_eq!(within(stopping).await.unwrap(), Ok(()));
+}
+
+#[tokio::test]
+async fn a_decision_goes_out_once_even_when_the_socket_drops() {
+    let mut server = FakeServer::start(|_| None).await;
+    let changes = Changes::new();
+    let connection = connect(&server.address, TOKEN, &changes);
+    let mut socket = connected(&mut server, &changes, &connection).await;
+    let commands = ThreadCommands::new(&connection);
+    let deciding = tokio::spawn(async move {
+        let decision = RequestResponse::Approval {
+            decision: "accept".to_owned(),
+            feedback: None,
+        };
+        commands.respond("thread", "request", decision).await
+    });
+    let (_, first) = socket.request(DISPATCH).await;
+    assert_eq!(first["type"], "runtime-request.respond");
+    assert_eq!(first["requestId"], "request");
+    assert_eq!(first["decision"], "accept");
+    drop(socket);
+    let mut socket = server.socket().await;
+    socket.configure(json!({})).await;
+    let (id, second) = socket.request(DISPATCH).await;
+    assert_eq!(first, second);
+    socket
+        .exit(&id, json!({"_tag": "Success", "value": {"sequence": 1}}))
+        .await;
+    assert_eq!(within(deciding).await.unwrap(), Ok(()));
 }

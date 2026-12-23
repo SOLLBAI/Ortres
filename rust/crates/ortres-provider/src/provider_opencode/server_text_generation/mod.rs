@@ -2,7 +2,7 @@
 //! Port of `packages/provider-opencode/src/server/textGeneration.ts`. The server owner, the
 //! external connection, the SDK client, the compatibility policy and attachment paths are passed
 //! in. An SDK call resolves to the response envelope (`{ data }`); dropping it aborts the request.
-//! The tagged errors become the `TextGenerationError`'s cause message.
+//! `TextGenerationError.cause` keeps only the tagged error's message.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -77,7 +77,19 @@ pub type CreateClientFn = Arc<dyn Fn(String, String, Option<String>) -> SdkCallF
 /// `host.resolveAttachmentPath`, given the `ChatAttachment`.
 pub type AttachmentPathFn = Arc<dyn Fn(&Value) -> Option<String> + Send + Sync>;
 
+/// `Effect.logWarning`, as one line.
+pub type WarningFn = Arc<dyn Fn(&str) + Send + Sync>;
+
+fn warn(log_warning: Option<&WarningFn>, line: &str) {
+    match log_warning {
+        Some(log_warning) => log_warning(line),
+        None => eprintln!("{line}"),
+    }
+}
+
 pub struct OpenCodeTextGenerationServices {
+    /// `None` writes warnings to stderr.
+    pub log_warning: Option<WarningFn>,
     pub settings: OpenCodeSettings,
     pub flavor: OpenCodeTextFlavor,
     pub server_owner: Arc<OpenCodeServerOwner>,
@@ -88,21 +100,107 @@ pub struct OpenCodeTextGenerationServices {
 }
 
 /// Where a prompt went, for the tagged errors' messages.
-struct PromptContext<'a> {
-    request: &'a Request,
-    session_id: &'a str,
-    model: &'a ParsedOpenCodeModelSlug,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptTarget {
+    pub operation: &'static str,
+    pub cwd: String,
+    pub session_id: String,
+    pub provider_id: String,
+    pub model_id: String,
 }
 
-impl PromptContext<'_> {
-    fn target(&self) -> String {
-        format!(
+impl std::fmt::Display for PromptTarget {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
             "for {} in {} using {}/{}",
-            self.request.operation.as_str(),
-            self.request.cwd,
-            self.model.provider_id,
-            self.model.model_id
+            self.operation, self.cwd, self.provider_id, self.model_id
         )
+    }
+}
+
+/// The `OpenCodeTextGeneration*Error` tagged errors, and the refusal of a broken version.
+/// Causes can carry provider text, so only the message leaves this module.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum OpenCodeTextGenerationError {
+    #[error("OpenCode session creation request failed for {operation} in {cwd}.")]
+    SessionRequest {
+        operation: &'static str,
+        cwd: String,
+        cause: Box<OpenCodeRuntimeError>,
+    },
+    #[error("OpenCode session.create returned no session payload for {operation} in {cwd}.")]
+    SessionPayload {
+        operation: &'static str,
+        cwd: String,
+    },
+    #[error("OpenCode prompt request failed {target} (session {}).", .target.session_id)]
+    PromptRequest {
+        target: Box<PromptTarget>,
+        cause: Box<OpenCodeRuntimeError>,
+    },
+    #[error(
+        "OpenCode prompt{} failed {target} (session {}{}).",
+        .provider_error_name.as_ref().map(|name| format!(" {name}")).unwrap_or_default(),
+        .target.session_id,
+        .status_code.map(|status| format!(", HTTP {status}")).unwrap_or_default()
+    )]
+    PromptResponse {
+        target: Box<PromptTarget>,
+        provider_error_name: Option<String>,
+        status_code: Option<i64>,
+        cause: Value,
+    },
+    #[error(
+        "OpenCode returned empty output {target} (session {}, {response_part_count} response parts, {text_part_count} text parts).",
+        .target.session_id
+    )]
+    EmptyOutput {
+        target: Box<PromptTarget>,
+        response_part_count: usize,
+        text_part_count: usize,
+    },
+    #[error("{}", .0.detail)]
+    Refused(TextGenerationError),
+}
+
+impl From<OpenCodeTextGenerationError> for TextGenerationError {
+    fn from(error: OpenCodeTextGenerationError) -> Self {
+        use OpenCodeTextGenerationError as Tagged;
+        let cause = Some(error.to_string());
+        let (operation, detail) = match error {
+            Tagged::Refused(refused) => return refused,
+            Tagged::SessionRequest { operation, .. } => (
+                operation,
+                "OpenCode session.create request failed.".to_string(),
+            ),
+            Tagged::SessionPayload { operation, .. } => (
+                operation,
+                "OpenCode session.create returned no session payload.".to_string(),
+            ),
+            Tagged::PromptRequest { target, .. } => (
+                target.operation,
+                "OpenCode session.prompt request failed.".to_string(),
+            ),
+            Tagged::PromptResponse {
+                target,
+                provider_error_name,
+                status_code,
+                ..
+            } => (
+                target.operation,
+                prompt_response_error_detail(provider_error_name.as_deref(), status_code),
+            ),
+            Tagged::EmptyOutput { target, .. } => (
+                target.operation,
+                "OpenCode returned empty output.".to_string(),
+            ),
+        };
+        Self {
+            operation: operation.to_string(),
+            detail,
+            cause,
+        }
     }
 }
 
@@ -140,8 +238,7 @@ fn open_code_prompt_failure(error: &Value) -> Option<PromptFailure<'_>> {
         .then_some(PromptFailure { name, status_code })
 }
 
-fn prompt_response_error_detail(error: &PromptFailure<'_>) -> String {
-    let (name, status) = (error.name, error.status_code);
+fn prompt_response_error_detail(name: Option<&str>, status: Option<i64>) -> String {
     if name == Some("ProviderAuthError") || matches!(status, Some(401 | 403)) {
         return "The model provider rejected the credentials. Check the provider's sign-in or API key in OpenCode.".to_string();
     }
@@ -173,35 +270,63 @@ fn text_response(parts: &[Value]) -> String {
     js_trim(&joined).to_string()
 }
 
-async fn abort_session(client: &SdkCallFn, id: &str) {
+async fn abort_session(client: &SdkCallFn, target: &PromptTarget, log: Option<&WarningFn>) {
     // Best effort: the caller is already gone.
-    let _ = tokio::time::timeout(
+    let aborted = tokio::time::timeout(
         SESSION_ABORT_TIMEOUT,
-        client("session.abort", Some(json!({ "sessionID": id }))),
+        client(
+            "session.abort",
+            Some(json!({ "sessionID": target.session_id })),
+        ),
     )
     .await;
+    if !matches!(aborted, Ok(Ok(_))) {
+        warn(
+            log,
+            &format!(
+                "Failed to stop cancelled OpenCode text generation. operation={} cwd={} sessionId={} providerId={} modelId={}",
+                target.operation,
+                target.cwd,
+                target.session_id,
+                target.provider_id,
+                target.model_id
+            ),
+        );
+    }
 }
 
-async fn delete_session(client: &SdkCallFn, id: &str) {
-    let _ = tokio::time::timeout(
+/// TS logs the failure's cause here, without a message of its own.
+async fn delete_session(client: &SdkCallFn, id: &str, log: Option<&WarningFn>) {
+    let deleted = tokio::time::timeout(
         SESSION_DELETE_TIMEOUT,
         client("session.delete", Some(json!({ "sessionID": id }))),
     )
     .await;
+    let cause = match deleted {
+        Ok(Ok(_)) => return,
+        Ok(Err(error)) => error.detail,
+        Err(elapsed) => elapsed.to_string(),
+    };
+    warn(
+        log,
+        &format!("OpenCode session.delete failed. cause={cause}"),
+    );
 }
 
 /// The session's finalizers, also run when the generation is cancelled or times out.
 struct Session {
     client: SdkCallFn,
     id: String,
-    prompting: bool,
+    /// Set while a prompt is in flight.
+    prompting: Option<Box<PromptTarget>>,
+    log_warning: Option<WarningFn>,
     open: bool,
 }
 
 impl Session {
     async fn delete(mut self) {
         self.open = false;
-        delete_session(&self.client, &self.id).await;
+        delete_session(&self.client, &self.id, self.log_warning.as_ref()).await;
     }
 }
 
@@ -213,12 +338,13 @@ impl Drop for Session {
         let client = Arc::clone(&self.client);
         let id = std::mem::take(&mut self.id);
         // Disconnecting the HTTP request does not stop work in a shared or external server.
-        let prompting = self.prompting;
+        let prompting = self.prompting.take();
+        let log = self.log_warning.take();
         tokio::spawn(async move {
-            if prompting {
-                abort_session(&client, &id).await;
+            if let Some(target) = prompting {
+                abort_session(&client, &target, log.as_ref()).await;
             }
-            delete_session(&client, &id).await;
+            delete_session(&client, &id, log.as_ref()).await;
         });
     }
 }
@@ -228,7 +354,7 @@ async fn prompt_session(
     request: &Request,
     model: &ParsedOpenCodeModelSlug,
     session: &mut Session,
-) -> Result<String, TextGenerationError> {
+) -> Result<String, OpenCodeTextGenerationError> {
     let selected_agent = get_model_selection_string_option_value(
         Some(&request.model_selection),
         services.flavor.agent_option_id,
@@ -277,60 +403,44 @@ async fn prompt_session(
         body["variant"] = json!(variant);
     }
 
-    session.prompting = true;
+    let target = Box::new(PromptTarget {
+        operation: request.operation.as_str(),
+        cwd: request.cwd.clone(),
+        session_id: session.id.clone(),
+        provider_id: model.provider_id.clone(),
+        model_id: model.model_id.clone(),
+    });
+    session.prompting = Some(target.clone());
     let result = (session.client)("session.prompt", Some(body)).await;
-    session.prompting = false;
-    let context = PromptContext {
-        request,
-        session_id: &session.id,
-        model,
+    session.prompting = None;
+    let result = match result {
+        Ok(result) => result,
+        Err(cause) => {
+            return Err(OpenCodeTextGenerationError::PromptRequest {
+                target,
+                cause: Box::new(cause),
+            });
+        }
     };
-    let result = result.map_err(|_| {
-        failure(
-            request,
-            "OpenCode session.prompt request failed.",
-            Some(format!(
-                "OpenCode prompt request failed {} (session {}).",
-                context.target(),
-                context.session_id
-            )),
-        )
-    })?;
 
     let data = &result["data"];
-    if let Some(error) = open_code_prompt_failure(&data["info"]["error"]) {
-        let name = error
-            .name
-            .map(|name| format!(" {name}"))
-            .unwrap_or_default();
-        let status = error
-            .status_code
-            .map(|status| format!(", HTTP {status}"))
-            .unwrap_or_default();
-        return Err(failure(
-            request,
-            &prompt_response_error_detail(&error),
-            Some(format!(
-                "OpenCode prompt{name} failed {} (session {}{status}).",
-                context.target(),
-                context.session_id
-            )),
-        ));
+    let prompt_error = &data["info"]["error"];
+    if let Some(error) = open_code_prompt_failure(prompt_error) {
+        return Err(OpenCodeTextGenerationError::PromptResponse {
+            target,
+            provider_error_name: error.name.map(str::to_string),
+            status_code: error.status_code,
+            cause: prompt_error.clone(),
+        });
     }
     let response_parts = data["parts"].as_array().map_or(&[][..], Vec::as_slice);
     let raw_text = text_response(response_parts);
     if raw_text.is_empty() {
-        return Err(failure(
-            request,
-            "OpenCode returned empty output.",
-            Some(format!(
-                "OpenCode returned empty output {} (session {}, {} response parts, {} text parts).",
-                context.target(),
-                context.session_id,
-                response_parts.len(),
-                response_parts.iter().filter_map(text_part).count()
-            )),
-        ));
+        return Err(OpenCodeTextGenerationError::EmptyOutput {
+            target,
+            response_part_count: response_parts.len(),
+            text_part_count: response_parts.iter().filter_map(text_part).count(),
+        });
     }
     Ok(raw_text)
 }
@@ -341,6 +451,15 @@ async fn run_against_server(
     model: &ParsedOpenCodeModelSlug,
     server: OpenCodeServerProcess,
 ) -> Result<String, TextGenerationError> {
+    Ok(session_output(services, request, model, server).await?)
+}
+
+async fn session_output(
+    services: &OpenCodeTextGenerationServices,
+    request: &Request,
+    model: &ParsedOpenCodeModelSlug,
+    server: OpenCodeServerProcess,
+) -> Result<String, OpenCodeTextGenerationError> {
     // Text generation does not open a session, so the shared session check never sees it.
     if let Some(broken) = broken_version_detail(BrokenVersionDetailInput {
         name: services.flavor.name.to_string(),
@@ -348,7 +467,9 @@ async fn run_against_server(
         advisory: (services.compatibility)(services.flavor.driver, &server.version),
         action: None,
     }) {
-        return Err(failure(request, &broken, None));
+        return Err(OpenCodeTextGenerationError::Refused(failure(
+            request, &broken, None,
+        )));
     }
     let client = (services.create_client)(server.url, request.cwd.clone(), server.server_password);
     let operation = request.operation.as_str();
@@ -364,30 +485,22 @@ async fn run_against_server(
         })),
     )
     .await
-    .map_err(|_| {
-        failure(
-            request,
-            "OpenCode session.create request failed.",
-            Some(format!(
-                "OpenCode session creation request failed for {operation} in {}.",
-                request.cwd
-            )),
-        )
+    .map_err(|cause| OpenCodeTextGenerationError::SessionRequest {
+        operation,
+        cwd: request.cwd.clone(),
+        cause: Box::new(cause),
     })?;
     let Some(id) = created["data"]["id"].as_str() else {
-        return Err(failure(
-            request,
-            "OpenCode session.create returned no session payload.",
-            Some(format!(
-                "OpenCode session.create returned no session payload for {operation} in {}.",
-                request.cwd
-            )),
-        ));
+        return Err(OpenCodeTextGenerationError::SessionPayload {
+            operation,
+            cwd: request.cwd.clone(),
+        });
     };
     let mut session = Session {
         id: id.to_string(),
         client,
-        prompting: false,
+        prompting: None,
+        log_warning: services.log_warning.clone(),
         open: true,
     };
     let output = prompt_session(services, request, model, &mut session).await;
@@ -501,6 +614,9 @@ mod tests {
         prompts: Vec<Prompt>,
         prompt: Prompt,
         hang_create: bool,
+        /// `session.abort` and `session.delete` fail.
+        fail_cleanup: bool,
+        warnings: Vec<String>,
         session_id: Option<String>,
         dropped: u32,
     }
@@ -579,6 +695,7 @@ mod tests {
                     state.prompts.remove(0)
                 };
                 let hang_create = state.hang_create;
+                let fail_cleanup = state.fail_cleanup;
                 drop(state);
                 fake.changed.notify_waiters();
                 let fake = Arc::clone(&fake);
@@ -615,6 +732,9 @@ mod tests {
                                 Ok(Value::Null)
                             }
                         },
+                        "session.abort" | "session.delete" if fail_cleanup => {
+                            Err(OpenCodeRuntimeError::new(method, "cleanup refused"))
+                        }
                         _ => Ok(json!({ "data": true })),
                     }
                 })
@@ -668,7 +788,12 @@ mod tests {
             Arc::new(|_| Box::pin(async { true })),
             Arc::new(|_| Box::pin(async {})),
         );
+        let warned = Arc::clone(fake);
         OpenCodeTextGenerationServices {
+            log_warning: Some(Arc::new(move |line| {
+                warned.state().warnings.push(line.to_string());
+                warned.changed.notify_waiters();
+            })),
             settings: OpenCodeSettings {
                 binary_path: "fake-opencode".to_string(),
                 server_url: server_url.to_string(),
@@ -897,6 +1022,54 @@ mod tests {
         );
     }
 
+    async fn tagged(fake: &Arc<Fake>) -> OpenCodeTextGenerationError {
+        let model = parse_open_code_model_slug(Some("openai/gpt-5")).expect("slug");
+        let server = OpenCodeServerProcess {
+            url: "http://127.0.0.1:9999".to_string(),
+            server_password: None,
+            version: "1.14.19".to_string(),
+        };
+        session_output(&services(fake, "", "", None), &commit(), &model, server)
+            .await
+            .expect_err("fails")
+    }
+
+    // TS asserts the `_tag` and fields of the cause.
+    #[tokio::test]
+    async fn keeps_the_tagged_errors_apart() {
+        let fake = Arc::new(Fake::default());
+        fake.state().prompt = Prompt::Reply(
+            json!({ "parts": [null, { "type": "tool" }, { "type": "text", "text": "   " }] }),
+        );
+        assert!(matches!(
+            tagged(&fake).await,
+            OpenCodeTextGenerationError::EmptyOutput {
+                response_part_count: 3,
+                text_part_count: 1,
+                ..
+            }
+        ));
+        let error = json!({ "name": "APIError", "data": { "statusCode": 429 } });
+        fake.state().prompt = Prompt::Reply(json!({ "info": { "error": error }, "parts": [] }));
+        let OpenCodeTextGenerationError::PromptResponse {
+            provider_error_name,
+            status_code,
+            cause,
+            ..
+        } = tagged(&fake).await
+        else {
+            panic!("prompt response error");
+        };
+        assert_eq!(provider_error_name.as_deref(), Some("APIError"));
+        assert_eq!(status_code, Some(429));
+        assert_eq!(cause, error);
+        fake.state().prompt = Prompt::Fail;
+        assert!(matches!(
+            tagged(&fake).await,
+            OpenCodeTextGenerationError::PromptRequest { .. }
+        ));
+    }
+
     #[tokio::test]
     async fn maps_prompt_errors_to_fixed_details() {
         for (error, raw_text, detail) in [
@@ -1023,6 +1196,49 @@ mod tests {
         for prompt in prompts {
             assert_eq!(prompt.1, "http://127.0.0.1:9999");
             assert_eq!(prompt.2.as_deref(), Some("secret-password"));
+        }
+    }
+
+    #[tokio::test]
+    async fn warns_when_the_session_cannot_be_deleted() {
+        let fake = Arc::new(Fake::default());
+        local(&fake)(commit()).await.expect("generates");
+        assert!(fake.state().warnings.is_empty());
+        fake.state().fail_cleanup = true;
+        local(&fake)(commit()).await.expect("still generates");
+        assert_eq!(
+            fake.state().warnings,
+            ["OpenCode session.delete failed. cause=cleanup refused"]
+        );
+    }
+
+    #[tokio::test]
+    async fn warns_when_a_cancelled_generation_cannot_be_stopped() {
+        for fail in [false, true] {
+            let fake = Arc::new(Fake::default());
+            fake.state().prompt = Prompt::Hang;
+            fake.state().fail_cleanup = fail;
+            let shared = Arc::new(services(&fake, "", "", None));
+            open_code_runner(shared, Duration::from_millis(50))(commit())
+                .await
+                .expect_err("times out");
+            let expected: &[&str] = if fail {
+                &[
+                    "Failed to stop cancelled OpenCode text generation. \
+                     operation=generateCommitMessage cwd=work \
+                     sessionId=http://127.0.0.1:4301/session providerId=openai modelId=gpt-5",
+                    "OpenCode session.delete failed. cause=cleanup refused",
+                ]
+            } else {
+                &[]
+            };
+            // Each warning is written in the same poll as its failed call.
+            fake.until(|state| {
+                state.warnings.len() == expected.len()
+                    && state.calls.iter().any(|call| call.0 == "session.delete")
+            })
+            .await;
+            assert_eq!(fake.state().warnings, expected);
         }
     }
 

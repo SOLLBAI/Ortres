@@ -25,7 +25,8 @@ use sha2::{Digest, Sha256};
 
 use super::{
     AcpRegistryAgent, AcpRegistryBinaryTarget, AcpRegistryError, AcpRegistryPackageInstallReceipt,
-    MAX_PACKAGE_MANIFEST_BYTES, compare_text, parse_npx_package_spec, parse_uvx_package_spec,
+    MAX_PACKAGE_MANIFEST_BYTES, compare_text, normalize_registry_command_path, package_manager_for,
+    parse_npx_package_spec, parse_uvx_package_spec,
 };
 
 /// `AcpRegistryErrorReason` wire literals (contracts).
@@ -45,33 +46,6 @@ pub fn is_already_exists(reason_tag: &str) -> bool {
     reason_tag == "AlreadyExists"
 }
 
-/// `normalizeRegistryCommandPath` (part 2 carried locally, #2334).
-pub fn normalize_registry_command_path(command: &str) -> Option<Vec<String>> {
-    let trimmed = command.trim();
-    let normalized = trimmed.replace('\\', "/");
-    let normalized = normalized
-        .strip_prefix("./")
-        .map(str::to_string)
-        .unwrap_or(normalized);
-    let segments: Vec<String> = normalized
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_string)
-        .collect();
-    if segments.is_empty()
-        || normalized.starts_with('/')
-        || (normalized.len() >= 2
-            && normalized.as_bytes()[0].is_ascii_alphabetic()
-            && normalized.as_bytes()[1] == b':')
-        || segments
-            .iter()
-            .any(|segment| segment == "." || segment == "..")
-    {
-        return None;
-    }
-    Some(segments)
-}
-
 /// `NpmPackageManifest` (bin shape this part reads).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct NpmPackageManifest {
@@ -84,15 +58,6 @@ pub struct NpmPackageManifest {
 
 pub fn decode_npm_package_manifest(json: &str) -> Option<NpmPackageManifest> {
     serde_json::from_str(json).ok()
-}
-
-/// `packageManagerFor` (part 1 helper carried locally).
-pub fn package_manager_for(distribution: &str) -> Option<&'static str> {
-    match distribution {
-        "npx" => Some("npm"),
-        "uvx" => Some("uv"),
-        _ => None,
-    }
 }
 
 pub const PACKAGE_QUERY_TIMEOUT: Duration = Duration::from_secs(10);

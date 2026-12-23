@@ -7,6 +7,7 @@
 mod clock;
 pub mod composer;
 pub mod palette;
+mod requests;
 pub mod settings;
 pub mod sidebar;
 pub mod timeline;

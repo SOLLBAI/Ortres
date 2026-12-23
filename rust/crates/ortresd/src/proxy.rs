@@ -29,7 +29,12 @@ pub struct AppState {
     pub marketplace: Arc<crate::marketplace::Marketplace>,
     /// Workspace search indexes for `projects.searchEntries`.
     pub search_indexes: Arc<crate::file_search::Indexes>,
+    /// Content indexes for `projects.searchContents`.
+    pub content_indexes: Arc<crate::file_search::contents::ContentIndexes>,
     pub vcs: Arc<crate::vcs_branch::VcsState>,
+    /// The tracked reads `review.getDiffPreview` completes.
+    pub diff_previews: Arc<crate::vcs_status::review_diff_preview::TrackedPreviews>,
+    pub acp_registry: Arc<crate::acp_registry_catalog::AcpRegistryCatalog>,
     /// The lifecycle log `subscribeServerLifecycle` streams.
     pub lifecycle: crate::server_lifecycle_events::ServerLifecycleEvents,
     /// The task and team tables, which ortresd writes for Node too.

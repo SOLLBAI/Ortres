@@ -171,6 +171,7 @@ import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
+import * as OrtresdAcpRegistry from "./ortresd/OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
@@ -635,6 +636,8 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(OrtresdUsagePlan.layer),
   // Empty until `OrtresdWorkflowCheck.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdWorkflowCheck.layer),
+  // Empty until `OrtresdAcpRegistry.layerRegister`, next to the runtime, fills it.
+  Layer.provideMerge(OrtresdAcpRegistry.layer),
   Layer.provideMerge(
     VcsStatusBroadcaster.layerFromEnvironment.pipe(
       Layer.provide(layerGitWorkflow),
@@ -881,6 +884,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdUsagePlan.layerRegister,
   // Gives ortresd `workflowWriteRefusal`, which needs the runtime's ThreadManagementService.
   OrtresdWorkflowCheck.layerRegister,
+  // Gives ortresd the ACP catalog that ws.ts and the drivers share.
+  OrtresdAcpRegistry.layerRegister,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
 )

@@ -231,7 +231,7 @@ fn non_placeholder_message_condition(row: &str) -> String {
 }
 
 /// `indexedMessageCondition(sql, row)`.
-fn indexed_message_condition(row: &str) -> String {
+pub(crate) fn indexed_message_condition(row: &str) -> String {
     format!(
         "
   {row}.streaming = 0
@@ -259,7 +259,7 @@ fn readable_text(row: &str) -> String {
 }
 
 /// `foldedMessageSearchText(sql, row)`: curly apostrophes straight, as the index stores them.
-fn folded_message_search_text(row: &str) -> String {
+pub(crate) fn folded_message_search_text(row: &str) -> String {
     format!(
         "replace(replace({}, '\u{2019}', ''''), '\u{2018}', '''')",
         readable_text(row)

@@ -1,0 +1,43 @@
+[
+  {
+    "name": "from-project",
+    "method": "server.installAgentSkill",
+    "payload": {
+      "directory": "<root>/project/.claude/skills/gamma",
+      "projectRoots": [
+        {
+          "path": "<root>/project",
+          "title": "Client title"
+        }
+      ]
+    }
+  },
+  {
+    "name": "already-installed",
+    "method": "server.installAgentSkill",
+    "payload": {
+      "directory": "<root>/project/.claude/skills/gamma"
+    }
+  },
+  {
+    "name": "from-harness",
+    "method": "server.installAgentSkill",
+    "payload": {
+      "directory": "<root>/home/.config/kilo/skills/kilo-only"
+    }
+  },
+  {
+    "name": "not-offered",
+    "method": "server.installAgentSkill",
+    "payload": {
+      "directory": "<root>/unknown/.claude/skills/hidden"
+    }
+  },
+  {
+    "name": "no-such-folder",
+    "method": "server.installAgentSkill",
+    "payload": {
+      "directory": "<root>/project/.claude/skills/missing"
+    }
+  }
+]

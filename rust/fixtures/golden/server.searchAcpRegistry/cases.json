@@ -1,0 +1,212 @@
+[
+  {
+    "name": "registry-down-without-cache",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": ""
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": ["npm", "uv"]
+    },
+    "registryAnswers": false
+  },
+  {
+    "name": "everything",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": ""
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": ["npm", "uv"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "ranked",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": "codex"
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": ["npm", "uv"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "trimmed-and-upper-case",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": "  CODEX "
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": ["npm", "uv"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "two-words",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": "codex agent"
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": ["npm", "uv"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "package-name",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": "@example/codex"
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": ["npm", "uv"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "author",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": "zed industries"
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": ["npm", "uv"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "non-ascii",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": "TIẾNG VIỆT"
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": ["npm", "uv"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "nothing-found",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": "no such agent"
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": ["npm", "uv"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "limit",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": "",
+      "limit": 2
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": ["npm", "uv"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "limit-after-ranking",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": "codex",
+      "limit": 1
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": ["npm", "uv"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "no-package-managers",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": ""
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": []
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "only-uv",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": ""
+    },
+    "host": {
+      "platform": "linux",
+      "architecture": "x64",
+      "packageManagers": ["uv"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "mac",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": ""
+    },
+    "host": {
+      "platform": "darwin",
+      "architecture": "arm64",
+      "packageManagers": ["npm"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "windows",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": ""
+    },
+    "host": {
+      "platform": "win32",
+      "architecture": "x64",
+      "packageManagers": ["npm"]
+    },
+    "registryAnswers": true
+  },
+  {
+    "name": "unsupported-platform",
+    "method": "server.searchAcpRegistry",
+    "payload": {
+      "query": ""
+    },
+    "host": {
+      "platform": "freebsd",
+      "architecture": "x64",
+      "packageManagers": ["npm"]
+    },
+    "registryAnswers": true
+  }
+]

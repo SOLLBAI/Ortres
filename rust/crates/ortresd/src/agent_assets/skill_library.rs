@@ -5,7 +5,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use ortres_shared::js_text::js_trim;
+
 use crate::antigravity_auth_support::rule_copies_json::{LinkType, create_link};
+use crate::provider::drivers::claude_skills::{YamlValue, parse_yaml_document_top};
 
 pub const LIBRARY_DIRECTORY_NAME: &str = "library";
 pub const LIBRARY_SKILLS_DIRECTORY_NAME: &str = "skills";
@@ -39,32 +42,19 @@ pub fn library_skills_directory(base_directory: &str) -> PathBuf {
 }
 
 fn slug_of(value: &str) -> String {
-    let trimmed = value.trim().to_lowercase();
     let mut slug = String::new();
-    for c in trimmed.chars() {
-        if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
-            slug.push(c);
-        } else {
+    let mut in_run = false;
+    for character in js_trim(value).to_lowercase().chars() {
+        // A run of other characters becomes one `-`; a `-` already there stays.
+        let kept = character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-');
+        if kept {
+            slug.push(character);
+        } else if !in_run {
             slug.push('-');
         }
+        in_run = !kept;
     }
-    // Replace multiple consecutive separators? Original: replace [^a-z0-9._-]+ with -
-    // Our loop already replaces each non-allowed char with -, but need collapse? Simplified: replace consecutive - with single -
-    let mut collapsed = String::new();
-    let mut prev_dash = false;
-    for c in slug.chars() {
-        if c == '-' {
-            if !prev_dash {
-                collapsed.push('-');
-            }
-            prev_dash = true;
-        } else {
-            collapsed.push(c);
-            prev_dash = false;
-        }
-    }
-    // Replace ^[-.]+ | [-.]+$ with ""
-    collapsed.trim_matches(|c| c == '-' || c == '.').to_string()
+    slug.trim_matches(['-', '.']).to_string()
 }
 
 fn exact_skill_name(value: &str) -> Result<String, String> {
@@ -108,39 +98,29 @@ pub struct Frontmatter {
 
 pub fn parse_skill_frontmatter(contents: &str) -> Frontmatter {
     // FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/
-    // Remove BOM \uFEFF at start
-    let contents = contents.trim_start_matches('\u{feff}');
+    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
     static FRONTMATTER: std::sync::LazyLock<Option<regex::Regex>> =
         std::sync::LazyLock::new(|| {
             regex::Regex::new(r"(?s)^---\r?\n(.*?)\r?\n---(?:\r?\n|$)").ok()
         });
-    let Some(re) = FRONTMATTER.as_ref() else {
+    let Some(yaml) = FRONTMATTER
+        .as_ref()
+        .and_then(|pattern| pattern.captures(contents))
+        .and_then(|captures| captures.get(1))
+    else {
         return Frontmatter::default();
     };
-    let caps = match re.captures(contents) {
-        Some(c) => c,
-        None => return Frontmatter::default(),
+    let Ok(YamlValue::Mapping(record)) = parse_yaml_document_top(yaml.as_str()) else {
+        return Frontmatter::default();
     };
-    let yaml_str = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-    // Parse YAML using yaml crate? For simplicity, we parse name and description via simple regex, as original uses yaml library but we avoid heavy dep
-    // Original: parseYamlDocument then Reflect.get name/description if typeof string and trim != "".
-    // We'll do simple line parsing: look for name: and description: lines
-    let mut frontmatter = Frontmatter::default();
-    for line in yaml_str.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("name:") {
-            let val = rest.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-            if !val.is_empty() {
-                frontmatter.name = Some(val.to_string());
-            }
-        } else if let Some(rest) = trimmed.strip_prefix("description:") {
-            let val = rest.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-            if !val.is_empty() {
-                frontmatter.description = Some(val.to_string());
-            }
-        }
+    let field = |key: &str| match record.get(key) {
+        Some(YamlValue::String(value)) if !js_trim(value).is_empty() => Some(value.clone()),
+        _ => None,
+    };
+    Frontmatter {
+        name: field("name"),
+        description: field("description"),
     }
-    frontmatter
 }
 
 async fn read_file_or_null(path: &str) -> Option<String> {
@@ -158,7 +138,7 @@ async fn read_library_skill(directory: &str) -> Option<LibrarySkill> {
             .to_string(),
         description: frontmatter
             .description
-            .map(|d| d.trim().to_string())
+            .map(|d| js_trim(&d).to_string())
             .filter(|s| !s.is_empty()),
         directory: directory.to_string(),
     })
@@ -300,7 +280,7 @@ pub async fn import_library_skill(input: ImportInput) -> Result<LibrarySkill, St
             name: name.clone(),
             description: frontmatter
                 .description
-                .map(|d| d.trim().to_string())
+                .map(|d| js_trim(&d).to_string())
                 .filter(|s| !s.is_empty()),
             directory: destination.to_string_lossy().to_string(),
         })
@@ -555,7 +535,8 @@ mod tests {
     #[test]
     fn slug_of_cases() {
         assert_eq!(slug_of("My Skill"), "my-skill");
-        assert_eq!(slug_of("  --My--Skill--  "), "my-skill");
+        assert_eq!(slug_of("  --My--Skill--  "), "my--skill");
+        assert_eq!(slug_of("One - Two"), "one---two");
         assert_eq!(slug_of(""), "");
         assert_eq!(slug_of("CJK 技能"), "cjk");
     }
@@ -602,6 +583,27 @@ mod tests {
         let content_with_bom = "\u{feff}---\nname: Bom Skill\n---\n".to_string();
         let front4 = parse_skill_frontmatter(&content_with_bom);
         assert_eq!(front4.name, Some("Bom Skill".to_string()));
+    }
+
+    // TS: "reads frontmatter as YAML: a BOM, quotes with #, and block scalars"
+    #[test]
+    fn reads_frontmatter_as_yaml() {
+        let front = parse_skill_frontmatter(
+            "\u{feff}---\nname: \"Fix issue #12\"\ndescription: >\n  Folded\n  text\n---\n",
+        );
+        assert_eq!(front.name.as_deref(), Some("Fix issue #12"));
+        assert_eq!(front.description.as_deref(), Some("Folded text\n"));
+        let broken = parse_skill_frontmatter("---\nname: [unclosed\n---\n");
+        assert_eq!((broken.name, broken.description), (None, None));
+    }
+
+    #[test]
+    fn takes_only_top_level_strings_from_the_frontmatter() {
+        let front = parse_skill_frontmatter(
+            "---\nmetadata:\n  name: Nested\ndescription: >-\n  Two\n  lines\nname: 12\n---\n",
+        );
+        assert_eq!(front.name, None);
+        assert_eq!(front.description.as_deref(), Some("Two lines"));
     }
 
     #[test]

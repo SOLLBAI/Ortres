@@ -17,6 +17,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use ortres_shared::branch_names;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -1299,10 +1300,25 @@ pub fn generated_thread_title(raw: &str) -> Result<String, TextGenerationError> 
     Ok(title)
 }
 
-/// The `@ortres/shared/git` formatters, which are not ported to Rust yet.
+/// The `@ortres/shared/git` formatters.
 pub trait BranchNames: Send + Sync {
     fn format_generated_branch_name(&self, raw: &str, naming: Option<&Value>) -> String;
     fn sanitize_feature_branch_name(&self, raw: &str) -> String;
+}
+
+/// The formatters the server runs with.
+pub struct GitBranchNames;
+
+impl BranchNames for GitBranchNames {
+    fn format_generated_branch_name(&self, raw: &str, naming: Option<&Value>) -> String {
+        let naming =
+            naming.and_then(|naming| branch_names::BranchNamingOptions::deserialize(naming).ok());
+        branch_names::format_generated_branch_name(raw, naming.as_ref())
+    }
+
+    fn sanitize_feature_branch_name(&self, raw: &str) -> String {
+        branch_names::sanitize_feature_branch_name(raw)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1910,5 +1926,27 @@ mod tests {
         let error = decode_json_reply(Operation::GenerateBranchName, &schema, "Stub", "{}")
             .expect_err("missing");
         assert_eq!(error.detail, "Stub returned invalid structured output.");
+    }
+
+    #[test]
+    fn git_branch_names_read_the_naming_setting() {
+        let naming = json!({"mode": "static", "prefix": "team", "instructions": ""});
+        assert_eq!(
+            GitBranchNames.format_generated_branch_name("Add Search", Some(&naming)),
+            "team/add-search"
+        );
+        let custom = json!({"mode": "custom", "prefix": "", "instructions": ""});
+        assert_eq!(
+            GitBranchNames.format_generated_branch_name(" Add Search ", Some(&custom)),
+            "Add Search"
+        );
+        assert_eq!(
+            GitBranchNames.format_generated_branch_name("Add Search", None),
+            "add-search"
+        );
+        assert_eq!(
+            GitBranchNames.sanitize_feature_branch_name("Add Search"),
+            "feature/add-search"
+        );
     }
 }

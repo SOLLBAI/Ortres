@@ -235,32 +235,71 @@ fn json_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
 
+/// The document as JSON, for readers that decode it with serde.
+pub(crate) fn parse_yaml(source: &str) -> Result<serde_json::Value, ()> {
+    parse_yaml_document_top(source).map(yaml_to_json)
+}
+
+fn yaml_to_json(value: YamlValue) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        YamlValue::Null => Value::Null,
+        YamlValue::Bool(value) => Value::Bool(value),
+        // Integral numbers must decode into integer fields, as they pass `Schema.Int`.
+        YamlValue::Number(value) if value.fract() == 0.0 && value.abs() < 9e15 => {
+            Value::from(value as i64)
+        }
+        YamlValue::Number(value) => Value::from(value),
+        YamlValue::String(value) => Value::String(value),
+        YamlValue::Sequence(items) => Value::Array(items.into_iter().map(yaml_to_json).collect()),
+        YamlValue::Mapping(entries) => Value::Object(
+            entries
+                .into_iter()
+                .map(|(key, value)| (key, yaml_to_json(value)))
+                .collect(),
+        ),
+    }
+}
+
 /// Parses a YAML document into the top-level value; `Err(())` on syntax errors
 /// mirroring the JS `yaml` parser throwing.
-fn parse_yaml_document_top(source: &str) -> Result<YamlValue, ()> {
+pub(crate) fn parse_yaml_document_top(source: &str) -> Result<YamlValue, ()> {
     let mut parser = YamlParser::new(source);
     parser.parse_document()
 }
 
-struct YamlParser<'a> {
-    lines: Vec<&'a str>,
+struct YamlParser {
+    lines: Vec<String>,
     pos: usize,
 }
 
-impl<'a> YamlParser<'a> {
-    fn new(source: &'a str) -> Self {
+impl YamlParser {
+    fn new(source: &str) -> Self {
         Self {
-            lines: source.lines().collect(),
+            lines: source.lines().map(str::to_string).collect(),
             pos: 0,
         }
     }
 
     fn parse_document(&mut self) -> Result<YamlValue, ()> {
         self.skip_blank_and_comments();
+        if self
+            .lines
+            .get(self.pos)
+            .is_some_and(|line| line.trim_end() == "---")
+        {
+            self.pos += 1;
+            self.skip_blank_and_comments();
+        }
         if self.pos >= self.lines.len() {
             return Ok(YamlValue::Null);
         }
         let value = self.parse_block(0)?;
+        self.skip_blank_and_comments();
+        // A line no block took is a syntax error, or YAML this parser cannot read.
+        if self.pos < self.lines.len() {
+            return Err(());
+        }
         Ok(value)
     }
 
@@ -275,6 +314,13 @@ impl<'a> YamlParser<'a> {
         }
     }
 
+    /// Whether the next line is a `- ` entry at `indent`.
+    fn at_entry(&self, indent: usize) -> bool {
+        self.lines.get(self.pos).is_some_and(|line| {
+            leading_spaces(line) == indent && is_sequence_entry(&line[indent..])
+        })
+    }
+
     fn parse_block(&mut self, min_indent: usize) -> Result<YamlValue, ()> {
         self.skip_blank_and_comments();
         let Some(line) = self.lines.get(self.pos) else {
@@ -284,43 +330,85 @@ impl<'a> YamlParser<'a> {
         if indent < min_indent {
             return Ok(YamlValue::Null);
         }
-        let content = &line[indent..];
-        if is_sequence_entry(content) {
+        let content = line[indent..].to_string();
+        if is_sequence_entry(&content) {
             return self.parse_sequence(indent);
         }
-        if let Some((key, rest)) = split_yaml_key(content) {
-            let _ = key;
-            let _ = rest;
+        if !content.starts_with(['[', '{']) && split_yaml_key(&content).is_some() {
             return self.parse_mapping(indent);
         }
-        let value = parse_yaml_scalar(content.trim())?;
         self.pos += 1;
-        Ok(value)
+        match min_indent.checked_sub(1) {
+            Some(parent_indent) => self.parse_value(content.trim(), parent_indent),
+            None => parse_yaml_scalar(strip_yaml_comment(content.trim()).trim()),
+        }
+    }
+
+    /// The value that starts after a key or a dash, on a line indented by `indent`.
+    fn parse_value(&mut self, rest: &str, indent: usize) -> Result<YamlValue, ()> {
+        if rest.starts_with(['|', '>']) {
+            return self.parse_block_scalar(indent, rest);
+        }
+        let value = strip_yaml_comment(rest).trim();
+        // A comment ends a plain scalar, and only plain scalars are folded here.
+        if value != rest || value.starts_with(['"', '\'', '[', '{']) {
+            return parse_yaml_scalar(value);
+        }
+        parse_yaml_scalar(&self.fold_plain(value, indent))
+    }
+
+    /// A plain scalar with the more-indented lines that continue it.
+    fn fold_plain(&mut self, first: &str, indent: usize) -> String {
+        let mut folded = first.to_string();
+        let mut breaks = 0;
+        for at in self.pos..self.lines.len() {
+            let line = &self.lines[at];
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                breaks += 1;
+                continue;
+            }
+            if leading_spaces(line) <= indent || trimmed.starts_with('#') {
+                break;
+            }
+            let part = strip_yaml_comment(trimmed).trim_end();
+            if breaks == 0 {
+                folded.push(' ');
+            } else {
+                folded.push_str(&"\n".repeat(breaks));
+            }
+            folded.push_str(part);
+            breaks = 0;
+            self.pos = at + 1;
+            if part.len() != trimmed.len() {
+                break;
+            }
+        }
+        folded
     }
 
     fn parse_sequence(&mut self, indent: usize) -> Result<YamlValue, ()> {
         let mut items = Vec::new();
-        while self.pos < self.lines.len() {
-            let line = self.lines[self.pos];
-            if line.trim().is_empty() || line.trim().starts_with('#') {
-                self.pos += 1;
-                continue;
-            }
-            if leading_spaces(line) != indent || !is_sequence_entry(&line[indent..]) {
+        loop {
+            self.skip_blank_and_comments();
+            if !self.at_entry(indent) {
                 break;
             }
-            let item_text = line[indent + 1..].trim();
-            if item_text.is_empty() {
+            let after = self.lines[self.pos][indent + 1..].to_string();
+            let item = after.trim();
+            if item.is_empty() || item.starts_with('#') {
                 self.pos += 1;
                 items.push(self.parse_block(indent + 1)?);
-            } else if split_yaml_key(item_text).is_some() {
+            } else if is_sequence_entry(item)
+                || (!item.starts_with(['[', '{']) && split_yaml_key(item).is_some())
+            {
                 // `- key: value` opens a mapping whose keys align past the dash.
-                let item_indent = indent + 2;
-                self.lines[self.pos] = strip_prefix_spaces(line, item_indent);
-                items.push(self.parse_mapping(item_indent)?);
+                let item_indent = indent + 1 + (after.len() - after.trim_start().len());
+                self.lines[self.pos] = format!("{}{}", " ".repeat(item_indent), after.trim_start());
+                items.push(self.parse_block(item_indent)?);
             } else {
-                items.push(parse_yaml_scalar(item_text)?);
                 self.pos += 1;
+                items.push(self.parse_value(item, indent)?);
             }
         }
         Ok(YamlValue::Sequence(items))
@@ -328,52 +416,106 @@ impl<'a> YamlParser<'a> {
 
     fn parse_mapping(&mut self, indent: usize) -> Result<YamlValue, ()> {
         let mut map = BTreeMap::new();
-        while self.pos < self.lines.len() {
-            let line = self.lines[self.pos];
-            if line.trim().is_empty() || line.trim().starts_with('#') {
-                self.pos += 1;
-                continue;
-            }
+        loop {
+            self.skip_blank_and_comments();
+            let Some(line) = self.lines.get(self.pos) else {
+                break;
+            };
             if leading_spaces(line) != indent {
                 break;
             }
-            let content = &line[indent..];
-            let Some((key, rest)) = split_yaml_key(content) else {
+            let Some((key, rest)) = split_yaml_key(&line[indent..]) else {
                 break;
             };
-            let rest = rest.trim();
+            let rest = rest.trim().to_string();
             self.pos += 1;
-            let value = if rest.is_empty() {
-                self.parse_block(indent + 1)?
-            } else if rest.starts_with('|') || rest.starts_with('>') {
-                self.parse_block_scalar(indent)?
+            let value = if rest.is_empty() || rest.starts_with('#') {
+                self.skip_blank_and_comments();
+                // A list may sit at its key's own indent.
+                if self.at_entry(indent) {
+                    self.parse_sequence(indent)?
+                } else {
+                    self.parse_block(indent + 1)?
+                }
             } else {
-                parse_yaml_scalar(strip_yaml_comment(rest).trim())?
+                self.parse_value(&rest, indent)?
             };
-            map.insert(key, value);
+            if map.insert(key, value).is_some() {
+                return Err(());
+            }
         }
         Ok(YamlValue::Mapping(map))
     }
 
-    fn parse_block_scalar(&mut self, parent_indent: usize) -> Result<YamlValue, ()> {
-        let mut parts = Vec::new();
-        while self.pos < self.lines.len() {
-            let line = self.lines[self.pos];
+    /// `|` and `>` with their chomping and indentation indicators.
+    fn parse_block_scalar(&mut self, parent_indent: usize, header: &str) -> Result<YamlValue, ()> {
+        let literal = header.starts_with('|');
+        let mut chomping = None;
+        let mut block_indent = None;
+        let mut indicators = header[1..].chars();
+        for indicator in indicators.by_ref() {
+            match indicator {
+                '-' | '+' if chomping.is_none() => chomping = Some(indicator),
+                '1'..='9' if block_indent.is_none() => {
+                    let width = indicator.to_digit(10).ok_or(())?;
+                    block_indent = Some(parent_indent + width as usize);
+                }
+                ' ' | '\t' => break,
+                _ => return Err(()),
+            }
+        }
+        let comment = indicators.as_str().trim();
+        if !comment.is_empty() && !comment.starts_with('#') {
+            return Err(());
+        }
+
+        let mut body: Vec<&str> = Vec::new();
+        while let Some(line) = self.lines.get(self.pos) {
             if line.trim().is_empty() {
-                parts.push(String::new());
-                self.pos += 1;
-                continue;
+                body.push(block_indent.and_then(|at| line.get(at..)).unwrap_or(""));
+            } else {
+                let indent = leading_spaces(line);
+                if indent <= parent_indent || block_indent.is_some_and(|at| indent < at) {
+                    break;
+                }
+                let at = *block_indent.get_or_insert(indent);
+                body.push(&line[at..]);
             }
-            if leading_spaces(line) <= parent_indent {
-                break;
-            }
-            parts.push(line.trim().to_string());
             self.pos += 1;
         }
-        while parts.last().is_some_and(|p| p.is_empty()) {
-            parts.pop();
+        let trailing = body.iter().rev().take_while(|line| line.is_empty()).count();
+        body.truncate(body.len() - trailing);
+
+        let mut value = String::new();
+        let mut breaks = 0;
+        // Whether the last line with text was indented further than the block.
+        let mut previous = None;
+        for line in body {
+            if line.is_empty() {
+                breaks += 1;
+                continue;
+            }
+            let more = line.starts_with([' ', '\t']);
+            let newlines = match previous {
+                None => breaks,
+                Some(previous) if literal || previous || more => breaks + 1,
+                Some(_) => breaks,
+            };
+            if newlines == 0 && previous.is_some() {
+                value.push(' ');
+            }
+            value.push_str(&"\n".repeat(newlines));
+            value.push_str(line);
+            breaks = 0;
+            previous = Some(more);
         }
-        Ok(YamlValue::String(parts.join("\n")))
+        let ending = match chomping {
+            Some('-') => 0,
+            Some(_) => trailing + usize::from(previous.is_some()),
+            None => usize::from(previous.is_some()),
+        };
+        value.push_str(&"\n".repeat(ending));
+        Ok(YamlValue::String(value))
     }
 }
 
@@ -385,20 +527,11 @@ fn is_sequence_entry(content: &str) -> bool {
     content == "-" || content.starts_with("- ") || content.starts_with("-\t")
 }
 
-fn strip_prefix_spaces(line: &str, count: usize) -> &str {
-    let at = line
-        .char_indices()
-        .nth(count)
-        .map(|(i, _)| i)
-        .unwrap_or(line.len());
-    &line[at..]
-}
-
-/// Splits `key: rest` where `:` is followed by space/end and key is unquoted
-/// or single-quoted. Returns `(key, rest_after_colon)`.
+/// Splits `key: rest` where `:` is followed by space/end. Returns `(key, rest_after_colon)`.
 fn split_yaml_key(content: &str) -> Option<(String, &str)> {
-    if let Some(rest) = content.strip_prefix('\'') {
-        let end = rest.find('\'')?;
+    if let Some(quote) = content.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+        let rest = &content[1..];
+        let end = rest.find(quote)?;
         let key = &rest[..end];
         let after = &rest[end + 1..];
         let after = after.strip_prefix(':')?;
@@ -431,11 +564,15 @@ fn split_yaml_key(content: &str) -> Option<(String, &str)> {
 
 fn strip_yaml_comment(value: &str) -> &str {
     let bytes = value.as_bytes();
+    // A quote inside a plain scalar is an ordinary character.
+    let quoted = value.starts_with(['"', '\'', '[', '{']);
     let mut in_single = false;
     let mut in_double = false;
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
+            b'\\' if in_double => i += 1,
+            b'\'' | b'"' if !quoted => {}
             b'\'' if !in_double => in_single = !in_single,
             b'"' if !in_single => in_double = !in_double,
             b'#' if !in_single
@@ -480,6 +617,9 @@ fn parse_yaml_scalar(text: &str) -> Result<YamlValue, ()> {
             .chars()
             .next()
             .is_some_and(|c| c.is_ascii_digit() || c == '-' || c == '+')
+            && trimmed
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
         {
             return Ok(YamlValue::Number(n));
         }
@@ -1119,6 +1259,64 @@ mod tests {
             };
             assert_eq!(user_invocation_only, expected_only, "value={value}");
             assert_eq!(user_invocable, expected_invocable, "value={value}");
+        }
+    }
+
+    fn yaml(source: &str) -> Result<serde_json::Value, ()> {
+        parse_yaml(source)
+    }
+
+    #[test]
+    fn reads_lists_of_maps_at_either_indent() {
+        let expected = serde_json::json!({
+            "body": [
+                { "type": "a", "options": ["x", "y"] },
+                { "type": "b", "attributes": { "default": 1 } },
+            ],
+            "name": "n",
+        });
+        for source in [
+            "body:\n  - type: a\n    options:\n      - x\n      - y # why\n  - type: b\n    attributes:\n      default: 1\nname: n",
+            "---\nbody: # fields\n- type: a\n  options: [x, y]\n-\n  type: b\n  attributes: {default: 1}\n\"name\": n\n",
+        ] {
+            assert_eq!(yaml(source), Ok(expected.clone()), "{source}");
+        }
+    }
+
+    #[test]
+    fn folds_and_chomps_scalars_as_yaml_does() {
+        for (source, expected) in [
+            ("a: >\n  one\n  two", "one two\n"),
+            (
+                "a: >-\n  one\n\n  two\n    in\n  out\n",
+                "one\ntwo\n  in\nout",
+            ),
+            ("a: |\n  one\n    two\n\n", "one\n  two\n"),
+            ("a: |+\n  one\n\n", "one\n\n"),
+            ("a: |2-\n    one", "  one"),
+            ("a: one\n  two\n\n  three # end", "one two\nthree"),
+            ("a:\n  one\n  two", "one two"),
+            ("a: Bob's # note", "Bob's"),
+        ] {
+            assert_eq!(
+                yaml(source),
+                Ok(serde_json::json!({ "a": expected })),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_what_it_cannot_read_whole() {
+        for source in [
+            "a: 1\na: 2",
+            "a: \"x\"\n  more",
+            "a: one # c\n  two",
+            "a:\n  b: 1\n c: 2",
+            "a: one\n  b: c",
+            "a: >x\n  one",
+        ] {
+            assert_eq!(yaml(source), Err(()), "{source:?}");
         }
     }
 

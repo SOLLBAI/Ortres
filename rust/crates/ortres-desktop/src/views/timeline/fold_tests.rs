@@ -93,6 +93,8 @@ fn a_settled_turn_opens_and_closes_where_the_reader_clicked() {
     let before = headers(&shown);
     assert!(before.len() >= 3, "{shown:?}");
     window.click(&state, "Worked for 22s");
+    window.settle(&state);
+    window.click(&state, "Ran 5 commands");
     let open = window.settle(&state);
     assert!((0..5).all(|step| {
         open.iter()
@@ -111,6 +113,8 @@ fn an_open_turn_stays_open_when_the_reader_comes_back() {
     let state = turns(1, 2);
     first.settle(&state);
     first.click(&state, "Worked for 22s");
+    first.settle(&state);
+    first.click(&state, "Ran 2 commands");
     let left = first.settle(&state);
     assert!(has(&left, "step0-1;"));
     let mut second = window();
@@ -142,14 +146,18 @@ fn opening_a_turn_loads_the_work_the_server_left_out() {
 fn a_turn_the_reader_stops_stays_open_until_the_next() {
     let mut window = window();
     let running = with_run(turns(1, 2), "r0", "running");
-    assert!(has(&window.settle(&running), "step0-1;"));
+    assert!(has(&window.settle(&running), "Ran 2 commands"));
     let stopped = with_run(turns(1, 2), "r0", "interrupted");
     let shown = window.settle(&stopped);
-    assert!(has(&shown, "You stopped after 22s") && has(&shown, "step0-1;"));
+    assert!(has(&shown, "You stopped after 22s") && has(&shown, "Ran 2 commands"));
     let next = with_run(turns(2, 2), "r1", "running");
     let shown = window.settle(&next);
     assert!(
-        !has(&shown, "step0-1;") && has(&shown, "step1-1;"),
+        shown
+            .iter()
+            .filter(|(text, _)| text == "Ran 2 commands")
+            .count()
+            == 1,
         "{shown:?}"
     );
 }
@@ -169,15 +177,15 @@ fn hides_tool_calls_when_the_setting_changes() {
         ),
     );
     let state = with_run(state_of(rows), "r0", "running");
-    assert!(has(&window.settle(&state), "step0-0;"));
+    assert!(has(&window.settle(&state), "Ran 3 commands"));
     window.visibility = ToolCallVisibility::HideSuccessful;
     let shown = window.settle(&state);
-    assert!(has(&shown, "broken;") && !has(&shown, "step0-0;"));
+    assert!(has(&shown, "broken;") && !has(&shown, "Ran 3 commands"));
     window.visibility = ToolCallVisibility::HideAll;
     let shown = window.settle(&state);
     assert!(!has(&shown, "broken;") && has(&shown, "answer0"));
     window.visibility = ToolCallVisibility::ShowAll;
-    assert!(has(&window.settle(&state), "step0-0;"));
+    assert!(has(&window.settle(&state), "Ran 3 commands"));
 }
 
 #[test]
@@ -297,6 +305,7 @@ fn five_thousand_rows_in_turns_lay_out_only_what_is_on_screen() {
     let changed = window.body.rows.sync(
         projection,
         ToolCallVisibility::ShowAll,
+        Some("C:\\repo"),
         &crate::i18n::I18n::default(),
     );
     println!(

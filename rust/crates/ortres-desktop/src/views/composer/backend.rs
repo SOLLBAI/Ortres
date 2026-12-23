@@ -6,9 +6,10 @@ use eframe::egui;
 use ortres_client::composer_dispatch::ComposerDispatchMode;
 use ortres_client::connection::HttpError;
 use ortres_client::thread_commands::{
-    ChatAttachment, CommandError, EditQueued, QueuedAction, StartTurn, StopTurn, ThreadCommands,
+    ChatAttachment, CommandError, EditQueued, QueuedAction, RequestResponse, StartTurn, StopTurn,
+    ThreadCommands,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::attachments::Prepared;
 use super::draft::{DraftAttachment, Notice};
@@ -19,6 +20,9 @@ use crate::server::Server;
 const PATH_SEARCH_LIMIT: u32 = 80;
 /// `COMPOSER_PULL_REQUEST_LIST_LIMIT`
 const PULL_REQUEST_LIST_LIMIT: u32 = 99;
+
+/// The `ProviderApprovalDecision` a message gives instead of the user.
+pub const DECLINE: &str = "decline";
 
 /// `(environment id, thread id)`
 pub type DraftKey = (String, String);
@@ -67,6 +71,18 @@ pub enum Reply {
         key: DraftKey,
         result: Result<(), CommandError>,
     },
+    /// A decision, an answer or a dismissal reached the server or not.
+    Responded {
+        key: DraftKey,
+        request_id: String,
+        kind: ResponseKind,
+        result: Result<(), CommandError>,
+    },
+    /// The approvals a message replaces were declined.
+    Declined {
+        key: DraftKey,
+        result: Result<(), CommandError>,
+    },
 }
 
 /// Hands results from background work to the next frame.
@@ -107,6 +123,38 @@ pub struct EditSubmission {
     pub model_selection: Option<Value>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResponseKind {
+    Approval,
+    Answers,
+    Dismiss,
+}
+
+/// What the user decided or answered.
+#[derive(Clone)]
+pub enum Response {
+    Approval {
+        decision: String,
+        feedback: Option<String>,
+    },
+    Answers {
+        answers: Map<String, Value>,
+        /// By question id.
+        attachments: Vec<(String, Vec<DraftAttachment>)>,
+    },
+    Dismiss,
+}
+
+impl Response {
+    pub fn kind(&self) -> ResponseKind {
+        match self {
+            Self::Approval { .. } => ResponseKind::Approval,
+            Self::Answers { .. } => ResponseKind::Answers,
+            Self::Dismiss => ResponseKind::Dismiss,
+        }
+    }
+}
+
 pub trait Backend {
     fn is_connected(&self) -> bool;
     /// Whether paths dropped on the window exist on the server.
@@ -120,6 +168,10 @@ pub trait Backend {
     fn pull_request(&self, target: NumberTarget, mailbox: Mailbox);
     fn queued(&self, key: DraftKey, run_id: String, action: QueuedAction, mailbox: Mailbox);
     fn save_edit(&self, edit: EditSubmission, mailbox: Mailbox);
+    /// `key` is the thread's.
+    fn respond(&self, key: DraftKey, request_id: String, response: Response, mailbox: Mailbox);
+    /// Declines all of them, one after the other.
+    fn decline(&self, key: DraftKey, request_ids: Vec<String>, mailbox: Mailbox);
     fn run_blocking(&self, work: Box<dyn FnOnce() + Send>);
 }
 
@@ -180,6 +232,50 @@ async fn deliver(commands: &ThreadCommands, submission: Submission) -> Result<()
         fresh_context: submission.fresh_context,
     };
     commands.start_turn(turn).await
+}
+
+async fn respond(
+    commands: &ThreadCommands,
+    thread_id: &str,
+    request_id: &str,
+    response: Response,
+) -> Result<(), CommandError> {
+    let response = match response {
+        Response::Approval { decision, feedback } => {
+            RequestResponse::Approval { decision, feedback }
+        }
+        Response::Answers {
+            answers,
+            attachments: held,
+        } => {
+            let mut attachments = Map::new();
+            for (question_id, files) in held {
+                let files = upload_all(commands, files).await?;
+                attachments.insert(question_id, Value::Array(files));
+            }
+            RequestResponse::Answers {
+                answers,
+                attachments,
+            }
+        }
+        Response::Dismiss => RequestResponse::Dismiss,
+    };
+    commands.respond(thread_id, request_id, response).await
+}
+
+async fn decline(
+    commands: &ThreadCommands,
+    thread_id: &str,
+    request_ids: Vec<String>,
+) -> Result<(), CommandError> {
+    for request_id in request_ids {
+        let decline = Response::Approval {
+            decision: DECLINE.to_owned(),
+            feedback: None,
+        };
+        respond(commands, thread_id, &request_id, decline).await?;
+    }
+    Ok(())
 }
 
 impl Backend for Server {
@@ -277,6 +373,28 @@ impl Backend for Server {
             let key = edit.key.clone();
             let result = save(&commands, edit).await;
             mailbox.post(Reply::Edited { key, result });
+        });
+    }
+
+    fn respond(&self, key: DraftKey, request_id: String, response: Response, mailbox: Mailbox) {
+        let commands = ThreadCommands::new(&self.connection);
+        self.runtime().spawn(async move {
+            let kind = response.kind();
+            let result = respond(&commands, &key.1, &request_id, response).await;
+            mailbox.post(Reply::Responded {
+                key,
+                request_id,
+                kind,
+                result,
+            });
+        });
+    }
+
+    fn decline(&self, key: DraftKey, request_ids: Vec<String>, mailbox: Mailbox) {
+        let commands = ThreadCommands::new(&self.connection);
+        self.runtime().spawn(async move {
+            let result = decline(&commands, &key.1, request_ids).await;
+            mailbox.post(Reply::Declined { key, result });
         });
     }
 

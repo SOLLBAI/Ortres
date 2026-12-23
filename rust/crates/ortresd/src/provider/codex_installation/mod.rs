@@ -375,6 +375,31 @@ pub type HttpClient = Arc<
     dyn Fn(String) -> BoxFuture<'static, Result<HttpClientResponse, HttpClientError>> + Send + Sync,
 >;
 
+/// The server's `FetchHttpClient`: `fetch`'s redirect limit and idle timeouts, and no proxy.
+/// Overall deadlines and size limits are applied by the callers of `HttpClient`.
+pub fn fetch_http_client() -> Result<HttpClient, reqwest::Error> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::limited(20))
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(300))
+        .no_proxy()
+        .build()?;
+    Ok(Arc::new(move |url| {
+        let request = client.get(url);
+        Box::pin(async move {
+            let transport = |error: reqwest::Error| HttpClientError::Transport(error.to_string());
+            let response = request.send().await.map_err(transport)?;
+            Ok(HttpClientResponse {
+                status: response.status().as_u16(),
+                body: response
+                    .bytes_stream()
+                    .map(move |chunk| chunk.map(|bytes| bytes.to_vec()).map_err(transport))
+                    .boxed(),
+            })
+        })
+    }))
+}
+
 pub type ValidateCodex = Arc<
     dyn Fn(CodexExecutable, String) -> BoxFuture<'static, Result<(), CodexInstallationError>>
         + Send
@@ -1479,5 +1504,81 @@ mod tests {
             "Could not start the Codex installation."
         );
         assert_eq!(wrapped.cause.as_deref(), Some("disk full"));
+    }
+
+    /// Answers one request per response on 127.0.0.1, then stops listening.
+    async fn local_server(responses: Vec<String>) -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            for response in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let read = socket.read(&mut buffer).await.unwrap();
+                    assert_ne!(read, 0);
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                socket.write_all(response.as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+            }
+        });
+        format!("http://{address}")
+    }
+
+    fn http_response(status: &str, headers: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[tokio::test]
+    async fn fetch_http_client_follows_redirects_and_streams_the_body() {
+        let origin = local_server(vec![
+            http_response("302 Found", "Location: /archive\r\n", ""),
+            http_response("200 OK", "", "archive bytes"),
+        ])
+        .await;
+
+        let response = fetch_http_client().unwrap()(format!("{origin}/release"))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status, 200);
+        assert_eq!(response.bytes().await.unwrap(), b"archive bytes");
+    }
+
+    #[tokio::test]
+    async fn fetch_http_client_reports_statuses_and_transport_failures() {
+        let http = fetch_http_client().unwrap();
+        let origin = local_server(vec![http_response("404 Not Found", "", "")]).await;
+        let missing = http(origin).await.unwrap();
+        assert_eq!(
+            missing.filter_status_ok().err(),
+            Some(HttpClientError::StatusCode(404))
+        );
+
+        // The body ends before the announced length.
+        let origin = local_server(vec![
+            "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabc".to_owned(),
+        ])
+        .await;
+        let truncated = http(origin).await.unwrap();
+        assert!(matches!(
+            truncated.bytes().await,
+            Err(HttpClientError::Transport(_))
+        ));
+
+        // The server has stopped listening.
+        let origin = local_server(Vec::new()).await;
+        tokio::task::yield_now().await;
+        assert!(matches!(
+            http(origin).await,
+            Err(HttpClientError::Transport(_))
+        ));
     }
 }

@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::images::{ATTACHMENT_SCHEME, Images, MARKDOWN_SCHEME};
 use super::labels::Line;
 use super::rows::{RowKey, RowKind, TimelineRow};
+use super::tool_detail::{Fetch, Fetched};
 use crate::i18n::I18n;
 use crate::views::clock::Clock;
 use crate::views::color;
@@ -25,7 +26,7 @@ const BUBBLE_SHARE: f32 = 0.8;
 const BUBBLE_RADIUS: u8 = 14;
 const BUBBLE_PADDING: [f32; 2] = [12.0, 8.0];
 const IMAGE_SIZE: [f32; 2] = [320.0, 240.0];
-const SMALL_TEXT: f32 = 12.5;
+pub(super) const SMALL_TEXT: f32 = 12.5;
 const TIME_TEXT: f32 = 12.0;
 const TIME_HEIGHT: f32 = 18.0;
 
@@ -48,6 +49,13 @@ pub struct Painter<'a> {
     pub asked_work: Vec<Arc<str>>,
     /// The fold the reader clicked.
     pub toggled: Option<(RowKey, Fold)>,
+    /// What the server sent of opened steps.
+    pub fetched: &'a HashMap<Fetch, Fetched>,
+    pub asked_details: Vec<Fetch>,
+    /// The row the reader clicked to open or close, and its name among the open ones.
+    pub toggled_step: Option<(RowKey, String)>,
+    /// The thread the reader clicked to go to.
+    pub opened_thread: Option<String>,
 }
 
 /// The text sizes and colors of messages, for everything drawn in `ui`.
@@ -110,18 +118,22 @@ impl Painter<'_> {
                     self.time(ui, row, Align::Min);
                 }
                 RowKind::Line(line) => self.line(ui, line),
+                RowKind::Group(group) => self.tool_group(ui, &row.key, group),
+                RowKind::Step(step) => self.step(ui, &row.key, step),
+                RowKind::Agents(group) => self.agent_group(ui, &row.key, group),
+                RowKind::Agent(agent) => self.agent(ui, agent),
                 RowKind::MoreWork { count } => self.more_work(ui, &row.key.item, *count),
             }
         });
     }
 
-    fn small(&self, text: impl Into<String>) -> RichText {
+    pub(super) fn small(&self, text: impl Into<String>) -> RichText {
         RichText::new(text)
             .size(SMALL_TEXT)
             .color(color(self.tokens.muted))
     }
 
-    fn markdown(&mut self, ui: &mut Ui, text: &str) {
+    pub(super) fn markdown(&mut self, ui: &mut Ui, text: &str) {
         CommonMarkViewer::new()
             .default_implicit_uri_scheme(MARKDOWN_SCHEME)
             .table_column_spacing(12.0)

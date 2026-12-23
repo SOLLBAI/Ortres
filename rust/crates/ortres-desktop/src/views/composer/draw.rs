@@ -16,18 +16,18 @@ use crate::views::{ViewContext, color};
 
 /// `max-h-52`
 const EDITOR_MAX_HEIGHT: f32 = 208.0;
-const BUTTON: f32 = 28.0;
+pub(super) const BUTTON: f32 = 28.0;
 const TILE: f32 = 48.0;
 const PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands";
 
 #[derive(Clone, Copy)]
-enum Icon {
+pub(super) enum Icon {
     Send,
     Stop,
 }
 
 /// A round button drawn from lines, so it needs no icon font.
-fn round_button(
+pub(super) fn round_button(
     ui: &mut Ui,
     id: &str,
     icon: Icon,
@@ -97,7 +97,8 @@ impl Composer {
         backend: Option<&dyn Backend>,
     ) {
         self.draw_queue(ui, cx, backend);
-        // The queue may have put another draft in the box.
+        self.draw_requests(ui, cx, backend);
+        // Either may have put another draft in the box.
         let key = &self.active_key();
         self.draw_notice(ui, cx, key);
         self.draw_fresh_session(ui, cx, key);
@@ -257,8 +258,10 @@ impl Composer {
         let in_list = self
             .list_edit(ui.ctx(), key, super::list_indent_for_tab)
             .is_some();
+        let enabled = !self.box_is_disabled();
+        let placeholder = self.request_placeholder().unwrap_or(PLACEHOLDER);
         let draft = self.drafts.entry(key.clone()).or_default();
-        let hint = RichText::new(cx.i18n.t(PLACEHOLDER)).color(color(cx.tokens.muted));
+        let hint = RichText::new(cx.i18n.t(placeholder)).color(color(cx.tokens.muted));
         // A blinking caret would repaint an idle window twice a second.
         ui.visuals_mut().text_cursor.blink = false;
         let output = ScrollArea::vertical()
@@ -268,6 +271,7 @@ impl Composer {
             .show(ui, |ui| {
                 let edit = TextEdit::multiline(&mut draft.text)
                     .id(id)
+                    .interactive(enabled)
                     .hint_text(hint)
                     .frame(Frame::NONE)
                     .margin(Margin::ZERO)
@@ -296,10 +300,14 @@ impl Composer {
         key: &DraftKey,
         backend: Option<&dyn Backend>,
     ) {
+        if self.draw_question_actions(ui, cx, backend) {
+            return;
+        }
         let info = self.info();
         let draft = self.drafts.get(key);
         let blank = draft.is_none_or(super::draft::Draft::is_blank);
-        let sending = draft.is_some_and(|draft| draft.sending.is_some());
+        let sending =
+            draft.is_some_and(|draft| draft.sending.is_some()) || self.is_redirecting(key);
         let held = draft.is_some_and(|draft| draft.held_send.is_some());
         let stopping = self.stopping.as_ref();
         let stopping = stopping.is_some_and(|stopping| stopping.key == self.thread_key());

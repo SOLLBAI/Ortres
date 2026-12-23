@@ -1,0 +1,9 @@
+{"name":"every-version","method":"server.uninstallAcpRegistryManagedBinary","payload":{"agentId":"example-agent"},"exit":{"ok":{"agentId":"example-agent","removed":true}}}
+{"name":"again","method":"server.uninstallAcpRegistryManagedBinary","payload":{"agentId":"example-agent"},"exit":{"ok":{"agentId":"example-agent","removed":false}}}
+{"name":"keeps-packages","method":"server.uninstallAcpRegistryManagedBinary","payload":{"agentId":"with-packages"},"exit":{"ok":{"agentId":"with-packages","removed":true}}}
+{"name":"only-packages-left","method":"server.uninstallAcpRegistryManagedBinary","payload":{"agentId":"with-packages"},"exit":{"ok":{"agentId":"with-packages","removed":false}}}
+{"name":"other-folder-names","method":"server.uninstallAcpRegistryManagedBinary","payload":{"agentId":"odd-names"},"exit":{"ok":{"agentId":"odd-names","removed":true}}}
+{"name":"empty-agent-folder","method":"server.uninstallAcpRegistryManagedBinary","payload":{"agentId":"empty-agent"},"exit":{"ok":{"agentId":"empty-agent","removed":false}}}
+{"name":"never-installed","method":"server.uninstallAcpRegistryManagedBinary","payload":{"agentId":"never-installed"},"exit":{"ok":{"agentId":"never-installed","removed":false}}}
+{"name":"in-use","method":"server.uninstallAcpRegistryManagedBinary","payload":{"agentId":"in-use"},"exit":{"ok":{"agentId":"in-use","removed":false}}}
+{"name":"file-in-place-of-a-version","method":"server.uninstallAcpRegistryManagedBinary","payload":{"agentId":"broken"},"exit":{"err":{"_tag":"AcpRegistryOperationError","reason":"install_failed","message":"Could not remove managed binaries for ACP Registry agent broken.","cause":{"name":"AcpRegistryError","message":"Could not remove managed binaries for ACP Registry agent broken.","cause":{"name":"PlatformError","message":"BadResource: FileSystem.readDirectory (<root>/tools/broken/1.2.3)","cause":{"name":"Error","message":"ENOTDIR: not a directory, scandir '<root>/tools/broken/1.2.3'"}}}}}}

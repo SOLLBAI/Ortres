@@ -5,6 +5,10 @@
 //! generated `ortres-types` has no shared protocol enum yet. `InferenceGatewayCredential`
 //! is the type already ported in `server_mcp_session.rs`.
 
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+
 use crate::server_mcp_session::InferenceGatewayCredential;
 
 /// `InferenceApiProtocol`: request protocols a server serves under its base URL, as T3's
@@ -72,20 +76,60 @@ pub struct ManagedServerCredential {
     pub credential: InferenceGatewayCredential,
 }
 
+type Revoke = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
+
+/// Stands in for the `Scope` a background credential lives in: the credential is revoked when
+/// this is released or dropped. A drop outside a tokio runtime cannot revoke it.
+pub struct CredentialLease(Option<Revoke>);
+
+impl CredentialLease {
+    pub fn new(revoke: impl FnOnce() -> BoxFuture<'static, ()> + Send + 'static) -> Self {
+        Self(Some(Box::new(revoke)))
+    }
+
+    /// Revokes now and waits. Cancelling the caller does not cancel the revocation.
+    pub async fn release(mut self) {
+        if let Some(revoke) = self.0.take() {
+            let _ = tokio::spawn(revoke()).await;
+        }
+    }
+}
+
+impl Drop for CredentialLease {
+    fn drop(&mut self) {
+        if let Some(revoke) = self.0.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(revoke());
+        }
+    }
+}
+
+/// `backgroundCredential`: the credential and the lease that keeps it valid.
+pub type BackgroundCredentialFn = Arc<
+    dyn Fn(
+            &str,
+            InferenceApiProtocol,
+        ) -> BoxFuture<'static, Option<(ManagedServerCredential, CredentialLease)>>
+        + Send
+        + Sync,
+>;
+
 /// `threadOf` callback passed to `attributeSessions`.
 pub type ThreadOf = dyn Fn(&str) -> Option<String> + Sync;
 
 /// `InferenceGatewayAccess`: how harnesses reach a linked inference server through T3's
 /// gateway. Each method asks for the protocol it speaks. The Effect `Scope` requirement of
-/// the credential and attribution methods is the caller's to discharge when wiring this in.
+/// the instance credential and attribution methods is the caller's to discharge when wiring
+/// this in.
 #[derive(Clone)]
 pub struct InferenceGatewayAccess {
     /// Undefined when the instance is not linked to a server.
     pub resolve: fn(&str, InferenceApiProtocol) -> Option<ManagedServerResolution>,
     /// Undefined unless the linked server is enabled, ready, and serves the protocol.
     pub managed_server: fn(&str, InferenceApiProtocol) -> Option<ManagedInferenceServer>,
-    /// A short-lived credential for the instance's managed server, revoked with the scope.
-    pub background_credential: fn(&str, InferenceApiProtocol) -> Option<ManagedServerCredential>,
+    /// A short-lived credential for the instance's managed server, revoked with its lease.
+    pub background_credential: BackgroundCredentialFn,
     /// For a harness process that serves many threads: attributed to the instance, counted
     /// as chat, and valid until the scope (the process) closes.
     pub instance_credential: fn(&str, InferenceApiProtocol) -> Option<ManagedServerCredential>,
@@ -97,6 +141,8 @@ pub struct InferenceGatewayAccess {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     fn server() -> ManagedInferenceServer {
@@ -163,7 +209,12 @@ mod tests {
         InferenceGatewayAccess {
             resolve,
             managed_server,
-            background_credential: credential,
+            background_credential: Arc::new(|instance_id, protocol| {
+                let held = credential(instance_id, protocol);
+                Box::pin(async move {
+                    held.map(|held| (held, CredentialLease::new(|| Box::pin(async {}))))
+                })
+            }),
             instance_credential: credential,
             attribute_sessions: attribute,
         }
@@ -208,11 +259,46 @@ mod tests {
         );
     }
 
+    fn counting_lease(revoked: &Arc<AtomicUsize>) -> CredentialLease {
+        let revoked = Arc::clone(revoked);
+        CredentialLease::new(move || {
+            Box::pin(async move {
+                revoked.fetch_add(1, Ordering::SeqCst);
+            })
+        })
+    }
+
+    #[tokio::test]
+    async fn releasing_a_lease_revokes_once_and_waits() {
+        let revoked = Arc::new(AtomicUsize::new(0));
+        counting_lease(&revoked).release().await;
+        assert_eq!(revoked.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn dropping_a_lease_revokes() {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        drop(CredentialLease::new(move || {
+            Box::pin(async move {
+                let _ = sender.send(());
+            })
+        }));
+        receiver.await.expect("revoked");
+    }
+
     #[test]
-    fn credentials_carry_the_server_and_token() {
+    fn dropping_a_lease_outside_a_runtime_does_not_panic() {
+        let revoked = Arc::new(AtomicUsize::new(0));
+        drop(counting_lease(&revoked));
+        assert_eq!(revoked.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn credentials_carry_the_server_and_token() {
         let access = access();
-        let managed =
+        let (managed, _lease) =
             (access.background_credential)("linked", InferenceApiProtocol::ChatCompletions)
+                .await
                 .expect("background credential");
         assert_eq!(managed.server.server_id, "srv-1");
         assert_eq!(managed.credential.token, "token-1");
@@ -224,9 +310,10 @@ mod tests {
             (access.instance_credential)("linked", InferenceApiProtocol::ChatCompletions)
                 .expect("instance credential");
         assert_eq!(instance, managed);
-        assert_eq!(
-            (access.background_credential)("local", InferenceApiProtocol::ChatCompletions),
-            None
+        assert!(
+            (access.background_credential)("local", InferenceApiProtocol::ChatCompletions)
+                .await
+                .is_none()
         );
     }
 

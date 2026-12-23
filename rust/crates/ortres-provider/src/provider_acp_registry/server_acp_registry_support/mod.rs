@@ -6,10 +6,9 @@
 //!
 //! The declared shell dependencies are not used in lines 1-301
 //! (`mergePathEntries`/`resolveSpawnCommand` are called from line 302+),
-//! so this part needs no shell port. `ortres-provider` has no `regex` or
-//! `url` dependency and `Cargo.toml` is outside this issue's allowed
-//! files, so the bounded validators and the `HttpsUrl` check are small
-//! hand-written scanners with the TS pattern semantics. Contract error
+//! so this part needs no shell port. `ortres-provider` has no `regex`
+//! dependency, so the bounded validators are small hand-written scanners
+//! with the TS pattern semantics. Contract error
 //! types are not generated into `ortres-types`, so `AcpRegistryError`
 //! carries the reason as the exact wire literal string.
 
@@ -50,8 +49,9 @@ pub const PACKAGE_INSTALL_TIMEOUT: &str = "20 minutes";
 /// `PACKAGE_QUERY_TIMEOUT` (line 80).
 pub const PACKAGE_QUERY_TIMEOUT: &str = "30 seconds";
 
+/// JavaScript's `length`, which `Schema.isMaxLength` counts.
 fn char_len(value: &str) -> usize {
-    value.chars().count()
+    value.encode_utf16().count()
 }
 
 fn is_ascii_alnum_lower_or_digit(ch: char) -> bool {
@@ -73,7 +73,7 @@ pub fn is_bounded_agent_id(value: &str) -> bool {
 
 /// `TrimmedNonEmptyString` (contracts): trimmed, non-empty. Returns the trimmed value.
 pub fn trimmed_non_empty(value: &str) -> Option<String> {
-    let trimmed = value.trim();
+    let trimmed = ortres_shared::js_text::js_trim(value);
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
@@ -258,47 +258,43 @@ impl HttpsUrlError {
 }
 
 /// `HttpsUrl`: max 2048, `new URL` parse, https protocol, no credentials.
-/// Minimal absolute-URL check replaces the `url` crate (not a dependency of
-/// ortres-provider): scheme `https`, host present, no userinfo before `@`.
 pub fn https_url(value: &str) -> Result<String, HttpsUrlError> {
     if char_len(value) > 2_048 {
         return Err(HttpsUrlError::Invalid);
     }
-    let Some(rest) = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("HTTPS://"))
-    else {
-        // Distinguish "valid URL but wrong scheme/credentials" from garbage
-        // the way `new URL` + protocol check does.
-        if value.contains("://") {
-            return Err(HttpsUrlError::NotHttps);
-        }
-        return Err(HttpsUrlError::Invalid);
-    };
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    if authority.is_empty() || authority.chars().any(char::is_whitespace) {
-        return Err(HttpsUrlError::Invalid);
-    }
-    if authority.contains('@') {
+    let url = reqwest::Url::parse(value).map_err(|_| HttpsUrlError::Invalid)?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some_and(|password| !password.is_empty())
+    {
         return Err(HttpsUrlError::NotHttps);
     }
-    let host = authority
-        .strip_prefix('[')
-        .and_then(|h| h.split(']').next())
-        .unwrap_or_else(|| authority.split(':').next().unwrap_or(authority));
-    if host.is_empty() {
-        return Err(HttpsUrlError::Invalid);
-    }
     Ok(value.to_owned())
+}
+
+/// `Schema.optionalKey`: the key may be missing, but a null is refused.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 /// `AcpRegistryPackageDistributionFields` (lines 135-138).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcpRegistryPackageDistributionFields {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub args: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub env: Option<HashMap<String, String>>,
 }
 
@@ -350,11 +346,23 @@ impl AcpRegistryUvxDistribution {
 pub struct AcpRegistryBinaryTarget {
     pub archive: String,
     pub cmd: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub args: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub env: Option<HashMap<String, String>>,
 }
 
@@ -382,11 +390,23 @@ impl AcpRegistryBinaryTarget {
 /// `AcpRegistryAgent.distribution` (lines 166-170).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcpRegistryDistribution {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub binary: Option<HashMap<String, AcpRegistryBinaryTarget>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub npx: Option<AcpRegistryNpxDistribution>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub uvx: Option<AcpRegistryUvxDistribution>,
 }
 
@@ -397,30 +417,47 @@ pub struct AcpRegistryAgent {
     pub name: String,
     pub version: String,
     pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub authors: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub license: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub website: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub repository: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub icon: Option<String>,
     pub distribution: AcpRegistryDistribution,
 }
 
 impl AcpRegistryAgent {
     pub fn decode(value: &serde_json::Value) -> Option<Self> {
-        let raw: serde_json::Value = value.clone();
-        let agent: Self = serde_json::from_value(raw.clone()).ok()?;
-        if !is_bounded_agent_id(&agent.id)
-            || bounded_name(&agent.name).is_none()
-            || bounded_version(&agent.version).is_none()
-            || !is_bounded_description(&agent.description)
-        {
+        let mut agent: Self = serde_json::from_value(value.clone()).ok()?;
+        if !is_bounded_agent_id(&agent.id) || !is_bounded_description(&agent.description) {
             return None;
         }
+        agent.name = bounded_name(&agent.name)?;
+        agent.version = bounded_version(&agent.version)?;
         if agent
             .authors
             .as_ref()
@@ -554,7 +591,7 @@ impl AcpRegistryPackageInstallReceipt {
 
 /// `ACP_REGISTRY_MAX_AGENTS` envelope cap is a contracts constant; the
 /// envelope accepts unknown agents here and counts-checked by callers.
-pub const ACP_REGISTRY_MAX_AGENTS: usize = 200;
+pub const ACP_REGISTRY_MAX_AGENTS: usize = 512;
 
 /// `AcpRegistryIndexEnvelope` (lines 193-196): version + raw agents (capped).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -755,6 +792,33 @@ pub fn package_manager_for(distribution: &str) -> Option<&'static str> {
     }
 }
 
+/// `normalizeRegistryCommandPath`: the segments of a relative path that stays inside its root.
+pub fn normalize_registry_command_path(command: &str) -> Option<Vec<String>> {
+    let trimmed = command.trim();
+    let normalized = trimmed.replace('\\', "/");
+    let normalized = normalized
+        .strip_prefix("./")
+        .map(str::to_string)
+        .unwrap_or(normalized);
+    let segments: Vec<String> = normalized
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_string)
+        .collect();
+    if segments.is_empty()
+        || normalized.starts_with('/')
+        || (normalized.len() >= 2
+            && normalized.as_bytes()[0].is_ascii_alphabetic()
+            && normalized.as_bytes()[1] == b':')
+        || segments
+            .iter()
+            .any(|segment| segment == "." || segment == "..")
+    {
+        return None;
+    }
+    Some(segments)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -825,6 +889,8 @@ mod tests {
         );
         assert_eq!(https_url("not a url").unwrap_err(), HttpsUrlError::Invalid);
         assert_eq!(https_url("").unwrap_err(), HttpsUrlError::Invalid);
+        assert_eq!(https_url("https://").unwrap_err(), HttpsUrlError::Invalid);
+        assert!(https_url("HtTpS://example.com").is_ok());
         assert_eq!(
             HttpsUrlError::Invalid.message(),
             "ACP Registry URLs must be valid absolute URLs."
@@ -862,6 +928,36 @@ mod tests {
             AcpRegistryPackageInstallReceipt::decode_json(&receipt.encode_json()).expect("receipt");
         assert_eq!(decoded, receipt);
         assert!(AcpRegistryPackageInstallReceipt::decode_json(r#"{"agentId":"x"}"#).is_none());
+    }
+
+    #[test]
+    fn agent_decode_trims_text_and_refuses_null_keys() {
+        let agent = serde_json::json!({
+            "id": "a", "name": " A ", "version": " 1.0.0 ", "description": " d ", "distribution": {}
+        });
+        let decoded = decode_registry_agent(&agent).expect("agent");
+        assert_eq!(
+            (&*decoded.name, &*decoded.version, &*decoded.description),
+            ("A", "1.0.0", " d ")
+        );
+        for key in ["authors", "license", "website", "repository", "icon"] {
+            let mut with_null = agent.clone();
+            with_null[key] = serde_json::Value::Null;
+            assert!(decode_registry_agent(&with_null).is_none(), "{key}");
+        }
+        for key in ["binary", "npx", "uvx"] {
+            let mut with_null = agent.clone();
+            with_null["distribution"][key] = serde_json::Value::Null;
+            assert!(decode_registry_agent(&with_null).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn an_index_may_hold_as_many_agents_as_the_contract_allows() {
+        let index =
+            |count: usize| serde_json::json!({ "version": "1.0.0", "agents": vec![0; count] });
+        assert!(decode_registry_index_envelope(&index(512)).is_some());
+        assert!(decode_registry_index_envelope(&index(513)).is_none());
     }
 
     #[test]

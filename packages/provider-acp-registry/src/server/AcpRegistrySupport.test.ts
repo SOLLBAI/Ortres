@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
@@ -1458,6 +1459,39 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  it.effect("inspects the index ortresd downloaded once told to reload it", () => {
+    const agent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-reload-",
+      });
+      const cacheFile = `${cacheDir}/acp-registry/registry.json`;
+      yield* fileSystem.makeDirectory(`${cacheDir}/acp-registry`, { recursive: true });
+      yield* fileSystem.writeFileString(cacheFile, makeRegistry(agent));
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      }).pipe(
+        Effect.provideService(SpawnExecutableResolution, async (command) =>
+          command === "npm" ? "/bin/npm" : undefined,
+        ),
+      );
+      expect(yield* resolver.inspect(settings())).toMatchObject({ version: "1.2.3" });
+      yield* fileSystem.writeFileString(cacheFile, makeRegistry({ ...agent, version: "2.0.0" }));
+
+      const host = { platform: "linux", architecture: "x64", packageManagers: ["npm"] };
+      expect(yield* resolver.searchHost({ reloadIndex: false })).toEqual(host);
+      expect(yield* resolver.inspect(settings())).toMatchObject({ version: "1.2.3" });
+      expect(yield* resolver.searchHost({ reloadIndex: true })).toEqual(host);
+      expect(yield* resolver.inspect(settings())).toMatchObject({ version: "2.0.0" });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerResolver(() => Effect.die("unexpected HTTP request"))),
+    );
+  });
+
   it.effect("discards registry agents with blank names or unsafe versions", () => {
     const distribution = {
       binary: {
@@ -2197,11 +2231,14 @@ describe("AcpRegistrySupport", () => {
       });
 
       yield* resolver.prepare({ agentId: agent.id });
+      const lease = resolver.whileUninstallable(agent.id, () => Effect.succeed("ran"));
+      expect(yield* lease).toEqual(Option.none());
       expect(yield* resolver.uninstallManagedBinary({ agentId: agent.id })).toEqual({
         agentId: agent.id,
         removed: false,
       });
       expect(yield* resolver.inspect(settings())).toMatchObject({ status: "ready" });
+      expect(yield* lease).toEqual(Option.some("ran"));
       expect(yield* resolver.uninstallManagedBinary({ agentId: agent.id })).toEqual({
         agentId: agent.id,
         removed: true,

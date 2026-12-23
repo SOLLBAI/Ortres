@@ -175,6 +175,58 @@ impl EditQueued {
     }
 }
 
+/// What the user decided or answered. The server closes the request it belongs to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RequestResponse {
+    /// `respondToThreadApproval`; the decision is a `ProviderApprovalDecision`.
+    Approval {
+        decision: String,
+        feedback: Option<String>,
+    },
+    /// `respondToThreadUserInput`, both by question id. The attachments are
+    /// [`ChatAttachment::encode`]d.
+    Answers {
+        answers: Map<String, Value>,
+        attachments: Map<String, Value>,
+    },
+    /// `dismissThreadUserInput`: closes a question without an answer.
+    Dismiss,
+}
+
+impl RequestResponse {
+    fn command(self, command_id: &str, thread_id: &str, request_id: &str) -> Value {
+        let kind = match self {
+            Self::Dismiss => "thread.user-input.dismiss",
+            _ => "runtime-request.respond",
+        };
+        let mut command = json!({
+            "type": kind,
+            "commandId": command_id,
+            "threadId": thread_id,
+            "requestId": request_id,
+        });
+        match self {
+            Self::Approval { decision, feedback } => {
+                command["decision"] = json!(decision);
+                if let Some(feedback) = feedback {
+                    command["feedback"] = json!(feedback);
+                }
+            }
+            Self::Answers {
+                answers,
+                attachments,
+            } => {
+                command["answers"] = Value::Object(answers);
+                if !attachments.is_empty() {
+                    command["attachmentsByQuestionId"] = Value::Object(attachments);
+                }
+            }
+            Self::Dismiss => {}
+        }
+        command
+    }
+}
+
 fn queued_command(action: &QueuedAction, command_id: &str, thread_id: &str, run_id: &str) -> Value {
     let mut command = match action {
         QueuedAction::Start => json!({"type": "queued-run.start", "runId": run_id}),
@@ -259,6 +311,16 @@ impl ThreadCommands {
 
     pub async fn edit_queued(&self, edit: EditQueued) -> Result<(), CommandError> {
         self.dispatch(edit.command(&uuid_v4()?)).await
+    }
+
+    pub async fn respond(
+        &self,
+        thread_id: &str,
+        request_id: &str,
+        response: RequestResponse,
+    ) -> Result<(), CommandError> {
+        let command = response.command(&uuid_v4()?, thread_id, request_id);
+        self.dispatch(command).await
     }
 
     /// The socket can close after the server accepted a command but before it answered. The
@@ -492,6 +554,44 @@ mod tests {
             json!({"type": "queued-run.edit", "commandId": "c", "threadId": "t", "runId": "r",
                 "text": "new", "attachments": [{"id": "a"}],
                 "context": {"version": 1, "records": []}})
+        );
+    }
+
+    #[test]
+    fn encodes_decisions_and_answers() {
+        let command = |response: RequestResponse| response.command("c", "t", "q");
+        let approval = |feedback| {
+            command(RequestResponse::Approval {
+                decision: "decline".to_owned(),
+                feedback,
+            })
+        };
+        assert_eq!(
+            approval(None),
+            json!({"type": "runtime-request.respond", "commandId": "c", "threadId": "t",
+                "requestId": "q", "decision": "decline"})
+        );
+        assert_eq!(approval(Some("safer".to_owned()))["feedback"], "safer");
+        let map = |value: Value| value.as_object().cloned().unwrap();
+        let answers = |attachments| {
+            command(RequestResponse::Answers {
+                answers: map(json!({"scope": ["a", "b"], "why": "vì"})),
+                attachments: map(attachments),
+            })
+        };
+        assert_eq!(
+            answers(json!({})),
+            json!({"type": "runtime-request.respond", "commandId": "c", "threadId": "t",
+                "requestId": "q", "answers": {"scope": ["a", "b"], "why": "vì"}})
+        );
+        assert_eq!(
+            answers(json!({"why": [{"id": "f"}]}))["attachmentsByQuestionId"],
+            json!({"why": [{"id": "f"}]})
+        );
+        assert_eq!(
+            command(RequestResponse::Dismiss),
+            json!({"type": "thread.user-input.dismiss", "commandId": "c", "threadId": "t",
+                "requestId": "q"})
         );
     }
 

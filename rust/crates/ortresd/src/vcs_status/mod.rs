@@ -6,6 +6,7 @@ pub mod caches;
 pub mod local;
 pub mod owner;
 pub mod remote;
+pub mod review_diff_preview;
 
 use crate::vcs_branch::VcsState;
 use ortres_protocol::Failure;

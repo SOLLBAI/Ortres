@@ -13,14 +13,16 @@ use ortres_client::delayed_status::{
     DelayedStatusInput, DelayedStatusState, delayed_status_deadline, shown_delayed_status,
     step_delayed_status,
 };
-use ortres_client::store::{HistoryMeta, ThreadState, ThreadStatus};
+use ortres_client::store::{HistoryMeta, Row, ThreadState, ThreadStatus};
 use ortres_client::timeline::ToolCallVisibility;
 use ortres_shared::markdown_file_links::{FilePosition, resolve_markdown_file_link};
 
 use super::draw::{Painter, WorkLoad, apply_style};
 use super::images::Images;
 use super::list::{Anchor, Jump, List};
-use super::rows::Rows;
+use super::rows::{RowKey, Rows};
+use super::tool_detail::{Fetch, Fetched};
+use super::tool_groups::entry_key;
 use crate::i18n::I18n;
 use crate::views::clock::Clock;
 use crate::views::color;
@@ -32,6 +34,9 @@ const LEAD_ROW_HEIGHT: f32 = 28.0;
 pub type Problem = Arc<Mutex<Option<String>>>;
 
 pub type WorkLoads = Arc<Mutex<HashMap<Arc<str>, WorkLoad>>>;
+
+/// What the server sent of the steps the reader opened.
+pub type Details = Arc<Mutex<HashMap<Fetch, Fetched>>>;
 
 pub fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
@@ -47,6 +52,8 @@ pub struct Surroundings<'a> {
     pub now_ms: i64,
     /// The folder links in messages start from.
     pub workspace: Option<&'a str>,
+    /// The threads the server has.
+    pub threads: Option<&'a Arc<Vec<Row>>>,
     /// Why the server cannot be reached.
     pub unreachable: Option<&'a str>,
 }
@@ -57,6 +64,9 @@ pub struct Asked {
     pub earlier: bool,
     pub work: Vec<Arc<str>>,
     pub file: Option<FilePosition>,
+    pub details: Vec<Fetch>,
+    /// The thread to go to.
+    pub thread: Option<String>,
 }
 
 /// `ThreadSyncPhase`
@@ -103,6 +113,7 @@ pub struct Body {
     pub(super) list: List,
     sync: Option<DelayedStatusState<SyncPhase>>,
     work: WorkLoads,
+    details: Details,
     /// Why a link did not open, shown until the next click.
     problem: Problem,
 }
@@ -145,6 +156,10 @@ impl Body {
         Arc::clone(&self.work)
     }
 
+    pub fn details(&self) -> Details {
+        Arc::clone(&self.details)
+    }
+
     pub fn show(&mut self, ui: &mut Ui, state: &ThreadState, around: Surroundings<'_>) -> Asked {
         let Surroundings {
             tokens,
@@ -155,6 +170,7 @@ impl Body {
             clock,
             now_ms,
             workspace,
+            threads,
             unreachable,
         } = around;
         if state.status == ThreadStatus::Deleted {
@@ -170,7 +186,8 @@ impl Body {
             );
             return Asked::default();
         };
-        if self.rows.sync(projection, visibility, i18n) {
+        self.rows.follow_threads(threads);
+        if self.rows.sync(projection, visibility, workspace, i18n) {
             self.list.rows_changed();
         }
         let history = &state.history;
@@ -185,6 +202,7 @@ impl Body {
             let area = ui.available_rect_before_wrap();
             let links_before = ui.output(|output| output.commands.len());
             let work = lock(&self.work).clone();
+            let fetched = lock(&self.details).clone();
             let mut painter = Painter {
                 tokens,
                 i18n,
@@ -195,6 +213,10 @@ impl Body {
                 now_ms,
                 asked_work: Vec::new(),
                 toggled: None,
+                fetched: &fetched,
+                asked_details: Vec::new(),
+                toggled_step: None,
+                opened_thread: None,
             };
             self.read_keys(ui);
             let list = &mut self.list;
@@ -212,6 +234,15 @@ impl Body {
                 })
                 .inner;
             asked.work = painter.asked_work;
+            asked.details = painter.asked_details;
+            asked.thread = painter.opened_thread;
+            if let Some((key, name)) = painter.toggled_step {
+                // What a closed step loaded is let go of, and one that failed can be tried again.
+                lock(&self.details).retain(|fetch, _| entry_key(&fetch.item) != name);
+                self.rows.toggle(&name);
+                self.keep_in_place(key);
+                ui.ctx().request_repaint();
+            }
             if let Some((key, fold)) = painter.toggled {
                 if !fold.expanded {
                     let loads = lock(&self.work);
@@ -221,12 +252,7 @@ impl Body {
                         .extend(fold.deferred.iter().filter(unasked).cloned());
                 }
                 self.rows.toggle(&fold.key);
-                // The end of a turn that still works stays in view.
-                let index = self.rows.position(&key, 0);
-                if let Some(index) = index.filter(|_| !(self.list.follow && self.rows.is_working()))
-                {
-                    self.list.hold(key, index);
-                }
+                self.keep_in_place(key);
                 ui.ctx().request_repaint();
             }
             asked.earlier |= shown.scrolled_up
@@ -241,6 +267,14 @@ impl Body {
         }
         self.status(ui, state, unreachable, tokens, i18n);
         asked
+    }
+
+    /// Holds the row the reader clicked, unless it is at the end of a turn that still works.
+    fn keep_in_place(&mut self, key: RowKey) {
+        let index = self.rows.position(&key, 0);
+        if let Some(index) = index.filter(|_| !(self.list.follow && self.rows.is_working())) {
+            self.list.hold(key, index);
+        }
     }
 
     /// Scrolls with the keyboard while no field has it.

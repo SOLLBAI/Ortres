@@ -11,7 +11,7 @@ use ortres_client::thread_commands::{CommandError, QueuedAction};
 use ortres_shared::composer_trigger::serialize_composer_file_link;
 use serde_json::json;
 
-use super::backend::EditSubmission;
+use super::backend::{EditSubmission, Response};
 use super::menu::{Catalog, Entry, ListTarget, NumberTarget, SearchTarget};
 use super::*;
 use crate::i18n::I18n;
@@ -31,6 +31,8 @@ pub struct FakeBackend {
     pub numbers: RefCell<Vec<(NumberTarget, Mailbox)>>,
     pub queued: RefCell<Vec<(String, QueuedAction, Mailbox)>>,
     pub edits: RefCell<Vec<(EditSubmission, Mailbox)>>,
+    pub responses: RefCell<Vec<(String, Response, Mailbox)>>,
+    pub declines: RefCell<Vec<(Vec<String>, Mailbox)>>,
     /// Work waits here while set.
     held_work: Option<RefCell<Vec<Work>>>,
 }
@@ -70,6 +72,13 @@ impl Backend for FakeBackend {
     }
     fn save_edit(&self, edit: EditSubmission, mailbox: Mailbox) {
         self.edits.borrow_mut().push((edit, mailbox));
+    }
+    fn respond(&self, _key: DraftKey, request_id: String, response: Response, mailbox: Mailbox) {
+        let mut responses = self.responses.borrow_mut();
+        responses.push((request_id, response, mailbox));
+    }
+    fn decline(&self, _key: DraftKey, request_ids: Vec<String>, mailbox: Mailbox) {
+        self.declines.borrow_mut().push((request_ids, mailbox));
     }
     fn run_blocking(&self, work: Work) {
         match &self.held_work {
@@ -165,6 +174,8 @@ impl Window {
                 numbers: RefCell::default(),
                 queued: RefCell::default(),
                 edits: RefCell::default(),
+                responses: RefCell::default(),
+                declines: RefCell::default(),
                 held_work: None,
             },
             screen: thread("a"),

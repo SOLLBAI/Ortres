@@ -1,0 +1,743 @@
+[
+  {
+    "name": "repository/git-grep/plain",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "needle",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/ignore-case",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "SQUARE",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/case-sensitive",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "Square",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/whole-word",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "square",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/whole-word-case-sensitive",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "square",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/whole-word-punctuation",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "-foo-",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/whole-word-beside-astral-letters",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "foo",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/whole-word-regex",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "ne+dles?",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": true,
+      "useRegex": true
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/regex",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "squ[a-z]+\\s=",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": true
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/regex-ignore-case",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "^EXPORT.*=",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": true
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/regex-non-ascii-range",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "ph.\";.+🚀",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": true
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/invalid-regex",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "needles(a",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": true
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/invalid-regex-case-sensitive",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "needles(a",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": true
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/invalid-regex-whole-word",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "foo(",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": true,
+      "useRegex": true
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/limit",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "needle",
+      "limit": 2,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/limit-is-the-count",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "Square",
+      "limit": 1,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/limit-whole-word",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "foo",
+      "limit": 1,
+      "caseSensitive": false,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/matches-per-file",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "dense",
+      "limit": 500,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/non-ascii",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "phê",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/non-ascii-ignore-case",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "cà PHÊ",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/emoji",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "🚀 n",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/combining-mark",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "cafe",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/punctuation",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "a.b",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/git-grep/nothing-found",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "absent",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "git-grep"
+  },
+  {
+    "name": "repository/fff/plain",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "needle",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/ignore-case",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "SQUARE",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/case-sensitive",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "Square",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/whole-word",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "square",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/whole-word-case-sensitive",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "square",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/whole-word-punctuation",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "-foo-",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/whole-word-beside-astral-letters",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "foo",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/whole-word-regex",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "ne+dles?",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": true,
+      "useRegex": true
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/regex",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "squ[a-z]+\\s=",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": true
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/regex-ignore-case",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "^EXPORT.*=",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": true
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/regex-non-ascii-range",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "ph.\";.+🚀",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": true
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/invalid-regex",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "needles(a",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": true
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/invalid-regex-case-sensitive",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "needles(a",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": true
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/invalid-regex-whole-word",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "foo(",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": true,
+      "useRegex": true
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/limit",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "needle",
+      "limit": 2,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/limit-is-the-count",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "Square",
+      "limit": 1,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/limit-whole-word",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "foo",
+      "limit": 1,
+      "caseSensitive": false,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/matches-per-file",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "dense",
+      "limit": 500,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/non-ascii",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "phê",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/non-ascii-ignore-case",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "cà PHÊ",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/emoji",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "🚀 n",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/combining-mark",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "cafe",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/punctuation",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "a.b",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "repository/fff/nothing-found",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/repository",
+      "query": "absent",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "folder/fff/plain",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/folder",
+      "query": "needle",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "folder/fff/case-sensitive",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/folder",
+      "query": "Square",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "folder/fff/whole-word",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/folder",
+      "query": "square",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": true,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "folder/fff/regex",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/folder",
+      "query": "squ[a-z]+\\s=",
+      "limit": 100,
+      "caseSensitive": true,
+      "wholeWord": false,
+      "useRegex": true
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "folder/fff/invalid-regex",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/folder",
+      "query": "needles(a",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": true
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "folder/fff/limit",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/folder",
+      "query": "needle",
+      "limit": 2,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "folder/fff/non-ascii-ignore-case",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/folder",
+      "query": "cà PHÊ",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "fff"
+  },
+  {
+    "name": "missing/none/plain",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/missing",
+      "query": "needle",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "none"
+  },
+  {
+    "name": "a-file.txt/none/plain",
+    "method": "projects.searchContents",
+    "payload": {
+      "cwd": "<root>/a-file.txt",
+      "query": "needle",
+      "limit": 100,
+      "caseSensitive": false,
+      "wholeWord": false,
+      "useRegex": false
+    },
+    "engine": "none"
+  }
+]
