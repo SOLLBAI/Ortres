@@ -11,6 +11,7 @@ pub mod deferred_command_message;
 pub mod delegated_task_message;
 pub mod dispatch_mode_limit;
 pub mod effect_outbox;
+pub mod effect_worker;
 pub mod event_sink;
 pub mod event_store;
 pub mod event_store_sql;
