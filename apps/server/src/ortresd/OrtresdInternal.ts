@@ -15,6 +15,8 @@ import {
   ServerLifecycleReadyPayload,
   ServerLifecycleWelcomePayload,
   ProjectId,
+  OrchestrationV2StoredEvent,
+  ThreadId,
   TaskAssignmentInput,
   TaskClaimInput,
   TaskConfirmInput,
@@ -104,6 +106,10 @@ const taskWrite = { success: TaskMutationResult, error: TaskError } as const;
  */
 export class OrtresdInternalRpcs extends RpcGroup.make(
   Rpc.make("internal.ping", { success: Schema.Literal("pong") }),
+  Rpc.make("internal.orchestration.replayThread", {
+    payload: { threadId: ThreadId, afterSequence: Schema.Int, throughSequence: Schema.Int },
+    success: Schema.NullOr(Schema.Array(OrchestrationV2StoredEvent)),
+  }),
   Rpc.make("internal.ticks", {
     payload: { count: Schema.Int },
     success: Schema.Int,

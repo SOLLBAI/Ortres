@@ -672,6 +672,7 @@ struct Prepared {
     vcs: Arc<vcs_branch::VcsState>,
     lifecycle: server_lifecycle_events::ServerLifecycleEvents,
     tables: Arc<owned_tables::OwnedTables>,
+    read_store: Arc<std::sync::OnceLock<Arc<db::Store>>>,
     servers: tokio::task::JoinSet<std::io::Result<()>>,
 }
 
@@ -687,6 +688,7 @@ async fn prepare() -> anyhow::Result<Prepared> {
     let vcs = Arc::new(vcs_branch::VcsState::default());
     let lifecycle = server_lifecycle_events::layer();
     let tables = Arc::<owned_tables::OwnedTables>::default();
+    let read_store = Arc::new(std::sync::OnceLock::new());
     let mut servers = tokio::task::JoinSet::new();
     servers.spawn(internal::serve(
         ortresd_listener,
@@ -694,6 +696,7 @@ async fn prepare() -> anyhow::Result<Prepared> {
         vcs.clone(),
         lifecycle.clone(),
         tables.clone(),
+        read_store.clone(),
     ));
     Ok(Prepared {
         internal_port,
@@ -702,6 +705,7 @@ async fn prepare() -> anyhow::Result<Prepared> {
         vcs,
         lifecycle,
         tables,
+        read_store,
         servers,
     })
 }
@@ -788,6 +792,15 @@ async fn serve(
     prepared
         .tables
         .set_location(listen.db_path.clone().into(), listen.migration_head);
+    let db = prepared
+        .read_store
+        .get_or_init(|| {
+            Arc::new(db::Store::new(
+                listen.db_path.clone().into(),
+                listen.migration_head,
+            ))
+        })
+        .clone();
     let state = Arc::new(AppState {
         upstream_port: prepared.internal_port,
         secret: prepared.secret.clone(),
@@ -803,10 +816,7 @@ async fn serve(
                 mtls_dir: listen.mtls_dir.clone().into(),
             },
         }),
-        db: Arc::new(db::Store::new(
-            listen.db_path.clone().into(),
-            listen.migration_head,
-        )),
+        db,
         git: Arc::new(listen.git_command.clone()),
         collation_ported,
         settings: Arc::new(agent_sessions::SettingsSource {

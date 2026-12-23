@@ -19,7 +19,7 @@ use futures::{FutureExt, SinkExt, StreamExt, future, stream};
 use ortres_protocol::{Failure, Router, ServerOptions, serve_connection};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::net::TcpListener;
 
 /// Where Node finds this listener; Node keeps its own code paths without it.
@@ -42,6 +42,9 @@ const REFRESH_AFTER_CHECKOUT: &str = "internal.vcs.refreshAfterCheckout";
 const NODE_REQUESTS: &str = "internal.vcs.nodeRequests";
 const ANSWER: &str = "internal.vcs.answer";
 const LIFECYCLE_PUBLISH: &str = "internal.lifecycle.publish";
+const REPLAY_THREAD: &str = "internal.orchestration.replayThread";
+const THREAD_REPLAY_LIMIT: i64 = 129;
+const MAX_REPLAY_BYTES: usize = 2 * 1024 * 1024;
 const TASKS: &str = "internal.tasks.";
 const TEAM_WORKSPACE: &str = "internal.teamWorkspace.";
 const STREAM_TASK_CHANGES: &str = "internal.tasks.streamChanges";
@@ -71,6 +74,7 @@ struct Internal {
     vcs: Arc<VcsState>,
     lifecycle: ServerLifecycleEvents,
     tables: Arc<OwnedTables>,
+    read_store: Arc<OnceLock<Arc<crate::db::Store>>>,
 }
 
 pub async fn serve(
@@ -79,6 +83,7 @@ pub async fn serve(
     vcs: Arc<VcsState>,
     lifecycle: ServerLifecycleEvents,
     tables: Arc<OwnedTables>,
+    read_store: Arc<OnceLock<Arc<crate::db::Store>>>,
 ) -> std::io::Result<()> {
     let app = axum::Router::new()
         .route(PATH, axum::routing::get(upgrade))
@@ -87,6 +92,7 @@ pub async fn serve(
             vcs,
             lifecycle,
             tables,
+            read_store,
         }));
     axum::serve(listener, app).await
 }
@@ -105,9 +111,10 @@ async fn upgrade(
     let vcs = internal.vcs.clone();
     let lifecycle = internal.lifecycle.clone();
     let tables = internal.tables.clone();
+    let read_store = internal.read_store.clone();
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| serve_socket(socket, router(vcs, lifecycle, tables)))
+        .on_upgrade(move |socket| serve_socket(socket, router(vcs, lifecycle, tables, read_store)))
 }
 
 async fn serve_socket(socket: WebSocket, router: Router) {
@@ -154,6 +161,30 @@ async fn write_tables(
     team_workspace_service::write(tables, node, Caller::Node, write).await
 }
 
+fn read_thread_replay(connection: &rusqlite::Connection, payload: &Value) -> Option<Value> {
+    use ortres_store::orchestration_event_store::{AgentEventFilter, read_agent_events_page};
+
+    let thread_id = payload.get("threadId")?.as_str()?;
+    let after = payload.get("afterSequence")?.as_i64()?;
+    let through = payload.get("throughSequence")?.as_i64()?;
+    if thread_id.is_empty() || !(0..=through).contains(&after) || through > 9_007_199_254_740_991 {
+        return None;
+    }
+    let page = read_agent_events_page(
+        connection,
+        after,
+        THREAD_REPLAY_LIMIT,
+        &AgentEventFilter {
+            thread_id: Some(thread_id.to_owned()),
+            through_sequence: Some(through),
+            ..AgentEventFilter::default()
+        },
+    )
+    .ok()?;
+    let value = Value::Array(page.events);
+    (serde_json::to_vec(&value).ok()?.len() <= MAX_REPLAY_BYTES).then_some(value)
+}
+
 /// The `cwd` of a `VcsStatusInput` Node already decoded.
 fn cwd(payload: &Value) -> Result<String, Failure> {
     payload
@@ -185,6 +216,7 @@ fn router(
     vcs: Arc<VcsState>,
     lifecycle: ServerLifecycleEvents,
     tables: Arc<OwnedTables>,
+    read_store: Arc<OnceLock<Arc<crate::db::Store>>>,
 ) -> Router {
     use crate::vcs_status::owner;
     let lifecycle_publish = lifecycle;
@@ -205,6 +237,22 @@ fn router(
         })
     });
     router
+        .unary(REPLAY_THREAD, move |payload, _| {
+            let store = read_store.get().cloned();
+            async move {
+                let Some(store) = store else {
+                    return Ok(Value::Null);
+                };
+                tokio::task::spawn_blocking(move || {
+                    Ok(store
+                        .read(|connection| read_thread_replay(connection, &payload))
+                        .unwrap_or(Value::Null))
+                })
+                .await
+                .map_err(|error| Failure::Die(json!(error.to_string())))?
+            }
+            .boxed()
+        })
         .stream(STREAM_TASK_CHANGES, move |payload, _| {
             match payload.get("projectId").and_then(Value::as_str) {
                 Some(id) => task_service::stream_changes(tables.clone(), id.to_string()),
@@ -359,7 +407,14 @@ mod tests {
     ) -> std::io::Result<String> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
-        tokio::spawn(serve(listener, "secret".into(), vcs, lifecycle, tables));
+        tokio::spawn(serve(
+            listener,
+            "secret".into(),
+            vcs,
+            lifecycle,
+            tables,
+            Arc::default(),
+        ));
         Ok(url(address))
     }
 
@@ -410,6 +465,88 @@ mod tests {
             vec![Err(CallError::Die(json!(
                 "Expected a non-negative integer\n  at [\"count\"]"
             )))]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn replays_only_the_requested_thread_and_sequence_window() -> Result<(), String> {
+        let tables = crate::owned_tables::testing::tables();
+        let schema: Value = serde_json::from_str(include_str!(
+            "../../../fixtures/golden/orchestration_writes/schema.json"
+        ))
+        .map_err(|error| error.to_string())?;
+        let statement = schema["statements"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find(|statement| statement.starts_with("CREATE TABLE orchestration_events "))
+            .ok_or("event schema missing")?;
+        let connection = tables.node();
+        connection
+            .execute_batch(statement)
+            .map_err(|error| error.to_string())?;
+        let base: Value = serde_json::from_str(
+            include_str!("../../../fixtures/golden/orchestration_writes/operations.jsonl")
+                .lines()
+                .next()
+                .ok_or("event fixture missing")?,
+        )
+        .map_err(|error| error.to_string())?;
+        let event = |id: &str, thread: &str| {
+            let mut payload = base["payload"].clone();
+            payload["id"] = json!(thread);
+            payload["lineage"]["rootThreadId"] = json!(thread);
+            json!({
+                "type": "thread.created", "id": id, "threadId": thread,
+                "providerInstanceId": "codex", "occurredAt": "2026-02-03T04:05:06.789Z",
+                "payload": payload,
+            })
+        };
+        let committed = ortres_store::orchestration_event_store::OrchestrationEventLog::default()
+            .append_agent_events(
+                &connection,
+                None,
+                &[
+                    event("before-cursor", "thread:1"),
+                    event("other-thread", "thread:2"),
+                    event("replayed", "thread:1"),
+                    event("after-watermark", "thread:1"),
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|error| error.to_string())?;
+        let address = listener.local_addr().map_err(|error| error.to_string())?;
+        tokio::spawn(serve(
+            listener,
+            "secret".into(),
+            Arc::default(),
+            crate::server_lifecycle_events::layer(),
+            tables.owned.clone(),
+            Arc::new(OnceLock::from(tables.store())),
+        ));
+        let client = connect(&url(address), Some("secret")).await?;
+        assert_eq!(
+            client
+                .call(
+                    REPLAY_THREAD,
+                    json!({"threadId":"thread:1","afterSequence":1,"throughSequence":3})
+                )
+                .await,
+            Ok(json!([committed[2].clone()])),
+        );
+        assert_eq!(
+            client
+                .call(
+                    REPLAY_THREAD,
+                    json!({"threadId":"thread:1","afterSequence":4,"throughSequence":3})
+                )
+                .await,
+            Ok(Value::Null),
         );
         Ok(())
     }
