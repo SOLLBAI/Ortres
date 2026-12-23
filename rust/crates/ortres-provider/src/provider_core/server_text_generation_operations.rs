@@ -20,11 +20,17 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::provider_core::server_text_generation_prompts as prompts;
+use crate::provider_core::server_text_generation_prompts::prompt_from_message_input::{
+    ThreadTitlePromptInput as AskedThreadTitle, build_branch_name_prompt as build_branch_name,
+    build_thread_title_prompt as build_thread_title,
+};
 use crate::provider_core::server_text_generation_utils::{
     TextGenerationError, limit_section, sanitize_commit_subject, sanitize_pr_title,
     sanitize_thread_title,
 };
 use crate::provider_core::server_thread_title_context::limit_title_message;
+use crate::provider_options::ModelSelection;
 
 /// `TextGenerationPolicyKind` (`textGenerationPolicy.ts` lines 3–8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1106,6 +1112,384 @@ pub const TEXT_GENERATION_OPERATIONS: &[TextGenerationOperationSpec] = &[
     },
 ];
 
+/// `TranscriptionPostProcessingOutput`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptionPostProcessingOutput {
+    pub transcription: String,
+}
+
+/// `Operation`: a key of `ProviderTextGeneration`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    GenerateTranscriptionPostProcessing,
+    GenerateCommitMessage,
+    GeneratePrContent,
+    GenerateBranchName,
+    GenerateThreadTitle,
+    GenerateReviewGuide,
+}
+
+impl Operation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::GenerateTranscriptionPostProcessing => "generateTranscriptionPostProcessing",
+            Self::GenerateCommitMessage => "generateCommitMessage",
+            Self::GeneratePrContent => "generatePrContent",
+            Self::GenerateBranchName => "generateBranchName",
+            Self::GenerateThreadTitle => "generateThreadTitle",
+            Self::GenerateReviewGuide => "generateReviewGuide",
+        }
+    }
+}
+
+/// `Request.investigate`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Investigate {
+    pub timeout_ms: u64,
+    /// cwd holds the content under review; paths the user configured resolve here instead.
+    pub project_cwd: String,
+}
+
+/// `Request`; `output_schema` is the schema's JSON document.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub operation: Operation,
+    pub cwd: String,
+    pub prompt: String,
+    pub output_schema: Value,
+    pub model_selection: ModelSelection,
+    pub attachments: Option<Vec<Value>>,
+    /// Investigate cwd with read-only tools across turns; fail if the runner cannot guarantee
+    /// read-only access.
+    pub investigate: Option<Investigate>,
+}
+
+pub const INVESTIGATION_TIMEOUT_MS: u64 = 15 * 60_000;
+
+/// `Runner`: resolves to the reply decoded by `output_schema`.
+pub type Runner = Arc<
+    dyn Fn(Request) -> Pin<Box<dyn Future<Output = Result<Value, TextGenerationError>> + Send>>
+        + Send
+        + Sync,
+>;
+
+pub fn without_investigation(provider: &str, run: Runner) -> Runner {
+    let provider = provider.to_string();
+    Arc::new(move |request: Request| {
+        if request.investigate.is_some() {
+            let error = investigation_unsupported(request.operation.as_str(), &provider);
+            return Box::pin(std::future::ready(Err(error)));
+        }
+        run(request)
+    })
+}
+
+/// `extractJsonObject` (`@ortres/shared/schemaJson`): the first balanced object in the text.
+fn extract_json_object(raw: &str) -> &str {
+    let trimmed = js_trim(raw);
+    let Some(start) = trimmed.find('{') else {
+        return trimmed;
+    };
+    let (mut depth, mut in_string, mut escaping) = (0_u32, false, false);
+    for (index, byte) in trimmed.bytes().enumerate().skip(start) {
+        if in_string {
+            if escaping {
+                escaping = false;
+            } else if byte == b'\\' {
+                escaping = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+        } else if byte == b'"' {
+            in_string = true;
+        } else if byte == b'{' {
+            depth += 1;
+        } else if byte == b'}' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return &trimmed[start..=index];
+            }
+        }
+    }
+    &trimmed[start..]
+}
+
+/// What `Schema.decode` does with the schemas the prompt builders send: checks types and
+/// required keys, fills defaults and drops unknown keys.
+fn decode_by_schema(schema: &Value, value: &Value) -> Option<Value> {
+    if let Some(options) = schema.get("anyOf").and_then(Value::as_array) {
+        return options
+            .iter()
+            .find_map(|option| decode_by_schema(option, value));
+    }
+    if let Some(allowed) = schema.get("enum").and_then(Value::as_array)
+        && !allowed.contains(value)
+    {
+        return None;
+    }
+    let matches = match schema.get("type").and_then(Value::as_str) {
+        Some("object") => {
+            let object = value.as_object()?;
+            let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+                return Some(value.clone());
+            };
+            let required = schema.get("required").and_then(Value::as_array);
+            let mut decoded = serde_json::Map::new();
+            for (key, property) in properties {
+                if let Some(found) = object.get(key) {
+                    decoded.insert(key.clone(), decode_by_schema(property, found)?);
+                } else if required.is_some_and(|keys| keys.iter().any(|name| name == key)) {
+                    return None;
+                } else if let Some(default) = property.get("default") {
+                    decoded.insert(key.clone(), default.clone());
+                }
+            }
+            return Some(Value::Object(decoded));
+        }
+        Some("array") => {
+            let items = value.as_array()?;
+            let Some(item_schema) = schema.get("items") else {
+                return Some(value.clone());
+            };
+            return items
+                .iter()
+                .map(|item| decode_by_schema(item_schema, item))
+                .collect::<Option<Vec<_>>>()
+                .map(Value::Array);
+        }
+        Some("string") => value.is_string(),
+        Some("boolean") => value.is_boolean(),
+        Some("number") => value.is_number(),
+        Some("integer") => value.as_f64().is_some_and(|number| number.fract() == 0.0),
+        Some("null") => value.is_null(),
+        _ => true,
+    };
+    matches.then(|| value.clone())
+}
+
+pub fn decode_json_reply(
+    operation: Operation,
+    output_schema: &Value,
+    provider: &str,
+    text: &str,
+) -> Result<Value, TextGenerationError> {
+    let decoded = serde_json::from_str::<Value>(extract_json_object(text))
+        .map_err(|error| error.to_string())
+        .and_then(|value| {
+            decode_by_schema(output_schema, &value)
+                .ok_or_else(|| "the reply does not match the output schema".to_string())
+        });
+    decoded.map_err(|cause| TextGenerationError {
+        operation: operation.as_str().to_string(),
+        detail: format!("{provider} returned invalid structured output."),
+        cause: Some(cause),
+    })
+}
+
+pub fn generated_thread_title(raw: &str) -> Result<String, TextGenerationError> {
+    let title = sanitize_thread_title(raw);
+    // Some models echo the output schema's key instead of a title.
+    if title.to_lowercase() == "title" {
+        return Err(TextGenerationError {
+            operation: "generateThreadTitle".to_string(),
+            detail: "The model returned the placeholder title \"title\".".to_string(),
+            cause: None,
+        });
+    }
+    Ok(title)
+}
+
+/// The `@ortres/shared/git` formatters, which are not ported to Rust yet.
+pub trait BranchNames: Send + Sync {
+    fn format_generated_branch_name(&self, raw: &str, naming: Option<&Value>) -> String;
+    fn sanitize_feature_branch_name(&self, raw: &str) -> String;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitMessageGenerationResult {
+    pub subject: String,
+    pub body: String,
+    pub branch: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrContentGenerationResult {
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadTitleGenerationResult {
+    pub title: String,
+    pub needs_refinement: Option<bool>,
+}
+
+/// `ProviderTextGeneration` as `fromRunner` builds it.
+pub struct ProviderTextGeneration {
+    run: Runner,
+    branch_names: Arc<dyn BranchNames>,
+}
+
+pub fn from_runner(run: Runner, branch_names: Arc<dyn BranchNames>) -> ProviderTextGeneration {
+    ProviderTextGeneration { run, branch_names }
+}
+
+fn reply_text<'a>(generated: &'a Value, key: &str) -> &'a str {
+    generated
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+/// A request for what a prompt builder returned as `{ prompt, outputSchema }`.
+fn request(
+    operation: Operation,
+    cwd: &str,
+    model_selection: &ModelSelection,
+    built: Value,
+) -> Request {
+    Request {
+        operation,
+        cwd: cwd.to_string(),
+        prompt: reply_text(&built, "prompt").to_string(),
+        output_schema: built.get("outputSchema").cloned().unwrap_or_default(),
+        model_selection: model_selection.clone(),
+        attachments: None,
+        investigate: None,
+    }
+}
+
+impl ProviderTextGeneration {
+    pub async fn generate_commit_message(
+        &self,
+        cwd: &str,
+        model_selection: &ModelSelection,
+        input: prompts::CommitMessagePromptInput,
+    ) -> Result<CommitMessageGenerationResult, TextGenerationError> {
+        let generated = (self.run)(request(
+            Operation::GenerateCommitMessage,
+            cwd,
+            model_selection,
+            prompts::build_commit_message_prompt(input),
+        ))
+        .await?;
+        Ok(CommitMessageGenerationResult {
+            subject: sanitize_commit_subject(reply_text(&generated, "subject")),
+            body: js_trim(reply_text(&generated, "body")).to_string(),
+            branch: generated
+                .get("branch")
+                .and_then(Value::as_str)
+                .map(|branch| self.branch_names.sanitize_feature_branch_name(branch)),
+        })
+    }
+
+    pub async fn generate_pr_content(
+        &self,
+        cwd: &str,
+        model_selection: &ModelSelection,
+        input: prompts::PrContentPromptInput,
+    ) -> Result<PrContentGenerationResult, TextGenerationError> {
+        let generated = (self.run)(request(
+            Operation::GeneratePrContent,
+            cwd,
+            model_selection,
+            prompts::build_pr_content_prompt(input),
+        ))
+        .await?;
+        Ok(PrContentGenerationResult {
+            title: sanitize_pr_title(reply_text(&generated, "title")),
+            body: js_trim(reply_text(&generated, "body")).to_string(),
+        })
+    }
+
+    /// Resolves to the branch name.
+    pub async fn generate_branch_name(
+        &self,
+        cwd: &str,
+        model_selection: &ModelSelection,
+        input: prompts::BranchNamePromptInput,
+    ) -> Result<String, TextGenerationError> {
+        let mut asked = request(
+            Operation::GenerateBranchName,
+            cwd,
+            model_selection,
+            build_branch_name(&input),
+        );
+        asked.attachments = input.attachments.clone();
+        let generated = (self.run)(asked).await?;
+        Ok(self
+            .branch_names
+            .format_generated_branch_name(reply_text(&generated, "branch"), input.naming.as_ref()))
+    }
+
+    pub async fn generate_thread_title(
+        &self,
+        cwd: &str,
+        model_selection: &ModelSelection,
+        input: AskedThreadTitle,
+    ) -> Result<ThreadTitleGenerationResult, TextGenerationError> {
+        let mut asked = request(
+            Operation::GenerateThreadTitle,
+            cwd,
+            model_selection,
+            build_thread_title(&input),
+        );
+        asked.attachments = input.attachments;
+        let generated = (self.run)(asked).await?;
+        Ok(ThreadTitleGenerationResult {
+            title: generated_thread_title(reply_text(&generated, "title"))?,
+            needs_refinement: (generated.get("needsRefinement") == Some(&Value::Bool(true)))
+                .then_some(true),
+        })
+    }
+
+    pub async fn generate_review_guide(
+        &self,
+        cwd: &str,
+        project_cwd: &str,
+        model_selection: &ModelSelection,
+        input: prompts::ReviewGuidePromptInput,
+    ) -> Result<Value, TextGenerationError> {
+        let mut asked = request(
+            Operation::GenerateReviewGuide,
+            cwd,
+            model_selection,
+            prompts::build_review_guide_prompt(input),
+        );
+        asked.investigate = Some(Investigate {
+            timeout_ms: INVESTIGATION_TIMEOUT_MS,
+            project_cwd: project_cwd.to_string(),
+        });
+        (self.run)(asked).await
+    }
+
+    pub async fn generate_transcription_post_processing(
+        &self,
+        cwd: &str,
+        model_selection: &ModelSelection,
+        prompt: &str,
+    ) -> Result<TranscriptionPostProcessingOutput, TextGenerationError> {
+        let generated = (self.run)(Request {
+            operation: Operation::GenerateTranscriptionPostProcessing,
+            cwd: cwd.to_string(),
+            prompt: prompt.to_string(),
+            output_schema: json!({
+                "type": "object",
+                "properties": { "transcription": { "type": "string" } },
+                "required": ["transcription"],
+                "additionalProperties": false
+            }),
+            model_selection: model_selection.clone(),
+            attachments: None,
+            investigate: None,
+        })
+        .await?;
+        Ok(TranscriptionPostProcessingOutput {
+            transcription: reply_text(&generated, "transcription").to_string(),
+        })
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
@@ -1423,5 +1807,108 @@ mod tests {
                 .detail
                 .contains("cannot investigate a checkout read-only")
         );
+    }
+
+    struct PlainBranchNames;
+
+    impl BranchNames for PlainBranchNames {
+        fn format_generated_branch_name(&self, raw: &str, _naming: Option<&Value>) -> String {
+            raw.to_string()
+        }
+        fn sanitize_feature_branch_name(&self, raw: &str) -> String {
+            raw.to_string()
+        }
+    }
+
+    fn selection() -> ModelSelection {
+        ModelSelection {
+            instance_id: "pi".to_string(),
+            model: "anthropic/claude-haiku-4-5".to_string(),
+            options: None,
+        }
+    }
+
+    // TS: "fails a thread title reply that is only the schema key" (regression #23726).
+    #[tokio::test]
+    async fn fails_a_thread_title_reply_that_is_only_the_schema_key() {
+        let run: Runner = Arc::new(|request: Request| {
+            Box::pin(async move {
+                decode_json_reply(
+                    request.operation,
+                    &request.output_schema,
+                    "Stub",
+                    r#"{"title":"title","needsRefinement":false}"#,
+                )
+            })
+        });
+        let text_generation = from_runner(run, Arc::new(PlainBranchNames));
+        let error = text_generation
+            .generate_thread_title(
+                ".",
+                &selection(),
+                AskedThreadTitle {
+                    linked_context: None,
+                    message: "$implement Issue #140".to_string(),
+                    project_title: None,
+                    previous_title: None,
+                    fork_source: None,
+                    attachments: None,
+                    instructions: None,
+                },
+            )
+            .await
+            .expect_err("placeholder");
+        assert_eq!(error.operation, "generateThreadTitle");
+    }
+
+    #[tokio::test]
+    async fn without_investigation_refuses_the_review_guide_only() {
+        let run: Runner = Arc::new(|_| Box::pin(async { Ok(json!({ "transcription": "hello" })) }));
+        let text_generation = from_runner(
+            without_investigation("Stub", run),
+            Arc::new(PlainBranchNames),
+        );
+        let processed = text_generation
+            .generate_transcription_post_processing(".", &selection(), "p")
+            .await
+            .expect("transcription");
+        assert_eq!(processed.transcription, "hello");
+        let review = prompts::ReviewGuidePromptInput {
+            number: 1,
+            title: "t".to_string(),
+            description: String::new(),
+            base_branch: "main".to_string(),
+            base_commit: "abc".to_string(),
+            settled_review: String::new(),
+            instructions: None,
+            stack: None,
+        };
+        let error = text_generation
+            .generate_review_guide(".", ".", &selection(), review)
+            .await
+            .expect_err("unsupported");
+        assert_eq!(
+            error.detail,
+            "Stub cannot investigate a checkout read-only. Choose another review guide model, or source control writer model when none is set."
+        );
+    }
+
+    #[test]
+    fn decodes_the_object_inside_a_chatty_reply() {
+        let schema = json!({
+            "type": "object",
+            "properties": { "branch": { "type": "string" } },
+            "required": ["branch"]
+        });
+        let decoded = decode_json_reply(
+            Operation::GenerateBranchName,
+            &schema,
+            "Stub",
+            "Sure:\n{\"branch\":\"a}b\",\"extra\":1}\nDone {",
+        );
+        assert_eq!(decoded, Ok(json!({ "branch": "a}b" })));
+        let error = decode_json_reply(Operation::GenerateBranchName, &schema, "Stub", "{}")
+            .expect_err("missing");
+        assert_eq!(error.detail, "Stub returned invalid structured output.");
     }
 }

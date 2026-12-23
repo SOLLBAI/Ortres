@@ -266,4 +266,14 @@ mod tests {
         let contents = std::fs::read_to_string(&background.extension_path).expect("read");
         assert_eq!(contents, PI_T3_GATEWAY_EXTENSION_SOURCE);
     }
+
+    // TS: forBackground is undefined when the extension cannot be written.
+    #[tokio::test]
+    async fn for_background_without_an_extension_file_is_unmanaged() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let file = directory.path().join("cache");
+        std::fs::write(&file, "").expect("write");
+        let source = make_pi_gateway_source("pi", &file.to_string_lossy(), Some(access()));
+        assert!(source.for_background().await.is_none());
+    }
 }

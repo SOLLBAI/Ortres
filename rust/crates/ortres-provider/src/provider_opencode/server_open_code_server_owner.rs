@@ -13,13 +13,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ortres_shared::host_process;
 use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 
 use crate::provider_opencode::server_open_code_runtime::OpenCodeRuntimeError;
 use crate::provider_opencode::server_open_code_runtime_environment::ProcessEnv;
-use crate::provider_opencode::server_open_code_runtime_execution::{
-    SpawnedServerChild, TerminateChildFn,
-};
 
 /// `OPENCODE_SERVER_IDLE_TTL` (line 11).
 pub const OPENCODE_SERVER_IDLE_TTL: Duration = Duration::from_secs(30);
@@ -60,7 +59,7 @@ pub type CloseServerFn =
 
 /// `PrepareEnvironment` (lines 30–33): runs in each server process's scope.
 /// The returned env plus a release hook (finalizer) live as long as the process.
-pub type PrepareEnvironmentFn = Arc<
+pub type PrepareEnvironment = Arc<
     dyn Fn(
             ProcessEnv,
         )
@@ -79,35 +78,74 @@ pub struct OpenCodeServerOwnerInput {
     pub directory: String,
     pub server_password: Option<String>,
     pub environment: Option<ProcessEnv>,
-    pub prepare_environment: Option<PrepareEnvironmentFn>,
+    pub prepare_environment: Option<PrepareEnvironment>,
     /// When this changes, an idle server is replaced so new sessions see the new environment.
     pub environment_key: Option<EnvironmentKeyFn>,
     pub verify: Option<String>,
 }
 
-struct OwnerState {
-    server: Option<OpenCodeServerProcess>,
-    release_env: Option<Box<dyn Fn() + Send + Sync>>,
-    borrowers: i64,
+/// Runs the environment's finalizer when the server process is let go.
+struct EnvironmentRelease(Box<dyn Fn() + Send + Sync>);
+
+impl Drop for EnvironmentRelease {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+struct RunningServer {
+    process: OpenCodeServerProcess,
+    /// Tells this process from a later one with the same url.
+    generation: u64,
+    release_environment: Option<EnvironmentRelease>,
+}
+
+#[derive(Default)]
+struct OpenCodeServerOwnerState {
+    server: Option<RunningServer>,
+    starts: u64,
+    borrowers: u64,
     environment_key: Option<String>,
-    idle_close_pending: bool,
+    idle_close: Option<JoinHandle<()>>,
+    exit_watcher: Option<JoinHandle<()>>,
     closed: bool,
 }
 
-/// `OpenCodeServerOwner` service (lines 21–28): mutex-guarded shared server
-/// with idle-TTL closing. `with_server` borrows for the closure's duration.
+/// `OpenCodeServerOwner` service: one shared server process, closed after an idle TTL.
 pub struct OpenCodeServerOwner {
     input: OpenCodeServerOwnerInput,
     start: StartServerProcessFn,
     wait_exit: WaitExitFn,
     is_running: IsRunningFn,
     close_server: CloseServerFn,
-    state: Mutex<OwnerState>,
-    idle_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    idle_ttl: Duration,
+    /// The TS semaphore: held across starting and closing a process.
+    state: Mutex<OpenCodeServerOwnerState>,
+}
+
+/// One `withServer` borrow; a dropped caller still gives it back.
+struct Borrow {
+    owner: Option<Arc<OpenCodeServerOwner>>,
+    generation: u64,
+}
+
+impl Drop for Borrow {
+    fn drop(&mut self) {
+        if let Some(owner) = self.owner.take() {
+            let generation = self.generation;
+            tokio::spawn(async move { owner.release_server(generation).await });
+        }
+    }
+}
+
+fn cancel_idle_close(state: &mut OpenCodeServerOwnerState) {
+    if let Some(timer) = state.idle_close.take() {
+        timer.abort();
+    }
 }
 
 impl OpenCodeServerOwner {
-    pub async fn new(
+    pub fn make(
         input: OpenCodeServerOwnerInput,
         start: StartServerProcessFn,
         wait_exit: WaitExitFn,
@@ -120,188 +158,132 @@ impl OpenCodeServerOwner {
             wait_exit,
             is_running,
             close_server,
-            state: Mutex::new(OwnerState {
-                server: None,
-                release_env: None,
-                borrowers: 0,
-                environment_key: None,
-                idle_close_pending: false,
-                closed: false,
-            }),
-            idle_timer: Mutex::new(None),
+            idle_ttl: OPENCODE_SERVER_IDLE_TTL,
+            state: Mutex::default(),
         }
     }
 
-    async fn cancel_idle_close(&self) {
-        let timer = self.idle_timer.lock().await.take();
-        if let Some(handle) = timer {
-            handle.abort();
-        }
-        let mut state = self.state.lock().await;
-        state.idle_close_pending = false;
-    }
-
-    async fn close_current(&self, expected: Option<&OpenCodeServerProcess>) {
-        let (server, release) = {
-            let mut state = self.state.lock().await;
-            if let Some(expected) = expected
-                && state.server.as_ref() != Some(expected)
-            {
-                return;
-            }
-            let server = state.server.take();
-            let release = state.release_env.take();
-            (server, release)
+    async fn close_current(&self, state: &mut OpenCodeServerOwnerState) {
+        let Some(server) = state.server.take() else {
+            return;
         };
-        if let Some(server) = &server {
-            (self.close_server)(server).await;
-        }
-        if let Some(release) = release {
-            release();
-        }
+        let close = (self.close_server)(&server.process);
+        // A cancelled caller must not leave the process half closed.
+        let _ = tokio::spawn(async move {
+            close.await;
+            drop(server.release_environment);
+        })
+        .await;
     }
 
-    async fn watch_server_exit(self: &Arc<Self>, server: OpenCodeServerProcess) {
-        let owner = Arc::clone(self);
-        tokio::spawn(async move {
-            (owner.wait_exit)(&server).await;
-            owner.close_if_current(&server, true).await;
-        });
-    }
-
-    async fn close_if_current(&self, server: &OpenCodeServerProcess, cancel_timer: bool) {
-        if cancel_timer {
-            self.cancel_idle_close().await;
+    async fn acquire_server(
+        self: &Arc<Self>,
+    ) -> Result<(OpenCodeServerProcess, u64), OpenCodeRuntimeError> {
+        let mut state = self.state.lock().await;
+        if state.closed {
+            return Err(OpenCodeRuntimeError::new(
+                "OpenCodeServerOwner.acquireServer",
+                "OpenCode server owner is closed.".to_string(),
+            ));
         }
-        self.close_current(Some(server)).await;
-    }
-
-    async fn acquire_server(&self) -> Result<OpenCodeServerProcess, OpenCodeRuntimeError> {
-        // `mutex.withPermit` serializes everything below.
-        self.cancel_idle_close().await;
+        cancel_idle_close(&mut state);
         let environment_key = match &self.input.environment_key {
-            Some(key_fn) => Some(key_fn().await),
+            Some(key) => Some(key().await),
             None => None,
         };
-        {
-            let state = self.state.lock().await;
-            if state.closed {
-                return Err(OpenCodeRuntimeError::new(
-                    "OpenCodeServerOwner.acquireServer",
-                    "OpenCode server owner is closed.".to_string(),
-                ));
+        if let Some(server) = &state.server {
+            let stale = state.borrowers == 0 && environment_key != state.environment_key;
+            if !stale && (self.is_running)(&server.process).await {
+                let current = (server.process.clone(), server.generation);
+                state.borrowers += 1;
+                return Ok(current);
             }
-            if let Some(server) = state.server.clone() {
-                let stale = state.borrowers == 0 && environment_key != state.environment_key;
-                if !stale {
-                    // isRunning probe happens outside the lock below via drop+recheck.
-                    drop(state);
-                    if (self.is_running)(&server).await {
-                        let mut state = self.state.lock().await;
-                        if state.server.as_ref() == Some(&server) {
-                            state.borrowers += 1;
-                            return Ok(server);
-                        }
-                        drop(state);
-                    }
-                    // Dead or replaced meanwhile: fall through to close + start.
-                    self.close_current(Some(&server)).await;
-                } else {
-                    drop(state);
-                    self.close_current(Some(&server)).await;
-                }
-            }
+            self.close_current(&mut state).await;
         }
-        self.start_server(environment_key).await
-    }
 
-    async fn start_server(
-        &self,
-        environment_key: Option<String>,
-    ) -> Result<OpenCodeServerProcess, OpenCodeRuntimeError> {
-        let (environment, release) = match &self.input.prepare_environment {
+        let (environment, release_environment) = match &self.input.prepare_environment {
             Some(prepare) => {
-                let base = self.input.environment.clone().unwrap_or_default();
-                let (env, release) = prepare(base).await;
-                (Some(env), Some(release))
+                let base = self
+                    .input
+                    .environment
+                    .clone()
+                    .unwrap_or_else(|| host_process::environment().into_iter().collect());
+                let (environment, release) = prepare(base).await;
+                (Some(environment), Some(EnvironmentRelease(release)))
             }
             None => (self.input.environment.clone(), None),
         };
-        let started = (self.start)(
+        let process = (self.start)(
             self.input.binary_path.clone(),
             self.input.directory.clone(),
             self.input.server_password.clone(),
             environment,
             self.input.verify.clone(),
         )
-        .await;
-        let server = match started {
-            Ok(server) => server,
-            Err(error) => {
-                if let Some(release) = release {
-                    release();
-                }
-                return Err(error);
-            }
-        };
-        {
-            let mut state = self.state.lock().await;
-            state.server = Some(server.clone());
-            state.release_env = release;
-            state.borrowers = 1;
-            state.environment_key = environment_key;
-        }
-        Ok(server)
+        .await?;
+        state.starts += 1;
+        let generation = state.starts;
+        state.server = Some(RunningServer {
+            process: process.clone(),
+            generation,
+            release_environment,
+        });
+        state.borrowers = 1;
+        state.environment_key = environment_key;
+        state.exit_watcher = Some(self.watch_server_exit(&process, generation));
+        Ok((process, generation))
     }
 
-    async fn release_server(self: &Arc<Self>, server: &OpenCodeServerProcess) {
-        let should_schedule = {
-            let mut state = self.state.lock().await;
-            if state.server.as_ref() != Some(server) {
+    fn watch_server_exit(
+        self: &Arc<Self>,
+        process: &OpenCodeServerProcess,
+        generation: u64,
+    ) -> JoinHandle<()> {
+        let exit = (self.wait_exit)(process);
+        let owner = Arc::downgrade(self);
+        tokio::spawn(async move {
+            exit.await;
+            let Some(owner) = owner.upgrade() else {
+                return;
+            };
+            let mut state = owner.state.lock().await;
+            if state.server.as_ref().map(|server| server.generation) != Some(generation) {
                 return;
             }
-            state.borrowers = (state.borrowers - 1).max(0);
-            if state.borrowers > 0 {
-                return;
-            }
-            state.idle_close_pending = true;
-            true
-        };
-        if !should_schedule {
+            cancel_idle_close(&mut state);
+            owner.close_current(&mut state).await;
+        })
+    }
+
+    async fn release_server(self: &Arc<Self>, generation: u64) {
+        let mut state = self.state.lock().await;
+        if state.server.as_ref().map(|server| server.generation) != Some(generation) {
             return;
         }
-        self.cancel_idle_close_timer_only().await;
-        let owner = Arc::clone(self);
-        let server_owned = server.clone();
-        let handle = tokio::spawn(async move {
-            tokio::time::sleep(OPENCODE_SERVER_IDLE_TTL).await;
-            owner.idle_close_if_current(&server_owned).await;
-        });
-        let mut slot = self.idle_timer.lock().await;
-        *slot = Some(handle);
-        let mut state = self.state.lock().await;
-        state.idle_close_pending = true;
-    }
-
-    async fn cancel_idle_close_timer_only(&self) {
-        let timer = self.idle_timer.lock().await.take();
-        if let Some(handle) = timer {
-            handle.abort();
+        state.borrowers = state.borrowers.saturating_sub(1);
+        if state.borrowers > 0 {
+            return;
         }
-    }
-
-    async fn idle_close_if_current(&self, server: &OpenCodeServerProcess) {
-        {
-            let mut state = self.state.lock().await;
-            state.idle_close_pending = false;
-            if state.server.as_ref() != Some(server) || state.borrowers > 0 {
+        cancel_idle_close(&mut state);
+        let owner = Arc::downgrade(self);
+        let idle_ttl = self.idle_ttl;
+        state.idle_close = Some(tokio::spawn(async move {
+            tokio::time::sleep(idle_ttl).await;
+            let Some(owner) = owner.upgrade() else {
+                return;
+            };
+            let mut state = owner.state.lock().await;
+            if state.server.as_ref().map(|server| server.generation) != Some(generation)
+                || state.borrowers > 0
+            {
                 return;
             }
-        }
-        self.close_current(Some(server)).await;
+            state.idle_close = None;
+            owner.close_current(&mut state).await;
+        }));
     }
 
-    /// `withServer` (lines 187–195): acquire, use, always release.
+    /// `withServer`: acquire, use, always release.
     pub async fn with_server<F, Fut, A, E>(
         self: &Arc<Self>,
         use_server: F,
@@ -310,40 +292,36 @@ impl OpenCodeServerOwner {
         F: FnOnce(OpenCodeServerProcess) -> Fut,
         Fut: Future<Output = Result<A, E>>,
     {
-        let server = self.acquire_server().await.map_err(TreeError::Runtime)?;
-        // Watch exits for the lifetime of the owner (once per acquisition is
-        // enough: the watcher no-ops when no longer current).
-        let server_for_watch = server.clone();
-        let owner = Arc::clone(self);
-        tokio::spawn(async move {
-            (owner.wait_exit)(&server_for_watch).await;
-            owner.close_if_current(&server_for_watch, true).await;
-        });
-        let result = use_server(server.clone()).await;
-        self.release_server(&server).await;
-        match result {
-            Ok(value) => Ok(value),
-            Err(error) => Err(TreeError::Use(error)),
-        }
+        let (server, generation) = self.acquire_server().await.map_err(TreeError::Runtime)?;
+        let mut borrow = Borrow {
+            owner: Some(Arc::clone(self)),
+            generation,
+        };
+        let result = use_server(server).await;
+        self.release_server(generation).await;
+        borrow.owner = None;
+        result.map_err(TreeError::Use)
     }
 
-    /// Owner-scope shutdown finalizer (lines 176–184).
+    /// The owner scope's finalizer.
     pub async fn close_owner(&self) {
-        self.cancel_idle_close().await;
-        {
-            let mut state = self.state.lock().await;
-            state.borrowers = 0;
-            state.closed = true;
+        let mut state = self.state.lock().await;
+        cancel_idle_close(&mut state);
+        if let Some(watcher) = state.exit_watcher.take() {
+            watcher.abort();
         }
-        self.close_current(None).await;
+        state.borrowers = 0;
+        state.closed = true;
+        self.close_current(&mut state).await;
     }
 
-    pub async fn borrower_count(&self) -> i64 {
+    pub async fn borrower_count(&self) -> u64 {
         self.state.lock().await.borrowers
     }
 
     pub async fn current_server(&self) -> Option<OpenCodeServerProcess> {
-        self.state.lock().await.server.clone()
+        let state = self.state.lock().await;
+        state.server.as_ref().map(|server| server.process.clone())
     }
 }
 
@@ -365,116 +343,103 @@ impl<E: std::fmt::Debug> std::fmt::Display for TreeError<E> {
 
 impl<E: std::fmt::Debug> std::error::Error for TreeError<E> {}
 
-/// `layer` (lines 199–206): builds an owner over the injected runtime slices.
-pub async fn layer(
+/// `layer`: builds an owner over the injected runtime slices.
+pub fn layer(
     input: OpenCodeServerOwnerInput,
     start: StartServerProcessFn,
     wait_exit: WaitExitFn,
     is_running: IsRunningFn,
     close_server: CloseServerFn,
 ) -> Arc<OpenCodeServerOwner> {
-    Arc::new(OpenCodeServerOwner::new(input, start, wait_exit, is_running, close_server).await)
+    Arc::new(OpenCodeServerOwner::make(
+        input,
+        start,
+        wait_exit,
+        is_running,
+        close_server,
+    ))
 }
-
-/// Unused-import guard for shared spawn shapes.
-pub fn _spawn_shape_guard(_child: &SpawnedServerChild, _terminate: &TerminateChildFn) {}
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
-    use super::*;
     use std::sync::Mutex as StdMutex;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use pretty_assertions::assert_eq;
     use tokio::sync::Notify;
 
-    fn server_url(index: usize) -> String {
-        format!("http://127.0.0.1:{index}")
-    }
+    use super::*;
 
+    #[derive(Default)]
     struct FakeRuntime {
         starts: AtomicUsize,
         closes: AtomicUsize,
-        fail_next: AtomicBool,
-        running: Arc<StdMutex<Vec<bool>>>,
-        environments: Arc<StdMutex<Vec<Option<ProcessEnv>>>>,
+        fail_next_start: AtomicBool,
+        hang_first_start: AtomicBool,
+        first_start_entered: Notify,
+        first_start_closed: Arc<Notify>,
+        closed: Notify,
+        running: StdMutex<Vec<bool>>,
+        environments: StdMutex<Vec<Option<ProcessEnv>>>,
+    }
+
+    /// The finalizer of a start that never finishes.
+    struct NotifyOnDrop(Arc<Notify>);
+
+    impl Drop for NotifyOnDrop {
+        fn drop(&mut self) {
+            self.0.notify_one();
+        }
     }
 
     impl FakeRuntime {
-        fn new() -> Self {
-            Self {
-                starts: AtomicUsize::new(0),
-                closes: AtomicUsize::new(0),
-                fail_next: AtomicBool::new(false),
-                running: Arc::new(StdMutex::new(Vec::new())),
-                environments: Arc::new(StdMutex::new(Vec::new())),
-            }
-        }
-
-        fn start_fn(self: &Arc<Self>) -> StartServerProcessFn {
-            let runtime = Arc::clone(self);
-            Arc::new(move |_binary, _dir, _password, environment, _verify| {
-                let runtime = Arc::clone(&runtime);
+        fn owner(self: &Arc<Self>, input: OpenCodeServerOwnerInput) -> OpenCodeServerOwner {
+            let starting = Arc::clone(self);
+            let start: StartServerProcessFn = Arc::new(move |_, _, _, environment, _| {
+                let runtime = Arc::clone(&starting);
                 Box::pin(async move {
-                    runtime
-                        .environments
-                        .lock()
-                        .expect("env lock")
-                        .push(environment.clone());
-                    if runtime.fail_next.swap(false, Ordering::SeqCst) {
+                    runtime.environments.lock().unwrap().push(environment);
+                    if runtime.fail_next_start.swap(false, Ordering::SeqCst) {
                         return Err(OpenCodeRuntimeError::new(
                             "startOpenCodeServerProcess",
                             "start failed".to_string(),
                         ));
                     }
                     let index = runtime.starts.fetch_add(1, Ordering::SeqCst) + 1;
-                    runtime.running.lock().expect("running lock").push(true);
+                    runtime.running.lock().unwrap().push(true);
+                    if runtime.hang_first_start.swap(false, Ordering::SeqCst) {
+                        let _finalizer = NotifyOnDrop(runtime.first_start_closed.clone());
+                        runtime.first_start_entered.notify_one();
+                        std::future::pending::<()>().await;
+                    }
                     Ok(OpenCodeServerProcess {
-                        url: server_url(index),
+                        url: format!("http://127.0.0.1:{index}"),
                         server_password: None,
                         version: "1.14.19".to_string(),
                     })
                 })
-            })
-        }
-
-        fn close_fn(self: &Arc<Self>) -> CloseServerFn {
-            let runtime = Arc::clone(self);
-            Arc::new(move |_server| {
-                let runtime = Arc::clone(&runtime);
+            });
+            let closing = Arc::clone(self);
+            let close: CloseServerFn = Arc::new(move |_| {
+                let runtime = Arc::clone(&closing);
                 Box::pin(async move {
                     runtime.closes.fetch_add(1, Ordering::SeqCst);
+                    runtime.closed.notify_one();
                 })
-            })
-        }
-
-        fn wait_exit_fn() -> WaitExitFn {
-            Arc::new(|_server| Box::pin(async { std::future::pending::<i64>().await }))
-        }
-
-        fn is_running_fn(self: &Arc<Self>) -> IsRunningFn {
-            let runtime = Arc::clone(self);
-            Arc::new(move |server| {
-                let runtime = Arc::clone(&runtime);
-                let url = server.url.clone();
-                Box::pin(async move {
-                    let index: usize = url
-                        .rsplit(':')
-                        .next()
-                        .and_then(|port| port.parse().ok())
-                        .unwrap_or(0);
-                    runtime
-                        .running
-                        .lock()
-                        .expect("running lock")
-                        .get(index.saturating_sub(1))
-                        .copied()
-                        .unwrap_or(false)
-                })
-            })
+            });
+            let probing = Arc::clone(self);
+            let is_running: IsRunningFn = Arc::new(move |server| {
+                let index: usize = server.url.rsplit(':').next().unwrap().parse().unwrap();
+                let running = probing.running.lock().unwrap()[index - 1];
+                Box::pin(async move { running })
+            });
+            let wait_exit: WaitExitFn = Arc::new(|_| Box::pin(std::future::pending()));
+            OpenCodeServerOwner::make(input, start, wait_exit, is_running, close)
         }
     }
 
-    fn owner_input() -> OpenCodeServerOwnerInput {
+    fn input() -> OpenCodeServerOwnerInput {
         OpenCodeServerOwnerInput {
             binary_path: "opencode".to_string(),
             directory: "/project".to_string(),
@@ -486,105 +451,137 @@ mod tests {
         }
     }
 
-    fn owner(runtime: &Arc<FakeRuntime>) -> Arc<OpenCodeServerOwner> {
-        let input = owner_input();
-        let start = runtime.start_fn();
-        let close = runtime.close_fn();
-        let is_running = runtime.is_running_fn();
-        Arc::new(futures::executor::block_on(OpenCodeServerOwner::new(
-            input,
-            start,
-            FakeRuntime::wait_exit_fn(),
-            is_running,
-            close,
-        )))
+    async fn url_of(owner: &Arc<OpenCodeServerOwner>) -> Result<String, TreeError<String>> {
+        owner
+            .with_server(|server| async move { Ok::<_, String>(server.url) })
+            .await
     }
 
-    // TS: concurrent borrowers share one server (test lines 62-99, TTL part via short manual checks).
+    fn env(entries: &[(&str, &str)]) -> ProcessEnv {
+        entries
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), Some((*value).to_string())))
+            .collect()
+    }
+
     #[tokio::test]
-    async fn concurrent_borrowers_share_one_server() {
-        let runtime = Arc::new(FakeRuntime::new());
-        let owned = owner(&runtime);
-        let (tx, _rx) = tokio::sync::mpsc::channel::<()>(1);
-        let first = {
-            let owned = Arc::clone(&owned);
-            tokio::spawn(async move {
-                owned
-                    .with_server(|server| async move { Ok::<String, String>(server.url) })
-                    .await
+    async fn shares_concurrent_borrowers_and_closes_after_the_idle_ttl() {
+        let runtime = Arc::new(FakeRuntime::default());
+        let held = Arc::new(AtomicUsize::new(0));
+        // Stands in for a gateway credential: held exactly as long as the process.
+        let holding = Arc::clone(&held);
+        let prepare: PrepareEnvironment = Arc::new(move |mut environment| {
+            let held = Arc::clone(&holding);
+            Box::pin(async move {
+                let token = held.fetch_add(1, Ordering::SeqCst) + 1;
+                environment.insert("TOKEN".to_string(), Some(token.to_string()));
+                let release: Box<dyn Fn() + Send + Sync> = Box::new(move || {
+                    held.fetch_sub(1, Ordering::SeqCst);
+                });
+                (environment, release)
+            })
+        });
+        let mut owner = runtime.owner(OpenCodeServerOwnerInput {
+            environment: Some(env(&[("BASE", "1")])),
+            prepare_environment: Some(prepare),
+            ..input()
+        });
+        owner.idle_ttl = Duration::from_millis(1);
+        let owner = Arc::new(owner);
+        // Both borrow before either returns, so neither release starts the TTL early.
+        let both = tokio::sync::Barrier::new(2);
+        let use_server = || {
+            owner.with_server(|server| {
+                let both = &both;
+                async move {
+                    both.wait().await;
+                    Ok::<_, String>(server.url)
+                }
             })
         };
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        let _ = tx.try_send(());
-        let second_url = owned
-            .with_server(|server| async move { Ok::<String, String>(server.url) })
-            .await
-            .expect("second");
-        let first_url = first.await.expect("join").expect("first");
-        assert_eq!(first_url, second_url);
+        let (first, second) = futures::join!(use_server(), use_server());
+        assert_eq!(first.unwrap(), "http://127.0.0.1:1");
+        assert_eq!(second.unwrap(), "http://127.0.0.1:1");
         assert_eq!(runtime.starts.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            *runtime.environments.lock().unwrap(),
+            [Some(env(&[("BASE", "1"), ("TOKEN", "1")]))]
+        );
+        runtime.closed.notified().await;
+        assert_eq!(runtime.closes.load(Ordering::SeqCst), 1);
+        // Taking the state lock waits for the close, finalizer included, to finish.
+        assert_eq!(owner.current_server().await, None);
+        assert_eq!(held.load(Ordering::SeqCst), 0);
     }
 
-    // TS: failed start surfaces, then retry succeeds; owner close closes (lines 133-154).
+    // A linked inference server can become ready, or change, after the shared process started.
     #[tokio::test]
-    async fn failed_start_then_retry_and_owner_close() {
-        let runtime = Arc::new(FakeRuntime::new());
-        runtime.fail_next.store(true, Ordering::SeqCst);
-        let owned = owner(&runtime);
-        let failed = owned
-            .with_server(|server| async move { Ok::<String, String>(server.url) })
-            .await;
-        assert!(failed.is_err());
-        let url = owned
-            .with_server(|server| async move { Ok::<String, String>(server.url) })
+    async fn replaces_an_idle_process_whose_environment_key_changed_but_not_a_borrowed_one() {
+        let runtime = Arc::new(FakeRuntime::default());
+        let key = Arc::new(StdMutex::new("unmanaged".to_string()));
+        let reading = Arc::clone(&key);
+        let environment_key: EnvironmentKeyFn = Arc::new(move || {
+            let value = reading.lock().unwrap().clone();
+            Box::pin(async move { value })
+        });
+        let owner = Arc::new(runtime.owner(OpenCodeServerOwnerInput {
+            environment_key: Some(environment_key),
+            ..input()
+        }));
+        assert_eq!(url_of(&owner).await.unwrap(), "http://127.0.0.1:1");
+        assert_eq!(url_of(&owner).await.unwrap(), "http://127.0.0.1:1");
+        *key.lock().unwrap() = "managed:rtx".to_string();
+        let borrowed = owner
+            .with_server(|server| {
+                let (owner, key) = (&owner, &key);
+                async move {
+                    assert_eq!(server.url, "http://127.0.0.1:2");
+                    *key.lock().unwrap() = "managed:spark1".to_string();
+                    url_of(owner).await
+                }
+            })
             .await
-            .expect("retry");
-        assert_eq!(url, server_url(1));
-        owned.close_owner().await;
+            .unwrap();
+        assert_eq!(borrowed, "http://127.0.0.1:2");
+        assert_eq!(url_of(&owner).await.unwrap(), "http://127.0.0.1:3");
+        owner.close_owner().await;
+        assert_eq!(runtime.starts.load(Ordering::SeqCst), 3);
+        assert_eq!(runtime.closes.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn retries_a_failed_start_and_closes_on_owner_scope_shutdown() {
+        let runtime = Arc::new(FakeRuntime::default());
+        runtime.fail_next_start.store(true, Ordering::SeqCst);
+        let owner = Arc::new(runtime.owner(input()));
+        assert!(url_of(&owner).await.is_err());
+        assert_eq!(url_of(&owner).await.unwrap(), "http://127.0.0.1:1");
+        owner.close_owner().await;
+        assert_eq!(runtime.starts.load(Ordering::SeqCst), 1);
         assert_eq!(runtime.closes.load(Ordering::SeqCst), 1);
     }
 
-    // TS: dead cached process replaced before watcher runs (lines 156-201).
     #[tokio::test]
-    async fn dead_cached_process_replaced() {
-        let runtime = Arc::new(FakeRuntime::new());
-        let owned = owner(&runtime);
-        let first = owned
-            .with_server(|server| async move { Ok::<String, String>(server.url) })
-            .await
-            .expect("first");
-        assert_eq!(first, server_url(1));
-        {
-            let mut running = runtime.running.lock().expect("lock");
-            running[0] = false;
-        }
-        let second = owned
-            .with_server(|server| async move { Ok::<String, String>(server.url) })
-            .await
-            .expect("second");
-        assert_eq!(second, server_url(2));
+    async fn replaces_a_dead_cached_process_before_its_exit_watcher_runs() {
+        let runtime = Arc::new(FakeRuntime::default());
+        let owner = Arc::new(runtime.owner(input()));
+        assert_eq!(url_of(&owner).await.unwrap(), "http://127.0.0.1:1");
+        runtime.running.lock().unwrap()[0] = false;
+        assert_eq!(url_of(&owner).await.unwrap(), "http://127.0.0.1:2");
         assert_eq!(runtime.starts.load(Ordering::SeqCst), 2);
         assert_eq!(runtime.closes.load(Ordering::SeqCst), 1);
     }
 
-    // TS: environment-key change replaces idle but not borrowed (lines 102-130, decision level).
-    #[test]
-    fn stale_decision_matrix() {
-        // borrowers > 0 => never stale; borrowers == 0 + key change => stale.
-        let stale = |borrowers: i64, key: Option<&str>, current: Option<&str>| {
-            borrowers == 0 && key != current
-        };
-        assert!(!stale(1, Some("b"), Some("a")));
-        assert!(stale(0, Some("b"), Some("a")));
-        assert!(!stale(0, Some("a"), Some("a")));
-    }
-
-    // TS: TTL constant (line 11).
-    #[test]
-    fn idle_ttl_constant() {
-        assert_eq!(OPENCODE_SERVER_IDLE_TTL, Duration::from_secs(30));
-        let notify = Notify::new();
-        notify.notify_one();
-        let _ = serde_json::json!({"a": 1});
+    #[tokio::test]
+    async fn cleans_up_an_interrupted_startup_and_allows_a_retry() {
+        let runtime = Arc::new(FakeRuntime::default());
+        runtime.hang_first_start.store(true, Ordering::SeqCst);
+        let owner = Arc::new(runtime.owner(input()));
+        let borrowing = Arc::clone(&owner);
+        let first_borrower = tokio::spawn(async move { url_of(&borrowing).await });
+        runtime.first_start_entered.notified().await;
+        first_borrower.abort();
+        runtime.first_start_closed.notified().await;
+        assert_eq!(url_of(&owner).await.unwrap(), "http://127.0.0.1:2");
     }
 }

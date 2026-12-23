@@ -4,6 +4,7 @@ pub mod auth_pairing_links;
 pub mod background_task_goal;
 pub mod composer_context;
 pub mod database_maintenance;
+pub mod database_storage;
 pub mod domain_event;
 pub mod errors;
 pub mod initialize_v2_database;

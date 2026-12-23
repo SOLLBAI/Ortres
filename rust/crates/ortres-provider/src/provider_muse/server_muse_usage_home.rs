@@ -308,6 +308,37 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
+    #[test]
+    fn only_a_resolved_home_is_kept_without_an_expiry() {
+        let mut cache = Cache::default();
+        let key = |name: &str| (name.to_string(), environment(&[]));
+        cache.store(key("found"), Some("/home/muse".to_string()));
+        cache.store(key("missing"), None);
+        cache.store(key("empty"), Some(String::new()));
+        assert!(cache.entries[&key("found")].expires_at.is_none());
+        assert!(cache.entries[&key("empty")].expires_at.is_some());
+        assert_eq!(cache.settled(&key("missing")), Some(None));
+
+        let missing = cache.entries.get_mut(&key("missing")).unwrap();
+        missing.expires_at = Some(Instant::now());
+        assert_eq!(cache.settled(&key("missing")), None);
+        assert!(!cache.entries.contains_key(&key("missing")));
+    }
+
+    #[test]
+    fn a_full_cache_drops_the_entry_used_least_recently() {
+        let mut cache = Cache::default();
+        let key = |index: usize| (index.to_string(), environment(&[]));
+        for index in 0..CACHE_CAPACITY {
+            cache.store(key(index), Some("/home/muse".to_string()));
+        }
+        assert!(cache.settled(&key(0)).is_some());
+        cache.store(key(CACHE_CAPACITY), Some("/home/muse".to_string()));
+        assert_eq!(cache.entries.len(), CACHE_CAPACITY);
+        assert!(cache.settled(&key(0)).is_some());
+        assert_eq!(cache.settled(&key(1)), None);
+    }
+
     #[tokio::test]
     async fn a_different_environment_is_a_different_entry() {
         let calls = Arc::new(AtomicUsize::new(0));
