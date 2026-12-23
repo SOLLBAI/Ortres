@@ -274,9 +274,9 @@ mod provider_opencode {
     pub mod server_usage_limits;
     #[path = "server_v2_open_code2_client.rs"]
     pub mod server_v2_open_code2_client;
+    pub mod server_v2_open_code2_schema;
     pub mod server_v2_open_code2_server;
     pub mod server_v2_open_code2_service;
-    pub mod server_v2_open_code2_schema;
     pub mod server_v2_usage_limits;
     pub mod server_version_probe;
     pub mod settings;
