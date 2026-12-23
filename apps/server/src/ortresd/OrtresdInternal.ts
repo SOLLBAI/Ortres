@@ -110,6 +110,15 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     payload: { threadId: ThreadId, afterSequence: Schema.Int, throughSequence: Schema.Int },
     success: Schema.NullOr(Schema.Array(OrchestrationV2StoredEvent)),
   }),
+  Rpc.make("internal.orchestration.streamThread", {
+    payload: { threadId: ThreadId, afterSequence: Schema.Int },
+    success: OrchestrationV2StoredEvent,
+    stream: true,
+  }),
+  Rpc.make("internal.orchestration.threadCommits", {
+    payload: { threadIds: Schema.Array(ThreadId) },
+    success: Schema.Null,
+  }),
   Rpc.make("internal.ticks", {
     payload: { count: Schema.Int },
     success: Schema.Int,

@@ -15,7 +15,9 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, Response, StatusCode};
-use futures::{FutureExt, SinkExt, StreamExt, future, stream};
+use futures::{FutureExt, SinkExt, StreamExt, TryStreamExt, future, stream};
+use ortres_orchestration::event_store_sql::SqlOrchestrationEventStore;
+use ortres_orchestration::sql_client::SqlClient;
 use ortres_protocol::{Failure, Router, ServerOptions, serve_connection};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
@@ -43,6 +45,8 @@ const NODE_REQUESTS: &str = "internal.vcs.nodeRequests";
 const ANSWER: &str = "internal.vcs.answer";
 const LIFECYCLE_PUBLISH: &str = "internal.lifecycle.publish";
 const REPLAY_THREAD: &str = "internal.orchestration.replayThread";
+const STREAM_THREAD: &str = "internal.orchestration.streamThread";
+const THREAD_COMMITS: &str = "internal.orchestration.threadCommits";
 const THREAD_REPLAY_LIMIT: i64 = 129;
 const MAX_REPLAY_BYTES: usize = 2 * 1024 * 1024;
 const TASKS: &str = "internal.tasks.";
@@ -69,12 +73,15 @@ pub fn url(address: SocketAddr) -> String {
     format!("ws://{address}{PATH}")
 }
 
+type LiveThreads = Arc<OnceLock<SqlOrchestrationEventStore>>;
+
 struct Internal {
     secret: String,
     vcs: Arc<VcsState>,
     lifecycle: ServerLifecycleEvents,
     tables: Arc<OwnedTables>,
     read_store: Arc<OnceLock<Arc<crate::db::Store>>>,
+    live_threads: LiveThreads,
 }
 
 pub async fn serve(
@@ -93,6 +100,7 @@ pub async fn serve(
             lifecycle,
             tables,
             read_store,
+            live_threads: Arc::default(),
         }));
     axum::serve(listener, app).await
 }
@@ -112,9 +120,15 @@ async fn upgrade(
     let lifecycle = internal.lifecycle.clone();
     let tables = internal.tables.clone();
     let read_store = internal.read_store.clone();
+    let live_threads = internal.live_threads.clone();
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| serve_socket(socket, router(vcs, lifecycle, tables, read_store)))
+        .on_upgrade(move |socket| {
+            serve_socket(
+                socket,
+                router(vcs, lifecycle, tables, read_store, live_threads),
+            )
+        })
 }
 
 async fn serve_socket(socket: WebSocket, router: Router) {
@@ -217,6 +231,7 @@ fn router(
     lifecycle: ServerLifecycleEvents,
     tables: Arc<OwnedTables>,
     read_store: Arc<OnceLock<Arc<crate::db::Store>>>,
+    live_threads: LiveThreads,
 ) -> Router {
     use crate::vcs_status::owner;
     let lifecycle_publish = lifecycle;
@@ -229,6 +244,8 @@ fn router(
     let remote_status_vcs = vcs.clone();
     let node = vcs.node().clone();
     let answers = vcs.node().clone();
+    let live_read_store = read_store.clone();
+    let commit_signals = live_threads.clone();
     let router = TABLE_WRITES.iter().fold(Router::new(), |router, tag| {
         let (tables, node) = (tables.clone(), vcs.node().clone());
         router.unary(tag, move |payload, _| {
@@ -250,6 +267,66 @@ fn router(
                 })
                 .await
                 .map_err(|error| Failure::Die(json!(error.to_string())))?
+            }
+            .boxed()
+        })
+        .stream(STREAM_THREAD, move |payload, _| {
+            let db = live_read_store.get().cloned();
+            let live = live_threads.clone();
+            stream::once(async move {
+                let Some(thread_id) = payload
+                    .get("threadId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned)
+                else {
+                    return Err(invalid(STREAM_THREAD));
+                };
+                let Some(after) = payload
+                    .get("afterSequence")
+                    .and_then(Value::as_i64)
+                    .filter(|after| (0..=9_007_199_254_740_991).contains(after))
+                else {
+                    return Err(invalid(STREAM_THREAD));
+                };
+                let store = tokio::task::spawn_blocking(move || {
+                    if let Some(store) = live.get() {
+                        return Some(store.clone());
+                    }
+                    let database = db?.open_separate()?;
+                    Some(
+                        live.get_or_init(|| {
+                            SqlOrchestrationEventStore::new(SqlClient::new(
+                                database.into_connection(),
+                            ))
+                        })
+                        .clone(),
+                    )
+                })
+                .await
+                .ok()
+                .flatten()
+                .ok_or_else(|| Failure::Die(json!({"_tag":"OrtresdDefer"})))?;
+                Ok(store
+                    .follow_external_thread(thread_id, after)
+                    .map_ok(|event| vec![event])
+                    .map_err(Failure::Die))
+            })
+            .try_flatten()
+            .boxed()
+        })
+        .unary(THREAD_COMMITS, move |payload, _| {
+            let signals = commit_signals.clone();
+            async move {
+                let ids = payload
+                    .get("threadIds")
+                    .and_then(Value::as_array)
+                    .filter(|ids| ids.len() <= 256)
+                    .ok_or_else(|| invalid(THREAD_COMMITS))?;
+                if let Some(store) = signals.get() {
+                    store.signal_threads(ids.iter().filter_map(Value::as_str));
+                }
+                Ok(Value::Null)
             }
             .boxed()
         })
@@ -547,6 +624,35 @@ mod tests {
                 )
                 .await,
             Ok(Value::Null),
+        );
+        let mut live = client.subscribe(
+            STREAM_THREAD,
+            json!({
+                "threadId": "thread:1", "afterSequence": 3,
+            }),
+        );
+        assert_eq!(live.next().await, Some(Ok(committed[3].clone())));
+        let committed = ortres_store::orchestration_event_store::OrchestrationEventLog::default()
+            .append_agent_events(
+                &connection,
+                None,
+                &[
+                    event("live-other-thread", "thread:2"),
+                    event("live-thread-event", "thread:1"),
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        assert_eq!(
+            client
+                .call(THREAD_COMMITS, json!({"threadIds":["thread:1","thread:2"]}))
+                .await,
+            Ok(Value::Null),
+        );
+        assert_eq!(
+            tokio::time::timeout(std::time::Duration::from_secs(2), live.next())
+                .await
+                .map_err(|error| error.to_string())?,
+            Some(Ok(committed[1].clone())),
         );
         Ok(())
     }

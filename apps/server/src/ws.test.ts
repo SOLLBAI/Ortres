@@ -2581,12 +2581,17 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
     });
 
     const store = yield* OrchestrationEventStore.OrchestrationEventStore;
-    const collect = (reader?: Parameters<typeof subscribeOrchestrationV2Thread>[1]) =>
-      subscribeOrchestrationV2Thread({ threadId, afterSequence: 0 }, reader).pipe(
+    const collect = (
+      reader?: Parameters<typeof subscribeOrchestrationV2Thread>[1],
+      live?: Parameters<typeof subscribeOrchestrationV2Thread>[2],
+      tail: ThreadManagement.ThreadManagementService["Service"]["streamStoredEventsFrom"] = () =>
+        Stream.empty,
+    ) =>
+      subscribeOrchestrationV2Thread({ threadId, afterSequence: 0 }, reader, live).pipe(
         Effect.flatMap(Stream.runCollect),
         Effect.provideService(ThreadManagement.ThreadManagementService, {
           ensureLegacyTranscript: () => Effect.void,
-          streamStoredEventsFrom: () => Stream.empty,
+          streamStoredEventsFrom: tail,
         } as unknown as ThreadManagement.ThreadManagementService["Service"]),
       );
     const nodeItems = yield* collect();
@@ -2607,6 +2612,28 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
     assert.deepEqual(
       Array.from(nativeItems).map((item) => item.kind === "event" && item.event.type),
       ["thread.deleted"],
+    );
+    const stored = yield* store
+      .readAgentEvents({ threadId, afterSequence: 0 })
+      .pipe(Stream.runCollect);
+    const last = Array.from(stored).at(-1);
+    assert.isDefined(last);
+    const rustEvent = { ...last!, sequence: 4 };
+    const nodeEvent = { ...last!, sequence: 5 };
+    const liveItems = yield* collect(
+      undefined,
+      (request) => {
+        assert.deepEqual(request, { threadId, afterSequence: 3 });
+        return Stream.concat(Stream.succeed(rustEvent), Stream.die("ortresd connection closed"));
+      },
+      (request) => {
+        assert.deepEqual(request, { threadId, afterSequence: 4 });
+        return Stream.succeed(nodeEvent);
+      },
+    );
+    assert.deepEqual(
+      Array.from(liveItems).flatMap((item) => (item.kind === "event" ? [item.sequence] : [])),
+      [3, 4, 5],
     );
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );

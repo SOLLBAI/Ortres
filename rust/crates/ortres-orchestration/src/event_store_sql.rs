@@ -38,6 +38,7 @@ struct ThreadSubscription {
     signals: Weak<ThreadSignals>,
     changed: watch::Receiver<()>,
     after: i64,
+    external_writer: bool,
     page: VecDeque<OrchestrationV2StoredEvent>,
 }
 
@@ -80,12 +81,39 @@ impl SqlOrchestrationEventStore {
         }
     }
 
+    /// Wake subscribers after an external writer commits events.
+    pub fn signal_threads<'a>(&self, thread_ids: impl IntoIterator<Item = &'a str>) {
+        let signals = lock(&self.thread_signals);
+        for thread_id in thread_ids {
+            if let Some(signal) = signals.get(thread_id) {
+                signal.send_replace(());
+            }
+        }
+    }
+
     /// Replay and then follow one thread's committed events. Only the wakeup is retained in
     /// memory; a slow reader resumes from SQLite instead of buffering provider output.
     pub fn subscribe_thread(
         &self,
         thread_id: String,
         after: i64,
+    ) -> BoxStream<'static, Result<OrchestrationV2StoredEvent, Value>> {
+        self.follow_thread(thread_id, after, false)
+    }
+
+    pub fn follow_external_thread(
+        &self,
+        thread_id: String,
+        after: i64,
+    ) -> BoxStream<'static, Result<OrchestrationV2StoredEvent, Value>> {
+        self.follow_thread(thread_id, after, true)
+    }
+
+    fn follow_thread(
+        &self,
+        thread_id: String,
+        after: i64,
+        external_writer: bool,
     ) -> BoxStream<'static, Result<OrchestrationV2StoredEvent, Value>> {
         let changed = lock(&self.thread_signals)
             .entry(thread_id.clone())
@@ -97,6 +125,7 @@ impl SqlOrchestrationEventStore {
             signals: Arc::downgrade(&self.thread_signals),
             changed,
             after,
+            external_writer,
             page: VecDeque::new(),
         };
         stream::try_unfold(subscription, |mut subscription| async move {
@@ -112,20 +141,41 @@ impl SqlOrchestrationEventStore {
                     thread_id: Some(subscription.thread_id.clone()),
                     ..AgentEventFilter::default()
                 };
-                let page = subscription
-                    .client
-                    .run(|connection| {
+                let after = subscription.after;
+                let page = if subscription.external_writer {
+                    let connection = subscription.client.connection();
+                    tokio::task::spawn_blocking(move || {
                         encoded(read_agent_events_page(
-                            connection,
-                            subscription.after,
+                            &lock(&connection),
+                            after,
                             64,
                             &filter,
                         ))
                     })
-                    .await?;
+                    .await
+                    .map_err(|error| serde_json::json!(error.to_string()))??
+                } else {
+                    subscription
+                        .client
+                        .run(|connection| {
+                            encoded(read_agent_events_page(connection, after, 64, &filter))
+                        })
+                        .await?
+                };
                 subscription.page = page.events.into();
-                if subscription.page.is_empty() && subscription.changed.changed().await.is_err() {
-                    return Ok(None);
+                if subscription.page.is_empty() {
+                    let changed = subscription.changed.changed();
+                    let closed = if subscription.external_writer {
+                        // Re-read after a missed sidecar notification, including a reconnect.
+                        tokio::time::timeout(std::time::Duration::from_secs(30), changed)
+                            .await
+                            .is_ok_and(|result| result.is_err())
+                    } else {
+                        changed.await.is_err()
+                    };
+                    if closed {
+                        return Ok(None);
+                    }
                 }
             }
         })

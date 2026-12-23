@@ -179,6 +179,7 @@ import {
   makeLiveBodyDeduper,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
+  projectStoredEventForWire,
   threadStreamEventItem,
 } from "./orchestration-v2/WireProjection.ts";
 import { dedupeSnapshotBodies } from "@ortres/shared/orchestrationV2DedupedBodies";
@@ -872,6 +873,11 @@ type ThreadReplayReader = (input: {
   readonly throughSequence: number;
 }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent> | null>;
 
+type ThreadLiveReader = (input: {
+  readonly threadId: ThreadId;
+  readonly afterSequence: number;
+}) => Stream.Stream<OrchestrationV2StoredEvent, unknown>;
+
 export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subscribeThread")(
   function* (
     input: {
@@ -885,6 +891,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       readonly acceptCompactIds?: boolean;
     },
     readThreadReplay?: ThreadReplayReader,
+    readThreadLive?: ThreadLiveReader,
   ) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const dedupeBodies = input.acceptDedupedBodies === true;
@@ -908,12 +915,33 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     );
 
     const eventStreamFrom = (afterSequence: number) =>
-      threadManagement
-        .streamStoredEventsFrom({
-          threadId: input.threadId,
-          afterSequence,
-        })
-        .pipe(
+      Stream.suspend(() => {
+        let cursor = afterSequence;
+        const nodeTail = Stream.suspend(() =>
+          threadManagement.streamStoredEventsFrom({
+            threadId: input.threadId,
+            afterSequence: cursor,
+          }),
+        );
+        const storedEvents =
+          readThreadLive === undefined
+            ? nodeTail
+            : readThreadLive({ threadId: input.threadId, afterSequence }).pipe(
+                Stream.filter((stored) => stored.sequence > cursor),
+                Stream.map(projectStoredEventForWire),
+                Stream.tap((stored) =>
+                  Effect.sync(() => {
+                    cursor = stored.sequence;
+                  }),
+                ),
+                Stream.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause)
+                    ? Stream.fromEffect(Effect.interrupt)
+                    : Stream.empty,
+                ),
+                Stream.concat(nodeTail),
+              );
+        return storedEvents.pipe(
           Stream.map(threadStreamEventItem),
           coalesceThreadLiveStream,
           Stream.mapError(
@@ -925,6 +953,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               }),
           ),
         );
+      });
 
     const loadReplayThrough = Effect.fnUntraced(function* (
       afterSequence: number,
@@ -1415,6 +1444,7 @@ export const layerWsRpc = (
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
   readThreadReplay?: ThreadReplayReader,
+  readThreadLive?: ThreadLiveReader,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2371,7 +2401,9 @@ export const layerWsRpc = (
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadViewers.view(input.threadId)),
-              Effect.andThen(subscribeOrchestrationV2Thread(input, readThreadReplay)),
+              Effect.andThen(
+                subscribeOrchestrationV2Thread(input, readThreadReplay, readThreadLive),
+              ),
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
@@ -3874,6 +3906,49 @@ export const layer = Layer.unwrap(
             ),
           )
       : undefined;
+    const readThreadLive: ThreadLiveReader | undefined = Option.isSome(ortresd)
+      ? ortresd.value["internal.orchestration.streamThread"]
+      : undefined;
+    if (Option.isSome(ortresd)) {
+      const client = ortresd.value;
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      yield* Effect.gen(function* () {
+        const afterSequence = yield* events.latestApplicationSequence;
+        yield* events
+          .streamProjectedApplicationEvents({
+            afterSequence,
+            project: (event) => ({
+              sequence: event.sequence,
+              threadId: "event" in event ? event.event.threadId : undefined,
+            }),
+            filter: (event) => "event" in event,
+          })
+          .pipe(
+            Stream.groupedWithin(256, Duration.millis(16)),
+            Stream.mapEffect((batch) => {
+              const threadIds = [
+                ...new Set(
+                  Array.from(batch).flatMap(({ threadId }) =>
+                    threadId === undefined ? [] : [threadId],
+                  ),
+                ),
+              ];
+              return client["internal.orchestration.threadCommits"]({ threadIds }).pipe(
+                Effect.timeoutOption("500 millis"),
+                Effect.ignore,
+              );
+            }),
+            Stream.runDrain,
+          );
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("ortresd thread commit notifications ended", cause),
+        ),
+        Effect.forkScoped,
+      );
+    }
     const e2eeEnvironmentId = yield* Effect.flatMap(
       ServerEnvironment.ServerEnvironment,
       (serverEnvironment) => serverEnvironment.getEnvironmentId,
@@ -3970,6 +4045,7 @@ export const layer = Layer.unwrap(
               reportProfiles,
               readSettingsClient(url.value),
               readThreadReplay,
+              readThreadLive,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
