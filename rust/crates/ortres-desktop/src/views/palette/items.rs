@@ -9,6 +9,7 @@ use crate::notifications::{ThreadSnoozeShell, effective_snoozed};
 use crate::shortcuts::{Binding, WhenContext, shortcut_label};
 use crate::unported::{Screen, SettingsSection};
 use crate::views::Action;
+use crate::views::changes::Selection;
 use ortres_client::store::ShellSnapshot;
 use ortres_client::thread_sort::{
     SidebarThreadSortOrder, get_thread_sort_timestamp, to_sortable_timestamp,
@@ -116,7 +117,22 @@ fn commands(sources: &Sources<'_>) -> Vec<Command> {
             },
         }
     };
-    vec![
+    let changes = command(
+        "action:open-changes",
+        "Open changes",
+        &[
+            "changes",
+            "diff",
+            "patch",
+            "review",
+            "working tree",
+            "files",
+        ],
+        "diff.toggle",
+        Action::ShowChanges(Selection::Thread),
+    );
+    let on_thread = matches!(sources.screen, Screen::Thread { .. });
+    let mut commands = vec![
         command(
             "action:new-thread",
             "New thread",
@@ -146,7 +162,11 @@ fn commands(sources: &Sources<'_>) -> Vec<Command> {
             "",
             Action::Open(Screen::Settings(SettingsSection::Root)),
         ),
-    ]
+    ];
+    if on_thread {
+        commands.insert(1, changes);
+    }
+    commands
 }
 
 impl Corpus {

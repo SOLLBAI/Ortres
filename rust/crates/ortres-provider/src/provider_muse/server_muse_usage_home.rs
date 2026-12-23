@@ -174,6 +174,14 @@ impl MuseUsageHome {
         }
     }
 
+    /// Moves every retry deadline `by` closer, standing in for a test clock.
+    #[cfg(test)]
+    pub(crate) fn advance(&self, by: Duration) {
+        for entry in self.cache().entries.values_mut() {
+            entry.expires_at = entry.expires_at.and_then(|at| at.checked_sub(by));
+        }
+    }
+
     fn cache(&self) -> MutexGuard<'_, Cache> {
         self.inner
             .cache

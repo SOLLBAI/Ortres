@@ -77,34 +77,8 @@ pub trait AcpPromptTurn {
     fn last_agent_update_at(&self) -> Option<i64>;
 }
 
-fn current_time_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-        .unwrap_or_default()
-}
-
-/// `sendPromptWhenIdle`.
-pub async fn send_prompt_when_idle<A, F>(
-    turn: &(impl AcpPromptTurn + ?Sized),
-    prompt: impl FnMut() -> F,
-    superseded: impl Fn() -> bool,
-) -> Result<A, AcpError>
-where
-    F: Future<Output = Result<A, AcpError>>,
-{
-    send_prompt_with_clock(
-        turn,
-        prompt,
-        superseded,
-        current_time_millis,
-        tokio::time::sleep,
-    )
-    .await
-}
-
-async fn send_prompt_with_clock<A, F, S>(
+/// `sendPromptWhenIdle`. `now` and `sleep` are the clock that also dates the turn's updates.
+pub async fn send_prompt_when_idle<A, F, S>(
     turn: &(impl AcpPromptTurn + ?Sized),
     mut prompt: impl FnMut() -> F,
     superseded: impl Fn() -> bool,
@@ -272,6 +246,8 @@ pub struct AcpAdapterV2RuntimeInput<Pool> {
     /// Receives the request id.
     pub on_outgoing_response: Option<AcpCallback<String>>,
     pub on_incoming_request: Option<AcpCallback<AcpIncomingRequest>>,
+    /// The `AgentScopeThreadId` service `makeRuntime` runs with.
+    pub agent_scope_thread_id: Option<String>,
 }
 
 /// `AcpAdapterV2NativeLogging`.
@@ -380,6 +356,34 @@ pub struct AcpAdapterV2ExtensionContext<Runtime> {
         Arc<dyn Fn() -> BoxFuture<'static, Option<String>> + Send + Sync>,
 }
 
+pub mod acp_completed_turn_should_terminalize_tool;
+pub mod acp_mcp_call_launcher;
+pub mod acp_model_selection_error;
+pub mod acp_negotiated_flag;
+pub mod acp_runtime;
+pub mod acp_session;
+pub mod acp_session_parts;
+pub mod acp_session_scope;
+pub mod acp_session_test_support;
+pub mod active_context;
+pub mod apply_finalized_active_turn_subagent_terminal;
+pub mod can_report_background_work;
+pub mod close_agent_request;
+pub mod command_exit_code;
+pub mod compact_tool_output;
+pub mod created_at;
+pub mod emit_notice;
+pub mod emit_parts_test_support;
+pub mod make_acp_adapter_v2;
+pub mod make_runtime_mcp_bridge;
+pub mod mark_pending_injected_report;
+pub mod native_child;
+pub mod node_status;
+pub mod prompt_inactivity_paused;
+pub mod publish_text_segment;
+pub mod read_modes;
+pub mod start_turn_unlocked;
+pub mod update_carryover_subagent_status;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
@@ -433,7 +437,7 @@ mod tests {
     ) -> (Result<u8, AcpError>, Vec<u64>) {
         let answers = RefCell::new(answers.into_iter());
         let waits = RefCell::new(Vec::new());
-        let result = send_prompt_with_clock(
+        let result = send_prompt_when_idle(
             turn,
             || ready(answers.borrow_mut().next().unwrap()),
             || false,
@@ -490,7 +494,7 @@ mod tests {
     async fn a_superseding_prompt_ends_the_resends() {
         let superseded = Cell::new(false);
         let sends = Cell::new(0);
-        let result: Result<u8, AcpError> = send_prompt_with_clock(
+        let result: Result<u8, AcpError> = send_prompt_when_idle(
             &Turn::default(),
             || {
                 sends.set(sends.get() + 1);

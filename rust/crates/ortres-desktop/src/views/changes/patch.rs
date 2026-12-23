@@ -1,0 +1,667 @@
+//! Reads what `git diff` prints into files and lines, as `@pierre/diffs` does for the web app
+//! (`apps/web/src/lib/diffRendering.ts`). Lines stay in the patch's own text: a diff can be
+//! 10 MB, and only what is on screen is ever copied.
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use ortres_client::diff_file_order::{OrderableDiffFile, order_diff_files_for_review};
+use ortres_shared::git_patch_path::unquote_git_patch_path;
+
+/// `CHECKPOINT_DIFF_TRUNCATED_MARKER`
+const TRUNCATED_MARKER: &str = "\n\n[truncated]";
+/// An import is short, and the search for one takes the square of a line's length.
+const LONGEST_IMPORT: usize = 1_000;
+const TAB_COLUMNS: u32 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    /// Where a hunk is, as Git writes it.
+    Hunk,
+    Context,
+    Added,
+    Removed,
+    /// `\ No newline at end of file`
+    Note,
+}
+
+/// One line of a file, by where its text is in the section's patch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    start: u32,
+    end: u32,
+    /// Line numbers before and after; 0 where the line is not there.
+    pub old: u32,
+    pub new: u32,
+    pub kind: LineKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Change {
+    #[default]
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct File {
+    /// Names the file across reloads: its paths, its change and which of several alike it is.
+    pub key: String,
+    pub path: String,
+    /// Where it was, when it moved.
+    pub previous: Option<String>,
+    pub change: Change,
+    pub binary: bool,
+    pub lines: Vec<Line>,
+    pub added: u64,
+    pub removed: u64,
+    /// The width of its longest line in characters.
+    pub columns: u32,
+    section: usize,
+}
+
+/// One repository's patch and where that repository is from the thread's folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Section {
+    pub folder: String,
+    pub patch: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Document {
+    sections: Vec<Section>,
+    pub files: Vec<File>,
+    pub added: u64,
+    pub removed: u64,
+    /// The server left out what went over its size limit.
+    pub truncated: bool,
+    /// The text is no patch this can read; the one file holds it as it is.
+    pub raw: bool,
+    pub last_line_number: u32,
+}
+
+impl Document {
+    /// Reads and orders the files. Slow for a large diff: never call it while drawing.
+    pub fn read(sections: Vec<Section>) -> Self {
+        let mut document = Self {
+            truncated: sections
+                .iter()
+                .any(|section| section.patch.ends_with(TRUNCATED_MARKER)),
+            sections: sections
+                .into_iter()
+                // Lines are found by 32-bit offsets; the server stops at 10 MB.
+                .filter(|section| u32::try_from(section.patch.len()).is_ok())
+                .filter(|section| !section.patch.trim().is_empty())
+                .collect(),
+            ..Self::default()
+        };
+        for index in 0..document.sections.len() {
+            let mut files = read_files(&document.sections[index].patch, index);
+            if files.is_empty() {
+                return document.into_raw();
+            }
+            let folder = document.sections[index].folder.trim_end_matches('/');
+            if !folder.is_empty() && folder != "." {
+                for file in &mut files {
+                    file.path = format!("{folder}/{}", file.path);
+                    if let Some(previous) = &mut file.previous {
+                        *previous = format!("{folder}/{previous}");
+                    }
+                }
+            }
+            document.files.append(&mut files);
+        }
+        document.order();
+        document.name_files();
+        for file in &document.files {
+            document.added += file.added;
+            document.removed += file.removed;
+            for line in &file.lines {
+                document.last_line_number = document.last_line_number.max(line.old).max(line.new);
+            }
+        }
+        document
+    }
+
+    fn into_raw(mut self) -> Self {
+        let patches: Vec<String> = self
+            .sections
+            .drain(..)
+            .map(|section| section.patch)
+            .collect();
+        let patch = patches.join("\n");
+        let mut file = File::default();
+        for (range, text) in lines_of(&patch) {
+            file.push(range, text, LineKind::Context, 0, 0);
+        }
+        self.sections.push(Section {
+            folder: String::new(),
+            patch,
+        });
+        self.files = vec![file];
+        self.raw = true;
+        self
+    }
+
+    /// Files in the order a reviewer reads them.
+    fn order(&mut self) {
+        let orderable: Vec<Orderable> = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| self.orderable(index, file))
+            .collect();
+        let order: Vec<usize> = order_diff_files_for_review(&orderable)
+            .into_iter()
+            .map(|file| file.index)
+            .collect();
+        let mut files: Vec<Option<File>> = std::mem::take(&mut self.files)
+            .into_iter()
+            .map(Some)
+            .collect();
+        self.files = order
+            .into_iter()
+            .filter_map(|index| files.get_mut(index)?.take())
+            .collect();
+    }
+
+    fn orderable(&self, index: usize, file: &File) -> Orderable {
+        let imports = |kind: LineKind| {
+            file.lines
+                .iter()
+                .filter(|line| line.kind == kind)
+                .map(|line| self.text(file, line))
+                .filter(|text| text.len() <= LONGEST_IMPORT && may_import(text))
+                .map(str::to_owned)
+                .collect()
+        };
+        Orderable {
+            index,
+            path: file.path.clone(),
+            added: imports(LineKind::Added),
+            removed: imports(LineKind::Removed),
+        }
+    }
+
+    /// `buildFileDiffEntries`
+    fn name_files(&mut self) {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for file in &mut self.files {
+            let previous = file.previous.as_ref().unwrap_or(&file.path);
+            let key = format!("{previous}\0{}\0{:?}", file.path, file.change);
+            let count = seen.entry(key.clone()).or_default();
+            file.key = match *count {
+                0 => key,
+                count => format!("{key}\0{count}"),
+            };
+            *count += 1;
+        }
+    }
+
+    pub fn text(&self, file: &File, line: &Line) -> &str {
+        self.sections
+            .get(file.section)
+            .and_then(|section| section.patch.get(line.start as usize..line.end as usize))
+            .unwrap_or_default()
+    }
+}
+
+struct Orderable {
+    index: usize,
+    path: String,
+    added: Vec<String>,
+    removed: Vec<String>,
+}
+
+impl OrderableDiffFile for Orderable {
+    fn path(&self) -> &str {
+        &self.path
+    }
+    fn addition_lines(&self) -> &[String] {
+        &self.added
+    }
+    fn deletion_lines(&self) -> &[String] {
+        &self.removed
+    }
+}
+
+fn may_import(line: &str) -> bool {
+    let line = line.as_bytes();
+    let holds = |word: &[u8]| {
+        line.windows(word.len())
+            .any(|part| part.eq_ignore_ascii_case(word))
+    };
+    holds(b"from") || holds(b"import") || holds(b"require")
+}
+
+/// The lines of `text` and where they are, without their ends.
+fn lines_of(text: &str) -> impl Iterator<Item = (Range<usize>, &str)> {
+    let mut start = 0;
+    text.split_inclusive('\n').map(move |line| {
+        let from = start;
+        start += line.len();
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        (from..from + line.len(), line)
+    })
+}
+
+fn columns(text: &str) -> u32 {
+    text.chars()
+        .map(|character| match character {
+            '\t' => TAB_COLUMNS,
+            // Scripts from Hangul on are drawn twice as wide.
+            '\u{1100}'.. => 2,
+            _ => 1,
+        })
+        .fold(0, u32::saturating_add)
+}
+
+impl File {
+    fn push(&mut self, range: Range<usize>, text: &str, kind: LineKind, old: u32, new: u32) {
+        let (Ok(start), Ok(end)) = (u32::try_from(range.start), u32::try_from(range.end)) else {
+            return;
+        };
+        self.columns = self.columns.max(columns(text));
+        self.lines.push(Line {
+            start,
+            end,
+            old,
+            new,
+            kind,
+        });
+    }
+}
+
+/// How much of a hunk is still to come, and the numbers of its next lines.
+struct Hunk {
+    old_left: u32,
+    new_left: u32,
+    old: u32,
+    new: u32,
+}
+
+impl Hunk {
+    /// `parseHunkHeader`
+    fn parse(line: &str) -> Option<Self> {
+        let ranges = line.strip_prefix("@@ -")?;
+        let (ranges, _) = ranges.split_once(" @@")?;
+        let (old, new) = ranges.split_once(" +")?;
+        let read = |range: &str| -> Option<(u32, u32)> {
+            match range.split_once(',') {
+                Some((start, count)) => Some((start.parse().ok()?, count.parse().ok()?)),
+                None => Some((range.parse().ok()?, 1)),
+            }
+        };
+        let (old, old_left) = read(old)?;
+        let (new, new_left) = read(new)?;
+        Some(Self {
+            old_left,
+            new_left,
+            old,
+            new,
+        })
+    }
+
+    fn is_open(&self) -> bool {
+        self.old_left > 0 || self.new_left > 0
+    }
+
+    fn next_old(&mut self) -> u32 {
+        self.old_left = self.old_left.saturating_sub(1);
+        let number = self.old;
+        self.old = self.old.saturating_add(1);
+        number
+    }
+
+    fn next_new(&mut self) -> u32 {
+        self.new_left = self.new_left.saturating_sub(1);
+        let number = self.new;
+        self.new = self.new.saturating_add(1);
+        number
+    }
+}
+
+fn read_files(patch: &str, section: usize) -> Vec<File> {
+    let mut files: Vec<File> = Vec::new();
+    let mut hunk: Option<Hunk> = None;
+    for (range, line) in lines_of(patch) {
+        if let Some(names) = line.strip_prefix("diff --git ") {
+            let (previous, path) = header_paths(names);
+            files.push(File {
+                previous: (previous != path).then_some(previous),
+                path,
+                section,
+                ..File::default()
+            });
+            hunk = None;
+            continue;
+        }
+        let Some(file) = files.last_mut() else {
+            continue;
+        };
+        let body = range.start + 1..range.end;
+        match (&mut hunk, line.as_bytes().first()) {
+            (Some(hunk), Some(b' ')) if hunk.is_open() => {
+                let (old, new) = (hunk.next_old(), hunk.next_new());
+                file.push(body, &line[1..], LineKind::Context, old, new);
+            }
+            (Some(hunk), Some(b'+')) if hunk.is_open() => {
+                file.added += 1;
+                let new = hunk.next_new();
+                file.push(body, &line[1..], LineKind::Added, 0, new);
+            }
+            (Some(hunk), Some(b'-')) if hunk.is_open() => {
+                file.removed += 1;
+                let old = hunk.next_old();
+                file.push(body, &line[1..], LineKind::Removed, old, 0);
+            }
+            (Some(_), Some(b'\\')) => file.push(range, line, LineKind::Note, 0, 0),
+            _ => {
+                if let Some(next) = Hunk::parse(line) {
+                    file.push(range, line, LineKind::Hunk, 0, 0);
+                    hunk = Some(next);
+                } else if hunk.is_none() {
+                    file.read_header(line);
+                }
+            }
+        }
+    }
+    for file in &mut files {
+        if file.change != Change::Renamed {
+            file.previous = None;
+        }
+    }
+    files
+}
+
+impl File {
+    /// One of the lines between `diff --git` and the first hunk.
+    fn read_header(&mut self, line: &str) {
+        let after = |start: &str| line.strip_prefix(start);
+        if let Some(name) = after("--- ") {
+            if let Some(name) = side_path(name) {
+                self.previous = Some(name.clone());
+                self.path = name;
+            }
+        } else if let Some(name) = after("+++ ") {
+            if let Some(name) = side_path(name) {
+                self.path = name;
+            }
+        } else if line.starts_with("new file mode") {
+            self.change = Change::Added;
+        } else if line.starts_with("deleted file mode") {
+            self.change = Change::Deleted;
+        } else if line.starts_with("similarity index") {
+            self.change = Change::Renamed;
+        } else if let Some(name) = after("rename from ").or_else(|| after("copy from ")) {
+            self.previous = Some(unquoted(name));
+        } else if let Some(name) = after("rename to ").or_else(|| after("copy to ")) {
+            self.path = unquoted(name);
+        } else if line.starts_with("GIT binary patch")
+            || (line.starts_with("Binary files ") && line.ends_with(" differ"))
+        {
+            self.binary = true;
+        }
+    }
+}
+
+fn unquoted(name: &str) -> String {
+    if name.starts_with('"') {
+        unquote_git_patch_path(name)
+    } else {
+        name.to_owned()
+    }
+}
+
+fn without_side(name: String) -> String {
+    match name.strip_prefix("a/").or_else(|| name.strip_prefix("b/")) {
+        Some(name) => name.to_owned(),
+        None => name,
+    }
+}
+
+/// The path of a `---` or `+++` line, unless that side has no file. Git ends one that has a
+/// space with a tab.
+fn side_path(name: &str) -> Option<String> {
+    let name = name.split('\t').next().unwrap_or(name);
+    (name != "/dev/null").then(|| without_side(unquoted(name)))
+}
+
+/// The two paths of `diff --git a/x b/x`. A path can itself hold ` b/`, so the split that gives
+/// one name twice wins; a file that moved also says so in lines of its own.
+fn header_paths(names: &str) -> (String, String) {
+    let half = names.len() / 2;
+    if let (Some(old), Some(" "), Some(new)) = (
+        names.get(..half),
+        names.get(half..half + 1),
+        names.get(half + 1..),
+    ) {
+        let old = without_side(unquoted(old));
+        let new = without_side(unquoted(new));
+        if old == new {
+            return (old, new);
+        }
+    }
+    let split = names.find(" b/").or_else(|| names.find(" \"b/"));
+    let (old, new) = match split {
+        Some(at) => (&names[..at], &names[at + 1..]),
+        None => (names, names),
+    };
+    (without_side(unquoted(old)), without_side(unquoted(new)))
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+pub(super) mod tests {
+    use super::*;
+
+    pub fn section(patch: &str) -> Section {
+        Section {
+            folder: String::new(),
+            patch: patch.to_owned(),
+        }
+    }
+
+    pub fn edit(path: &str, line: &str) -> String {
+        format!(
+            "diff --git a/{path} b/{path}\nindex 1..2 100644\n--- a/{path}\n+++ b/{path}\n\
+             @@ -1,2 +1,2 @@ fn main\n same\n-old\n+{line}\n"
+        )
+    }
+
+    fn read(patch: &str) -> Document {
+        Document::read(vec![section(patch)])
+    }
+
+    fn paths(document: &Document) -> Vec<&str> {
+        document
+            .files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect()
+    }
+
+    fn shown(document: &Document, file: usize) -> Vec<(LineKind, u32, u32, &str)> {
+        let file = &document.files[file];
+        file.lines
+            .iter()
+            .map(|line| (line.kind, line.old, line.new, document.text(file, line)))
+            .collect()
+    }
+
+    #[test]
+    fn reads_lines_with_their_numbers() {
+        let document = read(
+            "diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n\
+             @@ -8,3 +9,3 @@ fn x\n one\r\n--- two\n+++ three\n\\ No newline at end of file\n \n\
+             @@ -40 +41,2 @@\n-x\n+\n+y\n",
+        );
+        assert_eq!(
+            shown(&document, 0),
+            [
+                (LineKind::Hunk, 0, 0, "@@ -8,3 +9,3 @@ fn x"),
+                (LineKind::Context, 8, 9, "one"),
+                (LineKind::Removed, 9, 0, "-- two"),
+                (LineKind::Added, 0, 10, "++ three"),
+                (LineKind::Note, 0, 0, "\\ No newline at end of file"),
+                (LineKind::Context, 10, 11, ""),
+                (LineKind::Hunk, 0, 0, "@@ -40 +41,2 @@"),
+                (LineKind::Removed, 40, 0, "x"),
+                (LineKind::Added, 0, 41, ""),
+                (LineKind::Added, 0, 42, "y"),
+            ]
+        );
+        assert_eq!((document.added, document.removed), (3, 2));
+        assert_eq!(document.last_line_number, 42);
+        assert!(!document.raw && !document.truncated);
+    }
+
+    #[test]
+    fn tells_new_deleted_moved_and_binary_files_apart() {
+        let document = read(
+            "diff --git a/1.txt b/1.txt\nnew file mode 100644\nindex 0..1\n--- /dev/null\n\
+             +++ b/1.txt\n@@ -0,0 +1 @@\n+a\n\
+             diff --git a/2.txt b/2.txt\ndeleted file mode 100644\nindex 1..0\n--- a/2.txt\n\
+             +++ /dev/null\n@@ -1 +0,0 @@\n-a\n\
+             diff --git a/old b/x.txt b/3.txt\nsimilarity index 100%\nrename from old b/x.txt\n\
+             rename to 3.txt\n\
+             diff --git a/4 b/4.png b/4 b/4.png\nindex 1..2 100644\n\
+             Binary files a/4 b/4.png and b/4 b/4.png differ\n\
+             diff --git a/5.sh b/5.sh\nold mode 100644\nnew mode 100755\n",
+        );
+        let read: Vec<_> = document
+            .files
+            .iter()
+            .map(|file| {
+                (
+                    file.path.as_str(),
+                    file.previous.as_deref(),
+                    file.change,
+                    file.binary,
+                )
+            })
+            .collect();
+        assert_eq!(read.len(), 5);
+        for expected in [
+            ("1.txt", None, Change::Added, false),
+            ("2.txt", None, Change::Deleted, false),
+            ("3.txt", Some("old b/x.txt"), Change::Renamed, false),
+            ("4 b/4.png", None, Change::Modified, true),
+            ("5.sh", None, Change::Modified, false),
+        ] {
+            assert!(read.contains(&expected), "{expected:?} in {read:?}");
+        }
+    }
+
+    // "reads the octal a host with core.quotePath on writes for a name outside ASCII" and "reads
+    // both sides of a rename under the names they really have" in diffRendering.test.ts.
+    #[test]
+    fn reads_quoted_names() {
+        let document = read(
+            "diff --git \"a/caf\\303\\251.txt\" \"b/caf\\303\\251.txt\"\nindex 1..2 100644\n\
+             --- \"a/caf\\303\\251.txt\"\n+++ \"b/caf\\303\\251.txt\"\n@@ -1 +1 @@\n-a\n+b\n",
+        );
+        assert_eq!(paths(&document), ["café.txt"]);
+        let moved = read(
+            "diff --git \"a/\\303\\251.txt\" b/e.txt\nsimilarity index 90%\n\
+             rename from \"\\303\\251.txt\"\nrename to e.txt\n--- \"a/\\303\\251.txt\"\n\
+             +++ b/e.txt\n@@ -1 +1 @@\n-a\n+b\n",
+        );
+        assert_eq!(paths(&moved), ["e.txt"]);
+        assert_eq!(moved.files[0].previous.as_deref(), Some("é.txt"));
+    }
+
+    // "keeps %s blank lines without a final newline" and "keeps whitespace at the end of the last
+    // hunk".
+    #[test]
+    fn keeps_blank_lines_at_the_end() {
+        for (sign, kind) in [('+', LineKind::Added), ('-', LineKind::Removed)] {
+            let document = read(&format!(
+                "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n{sign}\n{sign}"
+            ));
+            let kinds: Vec<_> = document.files[0].lines[1..]
+                .iter()
+                .map(|line| line.kind)
+                .collect();
+            assert_eq!(kinds, [kind, kind]);
+        }
+        let document = read("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+a  \n");
+        let file = &document.files[0];
+        assert_eq!(document.text(file, &file.lines[2]), "a  ");
+    }
+
+    // "names each repository's files from the shared folder and keeps equal paths apart" and
+    // "gives nothing when every section is empty".
+    #[test]
+    fn puts_repositories_in_their_folders() {
+        let in_folder = |folder: &str| Section {
+            folder: folder.to_owned(),
+            patch: edit("src/a.rs", "new"),
+        };
+        let document = Document::read(vec![in_folder(""), in_folder("api"), in_folder("../web")]);
+        let mut found = paths(&document);
+        found.sort_unstable();
+        assert_eq!(found, ["../web/src/a.rs", "api/src/a.rs", "src/a.rs"]);
+        let empty = Document::read(vec![section(""), section("\n")]);
+        assert!(empty.files.is_empty() && !empty.raw);
+    }
+
+    // "gives a type change its own identity per block" and "retains repeated blocks and their
+    // keys when content changes or other files appear".
+    #[test]
+    fn names_repeated_files_apart_and_alike_across_reloads() {
+        let twice = read(&(edit("a.rs", "one") + &edit("a.rs", "two")));
+        let keys = |document: &Document| -> Vec<String> {
+            document.files.iter().map(|file| file.key.clone()).collect()
+        };
+        let before = keys(&twice);
+        assert_ne!(before[0], before[1]);
+        let later = read(&(edit("0.rs", "x") + &edit("a.rs", "three") + &edit("a.rs", "four")));
+        assert_eq!(keys(&later)[1..], before[..]);
+        let link = read(
+            "diff --git a/l b/l\ndeleted file mode 100644\n--- a/l\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n\
+             diff --git a/l b/l\nnew file mode 120000\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+b\n",
+        );
+        assert_ne!(link.files[0].key, link.files[1].key);
+    }
+
+    #[test]
+    fn orders_files_for_review() {
+        let patch = edit("pnpm-lock.yaml", "x")
+            + &edit("src/b.test.ts", "x")
+            + &edit("src/a.ts", "import { b } from \"./b\";")
+            + &edit("src/b.ts", "x");
+        assert_eq!(
+            paths(&read(&patch)),
+            ["src/b.ts", "src/a.ts", "src/b.test.ts", "pnpm-lock.yaml"]
+        );
+    }
+
+    #[test]
+    fn a_cut_diff_keeps_what_arrived() {
+        let mut patch = edit("a.rs", "new") + &edit("b.rs", "new");
+        patch.truncate(patch.len() - 6);
+        patch.push_str(TRUNCATED_MARKER);
+        let document = read(&patch);
+        assert!(document.truncated);
+        assert_eq!(paths(&document), ["a.rs", "b.rs"]);
+        assert_eq!(document.files[1].lines.len(), 3);
+    }
+
+    #[test]
+    fn text_that_is_no_patch_stays_as_it_is() {
+        let document = read("hello\nworld");
+        assert!(document.raw);
+        assert_eq!(document.files.len(), 1);
+        assert_eq!(shown(&document, 0)[1].3, "world");
+    }
+
+    #[test]
+    fn a_very_long_line_does_not_hold_up_the_order() {
+        let document = read(&edit("a.js", &"import(\"x\");".repeat(200_000)));
+        assert_eq!(document.files[0].columns, 2_400_000);
+    }
+}

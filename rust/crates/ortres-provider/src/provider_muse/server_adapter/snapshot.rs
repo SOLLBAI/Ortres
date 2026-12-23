@@ -508,11 +508,12 @@ impl ProviderAdapterV2SessionRuntime for MuseSessionRuntime {
                 let _command = session.commands.lock().await;
                 session.start(input, false).await
             },
-            |_| ProviderAdapterV2Error::TurnStart {
+            |error| ProviderAdapterV2Error::TurnStart {
                 driver: MUSE_PROVIDER.to_owned(),
                 thread_id,
                 provider_thread_id,
                 run_id,
+                cause: Some(Box::new(error.to_cause())),
                 refused_before_prompt: None,
             },
         )

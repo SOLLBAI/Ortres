@@ -30,6 +30,7 @@ use crate::provider_core::server_provider_adapter::{
     ProviderAdapterV2, ProviderAdapterV2EventStream, ProviderAdapterV2ReadThreadSnapshotInput,
     ProviderAdapterV2SessionRuntime, ProviderAdapterV2ThreadSnapshot,
 };
+use crate::provider_core::server_provider_continuation_requests::{DispatchExit, EffectFuture};
 use crate::provider_muse::server_usage_limits::ProviderUsageLimitsReport;
 use crate::provider_options::{ModelSelection, OptionValue, ProviderOptionSelection};
 use crate::server_mcp_provider_sessions::{self, McpProviderSessions};
@@ -47,6 +48,10 @@ async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
     tokio::time::timeout(HANG, future)
         .await
         .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
+}
+
+fn idle_dispatch() -> EffectFuture<DispatchExit> {
+    Box::pin(async { Ok(Value::Null) })
 }
 
 fn runtime_policy() -> ProviderAdapterV2RuntimePolicy {
@@ -1650,7 +1655,11 @@ async fn lets_a_user_turn_take_a_held_muse_report_turn_approvals_included() {
     fake.complete_turn("report-1");
     fake.complete_turn(&turn.native_id);
     assert_eq!(harness.take_terminal().await["status"], "completed");
-    assert!(offer.dispatch_if_current.unwrap()().await.is_none());
+    assert!(
+        offer.dispatch_if_current.unwrap()(idle_dispatch())
+            .await
+            .is_none()
+    );
     assert!(offers.try_recv().is_err());
 }
 
@@ -2061,7 +2070,11 @@ async fn discards_a_dead_hosts_pending_continuation_before_relaunching() {
     fake.disconnect();
     harness.take_session_error().await;
     assert!(!harness.has_background_work().await);
-    assert!(continuation.dispatch_if_current.unwrap()().await.is_none());
+    assert!(
+        continuation.dispatch_if_current.unwrap()(idle_dispatch())
+            .await
+            .is_none()
+    );
 
     let re_ensured = harness
         .ensure(Some(harness.provider_thread.clone()))
@@ -2227,7 +2240,11 @@ async fn drops_a_held_wake_when_stop_closes_the_compacting_host() {
     let stopping = harness.interrupt(&str_of(&running, "id"), Some(true));
     within("the interruption", stopping).await.unwrap();
     assert!(!harness.has_background_work().await);
-    assert!(continuation.dispatch_if_current.unwrap()().await.is_none());
+    assert!(
+        continuation.dispatch_if_current.unwrap()(idle_dispatch())
+            .await
+            .is_none()
+    );
 }
 
 #[tokio::test]

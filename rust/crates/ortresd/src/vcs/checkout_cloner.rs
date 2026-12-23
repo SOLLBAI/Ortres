@@ -1,8 +1,13 @@
 #![allow(dead_code)]
-//! Port of apps/server/src/vcs/CheckoutCloner.ts 81 lines
-//! Declarations: CheckoutCloneError, CheckoutCloner, layer
 
-#[derive(Debug, Clone)]
+//! Port of `apps/server/src/vcs/CheckoutCloner.ts`.
+
+use std::fmt;
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckoutCloneError {
     pub source: String,
     pub destination: String,
@@ -11,97 +16,77 @@ pub struct CheckoutCloneError {
 }
 
 impl CheckoutCloneError {
-    pub fn new(source: &str, destination: &str) -> Self {
-        Self {
-            source: source.to_string(),
-            destination: destination.to_string(),
-            errno: None,
-            cause: None,
-        }
-    }
-
-    pub fn with_errno(source: &str, destination: &str, errno: i32) -> Self {
-        Self {
-            source: source.to_string(),
-            destination: destination.to_string(),
-            errno: Some(errno),
-            cause: None,
-        }
-    }
-
     pub fn message(&self) -> String {
+        let errno = self
+            .errno
+            .map(|errno| format!(" (errno {errno})"))
+            .unwrap_or_default();
         format!(
-            "Could not clone {} to {}{}.",
-            self.source,
-            self.destination,
-            self.errno
-                .map(|e| format!(" (errno {e})"))
-                .unwrap_or_default()
+            "Could not clone {} to {}{errno}.",
+            self.source, self.destination
         )
     }
 }
 
-impl std::fmt::Display for CheckoutCloneError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.message())
+impl fmt::Display for CheckoutCloneError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message())
     }
 }
 
 impl std::error::Error for CheckoutCloneError {}
 
-/// Copies a file or a whole folder copy-on-write in one call, sharing data blocks until either copy changes.
-/// The destination must not exist. Undefined where the platform has no such call.
-pub type CheckoutCloner =
-    Option<Box<dyn Fn(&str, &str) -> Result<(), CheckoutCloneError> + Send + Sync>>;
+type CloneCheckout =
+    dyn Fn(String, String) -> BoxFuture<'static, Result<(), CheckoutCloneError>> + Send + Sync;
 
+/// Copies a file or a whole folder copy-on-write in one call, sharing data blocks until either
+/// copy changes. The destination must not exist. `None` where the platform has no such call.
+pub type CheckoutCloner = Option<Arc<CloneCheckout>>;
+
+/// `clonefile(source, destination, CLONE_NOFOLLOW)`. Without `unsafe` only `fclonefileat` can be
+/// called, so the source is opened first: with `O_SYMLINK`, to clone a symlink itself rather than
+/// its target, and with `O_NONBLOCK`, so that a FIFO fails instead of waiting for a writer.
 #[cfg(target_os = "macos")]
-pub fn clonefile(source: &str, destination: &str) -> Result<(), CheckoutCloneError> {
-    // Use libc clonefile if available, else fallback
-    // For this port, we attempt to use std::fs hard link? Actually clonefile is macOS specific copy-on-write
-    // We simulate by copying file, but real implementation would use ffi-rs clonefile(2)
-    // Here we try to use reflink via std::fs::copy for simplicity, returning error if destination exists
-    if std::path::Path::new(destination).exists() {
-        return Err(CheckoutCloneError::new(source, destination));
-    }
-    // Try to use clonefile via libc if available
-    // Since Rust's std doesn't have clonefile, we use copy
-    match std::fs::copy(source, destination) {
-        Ok(_) => Ok(()),
-        Err(e) => {
-            let errno = e.raw_os_error();
-            if let Some(code) = errno {
-                Err(CheckoutCloneError::with_errno(source, destination, code))
-            } else {
-                Err(CheckoutCloneError {
-                    source: source.to_string(),
-                    destination: destination.to_string(),
-                    errno: None,
-                    cause: Some(e.to_string()),
-                })
-            }
-        }
-    }
+fn clonefile(source: &str, destination: &str) -> rustix::io::Result<()> {
+    use rustix::fs::{CWD, CloneFlags, Mode, OFlags, fclonefileat, open};
+
+    // `O_SYMLINK` in macOS's <sys/fcntl.h>; rustix has no name for it.
+    let symlink = OFlags::from_bits_retain(0x0020_0000);
+    let source = open(
+        source,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | symlink,
+        Mode::empty(),
+    )?;
+    fclonefileat(&source, CWD, destination, CloneFlags::NOFOLLOW)
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn clonefile(_source: &str, _destination: &str) -> Result<(), CheckoutCloneError> {
-    // Elsewhere nothing - undefined
-    Err(CheckoutCloneError::new(_source, _destination))
-}
-
+/// macOS `clonefile(2)`, which clones a folder hierarchy in the kernel; elsewhere nothing.
+#[cfg(target_os = "macos")]
 pub fn layer() -> CheckoutCloner {
-    // Layer.effect(CheckoutCloner, gen...)
-    // If Platform !== darwin return undefined
-    #[cfg(target_os = "macos")]
-    {
-        // Load clonefile via ffi-rs equivalent: in Rust we have direct function
-        // Return boxed closure that calls clonefile
-        Some(Box::new(clonefile))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        None
-    }
+    Some(Arc::new(|source, destination| {
+        Box::pin(async move {
+            let paths = (source.clone(), destination.clone());
+            // A large folder takes hundreds of milliseconds; keep it off the async threads.
+            let result = tokio::task::spawn_blocking(move || clonefile(&paths.0, &paths.1)).await;
+            let (errno, cause) = match result {
+                Ok(Ok(())) => return Ok(()),
+                Ok(Err(errno)) => (Some(errno.raw_os_error()), None),
+                Err(error) => (None, Some(error.to_string())),
+            };
+            Err(CheckoutCloneError {
+                source,
+                destination,
+                errno,
+                cause,
+            })
+        })
+    }))
+}
+
+/// macOS `clonefile(2)`, which clones a folder hierarchy in the kernel; elsewhere nothing.
+#[cfg(not(target_os = "macos"))]
+pub fn layer() -> CheckoutCloner {
+    None
 }
 
 #[cfg(test)]
@@ -110,52 +95,74 @@ mod tests {
     use super::*;
 
     #[test]
-    fn checkout_clone_error_message_with_and_without_errno() {
-        let err = CheckoutCloneError::new("/src", "/dst");
-        assert_eq!(err.message(), "Could not clone /src to /dst.");
-
-        let err2 = CheckoutCloneError::with_errno("/src", "/dst", 17);
-        assert_eq!(err2.message(), "Could not clone /src to /dst (errno 17).");
-    }
-
-    #[test]
-    fn checkout_clone_error_fields() {
-        let err = CheckoutCloneError {
-            source: "src".to_string(),
-            destination: "dst".to_string(),
-            errno: Some(1),
-            cause: Some("cause".to_string()),
+    fn the_error_message_names_the_errno_when_there_is_one() {
+        let mut error = CheckoutCloneError {
+            source: "/src".to_owned(),
+            destination: "/dst".to_owned(),
+            errno: None,
+            cause: Some("no thread".to_owned()),
         };
-        assert_eq!(err.source, "src");
-        assert_eq!(err.destination, "dst");
-        assert_eq!(err.errno, Some(1));
+        assert_eq!(error.message(), "Could not clone /src to /dst.");
+        error.errno = Some(17);
+        assert_eq!(error.message(), "Could not clone /src to /dst (errno 17).");
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
-    fn layer_returns_none_on_non_darwin() {
-        #[cfg(not(target_os = "macos"))]
-        {
-            assert!(layer().is_none());
-        }
-        #[cfg(target_os = "macos")]
-        {
-            // On macOS, layer returns Some closure
-            assert!(layer().is_some());
-        }
+    fn has_no_cloner_outside_macos() {
+        assert!(layer().is_none());
     }
 
-    #[test]
-    fn clonefile_fails_when_destination_exists() {
-        let temp_dir = std::env::temp_dir();
-        let src = temp_dir.join("ortres_test_src.txt");
-        let dst = temp_dir.join("ortres_test_dst.txt");
-        let _ = std::fs::write(&src, "test");
-        let _ = std::fs::write(&dst, "existing");
-        let result = clonefile(src.to_str().unwrap(), dst.to_str().unwrap());
-        // Should fail because destination exists or copy error
-        // On non-macOS, clonefile always returns Err
-        assert!(result.is_err());
-        let _ = std::fs::remove_file(&src);
-        let _ = std::fs::remove_file(&dst);
+    #[cfg(target_os = "macos")]
+    mod macos {
+        use std::path::Path;
+
+        use super::*;
+
+        async fn clone(source: &Path, destination: &Path) -> Result<(), CheckoutCloneError> {
+            let text = |path: &Path| path.to_str().unwrap().to_owned();
+            layer().unwrap()(text(source), text(destination)).await
+        }
+
+        #[tokio::test]
+        async fn clones_a_folder_with_its_contents() {
+            let root = tempfile::tempdir().unwrap();
+            let source = root.path().join("source");
+            let destination = root.path().join("destination");
+            std::fs::create_dir_all(source.join("nested")).unwrap();
+            std::fs::write(source.join("nested/file.txt"), "before").unwrap();
+            clone(&source, &destination).await.unwrap();
+            std::fs::write(source.join("nested/file.txt"), "after").unwrap();
+            assert_eq!(
+                std::fs::read_to_string(destination.join("nested/file.txt")).unwrap(),
+                "before"
+            );
+        }
+
+        #[tokio::test]
+        async fn clones_a_symlink_itself() {
+            let root = tempfile::tempdir().unwrap();
+            let source = root.path().join("link");
+            let destination = root.path().join("copy");
+            std::os::unix::fs::symlink("missing-target", &source).unwrap();
+            clone(&source, &destination).await.unwrap();
+            assert_eq!(
+                std::fs::read_link(&destination).unwrap(),
+                Path::new("missing-target")
+            );
+        }
+
+        #[tokio::test]
+        async fn refuses_an_existing_destination() {
+            let root = tempfile::tempdir().unwrap();
+            let source = root.path().join("source");
+            let destination = root.path().join("destination");
+            std::fs::write(&source, "new").unwrap();
+            std::fs::write(&destination, "old").unwrap();
+            let error = clone(&source, &destination).await.unwrap_err();
+            // EEXIST
+            assert_eq!(error.errno, Some(17));
+            assert_eq!(std::fs::read_to_string(&destination).unwrap(), "old");
+        }
     }
 }

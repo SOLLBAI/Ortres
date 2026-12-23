@@ -38,12 +38,12 @@ const DEFAULT_POSITIVE_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(60);
 
 /// `ProcessRunner`'s default time and output limits.
-const GIT_TIMEOUT: Duration = Duration::from_secs(60);
-const GIT_MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const GIT_MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const SSH_TIMEOUT: Duration = Duration::from_secs(5);
 const SSH_MAX_OUTPUT_BYTES: usize = 64_000;
 
-const REPOSITORY_SELECTORS: &[&str] = &[
+pub(crate) const REPOSITORY_SELECTORS: &[&str] = &[
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_COMMON_DIR",
@@ -171,7 +171,7 @@ pub fn process_runner() -> Run {
 }
 
 /// `gitConfigEnv`: the variables that add one config entry after the inherited ones.
-fn git_config_env(
+pub(crate) fn git_config_env(
     env: &[(OsString, OsString)],
     key: &str,
     value: &str,
@@ -227,7 +227,7 @@ fn git_config_env(
 
 /// The server's environment without inherited repository selectors, plus
 /// `explicitBareRepositoryEnv`.
-fn git_env(env: &[(OsString, OsString)], platform: &str) -> Vec<(OsString, OsString)> {
+pub(crate) fn git_env(env: &[(OsString, OsString)], platform: &str) -> Vec<(OsString, OsString)> {
     let added = git_config_env(env, "safe.bareRepository", "explicit", platform);
     let mut result: Vec<(OsString, OsString)> = env
         .iter()

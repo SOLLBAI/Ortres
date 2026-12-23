@@ -67,6 +67,8 @@ pub struct Asked {
     pub details: Vec<Fetch>,
     /// The thread to go to.
     pub thread: Option<String>,
+    /// The run whose changes to show.
+    pub changes: Option<String>,
 }
 
 /// `ThreadSyncPhase`
@@ -217,6 +219,7 @@ impl Body {
                 asked_details: Vec::new(),
                 toggled_step: None,
                 opened_thread: None,
+                opened_changes: None,
             };
             self.read_keys(ui);
             let list = &mut self.list;
@@ -236,6 +239,7 @@ impl Body {
             asked.work = painter.asked_work;
             asked.details = painter.asked_details;
             asked.thread = painter.opened_thread;
+            asked.changes = painter.opened_changes;
             if let Some((key, name)) = painter.toggled_step {
                 // What a closed step loaded is let go of, and one that failed can be tried again.
                 lock(&self.details).retain(|fetch, _| entry_key(&fetch.item) != name);

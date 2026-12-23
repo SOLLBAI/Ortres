@@ -37,6 +37,7 @@ fn config() -> Value {
     json!({ "keybindings": [
         rule("k", "commandPalette.toggle", false, no_terminal),
         rule("[", "thread.previous", true, Value::Null),
+        rule("d", "diff.toggle", false, Value::Null),
         rule("n", "terminal.new", false, identifier("terminalFocus")),
         rule("j", "terminal.toggle", false, Value::Null),
         rule("z", "rightPanel.toggle", false,
@@ -56,12 +57,16 @@ fn key_event(key: Key, modifiers: Modifiers) -> Event {
 
 /// The actions of one frame with these events, and the events left for widgets.
 fn handle(events: Vec<Event>, palette_open: bool) -> (Vec<Action>, Vec<Event>) {
+    handle_on(&Screen::Home, events, palette_open)
+}
+
+fn handle_on(screen: &Screen, events: Vec<Event>, palette_open: bool) -> (Vec<Action>, Vec<Event>) {
     let ctx = egui::Context::default();
     let mut shortcuts = Shortcuts::default();
     shortcuts.read(Some(Arc::new(config())));
     let state = WindowState {
         server: None,
-        screen: &Screen::Home,
+        screen,
         sidebar: &Sidebar::default(),
         palette_open,
         right_panel_open: false,
@@ -118,6 +123,21 @@ fn an_open_palette_keeps_the_window_still() {
         [Action::ToggleRightPanel]
     );
     assert!(handle(vec![toggle], true).0.is_empty());
+}
+
+#[test]
+fn the_diff_key_works_on_a_thread_only() {
+    let thread = Screen::Thread {
+        environment_id: "env".to_owned(),
+        thread_id: "t".to_owned(),
+    };
+    let press = || vec![key_event(Key::D, mod_key())];
+    assert_eq!(
+        handle_on(&thread, press(), false).0,
+        [Action::ToggleChanges]
+    );
+    assert!(handle_on(&thread, press(), true).0.is_empty());
+    assert!(handle(press(), false).0.is_empty());
 }
 
 #[test]

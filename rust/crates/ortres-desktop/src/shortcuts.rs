@@ -313,6 +313,9 @@ impl WindowState<'_> {
             "appearance.cycle" | "theme.select" => Some(Action::ToggleTheme),
             "rightPanel.toggle" if window => Some(Action::ToggleRightPanel),
             "rightPanel.close" if window && self.right_panel_open => Some(Action::ToggleRightPanel),
+            "diff.toggle" if window && matches!(self.screen, Screen::Thread { .. }) => {
+                Some(Action::ToggleChanges)
+            }
             "chat.new" | "chat.newLocal" | "chat.newWithoutProject" => {
                 Some(Action::Open(Screen::NewThread))
             }

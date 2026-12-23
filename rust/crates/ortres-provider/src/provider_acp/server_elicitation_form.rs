@@ -3,7 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+use ortres_shared::js_text::js_trim;
 
 use super::server_client_policy::unknown_record;
 
@@ -16,10 +18,10 @@ pub enum Field {
     },
     Boolean,
     Choice {
-        values: std::collections::HashSet<String>,
+        values: HashSet<String>,
     },
     MultiChoice {
-        values: std::collections::HashSet<String>,
+        values: HashSet<String>,
         min_items: usize,
         max_items: usize,
     },
@@ -38,10 +40,45 @@ pub struct ElicitationOption {
 #[derive(Debug, Clone)]
 pub struct ElicitationForm {
     pub questions: Vec<OrchestrationV2UserInputQuestion>,
+    fields: Vec<(String, Field)>,
+    /// A choice's id to the id of its free-text field.
+    companions: HashMap<String, String>,
+    required: HashSet<String>,
+    allow_other: bool,
+}
+
+impl ElicitationForm {
+    /// `content`: types answers as the schema declares them. Unknown keys and options are dropped,
+    /// as is an answer that does not fit its field. `None` when a required field is left without a
+    /// valid answer.
+    pub fn content(&self, answers: &Map<String, Value>) -> Option<Map<String, Value>> {
+        let mut entries = Map::new();
+        for (id, field) in &self.fields {
+            if self.companions.values().any(|companion| companion == id) {
+                continue;
+            }
+            let answer = answers.get(id);
+            let text = answer.and_then(Value::as_str);
+            if let Some(typed) = answer.and_then(|answer| typed_answer(field, answer)) {
+                entries.insert(id.clone(), typed.to_json());
+            } else if self.allow_other
+                && matches!(field, Field::Choice { .. })
+                && let Some(text) = text.filter(|text| !js_trim(text).is_empty())
+            {
+                entries.insert(id.clone(), Value::from(text));
+            } else if let (Some(companion), Some(text)) = (self.companions.get(id), text) {
+                entries.insert(companion.clone(), Value::from(text));
+            } else if self.required.contains(id) {
+                return None;
+            }
+        }
+        Some(entries)
+    }
 }
 
 /// `OrchestrationV2UserInputQuestion` - question in the form.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OrchestrationV2UserInputQuestion {
     pub id: String,
     pub header: String,
@@ -65,11 +102,28 @@ pub enum ElicitationContentValue {
     MultiChoice(Vec<String>),
 }
 
+impl ElicitationContentValue {
+    fn to_json(&self) -> Value {
+        match self {
+            Self::Text(text) | Self::Choice(text) => Value::from(text.as_str()),
+            Self::Boolean(value) => Value::Bool(*value),
+            Self::MultiChoice(values) => Value::from(values.clone()),
+            // `JSON.stringify` writes whole numbers without a fraction.
+            Self::Number(value)
+                if value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 =>
+            {
+                Value::from(*value as i64)
+            }
+            Self::Number(value) => Value::from(*value),
+        }
+    }
+}
+
 /// `text` - helper to extract non-empty trimmed text.
 fn text(value: &Value) -> Option<String> {
     match value {
         Value::String(s) => {
-            let trimmed = s.trim();
+            let trimmed = js_trim(s);
             if trimmed.is_empty() {
                 None
             } else {
@@ -117,7 +171,7 @@ fn enum_options(entries: &Value) -> Option<Vec<ElicitationOption>> {
     let mut trimmed_values: Vec<String> = Vec::new();
     for value in arr {
         let s = value.as_str()?;
-        let trimmed = s.trim().to_string();
+        let trimmed = js_trim(s).to_owned();
         trimmed_values.push(trimmed.clone());
         *counts.entry(trimmed).or_insert(0) += 1;
     }
@@ -142,8 +196,7 @@ fn enum_options(entries: &Value) -> Option<Vec<ElicitationOption>> {
         .collect();
 
     // Check for label collisions and quote if needed
-    let unique_labels: std::collections::HashSet<&String> =
-        options.iter().map(|o| &o.label).collect();
+    let unique_labels: HashSet<&String> = options.iter().map(|o| &o.label).collect();
     if unique_labels.len() != options.len() {
         // Collision detected - quote all values
         for option in &mut options {
@@ -197,14 +250,13 @@ fn parse_field(property: &Map<String, Value>) -> Option<(Field, Vec<ElicitationO
                 return Some((Field::Text, vec![]));
             }
 
-            let options = if let Some(one_of) = one_of_val {
+            let options = if let Some(one_of) = one_of_val.filter(|value| value.is_array()) {
                 choice_options(one_of, titled_option)?
             } else {
                 enum_options(enum_val?)?
             };
 
-            let values: std::collections::HashSet<String> =
-                options.iter().filter_map(|o| o.value.clone()).collect();
+            let values: HashSet<String> = options.iter().filter_map(|o| o.value.clone()).collect();
 
             Some((Field::Choice { values }, options))
         }
@@ -222,17 +274,16 @@ fn parse_field(property: &Map<String, Value>) -> Option<(Field, Vec<ElicitationO
             };
 
             // The schema decode already limits counts to non-negative integers.
-            let values: std::collections::HashSet<String> =
-                options.iter().filter_map(|o| o.value.clone()).collect();
+            let values: HashSet<String> = options.iter().filter_map(|o| o.value.clone()).collect();
 
             let min_items = property
                 .get("minItems")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as usize;
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0) as usize;
 
             let max_items = property
                 .get("maxItems")
-                .and_then(|v| v.as_u64())
+                .and_then(Value::as_f64)
                 .map_or(usize::MAX, |v| v as usize);
 
             // Empty-only questions carry no choice worth asking.
@@ -281,6 +332,25 @@ fn option_value(option: &ElicitationOption) -> String {
         .unwrap_or_else(|| option.label.clone())
 }
 
+/// `Number(text)` of a trimmed text; `None` for `NaN` and for an empty text.
+fn js_number(text: &str) -> Option<f64> {
+    let radix = |digits: &str, radix| {
+        // `from_str_radix` accepts a sign, which JavaScript does not after a prefix.
+        if digits.starts_with(['+', '-']) {
+            return None;
+        }
+        u64::from_str_radix(digits, radix)
+            .ok()
+            .map(|value| value as f64)
+    };
+    match text.get(..2) {
+        Some("0x" | "0X") => radix(&text[2..], 16),
+        Some("0o" | "0O") => radix(&text[2..], 8),
+        Some("0b" | "0B") => radix(&text[2..], 2),
+        _ => text.parse::<f64>().ok(),
+    }
+}
+
 /// `typedAnswer` - extract typed answer from form.
 fn typed_answer(field: &Field, answer: &Value) -> Option<ElicitationContentValue> {
     match field {
@@ -308,11 +378,7 @@ fn typed_answer(field: &Field, answer: &Value) -> Option<ElicitationContentValue
             let parsed = if let Value::Number(n) = answer {
                 n.as_f64()?
             } else if let Value::String(s) = answer {
-                let trimmed = s.trim();
-                if trimmed.is_empty() {
-                    return None;
-                }
-                trimmed.parse::<f64>().ok()?
+                js_number(js_trim(s))?
             } else {
                 return None;
             };
@@ -345,12 +411,12 @@ fn typed_answer(field: &Field, answer: &Value) -> Option<ElicitationContentValue
         } => {
             let arr = answer.as_array()?;
 
-            let selected: Vec<String> = arr
-                .iter()
-                .filter_map(|v| v.as_str())
-                .filter(|s| values.contains(*s))
-                .map(str::to_string)
-                .collect();
+            let mut selected: Vec<String> = Vec::new();
+            for entry in arr.iter().filter_map(Value::as_str) {
+                if values.contains(entry) && !selected.iter().any(|known| known == entry) {
+                    selected.push(entry.to_owned());
+                }
+            }
 
             // `[]` is an explicit empty selection, but a selection of only unknown options is not one.
             if selected.is_empty() && !arr.is_empty() {
@@ -372,10 +438,10 @@ pub fn parse_elicitation_form(
     message: &str,
     allow_other: bool,
 ) -> Option<ElicitationForm> {
-    let schema = unknown_record(requested_schema)?;
+    let schema = unknown_record(requested_schema);
 
-    let required: std::collections::HashSet<String> = schema
-        .get("required")
+    let required: HashSet<String> = schema
+        .and_then(|schema| schema.get("required"))
         .and_then(|v| v.as_array())
         .map(|arr| {
             arr.iter()
@@ -385,12 +451,14 @@ pub fn parse_elicitation_form(
         })
         .unwrap_or_default();
 
-    let mut fields: HashMap<String, Field> = HashMap::new();
+    let mut fields: Vec<(String, Field)> = Vec::new();
     let mut parsed_fields: Vec<(String, Map<String, Value>, Vec<ElicitationOption>)> = Vec::new();
 
-    let properties = unknown_record(schema.get("properties")?)?;
+    let properties = schema
+        .and_then(|schema| schema.get("properties"))
+        .and_then(unknown_record);
 
-    for (id, value) in properties {
+    for (id, value) in properties.into_iter().flatten() {
         let property = unknown_record(value)?;
         let parsed = parse_field(property)?;
 
@@ -399,7 +467,7 @@ pub fn parse_elicitation_form(
             return None;
         }
 
-        fields.insert(id.clone(), parsed.0);
+        fields.push((id.clone(), parsed.0));
         parsed_fields.push((id.clone(), property.clone(), parsed.1));
     }
 
@@ -409,9 +477,10 @@ pub fn parse_elicitation_form(
     let mut companions: HashMap<String, String> = HashMap::new();
     for (id, field) in &fields {
         let companion_id = format!("{}__other", id);
-        if let Some(companion_field) = fields.get(&companion_id)
-            && matches!(field, Field::Choice { .. })
-            && matches!(companion_field, Field::Text)
+        if matches!(field, Field::Choice { .. })
+            && fields
+                .iter()
+                .any(|(id, field)| *id == companion_id && matches!(field, Field::Text))
             && !required.contains(id)
             && !required.contains(&companion_id)
         {
@@ -419,7 +488,7 @@ pub fn parse_elicitation_form(
         }
     }
 
-    let folded: std::collections::HashSet<String> = companions.values().cloned().collect();
+    let folded: HashSet<String> = companions.values().cloned().collect();
 
     let mut questions: Vec<OrchestrationV2UserInputQuestion> = Vec::new();
     for (id, property, options) in parsed_fields {
@@ -427,11 +496,15 @@ pub fn parse_elicitation_form(
             continue;
         }
 
-        let field = fields.get(&id)?;
-        let header = text(property.get("title")?)
+        let (_, field) = fields.iter().find(|(known, _)| *known == id)?;
+        let header = property
+            .get("title")
+            .and_then(text)
             .unwrap_or_else(|| format!("Question {}", questions.len() + 1));
-        let question_text =
-            text(property.get("description")?).unwrap_or_else(|| message.to_string());
+        let question_text = property
+            .get("description")
+            .and_then(text)
+            .unwrap_or_else(|| message.to_string());
 
         let allow_custom_answer = match field {
             Field::Text | Field::Number { .. } => None,
@@ -442,7 +515,7 @@ pub fn parse_elicitation_form(
                     Some(false)
                 }
             }
-            _ => None,
+            Field::Boolean | Field::MultiChoice { .. } => Some(false),
         };
 
         let multi_select = match field {
@@ -473,7 +546,13 @@ pub fn parse_elicitation_form(
         });
     }
 
-    Some(ElicitationForm { questions })
+    Some(ElicitationForm {
+        questions,
+        fields,
+        companions,
+        required,
+        allow_other,
+    })
 }
 
 #[cfg(test)]
@@ -596,5 +675,172 @@ mod tests {
             value: None,
         };
         assert_eq!(option_value(&opt_without_value), "Label");
+    }
+
+    fn answers(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn preserves_enum_values_with_distinct_readable_labels() {
+        for (values, labels) in [
+            ([" padded ", "", "plain"], ["padded", r#""""#, "plain"]),
+            ([" a", "a", "b"], [r#"" a""#, r#""a""#, "b"]),
+            ([" a", "a", r#""a""#], [r#"" a""#, r#""a""#, r#""\"a\"""#]),
+        ] {
+            for array in [false, true] {
+                let answer = if array {
+                    json!({ "type": "array", "items": { "type": "string", "enum": values } })
+                } else {
+                    json!({ "type": "string", "enum": values })
+                };
+                let schema = json!({
+                    "type": "object",
+                    "properties": { "answer": answer },
+                    "required": ["answer"],
+                });
+                let form = parse_elicitation_form(&schema, "Choose", false).unwrap();
+                let question = serde_json::to_value(&form.questions[0]).unwrap();
+                let options = question["options"].as_array().unwrap();
+                let shown: Vec<_> = options.iter().map(|o| o["label"].clone()).collect();
+                let kept: Vec<_> = options.iter().map(|o| o["value"].clone()).collect();
+                assert_eq!(json!(shown), json!(labels));
+                assert_eq!(json!(kept), json!(values));
+                assert_eq!(question["allowCustomAnswer"], json!(false));
+                assert_eq!(question.get("multiSelect"), array.then_some(&json!(true)));
+                for value in values {
+                    let given = answers(if array {
+                        json!({ "answer": [value] })
+                    } else {
+                        json!({ "answer": value })
+                    });
+                    assert_eq!(form.content(&given), Some(given.clone()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn asks_each_question_once_when_a_choice_has_a_free_text_companion_field() {
+        let ask = |question: &str, header: &str| {
+            json!({
+                "type": "string",
+                "title": question,
+                "description": header,
+                "oneOf": [{ "const": "Yes", "title": "Yes" }, { "const": "No", "title": "No" }],
+            })
+        };
+        let other = json!({ "type": "string", "title": "Other (type your own)" });
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "q0": ask("Use Postgres for the new service?", "Database"),
+                "q0__other": other,
+                "q1": ask("Deploy to staging first?", "Deploy"),
+                "q1__other": other,
+            },
+        });
+        let form = parse_elicitation_form(&schema, "Answer 2 questions", false).unwrap();
+        let asks: Vec<_> = form
+            .questions
+            .iter()
+            .map(|q| q.header.ends_with('?') || q.question.ends_with('?'))
+            .collect();
+        assert_eq!(asks, [true, true]);
+        assert_eq!(
+            form.content(&answers(json!({ "q0": "Yes", "q1": "Only on Fridays" }))),
+            Some(answers(
+                json!({ "q0": "Yes", "q1__other": "Only on Fridays" })
+            ))
+        );
+
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "q0": {
+                    "type": "array",
+                    "title": "Databases?",
+                    "items": { "anyOf": [{ "const": "Postgres" }] },
+                },
+                "q0__other": other,
+            },
+        });
+        let multi = parse_elicitation_form(&schema, "Databases?", false).unwrap();
+        let required: Vec<_> = multi
+            .questions
+            .iter()
+            .map(|q| (q.id.as_str(), q.required))
+            .collect();
+        assert_eq!(required, [("q0", None), ("q0__other", Some(false))]);
+        let given = answers(json!({ "q0": ["Postgres"], "q0__other": "SQLite" }));
+        assert_eq!(multi.content(&given), Some(given.clone()));
+    }
+
+    #[test]
+    fn requires_a_multi_select_only_for_a_required_minimum() {
+        let items = json!({ "type": "string", "enum": ["web", "mobile"] });
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "targets": { "type": "array", "minItems": 1, "items": items },
+                "extras": { "type": "array", "items": items },
+                "platforms": { "type": "array", "minItems": 1, "items": items },
+            },
+            "required": ["targets"],
+        });
+        let form = parse_elicitation_form(&schema, "Choose", false).unwrap();
+        let required: Vec<_> = form
+            .questions
+            .iter()
+            .map(|q| (q.id.as_str(), q.required))
+            .collect();
+        assert_eq!(
+            required,
+            [
+                ("targets", Some(true)),
+                ("extras", None),
+                ("platforms", None)
+            ]
+        );
+        assert_eq!(
+            form.content(&answers(
+                json!({ "targets": ["web"], "extras": [], "platforms": [] })
+            )),
+            Some(answers(json!({ "targets": ["web"], "extras": [] })))
+        );
+    }
+
+    #[test]
+    fn allow_other_takes_typed_text_for_a_choice() {
+        let schema = json!({ "properties": { "color": { "type": "string", "enum": ["red"] } } });
+        let given = answers(json!({ "color": "teal" }));
+        let open = parse_elicitation_form(&schema, "Choose", true).unwrap();
+        assert_eq!(open.questions[0].allow_custom_answer, None);
+        assert_eq!(open.content(&given), Some(given.clone()));
+        let closed = parse_elicitation_form(&schema, "Choose", false).unwrap();
+        assert_eq!(closed.content(&given), Some(Map::new()));
+    }
+
+    #[test]
+    fn a_form_without_properties_asks_nothing() {
+        for schema in [json!(null), json!({ "type": "object" })] {
+            let form = parse_elicitation_form(&schema, "Choose", false).unwrap();
+            assert!(form.questions.is_empty());
+            assert_eq!(form.content(&Map::new()), Some(Map::new()));
+        }
+    }
+
+    #[test]
+    fn number_answers_convert_like_javascript() {
+        for (text, number) in [
+            ("0x10", Some(16.0)),
+            ("1e3", Some(1000.0)),
+            ("0x-1", None),
+            ("", None),
+        ] {
+            assert_eq!(js_number(text), number);
+        }
+        let field = Field::Number { integer: false };
+        assert_eq!(typed_answer(&field, &json!("Infinity")), None);
     }
 }

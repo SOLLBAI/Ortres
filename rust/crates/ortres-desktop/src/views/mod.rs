@@ -4,6 +4,7 @@
 //!
 //! Views draw every frame, so they must not block, parse or sort data that did not change.
 
+pub mod changes;
 mod clock;
 pub mod composer;
 pub mod palette;
@@ -18,6 +19,7 @@ use crate::i18n::I18n;
 use crate::server::Server;
 use crate::unported::Screen;
 use crate::window_shell::ThemeTokens;
+use changes::Selection;
 use settings::ClientSettings;
 
 pub struct ViewContext<'a> {
@@ -38,6 +40,10 @@ pub enum Action {
     TogglePalette,
     ToggleTheme,
     ToggleRightPanel,
+    /// Shows what the open thread or one of its turns changed, in place of the conversation.
+    ShowChanges(Selection),
+    /// Closes that view, or opens it for the whole thread.
+    ToggleChanges,
     /// Changes and saves one of this device's preferences.
     SetPreference {
         key: String,

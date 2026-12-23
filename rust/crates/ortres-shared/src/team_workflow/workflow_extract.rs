@@ -1,30 +1,34 @@
-#![allow(dead_code)]
-//! Port of packages/shared/src/teamWorkflow.ts lines 321-608
-//! Declarations: extractMermaidBlock, WORKFLOW_MAX_ROWS_PER_COLUMN, layoutWorkflowNodes, WorkflowIssueCode, WorkflowIssue, WorkflowLimits, DEFAULT_WORKFLOW_LIMITS, WorkflowValidationAgent, WorkflowValidationEdge, loops (Tarjan), validateWorkflow, delegationManagers
+//! Port of `packages/shared/src/teamWorkflow.ts` from `extractMermaidBlock` to the end.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::OnceLock;
 
 use regex::Regex;
 
+use super::{cached, js_trim, parse_workflow_mermaid};
+
+/// Most cards in one visual column before a fan-out wraps into the next column.
 pub const WORKFLOW_MAX_ROWS_PER_COLUMN: usize = 4;
 
+/// `/```mermaid\s*\n([\s\S]*?)```/gi`, with JavaScript's `\s`.
+static MERMAID_BLOCK_RE: OnceLock<Option<Regex>> = OnceLock::new();
+const MERMAID_BLOCK_PATTERN: &str = r"(?is)```mermaid[\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]*\n(.*?)```";
+
+/// `extractMermaidBlock`. Pulls the workflow out of a chat message: its last ```mermaid block that
+/// reads cleanly, or its first block when none does (so the errors still show). A reply may sketch a
+/// draft before the real diagram; the draft's "..." lines must not stand in for the workflow it ends
+/// with.
 pub fn extract_mermaid_block(text: &str) -> Option<String> {
-    static MERMAID_BLOCK: std::sync::LazyLock<Option<Regex>> =
-        std::sync::LazyLock::new(|| Regex::new(r"(?is)```mermaid\s*\n([\s\S]*?)```").ok());
-    let re = MERMAID_BLOCK.as_ref()?;
-    let blocks: Vec<String> = re
+    let blocks: Vec<&str> = cached(&MERMAID_BLOCK_RE, MERMAID_BLOCK_PATTERN)?
         .captures_iter(text)
-        .filter_map(|cap| cap.get(1).map(|m| m.as_str().trim().to_string()))
+        .filter_map(|captures| captures.get(1))
+        .map(|block| js_trim(block.as_str()))
         .collect();
-    if blocks.is_empty() {
-        return None;
-    }
-    // Find last clean block that parses without errors - simplified: return last block containing flowchart/graph keyword, else first
     let clean = blocks.iter().rev().find(|block| {
-        let lower = block.to_lowercase();
-        lower.contains("flowchart") || lower.contains("graph")
+        let parsed = parse_workflow_mermaid(block);
+        parsed.errors.is_empty() && !parsed.nodes.is_empty()
     });
-    Some(clean.cloned().unwrap_or_else(|| blocks[0].clone()))
+    clean.or(blocks.first()).map(|block| (*block).to_owned())
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +37,10 @@ pub struct WorkflowLink {
     pub to: String,
 }
 
+/// `layoutWorkflowNodes`. Left-to-right layered positions, like Mermaid: each node sits after the
+/// furthest node linking into it (cycles broken by visiting order). Levels wider than
+/// `WORKFLOW_MAX_ROWS_PER_COLUMN` wrap into extra visual columns, so fit-to-view stays readable for
+/// wide fan-outs.
 pub fn layout_workflow_nodes(
     node_ids: &[String],
     links: &[WorkflowLink],
@@ -132,11 +140,13 @@ pub struct WorkflowValidationAgent {
 pub struct WorkflowValidationEdge {
     pub source: String,
     pub target: String,
-    pub kind: Option<String>, // delegation, dependency, etc result
+    /// A `WorkflowEdgeKind`.
+    pub kind: Option<String>,
     pub max_loops: Option<i64>,
 }
 
-fn loops_tarjan(ids: &[String], edges: &[WorkflowValidationEdge]) -> Vec<Vec<String>> {
+/// `loops`. Strongly connected groups of agents (Tarjan); each group with a cycle is a loop.
+fn loops(ids: &[String], edges: &[WorkflowValidationEdge]) -> Vec<Vec<String>> {
     let mut next: HashMap<String, Vec<String>> =
         ids.iter().map(|id| (id.clone(), vec![])).collect();
     for edge in edges {
@@ -228,6 +238,9 @@ fn loops_tarjan(ids: &[String], edges: &[WorkflowValidationEdge]) -> Vec<Vec<Str
     groups
 }
 
+/// `validateWorkflow`. Design-time checks for a team's workflow. They catch the cases a free-form
+/// designer makes easy: loops with no way out, very deep chains, overloaded managers and agents
+/// nothing can reach.
 pub fn validate_workflow(
     agents: &[WorkflowValidationAgent],
     edges: &[WorkflowValidationEdge],
@@ -244,6 +257,10 @@ pub fn validate_workflow(
         .collect();
     let mut issues: Vec<WorkflowIssue> = Vec::new();
 
+    // A loop (rework, back-and-forth) is fine only when each of its cycles has a link that caps
+    // the repeats. Result edges ("reports to", "==>") close the common delegate-and-report-back
+    // pattern, which is not a loop. Removing every capped edge leaves a graph whose cycles are
+    // exactly the unbounded ones, so one capped link cannot hide another uncapped cycle.
     let loop_edges: Vec<WorkflowValidationEdge> = team_edges
         .iter()
         .filter(|e| e.kind.as_deref() != Some("result"))
@@ -254,7 +271,7 @@ pub fn validate_workflow(
         .filter(|e| e.max_loops.unwrap_or(0) <= 0)
         .cloned()
         .collect();
-    for group in loops_tarjan(&ids, &uncapped_edges) {
+    for group in loops(&ids, &uncapped_edges) {
         issues.push(WorkflowIssue {
             code: WorkflowIssueCode::UnboundedLoop,
             agent_ids: group,
@@ -266,39 +283,35 @@ pub fn validate_workflow(
         .iter()
         .map(|a| (a.id.clone(), a.parent_id.clone()))
         .collect();
-    let mut reports: HashMap<String, Vec<String>> = HashMap::new();
+    // In the order of each manager's first report, which is the order of the issues below.
+    let mut reports: Vec<(&str, Vec<&str>)> = Vec::new();
     for agent in agents {
-        if let Some(parent) = &agent.parent_id
-            && in_team.contains(parent)
-        {
-            reports
-                .entry(parent.clone())
-                .or_default()
-                .push(agent.id.clone());
+        let Some(parent) = agent
+            .parent_id
+            .as_deref()
+            .filter(|id| in_team.contains(*id))
+        else {
+            continue;
+        };
+        match reports.iter_mut().find(|(manager, _)| *manager == parent) {
+            Some((_, team)) => team.push(&agent.id),
+            None => reports.push((parent, vec![&agent.id])),
         }
     }
 
     let depth_of = |id: &str| -> usize {
-        let mut depth = 0usize;
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut current = id.to_string();
-        while let Some(dep) = deputy_id {
-            if current == dep {
-                break;
-            }
-            let parent = match parent_of.get(&current) {
-                Some(Some(p)) => p.clone(),
-                _ => break,
+        let mut depth = 0;
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut current = id;
+        while Some(current) != deputy_id {
+            let Some(Some(parent)) = parent_of.get(current) else {
+                return depth;
             };
-            if !in_team.contains(&parent) || seen.contains(&parent) {
-                break;
+            if !in_team.contains(parent) || !seen.insert(parent) {
+                return depth;
             }
-            seen.insert(parent.clone());
             current = parent;
             depth += 1;
-            if depth > 100 {
-                break;
-            }
         }
         depth
     };
@@ -326,7 +339,7 @@ pub fn validate_workflow(
             detail.insert("limit".to_string(), limits.max_reports);
             issues.push(WorkflowIssue {
                 code: WorkflowIssueCode::TooManyReports,
-                agent_ids: vec![manager_id.clone()],
+                agent_ids: vec![(*manager_id).to_owned()],
                 detail: Some(detail),
             });
         }
@@ -345,9 +358,9 @@ pub fn validate_workflow(
         }
         for (manager_id, team) in &reports {
             neighbours
-                .entry(manager_id.clone())
+                .entry((*manager_id).to_owned())
                 .or_default()
-                .extend(team.clone());
+                .extend(team.iter().map(|id| (*id).to_owned()));
         }
         let mut reached: HashSet<String> = HashSet::new();
         let mut queue: Vec<String> = vec![deputy.to_string()];
@@ -371,7 +384,7 @@ pub fn validate_workflow(
             .filter(|a| {
                 a.id != deputy
                     && !linked.contains(&a.id)
-                    && !reports.contains_key(&a.id)
+                    && !reports.iter().any(|(manager, _)| *manager == a.id)
                     && !a
                         .parent_id
                         .as_ref()
@@ -402,7 +415,7 @@ pub fn validate_workflow(
 
     let no_harness: Vec<&WorkflowValidationAgent> = agents
         .iter()
-        .filter(|a| a.provider_instance_id.trim().is_empty() && a.harness.trim().is_empty())
+        .filter(|a| js_trim(&a.provider_instance_id).is_empty() && js_trim(&a.harness).is_empty())
         .collect();
     if !no_harness.is_empty() {
         issues.push(WorkflowIssue {
@@ -415,31 +428,21 @@ pub fn validate_workflow(
     issues
 }
 
+/// `delegationManagers`. Each node's manager: the first node that delegates to it. A delegation that
+/// would make a node its own (indirect) manager is ignored, so the hierarchy stays a tree.
+///
+/// `WorkflowLink` has no kind, so the caller passes only its delegation links.
 pub fn delegation_managers(links: &[WorkflowLink]) -> HashMap<String, String> {
     let mut managers: HashMap<String, String> = HashMap::new();
-    let reports_to = |node: &str, ancestor: &str, managers: &HashMap<String, String>| -> bool {
-        let mut current = managers.get(node).cloned();
-        let mut steps = 0;
-        while let Some(cur) = current {
-            if cur == ancestor {
-                return true;
-            }
-            if steps >= 1000 {
-                break;
-            }
-            current = managers.get(&cur).cloned();
-            steps += 1;
-        }
-        false
-    };
     for link in links {
-        if link.from == link.to {
+        if managers.contains_key(&link.to) || link.from == link.to {
             continue;
         }
-        if reports_to(&link.from, &link.to, &managers) {
+        let chain = std::iter::successors(managers.get(&link.from), |node| managers.get(*node));
+        if chain.take(1_000).any(|manager| *manager == link.to) {
             continue;
         }
-        managers.entry(link.to.clone()).or_insert(link.from.clone());
+        managers.insert(link.to.clone(), link.from.clone());
     }
     managers
 }
@@ -447,93 +450,271 @@ pub fn delegation_managers(links: &[WorkflowLink]) -> HashMap<String, String> {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use pretty_assertions::assert_eq;
+
     use super::*;
 
+    fn link(from: &str, to: &str) -> WorkflowLink {
+        WorkflowLink {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        }
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    // teamWorkflow.test.ts
+
     #[test]
-    fn extract_mermaid_block_finds_last_code_fence() {
-        let text = "Some text ```mermaid\nflowchart LR\nA --> B\n``` more ```mermaid\ngraph TD\nC --> D\n```";
-        let block = extract_mermaid_block(text).unwrap();
-        assert!(block.contains("C --> D") || block.contains("A --> B"));
+    fn wraps_a_wide_fan_out_into_several_columns_so_fit_to_view_stays_readable() {
+        let members: Vec<String> = (0..11).map(|index| format!("member-{index}")).collect();
+        let mut nodes = ids(&["manager"]);
+        nodes.extend(members.clone());
+        let links: Vec<WorkflowLink> = members.iter().map(|to| link("manager", to)).collect();
+        let positions = layout_workflow_nodes(&nodes, &links, None);
+
+        let placed: Vec<(i32, i32)> = members.iter().map(|id| positions[id]).collect();
+        let mut rows_per_column: HashMap<i32, usize> = HashMap::new();
+        for (x, _) in &placed {
+            *rows_per_column.entry(*x).or_default() += 1;
+        }
+        assert!(rows_per_column.values().all(|count| *count <= 4));
+        assert!(rows_per_column.len() > 1);
+        let rows = || placed.iter().map(|(_, y)| *y);
+        assert!(rows().max().unwrap() - rows().min().unwrap() <= 3 * 170);
+        assert_eq!(positions["manager"], (80, 80));
+        assert!(placed.iter().all(|(x, _)| *x > 80));
     }
 
     #[test]
-    fn layout_workflow_nodes_positions() {
-        let nodes = vec!["A".to_string(), "B".to_string(), "C".to_string()];
-        let links = vec![
-            WorkflowLink {
-                from: "A".to_string(),
-                to: "B".to_string(),
-            },
-            WorkflowLink {
-                from: "B".to_string(),
-                to: "C".to_string(),
-            },
-        ];
-        let positions = layout_workflow_nodes(&nodes, &links, Some((80, 80)));
-        assert_eq!(positions.len(), 3);
-        assert!(positions.contains_key("A"));
-        // B should be to the right of A
-        assert!(positions["B"].0 > positions["A"].0);
+    fn keeps_small_teams_on_the_familiar_one_column_per_level_layout() {
+        let positions = layout_workflow_nodes(
+            &ids(&["manager", "first", "second"]),
+            &[link("manager", "first"), link("manager", "second")],
+            None,
+        );
+        assert_eq!(positions["manager"], (80, 80));
+        assert_eq!(positions["first"], (380, 80));
+        assert_eq!(positions["second"], (380, 250));
     }
 
     #[test]
-    fn validate_workflow_detects_unbounded_loop() {
-        let agents = vec![
-            WorkflowValidationAgent {
-                id: "A".to_string(),
-                parent_id: None,
-                provider_instance_id: "p1".to_string(),
-                harness: "h".to_string(),
-            },
-            WorkflowValidationAgent {
-                id: "B".to_string(),
-                parent_id: None,
-                provider_instance_id: "p1".to_string(),
-                harness: "h".to_string(),
-            },
+    fn starts_the_next_level_after_every_wrapped_column_of_the_level_before_it() {
+        let members: Vec<String> = (0..5).map(|index| format!("member-{index}")).collect();
+        let mut nodes = ids(&["manager"]);
+        nodes.extend(members.clone());
+        nodes.push("lead".to_owned());
+        let mut links: Vec<WorkflowLink> = members.iter().map(|to| link("manager", to)).collect();
+        links.push(link("member-0", "lead"));
+        // Five members wrap to two visual columns (4 + 1), so the next level starts past both.
+        let positions = layout_workflow_nodes(&nodes, &links, None);
+        assert_eq!(positions["lead"].0, 80 + 3 * 300);
+    }
+
+    // apps/web/src/components/agentsWorkspace/workflowMermaid.test.ts, "extractMermaidBlock"
+
+    #[test]
+    fn finds_a_fenced_mermaid_block_in_a_chat_message() {
+        assert_eq!(
+            extract_mermaid_block("Plan:\n```mermaid\nflowchart LR\nA --> B\n```\nDone").as_deref(),
+            Some("flowchart LR\nA --> B")
+        );
+        assert_eq!(extract_mermaid_block("no diagram"), None);
+    }
+
+    #[test]
+    fn takes_the_diagram_a_reply_ends_with_not_a_draft_sketched_before_it() {
+        let draft = "```mermaid\nflowchart LR\n  a[\"A\"]\n  ...\n  %% prompt a: ...\n```";
+        let real = "```mermaid\nflowchart LR\n  a[\"A\"] --> b[\"B\"]\n  %% prompt b: Fix it.\n```";
+        let expected = "flowchart LR\n  a[\"A\"] --> b[\"B\"]\n  %% prompt b: Fix it.";
+        let text = format!("Thinking:\n{draft}\nNow the real one:\n{real}\nDone");
+        assert_eq!(extract_mermaid_block(&text).as_deref(), Some(expected));
+        // A draft after the real one does not win either, though it names a flowchart too.
+        let text = format!("{real}\nor maybe\n{draft}");
+        assert_eq!(extract_mermaid_block(&text).as_deref(), Some(expected));
+        // With no clean block, the first one still comes back so its errors can show.
+        assert!(extract_mermaid_block(draft).unwrap().contains("..."));
+    }
+
+    // apps/web/src/components/agentsWorkspace/workflowValidation.test.ts, "validateWorkflow"
+
+    fn agent(id: &str, parent_id: Option<&str>) -> WorkflowValidationAgent {
+        WorkflowValidationAgent {
+            id: id.to_owned(),
+            parent_id: parent_id.map(str::to_owned),
+            provider_instance_id: "codex".to_owned(),
+            harness: "Codex".to_owned(),
+        }
+    }
+
+    fn edge(
+        source: &str,
+        target: &str,
+        kind: &str,
+        max_loops: Option<i64>,
+    ) -> WorkflowValidationEdge {
+        WorkflowValidationEdge {
+            source: source.to_owned(),
+            target: target.to_owned(),
+            kind: Some(kind.to_owned()),
+            max_loops,
+        }
+    }
+
+    fn delegates(source: &str, target: &str) -> WorkflowValidationEdge {
+        edge(source, target, "delegation", None)
+    }
+
+    fn codes(issues: &[WorkflowIssue]) -> Vec<WorkflowIssueCode> {
+        issues.iter().map(|issue| issue.code.clone()).collect()
+    }
+
+    fn limits(max_depth: usize, max_reports: usize) -> Option<WorkflowLimits> {
+        Some(WorkflowLimits {
+            max_depth,
+            max_reports,
+        })
+    }
+
+    #[test]
+    fn accepts_a_simple_team() {
+        let agents = [
+            agent("d", None),
+            agent("b", Some("d")),
+            agent("q", Some("d")),
         ];
-        let edges = vec![
-            WorkflowValidationEdge {
-                source: "A".to_string(),
-                target: "B".to_string(),
-                kind: None,
-                max_loops: None,
-            },
-            WorkflowValidationEdge {
-                source: "B".to_string(),
-                target: "A".to_string(),
-                kind: None,
-                max_loops: None,
-            },
-        ];
-        let issues = validate_workflow(&agents, &edges, None, None);
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == WorkflowIssueCode::UnboundedLoop)
+        let edges = [delegates("d", "b"), delegates("d", "q")];
+        assert_eq!(
+            codes(&validate_workflow(&agents, &edges, Some("d"), None)),
+            []
         );
     }
 
     #[test]
-    fn delegation_managers_avoids_cycles() {
-        let links = vec![
-            WorkflowLink {
-                from: "A".to_string(),
-                to: "B".to_string(),
-            },
-            WorkflowLink {
-                from: "B".to_string(),
-                to: "C".to_string(),
-            },
-            WorkflowLink {
-                from: "C".to_string(),
-                to: "A".to_string(),
-            }, // would create cycle
+    fn flags_a_rework_loop_only_when_nothing_caps_it() {
+        let agents = [
+            agent("d", None),
+            agent("dev", Some("d")),
+            agent("qa", Some("d")),
         ];
-        let managers = delegation_managers(&links);
-        assert_eq!(managers.get("B"), Some(&"A".to_string()));
-        assert_eq!(managers.get("C"), Some(&"B".to_string()));
-        // C -> A would make A indirect manager of C, so should be ignored
-        assert!(!managers.contains_key("A"));
+        let mut edges = [
+            delegates("d", "dev"),
+            edge("dev", "qa", "dependency", None),
+            delegates("qa", "dev"),
+        ];
+        assert_eq!(
+            codes(&validate_workflow(&agents, &edges, Some("d"), None)),
+            [WorkflowIssueCode::UnboundedLoop]
+        );
+        edges[2].max_loops = Some(3);
+        assert_eq!(
+            codes(&validate_workflow(&agents, &edges, Some("d"), None)),
+            []
+        );
+    }
+
+    #[test]
+    fn does_not_treat_a_reports_to_result_edge_as_a_loop() {
+        let agents = [agent("m", None), agent("w", Some("m"))];
+        let edges = [delegates("m", "w"), edge("w", "m", "result", None)];
+        assert_eq!(
+            codes(&validate_workflow(&agents, &edges, Some("m"), None)),
+            []
+        );
+    }
+
+    #[test]
+    fn requires_every_cycle_to_be_capped_not_just_any_cycle_in_the_group() {
+        let agents = [
+            agent("a", None),
+            agent("b", Some("a")),
+            agent("c", Some("b")),
+        ];
+        let edges = [
+            edge("a", "b", "delegation", Some(3)),
+            delegates("b", "a"),
+            delegates("b", "c"),
+            delegates("c", "b"),
+        ];
+        let mut issues = validate_workflow(&agents, &edges, Some("a"), None);
+        assert_eq!(codes(&issues), [WorkflowIssueCode::UnboundedLoop]);
+        issues[0].agent_ids.sort();
+        assert_eq!(issues[0].agent_ids, ["b", "c"]);
+    }
+
+    #[test]
+    fn flags_very_deep_chains_and_overloaded_managers() {
+        let chain = [
+            agent("d", None),
+            agent("1", Some("d")),
+            agent("2", Some("1")),
+            agent("3", Some("2")),
+        ];
+        for deputy in [Some("d"), None] {
+            let deep = validate_workflow(&chain, &[], deputy, limits(2, 7));
+            assert_eq!(deep[0].code, WorkflowIssueCode::TooDeep);
+            assert_eq!(deep[0].agent_ids, ["3"]);
+            assert_eq!(deep[0].detail.as_ref().unwrap()["depth"], 3);
+        }
+        let wide = [
+            agent("m", None),
+            agent("a", Some("m")),
+            agent("b", Some("m")),
+            agent("c", Some("m")),
+        ];
+        assert_eq!(
+            codes(&validate_workflow(&wide, &[], Some("m"), limits(5, 2))),
+            [WorkflowIssueCode::TooManyReports]
+        );
+    }
+
+    #[test]
+    fn flags_agents_that_are_not_connected_to_the_team() {
+        let agents = ["d", "lost", "x", "y"].map(|id| agent(id, None));
+        let issues = validate_workflow(&agents, &[delegates("x", "y")], Some("d"), None);
+        let ids_of = |code: WorkflowIssueCode| {
+            let issue = issues.iter().find(|issue| issue.code == code);
+            issue.unwrap().agent_ids.clone()
+        };
+        assert_eq!(ids_of(WorkflowIssueCode::Isolated), ["lost"]);
+        assert_eq!(ids_of(WorkflowIssueCode::Unreachable), ["x", "y"]);
+    }
+
+    #[test]
+    fn lists_overloaded_managers_in_team_order() {
+        let mut agents = Vec::new();
+        for manager in ["m3", "m1", "m4", "m2"] {
+            agents.push(agent(manager, None));
+            agents.push(agent(&format!("{manager}-a"), Some(manager)));
+            agents.push(agent(&format!("{manager}-b"), Some(manager)));
+        }
+        let issues = validate_workflow(&agents, &[], None, limits(5, 1));
+        let managers: Vec<&str> = issues.iter().map(|issue| &*issue.agent_ids[0]).collect();
+        assert_eq!(managers, ["m3", "m1", "m4", "m2"]);
+    }
+
+    #[test]
+    fn flags_agents_without_a_harness() {
+        let mut bare = agent("a", None);
+        bare.provider_instance_id = "\u{feff} ".to_owned();
+        bare.harness = String::new();
+        let issues = validate_workflow(&[bare], &[], None, None);
+        assert_eq!(codes(&issues), [WorkflowIssueCode::MissingHarness]);
+    }
+
+    #[test]
+    fn a_manager_is_the_first_to_delegate_and_never_a_report_of_its_own() {
+        let managers = delegation_managers(&[
+            link("a", "b"),
+            link("x", "b"),
+            link("b", "c"),
+            link("c", "a"),
+            link("c", "c"),
+        ]);
+        let expected =
+            [("b", "a"), ("c", "b")].map(|(node, manager)| (node.to_owned(), manager.to_owned()));
+        assert_eq!(managers, HashMap::from(expected));
     }
 }

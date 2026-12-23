@@ -15,6 +15,7 @@ use crate::server::{Server, ServerError, ServerTarget};
 use crate::shortcuts::{Shortcuts, WindowState};
 use crate::tray::{self, Labels, Repaint, RunError};
 use crate::unported::{Screen, SettingsSection, open_unported};
+use crate::views::changes::{Changes, Selection};
 use crate::views::composer::Composer;
 use crate::views::palette::Palette;
 use crate::views::settings::{self, ClientSettings, LANGUAGE, Settings, THEME};
@@ -114,6 +115,7 @@ pub struct App {
     system_locales: Vec<String>,
     sidebar: Sidebar,
     timeline: Timeline,
+    changes: Changes,
     composer: Composer,
     settings: Settings,
     palette: Palette,
@@ -140,6 +142,7 @@ impl App {
             system_locales: system_locales(),
             sidebar: Sidebar::default(),
             timeline: Timeline::default(),
+            changes: Changes::default(),
             composer: Composer::default(),
             settings: Settings::default(),
             palette: Palette::default(),
@@ -166,6 +169,7 @@ impl App {
     /// Lets the closed window's context go and returns egui's state for the next window.
     pub fn detach(&mut self) -> Option<Memory> {
         self.timeline.detach();
+        self.changes.detach();
         self.composer.detach();
         let mut memory = self.repaint.detach()?.memory(Memory::clone);
         memory.caches = Default::default();
@@ -235,6 +239,12 @@ impl App {
         self.shell.set_right_panel_open(self.right_panel_open);
     }
 
+    fn show_changes(&mut self, selection: Selection) {
+        if let Screen::Thread { thread_id, .. } = &self.screen {
+            self.changes.open(thread_id, selection);
+        }
+    }
+
     fn toggle_theme(&mut self, ctx: &egui::Context) {
         let next = self.shell.theme().toggled();
         self.set_preference(THEME.key, next.as_str().into(), ctx);
@@ -278,6 +288,9 @@ impl App {
             Action::TogglePalette => self.set_palette_open(!self.palette_open, ctx),
             Action::ToggleTheme => self.toggle_theme(ctx),
             Action::ToggleRightPanel => self.toggle_right_panel(),
+            Action::ShowChanges(selection) => self.show_changes(selection),
+            Action::ToggleChanges if self.changes.is_open() => self.changes.close(),
+            Action::ToggleChanges => self.show_changes(Selection::Thread),
             Action::SetPreference { key, value } => self.set_preference(&key, value, ctx),
             Action::Open(
                 screen @ (Screen::Home
@@ -287,6 +300,7 @@ impl App {
                 if !matches!(screen, Screen::Thread { .. }) {
                     self.timeline.close();
                 }
+                self.changes.close();
                 self.screen = screen;
             }
             Action::Open(screen) => {
@@ -337,6 +351,14 @@ impl App {
                 if ui.button(label).on_hover_text(hint).clicked() {
                     self.toggle_theme(ui.ctx());
                 }
+                if matches!(self.screen, Screen::Thread { .. })
+                    && ui
+                        .selectable_label(self.changes.is_open(), self.i18n.t("Changes"))
+                        .on_hover_text(self.i18n.t("Open changes"))
+                        .clicked()
+                {
+                    self.apply(Action::ToggleChanges, ui.ctx());
+                }
             });
         });
     }
@@ -383,7 +405,7 @@ impl App {
                 .show(ui, |_ui| {});
         }
         // Drawn first: a bottom panel has to claim its height before the central one.
-        if matches!(self.screen, Screen::Thread { .. }) {
+        if matches!(self.screen, Screen::Thread { .. }) && !self.changes.is_open() {
             let sent = Panel::bottom("composer")
                 .frame(background)
                 .show(ui, |ui| self.composer.show(ui, &cx));
@@ -392,6 +414,9 @@ impl App {
         let notice = self.notice();
         CentralPanel::default().frame(background).show(ui, |ui| {
             let asked = match &self.screen {
+                Screen::Thread { .. } if self.error.is_none() && self.changes.is_open() => {
+                    self.changes.show(ui, &cx)
+                }
                 Screen::Thread { .. } if self.error.is_none() => self.timeline.show(ui, &cx),
                 Screen::Settings(_) if self.error.is_none() => self.settings.show(ui, &cx),
                 _ => {
@@ -578,6 +603,39 @@ mod tests {
         assert_eq!(delay, Duration::MAX);
         let font = egui::FontId::proportional(14.0);
         assert!(second.fonts_mut(|fonts| fonts.has_glyphs(&font, "Tiếng Việt")));
+    }
+
+    #[test]
+    fn a_thread_shows_its_changes_until_they_are_closed() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        app.apply(Action::ToggleChanges, &ctx);
+        assert!(!app.changes.is_open(), "there is no thread");
+        let thread = |id: &str| {
+            Action::Open(Screen::Thread {
+                environment_id: "env".to_owned(),
+                thread_id: id.to_owned(),
+            })
+        };
+        app.apply(thread("a"), &ctx);
+        click_text(&ctx, &mut app, "Changes");
+        assert!(app.changes.is_open());
+        frame(&ctx, &mut app);
+        let escape = Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        frame_with(&ctx, &mut app, vec![escape]);
+        assert!(!app.changes.is_open());
+        app.apply(Action::ShowChanges(Selection::Turn("r".to_owned())), &ctx);
+        click_text(&ctx, &mut app, "Close");
+        assert!(!app.changes.is_open());
+        app.apply(Action::ToggleChanges, &ctx);
+        app.apply(thread("b"), &ctx);
+        assert!(!app.changes.is_open());
     }
 
     #[test]

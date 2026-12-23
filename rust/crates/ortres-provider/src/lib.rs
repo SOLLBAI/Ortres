@@ -89,6 +89,7 @@ pub mod provider_core;
 pub mod provider_cursor {
     //! Ports of `packages/provider-cursor/src/server/` small files.
     pub mod server_account_cache;
+    pub mod server_adapter;
     pub mod server_api_key;
     #[path = "server_auth/mod.rs"]
     pub mod server_auth;
@@ -97,6 +98,7 @@ pub mod provider_cursor {
     pub mod server_cursor_account_reader;
     #[path = "server_cursor_agent_sdk/mod.rs"]
     pub mod server_cursor_agent_sdk;
+    pub mod server_cursor_agent_sdk_process_runner;
     pub mod server_cursor_agent_sdk_worker_protocol;
     pub mod server_cursor_sdk;
     #[path = "server_cursor_usage_accounts.rs"]
@@ -134,6 +136,7 @@ pub mod provider_muse {
     pub mod server_maintenance;
     pub mod server_muse_usage_home;
     pub mod server_text_generation;
+    pub mod server_usage;
     pub mod server_usage_limits;
 }
 pub mod provider_omp {

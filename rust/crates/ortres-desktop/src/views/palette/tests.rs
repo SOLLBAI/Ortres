@@ -92,7 +92,12 @@ fn lists_actions_and_recent_threads_without_the_open_one() {
         [
             (
                 "Actions",
-                vec!["New thread", "Change appearance", "Open settings"]
+                vec![
+                    "New thread",
+                    "Open changes",
+                    "Change appearance",
+                    "Open settings"
+                ]
             ),
             (
                 "Recent Threads",

@@ -1,15 +1,26 @@
 #![allow(dead_code)]
-//! Port of apps/server/src/issue/IssueTrackerHostLive.ts 79 lines
-//! Declarations: issueTrackerSecretName, issueTrackerBaseUrlSecretName, decoder, make, layer
-//! The server's `IssueTrackerHost`: standalone tracker credentials out of the secret store, one per tracker account. The first account's name is stable across releases so a saved key survives upgrades.
 
+//! Port of `apps/server/src/issue/IssueTrackerHostLive.ts`.
+//!
+//! The server's `IssueTrackerHost`: standalone tracker credentials out of the secret store, one
+//! per tracker account. The first account's name is stable across releases so a saved key
+//! survives upgrades.
+
+use std::sync::Arc;
+
+use crate::auth_server_secret_store::ServerSecretStore;
 use crate::auth_utils::base64_url_encode;
+use crate::cloud::environment_keys::bytes_to_string;
+use crate::forge::source_control_core::server_issue_tracker_host::{
+    IssueTrackerHost, IssueTrackerHostCredentials, current_issue_tracker_account,
+};
+use crate::server_issue_tracker::{IssueTrackerError, IssueTrackerErrorReason, IssueTrackerKind};
 
 pub fn issue_tracker_secret_name(tracker: &str, account_id: Option<&str>) -> String {
     let kind = base64_url_encode(tracker.as_bytes());
     match account_id {
         None => format!("issue-tracker-{kind}-token"),
-        Some(id) => format!("issue-tracker-{kind}-account-{id}-token"),
+        Some(account_id) => format!("issue-tracker-{kind}-account-{account_id}-token"),
     }
 }
 
@@ -17,212 +28,198 @@ pub fn issue_tracker_base_url_secret_name(tracker: &str, account_id: Option<&str
     let kind = base64_url_encode(tracker.as_bytes());
     match account_id {
         None => format!("issue-tracker-{kind}-base-url"),
-        Some(id) => format!("issue-tracker-{kind}-account-{id}-base-url"),
+        Some(account_id) => format!("issue-tracker-{kind}-account-{account_id}-base-url"),
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct IssueTrackerError {
-    pub tracker: String,
-    pub operation: String,
-    pub reason: String,
-    pub detail: String,
-    pub cause: Option<String>,
+/// Reads the secret of the account the current call is made as.
+fn read_secret(
+    secrets: &ServerSecretStore,
+    tracker: &IssueTrackerKind,
+    name_for: fn(&str, Option<&str>) -> String,
+    operation: &str,
+) -> Result<Option<String>, IssueTrackerError> {
+    let account_id = current_issue_tracker_account();
+    let name = name_for(
+        tracker.as_str(),
+        account_id.as_ref().map(|account_id| account_id.as_str()),
+    );
+    secrets
+        .get(&name)
+        .map(|bytes| bytes.map(|bytes| bytes_to_string(&bytes)))
+        .map_err(|cause| IssueTrackerError {
+            tracker: tracker.clone(),
+            operation: operation.to_owned(),
+            reason: IssueTrackerErrorReason::Failed,
+            detail: "The stored credential could not be read.".to_owned(),
+            retry_at: None,
+            cause: Some(cause.message()),
+        })
 }
 
-impl std::fmt::Display for IssueTrackerError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.tracker, self.detail)
+/// `layer`: the host over the server's secret store.
+pub fn layer(secrets: Arc<ServerSecretStore>) -> IssueTrackerHost {
+    let base_urls = Arc::clone(&secrets);
+    IssueTrackerHost {
+        credentials: IssueTrackerHostCredentials::new(move |tracker| {
+            std::future::ready(read_secret(
+                &secrets,
+                tracker,
+                issue_tracker_secret_name,
+                "readCredential",
+            ))
+        })
+        .with_base_url(move |tracker| {
+            std::future::ready(read_secret(
+                &base_urls,
+                tracker,
+                issue_tracker_base_url_secret_name,
+                "readBaseUrl",
+            ))
+        }),
     }
-}
-
-impl std::error::Error for IssueTrackerError {}
-
-pub struct ServerSecretStore;
-
-impl ServerSecretStore {
-    pub async fn get(&self, _name: &str) -> Result<Option<Vec<u8>>, String> {
-        // Simplified: real implementation would read from SQLite secrets table
-        Ok(None)
-    }
-}
-
-pub struct IssueTrackerAccount(pub Option<String>);
-
-pub struct IssueTrackerHost {
-    pub credentials: Credentials,
-}
-
-pub type CredentialFuture = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<Option<String>, IssueTrackerError>> + Send>,
->;
-pub type CredentialReader = Box<dyn Fn(&str) -> CredentialFuture + Send + Sync>;
-
-pub struct Credentials {
-    pub get: CredentialReader,
-    pub get_base_url: CredentialReader,
-}
-
-fn decoder_decode(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).to_string()
-}
-
-pub async fn make(
-    secret_store: ServerSecretStore,
-    account: Option<String>,
-) -> Result<IssueTrackerHost, IssueTrackerError> {
-    let account_id = account;
-    let _secrets = secret_store;
-
-    let _read_secret = |_tracker: String,
-                        name_for: Box<dyn Fn(Option<String>) -> String + Send + Sync>,
-                        _operation: String| {
-        let account_clone = account_id.clone();
-        async move {
-            let _secret_name = name_for(account_clone);
-            // secrets.get(nameFor(accountId))
-            // For this port, we simulate with empty store returning None, mapping to Option.map decoder.decode
-            // Real implementation would call secret_store.get(&secret_name).await
-            let bytes_opt: Option<Vec<u8>> = None; // Simulated None for now
-            let decoded = bytes_opt.map(|b| decoder_decode(&b));
-            Ok::<Option<String>, IssueTrackerError>(decoded)
-        }
-    };
-
-    // Simplified version of original make: returns IssueTrackerHost with credentials.get and getBaseUrl
-    // Original uses Effect.gen with ServerSecretStore and IssueTrackerAccount (Option accountId)
-    // For Rust port, we return struct with closures that capture secret_store
-
-    let account_for_closure = account_id.clone();
-    let get_closure = {
-        let account_clone = account_for_closure.clone();
-        move |tracker: &str| {
-            let _tracker_owned = tracker.to_string();
-            let _account_owned = account_clone.clone();
-            Box::pin(async move {
-                // readSecret tracker nameFor operation
-                // nameFor accountId => issueTrackerSecretName tracker accountId
-                // operation readCredential
-                // In real implementation, would read from secret store and map errors to IssueTrackerError with detail The stored credential could not be read.
-                // Simplified: return None
-                Ok::<Option<String>, IssueTrackerError>(None)
-            })
-                as std::pin::Pin<
-                    Box<
-                        dyn std::future::Future<Output = Result<Option<String>, IssueTrackerError>>
-                            + Send,
-                    >,
-                >
-        }
-    };
-
-    let get_base_url_closure = {
-        let account_clone = account_for_closure.clone();
-        move |tracker: &str| {
-            let _tracker_owned = tracker.to_string();
-            let _account_owned = account_clone.clone();
-            Box::pin(async move { Ok::<Option<String>, IssueTrackerError>(None) })
-                as std::pin::Pin<
-                    Box<
-                        dyn std::future::Future<Output = Result<Option<String>, IssueTrackerError>>
-                            + Send,
-                    >,
-                >
-        }
-    };
-
-    Ok(IssueTrackerHost {
-        credentials: Credentials {
-            get: Box::new(get_closure),
-            get_base_url: Box::new(get_base_url_closure),
-        },
-    })
-}
-
-pub fn layer() -> String {
-    // Layer.effect(IssueTrackerHost.IssueTrackerHost, make)
-    "layer".to_string()
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use futures::FutureExt as _;
+    use pretty_assertions::assert_eq;
+
     use super::*;
+    use crate::forge::source_control_core::server_issue_tracker_host::{
+        IssueTrackerAccountId, with_issue_tracker_account,
+    };
 
-    #[test]
-    fn issue_tracker_secret_name_without_account() {
-        let name = issue_tracker_secret_name("linear", None);
-        // linear base64url is bGluZWFy
-        assert_eq!(name, "issue-tracker-bGluZWFy-token");
-        // Check base64url encoding: Buffer.from(tracker, "utf8").toString("base64url")
-        // For "linear", base64 is bGluZWFy, base64url same (no +/ padding)
-        assert!(name.starts_with("issue-tracker-"));
-        assert!(name.ends_with("-token"));
+    fn host() -> (tempfile::TempDir, Arc<ServerSecretStore>, IssueTrackerHost) {
+        let root = tempfile::tempdir().unwrap();
+        let store = Arc::new(ServerSecretStore::open(root.path().join("secrets")).unwrap());
+        let host = layer(Arc::clone(&store));
+        (root, store, host)
+    }
+
+    fn linear() -> IssueTrackerKind {
+        IssueTrackerKind::new("linear").unwrap()
     }
 
     #[test]
-    fn issue_tracker_secret_name_with_account() {
-        let name = issue_tracker_secret_name("linear", Some("account-123"));
-        assert_eq!(name, "issue-tracker-bGluZWFy-account-account-123-token");
-    }
-
-    #[test]
-    fn issue_tracker_base_url_secret_name_without_account() {
-        let name = issue_tracker_base_url_secret_name("linear", None);
-        assert_eq!(name, "issue-tracker-bGluZWFy-base-url");
-    }
-
-    #[test]
-    fn issue_tracker_base_url_secret_name_with_account() {
-        let name = issue_tracker_base_url_secret_name("jira", Some("my-account"));
-        // jira base64url is amlyYQ==
-        // base64url without padding: amlyYQ
-        assert_eq!(name, "issue-tracker-amlyYQ-account-my-account-base-url");
-    }
-
-    #[test]
-    fn issue_tracker_secret_name_base64url_encoding() {
-        // Test that encoding matches Buffer.toString("base64url") - no padding, url safe
-        let name = issue_tracker_secret_name("test/tracker+name", None);
-        // Contains characters that would be + / in standard base64, should be - _ in base64url and no padding
-        assert!(!name.contains('+'));
-        assert!(!name.contains('/'));
-        assert!(!name.contains('='));
-    }
-
-    #[test]
-    fn layer_returns_string() {
-        assert_eq!(layer(), "layer");
+    fn names_the_secrets_of_the_first_and_of_added_accounts() {
+        assert_eq!(
+            issue_tracker_secret_name("linear", None),
+            "issue-tracker-bGluZWFy-token"
+        );
+        assert_eq!(
+            issue_tracker_secret_name("linear", Some("work")),
+            "issue-tracker-bGluZWFy-account-work-token"
+        );
+        assert_eq!(
+            issue_tracker_base_url_secret_name("jira", None),
+            "issue-tracker-amlyYQ-base-url"
+        );
+        assert_eq!(
+            issue_tracker_base_url_secret_name("jira", Some("work")),
+            "issue-tracker-amlyYQ-account-work-base-url"
+        );
     }
 
     #[tokio::test]
-    async fn make_returns_host_with_credentials() {
-        let store = ServerSecretStore;
-        let host = make(store, Some("account-123".to_string())).await.unwrap();
-        // Credentials get and getBaseUrl should return None for now (simulated empty store)
-        let cred = (host.credentials.get)("linear").await.unwrap();
-        assert_eq!(cred, None);
-        let base_url = (host.credentials.get_base_url)("linear").await.unwrap();
-        assert_eq!(base_url, None);
+    async fn reads_what_is_saved_and_reads_it_fresh_on_each_call() {
+        let (_root, store, host) = host();
+        assert_eq!(host.credentials.get(&linear()).await.unwrap(), None);
+        assert_eq!(
+            host.credentials.get_base_url(&linear()).await.unwrap(),
+            None
+        );
+
+        store
+            .set("issue-tracker-bGluZWFy-token", b"first-key")
+            .unwrap();
+        store
+            .set("issue-tracker-bGluZWFy-base-url", b"https://tracker.test")
+            .unwrap();
+        assert_eq!(
+            host.credentials.get(&linear()).await.unwrap().as_deref(),
+            Some("first-key")
+        );
+        assert_eq!(
+            host.credentials
+                .get_base_url(&linear())
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("https://tracker.test")
+        );
+
+        store
+            .set("issue-tracker-bGluZWFy-token", b"second-key")
+            .unwrap();
+        assert_eq!(
+            host.credentials.get(&linear()).await.unwrap().as_deref(),
+            Some("second-key")
+        );
+        let other = IssueTrackerKind::new("vikunja").unwrap();
+        assert_eq!(host.credentials.get(&other).await.unwrap(), None);
+    }
+
+    #[test]
+    fn reads_the_secret_of_the_account_the_call_is_made_as() {
+        let (_root, store, host) = host();
+        store
+            .set("issue-tracker-bGluZWFy-token", b"first-account")
+            .unwrap();
+        store
+            .set("issue-tracker-bGluZWFy-account-work-token", b"work-account")
+            .unwrap();
+        store
+            .set(
+                "issue-tracker-bGluZWFy-account-work-base-url",
+                b"https://work.test",
+            )
+            .unwrap();
+        let read = |account: Option<&str>| {
+            let account = account.map(|id| IssueTrackerAccountId::new(id).unwrap());
+            with_issue_tracker_account(account, || {
+                (
+                    host.credentials
+                        .get(&linear())
+                        .now_or_never()
+                        .unwrap()
+                        .unwrap(),
+                    host.credentials
+                        .get_base_url(&linear())
+                        .now_or_never()
+                        .unwrap()
+                        .unwrap(),
+                )
+            })
+        };
+        assert_eq!(read(None), (Some("first-account".to_owned()), None));
+        assert_eq!(
+            read(Some("work")),
+            (
+                Some("work-account".to_owned()),
+                Some("https://work.test".to_owned())
+            )
+        );
+        assert_eq!(read(Some("home")), (None, None));
     }
 
     #[tokio::test]
-    async fn make_with_no_account() {
-        let store = ServerSecretStore;
-        let host = make(store, None).await.unwrap();
-        let cred = (host.credentials.get)("linear").await.unwrap();
-        assert_eq!(cred, None);
-    }
-
-    #[test]
-    fn issue_tracker_secret_name_empty_tracker() {
-        let name = issue_tracker_secret_name("", None);
-        assert_eq!(name, "issue-tracker--token");
-    }
-
-    #[test]
-    fn issue_tracker_base_url_secret_name_empty_tracker() {
-        let name = issue_tracker_base_url_secret_name("", None);
-        assert_eq!(name, "issue-tracker--base-url");
+    async fn an_unreadable_secret_is_an_error_not_a_missing_credential() {
+        let (_root, store, host) = host();
+        for name in [
+            "issue-tracker-bGluZWFy-token.bin",
+            "issue-tracker-bGluZWFy-base-url.bin",
+        ] {
+            std::fs::create_dir(store.directory().join(name)).unwrap();
+        }
+        let credential = host.credentials.get(&linear()).await.unwrap_err();
+        let base_url = host.credentials.get_base_url(&linear()).await.unwrap_err();
+        for (error, operation) in [(credential, "readCredential"), (base_url, "readBaseUrl")] {
+            assert_eq!(error.tracker, linear());
+            assert_eq!(error.operation, operation);
+            assert_eq!(error.reason, IssueTrackerErrorReason::Failed);
+            assert_eq!(error.detail, "The stored credential could not be read.");
+        }
     }
 }

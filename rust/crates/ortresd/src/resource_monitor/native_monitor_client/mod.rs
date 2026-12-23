@@ -1,15 +1,23 @@
 #![allow(dead_code)]
 
-//! Port of `apps/server/src/resourceMonitor/NativeMonitorClient.ts` lines 1–316 (part 1 base).
+//! Port of `apps/server/src/resourceMonitor/NativeMonitorClient.ts`: constants, errors, health and
+//! collection control. The client itself is in `apply_collection_control`.
 
+pub mod apply_collection_control;
 pub mod decode_monitor_event;
 
-use std::sync::MutexGuard;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::sync::Semaphore;
 
+use self::apply_collection_control::ChildProcessHandle;
+use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::{
+    BackgroundBooleanState, DesktopHostPowerSnapshot, HostPowerSource, HostPowerThermalState,
+};
+use crate::resource_monitor::model::ResourceMonitorSnapshotEvent;
 use crate::resource_monitor::resource_monitor_binary::ResourceMonitorBinaryError;
 
 pub const SAMPLE_INTERVAL_MS: i64 = 1_000;
@@ -23,7 +31,7 @@ pub const HISTORY_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub const INITIAL_RESTART_DELAY: Duration = Duration::from_millis(500);
 pub const MAX_RESTART_DELAY: Duration = Duration::from_secs(10);
 pub const FAILURE_WINDOW_MS: i64 = 60_000;
-pub const MAX_FAILURES_PER_WINDOW: i64 = 5;
+pub const MAX_FAILURES_PER_WINDOW: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,7 +90,7 @@ pub struct NativeMonitorProtocolMismatch {
     #[serde(rename = "_tag")]
     pub tag: String,
     pub expected_version: i64,
-    pub received_version: i64,
+    pub received_version: serde_json::Number,
 }
 
 impl NativeMonitorProtocolMismatch {
@@ -240,30 +248,28 @@ pub struct NativeMonitorSnapshot {
     pub snapshot: Value,
 }
 
-/// `NativeMonitorClient` service tag (methods live in the later parts of the split port).
-pub struct NativeMonitorClient;
-
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone)]
 pub struct ClientState {
     pub status: String,
-    pub handle: Option<Value>,
+    pub handle: Option<Arc<ChildProcessHandle>>,
     pub hello: Option<Value>,
     pub last_sample_at: Option<String>,
     pub last_error: Option<String>,
     pub restart_count: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CollectionControl {
-    pub host_power: Value,
+    pub host_power: DesktopHostPowerSnapshot,
     pub live_subscriber_count: i64,
     pub sample_interval_ms: i64,
 }
 
 pub struct PendingHistoryRequest {
-    pub deferred: tokio::sync::oneshot::Sender<Result<Vec<Value>, NativeMonitorClientError>>,
-    pub snapshots: Vec<Value>,
+    pub deferred: tokio::sync::oneshot::Sender<
+        Result<Vec<ResourceMonitorSnapshotEvent>, NativeMonitorClientError>,
+    >,
+    pub snapshots: Vec<ResourceMonitorSnapshotEvent>,
 }
 
 /// `initialState`: status `"starting"`, no handle/hello/sample/error, zero restarts.
@@ -289,69 +295,78 @@ pub fn to_health(state: &ClientState, sample_interval_ms: i64) -> NativeMonitorC
     }
 }
 
-fn is_thermally_constrained(snapshot: &Value) -> bool {
+fn is_thermally_constrained(snapshot: &DesktopHostPowerSnapshot) -> bool {
     matches!(
-        snapshot.get("thermalState").and_then(Value::as_str),
-        Some("serious" | "critical")
+        snapshot.thermal_state,
+        HostPowerThermalState::Serious | HostPowerThermalState::Critical
     )
 }
 
-fn resolve_native_sample_interval_ms(snapshot: &Value, live_subscriber_count: i64) -> i64 {
+/// Without a live subscriber the sidecar does not sample on a timer, so an idle server never walks
+/// the process table. History then covers only time with a subscriber.
+fn resolve_native_sample_interval_ms(
+    snapshot: &DesktopHostPowerSnapshot,
+    live_subscriber_count: i64,
+) -> i64 {
     if live_subscriber_count == 0 {
         return IDLE_SAMPLE_INTERVAL_MS;
     }
-    let truthy_bool = |key: &str| snapshot.get(key).and_then(Value::as_bool) == Some(true);
-    let string_is_true = |key: &str| snapshot.get(key).and_then(Value::as_str) == Some("true");
-    if truthy_bool("stale") || snapshot.get("source").and_then(Value::as_str) == Some("unknown") {
+    if snapshot.stale || snapshot.source == HostPowerSource::Unknown {
         return SAMPLE_INTERVAL_MS;
     }
-    if truthy_bool("suspended")
-        || string_is_true("locked")
-        || string_is_true("lowPowerMode")
+    if snapshot.suspended
+        || snapshot.locked == BackgroundBooleanState::True
+        || snapshot.low_power_mode == BackgroundBooleanState::True
         || is_thermally_constrained(snapshot)
     {
         return CONSTRAINED_SAMPLE_INTERVAL_MS;
     }
-    if string_is_true("onBattery") {
+    if snapshot.on_battery == BackgroundBooleanState::True {
         return BATTERY_SAMPLE_INTERVAL_MS;
     }
     SAMPLE_INTERVAL_MS
 }
 
-pub fn commit_collection_control_update<E>(
-    desired_state: &mut CollectionControl,
-    applied_state: &mut CollectionControl,
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Records the wanted state even when `apply` fails, so the next update sends what is missing.
+pub async fn commit_collection_control_update<E, F>(
+    desired_state: &Mutex<CollectionControl>,
+    applied_state: &Mutex<CollectionControl>,
     update: impl FnOnce(&CollectionControl) -> CollectionControl,
-    apply: impl FnOnce(&CollectionControl, &CollectionControl) -> Result<(), E>,
-) -> Result<(CollectionControl, CollectionControl), E> {
-    let previous_desired = desired_state.clone();
-    let next = update(desired_state);
-    *desired_state = next.clone();
-    let previous_applied = applied_state.clone();
-    apply(&previous_applied, &next)?;
-    *applied_state = next.clone();
+    apply: impl FnOnce(CollectionControl, CollectionControl) -> F,
+) -> Result<(CollectionControl, CollectionControl), E>
+where
+    F: Future<Output = Result<(), E>>,
+{
+    let (previous_desired, next) = {
+        let mut desired = lock(desired_state);
+        let next = update(&desired);
+        (std::mem::replace(&mut *desired, next.clone()), next)
+    };
+    let previous_applied = lock(applied_state).clone();
+    apply(previous_applied, next.clone()).await?;
+    *lock(applied_state) = next.clone();
     Ok((previous_desired, next))
 }
 
-fn lock<T>(mutex: &std::sync::Mutex<T>) -> MutexGuard<'_, T> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
-
-pub fn synchronize_collection_control_on_start<E>(
-    mutex: &std::sync::Mutex<()>,
-    desired_state: &std::sync::Mutex<CollectionControl>,
-    applied_state: &std::sync::Mutex<CollectionControl>,
-    apply: impl FnOnce(&CollectionControl) -> Result<(), E>,
-    mark_ready: impl FnOnce() -> Result<(), E>,
-) -> Result<CollectionControl, E> {
-    let _permit = lock(mutex);
+pub async fn synchronize_collection_control_on_start<E, F>(
+    mutex: &Semaphore,
+    desired_state: &Mutex<CollectionControl>,
+    applied_state: &Mutex<CollectionControl>,
+    apply: impl FnOnce(CollectionControl) -> F,
+    mark_ready: impl FnOnce(),
+) -> Result<CollectionControl, E>
+where
+    F: Future<Output = Result<(), E>>,
+{
+    let _permit = mutex.acquire().await.ok();
     let control = lock(desired_state).clone();
-    apply(&control)?;
+    apply(control.clone()).await?;
     *lock(applied_state) = control.clone();
-    mark_ready()?;
+    mark_ready();
     Ok(control)
 }
 
@@ -362,9 +377,24 @@ mod tests {
 
     use super::*;
 
+    fn base_power() -> DesktopHostPowerSnapshot {
+        DesktopHostPowerSnapshot {
+            source: HostPowerSource::ElectronMain,
+            idle: BackgroundBooleanState::False,
+            idle_seconds: Some(0.0),
+            locked: BackgroundBooleanState::False,
+            suspended: false,
+            on_battery: BackgroundBooleanState::False,
+            low_power_mode: BackgroundBooleanState::False,
+            thermal_state: HostPowerThermalState::Nominal,
+            stale: false,
+            updated_at: "2026-06-17T12:00:00.000Z".to_owned(),
+        }
+    }
+
     fn control(live: i64, interval: i64) -> CollectionControl {
         CollectionControl {
-            host_power: json!({"source": "desktop"}),
+            host_power: base_power(),
             live_subscriber_count: live,
             sample_interval_ms: interval,
         }
@@ -419,7 +449,7 @@ mod tests {
         let mismatch = NativeMonitorClientError::ProtocolMismatch(NativeMonitorProtocolMismatch {
             tag: "NativeMonitorProtocolMismatch".to_owned(),
             expected_version: 2,
-            received_version: 1,
+            received_version: 1.into(),
         });
         assert_eq!(
             mismatch.message(),
@@ -479,7 +509,7 @@ mod tests {
     fn exposes_the_initial_state_as_starting_health() {
         let state = initial_state();
         assert_eq!(state.status, "starting");
-        assert_eq!(state.handle, None);
+        assert!(state.handle.is_none());
         assert_eq!(state.restart_count, 0);
         assert_eq!(
             serde_json::to_string(&to_health(&state, 1_000)).unwrap(),
@@ -489,104 +519,156 @@ mod tests {
 
     #[test]
     fn picks_the_sample_interval_from_subscribers_and_host_power() {
-        let normal = json!({"source": "desktop", "stale": false});
-        assert_eq!(resolve_native_sample_interval_ms(&normal, 0), 0);
-        assert_eq!(resolve_native_sample_interval_ms(&normal, 2), 1_000);
+        let with = |change: fn(&mut DesktopHostPowerSnapshot)| {
+            let mut power = base_power();
+            change(&mut power);
+            resolve_native_sample_interval_ms(&power, 1)
+        };
+        assert_eq!(resolve_native_sample_interval_ms(&base_power(), 0), 0);
+        assert_eq!(resolve_native_sample_interval_ms(&base_power(), 2), 1_000);
+        assert_eq!(with(|power| power.suspended = true), 15_000);
         assert_eq!(
-            resolve_native_sample_interval_ms(&json!({"source": "unknown"}), 1),
-            1_000
+            with(|power| power.locked = BackgroundBooleanState::True),
+            15_000
         );
         assert_eq!(
-            resolve_native_sample_interval_ms(&json!({"stale": true}), 1),
-            1_000
+            with(|power| power.low_power_mode = BackgroundBooleanState::True),
+            15_000
         );
-        for constrained in [
-            json!({"suspended": true}),
-            json!({"locked": "true"}),
-            json!({"lowPowerMode": "true"}),
-            json!({"thermalState": "serious"}),
-            json!({"thermalState": "critical"}),
-        ] {
-            assert_eq!(
-                resolve_native_sample_interval_ms(&constrained, 1),
-                15_000,
-                "{constrained}"
-            );
-        }
         assert_eq!(
-            resolve_native_sample_interval_ms(&json!({"onBattery": "true"}), 1),
+            with(|power| power.thermal_state = HostPowerThermalState::Serious),
+            15_000
+        );
+        assert_eq!(
+            with(|power| power.thermal_state = HostPowerThermalState::Critical),
+            15_000
+        );
+        assert_eq!(
+            with(|power| power.on_battery = BackgroundBooleanState::True),
             5_000
+        );
+        assert_eq!(
+            with(|power| {
+                power.stale = true;
+                power.suspended = true;
+            }),
+            1_000
+        );
+        assert_eq!(
+            with(|power| {
+                power.source = HostPowerSource::Unknown;
+                power.suspended = true;
+            }),
+            1_000
         );
     }
 
-    #[test]
-    fn commits_control_updates_and_rolls_applied_state_only_after_apply_succeeds() {
-        let mut desired = control(1, 1_000);
-        let mut applied = control(0, 0);
-        let result = commit_collection_control_update(
-            &mut desired,
-            &mut applied,
+    #[tokio::test]
+    async fn retains_desired_demand_and_retries_unapplied_sidecar_state() {
+        let initial = control(0, 5_000);
+        let desired = Mutex::new(initial.clone());
+        let applied = Mutex::new(initial.clone());
+        let received_states = Mutex::new(Vec::new());
+        let record = |previous: &CollectionControl, next: &CollectionControl| {
+            lock(&received_states).push((previous.sample_interval_ms, next.sample_interval_ms));
+        };
+
+        let received = commit_collection_control_update(
+            &desired,
+            &applied,
             |current| CollectionControl {
-                live_subscriber_count: current.live_subscriber_count + 1,
+                live_subscriber_count: 1,
+                sample_interval_ms: 1_000,
                 ..current.clone()
             },
             |previous, next| {
-                assert_eq!(previous.live_subscriber_count, 0);
-                assert_eq!(next.live_subscriber_count, 2);
-                Ok::<(), &'static str>(())
+                record(&previous, &next);
+                async { Err("sidecar write failed") }
             },
         )
-        .unwrap();
-        assert_eq!(result.0.live_subscriber_count, 1);
-        assert_eq!(result.1.live_subscriber_count, 2);
-        assert_eq!(desired.live_subscriber_count, 2);
-        assert_eq!(applied.live_subscriber_count, 2);
+        .await;
 
-        let mut failed_applied = control(0, 0);
-        let failed: Result<_, &str> = commit_collection_control_update(
-            &mut desired,
-            &mut failed_applied,
-            |current| current.clone(),
-            |_, _| Err("apply failed"),
+        assert_eq!(received, Err("sidecar write failed"));
+        assert_eq!(*lock(&desired), control(1, 1_000));
+        assert_eq!(*lock(&applied), initial);
+
+        commit_collection_control_update(&desired, &applied, CollectionControl::clone, |p, n| {
+            record(&p, &n);
+            async { Ok::<_, ()>(()) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            *lock(&received_states),
+            vec![(5_000, 1_000), (5_000, 1_000)]
         );
-        assert_eq!(failed, Err("apply failed"));
-        assert_eq!(failed_applied, control(0, 0));
+        assert_eq!(*lock(&applied), *lock(&desired));
     }
 
-    #[test]
-    fn synchronizes_control_under_the_mutex_and_marks_ready_last() {
-        let mutex = std::sync::Mutex::new(());
-        let desired = std::sync::Mutex::new(control(2, 1_000));
-        let applied = std::sync::Mutex::new(control(0, 0));
-        let result = synchronize_collection_control_on_start(
-            &mutex,
-            &desired,
-            &applied,
-            |control| {
-                assert_eq!(control.live_subscriber_count, 2);
-                Ok::<(), ()>(())
-            },
-            || Ok(()),
-        )
-        .unwrap();
-        assert_eq!(result.live_subscriber_count, 2);
-        assert_eq!(*applied.lock().unwrap(), control(2, 1_000));
+    #[tokio::test]
+    async fn serializes_startup_synchronization_with_runtime_control_updates() {
+        let initial = control(0, 5_000);
+        let desired = Arc::new(Mutex::new(initial.clone()));
+        let applied = Arc::new(Mutex::new(initial.clone()));
+        let ready = Arc::new(Mutex::new(false));
+        let mutex = Arc::new(Semaphore::new(1));
+        let applied_intervals = Arc::new(Mutex::new(Vec::new()));
+        let (startup_applying, applying) = tokio::sync::oneshot::channel();
+        let (release_startup, released) = tokio::sync::oneshot::channel::<()>();
 
-        let desired_error = std::sync::Mutex::new(control(2, 1_000));
-        let applied_error = std::sync::Mutex::new(control(0, 0));
-        let mut ready_called = false;
-        let failed = synchronize_collection_control_on_start(
-            &mutex,
-            &desired_error,
-            &applied_error,
-            |_| Err(()),
-            || {
-                ready_called = true;
-                Ok(())
-            },
-        );
-        assert!(failed.is_err());
-        assert!(!ready_called);
-        assert_eq!(*applied_error.lock().unwrap(), control(0, 0));
+        let startup = tokio::spawn({
+            let (desired, applied) = (Arc::clone(&desired), Arc::clone(&applied));
+            let (ready, mutex) = (Arc::clone(&ready), Arc::clone(&mutex));
+            let applied_intervals = Arc::clone(&applied_intervals);
+            async move {
+                synchronize_collection_control_on_start(
+                    &mutex,
+                    &desired,
+                    &applied,
+                    |control| async move {
+                        lock(&applied_intervals).push(control.sample_interval_ms);
+                        startup_applying.send(()).unwrap();
+                        released.await
+                    },
+                    || *lock(&ready) = true,
+                )
+                .await
+                .unwrap();
+            }
+        });
+        applying.await.unwrap();
+
+        let update = tokio::spawn({
+            let (desired, applied) = (Arc::clone(&desired), Arc::clone(&applied));
+            let applied_intervals = Arc::clone(&applied_intervals);
+            async move {
+                let _permit = mutex.acquire().await.unwrap();
+                commit_collection_control_update(
+                    &desired,
+                    &applied,
+                    |current| CollectionControl {
+                        live_subscriber_count: 1,
+                        sample_interval_ms: 1_000,
+                        ..current.clone()
+                    },
+                    |_, next| async move {
+                        assert!(*lock(&ready));
+                        lock(&applied_intervals).push(next.sample_interval_ms);
+                        Ok::<_, ()>(())
+                    },
+                )
+                .await
+                .unwrap();
+            }
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(*lock(&desired), initial);
+
+        release_startup.send(()).unwrap();
+        startup.await.unwrap();
+        update.await.unwrap();
+
+        assert_eq!(*lock(&applied_intervals), vec![5_000, 1_000]);
+        assert_eq!(*lock(&applied), *lock(&desired));
     }
 }

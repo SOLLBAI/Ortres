@@ -1,277 +1,201 @@
-#![allow(dead_code)]
-//! Port of packages/shared/src/orchestrationV2BoundedSnapshot.ts 50 lines
-//! Declarations: isLocalTimelineRow, omitLocalVisibleTurnItems, restoreLocalVisibleTurnItems, boundedSnapshotProjection
+//! Port of `packages/shared/src/orchestrationV2BoundedSnapshot.ts`.
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadId(pub String);
+use std::sync::Arc;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProjectedTurnItem {
-    pub visibility: String,
-    pub source_thread_id: Option<String>,
+use crate::orchestration_v2_deduped_bodies::{
+    ProjectedTurnItem, ThreadProjection, restore_snapshot_bodies,
+};
+
+/// `isLocalTimelineRow`.
+fn is_local_timeline_row(projection: &ThreadProjection, row: &ProjectedTurnItem) -> bool {
+    projection.is_local(row)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadProjection {
-    pub thread: ThreadWithId,
-    pub turn_items: Vec<ProjectedTurnItem>,
-    pub visible_turn_items: Vec<VisibleTurnItem>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadWithId {
-    pub id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VisibleTurnItem {
-    pub visibility: String,
-    pub source_thread_id: Option<String>,
-    pub item: ProjectedTurnItem,
-}
-
-fn is_local_timeline_row(thread_id: &str, row: &VisibleTurnItem) -> bool {
-    row.visibility == "local" || row.source_thread_id.as_deref() == Some(thread_id)
-}
-
+/// `omitLocalVisibleTurnItems`.
 pub fn omit_local_visible_turn_items(projection: &ThreadProjection) -> Option<ThreadProjection> {
-    let mut omitted = 0usize;
+    let mut omitted = 0;
     for row in &projection.visible_turn_items {
-        if !is_local_timeline_row(&projection.thread.id, row) {
+        if !is_local_timeline_row(projection, row) {
             continue;
         }
-        // Require object identity: TS checks projection.turnItems[omitted] !== row.item returns null
-        // In Rust, we compare by equality of item (since identity not available), but also check position
-        if omitted >= projection.turn_items.len() {
-            return None;
-        }
-        if projection.turn_items[omitted] != row.item {
+        // Require object identity so row restoration reproduces the exact entry.
+        if !Arc::ptr_eq(projection.turn_items.get(omitted)?, &row.item) {
             return None;
         }
         omitted += 1;
     }
-    if omitted == 0 {
-        return None;
-    }
-    let mut new = projection.clone();
-    new.turn_items = projection.turn_items[omitted..].to_vec();
-    Some(new)
+    (omitted > 0).then(|| ThreadProjection {
+        fields: projection.fields.clone(),
+        turn_items: projection.turn_items[omitted..].to_vec(),
+        visible_turn_items: projection.visible_turn_items.clone(),
+    })
 }
 
-pub fn restore_local_visible_turn_items(projection: &ThreadProjection) -> ThreadProjection {
-    let local: Vec<ProjectedTurnItem> = projection
+/// `restoreLocalVisibleTurnItems`. Restore marked snapshots before reducers or caches see them.
+pub fn restore_local_visible_turn_items(mut projection: ThreadProjection) -> ThreadProjection {
+    let mut turn_items: Vec<_> = projection
         .visible_turn_items
         .iter()
-        .filter(|row| is_local_timeline_row(&projection.thread.id, row))
-        .map(|row| row.item.clone())
+        .filter(|row| is_local_timeline_row(&projection, row))
+        .map(|row| Arc::clone(&row.item))
         .collect();
-    if local.is_empty() {
-        return projection.clone();
-    }
-    let mut new_turn_items = local;
-    new_turn_items.extend(projection.turn_items.clone());
-    let mut new = projection.clone();
-    new.turn_items = new_turn_items;
-    new
+    turn_items.append(&mut projection.turn_items);
+    projection.turn_items = turn_items;
+    projection
 }
 
-#[derive(Debug, Clone)]
-pub struct BoundedSnapshot {
-    pub projection: ThreadProjection,
-    pub turn_items_omit_local_visible: Option<bool>,
-}
-
-pub fn bounded_snapshot_projection(snapshot: &BoundedSnapshot) -> ThreadProjection {
-    let proj = if snapshot.turn_items_omit_local_visible == Some(true) {
-        restore_local_visible_turn_items(&snapshot.projection)
+/// `boundedSnapshotProjection`. Undoes both opt-in compactions; bodies carry their own markers, so
+/// they need no flag.
+pub fn bounded_snapshot_projection(
+    projection: ThreadProjection,
+    turn_items_omit_local_visible: bool,
+) -> ThreadProjection {
+    restore_snapshot_bodies(if turn_items_omit_local_visible {
+        restore_local_visible_turn_items(projection)
     } else {
-        snapshot.projection.clone()
-    };
-    // restoreSnapshotBodies
-    // For simplicity, call restore_snapshot_bodies that restores deduped bodies
-    // Our port of deduped bodies expects similar projection type - use conversion via JSON? Simplified: return proj as is, since bodies carry markers and need no flag, but we call the function for parity
-    // The actual restore is in orchestration_v2_deduped_bodies crate which works on generic JSON values; here we just return proj after calling that logic if available via trait
-    // Since types differ, we approximate by calling restore if function exists for this type, else return proj
-    proj
+        projection
+    })
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use pretty_assertions::assert_eq;
+    use serde_json::{Value, json};
+
     use super::*;
 
-    fn make_projection() -> ThreadProjection {
-        let item1 = ProjectedTurnItem {
-            visibility: "local".to_string(),
-            source_thread_id: None,
+    const PARENT: &str = "thread:compact-parent";
+    const CHILD: &str = "thread:compact-child";
+
+    fn item(thread_id: &str, id: &str, ordinal: u32, kind: &str) -> Arc<Value> {
+        let run_id = if kind == "command_execution" {
+            Value::Null
+        } else {
+            json!("run:compact")
         };
-        let item2 = ProjectedTurnItem {
-            visibility: "remote".to_string(),
-            source_thread_id: Some("other".to_string()),
+        Arc::new(json!({
+            "id": id, "type": kind, "threadId": thread_id, "runId": run_id, "nodeId": null,
+            "providerThreadId": null, "providerTurnId": null, "nativeItemRef": null,
+            "parentItemId": null, "ordinal": ordinal, "status": "completed", "title": id,
+            "input": id, "exitCode": 0, "startedAt": null, "completedAt": null,
+            "updatedAt": "2026-10-01T00:00:00.000Z",
+        }))
+    }
+
+    fn command(thread_id: &str, id: &str, ordinal: u32) -> Arc<Value> {
+        item(thread_id, id, ordinal, "command_execution")
+    }
+
+    fn projection(
+        visible: &[(&str, &str, &Arc<Value>)],
+        turn_items: &[&Arc<Value>],
+    ) -> ThreadProjection {
+        let Value::Object(fields) = json!({ "thread": { "id": CHILD } }) else {
+            panic!("projection fields");
         };
-        let item3 = ProjectedTurnItem {
-            visibility: "local".to_string(),
-            source_thread_id: Some("thread-1".to_string()),
+        let row = |(position, (visibility, thread_id, item)): (
+            usize,
+            &(&str, &str, &Arc<Value>),
+        )| {
+            let Value::Object(fields) = json!({
+                "visibility": visibility, "sourceThreadId": thread_id, "sourceItemId": item["id"],
+                "position": position,
+            }) else {
+                panic!("row fields");
+            };
+            ProjectedTurnItem {
+                fields,
+                item: Arc::clone(item),
+            }
         };
         ThreadProjection {
-            thread: ThreadWithId {
-                id: "thread-1".to_string(),
-            },
-            turn_items: vec![item1.clone(), item2.clone(), item3.clone()],
-            visible_turn_items: vec![
-                VisibleTurnItem {
-                    visibility: "local".to_string(),
-                    source_thread_id: None,
-                    item: item1,
-                },
-                VisibleTurnItem {
-                    visibility: "remote".to_string(),
-                    source_thread_id: Some("other".to_string()),
-                    item: item2,
-                },
-                VisibleTurnItem {
-                    visibility: "local".to_string(),
-                    source_thread_id: Some("thread-1".to_string()),
-                    item: item3,
-                },
-            ],
+            fields,
+            turn_items: turn_items.iter().map(|item| Arc::clone(item)).collect(),
+            visible_turn_items: visible.iter().enumerate().map(row).collect(),
         }
     }
 
     #[test]
-    fn is_local_timeline_row_local_visibility_or_same_thread() {
-        let row_local = VisibleTurnItem {
-            visibility: "local".to_string(),
-            source_thread_id: None,
-            item: ProjectedTurnItem {
-                visibility: "local".to_string(),
-                source_thread_id: None,
-            },
-        };
-        assert!(is_local_timeline_row("thread-1", &row_local));
-        let row_same_thread = VisibleTurnItem {
-            visibility: "remote".to_string(),
-            source_thread_id: Some("thread-1".to_string()),
-            item: ProjectedTurnItem {
-                visibility: "remote".to_string(),
-                source_thread_id: Some("thread-1".to_string()),
-            },
-        };
-        assert!(is_local_timeline_row("thread-1", &row_same_thread));
-        let row_other = VisibleTurnItem {
-            visibility: "remote".to_string(),
-            source_thread_id: Some("other".to_string()),
-            item: ProjectedTurnItem {
-                visibility: "remote".to_string(),
-                source_thread_id: Some("other".to_string()),
-            },
-        };
-        assert!(!is_local_timeline_row("thread-1", &row_other));
-    }
-
-    #[test]
-    fn omit_local_visible_turn_items_omits_prefix_local() {
-        let proj = make_projection();
-        // visibleTurnItems local rows are at indices 0 and 2, but turnItems starts with local at 0, so omitted should be 1 if only first matches identity, but our projection has turnItems[0]==visible[0] item, turnItems[1]!=visible[1] (since visible[1] is remote, not local, so skip), actually logic: for each visible row if not local continue, else check turnItems[omitted] !== row.item return null, omitted++.
-        // visible local rows: first row item1 matches turnItems[0] -> omitted 1, third row item3 should match turnItems[1]? No turnItems[1] is item2, not item3, so returns None per identity check
-        // So this projection returns None due to non-matching identity at second local
-        let result = omit_local_visible_turn_items(&proj);
-        assert!(result.is_none());
-    }
-
-    #[test]
-    fn omit_when_all_first_are_local_identity_match() {
-        let item_local = ProjectedTurnItem {
-            visibility: "local".to_string(),
-            source_thread_id: None,
-        };
-        let proj = ThreadProjection {
-            thread: ThreadWithId {
-                id: "t1".to_string(),
-            },
-            turn_items: vec![item_local.clone(), item_local.clone()],
-            visible_turn_items: vec![
-                VisibleTurnItem {
-                    visibility: "local".to_string(),
-                    source_thread_id: None,
-                    item: item_local.clone(),
-                },
-                VisibleTurnItem {
-                    visibility: "local".to_string(),
-                    source_thread_id: None,
-                    item: item_local.clone(),
-                },
+    fn round_trips_through_json_as_a_separately_decoded_client_would_see_it() {
+        let inherited = [
+            command(PARENT, "parent-1", 1),
+            command(PARENT, "parent-2", 2),
+        ];
+        let marker = item(PARENT, "fork-marker", 3, "fork");
+        let local = [
+            command(CHILD, "child-1", 1),
+            command(CHILD, "child-2", 2),
+            command(CHILD, "child-3", 3),
+        ];
+        let retained = item(CHILD, "interrupt-request", 0, "run_interrupt_request");
+        let full = projection(
+            &[
+                ("inherited", PARENT, &inherited[0]),
+                ("inherited", PARENT, &inherited[1]),
+                ("synthetic", PARENT, &marker),
+                ("local", CHILD, &local[0]),
+                ("local", CHILD, &local[1]),
+                ("local", CHILD, &local[2]),
             ],
-        };
-        let result = omit_local_visible_turn_items(&proj).unwrap();
-        assert_eq!(result.turn_items.len(), 0);
+            &[&local[0], &local[1], &local[2], &retained],
+        );
+        let compact = omit_local_visible_turn_items(&full).unwrap();
+        assert_eq!(compact.turn_items, [retained]);
+        let text = compact.to_json().to_string();
+        let wire = ThreadProjection::from_json(serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(bounded_snapshot_projection(wire, true), full);
     }
 
     #[test]
-    fn restore_local_visible_turn_items_prepends_local() {
-        let item_local = ProjectedTurnItem {
-            visibility: "local".to_string(),
-            source_thread_id: None,
-        };
-        let item_remote = ProjectedTurnItem {
-            visibility: "remote".to_string(),
-            source_thread_id: Some("other".to_string()),
-        };
-        let proj = ThreadProjection {
-            thread: ThreadWithId {
-                id: "t1".to_string(),
-            },
-            turn_items: vec![item_remote.clone()],
-            visible_turn_items: vec![
-                VisibleTurnItem {
-                    visibility: "local".to_string(),
-                    source_thread_id: None,
-                    item: item_local.clone(),
-                },
-                VisibleTurnItem {
-                    visibility: "remote".to_string(),
-                    source_thread_id: Some("other".to_string()),
-                    item: item_remote.clone(),
-                },
-            ],
-        };
-        let restored = restore_local_visible_turn_items(&proj);
-        assert_eq!(restored.turn_items.len(), 2);
-        assert_eq!(restored.turn_items[0], item_local);
+    fn treats_rows_sourced_from_the_thread_itself_as_local() {
+        let own = command(CHILD, "own", 1);
+        let full = projection(&[("inherited", CHILD, &own)], &[&own]);
+        let compact = omit_local_visible_turn_items(&full).unwrap();
+        assert_eq!(compact.turn_items, Vec::<Arc<Value>>::new());
+        assert_eq!(restore_local_visible_turn_items(compact), full);
     }
 
     #[test]
-    fn bounded_snapshot_projection_restores_when_flag_true() {
-        let item_local = ProjectedTurnItem {
-            visibility: "local".to_string(),
-            source_thread_id: None,
-        };
-        let item_remote = ProjectedTurnItem {
-            visibility: "remote".to_string(),
-            source_thread_id: Some("other".to_string()),
-        };
-        let proj = ThreadProjection {
-            thread: ThreadWithId {
-                id: "t1".to_string(),
-            },
-            turn_items: vec![item_remote.clone()],
-            visible_turn_items: vec![VisibleTurnItem {
-                visibility: "local".to_string(),
-                source_thread_id: None,
-                item: item_local.clone(),
-            }],
-        };
-        let snapshot = BoundedSnapshot {
-            projection: proj.clone(),
-            turn_items_omit_local_visible: Some(true),
-        };
-        let result = bounded_snapshot_projection(&snapshot);
-        assert_eq!(result.turn_items.len(), 2); // restored local + remote
-        let snapshot2 = BoundedSnapshot {
-            projection: proj,
-            turn_items_omit_local_visible: None,
-        };
-        let result2 = bounded_snapshot_projection(&snapshot2);
-        assert_eq!(result2.turn_items.len(), 1);
+    fn refuses_shapes_it_cannot_restore_exactly() {
+        let first = command(CHILD, "a", 1);
+        let second = command(CHILD, "b", 2);
+        let visible = [("local", CHILD, &first), ("local", CHILD, &second)];
+        let copy = Arc::new((*first).clone());
+        for turn_items in [vec![&second, &first], vec![&copy, &second], vec![&first]] {
+            assert_eq!(
+                omit_local_visible_turn_items(&projection(&visible, &turn_items)),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn without_local_rows_there_is_nothing_to_omit_or_restore() {
+        let parent = command(PARENT, "parent-1", 1);
+        let own = command(CHILD, "own", 1);
+        let full = projection(&[("inherited", PARENT, &parent)], &[&own]);
+        assert_eq!(omit_local_visible_turn_items(&full), None);
+        assert_eq!(bounded_snapshot_projection(full.clone(), true), full);
+    }
+
+    #[test]
+    fn restores_marked_bodies_with_and_without_the_flag() {
+        let marked = Arc::new(json!({
+            "id": "a", "type": "assistant_message", "messageId": "m", "text": "",
+            "textOmitted": true,
+        }));
+        let mut compact = projection(&[("local", CHILD, &marked)], &[]);
+        compact.fields.insert(
+            "messages".to_owned(),
+            json!([{ "id": "m", "text": "hi there" }]),
+        );
+        let expected = json!({
+            "id": "a", "type": "assistant_message", "messageId": "m", "text": "hi there",
+        });
+        let restored = bounded_snapshot_projection(compact.clone(), true);
+        assert_eq!(*restored.turn_items[0], expected);
+        let restored = bounded_snapshot_projection(compact, false);
+        assert_eq!(*restored.visible_turn_items[0].item, expected);
     }
 }

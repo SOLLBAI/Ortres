@@ -15,7 +15,6 @@
 //! [`crate::server_issue_tracker`]; this module re-exports them and keeps only the
 //! host plumbing.
 
-use std::cell::RefCell;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -101,16 +100,16 @@ impl IssueTrackerHostCredentials {
     }
 }
 
-thread_local! {
+tokio::task_local! {
     /// `IssueTrackerAccount` (`Context.Reference` default `null`): the account a
     /// standalone tracker call is made as; `None` (the default) is the tracker's
     /// first account. A tracker never reads it: `credentials.get` does.
-    static CURRENT_ACCOUNT: RefCell<Option<IssueTrackerAccountId>> = const { RefCell::new(None) };
+    static CURRENT_ACCOUNT: Option<IssueTrackerAccountId>;
 }
 
 /// The account the current call is made as (`IssueTrackerAccount` default `null`).
 pub fn current_issue_tracker_account() -> Option<IssueTrackerAccountId> {
-    CURRENT_ACCOUNT.with(|cell| cell.borrow().clone())
+    CURRENT_ACCOUNT.try_with(Clone::clone).ok().flatten()
 }
 
 /// Run `f` with `account` as the current `IssueTrackerAccount`, restoring the
@@ -120,14 +119,7 @@ pub fn with_issue_tracker_account<R>(
     account: Option<IssueTrackerAccountId>,
     f: impl FnOnce() -> R,
 ) -> R {
-    let previous = CURRENT_ACCOUNT.with(|cell| cell.borrow().clone());
-    CURRENT_ACCOUNT.with(|cell| *cell.borrow_mut() = account);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-    CURRENT_ACCOUNT.with(|cell| *cell.borrow_mut() = previous);
-    match result {
-        Ok(v) => v,
-        Err(payload) => std::panic::resume_unwind(payload),
-    }
+    CURRENT_ACCOUNT.sync_scope(account, f)
 }
 
 /// The tracker with every call made as one account, so no call site can forget to name it.
@@ -157,13 +149,7 @@ impl AccountWrappedApi {
         Fut::Output: Send + 'a,
     {
         let account = Some(self.account_id.clone());
-        Box::pin(async move {
-            let previous =
-                CURRENT_ACCOUNT.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), account));
-            let result = fut.await;
-            CURRENT_ACCOUNT.with(|cell| *cell.borrow_mut() = previous);
-            result
-        })
+        Box::pin(CURRENT_ACCOUNT.scope(account, fut))
     }
 }
 
@@ -676,6 +662,24 @@ mod tests {
             host.credentials.get(&tracker).await.unwrap().as_deref(),
             Some("secret")
         );
+    }
+
+    #[tokio::test]
+    async fn calls_that_take_turns_keep_their_own_account() {
+        let (api, _) = fake(true);
+        let wrapped = |name: &str| AccountWrappedApi {
+            inner: api.clone(),
+            account_id: IssueTrackerAccountId::new(name).unwrap(),
+        };
+        let read = || async {
+            tokio::task::yield_now().await;
+            current_issue_tracker_account().map(|a| a.as_str().to_owned())
+        };
+        let (one, two) = (wrapped("first"), wrapped("second"));
+        let (first, second) = tokio::join!(one.with_account(read()), two.with_account(read()));
+        assert_eq!(first.as_deref(), Some("first"));
+        assert_eq!(second.as_deref(), Some("second"));
+        assert_eq!(current_issue_tracker_account(), None);
     }
 
     #[test]

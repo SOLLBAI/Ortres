@@ -16,8 +16,13 @@ use tokio::sync::{Mutex, mpsc};
 /// A boxed future standing in for an Effect produced by a continuation callback.
 pub type EffectFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
-/// `dispatchIfCurrent`: run `effect` only if this request is still the current one.
-pub type DispatchIfCurrent = Arc<dyn Fn() -> EffectFuture<Option<Value>> + Send + Sync>;
+/// What a dispatched continuation ends with.
+pub type DispatchExit = Result<Value, Arc<dyn std::error::Error + Send + Sync>>;
+
+/// `dispatchIfCurrent`: run `effect` only if this request is still the current one. The adapter
+/// runs it, so that it can hold its own lock until the dispatch ended.
+pub type DispatchIfCurrent =
+    Arc<dyn Fn(EffectFuture<DispatchExit>) -> EffectFuture<Option<DispatchExit>> + Send + Sync>;
 
 /// `clearIfCurrent`: clear this request if it is still the current one.
 pub type ClearIfCurrent = Arc<dyn Fn() -> EffectFuture<()> + Send + Sync>;
