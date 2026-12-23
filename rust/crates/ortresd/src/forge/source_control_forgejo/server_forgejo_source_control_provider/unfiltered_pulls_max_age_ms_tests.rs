@@ -677,7 +677,7 @@ async fn finds_a_branchs_pull_request_on_gitea_when_a_page_of_the_full_list_exce
             let stdout = match url.rsplit_once("/pulls/") {
                 Some((_, number)) => pulls
                     .iter()
-                    .find(|item| item["number"].to_string() == number)
+                    .find(|item| item["number"].as_u64() == number.parse().ok())
                     .unwrap()
                     .to_string(),
                 None if page_of(url) == 1 => json!(pulls).to_string(),

@@ -123,10 +123,12 @@ impl ClaudeMaintenanceServices for Host {
     }
 }
 
+type Respond = Box<dyn Fn(&str) -> Option<(u16, String)> + Send + Sync>;
+
 /// Answers every request with `respond`, or never when it returns `None`.
 struct Client {
     requests: Mutex<Vec<String>>,
-    respond: Box<dyn Fn(&str) -> Option<(u16, String)> + Send + Sync>,
+    respond: Respond,
     deadline: Duration,
 }
 

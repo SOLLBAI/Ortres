@@ -1336,13 +1336,36 @@ pub(super) mod harness {
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use std::path::Path;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use pretty_assertions::assert_eq;
 
     use super::super::default_systemd_unit_dir::join_path;
     use super::harness::*;
     use super::*;
+    use crate::cloud::service_protocol::ServiceLauncherParentMessage;
     use crate::cloud::service_selection_lock::boot_epoch_seconds;
+    use crate::service_launcher::launcher::{
+        Launcher, LauncherSelectionOptions, ServiceChild, UpdateRequest,
+    };
+    use crate::service_launcher::service_log_path::{BackupSpaceProbe, ProbeFuture};
+    use crate::service_launcher::{ChildRole, ServiceUnit};
+
+    /// The launcher's server child, which stays connected and keeps what it is told.
+    #[derive(Default)]
+    struct RecordingChild(Mutex<Vec<ServiceLauncherParentMessage>>);
+
+    impl ServiceChild for RecordingChild {
+        fn connected(&self) -> bool {
+            true
+        }
+
+        fn send(&self, message: ServiceLauncherParentMessage) -> ProbeFuture<Result<(), String>> {
+            self.0.lock().unwrap().push(message);
+            Box::pin(std::future::ready(Ok(())))
+        }
+    }
 
     fn problem_of(error: &BootServiceError) -> BootServiceProblem {
         match error {
@@ -1851,12 +1874,73 @@ mod tests {
     /// The TS case drives the real launcher from another process; here its unit write is made
     /// by hand under the same lease.
     #[tokio::test]
-    async fn serializes_a_local_install_with_a_rival_reconciling_an_older_unit_snapshot() {
+    async fn serializes_a_local_install_with_a_launcher_reconciling_an_older_unit_snapshot() {
         let h = Harness::linux();
         let plan = h.service().await.installed().await;
+        let current = read(&plan.unit_path);
+        let older = current.replace("versions/1.2.3/t3", "versions/1.2.2/t3");
+        assert_ne!(older, current);
+        std::fs::write(&plan.unit_path, older).unwrap();
+        std::fs::write(
+            &h.state_path,
+            serde_json::json!({
+                "protocol": SERVICE_LAUNCHER_PROTOCOL,
+                "activeVersion": "1.2.3",
+                "update": {
+                    "id": "committed",
+                    "fromVersion": "1.2.2",
+                    "targetVersion": "1.2.3",
+                    "status": "committed",
+                },
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let database_path = Path::new(&h.base_dir).join("state.sqlite");
+        std::fs::write(&database_path, "database").unwrap();
         let newer = h.version("1.2.4").await;
-        let lease = SelectionLease::acquire(&plan.unit_path).await.unwrap();
-        let snapshot = read(&plan.unit_path);
+        h.version("1.2.5").await;
+        // The harness names the program for Linux; the launcher looks for this host's name.
+        let target = Path::new(&h.base_dir).join("runtime/versions/1.2.5");
+        std::fs::write(
+            target.join(format!("t3{}", std::env::consts::EXE_SUFFIX)),
+            "#!/bin/sh\n",
+        )
+        .unwrap();
+
+        let reloads = Arc::new(AtomicUsize::new(0));
+        let reloaded = reloads.clone();
+        let launcher = Launcher::new(
+            &h.base_dir,
+            h.state(),
+            LauncherSelectionOptions {
+                backup_space_probe: BackupSpaceProbe {
+                    read_free_bytes: Some(Arc::new(|_| Box::pin(std::future::ready(Ok(u64::MAX))))),
+                    can_clone: None,
+                },
+                service_unit: Some(ServiceUnit {
+                    path: plan.unit_path.clone(),
+                    reload: Arc::new(move || {
+                        reloaded.fetch_add(1, Ordering::SeqCst);
+                        Box::pin(std::future::ready(()))
+                    }),
+                }),
+            },
+        );
+        let (snapshot, snapshotted) = tokio::sync::oneshot::channel();
+        let (resume, resumed) = tokio::sync::oneshot::channel::<()>();
+        let reconciling = tokio::spawn(async move {
+            launcher
+                .repoint_service_unit_read_by("1.2.3", |path| async move {
+                    let contents = tokio::fs::read(path).await;
+                    snapshot.send(()).unwrap();
+                    resumed.await.unwrap();
+                    contents
+                })
+                .await;
+            launcher
+        });
+        snapshotted.await.unwrap();
         let installing = tokio::spawn({
             let newer = newer.clone();
             async move { newer.install(DEFERRED).await }
@@ -1871,16 +1955,34 @@ mod tests {
                     name.to_string_lossy().starts_with(prefix)
                 })
         };
+        // An installer that ignored the lease would finish here, and the stale snapshot would win.
         while !contended() && !installing.is_finished() {
             tokio::task::yield_now().await;
         }
-        assert!(!installing.is_finished());
-        assert_eq!(read(&plan.unit_path), snapshot);
-        write_durably(&plan.unit_path, snapshot.as_bytes())
+        resume.send(()).unwrap();
+        let mut launcher = reconciling.await.unwrap();
+        assert_eq!(reloads.load(Ordering::SeqCst), 1);
+        installing.await.unwrap().unwrap();
+
+        let server = RecordingChild::default();
+        let accepted = launcher
+            .handle_update_request(
+                ChildRole::Active,
+                "1.2.3",
+                &server,
+                UpdateRequest {
+                    target_version: "1.2.5",
+                    db_path: database_path.to_str().unwrap(),
+                },
+            )
             .await
             .unwrap();
-        lease.release().unwrap();
-        installing.await.unwrap().unwrap();
+        assert_eq!(accepted, None);
+        let answers = server.0.lock().unwrap().clone();
+        let [ServiceLauncherParentMessage::UpdateRejected { reason }] = answers.as_slice() else {
+            panic!("expected one rejection, got {answers:?}");
+        };
+        assert!(reason.contains("Service selection changed"), "{reason}");
         assert_eq!(h.state(), state_of("1.2.4"));
         assert!(read(&plan.unit_path).contains("versions/1.2.4/t3"));
         assert_eq!(read(&h.restart_pending), "1.2.4\n");

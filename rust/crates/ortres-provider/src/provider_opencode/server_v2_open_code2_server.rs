@@ -10,9 +10,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ortres_shared::js_text::js_trim;
-use reqwest::StatusCode;
-use reqwest::header::AUTHORIZATION;
-use serde_json::Value;
 use tokio::sync::broadcast;
 
 use crate::provider_opencode::server_open_code_runtime::OpenCodeRuntimeError;
@@ -22,7 +19,8 @@ use crate::provider_opencode::server_open_code_server_owner::{
     PrepareEnvironment, StartServerProcessFn, TreeError, WaitExitFn,
 };
 use crate::provider_opencode::server_v2_open_code2_client::{
-    OpenCode2Api, OpenCode2Client, basic_authorization,
+    ClientErrorCause, HttpClientError, OpenCode2Api, OpenCode2Client, OpenCodeClient,
+    OpenCodeClientError,
 };
 use crate::server_status::resolve_provider_probe_timeout_ms;
 
@@ -86,74 +84,49 @@ pub fn server_environment(environment: &ProcessEnv, password: &str) -> ProcessEn
     rest
 }
 
-/// What `httpFailureOf` finds in a failed `server.info`.
-enum InfoFailure {
-    Transport,
-    Status(StatusCode),
-    Undecodable,
+/// The HTTP failure inside a failed client call, if that is what failed.
+pub fn http_failure_of(error: &OpenCodeClientError) -> Option<&HttpClientError> {
+    match error {
+        OpenCodeClientError::Client(ClientErrorCause::Http(failure)) => Some(failure),
+        _ => None,
+    }
 }
 
 // Empty 401s still reject passwords; undecodable 2xx may be 1.x HTML, not OpenCode 2.
-fn describe_info_failure(failure: &InfoFailure) -> String {
-    match failure {
-        InfoFailure::Transport => "Could not reach the OpenCode server.".to_string(),
-        InfoFailure::Status(StatusCode::UNAUTHORIZED) => {
-            "The OpenCode server rejected the server password.".to_string()
+fn describe_info_failure(error: &OpenCodeClientError) -> String {
+    if matches!(
+        error,
+        OpenCodeClientError::Declared {
+            tag: "UnauthorizedError",
+            ..
         }
-        InfoFailure::Status(status) if !status.is_success() => {
-            format!("The OpenCode server returned HTTP {}.", status.as_u16())
-        }
-        InfoFailure::Status(_) | InfoFailure::Undecodable => {
-            "The server is not an OpenCode 2 server.".to_string()
-        }
+    ) {
+        return "The OpenCode server rejected the server password.".to_string();
     }
-}
-
-async fn server_info(
-    http: &reqwest::Client,
-    base_url: &str,
-    authorization: &str,
-) -> Result<String, InfoFailure> {
-    let mut url = reqwest::Url::parse(base_url).map_err(|_| InfoFailure::Transport)?;
-    let path = format!("{}/api/info", url.path().trim_end_matches('/'));
-    url.set_path(&path);
-    // The password header is the only credential; userinfo would replace it.
-    let _ = url.set_username("");
-    let _ = url.set_password(None);
-    let response = http
-        .get(url)
-        .header(AUTHORIZATION, authorization)
-        .send()
-        .await
-        .map_err(|_| InfoFailure::Transport)?;
-    let status = response.status();
-    if status != StatusCode::OK {
-        return Err(InfoFailure::Status(status));
+    let failure = http_failure_of(error);
+    if matches!(failure, Some(HttpClientError::Transport { .. })) {
+        return "Could not reach the OpenCode server.".to_string();
     }
-    let body = response.bytes().await.map_err(|_| InfoFailure::Transport)?;
-    serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|info| {
-            info.get("version")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .ok_or(InfoFailure::Undecodable)
+    match failure.and_then(HttpClientError::status) {
+        Some(401) => "The OpenCode server rejected the server password.".to_string(),
+        Some(status) if !(200..300).contains(&status) => {
+            format!("The OpenCode server returned HTTP {status}.")
+        }
+        _ => "The server is not an OpenCode 2 server.".to_string(),
+    }
 }
 
 async fn verify_server_within(
-    http: &reqwest::Client,
-    base_url: &str,
-    authorization: &str,
+    client: &OpenCodeClient,
     timeout: Duration,
 ) -> Result<String, OpenCodeRuntimeError> {
     let error = |detail: String| OpenCodeRuntimeError::new("server.info", detail);
-    // Only server info proves readiness; keep credential-bearing failure details out of client text,
-    // so the transport error (it carries the URL) is not kept as the cause.
-    tokio::time::timeout(timeout, server_info(http, base_url, authorization))
+    // Only server info proves readiness; keep credential-bearing failure details out of client text.
+    let info = tokio::time::timeout(timeout, client.server_info())
         .await
         .map_err(|_| error("Timed out waiting for the OpenCode server.".to_string()))?
-        .map_err(|failure| error(describe_info_failure(&failure)))
+        .map_err(|failure| error(describe_info_failure(&failure)))?;
+    Ok(info.version)
 }
 
 fn info_timeout(environment: &ProcessEnv) -> Duration {
@@ -170,18 +143,10 @@ fn info_timeout(environment: &ProcessEnv) -> Duration {
 
 /// Resolves to the server's version.
 pub async fn verify_server(
-    http: &reqwest::Client,
-    base_url: &str,
-    password: &str,
+    client: &OpenCodeClient,
     environment: &ProcessEnv,
 ) -> Result<String, OpenCodeRuntimeError> {
-    verify_server_within(
-        http,
-        base_url,
-        &basic_authorization(password),
-        info_timeout(environment),
-    )
-    .await
+    verify_server_within(client, info_timeout(environment)).await
 }
 
 /// The owner's runtime slices, used when no server URL is configured.
@@ -206,7 +171,6 @@ struct Verified {
     latest: Mutex<Option<OpenCode2Connection>>,
     connections: broadcast::Sender<OpenCode2Connection>,
     opencode: OpenCode2Client,
-    http: reqwest::Client,
     timeout: Duration,
 }
 
@@ -229,8 +193,7 @@ impl Verified {
         external: bool,
     ) -> Result<OpenCode2Connection, OpenCodeRuntimeError> {
         let api = Arc::new(self.opencode.connect(url, password));
-        let authorization = basic_authorization(password);
-        let version = verify_server_within(&self.http, url, &authorization, self.timeout).await?;
+        let version = verify_server_within(&api.client, self.timeout).await?;
         let connection = OpenCode2Connection {
             url: url.to_string(),
             version,
@@ -296,7 +259,6 @@ impl OpenCode2Server {
     pub fn make(
         input: OpenCode2ServerInput,
         opencode: OpenCode2Client,
-        http: reqwest::Client,
         random: &RandomBytes,
         runtime: OpenCode2Runtime,
     ) -> Self {
@@ -304,7 +266,6 @@ impl OpenCode2Server {
             latest: Mutex::new(None),
             connections: broadcast::channel(16).0,
             opencode,
-            http,
             timeout: info_timeout(&input.environment),
         });
         let server_url = js_trim(&input.server_url);
@@ -410,6 +371,9 @@ impl OpenCode2Server {
 mod tests {
     use super::*;
     use crate::provider_opencode::server_open_code_server_owner::OpenCodeServerProcess;
+    use crate::provider_opencode::server_v2_open_code2_client::{
+        basic_authorization, reqwest_http,
+    };
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -454,15 +418,17 @@ mod tests {
         serve(Arc::new(move |_| (status, content_type, body.to_string()))).await
     }
 
-    fn client() -> reqwest::Client {
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("client")
+    fn client() -> OpenCode2Client {
+        OpenCode2Client::make(reqwest_http(
+            reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .expect("client"),
+        ))
     }
 
     async fn rejection(url: &str) -> String {
-        verify_server(&client(), url, "secret", &ProcessEnv::new())
+        verify_server(&client().connect(url, "secret").client, &ProcessEnv::new())
             .await
             .expect_err("rejected")
             .detail
@@ -522,24 +488,8 @@ mod tests {
         }
     }
 
-    /// Answers every API read with the URL and the header it was asked with.
-    fn api_client() -> OpenCode2Client {
-        OpenCode2Client::make(Arc::new(|url, _params, headers| {
-            Box::pin(async move {
-                let asked = format!("{url} {}", headers["Authorization"]);
-                let body = serde_json::json!({
-                    "data": [{
-                        "kind": "shell",
-                        "shellID": "sh_1",
-                        "sessionID": "ses_1",
-                        "command": asked,
-                        "status": "running",
-                    }],
-                });
-                Ok((200, body.to_string().into_bytes()))
-            })
-        }))
-    }
+    const JOBS_REQUEST: &str =
+        "GET /api/experimental/job?sessionID=ses_1&kind=shell&descendants=true HTTP/1.1";
 
     fn fixed_random() -> RandomBytes {
         Arc::new(|bytes: &mut [u8]| bytes.fill(7))
@@ -560,7 +510,6 @@ mod tests {
                 prepare_environment: None,
                 environment_key: None,
             },
-            api_client(),
             client(),
             &fixed_random(),
             runtime,
@@ -698,7 +647,10 @@ mod tests {
                 let password = environment["OPENCODE_PASSWORD"].clone().expect("password");
                 let expected = basic_authorization(&password);
                 let url = serve(Arc::new(move |head: &str| {
-                    if head.contains(&expected) {
+                    if head.starts_with(JOBS_REQUEST) && head.contains(&expected) {
+                        let body = r#"{"data":[{"kind":"shell","shellID":"sh_1","sessionID":"ses_1","command":"ls","status":"running"}]}"#;
+                        (200, "application/json", body.to_string())
+                    } else if head.contains(&expected) {
                         let body =
                             r#"{"version":"2.0.18","pid":1,"urls":[],"paths":{"tmp":"/tmp"}}"#;
                         (200, "application/json", body.to_string())
@@ -730,15 +682,7 @@ mod tests {
         assert!(!first.external);
         assert!(Arc::ptr_eq(&first.api, &second.api));
         let jobs = first.api.shell_jobs("ses_1").await.expect("jobs");
-        let generated = generate_password(&fixed_random());
-        assert_eq!(
-            jobs.data[0].command,
-            format!(
-                "{}/api/experimental/job {}",
-                first.url,
-                basic_authorization(&generated)
-            )
-        );
+        assert_eq!(jobs.data[0].command, "ls");
         assert!(first.process_exit.is_some());
         assert_eq!(starts.load(Ordering::SeqCst), 1);
         server.close().await;

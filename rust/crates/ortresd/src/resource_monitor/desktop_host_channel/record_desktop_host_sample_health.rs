@@ -1074,7 +1074,8 @@ mod tests {
     use tokio::io::{DuplexStream, duplex};
 
     use super::super::{
-        TlsCertificateStore, make_apply_desktop_shell_environment_snapshot, update_certificates,
+        CaCertificate, TlsCertificateStore, make_apply_desktop_shell_environment_snapshot,
+        update_certificates,
     };
     use super::*;
 
@@ -1537,29 +1538,29 @@ mod tests {
     /// Node's TLS store: a list with an unparseable certificate is refused as a whole.
     #[derive(Clone, Default)]
     struct TlsStore {
-        extra: Vec<String>,
-        default: Arc<Mutex<Vec<String>>>,
+        extra: Vec<CaCertificate>,
+        default: Arc<Mutex<Vec<CaCertificate>>>,
     }
 
     impl TlsStore {
-        fn sorted(&self) -> Vec<String> {
+        fn sorted(&self) -> Vec<CaCertificate> {
             let mut certificates = self.default.lock().unwrap().clone();
-            certificates.sort();
+            certificates.sort_by_key(|certificate| format!("{certificate:?}"));
             certificates
         }
     }
 
     impl TlsCertificateStore for TlsStore {
-        fn get_extra_certificates(&self) -> Vec<String> {
+        fn get_extra_certificates(&self) -> Vec<CaCertificate> {
             self.extra.clone()
         }
 
-        fn get_default_certificates(&self) -> Vec<String> {
+        fn get_default_certificates(&self) -> Vec<CaCertificate> {
             self.default.lock().unwrap().clone()
         }
 
-        fn set_default_certificates(&self, certificates: &[String]) -> Result<(), String> {
-            if certificates.iter().any(|pem| pem.contains("invalid")) {
+        fn set_default_certificates(&self, certificates: &[CaCertificate]) -> Result<(), String> {
+            if certificates.contains(&pem("invalid")) {
                 return Err("PEM routines::bad base64 decode".to_string());
             }
             *self.default.lock().unwrap() = certificates.to_vec();
@@ -1567,8 +1568,12 @@ mod tests {
         }
     }
 
-    fn pem(body: &str) -> String {
+    fn text(body: &str) -> String {
         format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----")
+    }
+
+    fn pem(body: &str) -> CaCertificate {
+        CaCertificate::Pem(text(body))
     }
 
     fn shell_snapshot(
@@ -1619,7 +1624,7 @@ mod tests {
             extra: Vec::new(),
             default: Arc::new(Mutex::new(vec![baseline.clone()])),
         };
-        std::fs::write(&file, format!("{extra}\n{replacement}")).unwrap();
+        std::fs::write(&file, format!("{}\n{}", text("b"), text("c"))).unwrap();
         let mut environment = HashMap::from([(PENDING.to_string(), "1".to_string())]);
         let applier = |tls: &TlsStore| {
             make_apply_desktop_shell_environment_snapshot(
@@ -1634,7 +1639,7 @@ mod tests {
             &mut environment,
             &shell_snapshot("win32", true, &[(EXTRA_CERTS, Some(path))]),
         );
-        assert_eq!(tls.sorted(), [baseline.clone()]);
+        assert_eq!(tls.sorted(), std::slice::from_ref(&baseline));
         assert_eq!(environment.get(PENDING).map(String::as_str), Some("1"));
 
         apply(&mut environment, &message);
@@ -1645,12 +1650,12 @@ mod tests {
         assert_eq!(environment.get(EXTRA_CERTS).map(String::as_str), Some(path));
         assert!(!environment.contains_key(PENDING));
 
-        std::fs::write(&file, &replacement).unwrap();
+        std::fs::write(&file, text("c")).unwrap();
         apply(&mut environment, &message);
         let replaced = [baseline.clone(), replacement];
         assert_eq!(tls.sorted(), replaced);
 
-        std::fs::write(&file, pem("invalid")).unwrap();
+        std::fs::write(&file, text("invalid")).unwrap();
         apply(&mut environment, &message);
         assert_eq!(tls.sorted(), replaced);
 
@@ -1672,7 +1677,7 @@ mod tests {
         assert!(!environment.contains_key(EXTRA_CERTS));
 
         let opaque = TlsStore::default();
-        std::fs::write(&file, &extra).unwrap();
+        std::fs::write(&file, text("b")).unwrap();
         applier(&opaque)(&mut environment, &message);
         assert!(opaque.sorted().is_empty());
         assert_eq!(environment.get(EXTRA_CERTS).map(String::as_str), Some(path));
