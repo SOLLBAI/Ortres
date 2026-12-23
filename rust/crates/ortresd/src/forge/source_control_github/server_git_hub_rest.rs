@@ -769,6 +769,9 @@ mod tests {
     #[tokio::test]
     async fn traces_the_operation_path_and_quota_never_the_query_string_or_the_token() {
         let spans = Spans::default();
+        // With a single dispatcher alive, tracing asks only the thread that reaches a span first,
+        // so a test running beside this one would turn the span off for good.
+        let _second = tracing::Dispatch::new(Spans::default());
         let _tracer = tracing::subscriber::set_default(spans.clone());
         let harness = harness(|_| {
             json_response(

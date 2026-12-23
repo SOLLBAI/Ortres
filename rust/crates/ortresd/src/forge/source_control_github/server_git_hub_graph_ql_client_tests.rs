@@ -347,6 +347,9 @@ impl tracing::Subscriber for Spans {
 #[tokio::test]
 async fn traces_the_query_hash_and_quota_never_the_variables_token_or_url() {
     let spans = Spans::default();
+    // With a single dispatcher alive, tracing asks only the thread that reaches a span first,
+    // so a test running beside this one would turn the span off for good.
+    let _second = tracing::Dispatch::new(Spans::default());
     let _tracer = tracing::subscriber::set_default(spans.clone());
     let harness = harness(|_| {
         json_response(
