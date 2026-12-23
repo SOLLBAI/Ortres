@@ -17,6 +17,7 @@ import { deputyInstructions } from "./deputyPolicy";
 import { managerSettings } from "./managerPackage";
 import { startAgents } from "./orchestration";
 import {
+  QUEUE_TOOL,
   applyQueueOps,
   isWaitingInQueue,
   latestTaskOf,
@@ -41,6 +42,7 @@ import { RULE_ADD_TOOL, runRules, teamUserRulesKey, teamUserRulesText } from "./
 import { mentionedMemberIds } from "./teamChatMentions";
 import { MENTION_ALL, SEND_TOOL, runSends, type TeamSend } from "./teamSend";
 import { isGroupDeleted } from "./teamDeletion";
+import { shortToolName } from "./teamToolName";
 import {
   applyMermaidWorkflow,
   extractMermaidBlock,
@@ -1700,7 +1702,6 @@ export function teamChatStopReason(outcome: {
   return outcome.stopRun === true ? (outcome.stopReason ?? RECOVERY_STOP_REASON) : undefined;
 }
 
-const QUEUE_TOOL_NAME = /(?:^|\.|__|t3-code_)team_queue_(?:add|edit|remove|send)$/i;
 const TOOL_ITEMS = new Set([
   "dynamic_tool",
   "command_execution",
@@ -1716,7 +1717,7 @@ function hasPendingTeamTools(view: SessionTurnView, runId: string): boolean {
       item.type === "dynamic_tool" &&
       item.status !== "completed" &&
       item.status !== "failed" &&
-      (QUEUE_TOOL_NAME.test(item.toolName ?? "") ||
+      (QUEUE_TOOL.test(item.toolName ?? "") ||
         SEND_TOOL.test(item.toolName ?? "") ||
         CANCEL_TOOL.test(item.toolName ?? "") ||
         RETURN_TOOL.test(item.toolName ?? "") ||
@@ -1736,7 +1737,7 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
     const name = item.toolName ?? "";
     if (
       handedOut &&
-      !QUEUE_TOOL_NAME.test(name) &&
+      !QUEUE_TOOL.test(name) &&
       !SEND_TOOL.test(name) &&
       !CANCEL_TOOL.test(name) &&
       !RETURN_TOOL.test(name) &&
@@ -1797,7 +1798,7 @@ export function latestSessionStep(view: {
   const steps = (view.turnItems ?? []).filter((item) => TOOL_ITEMS.has(item.type));
   const last = steps.at(-1);
   if (last === undefined) return null;
-  const tool = (last.toolName ?? "").replace(/^.*(?:\.|__|t3-code_)/, "");
+  const tool = shortToolName(last.toolName ?? "");
   const label = (last.title ?? "").trim() || tool || last.type.replace(/_/g, " ");
   const count = steps.filter((item) => item.runId === last.runId).length;
   return { label: label.replace(/\s+/g, " "), count };

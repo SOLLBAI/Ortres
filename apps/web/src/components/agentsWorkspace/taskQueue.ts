@@ -14,6 +14,7 @@ import {
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
+import { teamToolPattern } from "./teamToolName";
 import type {
   AgentsWorkspaceState,
   ManagerInvolvement,
@@ -56,9 +57,7 @@ export type QueueOp =
   /** A call whose input arrived cut down (a summary), so nothing in it can be applied. */
   | { readonly kind: "unreadable"; readonly tool: string };
 
-// Harnesses name MCP tools differently: "t3-code.team_queue_add", "mcp__t3-code__team_queue_add",
-// and Kilo's "t3-code_team_queue_add".
-const QUEUE_TOOL = /(?:^|\.|__|t3-code_)team_queue_(add|edit|remove|send)$/i;
+export const QUEUE_TOOL = teamToolPattern("team_queue_(add|edit|remove|send)");
 
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;

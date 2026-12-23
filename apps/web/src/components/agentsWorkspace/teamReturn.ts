@@ -3,6 +3,7 @@ import { msg } from "gt-react";
 import type { SessionTurnView } from "./groupChat";
 import { isWaitingInQueue } from "./taskQueue";
 import type { TeamCancel } from "./teamCancel";
+import { teamToolPattern } from "./teamToolName";
 import type { AgentsWorkspaceState, WorkspaceMessage, WorkspaceTask } from "./types";
 
 /** The reason a member's run shows when the user took its card back. */
@@ -14,9 +15,7 @@ export interface TeamReturn {
   readonly reason: string;
 }
 
-// Harnesses name MCP tools differently: "t3-code.team_task_return",
-// "mcp__t3-code__team_task_return", and Kilo's "t3-code_team_task_return".
-export const RETURN_TOOL = /(?:^|\.|__|t3-code_)team_task_return$/i;
+export const RETURN_TOOL = teamToolPattern("team_task_return");
 
 /** The team_task_return calls the server accepted in the run, in order. */
 export function runReturns(view: SessionTurnView, runId: string): ReadonlyArray<TeamReturn> {
