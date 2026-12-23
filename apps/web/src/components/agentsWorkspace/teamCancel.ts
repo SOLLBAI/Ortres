@@ -1,6 +1,7 @@
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
+import { teamToolPattern } from "./teamToolName";
 import type { AgentsWorkspaceState, WorkspaceGroupRequest, WorkspaceMessage } from "./types";
 
 /** A manager's team_cancel call: members whose runs it ends, and why. */
@@ -9,9 +10,7 @@ export interface TeamCancel {
   readonly reason: string;
 }
 
-// Harnesses name MCP tools differently: "t3-code.team_cancel", "mcp__t3-code__team_cancel",
-// and Kilo's "t3-code_team_cancel".
-export const CANCEL_TOOL = /(?:^|\.|__|t3-code_)team_cancel$/i;
+export const CANCEL_TOOL = teamToolPattern("team_cancel");
 
 /** The team_cancel calls the server accepted in the run, in order. */
 export function runCancels(view: SessionTurnView, runId: string): ReadonlyArray<TeamCancel> {

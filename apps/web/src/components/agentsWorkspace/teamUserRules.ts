@@ -2,6 +2,7 @@ import { msg } from "gt-react";
 
 import { fnv1a32 } from "~/lib/diffRendering";
 import type { SessionTurnView } from "./groupChat";
+import { teamToolPattern } from "./teamToolName";
 import type {
   AgentsWorkspaceState,
   TeamRule,
@@ -106,9 +107,7 @@ export function teamUserRulesText(group: RuleFields): string {
 export const teamUserRulesKey = (text: string): string =>
   text === "" ? "" : `${text.length}:${fnv1a32(text)}`;
 
-// Harnesses name MCP tools differently: "t3-code.team_rule_add", "mcp__t3-code__team_rule_add",
-// and Kilo's "t3-code_team_rule_add".
-export const RULE_ADD_TOOL = /(?:^|\.|__|t3-code_)team_rule_add$/i;
+export const RULE_ADD_TOOL = teamToolPattern("team_rule_add");
 
 /** The rules a run added with team_rule_add calls the server accepted, in order. */
 export function runRules(view: SessionTurnView, runId: string): ReadonlyArray<string> {

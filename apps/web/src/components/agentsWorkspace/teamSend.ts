@@ -1,4 +1,5 @@
 import type { SessionTurnView } from "./groupChat";
+import { teamToolPattern } from "./teamToolName";
 
 /** A team_send call: a message for the team chat, maybe answering an earlier one. */
 export interface TeamSend {
@@ -11,9 +12,7 @@ export interface TeamSend {
   readonly worktree?: boolean;
 }
 
-// Harnesses name MCP tools differently: "t3-code.team_send", "mcp__t3-code__team_send",
-// and Kilo's "t3-code_team_send".
-export const SEND_TOOL = /(?:^|\.|__|t3-code_)team_send$/i;
+export const SEND_TOOL = teamToolPattern("team_send");
 
 /** The team_send calls the server accepted in the run, in order. */
 export function runSends(view: SessionTurnView, runId: string): ReadonlyArray<TeamSend> {
