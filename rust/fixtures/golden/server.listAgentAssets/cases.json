@@ -1,0 +1,39 @@
+[
+  {
+    "name": "no-roots",
+    "method": "server.listAgentAssets",
+    "payload": {}
+  },
+  {
+    "name": "known-and-unknown-roots",
+    "method": "server.listAgentAssets",
+    "payload": {
+      "projectRoots": [
+        {
+          "path": "<root>/project",
+          "title": "Client title"
+        },
+        {
+          "path": "<root>/unknown",
+          "title": "Unknown"
+        }
+      ]
+    }
+  },
+  {
+    "name": "same-root-twice",
+    "method": "server.listAgentAssets",
+    "payload": {
+      "projectRoots": [
+        {
+          "path": "<root>/project",
+          "title": "Client title"
+        },
+        {
+          "path": "<root>/project",
+          "title": "Client title"
+        }
+      ]
+    }
+  }
+]

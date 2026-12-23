@@ -21,7 +21,9 @@ use crate::provider_opencode::server_open_code_server_owner::{
     CloseServerFn, EnvironmentKeyFn, IsRunningFn, OpenCodeServerOwner, OpenCodeServerOwnerInput,
     PrepareEnvironment, StartServerProcessFn, TreeError, WaitExitFn,
 };
-use crate::provider_opencode::server_v2_open_code2_client::basic_authorization;
+use crate::provider_opencode::server_v2_open_code2_client::{
+    OpenCode2Api, OpenCode2Client, basic_authorization,
+};
 use crate::server_status::resolve_provider_probe_timeout_ms;
 
 const INFO_TIMEOUT_MS: u64 = 5_000;
@@ -34,14 +36,14 @@ pub struct OpenCode2Connection {
     pub url: String,
     pub version: String,
     pub external: bool,
-    /// The `Authorization` header its API takes; shared by every borrow of one verification.
-    pub authorization: Arc<str>,
+    /// Its API; shared by every borrow of one verification.
+    pub api: Arc<OpenCode2Api>,
     /// Only owned processes have an authoritative lifetime signal.
     pub process_exit: Option<ProcessExit>,
 }
 
 impl fmt::Debug for OpenCode2Connection {
-    // The URL and the header carry credentials.
+    // The URL and the API carry credentials.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("OpenCode2Connection")
@@ -203,6 +205,7 @@ pub struct OpenCode2ServerInput {
 struct Verified {
     latest: Mutex<Option<OpenCode2Connection>>,
     connections: broadcast::Sender<OpenCode2Connection>,
+    opencode: OpenCode2Client,
     http: reqwest::Client,
     timeout: Duration,
 }
@@ -225,13 +228,14 @@ impl Verified {
         password: &str,
         external: bool,
     ) -> Result<OpenCode2Connection, OpenCodeRuntimeError> {
-        let authorization: Arc<str> = basic_authorization(password).into();
+        let api = Arc::new(self.opencode.connect(url, password));
+        let authorization = basic_authorization(password);
         let version = verify_server_within(&self.http, url, &authorization, self.timeout).await?;
         let connection = OpenCode2Connection {
             url: url.to_string(),
             version,
             external,
-            authorization,
+            api,
             process_exit: None,
         };
         self.set_latest(Some(connection.clone()));
@@ -291,6 +295,7 @@ fn verifying_start(
 impl OpenCode2Server {
     pub fn make(
         input: OpenCode2ServerInput,
+        opencode: OpenCode2Client,
         http: reqwest::Client,
         random: &RandomBytes,
         runtime: OpenCode2Runtime,
@@ -298,6 +303,7 @@ impl OpenCode2Server {
         let verified = Arc::new(Verified {
             latest: Mutex::new(None),
             connections: broadcast::channel(16).0,
+            opencode,
             http,
             timeout: info_timeout(&input.environment),
         });
@@ -516,6 +522,25 @@ mod tests {
         }
     }
 
+    /// Answers every API read with the URL and the header it was asked with.
+    fn api_client() -> OpenCode2Client {
+        OpenCode2Client::make(Arc::new(|url, _params, headers| {
+            Box::pin(async move {
+                let asked = format!("{url} {}", headers["Authorization"]);
+                let body = serde_json::json!({
+                    "data": [{
+                        "kind": "shell",
+                        "shellID": "sh_1",
+                        "sessionID": "ses_1",
+                        "command": asked,
+                        "status": "running",
+                    }],
+                });
+                Ok((200, body.to_string().into_bytes()))
+            })
+        }))
+    }
+
     fn fixed_random() -> RandomBytes {
         Arc::new(|bytes: &mut [u8]| bytes.fill(7))
     }
@@ -535,6 +560,7 @@ mod tests {
                 prepare_environment: None,
                 environment_key: None,
             },
+            api_client(),
             client(),
             &fixed_random(),
             runtime,
@@ -702,7 +728,17 @@ mod tests {
         let second = lend().await.expect("second");
         assert_eq!(first.version, "2.0.18");
         assert!(!first.external);
-        assert!(Arc::ptr_eq(&first.authorization, &second.authorization));
+        assert!(Arc::ptr_eq(&first.api, &second.api));
+        let jobs = first.api.shell_jobs("ses_1").await.expect("jobs");
+        let generated = generate_password(&fixed_random());
+        assert_eq!(
+            jobs.data[0].command,
+            format!(
+                "{}/api/experimental/job {}",
+                first.url,
+                basic_authorization(&generated)
+            )
+        );
         assert!(first.process_exit.is_some());
         assert_eq!(starts.load(Ordering::SeqCst), 1);
         server.close().await;

@@ -192,33 +192,41 @@ pub fn format_open_code_probe_error(
     )
 }
 
-/// The attributes `logDiscoveryFailure` annotates its "OpenCode discovery failed" warning
-/// with; the crate has no logger, so the caller logs them.
+/// `logDiscoveryFailure`: the "OpenCode discovery failed" warning, on stderr.
 pub fn log_discovery_failure(
     phase: &str,
     is_external_server: bool,
     version: Option<&str>,
-    failed: bool,
-) -> Vec<(&'static str, String)> {
-    let outcome = if failed { "failed" } else { "empty" };
-    let mut attributes = vec![
-        ("provider", "opencode".to_string()),
-        ("phase", phase.to_string()),
-        ("outcome", outcome.to_string()),
-        (
-            "serverMode",
-            if is_external_server {
-                "external"
-            } else {
-                "managed"
-            }
-            .to_string(),
-        ),
-    ];
+    cause: Option<&str>,
+) {
+    eprintln!(
+        "{}",
+        discovery_failure_warning(phase, is_external_server, version, cause)
+    );
+}
+
+fn discovery_failure_warning(
+    phase: &str,
+    is_external_server: bool,
+    version: Option<&str>,
+    cause: Option<&str>,
+) -> String {
+    let outcome = if cause.is_some() { "failed" } else { "empty" };
+    let server_mode = if is_external_server {
+        "external"
+    } else {
+        "managed"
+    };
+    let mut warning = format!(
+        "OpenCode discovery failed provider=opencode phase={phase} outcome={outcome} serverMode={server_mode}"
+    );
     if let Some(version) = version {
-        attributes.push(("version", version.to_string()));
+        warning.push_str(&format!(" version={version}"));
     }
-    attributes
+    if let Some(cause) = cause {
+        warning.push_str(&format!(" cause={cause}"));
+    }
+    warning
 }
 
 pub(crate) fn title_case_slug(value: &str) -> String {
@@ -527,14 +535,18 @@ mod tests {
     #[test]
     fn annotates_discovery_failures() {
         assert_eq!(
-            log_discovery_failure("models", true, Some("2.0.18"), false),
-            [
-                ("provider", "opencode".to_string()),
-                ("phase", "models".to_string()),
-                ("outcome", "empty".to_string()),
-                ("serverMode", "external".to_string()),
-                ("version", "2.0.18".to_string()),
-            ]
+            discovery_failure_warning("models", true, Some("2.0.18"), None),
+            "OpenCode discovery failed provider=opencode phase=models outcome=empty \
+             serverMode=external version=2.0.18"
         );
+        for phase in ["version", "inventory", "models"] {
+            assert_eq!(
+                discovery_failure_warning(phase, false, None, Some("discovery connection reset")),
+                format!(
+                    "OpenCode discovery failed provider=opencode phase={phase} outcome=failed \
+                     serverMode=managed cause=discovery connection reset"
+                )
+            );
+        }
     }
 }

@@ -122,8 +122,11 @@ impl Composer {
         self.editing.get(&self.opened.as_ref()?.key)
     }
 
-    /// The draft in the box: the thread's, or the queued message's.
+    /// The draft in the box: the thread's, the queued message's, or a question's answer.
     pub(super) fn active_key(&self) -> DraftKey {
+        if let Some(open) = self.open_question() {
+            return open.key;
+        }
         self.editing()
             .map_or_else(|| self.thread_key(), |editing| editing.key.clone())
     }

@@ -3,7 +3,7 @@
 //! Port of `packages/provider-pi/src/server/gateway.ts` (58 lines).
 //! Slice 2 of #1432 (C8). `PiGatewaySource` over the merged
 //! `provider_core::server_inference_gateway::InferenceGatewayAccess` slice
-//! (fn-pointer trait object) and this slice's
+//! and this slice's
 //! `materialize_pi_t3_gateway_extension`.
 
 use std::future::Future;
@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::provider_core::server_inference_gateway::{
-    InferenceApiProtocol, InferenceGatewayAccess,
+    CredentialLease, InferenceApiProtocol, InferenceGatewayAccess,
 };
 use crate::server_mcp_injection::{PiGatewayLaunch, materialize_pi_t3_gateway_extension};
 use crate::server_mcp_session::McpProviderSessionConfig;
@@ -24,6 +24,9 @@ pub struct PiBackgroundGateway {
     pub extension_path: String,
 }
 
+pub type BackgroundGatewayFuture<'a> =
+    Pin<Box<dyn Future<Output = Option<(PiBackgroundGateway, CredentialLease)>> + Send + 'a>>;
+
 /// `PiGatewaySource` (lines 15–22).
 pub trait PiGatewaySourceTrait: Send + Sync {
     /// A thread session's gateway, using the credential minted with its MCP session.
@@ -31,10 +34,9 @@ pub trait PiGatewaySourceTrait: Send + Sync {
         &self,
         mcp_session: Option<&McpProviderSessionConfig>,
     ) -> Pin<Box<dyn Future<Output = Option<PiGatewayLaunch>> + Send + '_>>;
-    /// Discovery and text generation borrow a background credential for the scope.
-    fn for_background(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = Option<PiBackgroundGateway>> + Send + '_>>;
+    /// Discovery and text generation borrow a background credential for as long as they
+    /// keep the lease.
+    fn for_background(&self) -> BackgroundGatewayFuture<'_>;
 }
 
 /// `unmanaged` (lines 24–27): without T3's gateway service (tests, other
@@ -49,9 +51,7 @@ impl PiGatewaySourceTrait for UnmanagedPiGatewaySource {
         Box::pin(async { None })
     }
 
-    fn for_background(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = Option<PiBackgroundGateway>> + Send + '_>> {
+    fn for_background(&self) -> BackgroundGatewayFuture<'_> {
         Box::pin(async { None })
     }
 }
@@ -87,30 +87,28 @@ impl PiGatewaySourceTrait for ManagedPiGatewaySource {
         })
     }
 
-    fn for_background(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = Option<PiBackgroundGateway>> + Send + '_>> {
+    fn for_background(&self) -> BackgroundGatewayFuture<'_> {
         let instance_id = self.instance_id.clone();
         let cache_dir = self.cache_dir.clone();
         let access = self.access.clone();
         Box::pin(async move {
-            let background = (access.background_credential)(
-                &instance_id,
-                InferenceApiProtocol::ChatCompletions,
-            )?;
+            let (background, lease) =
+                (access.background_credential)(&instance_id, InferenceApiProtocol::ChatCompletions)
+                    .await?;
             let extension_path = tokio::task::spawn_blocking(move || {
                 materialize_pi_t3_gateway_extension(&cache_dir)
             })
             .await
             .ok()?
             .ok()?;
-            Some(PiBackgroundGateway {
+            let gateway = PiBackgroundGateway {
                 launch: PiGatewayLaunch {
                     server: background.server,
                     credential: background.credential,
                 },
                 extension_path,
-            })
+            };
+            Some((gateway, lease))
         })
     }
 }
@@ -207,7 +205,12 @@ mod tests {
         InferenceGatewayAccess {
             resolve: |_, _| None,
             managed_server: managed,
-            background_credential: background,
+            background_credential: Arc::new(|instance_id, protocol| {
+                let held = background(instance_id, protocol);
+                Box::pin(async move {
+                    held.map(|held| (held, CredentialLease::new(|| Box::pin(async {}))))
+                })
+            }),
             instance_credential: background,
             attribute_sessions: |_, _| {},
         }
@@ -255,7 +258,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let cache_dir = directory.path().to_string_lossy().into_owned();
         let source = make_pi_gateway_source("pi", &cache_dir, Some(access()));
-        let background = source.for_background().await.expect("background");
+        let (background, _lease) = source.for_background().await.expect("background");
         assert_eq!(background.launch.server.server_id, "rtx");
         assert_eq!(background.launch.credential.token, "gateway-secret");
         assert!(

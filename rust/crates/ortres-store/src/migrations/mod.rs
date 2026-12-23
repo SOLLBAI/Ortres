@@ -3,8 +3,140 @@
 //! Port of `apps/server/src/persistence/Migrations.ts`: the migration manifest, V2-preview history
 //! checks, the pending-migration probe and `runMigrations`.
 //!
-//! The `Migrations/NNN_*.ts` modules themselves are not in Rust, so `run_migrations` takes what
-//! applies one as `ApplyMigration`. Nothing in production can supply that yet.
+//! `run_migrations` takes what applies one as `ApplyMigration`; `run_migration_module` does so for
+//! the ported `Migrations/NNN_*.ts` modules. Node still owns the database's migrations.
+
+#[cfg(test)]
+mod fixture_001_065;
+#[cfg(test)]
+mod golden_schema_tests;
+mod legacy_thread_pull_request_key;
+mod m001_orchestration_events;
+mod m002_orchestration_command_receipts;
+mod m003_checkpoint_diff_blobs;
+mod m004_provider_session_runtime;
+mod m005_projections;
+mod m006_projection_thread_session_runtime_mode_columns;
+mod m007_projection_thread_message_attachments;
+mod m008_projection_thread_activity_sequence;
+mod m009_provider_session_runtime_mode;
+mod m010_projection_threads_runtime_mode;
+mod m011_orchestration_thread_created_runtime_mode;
+mod m012_projection_threads_interaction_mode;
+mod m013_projection_thread_proposed_plans;
+mod m014_projection_thread_proposed_plan_implementation;
+mod m015_projection_turns_source_proposed_plan;
+mod m016_canonicalize_model_selections;
+mod m017_projection_threads_archived_at;
+mod m018_projection_threads_archived_at_index;
+mod m019_projection_snapshot_lookup_indexes;
+mod m020_auth_access_management;
+mod m021_auth_session_client_metadata;
+mod m022_auth_session_last_connected_at;
+mod m023_projection_thread_shell_summary;
+mod m024_backfill_projection_thread_shell_summary;
+mod m025_cleanup_invalid_projection_pending_approvals;
+mod m026_canonicalize_model_selection_options;
+mod m027_provider_session_runtime_instance_id;
+mod m028_projection_thread_session_instance_id;
+mod m029_projection_thread_detail_ordering_indexes;
+mod m030_projection_thread_shell_archive_indexes;
+mod m031_auth_authorization_scopes;
+mod m032_auth_pairing_proof_key_thumbprint;
+mod m033_projection_threads_settled;
+mod m034_projection_threads_snoozed;
+mod m035_projection_thread_title_regeneration;
+mod m036_projection_threads_pinned;
+mod m037_projection_turns_keyset_index;
+mod m038_projection_threads_pin_order_key;
+mod m039_projection_projects_default_thread_env_mode;
+mod m040_projection_project_favicon_path;
+mod m041_auth_session_client_connection;
+mod m042_projection_thread_linked_pull_request;
+mod m043_projection_threads_unsettled_at;
+mod m044_clear_automatic_project_model_defaults;
+mod m045_projection_projects_auto_pull;
+mod m046_repair_automatic_settlement_timestamps;
+mod m047_projection_project_icon;
+mod m048_projection_thread_branch_pull_request;
+mod m049_projection_threads_active_order_key;
+mod m050_projection_thread_pull_requests;
+mod m051_projection_thread_message_context;
+mod m052_projection_thread_title_state;
+mod m053_pull_request_files_viewed;
+mod m054_projection_threads_auto_settle_disabled_at;
+mod m055_orchestration_v2;
+mod m056_remove_redundant_projection_indexes;
+mod m057_scheduled_task_webhooks;
+mod m058_webhook_relay_deliveries;
+mod m059_mcp_app_model_context;
+mod m060_thread_snapshot_window_indexes;
+mod m061_pull_request_review_guides;
+mod m062_thread_failure_lookup_index;
+mod m063_drop_unused_v1_projections;
+mod m064_canonicalize_thread_pull_request_links;
+mod m065_codex_usage_native_turn_index;
+mod m066_repair_client_settlement_timestamps;
+#[cfg(test)]
+mod m066_to_m144_tests;
+mod m067_webhook_dedupe;
+mod m068_shell_stop_request_index;
+mod m069_thread_message_search;
+mod m070_peer_links;
+mod m071_peer_link_fence;
+mod m072_waiting_link_request_index;
+mod m073_active_turn_item_indexes;
+mod m074_exclude_attachment_placeholders_from_search;
+mod m075_subagent_delivery_state;
+mod m076_projection_projects_pin_archive;
+mod m077_repair_boolean_settled_override;
+mod m078_drop_orchestration_event_correlation_index;
+mod m079_delegated_recovery_indexes;
+mod m080_scheduled_task_thread_mode;
+mod m081_inference_requests;
+mod m082_inference_request_routing;
+mod m103_projection_message_search_text;
+mod m104_turn_item_conversation_index;
+mod m105_command_read_indexes;
+mod m106_last_executed_run_index;
+mod m107_turn_item_counts;
+mod m108_queued_turn_input_index;
+mod m109_projection_projects_custom_title;
+mod m110_turn_item_type_status_index;
+mod m111_shell_thread_read_indexes;
+mod m112_auth_connect_devices;
+mod m113_auth_connect_denied_requests;
+mod m114_queued_turn_input_index_json_valid;
+mod m115_provider_turn_attempt_index;
+mod m116_turn_item_message_ordinal_index;
+mod m117_turn_item_inline_work_output;
+mod m118_repair_stale_title_regeneration;
+mod m119_issue_tracker_bindings;
+mod m120_active_shell_index_indexes;
+mod m121_background_recovery_indexes;
+mod m122_turn_start_read_indexes;
+mod m123_delegated_task_read_indexes;
+mod m124_thread_item_counts;
+mod m125_inference_diagnostics;
+mod m126_issue_tracker_additional_scopes;
+mod m127_projection_projects_tracked_folders;
+mod m128_task_folders;
+mod m129_worktree_path_key_index;
+mod m130_deferred_slash_command_index;
+mod m132_issue_tracker_accounts;
+mod m133_workflows;
+mod m134_superseded_run_attempt_index;
+mod m135_layout_command_approvals;
+mod m136_workflow_skipped_runs;
+mod m137_workflow_run_indexes;
+mod m138_workflow_run_tags;
+mod m139_agent_task_list;
+mod m140_agent_task_scheduling;
+mod m141_agent_task_statuses;
+mod m142_agent_task_ownership;
+mod m143_team_workspaces;
+mod m144_team_workspace_leases;
+mod sql_steps;
 
 use std::collections::HashMap;
 
@@ -16,8 +148,8 @@ use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 
 use crate::reconcile_v2_preview_migration::{MigrationRow, reconcile_v2_preview_migration};
 
-/// `migrationEntries`: id and name of every migration; the per-file migration effect is not
-/// generated in Rust yet, so the third tuple element is omitted.
+/// `migrationEntries`: id and name of every migration; `run_migration_module`
+/// holds what each one applies.
 pub const MIGRATION_ENTRIES: &[(i64, &str)] = &[
     (1, "OrchestrationEvents"),
     (2, "OrchestrationCommandReceipts"),
@@ -143,6 +275,136 @@ pub const MIGRATION_ENTRIES: &[(i64, &str)] = &[
     (143, "TeamWorkspaces"),
     (144, "TeamWorkspaceLeases"),
 ];
+
+/// Applies one migration of `MIGRATION_ENTRIES`.
+pub fn run_migration_module(id: i64, conn: &Connection) -> Result<(), String> {
+    match id {
+        1 => m001_orchestration_events::run(conn),
+        2 => m002_orchestration_command_receipts::run(conn),
+        3 => m003_checkpoint_diff_blobs::run(conn),
+        4 => m004_provider_session_runtime::run(conn),
+        5 => m005_projections::run(conn),
+        6 => m006_projection_thread_session_runtime_mode_columns::run(conn),
+        7 => m007_projection_thread_message_attachments::run(conn),
+        8 => m008_projection_thread_activity_sequence::run(conn),
+        9 => m009_provider_session_runtime_mode::run(conn),
+        10 => m010_projection_threads_runtime_mode::run(conn),
+        11 => m011_orchestration_thread_created_runtime_mode::run(conn),
+        12 => m012_projection_threads_interaction_mode::run(conn),
+        13 => m013_projection_thread_proposed_plans::run(conn),
+        14 => m014_projection_thread_proposed_plan_implementation::run(conn),
+        15 => m015_projection_turns_source_proposed_plan::run(conn),
+        16 => m016_canonicalize_model_selections::run(conn),
+        17 => m017_projection_threads_archived_at::run(conn),
+        18 => m018_projection_threads_archived_at_index::run(conn),
+        19 => m019_projection_snapshot_lookup_indexes::run(conn),
+        20 => m020_auth_access_management::run(conn),
+        21 => m021_auth_session_client_metadata::run(conn),
+        22 => m022_auth_session_last_connected_at::run(conn),
+        23 => m023_projection_thread_shell_summary::run(conn),
+        24 => m024_backfill_projection_thread_shell_summary::run(conn),
+        25 => m025_cleanup_invalid_projection_pending_approvals::run(conn),
+        26 => m026_canonicalize_model_selection_options::run(conn),
+        27 => m027_provider_session_runtime_instance_id::run(conn),
+        28 => m028_projection_thread_session_instance_id::run(conn),
+        29 => m029_projection_thread_detail_ordering_indexes::run(conn),
+        30 => m030_projection_thread_shell_archive_indexes::run(conn),
+        31 => m031_auth_authorization_scopes::run(conn),
+        32 => m032_auth_pairing_proof_key_thumbprint::run(conn),
+        33 => m033_projection_threads_settled::run(conn),
+        34 => m034_projection_threads_snoozed::run(conn),
+        35 => m035_projection_thread_title_regeneration::run(conn),
+        36 => m036_projection_threads_pinned::run(conn),
+        37 => m037_projection_turns_keyset_index::run(conn),
+        38 => m038_projection_threads_pin_order_key::run(conn),
+        39 => m039_projection_projects_default_thread_env_mode::run(conn),
+        40 => m040_projection_project_favicon_path::run(conn),
+        41 => m041_auth_session_client_connection::run(conn),
+        42 => m042_projection_thread_linked_pull_request::run(conn),
+        43 => m043_projection_threads_unsettled_at::run(conn),
+        44 => m044_clear_automatic_project_model_defaults::run(conn),
+        45 => m045_projection_projects_auto_pull::run(conn),
+        46 => m046_repair_automatic_settlement_timestamps::run(conn),
+        47 => m047_projection_project_icon::run(conn),
+        48 => m048_projection_thread_branch_pull_request::run(conn),
+        49 => m049_projection_threads_active_order_key::run(conn),
+        50 => m050_projection_thread_pull_requests::run(conn),
+        51 => m051_projection_thread_message_context::run(conn),
+        52 => m052_projection_thread_title_state::run(conn),
+        53 => m053_pull_request_files_viewed::run(conn),
+        54 => m054_projection_threads_auto_settle_disabled_at::run(conn),
+        55 => m055_orchestration_v2::run(conn),
+        56 => m056_remove_redundant_projection_indexes::run(conn),
+        57 => m057_scheduled_task_webhooks::run(conn),
+        58 => m058_webhook_relay_deliveries::run(conn),
+        59 => m059_mcp_app_model_context::run(conn),
+        60 => m060_thread_snapshot_window_indexes::run(conn),
+        61 => m061_pull_request_review_guides::run(conn),
+        62 => m062_thread_failure_lookup_index::run(conn),
+        63 => m063_drop_unused_v1_projections::run(conn),
+        64 => m064_canonicalize_thread_pull_request_links::run(conn),
+        65 => m065_codex_usage_native_turn_index::run(conn),
+        66 => m066_repair_client_settlement_timestamps::run(conn),
+        67 => m067_webhook_dedupe::run(conn),
+        68 => m068_shell_stop_request_index::run(conn),
+        69 => m069_thread_message_search::run(conn),
+        70 => m070_peer_links::run(conn),
+        71 => m071_peer_link_fence::run(conn),
+        72 => m072_waiting_link_request_index::run(conn),
+        73 => m073_active_turn_item_indexes::run(conn),
+        74 => m074_exclude_attachment_placeholders_from_search::run(conn),
+        75 => m075_subagent_delivery_state::run(conn),
+        76 => m076_projection_projects_pin_archive::run(conn),
+        77 => m077_repair_boolean_settled_override::run(conn),
+        78 => m078_drop_orchestration_event_correlation_index::run(conn),
+        79 => m079_delegated_recovery_indexes::run(conn),
+        80 => m080_scheduled_task_thread_mode::run(conn),
+        81 => m081_inference_requests::run(conn),
+        82 => m082_inference_request_routing::run(conn),
+        103 => m103_projection_message_search_text::run(conn),
+        104 => m104_turn_item_conversation_index::run(conn),
+        105 => m105_command_read_indexes::run(conn),
+        106 => m106_last_executed_run_index::run(conn),
+        107 => m107_turn_item_counts::run(conn),
+        108 => m108_queued_turn_input_index::run(conn),
+        109 => m109_projection_projects_custom_title::run(conn),
+        110 => m110_turn_item_type_status_index::run(conn),
+        111 => m111_shell_thread_read_indexes::run(conn),
+        112 => m112_auth_connect_devices::run(conn),
+        113 => m113_auth_connect_denied_requests::run(conn),
+        114 => m114_queued_turn_input_index_json_valid::run(conn),
+        115 => m115_provider_turn_attempt_index::run(conn),
+        116 => m116_turn_item_message_ordinal_index::run(conn),
+        117 => m117_turn_item_inline_work_output::run(conn),
+        118 => m118_repair_stale_title_regeneration::run(conn),
+        119 => m119_issue_tracker_bindings::run(conn),
+        120 => m120_active_shell_index_indexes::run(conn),
+        121 => m121_background_recovery_indexes::run(conn),
+        122 => m122_turn_start_read_indexes::run(conn),
+        123 => m123_delegated_task_read_indexes::run(conn),
+        124 => m124_thread_item_counts::run(conn),
+        125 => m125_inference_diagnostics::run(conn),
+        126 => m126_issue_tracker_additional_scopes::run(conn),
+        127 => m127_projection_projects_tracked_folders::run(conn),
+        128 => m128_task_folders::run(conn),
+        129 => m129_worktree_path_key_index::run(conn),
+        130 => m130_deferred_slash_command_index::run(conn),
+        132 => m132_issue_tracker_accounts::run(conn),
+        133 => m133_workflows::run(conn),
+        134 => m134_superseded_run_attempt_index::run(conn),
+        135 => m135_layout_command_approvals::run(conn),
+        136 => m136_workflow_skipped_runs::run(conn),
+        137 => m137_workflow_run_indexes::run(conn),
+        138 => m138_workflow_run_tags::run(conn),
+        139 => m139_agent_task_list::run(conn),
+        140 => m140_agent_task_scheduling::run(conn),
+        141 => m141_agent_task_statuses::run(conn),
+        142 => m142_agent_task_ownership::run(conn),
+        143 => m143_team_workspaces::run(conn),
+        144 => m144_team_workspace_leases::run(conn),
+        _ => Err(format!("Unknown migration {id}")),
+    }
+}
 
 /// `migrationManifest`: the `[id, name]` pairs of `migrationEntries`.
 pub const MIGRATION_MANIFEST: &[(i64, &str)] = MIGRATION_ENTRIES;
@@ -350,7 +612,7 @@ fn run(
     apply: ApplyMigration<'_>,
 ) -> Result<Vec<(i64, String)>, RunMigrationsError> {
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS effect_sql_migrations (
+        "CREATE TABLE IF NOT EXISTS \"effect_sql_migrations\" (
   migration_id integer PRIMARY KEY NOT NULL,
   created_at datetime NOT NULL DEFAULT current_timestamp,
   name VARCHAR(255) NOT NULL
@@ -581,19 +843,6 @@ mod tests {
         assert_v2_migrations_can_run(&conn, Some(54)).unwrap();
     }
 
-    // The TS tests run the real migration modules. These run the same ledgers over two stand-ins:
-    // 55 makes a V2 table and 107 the table that the failure case makes first.
-    fn stand_in(id: i64, conn: &Connection) -> Result<(), String> {
-        let sql = match id {
-            55 => "CREATE TABLE orchestration_v2_threads (thread_id TEXT)",
-            107 => {
-                "CREATE TABLE orchestration_v2_projection_turn_item_counts (thread_id TEXT, count INTEGER)"
-            }
-            _ => return Ok(()),
-        };
-        conn.execute_batch(sql).map_err(|error| error.to_string())
-    }
-
     fn migrate(
         conn: &Connection,
         to_migration_inclusive: Option<i64>,
@@ -601,7 +850,7 @@ mod tests {
         let options = RunMigrationsOptions {
             to_migration_inclusive,
         };
-        run_migrations(conn, options, &stand_in, &mut |_| {})
+        run_migrations(conn, options, &run_migration_module, &mut |_| {})
     }
 
     fn at(to_migration_inclusive: i64) -> Connection {
@@ -778,7 +1027,7 @@ mod tests {
             run_migrations(
                 conn,
                 RunMigrationsOptions::default(),
-                &stand_in,
+                &run_migration_module,
                 &mut |line| {
                     lines.push(line);
                 },

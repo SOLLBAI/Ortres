@@ -365,6 +365,8 @@ describe("ACP Registry probe", () => {
       prepare: () => Effect.die("unused prepare"),
       inspect: () => Effect.die("unused inspect"),
       uninstallManagedBinary: () => Effect.die("unused uninstall"),
+      searchHost: () => Effect.die("unused search host"),
+      whileUninstallable: () => Effect.die("unused uninstall"),
       resolve: () =>
         Effect.succeed({
           agent: {
@@ -426,6 +428,8 @@ describe("ACP Registry probe", () => {
           prepare: () => Effect.die("unused prepare"),
           inspect: () => Effect.die("unused inspect"),
           uninstallManagedBinary: () => Effect.die("unused uninstall"),
+          searchHost: () => Effect.die("unused search host"),
+          whileUninstallable: () => Effect.die("unused uninstall"),
           resolve: () =>
             Effect.succeed({
               agent: {
@@ -495,6 +499,8 @@ await import(pathToFileURL(agentPath).href);
         prepare: () => Effect.die("unused prepare"),
         inspect: () => Effect.die("unused inspect"),
         uninstallManagedBinary: () => Effect.die("unused uninstall"),
+        searchHost: () => Effect.die("unused search host"),
+        whileUninstallable: () => Effect.die("unused uninstall"),
         resolve: () =>
           Effect.succeed({
             distribution: "local",
@@ -546,6 +552,8 @@ await import(pathToFileURL(agentPath).href);
           prepare: () => Effect.die("unused prepare"),
           inspect: () => Effect.die("unused inspect"),
           uninstallManagedBinary: () => Effect.die("unused uninstall"),
+          searchHost: () => Effect.die("unused search host"),
+          whileUninstallable: () => Effect.die("unused uninstall"),
           resolve: () =>
             failResolution
               ? Effect.fail(

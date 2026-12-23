@@ -11,6 +11,7 @@ use pretty_assertions::assert_eq;
 
 use super::fake_cli::{FakeCli, Invocation, Reply, current_directory, environment, fail, services};
 use super::*;
+use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 
 const CAPABLE_MODEL: &str = "claude-synthetic-capable";
 const COLLIDING_ALIAS: &str = "synthetic-collision";
@@ -757,5 +758,101 @@ async fn names_a_missing_claude_cli() {
     assert_eq!(
         error.detail,
         "Claude CLI (`claude`) is required but not available on PATH."
+    );
+}
+
+/// A real `claude` executable: it keeps what it reads, prints `reply.json` and runs `end`.
+fn write_cli_script(directory: &Path, unix_end: &str, windows_end: &str) -> String {
+    let (name, script) = if cfg!(windows) {
+        (
+            "claude.cmd",
+            format!(
+                "@echo off\r\nfindstr \"^\" > \"%~dp0stdin.txt\"\r\ntype \"%~dp0reply.json\"\r\n{windows_end}\r\n"
+            ),
+        )
+    } else {
+        (
+            "claude",
+            format!(
+                "#!/bin/sh\ndirectory=$(dirname \"$0\")\ncat > \"$directory/stdin.txt\"\ncat \"$directory/reply.json\"\n{unix_end}\n"
+            ),
+        )
+    };
+    let path = directory.join(name);
+    std::fs::write(&path, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path.to_string_lossy().into_owned()
+}
+
+async fn title_from_script(
+    directory: &Path,
+    binary_path: String,
+) -> Result<String, TextGenerationError> {
+    let settings = ClaudeTextGenerationSettings {
+        claude: ClaudeSettings {
+            binary_path,
+            home_path: directory.join("home").to_string_lossy().into_owned(),
+        },
+        launch_args: String::new(),
+        custom_models: Value::Null,
+    };
+    let services = CliTextGenerationServices {
+        spawner: Arc::new(NodeChildProcessSpawner::default()),
+        ..services(FakeCli::new(Arc::new(|_, _| None)), "")
+    };
+    make_claude_text_generation(
+        settings,
+        None,
+        Some(Arc::new(|| Box::pin(async { synthetic_catalog() }))),
+        None,
+        services,
+    )
+    .generate_thread_title(
+        &current_directory(),
+        &selection(STANDARD_MODEL),
+        title_input("Name the script run"),
+    )
+    .await
+    .map(|generated| generated.title)
+}
+
+#[tokio::test]
+async fn generates_a_title_through_a_real_script() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("reply.json"),
+        output(json!({ "title": "Real script title" })),
+    )
+    .unwrap();
+    let binary = write_cli_script(directory.path(), "exit 0", "exit /b 0");
+
+    assert_eq!(
+        title_from_script(directory.path(), binary).await,
+        Ok("Real script title".to_string())
+    );
+    let prompt = std::fs::read_to_string(directory.path().join("stdin.txt")).unwrap();
+    assert!(prompt.contains("Name the script run"), "{prompt}");
+}
+
+#[tokio::test]
+async fn reports_the_stderr_and_exit_code_of_a_real_script() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("reply.json"), "not json").unwrap();
+    let binary = write_cli_script(
+        directory.path(),
+        "echo 'script failed' >&2\nexit 3",
+        "echo script failed>&2\r\nexit /b 3",
+    );
+
+    assert_eq!(
+        title_from_script(directory.path(), binary)
+            .await
+            .unwrap_err()
+            .detail,
+        "Claude CLI command failed: script failed"
     );
 }

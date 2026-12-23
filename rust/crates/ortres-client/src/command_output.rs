@@ -518,6 +518,8 @@ fn utf16_len(text: &str) -> usize {
 fn utf16_to_byte(text: &str, index: usize) -> usize {
     let mut units = 0;
     for (byte, ch) in text.char_indices() {
+        #[cfg(test)]
+        tests::WALKED.with(|walked| walked.set(walked.get() + 1));
         if index == units {
             return byte;
         }
@@ -528,12 +530,6 @@ fn utf16_to_byte(text: &str, index: usize) -> usize {
         units = next;
     }
     text.len()
-}
-
-fn slice_utf16(text: &str, start: usize, end: usize) -> &str {
-    let start = utf16_to_byte(text, start);
-    let end = utf16_to_byte(text, end);
-    if start >= end { "" } else { &text[start..end] }
 }
 
 fn sgr(pen: &str) -> String {
@@ -1368,7 +1364,7 @@ impl Terminal {
     fn feed(&mut self, input: &str) -> String {
         let chars: Vec<char> = input.chars().collect();
         let mut offsets: Vec<usize> = Vec::with_capacity(chars.len() + 1);
-        let mut byte_offsets: Vec<usize> = Vec::with_capacity(chars.len());
+        let mut byte_offsets: Vec<usize> = Vec::with_capacity(chars.len() + 1);
         let mut units = 0usize;
         for (byte, ch) in input.char_indices() {
             offsets.push(units);
@@ -1376,8 +1372,11 @@ impl Terminal {
             units += ch.len_utf16();
         }
         offsets.push(units);
+        byte_offsets.push(input.len());
         let total = units;
         let mut printable = 0usize;
+        // Where `printable` is in `input`: finding a byte by its UTF-16 offset walks the text.
+        let mut printable_byte = 0usize;
         let mut index = 0usize;
         while index < chars.len() {
             let code = chars[index] as u32;
@@ -1389,9 +1388,10 @@ impl Terminal {
                 continue;
             }
             if at > printable {
-                self.write(slice_utf16(input, printable, at));
+                self.write(&input[printable_byte..byte_offsets[index]]);
             }
             printable = offsets[index + 1];
+            printable_byte = byte_offsets[index + 1];
             if code == 0x0a {
                 self.newline();
             } else if code == 0x0d {
@@ -1420,13 +1420,13 @@ impl Terminal {
                     }
                     Some(length) => {
                         let end = at + length;
-                        self.escape(slice_utf16(input, at, end));
-                        let mut next = index;
-                        while next < chars.len() && offsets[next] < end {
-                            next += 1;
+                        let start = byte_offsets[index];
+                        while index < chars.len() && offsets[index] < end {
+                            index += 1;
                         }
-                        index = next;
+                        self.escape(&input[start..byte_offsets[index]]);
                         printable = end;
+                        printable_byte = byte_offsets[index];
                         continue;
                     }
                 }
@@ -1434,7 +1434,7 @@ impl Terminal {
             index += 1;
         }
         if total > printable {
-            self.write(slice_utf16(input, printable, total));
+            self.write(&input[printable_byte..]);
         }
         String::new()
     }
@@ -1747,6 +1747,12 @@ pub fn apply_command_output_frame(
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// How many characters `utf16_to_byte` went past.
+        pub static WALKED: Cell<usize> = const { Cell::new(0) };
+    }
 
     fn feed(chunks: &[&str], max_chars: usize) -> TerminalOutputState {
         chunks.iter().fold(empty_terminal_output(), |state, chunk| {
@@ -1773,7 +1779,7 @@ mod tests {
     }
 
     fn part(input: &str, start: usize, end: usize) -> &str {
-        slice_utf16(input, start, end)
+        &input[utf16_to_byte(input, start)..utf16_to_byte(input, end)]
     }
 
     fn plain(text: &str) -> String {
@@ -1928,6 +1934,29 @@ mod tests {
                 "character {character:?} ends with {:?}",
                 &text[text.len().saturating_sub(40)..]
             );
+        }
+    }
+
+    #[test]
+    fn the_work_grows_with_the_output_and_not_with_its_square() {
+        let line = "\u{1b}[31mđỏ\u{1b}[0m 1%\r2%\n";
+        for (lines, max_chars) in [
+            (1_000, usize::MAX / 4),
+            (10_000, usize::MAX / 4),
+            (1_000, 2_000),
+            (10_000, 2_000),
+        ] {
+            let input = line.repeat(lines);
+            WALKED.set(0);
+            let state = feed(&[&input], max_chars);
+            let walked = WALKED.get();
+            let length = input.chars().count();
+            assert!(
+                walked <= 4 * length,
+                "{walked} steps for {length} characters"
+            );
+            assert_eq!(state.truncated, max_chars == 2_000);
+            assert!(plain(&state.text).ends_with("\n2% 1%\n"));
         }
     }
 

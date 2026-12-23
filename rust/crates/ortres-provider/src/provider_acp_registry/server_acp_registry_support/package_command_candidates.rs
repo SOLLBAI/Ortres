@@ -25,8 +25,8 @@ use serde_json::Value;
 
 use super::{
     AcpRegistryAgent, AcpRegistryBinaryTarget, AcpRegistryPackageInstallReceipt,
-    AcpRegistryPlatformTarget, is_package_command_name, resolve_acp_registry_platform_target,
-    resolve_acp_registry_platform_target_candidates,
+    AcpRegistryPlatformTarget, is_package_command_name, normalize_registry_command_path,
+    resolve_acp_registry_platform_target, resolve_acp_registry_platform_target_candidates,
 };
 
 /// `packageCommandCandidates` (lines 302–314).
@@ -661,33 +661,6 @@ pub const PREPARED_BINARY_RESERVATION_MS: i64 = 30 * 1_000;
 /// `isAlreadyExists` (lines 588–590).
 pub fn is_already_exists(reason_tag: &str) -> bool {
     reason_tag == "AlreadyExists"
-}
-
-/// `normalizeRegistryCommandPath` (lines 592–604).
-pub fn normalize_registry_command_path(command: &str) -> Option<Vec<String>> {
-    let trimmed = command.trim();
-    let normalized = trimmed.replace('\\', "/");
-    let normalized = normalized
-        .strip_prefix("./")
-        .map(str::to_string)
-        .unwrap_or(normalized);
-    let segments: Vec<String> = normalized
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_string)
-        .collect();
-    if segments.is_empty()
-        || normalized.starts_with('/')
-        || (normalized.len() >= 2
-            && normalized.as_bytes()[0].is_ascii_alphabetic()
-            && normalized.as_bytes()[1] == b':')
-        || segments
-            .iter()
-            .any(|segment| segment == "." || segment == "..")
-    {
-        return None;
-    }
-    Some(segments)
 }
 
 #[cfg(test)]

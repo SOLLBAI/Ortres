@@ -1,6 +1,4 @@
 //! Port of `packages/source-control-github/src/server/gitHubIssueTemplates.ts`.
-//!
-//! No YAML parser is among this crate's dependencies, so `parse_yaml` is passed in.
 #![allow(dead_code)]
 
 use indexmap::IndexMap;
@@ -13,6 +11,7 @@ use crate::forge::source_control_github::server_git_hub_app_sign_in::present;
 use crate::forge::source_control_github::server_git_hub_issue_json::to_issue_detail::{
     IssueTemplatesRepository, TemplateDirectory, TemplateObject, to_issue_templates,
 };
+use crate::provider::drivers::claude_skills::parse_yaml;
 use crate::server_issue_tracker::{
     IssueTemplate, IssueTrackerError, IssueTrackerErrorReason, IssueTrackerKind,
 };
@@ -253,10 +252,8 @@ pub struct IssueTemplates {
     pub blank_issues_enabled: bool,
 }
 
-/// `parse_yaml` reads a document as the `yaml` package's `parse` does.
 pub fn read_issue_templates(
     repository: &IssueTemplatesRepository,
-    parse_yaml: impl Fn(&str) -> Result<Value, String>,
 ) -> Result<IssueTemplates, IssueTrackerError> {
     let mut templates: IndexMap<String, IssueTemplate> = to_issue_templates(repository)
         .into_iter()
@@ -285,7 +282,7 @@ pub fn read_issue_templates(
                 None,
             ));
         };
-        let document = parse_yaml(text);
+        let document = parse_yaml(text).map_err(|()| "invalid YAML".to_string());
         if file == "config.yml" || file == "config.yaml" {
             let config = document.and_then(decode_config).map_err(|cause| {
                 failed(
@@ -325,11 +322,6 @@ mod tests {
 
     use super::*;
 
-    /// JSON is YAML, so these documents read the same through the real parser.
-    fn parse(text: &str) -> Result<Value, String> {
-        serde_json::from_str(text).map_err(|error| error.to_string())
-    }
-
     fn blob(name: &str, text: impl ToString) -> Value {
         json!({
             "name": name,
@@ -343,7 +335,7 @@ mod tests {
             "templateDirectory": { "__typename": "Tree", "entries": entries },
         }))
         .unwrap();
-        read_issue_templates(&repository, parse)
+        read_issue_templates(&repository)
     }
 
     fn markdown(field: Value) -> String {
@@ -352,6 +344,109 @@ mod tests {
 
     fn form(name: &str) -> Value {
         json!({ "name": name, "description": "About", "body": [] })
+    }
+
+    // TS: GitHubIssueTracker.test.ts, "offers YAML issue forms when blank issues are disabled".
+    #[test]
+    fn offers_yaml_issue_forms_when_blank_issues_are_disabled() {
+        let form = r#"name: Bug report
+description: Report broken behavior.
+title: "[Bug]: "
+labels: [bug, needs-triage]
+assignees: "octocat, theo"
+body:
+  - type: markdown
+    attributes:
+      value: Search existing issues first.
+  - type: checkboxes
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues.
+          required: true
+  - type: dropdown
+    attributes:
+      label: Area
+      description: Which part is affected?
+      options: [Web, Server]
+      default: 1
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      placeholder: Start the app.
+  - type: input
+    attributes:
+      label: Version
+      value: main
+  - type: upload
+    attributes:
+      label: Supporting files
+      description: Redact secrets before uploading.
+"#;
+        let result = read(
+            json!([]),
+            json!([
+                blob(
+                    "config.yml",
+                    r#""blank_issues_enabled": false # use a template"#
+                ),
+                blob("bug_report.yml", form),
+                blob(
+                    "empty_name.yml",
+                    "name: \"\"\ndescription: Empty name\nbody: []"
+                ),
+                blob(
+                    "blank_name.yml",
+                    "name: \"   \"\ndescription: Blank name\nbody: []"
+                ),
+                blob("invalid.yml", "name: Missing required metadata\nbody: []"),
+            ]),
+        )
+        .unwrap();
+        assert!(!result.blank_issues_enabled);
+        let body = "Search existing issues first.
+
+### Before submitting
+
+- [ ] I searched existing issues. (required)
+
+### Area
+
+Which part is affected?
+
+Required.
+
+Choose one:
+
+- Web
+- Server (default)
+
+### Steps to reproduce
+
+Example:
+> Start the app.
+
+### Version
+
+main
+
+### Supporting files
+
+Redact secrets before uploading.";
+        assert_eq!(
+            result.templates,
+            [IssueTemplate {
+                key: "bug_report.yml".to_string(),
+                name: "Bug report".to_string(),
+                about: "Report broken behavior.".to_string(),
+                title: "[Bug]: ".to_string(),
+                body: body.to_string(),
+                labels: vec!["bug".to_string(), "needs-triage".to_string()],
+                assignees: vec!["octocat".to_string(), "theo".to_string()],
+            }]
+        );
     }
 
     #[test]
@@ -553,7 +648,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                read_issue_templates(&repository, parse),
+                read_issue_templates(&repository),
                 Ok(IssueTemplates {
                     templates: Vec::new(),
                     blank_issues_enabled: true

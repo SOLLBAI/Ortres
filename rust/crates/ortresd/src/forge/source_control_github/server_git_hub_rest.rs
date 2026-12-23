@@ -18,7 +18,8 @@ use serde_json::Value;
 use tracing::Instrument;
 
 use super::server_git_hub_app_sign_in::{self, Dependencies, GitHubAppSignIn, present};
-use super::server_git_hub_credentials::{BoxFuture, GitHubCredentials, HostSettingsOf};
+use super::server_git_hub_credentials::{BoxFuture, GitHubCredentials, HostSettingsOf, ProcessRun};
+use super::server_git_hub_http_client;
 use super::server_git_hub_quota::{self, GitHubQuota};
 use super::server_git_hub_request_policy::{
     GitHubAnswer, GitHubAnswerOutcome, GitHubApiError, GitHubApiRequestError, GitHubHeldCredential,
@@ -491,12 +492,29 @@ pub struct GitHubRestLayer {
     pub credentials: Arc<GitHubCredentials>,
     pub app_sign_in: Arc<GitHubAppSignIn>,
     pub quota: Arc<GitHubQuota>,
+    /// What REST sends through; GraphQL takes the same one.
+    pub http_client: HttpClient,
+    /// For `GitHubMediaFetch::make`: follows no redirect.
+    pub media_http_client: HttpClient,
 }
 
 /// REST and the request policy, with the credential and quota reserve the policy reads through.
 /// Built once, so every GitHub reader shares one view of each quota per host. The rate-limit pause
 /// comes from the server, which every host's change request reads share.
-pub fn layer_with_dependencies(services: GitHubRestServices) -> GitHubRestLayer {
+pub async fn layer_with_dependencies(services: GitHubRestServices) -> GitHubRestLayer {
+    let host = Arc::clone(&services.host);
+    let run: ProcessRun = Arc::new(move |input| {
+        let host = Arc::clone(&host);
+        Box::pin(async move { host.run(input).await })
+    });
+    let direct = reqwest_http(services.client.clone());
+    let http = server_git_hub_http_client::layer(
+        fetch_http_client(Arc::clone(&direct)),
+        direct,
+        run,
+        services.working_directory.clone(),
+    )
+    .await;
     let credentials = Arc::new(GitHubCredentials::layer(
         Arc::clone(&services.host),
         services.environment,
@@ -521,10 +539,9 @@ pub fn layer_with_dependencies(services: GitHubRestServices) -> GitHubRestLayer 
         services.limits,
     ));
     GitHubRestLayer {
-        rest: Arc::new(GitHubRest::make(
-            fetch_http_client(reqwest_http(services.client)),
-            Arc::clone(&policy),
-        )),
+        rest: Arc::new(GitHubRest::make(Arc::clone(&http.api), Arc::clone(&policy))),
+        http_client: http.api,
+        media_http_client: http.media,
         policy,
         credentials,
         app_sign_in,
@@ -546,7 +563,7 @@ mod tests {
     use super::*;
     use crate::forge::source_control_core::server_source_control_rate_limit;
     use crate::forge::source_control_github::server_git_hub_credentials::{
-        GitHubCredentialSource, HostSettings, ProcessRun, Redacted, environment_token,
+        GitHubCredentialSource, HostSettings, Redacted, environment_token,
     };
     use crate::forge::source_control_github::server_git_hub_request_policy::PinnedGitHubCredential;
     use crate::server_source_control_host::SourceControlProcessOutput;

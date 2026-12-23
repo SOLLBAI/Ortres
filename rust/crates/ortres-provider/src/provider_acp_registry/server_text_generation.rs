@@ -18,27 +18,23 @@ use crate::acp_session_config::{
 };
 use crate::custom_models::read_custom_model_entries;
 use crate::provider_core::server_text_generation_operations::{
-    RunOnceFn, TextGenerationRequest, investigation_unsupported,
+    BranchNames, ProviderTextGeneration, Request, Runner, decode_json_reply, from_runner,
+    without_investigation,
 };
 use crate::provider_core::server_text_generation_utils::TextGenerationError;
 
 /// `TIMEOUT`.
 const TIMEOUT: Duration = Duration::from_secs(3 * 60);
 
-/// `TextGenerationOperations.decodeJsonReply(request, provider, text)`.
-pub type DecodeJsonReplyFn = Arc<
-    dyn Fn(&TextGenerationRequest, &str, &str) -> Result<Value, TextGenerationError> + Send + Sync,
->;
-
-fn error(request: &TextGenerationRequest, detail: &str) -> TextGenerationError {
+fn error(request: &Request, detail: &str) -> TextGenerationError {
     TextGenerationError {
-        operation: request.operation.clone(),
+        operation: request.operation.as_str().to_owned(),
         detail: detail.to_owned(),
         cause: None,
     }
 }
 
-fn failed(request: &TextGenerationRequest, cause: String) -> TextGenerationError {
+fn failed(request: &Request, cause: String) -> TextGenerationError {
     TextGenerationError {
         cause: Some(cause),
         ..error(request, "The ACP text generation request failed.")
@@ -74,8 +70,7 @@ fn collect_reply(output: &mut String, notification: &Value) {
 async fn run_in_scope(
     services: &AcpRegistryProbeServices,
     input: &AcpRegistryConfigurationProbeInput,
-    request: &TextGenerationRequest,
-    decode_json_reply: &DecodeJsonReplyFn,
+    request: &Request,
     scope: &mut AcpRuntimeScope,
 ) -> Result<Value, TextGenerationError> {
     let cwd = scope
@@ -107,7 +102,7 @@ async fn run_in_scope(
     let started = runtime.start().await.map_err(acp_failed)?;
     scope.own_session(&started.session_id);
 
-    let model = request.model.as_str();
+    let model = request.model_selection.model.as_str();
     let config_options = runtime.get_config_options().await;
     let model_option = find_model_config_option(Some(&config_options));
     let current = model_option
@@ -164,47 +159,48 @@ async fn run_in_scope(
     if text.is_empty() {
         return Err(error(request, "The ACP agent returned no text."));
     }
-    decode_json_reply(request, "ACP agent", &text)
+    decode_json_reply(
+        request.operation,
+        &request.output_schema,
+        "ACP agent",
+        &text,
+    )
 }
 
 async fn run_within(
     services: &AcpRegistryProbeServices,
     input: &AcpRegistryConfigurationProbeInput,
-    request: &TextGenerationRequest,
-    decode_json_reply: &DecodeJsonReplyFn,
+    request: &Request,
     timeout: Duration,
 ) -> Result<Value, TextGenerationError> {
     let mut scope = AcpRuntimeScope::default();
-    let generated = tokio::time::timeout(
-        timeout,
-        run_in_scope(services, input, request, decode_json_reply, &mut scope),
-    )
-    .await;
+    let generated =
+        tokio::time::timeout(timeout, run_in_scope(services, input, request, &mut scope)).await;
     scope.close().await;
     generated.unwrap_or_else(|_| Err(error(request, "The ACP agent did not answer in time.")))
 }
 
-/// `makeAcpRegistryTextGeneration`: the runner `TextGenerationOperations.fromRunner` wraps, behind
-/// `withoutInvestigation("ACP Registry", …)`. The `cwd` of `input` is not used.
-pub fn make_acp_registry_text_generation(
-    services: AcpRegistryProbeServices,
-    input: AcpRegistryConfigurationProbeInput,
-    decode_json_reply: DecodeJsonReplyFn,
-) -> RunOnceFn {
-    let context = Arc::new((services, input, decode_json_reply));
+fn runner(services: AcpRegistryProbeServices, input: AcpRegistryConfigurationProbeInput) -> Runner {
+    let context = Arc::new((services, input));
     Arc::new(move |request| {
         let context = Arc::clone(&context);
         Box::pin(async move {
-            if request.investigate {
-                return Err(investigation_unsupported(
-                    &request.operation,
-                    "ACP Registry",
-                ));
-            }
-            let (services, input, decode_json_reply) = context.as_ref();
-            run_within(services, input, &request, decode_json_reply, TIMEOUT).await
+            let (services, input) = context.as_ref();
+            run_within(services, input, &request, TIMEOUT).await
         })
     })
+}
+
+/// `makeAcpRegistryTextGeneration`. The `cwd` of `input` is not used.
+pub fn make_acp_registry_text_generation(
+    services: AcpRegistryProbeServices,
+    input: AcpRegistryConfigurationProbeInput,
+    branch_names: Arc<dyn BranchNames>,
+) -> ProviderTextGeneration {
+    from_runner(
+        without_investigation("ACP Registry", runner(services, input)),
+        branch_names,
+    )
 }
 
 #[cfg(test)]
@@ -219,15 +215,40 @@ mod tests {
         FakeRuntime, acp_error, probe_input, services, spawn_input,
     };
     use super::*;
+    use crate::provider_core::server_text_generation_operations::{
+        Operation, investigation_unsupported,
+    };
+    use crate::provider_core::server_text_generation_prompts::ReviewGuidePromptInput;
+    use crate::provider_options::ModelSelection;
 
-    fn request(model: &str) -> TextGenerationRequest {
-        TextGenerationRequest {
-            operation: "generateBranchName".to_owned(),
+    fn selection(model: &str) -> ModelSelection {
+        ModelSelection {
+            instance_id: "acpRegistry".to_owned(),
+            model: model.to_owned(),
+            options: None,
+        }
+    }
+
+    fn request(model: &str) -> Request {
+        Request {
+            operation: Operation::GenerateBranchName,
             prompt: "Name it.".to_owned(),
             cwd: "/project".to_owned(),
-            model: model.to_owned(),
-            thinking: None,
-            investigate: false,
+            output_schema: json!({}),
+            model_selection: selection(model),
+            attachments: None,
+            investigate: None,
+        }
+    }
+
+    struct PlainBranchNames;
+
+    impl BranchNames for PlainBranchNames {
+        fn format_generated_branch_name(&self, raw: &str, _naming: Option<&Value>) -> String {
+            raw.to_owned()
+        }
+        fn sanitize_feature_branch_name(&self, raw: &str) -> String {
+            raw.to_owned()
         }
     }
 
@@ -262,16 +283,6 @@ mod tests {
         }])
     }
 
-    fn decode() -> DecodeJsonReplyFn {
-        Arc::new(|request, provider, text| {
-            serde_json::from_str(text).map_err(|cause| TextGenerationError {
-                operation: request.operation.clone(),
-                detail: format!("{provider} returned invalid structured output."),
-                cause: Some(cause.to_string()),
-            })
-        })
-    }
-
     async fn generate(
         runtime: &Arc<FakeRuntime>,
         model: &str,
@@ -280,7 +291,7 @@ mod tests {
         let mut input = probe_input();
         input.settings.custom_models = custom_models;
         let services = services(runtime, Ok(spawn_input("agent", &[])));
-        make_acp_registry_text_generation(services, input, decode())(request(model)).await
+        runner(services, input)(request(model)).await
     }
 
     const PROMPT_CALL: &str = r#"prompt {"prompt":[{"type":"text","text":"Name it."}]}"#;
@@ -412,7 +423,6 @@ mod tests {
             &services,
             &probe_input(),
             &request(""),
-            &decode(),
             Duration::from_millis(20),
         )
         .await
@@ -425,17 +435,40 @@ mod tests {
     async fn refuses_to_investigate() {
         let runtime = Arc::new(FakeRuntime::default());
         let services = services(&runtime, Ok(spawn_input("agent", &[])));
-        let run = make_acp_registry_text_generation(services, probe_input(), decode());
-        let error = run(TextGenerationRequest {
-            investigate: true,
-            ..request("")
-        })
-        .await
-        .unwrap_err();
+        let text_generation =
+            make_acp_registry_text_generation(services, probe_input(), Arc::new(PlainBranchNames));
+        let review = ReviewGuidePromptInput {
+            number: 1,
+            title: "t".to_owned(),
+            description: String::new(),
+            base_branch: "main".to_owned(),
+            base_commit: "abc".to_owned(),
+            settled_review: String::new(),
+            instructions: None,
+            stack: None,
+        };
+        let error = text_generation
+            .generate_review_guide(".", ".", &selection(""), review)
+            .await
+            .unwrap_err();
         assert_eq!(
             error,
-            investigation_unsupported("generateBranchName", "ACP Registry")
+            investigation_unsupported("generateReviewGuide", "ACP Registry")
         );
         assert!(runtime.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_operations_decode_the_reply_by_their_schema() {
+        let reply = chunk(r#"Sure: {"transcription":"hello","extra":1}"#);
+        let runtime = Arc::new(runtime(json!([]), Value::Null, vec![reply]));
+        let services = services(&runtime, Ok(spawn_input("agent", &[])));
+        let text_generation =
+            make_acp_registry_text_generation(services, probe_input(), Arc::new(PlainBranchNames));
+        let processed = text_generation
+            .generate_transcription_post_processing(".", &selection(""), "p")
+            .await
+            .unwrap();
+        assert_eq!(processed.transcription, "hello");
     }
 }

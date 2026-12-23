@@ -1,0 +1,20 @@
+{
+  "home/.agents/skills/alpha": "-> <root>/home/.ortres/library/skills/alpha",
+  "home/.agents/skills/beta-tools": "-> <root>/home/.ortres/library/skills/beta-tools",
+  "home/.claude.json": "{\"mcpServers\":{\"notes\":{\"command\":\"notes\",\"transport\":\"stdio\"}}}",
+  "home/.config/kilo/kilo.jsonc": "{\n  // harness server\n  \"mcpServers\": { \"forma\": { \"command\": [\"npx\", \"forma\"] }, },\n}",
+  "home/.config/kilo/skills/kilo-only/SKILL.md": "---\nname: Kilo only\ndescription: 'Lives in Kilo'\n---\n",
+  "home/.config/opencode/opencode.json": "{\"mcp\":{\"rea\":{\"type\":\"local\",\"command\":[\"rea\"]}}}",
+  "home/.ortres/library/marketplace-state.json": "{\"version\":1,\"installations\":{\"skill:alpha\":{\"itemId\":\"skill:alpha\"},\"mcp:files\":{\"itemId\":\"mcp:files\"}}}",
+  "home/.ortres/library/mcp.json": "{\"mcpServers\":{\"files\":{\"command\":\"npx\",\"args\":[\"-y\",\"files\"]},\"Search\":{\"type\":\"http\",\"url\":\"https://search.example/mcp\",\"disabled\":true}},\"mcp\":{\"extra\":{\"command\":[\"node\",\"extra.js\"]}}}",
+  "home/.ortres/library/skills/alpha/SKILL.md": "---\nname: Alpha\ndescription: First skill\n---\n# Alpha\n",
+  "home/.ortres/library/skills/beta-tools/notes.txt": "notes\n",
+  "home/.ortres/library/skills/beta-tools/SKILL.md": "---\nname: \"Beta Tools\"\nallowed-tools: [Read, Grep]\nmetadata:\n  version: 2\n---\n",
+  "project/.agents/skills/delta/SKILL.md": "# No frontmatter\n",
+  "project/.claude/skills/alpha-next/SKILL.md": "---\nname: Alpha\ndescription: Second version\n---\n# Alpha 2\n",
+  "project/.claude/skills/gamma/ref/more.md": "more\n",
+  "project/.claude/skills/gamma/SKILL.md": "---\nname: Gamma Tool\ndescription: From the project\n---\n",
+  "project/.mcp.json": "{\"mcpServers\":{\"local\":{\"command\":\"node\",\"serverUrl\":\"https://local.example/mcp\"}}}",
+  "unknown/.claude/skills/hidden/SKILL.md": "---\nname: Hidden\n---\n",
+  "unknown/.mcp.json": "{\"mcpServers\":{\"hidden\":{\"command\":\"node\"}}}"
+}

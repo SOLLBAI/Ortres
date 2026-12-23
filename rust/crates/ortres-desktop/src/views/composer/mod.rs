@@ -20,6 +20,10 @@ mod queue;
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod queue_tests;
 mod queue_view;
+mod requests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod requests_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
@@ -53,6 +57,7 @@ use self::editor::{EventRouter, KeyAction, Situation};
 use self::history::Recalled;
 use self::menu::Menu;
 use self::queue::{Editing, QueueView};
+use self::requests::Requests;
 use self::thread_info::ThreadInfo;
 use super::{Action, ViewContext};
 use crate::i18n::msg;
@@ -115,6 +120,7 @@ pub struct Composer {
     /// The queued message a request is out for.
     busy_run: Option<String>,
     queue_view: QueueView,
+    requests: Requests,
     recalled: Option<Recalled>,
     /// The text as last laid out, to see which line the caret is on.
     galley: Option<Arc<Galley>>,
@@ -144,6 +150,7 @@ impl Default for Composer {
             editing: HashMap::new(),
             busy_run: None,
             queue_view: QueueView::default(),
+            requests: Requests::default(),
             recalled: None,
             galley: None,
             shortcuts: Shortcuts::default(),
@@ -304,10 +311,17 @@ impl Composer {
         let ctx = ui.ctx().clone();
         self.shortcuts.read(backend.and_then(Backend::config));
         self.take_replies(&ctx, backend);
+        self.settle_requests(&ctx, backend);
         self.settle_edit(&ctx);
         self.take_queue_shortcuts(&ctx, &self.active_key(), backend);
         let key = self.active_key();
-        self.take_dropped_files(&ctx, &key, backend);
+        // A question without room for text takes no files either.
+        let files_to = if self.box_is_disabled() {
+            self.thread_key()
+        } else {
+            key.clone()
+        };
+        self.take_dropped_files(&ctx, &files_to, backend);
         self.handle_events(&ctx, cx, &key, backend);
         let now = ctx.input(|input| input.time);
         self.settle_stop(&ctx, now);
@@ -372,6 +386,13 @@ impl Composer {
                     result,
                 } => self.take_queued(key, &run_id, &action, result),
                 Reply::Edited { key, result } => self.take_edited(ctx, &key, result, backend),
+                Reply::Responded {
+                    key,
+                    request_id,
+                    kind,
+                    result,
+                } => self.take_response(ctx, &key, &request_id, kind, result),
+                Reply::Declined { key, result } => self.take_declined(ctx, &key, result, backend),
                 Reply::Found { .. }
                 | Reply::Scanned { .. }
                 | Reply::PullRequests { .. }
@@ -517,10 +538,16 @@ impl Composer {
 
     fn dispatch_mode(&self, alternate: bool) -> ComposerDispatchMode {
         let info = self.info();
+        // A message that declines what the turn waits for steers it instead of waiting too.
+        let follow_up = if self.redirects_turn() {
+            ActiveTurnComposerAction::Steer
+        } else {
+            self.follow_up
+        };
         resolve_composer_dispatch_mode(
             info.running,
             alternate,
-            Some(self.follow_up),
+            Some(follow_up),
             Some(info.can_steer),
         )
     }
@@ -535,6 +562,10 @@ impl Composer {
     ) {
         if self.editing.values().any(|editing| editing.key == *key) {
             self.save_edit(ctx, key, alternate, backend);
+            return;
+        }
+        if self.is_question(key) {
+            self.advance_question(ctx, backend);
             return;
         }
         let config = backend.and_then(Backend::config);
@@ -585,6 +616,10 @@ impl Composer {
             draft.held_send = Some(alternate);
             return;
         }
+        if !self.answer_approvals(ctx, key, alternate, backend) {
+            return;
+        }
+        let draft = self.drafts.entry(key.clone()).or_default();
         let context = draft.used_contexts();
         let outgoing = draft.start_sending();
         editor::reset(ctx, editor_id(key), "");

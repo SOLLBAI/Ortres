@@ -6,11 +6,11 @@
 
 use std::sync::LazyLock;
 
-use ortres_shared::js_text::{is_js_space, js_trim};
+use ortres_shared::branch_names::sanitize_branch_fragment;
+use ortres_shared::js_text::js_trim;
 use regex::Regex;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
-use unicode_normalization::UnicodeNormalization as _;
 
 use super::{BitbucketApiEnvConfig, BitbucketApiError, RawBitbucketRepository, not_null};
 use crate::forge::source_control_bitbucket::server_bitbucket_pull_requests::BitbucketRepositoryRef;
@@ -374,80 +374,6 @@ pub fn select_clone_url(
         clone_urls.ssh_url.clone()
     } else {
         clone_urls.url.clone()
-    }
-}
-
-/// `LATIN_FOLDS` of `packages/shared/src/path.ts`: letters NFKD leaves whole or splits with a
-/// spacing mark.
-const LATIN_FOLDS: [(char, &str); 27] = [
-    ('Ŀ', "L"),
-    ('ŀ', "l"),
-    ('ŉ', "n"),
-    ('Đ', "D"),
-    ('đ', "d"),
-    ('Ð', "D"),
-    ('ð', "d"),
-    ('ß', "ss"),
-    ('ẞ', "SS"),
-    ('Ł', "L"),
-    ('ł', "l"),
-    ('Ø', "O"),
-    ('ø', "o"),
-    ('Æ', "AE"),
-    ('æ', "ae"),
-    ('Œ', "OE"),
-    ('œ', "oe"),
-    ('Þ', "TH"),
-    ('þ', "th"),
-    ('Ħ', "H"),
-    ('ħ', "h"),
-    ('ı', "i"),
-    ('ĸ', "q"),
-    ('Ŋ', "N"),
-    ('ŋ', "n"),
-    ('Ŧ', "T"),
-    ('ŧ', "t"),
-];
-
-fn fold_latin_diacritics(text: &str) -> String {
-    let mut folded = String::with_capacity(text.len());
-    for letter in text.chars() {
-        match LATIN_FOLDS.iter().find(|(from, _)| *from == letter) {
-            Some((_, to)) => folded.push_str(to),
-            None => folded.push(letter),
-        }
-    }
-    folded
-        .nfkd()
-        .filter(|letter| !('\u{300}'..='\u{36f}').contains(letter))
-        .collect()
-}
-
-/// `sanitizeBranchFragment` of `packages/shared/src/git.ts`.
-fn sanitize_branch_fragment(raw: &str) -> String {
-    let is_edge = |letter: char| matches!(letter, '.' | '/' | '_' | '-');
-    let folded = fold_latin_diacritics(raw);
-    let normalized = js_trim(&folded)
-        .to_lowercase()
-        .replace(['\'', '"', '`'], "");
-    let normalized = normalized.trim_matches(|letter| is_edge(letter) || is_js_space(letter));
-    let mut fragment = String::with_capacity(normalized.len());
-    for letter in normalized.chars() {
-        let letter = match letter {
-            'a'..='z' | '0'..='9' | '/' | '_' => letter,
-            _ => '-',
-        };
-        // Runs of `/` and of `-` each become one.
-        if !(matches!(letter, '/' | '-') && fragment.ends_with(letter)) {
-            fragment.push(letter);
-        }
-    }
-    let fragment: String = fragment.trim_matches(is_edge).chars().take(64).collect();
-    let fragment = fragment.trim_end_matches(is_edge);
-    if fragment.is_empty() {
-        "update".to_string()
-    } else {
-        fragment.to_string()
     }
 }
 

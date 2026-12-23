@@ -1,5 +1,9 @@
 //! RPC methods ortresd answers itself. Everything else goes to the Node server.
 
+use crate::agent_assets::rpc::{
+    INSTALL_AGENT_SKILL, LIST_AGENT_ASSETS, REMOVE_AGENT_MCP_SERVER, REMOVE_AGENT_SKILL,
+    SET_AGENT_MCP_SERVER_ENABLED, UPDATE_AGENT_SKILL,
+};
 use crate::inference::latest_for_thread;
 use crate::list_entries;
 use crate::owned_tables::Caller;
@@ -15,6 +19,7 @@ use std::sync::Arc;
 
 const LIST_ENTRIES: &str = "projects.listEntries";
 const SEARCH_ENTRIES: &str = "projects.searchEntries";
+const SEARCH_CONTENTS: &str = "projects.searchContents";
 const GET_METADATA: &str = "filesystem.getMetadata";
 const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
@@ -40,6 +45,7 @@ const GET_NATIVE_CHILD_WORK: &str = "orchestration.getNativeChildWork";
 const GET_WORKTREE_THREAD_IDS: &str = "orchestration.getWorktreeThreadIds";
 const LIST_REFS: &str = "vcs.listRefs";
 const REVIEW_BRANCH_COMMITS: &str = "review.getBranchCommits";
+const GET_DIFF_PREVIEW: &str = "review.getDiffPreview";
 const GET_DIFF_FILE_CONTENTS: &str = "review.getDiffFileContents";
 const ISSUES_LINKED_THREADS: &str = "issues.linkedThreads";
 const PULL_REQUESTS_LINKED_THREADS: &str = "pullRequests.linkedThreads";
@@ -65,6 +71,8 @@ const TEAM_WORKSPACE_MOVE_TEAM: &str = "teamWorkspace.moveTeam";
 const WORKSPACE_TASK_FOLDER: &str = "workspace.taskFolder";
 const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
+const SEARCH_ACP_REGISTRY: &str = "server.searchAcpRegistry";
+const UNINSTALL_ACP_BINARY: &str = "server.uninstallAcpRegistryManagedBinary";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
@@ -107,6 +115,28 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             || crate::file_search::is_valid_list_input(payload)
                     }),
                     Some(SEARCH_ENTRIES) => payload.is_some_and(crate::file_search::is_valid_input),
+                    Some(SEARCH_CONTENTS) => {
+                        payload.is_some_and(crate::file_search::contents::is_valid_input)
+                    }
+                    Some(GET_DIFF_PREVIEW) => {
+                        payload.is_some_and(crate::vcs_status::review_diff_preview::is_valid_input)
+                    }
+                    Some(SEARCH_ACP_REGISTRY) => {
+                        payload.is_some_and(crate::acp_registry_catalog::is_valid_search)
+                    }
+                    Some(UNINSTALL_ACP_BINARY) => {
+                        payload.is_some_and(crate::acp_registry_catalog::is_valid_uninstall)
+                    }
+                    Some(
+                        tag @ (LIST_AGENT_ASSETS
+                        | INSTALL_AGENT_SKILL
+                        | REMOVE_AGENT_SKILL
+                        | UPDATE_AGENT_SKILL
+                        | REMOVE_AGENT_MCP_SERVER
+                        | SET_AGENT_MCP_SERVER_ENABLED),
+                    ) => payload.is_some_and(|payload| {
+                        crate::agent_assets::rpc::is_valid_input(tag, payload)
+                    }),
                     Some(GET_METADATA) => payload.is_some_and(is_valid_get_metadata),
                     Some(READ_FILE) => payload.is_some_and(is_valid_read_file),
                     Some(LIST_IGNORED_FILES) => payload.is_some_and(is_valid_list_ignored_files),
@@ -495,6 +525,16 @@ pub fn may_hand_back(tag: &str) -> bool {
         READ_FILE
             | LIST_ENTRIES
             | SEARCH_ENTRIES
+            | SEARCH_CONTENTS
+            | GET_DIFF_PREVIEW
+            | SEARCH_ACP_REGISTRY
+            | UNINSTALL_ACP_BINARY
+            | LIST_AGENT_ASSETS
+            | INSTALL_AGENT_SKILL
+            | REMOVE_AGENT_SKILL
+            | UPDATE_AGENT_SKILL
+            | REMOVE_AGENT_MCP_SERVER
+            | SET_AGENT_MCP_SERVER_ENABLED
             | GET_THREAD_INFERENCE_REQUEST
             | GET_THREAD_INFERENCE_STOP
             | GET_INFERENCE_USAGE
@@ -913,7 +953,8 @@ pub fn router(
     let subscribe_tables = state.tables.clone();
     let subscribe_db = state.db.clone();
     let lifecycle = state.lifecycle.clone();
-    with_table_writes(Router::new(), &scopes, state)
+    let router = with_table_writes(Router::new(), &scopes, state);
+    with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
                 return futures::stream::once(async { Err(failure) }).boxed();
@@ -1854,6 +1895,120 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
     router
 }
 
+/// Content search, the review preview, the ACP registry and the agent assets.
+fn with_environment_tools(
+    mut router: Router,
+    scopes: &Arc<Vec<String>>,
+    state: &AppState,
+) -> Router {
+    let search_scopes = scopes.clone();
+    let (git, files, indexes) = (
+        state.git.clone(),
+        state.files.clone(),
+        state.content_indexes.clone(),
+    );
+    router = router.unary(SEARCH_CONTENTS, move |payload, _| {
+        let (scopes, git) = (search_scopes.clone(), git.clone());
+        let (files, indexes) = (files.clone(), indexes.clone());
+        async move {
+            require_scope(&scopes, "filesystem:read")?;
+            let Some(git) = git.as_deref() else {
+                return Err(hand_back_because(HandBack::NoGit));
+            };
+            let input = crate::file_search::contents::parse_input(&payload).ok_or_else(gate)?;
+            crate::file_search::contents::search(&indexes, git, &files.home, &input)
+                .await
+                .as_ref()
+                .and_then(crate::file_search::contents::to_json)
+                .ok_or_else(unsupported)
+        }
+        .boxed()
+    });
+    let preview_scopes = scopes.clone();
+    let (git, db) = (state.git.clone(), state.db.clone());
+    let (vcs, previews) = (state.vcs.clone(), state.diff_previews.clone());
+    router = router.unary(GET_DIFF_PREVIEW, move |payload, _| {
+        let (scopes, git, db) = (preview_scopes.clone(), git.clone(), db.clone());
+        let (vcs, previews) = (vcs.clone(), previews.clone());
+        async move {
+            require_scope(&scopes, "filesystem:read")?;
+            let Some(git) = git.as_deref() else {
+                return Err(hand_back_because(HandBack::NoGit));
+            };
+            let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
+            let in_project = tokio::task::spawn_blocking(move || {
+                db.read(|connection| crate::workspace::is_in_project(connection, &cwd))
+            })
+            .await
+            .ok()
+            .flatten();
+            if in_project != Some(true) {
+                return Err(hand_back_because(HandBack::NotInProject));
+            }
+            crate::vcs_status::review_diff_preview::answer(
+                git,
+                vcs.status_caches(),
+                &previews,
+                &payload,
+            )
+            .await
+            .ok_or_else(unsupported)
+        }
+        .boxed()
+    });
+    let registry_scopes = scopes.clone();
+    let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
+    router = router.unary(SEARCH_ACP_REGISTRY, move |payload, _| {
+        let (scopes, registry) = (registry_scopes.clone(), registry.clone());
+        let vcs = vcs.clone();
+        async move {
+            require_scope(&scopes, "orchestration:read")?;
+            registry.search(vcs.node(), &payload).await
+        }
+        .boxed()
+    });
+    let uninstall_scopes = scopes.clone();
+    let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
+    router = router.unary(UNINSTALL_ACP_BINARY, move |payload, _| {
+        let (scopes, registry) = (uninstall_scopes.clone(), registry.clone());
+        let vcs = vcs.clone();
+        async move {
+            require_scope(&scopes, "providers:manage")?;
+            registry.uninstall(vcs.node(), &payload).await
+        }
+        .boxed()
+    });
+    let host = crate::agent_assets::rpc::AgentAssetsHost {
+        home: state.files.home.clone(),
+        library_dir: state.marketplace.library_dir.clone(),
+        db: state.db.clone(),
+    };
+    for tag in [
+        LIST_AGENT_ASSETS,
+        INSTALL_AGENT_SKILL,
+        REMOVE_AGENT_SKILL,
+        UPDATE_AGENT_SKILL,
+        REMOVE_AGENT_MCP_SERVER,
+        SET_AGENT_MCP_SERVER_ENABLED,
+    ] {
+        let (scopes, host) = (scopes.clone(), host.clone());
+        router = router.unary(tag, move |payload, _| {
+            let (scopes, host) = (scopes.clone(), host.clone());
+            async move {
+                let scope = if tag == LIST_AGENT_ASSETS {
+                    "orchestration:read"
+                } else {
+                    "orchestration:operate"
+                };
+                require_scope(&scopes, scope)?;
+                crate::agent_assets::rpc::answer(tag, &host, payload).await
+            }
+            .boxed()
+        });
+    }
+    router
+}
+
 /// `rpcAuthorizationError` in apps/server/src/auth/RpcAuthorization.ts.
 fn require_scope(scopes: &[String], scope: &str) -> Result<(), Failure> {
     if scopes.iter().any(|granted| granted == scope) {
@@ -2044,6 +2199,42 @@ mod tests {
         assert!(!is_local(&request(json!([])), &session));
         // The handler loads saved rates or hands back.
         assert!(may_hand_back(REFRESH_USAGE_RATES));
+    }
+
+    #[test]
+    fn takes_environment_tool_inputs_node_decodes() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let taken = |tag: &str, payload: Value| {
+            assert!(may_hand_back(tag), "{tag}");
+            is_local(
+                &json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] }),
+                &session,
+            )
+        };
+        let contents = json!({ "cwd": "C:/p", "query": "x", "limit": 10, "caseSensitive": false, "wholeWord": false, "useRegex": false });
+        assert!(taken(SEARCH_CONTENTS, contents));
+        assert!(!taken(
+            SEARCH_CONTENTS,
+            json!({ "cwd": "C:/p", "query": "x" })
+        ));
+        assert!(taken(GET_DIFF_PREVIEW, json!({ "cwd": "C:/p" })));
+        assert!(!taken(GET_DIFF_PREVIEW, json!({ "cwd": 1 })));
+        assert!(taken(SEARCH_ACP_REGISTRY, json!({ "query": "" })));
+        assert!(!taken(SEARCH_ACP_REGISTRY, json!({})));
+        assert!(taken(UNINSTALL_ACP_BINARY, json!({ "agentId": "gemini" })));
+        assert!(!taken(UNINSTALL_ACP_BINARY, json!({ "agentId": "../x" })));
+        assert!(taken(LIST_AGENT_ASSETS, json!({})));
+        assert!(!taken(LIST_AGENT_ASSETS, json!({ "projectRoots": 1 })));
+        assert!(taken(REMOVE_AGENT_SKILL, json!({ "slug": "s" })));
+        for tag in [
+            INSTALL_AGENT_SKILL,
+            REMOVE_AGENT_SKILL,
+            UPDATE_AGENT_SKILL,
+            REMOVE_AGENT_MCP_SERVER,
+            SET_AGENT_MCP_SERVER_ENABLED,
+        ] {
+            assert!(!taken(tag, json!({})), "{tag}");
+        }
     }
 
     #[test]

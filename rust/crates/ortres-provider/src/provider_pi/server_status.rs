@@ -776,7 +776,7 @@ pub async fn discover_pi_via_rpc(
         environment,
     );
     // Models of a managed server are listed only while Pi holds a credential for its provider.
-    let gateway = gateway_source.for_background().await;
+    let (gateway, _lease) = gateway_source.for_background().await.unzip();
 
     // This optional probe must finish before the normal discovery deadline so
     // it cannot discard an otherwise usable catalog and authentication state.

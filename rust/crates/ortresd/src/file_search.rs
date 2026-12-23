@@ -9,7 +9,12 @@
 //! watcher keeps the file list current, as it does in Node; the watcher's events
 //! also reload git's extra ignore rules and invalidate the symlink scan, which
 //! Node does on `refresh`. An index is released after `IDLE_TTL` without a search.
+//! The npm build of fff walks with zlob, which applies `.gitignore` files outside a
+//! repository too; this crate's ripgrep walk does not, so `Ignored` holds those rules.
+//! It also applies `.ignore` files to watched changes, where this crate asks only git.
 //! `None` from any function here hands the request back to Node.
+
+pub mod contents;
 
 use crate::git;
 use crate::ignore_patterns::{IgnoreDecision, IgnoreFile};
@@ -27,7 +32,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -457,6 +462,99 @@ fn is_ignored_path(ignored: &HashSet<String>, relative_path: &str) -> bool {
     false
 }
 
+/// Paths in fff's results that Node does not answer with.
+struct Ignored {
+    /// What git ignores beyond the `.gitignore` files fff reads. Node drops these from
+    /// fff's results as well, after fff has counted them.
+    paths: HashSet<String>,
+    /// What Node's fff never indexes and this crate's may.
+    unindexed: Mutex<UnindexedRules>,
+    in_repository: bool,
+    /// Whether any indexed folder holds one of those rules, once the scan is over.
+    has_rules: OnceLock<bool>,
+}
+
+/// `.ignore` files everywhere, because fff's watcher asks only git whether to add a changed
+/// file, and `.gitignore` files outside a repository.
+struct UnindexedRules {
+    overrides: IgnoreFileDecider,
+    gitignore: Option<IgnoreFileDecider>,
+    folders: HashMap<String, bool>,
+}
+
+impl UnindexedRules {
+    fn new(cwd: &str, in_repository: bool) -> Self {
+        UnindexedRules {
+            overrides: IgnoreFileDecider::new(cwd),
+            gitignore: (!in_repository).then(|| IgnoreFileDecider::named(cwd, ".gitignore")),
+            folders: HashMap::new(),
+        }
+    }
+
+    /// A walk does not enter an ignored folder, so nothing below one is re-included.
+    fn hides(&mut self, path: &str, is_folder: bool) -> bool {
+        path.match_indices('/')
+            .any(|(end, _)| self.hides_folder(&path[..end]))
+            || if is_folder {
+                self.hides_folder(path)
+            } else {
+                self.decides_ignored(path, false)
+            }
+    }
+
+    fn hides_folder(&mut self, path: &str) -> bool {
+        if let Some(hidden) = self.folders.get(path) {
+            return *hidden;
+        }
+        let hidden = self.decides_ignored(path, true);
+        self.folders.insert(path.to_string(), hidden);
+        hidden
+    }
+
+    fn decides_ignored(&mut self, path: &str, is_folder: bool) -> bool {
+        self.overrides
+            .decide(path, is_folder)
+            .or_else(|| self.gitignore.as_mut()?.decide(path, is_folder))
+            == Some(IgnoreDecision::Ignored)
+    }
+}
+
+impl Ignored {
+    async fn load(git: &str, cwd: &str) -> Self {
+        let paths = load_ignored_paths(git, cwd).await;
+        let root = cwd.to_string();
+        let in_repository = tokio::task::spawn_blocking(move || {
+            Path::new(&root)
+                .ancestors()
+                .any(|folder| folder.join(".git").exists())
+        })
+        .await
+        .unwrap_or(true);
+        Ignored {
+            paths,
+            unindexed: Mutex::new(UnindexedRules::new(cwd, in_repository)),
+            in_repository,
+            has_rules: OnceLock::new(),
+        }
+    }
+
+    /// Whether an ignore file keeps this fff path out of Node's index. Reads files.
+    fn hides(&self, raw: &str, kind: Kind) -> Option<bool> {
+        let mut rules = self.unindexed.lock().ok()?;
+        Some(rules.hides(&normalized_entry_path(raw), kind == Kind::Directory))
+    }
+
+    fn without_hidden(&self, items: Vec<Item>) -> Option<Vec<Item>> {
+        let mut visible = Vec::with_capacity(items.len());
+        for item in items {
+            if !self.hides(&item.raw, item.kind)? {
+                visible.push(item);
+            }
+        }
+        Some(visible)
+    }
+}
+
 /// One item of an fff result page, with fff's relative path.
 #[derive(Clone)]
 struct Item {
@@ -738,7 +836,7 @@ struct Index {
     picker: SharedFilePicker,
     _owner: PickerOwner,
     initial_scan_timed_out: bool,
-    ignored: RwLock<Arc<HashSet<String>>>,
+    ignored: RwLock<Arc<Ignored>>,
     links: Mutex<LinkState>,
     watch: Arc<WatchShared>,
     watch_id: Mutex<Option<WatchId>>,
@@ -796,7 +894,7 @@ impl Index {
         .ok()?;
         // Dropped on any early return below, which hands the search back to Node.
         let owner = PickerOwner(picker.clone());
-        let ignored = load_ignored_paths(git, cwd).await;
+        let ignored = Ignored::load(git, cwd).await;
         let initial_scan_timed_out = !wait_for_index_ready(&picker).await?;
         let real_cwd = cwd.to_string();
         let root = tokio::task::spawn_blocking(move || {
@@ -829,11 +927,60 @@ impl Index {
         Some(index)
     }
 
-    fn ignored(&self) -> Arc<HashSet<String>> {
+    fn ignored(&self) -> Arc<Ignored> {
         self.ignored
             .read()
-            .map(|ignored| ignored.clone())
-            .unwrap_or_default()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whether `ignored` can hide anything through an ignore file.
+    async fn has_unindexed(&self, ignored: &Ignored) -> bool {
+        if let Some(known) = ignored.has_rules.get() {
+            return *known;
+        }
+        let complete = !self.is_scanning().await;
+        let found = if ignored.in_repository {
+            self.has_ignore_file().await
+        } else {
+            self.has_any_rules_file().await
+        };
+        if complete {
+            *ignored.has_rules.get_or_init(|| found)
+        } else {
+            found
+        }
+    }
+
+    /// Asks the index, because a repository can have too many folders to look into each.
+    async fn has_ignore_file(&self) -> bool {
+        const BEST_MATCHES: usize = 200;
+        let root = Path::new(&self.cwd).join(".ignore");
+        tokio::task::spawn_blocking(move || root.exists())
+            .await
+            .unwrap_or(true)
+            || self
+                .page(Mode::Files, ".ignore", 0, BEST_MATCHES)
+                .await
+                .is_none_or(|page| {
+                    page.items.iter().any(|item| {
+                        normalized_entry_path(&item.raw).rsplit('/').next() == Some(".ignore")
+                    })
+                })
+    }
+
+    async fn has_any_rules_file(&self) -> bool {
+        let mut directories = self.list_all_directories().await;
+        directories.push(String::new());
+        let cwd = self.cwd.clone();
+        tokio::task::spawn_blocking(move || {
+            directories.iter().any(|directory| {
+                let folder = Path::new(&cwd).join(directory);
+                folder.join(".gitignore").exists() || folder.join(".ignore").exists()
+            })
+        })
+        .await
+        .unwrap_or(true)
     }
 
     async fn progress(&self) -> Option<fff_search::file_picker::ScanProgress> {
@@ -864,19 +1011,25 @@ impl Index {
 
     /// `searchVisible`: grows the first page until hidden entries cannot crowd visible ones out.
     async fn search_visible(&self, mode: Mode, query: &str, page_size: usize) -> Option<Page> {
+        let ignored = self.ignored();
+        let filtered = self.has_unindexed(&ignored).await;
         let mut size = page_size;
         loop {
             let fetch_size = size;
-            let page = self.page(mode, query, 0, fetch_size).await?;
-            let ignored = self.ignored();
-            if ignored.is_empty() {
+            let page = if filtered {
+                self.search_unhidden(&ignored, mode, query, fetch_size)
+                    .await?
+            } else {
+                self.page(mode, query, 0, fetch_size).await?
+            };
+            if ignored.paths.is_empty() {
                 return Some(page);
             }
             let fetched = page.items.len();
             let items: Vec<Item> = page
                 .items
                 .into_iter()
-                .filter(|item| !is_ignored_path(&ignored, &item.raw))
+                .filter(|item| !is_ignored_path(&ignored.paths, &item.raw))
                 .collect();
             if items.len() >= page_size || fetched >= page.total_matched || fetch_size >= PAGE_SIZE
             {
@@ -888,6 +1041,36 @@ impl Index {
                 });
             }
             size = PAGE_SIZE.min(fetch_size * 4);
+        }
+    }
+
+    /// The page an index without the files that ignore files hide would give. It holds one
+    /// match more than asked before cutting, so the total tells whether more are left.
+    async fn search_unhidden(
+        &self,
+        ignored: &Arc<Ignored>,
+        mode: Mode,
+        query: &str,
+        page_size: usize,
+    ) -> Option<Page> {
+        let mut size = page_size.saturating_add(1);
+        loop {
+            let page = self.page(mode, query, 0, size).await?;
+            let fetched = page.items.len();
+            let rules = ignored.clone();
+            let mut items = tokio::task::spawn_blocking(move || rules.without_hidden(page.items))
+                .await
+                .ok()??;
+            if items.len() > page_size || fetched >= page.total_matched || fetched < size {
+                let total_matched = items.len();
+                items.truncate(page_size);
+                return Some(Page {
+                    items,
+                    total_matched,
+                    total_files: page.total_files,
+                });
+            }
+            size = size.saturating_mul(4).min(page.total_matched);
         }
     }
 
@@ -1055,7 +1238,7 @@ impl Index {
             result
                 .entries
                 .iter()
-                .filter(|entry| !is_ignored_path(&ignored, &entry.path))
+                .filter(|entry| !is_ignored_path(&ignored.paths, &entry.path))
                 .cloned()
                 .collect(),
             result.link_paths.clone(),
@@ -1082,7 +1265,24 @@ impl Index {
         task.map(Result::ok).boxed().shared()
     }
 
+    /// The folders Node's fff would have indexed.
     async fn list_indexed_directories(&self) -> Vec<String> {
+        let directories = self.list_all_directories().await;
+        let ignored = self.ignored();
+        if !self.has_unindexed(&ignored).await {
+            return directories;
+        }
+        tokio::task::spawn_blocking(move || {
+            directories
+                .into_iter()
+                .filter(|directory| ignored.hides(directory, Kind::Directory) != Some(true))
+                .collect()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    async fn list_all_directories(&self) -> Vec<String> {
         let mut directories = Vec::new();
         let mut offset = 0;
         loop {
@@ -1209,9 +1409,14 @@ async fn reload_ignored_on_change(index: Weak<Index>) {
         let Some(current) = index.upgrade() else {
             return;
         };
-        let ignored = load_ignored_paths(&current.git, &current.cwd).await;
+        let ignored = Ignored::load(&current.git, &current.cwd).await;
+        let hides_folders = !ignored.in_repository;
         if let Ok(mut slot) = current.ignored.write() {
             *slot = Arc::new(ignored);
+        }
+        if hides_folders {
+            // A link scan since the change read the folders the old rules left.
+            current.watch.link_scan_stale.store(true, Ordering::SeqCst);
         }
         drop(current);
         // Changes during the reload leave a permit, so they are picked up after this pause.
@@ -1440,13 +1645,19 @@ async fn load_ignored_paths(git: &str, cwd: &str) -> HashSet<String> {
 /// `makeIgnoreFileDecider`: the nearest `.ignore` with a pattern matching the path decides.
 struct IgnoreFileDecider {
     cwd: String,
+    name: &'static str,
     files: HashMap<String, Option<IgnoreFile>>,
 }
 
 impl IgnoreFileDecider {
     fn new(cwd: &str) -> Self {
+        Self::named(cwd, ".ignore")
+    }
+
+    fn named(cwd: &str, name: &'static str) -> Self {
         IgnoreFileDecider {
             cwd: cwd.to_string(),
+            name,
             files: HashMap::new(),
         }
     }
@@ -1455,9 +1666,9 @@ impl IgnoreFileDecider {
         let segments: Vec<&str> = relative_path.split('/').collect();
         for ancestor in (0..segments.len()).rev() {
             let directory = segments[..ancestor].join("/");
-            let cwd = &self.cwd;
+            let (cwd, name) = (&self.cwd, self.name);
             let file = self.files.entry(directory.clone()).or_insert_with(|| {
-                read_text(&Path::new(&resolve(&[cwd, &directory])).join(".ignore"))
+                read_text(&Path::new(&resolve(&[cwd, &directory])).join(name))
                     .map(|contents| IgnoreFile::parse(&contents))
             });
             let relative = if directory.is_empty() {
@@ -1626,6 +1837,10 @@ async fn find_nested_worktree_files(
     .await
     .unwrap_or_default()
 }
+
+#[cfg(test)]
+#[path = "file_search/gitignore_tests.rs"]
+mod gitignore_tests;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic)]

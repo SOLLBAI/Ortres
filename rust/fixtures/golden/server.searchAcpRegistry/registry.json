@@ -1,0 +1,172 @@
+{
+  "version": "1.0.0",
+  "agents": [
+    {
+      "id": "other-agent",
+      "name": "Other Agent",
+      "version": "1.2.3",
+      "description": "An adapter for Codex workflows",
+      "distribution": {
+        "npx": {
+          "package": "other-agent@1.2.3"
+        }
+      }
+    },
+    {
+      "id": "codex-acp",
+      "name": "Codex",
+      "version": "1.2.3",
+      "description": "Example ACP agent",
+      "distribution": {
+        "npx": {
+          "package": "@example/codex-acp@1.2.3",
+          "args": ["--acp"],
+          "env": {
+            "MODE": "acp"
+          }
+        }
+      },
+      "authors": ["OpenAI", "Zed Industries"],
+      "license": "Apache-2.0",
+      "website": "https://example.test/codex",
+      "repository": "https://example.test/codex/source",
+      "icon": "https://example.test/codex.svg"
+    },
+    {
+      "id": "codex-mac",
+      "name": "Codex Mac",
+      "version": "1.2.3",
+      "description": "Example ACP agent",
+      "distribution": {
+        "binary": {
+          "darwin-aarch64": {
+            "archive": "https://example.test/darwin-aarch64.tar.gz",
+            "cmd": "./agent"
+          }
+        }
+      }
+    },
+    {
+      "id": "my-codex",
+      "name": "My Codex",
+      "version": "1.2.3",
+      "description": "Example ACP agent",
+      "distribution": {
+        "binary": {
+          "linux-x86_64": {
+            "archive": "https://example.test/linux-x86_64.tar.gz",
+            "cmd": "./agent"
+          },
+          "windows-x86_64": {
+            "archive": "https://example.test/windows-x86_64.tar.gz",
+            "cmd": "./agent"
+          },
+          "darwin-aarch64": {
+            "archive": "https://example.test/darwin-aarch64.tar.gz",
+            "cmd": "./agent"
+          }
+        }
+      }
+    },
+    {
+      "id": "both-ways",
+      "name": "Both Ways",
+      "version": "1.2.3",
+      "description": "Example ACP agent",
+      "distribution": {
+        "binary": {
+          "linux-x86_64": {
+            "archive": "https://example.test/linux-x86_64.tar.gz",
+            "cmd": "./agent"
+          }
+        },
+        "npx": {
+          "package": "both-ways@1.2.3"
+        }
+      }
+    },
+    {
+      "id": "python-agent",
+      "name": "Python Agent",
+      "version": "1.2.3",
+      "description": "Example ACP agent",
+      "distribution": {
+        "uvx": {
+          "package": "python-agent==1.2.3"
+        }
+      },
+      "authors": ["Codex Friends"]
+    },
+    {
+      "id": "verified",
+      "name": "Verified",
+      "version": "1.2.3",
+      "description": "Example ACP agent",
+      "distribution": {
+        "binary": {
+          "linux-x86_64": {
+            "archive": "https://example.test/v.tar.gz",
+            "cmd": "./v",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      }
+    },
+    {
+      "id": "viet-agent",
+      "name": "Trợ lý Việt",
+      "version": "1.2.3",
+      "description": "Tiếng Việt 🚀",
+      "distribution": {
+        "npx": {
+          "package": "viet-agent@1.2.3"
+        }
+      }
+    },
+    {
+      "id": "unpinned",
+      "name": "Unpinned",
+      "version": "1.2.3",
+      "description": "Example ACP agent",
+      "distribution": {
+        "npx": {
+          "package": "unpinned@latest"
+        }
+      }
+    },
+    {
+      "id": "parent-version",
+      "name": "Parent",
+      "version": "..",
+      "description": "Example ACP agent",
+      "distribution": {
+        "binary": {
+          "linux-x86_64": {
+            "archive": "https://example.test/linux-x86_64.tar.gz",
+            "cmd": "./agent"
+          }
+        }
+      }
+    },
+    {
+      "id": "blank-name",
+      "name": "  ",
+      "version": "1.2.3",
+      "description": "Example ACP agent",
+      "distribution": {
+        "binary": {
+          "linux-x86_64": {
+            "archive": "https://example.test/linux-x86_64.tar.gz",
+            "cmd": "./agent"
+          }
+        }
+      }
+    },
+    {
+      "id": "no-distribution",
+      "name": "None",
+      "version": "1.0.0",
+      "description": "x"
+    }
+  ]
+}

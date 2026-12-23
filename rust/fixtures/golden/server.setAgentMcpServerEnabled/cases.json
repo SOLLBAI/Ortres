@@ -1,0 +1,32 @@
+[
+  {
+    "name": "disable",
+    "method": "server.setAgentMcpServerEnabled",
+    "payload": {
+      "name": "files",
+      "enabled": false,
+      "projectRoots": [
+        {
+          "path": "<root>/project",
+          "title": "Client title"
+        }
+      ]
+    }
+  },
+  {
+    "name": "enable",
+    "method": "server.setAgentMcpServerEnabled",
+    "payload": {
+      "name": "Search",
+      "enabled": true
+    }
+  },
+  {
+    "name": "other-letter-case",
+    "method": "server.setAgentMcpServerEnabled",
+    "payload": {
+      "name": "search",
+      "enabled": true
+    }
+  }
+]

@@ -13,6 +13,12 @@ use serde_json::Value;
 
 use super::labels::{self, Line};
 use super::markdown::{split, with_line_breaks};
+use super::subagents::{Agent, AgentGroup};
+use super::tool_activity::text;
+use super::tool_detail;
+use super::tool_draw::StepRow;
+use super::tool_groups::{Group, Scene, Step, entry_key};
+use super::tool_labels::{self, Tool};
 use crate::i18n::{I18n, msg};
 use crate::views::clock::duration;
 
@@ -48,6 +54,12 @@ pub enum RowKind {
         fold: Fold,
         label: String,
     },
+    /// Stands for steps of work that follow each other; a click opens it.
+    Group(Group),
+    Step(Box<StepRow>),
+    /// Stands for subagents that started together; a click opens it.
+    Agents(AgentGroup),
+    Agent(Box<Agent>),
 }
 
 #[derive(Clone, Debug)]
@@ -95,14 +107,20 @@ impl TimelineRow {
 struct Source {
     items: Arc<Vec<VisibleRow>>,
     /// The other parts of the thread that decide what shows.
-    parts: [Table; 5],
+    parts: [Table; 6],
     thread: Option<Row>,
     visibility: ToolCallVisibility,
     language: String,
+    workspace: Option<String>,
 }
 
 impl Source {
-    fn of(projection: &ThreadProjection, visibility: ToolCallVisibility, i18n: &I18n) -> Self {
+    fn of(
+        projection: &ThreadProjection,
+        visibility: ToolCallVisibility,
+        workspace: Option<&str>,
+        i18n: &I18n,
+    ) -> Self {
         Self {
             items: Arc::clone(&projection.visible_turn_items),
             parts: [
@@ -111,11 +129,13 @@ impl Source {
                 &projection.nodes,
                 &projection.provider_turns,
                 &projection.runtime_requests,
+                &projection.subagents,
             ]
             .map(Arc::clone),
             thread: Some(projection.thread.clone()),
             visibility,
             language: i18n.locale().to_owned(),
+            workspace: workspace.map(str::to_owned),
         }
     }
 
@@ -123,6 +143,7 @@ impl Source {
         &self,
         projection: &ThreadProjection,
         visibility: ToolCallVisibility,
+        workspace: Option<&str>,
         i18n: &I18n,
     ) -> bool {
         let parts = [
@@ -131,6 +152,7 @@ impl Source {
             &projection.nodes,
             &projection.provider_turns,
             &projection.runtime_requests,
+            &projection.subagents,
         ];
         Arc::ptr_eq(&self.items, &projection.visible_turn_items)
             && self
@@ -144,6 +166,7 @@ impl Source {
                 .is_some_and(|held| held.is(&projection.thread))
             && self.visibility == visibility
             && self.language == i18n.locale()
+            && self.workspace.as_deref() == workspace
     }
 }
 
@@ -151,7 +174,13 @@ impl Source {
 pub struct Rows {
     source: Source,
     entries: Vec<Entry>,
+    /// What each entry says as a step of work, read once.
+    tools: Vec<Option<Tool>>,
     states: Vec<EntryState>,
+    steps: Vec<Step>,
+    /// The threads the server has, for the titles of those that steps read.
+    threads: Option<Table>,
+    titles: HashMap<String, String>,
     pub items: Vec<TimelineRow>,
     /// The end in `items` of each source row; hidden ones have no rows.
     ends: Vec<usize>,
@@ -204,22 +233,60 @@ impl Rows {
         start..self.ends[index]
     }
 
+    /// Follows the titles of other threads, to be called before [`Self::sync`].
+    pub fn follow_threads(&mut self, threads: Option<&Table>) {
+        let is_same = match (&self.threads, threads) {
+            (Some(held), Some(next)) => Arc::ptr_eq(held, next),
+            (held, next) => held.is_none() && next.is_none(),
+        };
+        if !is_same {
+            self.threads = threads.cloned();
+            self.stale |= self.read_titles();
+        }
+    }
+
+    /// `threadReadTargetTitle`. Returns whether a title changed.
+    fn read_titles(&mut self) -> bool {
+        let tools = self.tools.iter().flatten();
+        let read: HashSet<&str> = tools.filter_map(|tool| tool.reads.as_deref()).collect();
+        let titles = if read.is_empty() {
+            HashMap::new()
+        } else {
+            let threads = self.threads.iter().flat_map(|threads| threads.iter());
+            let is_gone =
+                |thread: &Row, key: &str| thread.get(key).is_some_and(|value| !value.is_null());
+            threads
+                .filter(|thread| read.contains(thread.id()))
+                .filter(|thread| !is_gone(thread, "archivedAt") && !is_gone(thread, "deletedAt"))
+                .filter_map(|thread| {
+                    let title = text(thread.get("title"))?;
+                    Some((thread.id().to_owned(), title.to_owned()))
+                })
+                .collect()
+        };
+        let changed = titles != self.titles;
+        self.titles = titles;
+        changed
+    }
+
     /// Follows the thread. Returns whether anything changed.
     pub fn sync(
         &mut self,
         projection: &ThreadProjection,
         visibility: ToolCallVisibility,
+        workspace: Option<&str>,
         i18n: &I18n,
     ) -> bool {
-        if !self.stale && self.source.is(projection, visibility, i18n) {
+        if !self.stale && self.source.is(projection, visibility, workspace, i18n) {
             return false;
         }
         self.stale = false;
         self.follow_activity(Activity::read(projection));
-        let previous =
-            std::mem::replace(&mut self.source, Source::of(projection, visibility, i18n));
+        let source = Source::of(projection, visibility, workspace, i18n);
+        let previous = std::mem::replace(&mut self.source, source);
         let next = &projection.visible_turn_items;
-        let same_language = previous.language == self.source.language;
+        let same_words = previous.language == self.source.language
+            && previous.workspace == self.source.workspace;
         let previous = previous.items;
         let is_same = |before: &VisibleRow, after: &VisibleRow| {
             before.item.is(&after.item) && before.source_item_id == after.source_item_id
@@ -229,6 +296,16 @@ impl Rows {
             .zip(next.iter())
             .take_while(|(before, after)| is_same(before, after))
             .count();
+        let mut old_tools = self.tools.split_off(kept_entries);
+        let read_tool = |row: &VisibleRow, entry: &Entry| {
+            let is_message = entry.sent_message().is_some();
+            (!is_message).then(|| tool_labels::read(&row.item, workspace, i18n))?
+        };
+        if !same_words {
+            for (index, tool) in self.tools.iter_mut().enumerate() {
+                *tool = read_tool(&next[index], &self.entries[index]);
+            }
+        }
         let mut held_at: HashMap<&str, usize> = (kept_entries..previous.len())
             .map(|index| (&*previous[index].source_item_id, index))
             .collect();
@@ -245,18 +322,38 @@ impl Rows {
             let origin = held_at
                 .remove(&*row.source_item_id)
                 .map(|index| (index, is_same(&previous[index], row)));
-            let entry = origin
+            let held = origin
                 .filter(|(_, is_same)| *is_same)
-                .and_then(|(index, _)| old_entries[index - kept_entries].take());
-            self.entries.push(entry.unwrap_or_else(|| Entry::read(row)));
+                .map(|(index, _)| index - kept_entries);
+            let entry = held.and_then(|index| old_entries[index].take());
+            let entry = entry.unwrap_or_else(|| Entry::read(row));
+            self.tools.push(match held.filter(|_| same_words) {
+                Some(index) => old_tools[index].take(),
+                None => read_tool(row, &entry),
+            });
+            self.entries.push(entry);
             origins.push(origin);
         }
+        self.read_titles();
         let states = entry_states(&self.entries, projection, visibility, &self.expanded);
+        let scene = Scene::new(
+            projection,
+            &states,
+            &self.tools,
+            &self.activity,
+            &self.expanded,
+            &self.titles,
+        );
+        let steps = scene.steps(i18n);
         let old_states = std::mem::replace(&mut self.states, states);
+        let old_steps = std::mem::replace(&mut self.steps, steps);
+        let shows_alike = |before: usize, after: usize| {
+            old_states[before] == self.states[after] && old_steps[before] == self.steps[after]
+        };
 
-        let kept = if same_language {
+        let kept = if same_words {
             (0..kept_entries)
-                .take_while(|index| old_states[*index] == self.states[*index])
+                .take_while(|index| shows_alike(*index, *index))
                 .count()
         } else {
             0
@@ -278,21 +375,21 @@ impl Rows {
         for index in kept..next.len() {
             let origin = origins[index];
             let span = origin.map_or(0..0, |(at, _)| spans[at - kept].clone());
-            let is_same = same_language
-                && origin
-                    .is_some_and(|(at, is_same)| is_same && old_states[at] == self.states[index]);
+            let is_same =
+                same_words && origin.is_some_and(|(at, is_same)| is_same && shows_alike(at, index));
             if is_same {
                 self.items
                     .extend(tail[span].iter_mut().filter_map(Option::take));
             } else {
                 let start = self.items.len();
-                build(
-                    &next[index],
-                    &self.entries[index],
-                    &self.states[index],
-                    i18n,
-                    &mut self.items,
-                );
+                let shown = Shown {
+                    row: &next[index],
+                    entry: &self.entries[index],
+                    state: &self.states[index],
+                    tool: self.tools[index].as_ref(),
+                    step: &self.steps[index],
+                };
+                build(&shown, workspace, i18n, &mut self.items);
                 for built in &mut self.items[start..] {
                     let held = tail[span.clone()]
                         .iter()
@@ -329,7 +426,25 @@ fn author(item: &Row, i18n: &I18n) -> Option<String> {
     }
 }
 
-/// A fold's header. Its key names the fold: the row it stands before can change.
+/// A header, named by what it opens: the row it stands before can change.
+fn headed(key: &str, item: &Row, kind: RowKind) -> TimelineRow {
+    TimelineRow {
+        key: RowKey {
+            item: key.into(),
+            part: 0,
+        },
+        item: item.clone(),
+        kind,
+        range: 0..0,
+        first: true,
+        last: true,
+        time: None,
+        height: ESTIMATED_LINE_HEIGHT,
+        measured: false,
+        bubble: None,
+    }
+}
+
 fn header(fold: &Fold, item: &Row, i18n: &I18n) -> TimelineRow {
     let timed = |with: &str, without: &str, ms: Option<i64>| match ms {
         Some(ms) => i18n.with(with, &[("duration", &duration(ms, i18n))]),
@@ -345,33 +460,62 @@ fn header(fold: &Fold, item: &Row, i18n: &I18n) -> TimelineRow {
         FoldLabel::Continued(ms) => timed(msg("Continued for {duration}"), msg("Continued"), ms),
         FoldLabel::Superseded => i18n.t("Superseded attempt"),
     };
-    TimelineRow {
-        key: RowKey {
-            item: format!("fold:{}", fold.key).into(),
-            part: 0,
-        },
-        item: item.clone(),
-        kind: RowKind::Fold {
-            fold: fold.clone(),
-            label,
-        },
-        range: 0..0,
-        first: true,
-        last: true,
-        time: None,
-        height: ESTIMATED_LINE_HEIGHT,
-        measured: false,
-        bubble: None,
+    let kind = RowKind::Fold {
+        fold: fold.clone(),
+        label,
+    };
+    headed(&format!("fold:{}", fold.key), item, kind)
+}
+
+/// One entry and all that decides its rows.
+struct Shown<'a> {
+    row: &'a VisibleRow,
+    entry: &'a Entry,
+    state: &'a EntryState,
+    tool: Option<&'a Tool>,
+    step: &'a Step,
+}
+
+impl Shown<'_> {
+    fn step_row(&self, tool: &Tool, workspace: Option<&str>, i18n: &I18n) -> StepRow {
+        let VisibleRow {
+            item,
+            source_item_id,
+            source_thread_id,
+            ..
+        } = self.row;
+        let expands = tool_detail::has_detail(item, tool);
+        let is_open = expands && (self.step.open || self.step.bare);
+        let body = is_open.then(|| tool_detail::blocks(item, tool, workspace, i18n).into());
+        let fetch = || tool_detail::fetch(source_thread_id, source_item_id, item);
+        StepRow {
+            key: entry_key(source_item_id),
+            icon: tool.icon,
+            label: match &self.step.title {
+                Some(title) => tool_labels::titled(item, title, i18n),
+                None if self.step.alone => tool.alone.clone(),
+                None => tool.label.clone(),
+            },
+            detail: tool.detail.clone(),
+            failed: tool.failed,
+            nested: tool.groups && !self.step.alone,
+            bare: is_open && self.step.bare,
+            expands,
+            fetch: is_open.then(fetch).flatten(),
+            body,
+            thread: tool.opens.clone(),
+        }
     }
 }
 
-fn build(
-    row: &VisibleRow,
-    entry: &Entry,
-    state: &EntryState,
-    i18n: &I18n,
-    out: &mut Vec<TimelineRow>,
-) {
+fn build(shown: &Shown<'_>, workspace: Option<&str>, i18n: &I18n, out: &mut Vec<TimelineRow>) {
+    let Shown {
+        row,
+        entry,
+        state,
+        tool,
+        step,
+    } = *shown;
     let item = &row.item;
     let headers = [&state.turn_fold, &state.attempt_fold];
     out.extend(
@@ -380,7 +524,13 @@ fn build(
             .flatten()
             .map(|fold| header(fold, item, i18n)),
     );
-    if state.hidden {
+    if let Some(group) = &step.group {
+        out.push(headed(&group.key, item, RowKind::Group(group.clone())));
+    }
+    if let Some(agents) = &step.agents {
+        out.push(headed(&agents.key, item, RowKind::Agents(agents.clone())));
+    }
+    if state.hidden || step.hidden {
         return;
     }
     let start = out.len();
@@ -431,8 +581,14 @@ fn build(
             }
         }
         _ => {
-            let line = RowKind::Line(labels::line(item, i18n));
-            push(line, 0..0, ESTIMATED_LINE_HEIGHT);
+            let kind = if let Some(agent) = &step.agent {
+                RowKind::Agent(Box::new(agent.clone()))
+            } else if let Some(tool) = tool {
+                RowKind::Step(Box::new(shown.step_row(tool, workspace, i18n)))
+            } else {
+                RowKind::Line(labels::line(item, i18n))
+            };
+            push(kind, 0..0, ESTIMATED_LINE_HEIGHT);
         }
     }
     let count = item

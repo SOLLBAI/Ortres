@@ -526,6 +526,14 @@ export type AcpRegistryInspection =
       readonly documentationUrl?: string;
     };
 
+/** What ortresd cannot know of this host when it answers a search itself. */
+export interface AcpRegistrySearchHost {
+  readonly platform: NodeJS.Platform;
+  readonly architecture: string;
+  /** Of npm and uv, those on this server's PATH. */
+  readonly packageManagers: ReadonlyArray<string>;
+}
+
 export class AcpRegistryCatalog extends Context.Service<
   AcpRegistryCatalog,
   {
@@ -547,6 +555,18 @@ export class AcpRegistryCatalog extends Context.Service<
     readonly uninstallManagedBinary: (
       input: AcpRegistryManagedBinaryUninstallInput,
     ) => Effect.Effect<AcpRegistryManagedBinaryUninstallResult, AcpRegistryError>;
+    /** `reloadIndex`: ortresd just downloaded the index into the cache file. */
+    readonly searchHost: (input: {
+      readonly reloadIndex: boolean;
+    }) => Effect.Effect<AcpRegistrySearchHost>;
+    /**
+     * Runs `remove` while the agent can be neither prepared, launched nor newly referenced.
+     * `None`, without running it, when an instance uses the agent or a client just prepared it.
+     */
+    readonly whileUninstallable: <A>(
+      agentId: string,
+      remove: (safeAgentId: string) => Effect.Effect<A, AcpRegistryError>,
+    ) => Effect.Effect<Option.Option<A>, AcpRegistryError>;
   }
 >()("@ortres/provider-acp-registry/server/AcpRegistrySupport/AcpRegistryCatalog") {}
 
@@ -1824,6 +1844,28 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  const searchHost: AcpRegistryCatalog["Service"]["searchHost"] = Effect.fn(
+    "AcpRegistryCatalog.searchHost",
+  )(function* ({ reloadIndex }) {
+    if (reloadIndex) {
+      yield* registrySemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const cached = yield* readCachedRegistry;
+          if (Option.isNone(cached)) return;
+          yield* Ref.set(registryRef, cached.value);
+          yield* Ref.set(registryFetchedAtMs, undefined);
+        }),
+      );
+    }
+    const packageManagers = yield* Effect.filter(["npm", "uv"], (manager) =>
+      Effect.map(
+        resolveExecutable(manager, hostEnvironment),
+        (executable) => executable !== undefined,
+      ),
+    );
+    return { platform, architecture, packageManagers };
+  });
+
   const prepare: AcpRegistryCatalog["Service"]["prepare"] = Effect.fn("AcpRegistryCatalog.prepare")(
     function* (input) {
       const registry = yield* refreshRegistry();
@@ -2183,12 +2225,15 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
-  const uninstallManagedBinary: AcpRegistryCatalog["Service"]["uninstallManagedBinary"] = (input) =>
+  const whileUninstallable: AcpRegistryCatalog["Service"]["whileUninstallable"] = (
+    agentId,
+    remove,
+  ) =>
     hostSettings
       .withSnapshot((settings) =>
-        withInstallPermit(input.agentId)(
+        withInstallPermit(agentId)(
           Effect.gen(function* () {
-            const safeAgentId = yield* decodeBoundedAgentId(input.agentId).pipe(
+            const safeAgentId = yield* decodeBoundedAgentId(agentId).pipe(
               Effect.mapError(
                 (cause) =>
                   new AcpRegistryError({
@@ -2215,52 +2260,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             });
             if (isReferenced) {
               yield* consumePreparedBinaryReservation(safeAgentId);
-              return { agentId: safeAgentId, removed: false };
+              return Option.none();
             }
-            if (yield* hasPreparedBinaryReservation(safeAgentId)) {
-              return { agentId: safeAgentId, removed: false };
-            }
-            const agentRoot = path.join(installsDirectory, safeAgentId);
-            const existed = yield* fileSystem.exists(agentRoot).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new AcpRegistryError({
-                    reason: "install_failed",
-                    detail: `Could not inspect the managed binary cache for ACP Registry agent ${safeAgentId}.`,
-                    cause,
-                  }),
-              ),
-            );
-            if (!existed) return { agentId: safeAgentId, removed: false };
-
-            let removed = false;
-            yield* Effect.gen(function* () {
-              for (const version of yield* fileSystem.readDirectory(agentRoot)) {
-                const versionRoot = path.join(agentRoot, version);
-                for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
-                  if (!/^(?:darwin|linux|windows)-(?:aarch64|x86_64)$/u.test(entry)) continue;
-                  yield* fileSystem.remove(path.join(versionRoot, entry), {
-                    recursive: true,
-                    force: true,
-                  });
-                  removed = true;
-                }
-                if ((yield* fileSystem.readDirectory(versionRoot)).length === 0)
-                  yield* fileSystem.remove(versionRoot, { recursive: true });
-              }
-              if ((yield* fileSystem.readDirectory(agentRoot)).length === 0)
-                yield* fileSystem.remove(agentRoot, { recursive: true });
-            }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new AcpRegistryError({
-                    reason: "install_failed",
-                    detail: `Could not remove managed binaries for ACP Registry agent ${safeAgentId}.`,
-                    cause,
-                  }),
-              ),
-            );
-            return { agentId: safeAgentId, removed };
+            if (yield* hasPreparedBinaryReservation(safeAgentId)) return Option.none();
+            return Option.some(yield* remove(safeAgentId));
           }),
         ),
       )
@@ -2276,11 +2279,64 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         }),
       );
 
+  const removeManagedBinaries = Effect.fn("AcpRegistryCatalog.removeManagedBinaries")(function* (
+    safeAgentId: string,
+  ) {
+    const agentRoot = path.join(installsDirectory, safeAgentId);
+    const existed = yield* fileSystem.exists(agentRoot).pipe(
+      Effect.mapError(
+        (cause) =>
+          new AcpRegistryError({
+            reason: "install_failed",
+            detail: `Could not inspect the managed binary cache for ACP Registry agent ${safeAgentId}.`,
+            cause,
+          }),
+      ),
+    );
+    if (!existed) return { agentId: safeAgentId, removed: false };
+
+    let removed = false;
+    yield* Effect.gen(function* () {
+      for (const version of yield* fileSystem.readDirectory(agentRoot)) {
+        const versionRoot = path.join(agentRoot, version);
+        for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
+          if (!/^(?:darwin|linux|windows)-(?:aarch64|x86_64)$/u.test(entry)) continue;
+          yield* fileSystem.remove(path.join(versionRoot, entry), {
+            recursive: true,
+            force: true,
+          });
+          removed = true;
+        }
+        if ((yield* fileSystem.readDirectory(versionRoot)).length === 0)
+          yield* fileSystem.remove(versionRoot, { recursive: true });
+      }
+      if ((yield* fileSystem.readDirectory(agentRoot)).length === 0)
+        yield* fileSystem.remove(agentRoot, { recursive: true });
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new AcpRegistryError({
+            reason: "install_failed",
+            detail: `Could not remove managed binaries for ACP Registry agent ${safeAgentId}.`,
+            cause,
+          }),
+      ),
+    );
+    return { agentId: safeAgentId, removed };
+  });
+
+  const uninstallManagedBinary: AcpRegistryCatalog["Service"]["uninstallManagedBinary"] = (input) =>
+    whileUninstallable(input.agentId, removeManagedBinaries).pipe(
+      Effect.map(Option.getOrElse(() => ({ agentId: input.agentId, removed: false }))),
+    );
+
   return AcpRegistryCatalog.of({
     search,
     prepare,
     inspect,
     resolve,
     uninstallManagedBinary,
+    searchHost,
+    whileUninstallable,
   });
 });

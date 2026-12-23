@@ -6,6 +6,7 @@ use ortres_client::composer_dispatch::{
 };
 use ortres_client::composer_pull_requests::PullRequest;
 use ortres_client::store::{Row, ThreadProjection};
+use ortres_client::thread_requests::{PendingThreadRequests, pending_thread_requests};
 use ortres_client::thread_workflows::{
     ThreadQueue, active_run, activity_run, attachments, is_active_run, provider_session,
     run_status, session_steers, turn_supports,
@@ -29,6 +30,7 @@ pub struct ThreadInfo {
     /// The provider is waiting for the user to approve something or to answer.
     pub request_pending: bool,
     pub question_pending: bool,
+    pub requests: PendingThreadRequests,
     pub has_messages: bool,
     /// `hasCompactableConversation`
     pub compactable: bool,
@@ -109,6 +111,7 @@ impl ThreadInfo {
                 .collect(),
             request_pending: pending(&[]),
             question_pending: pending(&["user_input"]),
+            requests: pending_thread_requests(projection),
             has_messages: has_more_history || !projection.messages.is_empty(),
             compactable: has_more_history
                 || messages.any(|item| {

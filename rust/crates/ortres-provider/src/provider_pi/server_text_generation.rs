@@ -224,7 +224,7 @@ pub async fn run_pi_text_generation_once(
         }
     };
     // Only T3's gateway-only extension loads; user extensions stay off.
-    let background = gateway_source.for_background().await;
+    let (background, _lease) = gateway_source.for_background().await.unzip();
     let launch = build_pi_rpc_launch(&BuildPiRpcLaunchInput {
         launch_args: resolved,
         environment: environment.clone(),
@@ -502,5 +502,192 @@ mod tests {
         assert_eq!(model_selection_thinking(&blank), None);
         assert!(is_pi_thinking_level("low"));
         assert!(!is_pi_thinking_level("bogus"));
+    }
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::provider_core::server_inference_gateway::{
+        CredentialLease, InferenceGatewayAccess, ManagedInferenceServer, ManagedServerCredential,
+    };
+    use crate::server_gateway::make_pi_gateway_source;
+    use crate::server_mcp_session::InferenceGatewayCredential;
+    use crate::server_rpc::{PiRpcSpawnOptions, host_platform, make_pi_rpc_connection};
+    use tokio::sync::mpsc;
+
+    struct Borrowed {
+        source: Arc<dyn PiGatewaySourceTrait>,
+        revoked: Arc<AtomicUsize>,
+        revocations: mpsc::UnboundedReceiver<()>,
+        _cache: tempfile::TempDir,
+    }
+
+    fn borrowed() -> Borrowed {
+        let cache = tempfile::tempdir().expect("tempdir");
+        let revoked = Arc::new(AtomicUsize::new(0));
+        let (sender, revocations) = mpsc::unbounded_channel();
+        let counter = Arc::clone(&revoked);
+        let access = InferenceGatewayAccess {
+            resolve: |_, _| None,
+            managed_server: |_, _| None,
+            background_credential: Arc::new(move |_, _| {
+                let counter = Arc::clone(&counter);
+                let sender = sender.clone();
+                Box::pin(async move {
+                    let held = ManagedServerCredential {
+                        server: ManagedInferenceServer {
+                            server_id: "rtx".to_string(),
+                            display_name: "rtx".to_string(),
+                            models: Vec::new(),
+                        },
+                        credential: InferenceGatewayCredential {
+                            server_id: "rtx".to_string(),
+                            base_url: "http://127.0.0.1:43123/inference/rtx/v1".to_string(),
+                            token: "gateway-secret".to_string(),
+                        },
+                    };
+                    let lease = CredentialLease::new(move || {
+                        Box::pin(async move {
+                            counter.fetch_add(1, Ordering::SeqCst);
+                            let _ = sender.send(());
+                        })
+                    });
+                    Some((held, lease))
+                })
+            }),
+            instance_credential: |_, _| None,
+            attribute_sessions: |_, _| {},
+        };
+        Borrowed {
+            source: make_pi_gateway_source("pi", &cache.path().to_string_lossy(), Some(access)),
+            revoked,
+            revocations,
+            _cache: cache,
+        }
+    }
+
+    fn deps(make_connection: MakeConnectionFn, revoked: &Arc<AtomicUsize>) -> PiTextGenerationDeps {
+        let revoked = Arc::clone(revoked);
+        PiTextGenerationDeps {
+            make_connection,
+            probe_version: version_probe_with_timeout(),
+            compatibility: Arc::new(|_: &str, _: &str| None),
+            decode_reply: Arc::new(move |_, text| {
+                let text = text.to_string();
+                // The credential is still valid while the reply is being handled.
+                let held = revoked.load(Ordering::SeqCst) == 0;
+                Box::pin(async move { Ok(json!({"text": text, "held": held})) })
+            }),
+        }
+    }
+
+    fn request() -> PiTextGenerationRequest {
+        PiTextGenerationRequest {
+            operation: "generateThreadTitle".to_string(),
+            cwd: ".".to_string(),
+            prompt: "Title".to_string(),
+            model: "default".to_string(),
+            thinking: None,
+            investigate: false,
+        }
+    }
+
+    async fn run(
+        deps: &PiTextGenerationDeps,
+        source: &Arc<dyn PiGatewaySourceTrait>,
+    ) -> Result<Value, TextGenerationError> {
+        run_pi_text_generation(
+            deps,
+            source,
+            &PiSettings::default(),
+            &HashMap::new(),
+            &PI_FLAVOR,
+            &request(),
+        )
+        .await
+    }
+
+    /// A shell script that answers the two requests of one generation.
+    fn scripted_pi(directory: &std::path::Path) -> PiRpcSpawnOptions {
+        let prompted = r#"{"type":"response","id":"t3-0","success":true}"#;
+        let settled = r#"{"type":"agent_settled"}"#;
+        let answered = r#"{"type":"response","id":"t3-1","success":true,"data":{"text":"ok"}}"#;
+        let (command, args) = if cfg!(windows) {
+            let script = directory.join("pi.cmd");
+            std::fs::write(
+                &script,
+                format!(
+                    "@echo off\r\nset /p a=\r\necho {prompted}\r\necho {settled}\r\nset /p b=\r\necho {answered}\r\n"
+                ),
+            )
+            .expect("script");
+            let script = script.to_string_lossy().into_owned();
+            ("cmd", vec!["/d".to_string(), "/c".to_string(), script])
+        } else {
+            let script =
+                format!("read a; echo '{prompted}'; echo '{settled}'; read b; echo '{answered}'");
+            ("sh", vec!["-c".to_string(), script])
+        };
+        PiRpcSpawnOptions {
+            command: command.to_string(),
+            args,
+            cwd: None,
+            env: std::env::vars().collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn background_credential_is_revoked_after_success() {
+        let mut borrowed = borrowed();
+        let directory = tempfile::tempdir().expect("tempdir");
+        let options = scripted_pi(directory.path());
+        let make_connection: MakeConnectionFn = Arc::new(move |_, _, _, _| {
+            let options = options.clone();
+            Box::pin(async move {
+                let resolve: crate::server_rpc::ResolveSpawnCommandFn =
+                    Arc::new(|command, args, _| {
+                        Ok(crate::server_rpc::ResolvedSpawnCommand { command, args })
+                    });
+                make_pi_rpc_connection(&resolve, &options, host_platform())
+                    .await
+                    .map(Arc::new)
+            })
+        });
+        let reply = run(&deps(make_connection, &borrowed.revoked), &borrowed.source)
+            .await
+            .expect("reply");
+        assert_eq!(reply, json!({"text": "ok", "held": true}));
+        borrowed.revocations.recv().await.expect("revoked");
+        assert_eq!(borrowed.revoked.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn background_credential_is_revoked_after_an_error() {
+        let mut borrowed = borrowed();
+        let make_connection: MakeConnectionFn =
+            Arc::new(|_, _, _, _| Box::pin(async { Err(PiRpcError::new("spawn")) }));
+        let error = run(&deps(make_connection, &borrowed.revoked), &borrowed.source)
+            .await
+            .expect_err("spawn failure");
+        assert_eq!(error.detail, "Pi text generation failed.");
+        borrowed.revocations.recv().await.expect("revoked");
+        assert_eq!(borrowed.revoked.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn background_credential_is_revoked_on_cancellation() {
+        let mut borrowed = borrowed();
+        let (started, mut waiting) = mpsc::unbounded_channel();
+        let make_connection: MakeConnectionFn = Arc::new(move |_, _, _, _| {
+            let _ = started.send(());
+            Box::pin(std::future::pending())
+        });
+        let deps = deps(make_connection, &borrowed.revoked);
+        let source = Arc::clone(&borrowed.source);
+        let task = tokio::spawn(async move { run(&deps, &source).await });
+        waiting.recv().await.expect("started");
+        assert_eq!(borrowed.revoked.load(Ordering::SeqCst), 0);
+        task.abort();
+        borrowed.revocations.recv().await.expect("revoked");
+        assert_eq!(borrowed.revoked.load(Ordering::SeqCst), 1);
     }
 }

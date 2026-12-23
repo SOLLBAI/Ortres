@@ -25,6 +25,7 @@ use sha2::{Digest, Sha256};
 use super::{
     ACP_REGISTRY_URL, AcpRegistryAgent, AcpRegistryError, MAX_REGISTRY_BYTES, decode_json,
     decode_registry_agent, decode_registry_index_envelope, https_url,
+    normalize_registry_command_path,
 };
 
 /// `AcpRegistryErrorReason` literals used by this slice (part 1 keeps `reason` as the wire string).
@@ -123,16 +124,6 @@ pub fn archive_file_name(kind: ArchiveKind) -> &'static str {
     }
 }
 
-pub fn compare_text(left: &str, right: &str) -> i64 {
-    if left < right {
-        -1
-    } else if left > right {
-        1
-    } else {
-        0
-    }
-}
-
 /// `searchRank` (lines 641–659).
 pub fn search_rank(agent: &AcpRegistryAgent, query: &str) -> Option<i64> {
     let normalized = query.trim().to_lowercase();
@@ -196,33 +187,6 @@ pub struct AcpRegistryCatalogOptions {
 pub struct AcpRegistryIndex {
     pub version: String,
     pub agents: Vec<AcpRegistryAgent>,
-}
-
-/// copied from part 2 (`normalizeRegistryCommandPath`, lines 592-604).
-pub fn normalize_registry_command_path(command: &str) -> Option<Vec<String>> {
-    let trimmed = command.trim();
-    let normalized = trimmed.replace('\\', "/");
-    let normalized = normalized
-        .strip_prefix("./")
-        .map(str::to_string)
-        .unwrap_or(normalized);
-    let segments: Vec<String> = normalized
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_string)
-        .collect();
-    if segments.is_empty()
-        || normalized.starts_with('/')
-        || (normalized.len() >= 2
-            && normalized.as_bytes()[0].is_ascii_alphabetic()
-            && normalized.as_bytes()[1] == b':')
-        || segments
-            .iter()
-            .any(|segment| segment == "." || segment == "..")
-    {
-        return None;
-    }
-    Some(segments)
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -903,6 +867,8 @@ fn encode_uri_component(value: &str) -> String {
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::provider_acp_registry::server_acp_registry_support::compare_text;
+    use std::cmp::Ordering;
 
     // TS: validateArchiveEntries / archiveKind / searchRank branches (part-3 slice)
     #[test]
@@ -933,9 +899,9 @@ mod tests {
         assert_eq!(archive_file_name(ArchiveKind::TarBz2), "agent.tar.bz2");
         assert_eq!(archive_file_name(ArchiveKind::Zip), "agent.zip");
         assert_eq!(archive_file_name(ArchiveKind::Raw), "agent.bin");
-        assert_eq!(compare_text("a", "b"), -1);
-        assert_eq!(compare_text("b", "a"), 1);
-        assert_eq!(compare_text("a", "a"), 0);
+        assert_eq!(compare_text("a", "b"), Ordering::Less);
+        assert_eq!(compare_text("b", "a"), Ordering::Greater);
+        assert_eq!(compare_text("a", "a"), Ordering::Equal);
     }
 
     fn rank_agent(id: &str, name: &str) -> AcpRegistryAgent {

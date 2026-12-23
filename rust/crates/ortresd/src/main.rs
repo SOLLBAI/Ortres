@@ -1,3 +1,4 @@
+mod acp_registry_catalog;
 mod peer {
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
@@ -180,6 +181,7 @@ mod forge {
         pub mod server_git_hub_http_client;
         pub mod server_git_hub_issue_json;
         pub mod server_git_hub_issue_templates;
+        pub mod server_git_hub_media_fetch;
         pub mod server_git_hub_pull_requests;
         #[path = "server_git_hub_quota.rs"]
         pub mod server_git_hub_quota;
@@ -532,6 +534,7 @@ mod server_environment_machine;
 mod stale_while_revalidate;
 mod agent_assets {
     pub mod agent_assets_scanner;
+    pub mod rpc;
     pub mod skill_library;
 }
 #[path = "utils/subscribe_before_snapshot.rs"]
@@ -842,7 +845,12 @@ async fn serve(
         }),
         marketplace: Arc::new(listen.marketplace.clone()),
         search_indexes: Arc::default(),
+        content_indexes: Arc::default(),
         vcs,
+        diff_previews: Arc::default(),
+        acp_registry: Arc::new(acp_registry_catalog::AcpRegistryCatalog::new(
+            std::path::Path::new(&listen.state_dir),
+        )),
         lifecycle: prepared.lifecycle.clone(),
         tables: prepared.tables.clone(),
     });

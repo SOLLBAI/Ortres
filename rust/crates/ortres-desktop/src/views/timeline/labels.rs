@@ -1,5 +1,5 @@
 //! The one line shown for a turn item that is not a message (`projectedWorkEntry` in the web
-//! app's `session-logic.ts`). Full tool rows are a later screen.
+//! app's `session-logic.ts`).
 
 use ortres_client::command_label::command_display_text;
 use ortres_client::store::Row;

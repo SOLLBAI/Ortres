@@ -1,0 +1,8 @@
+{
+  "tools/broken/1.2.3": "1.2.3",
+  "tools/bystander/1.2.3/linux-x86_64/agent": "agent",
+  "tools/in-use/1.2.3/linux-x86_64/agent": "agent",
+  "tools/odd-names/1.2.3/linux-riscv64/agent": "agent",
+  "tools/odd-names/1.2.3/linux-x86_64-old/agent": "agent",
+  "tools/with-packages/1.2.3/npm/bin/agent": "agent"
+}

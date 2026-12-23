@@ -1,0 +1,29 @@
+[
+  {
+    "name": "installed",
+    "method": "server.removeAgentSkill",
+    "payload": {
+      "slug": "alpha",
+      "projectRoots": [
+        {
+          "path": "<root>/project",
+          "title": "Client title"
+        }
+      ]
+    }
+  },
+  {
+    "name": "already-removed",
+    "method": "server.removeAgentSkill",
+    "payload": {
+      "slug": "alpha"
+    }
+  },
+  {
+    "name": "no-roots",
+    "method": "server.removeAgentSkill",
+    "payload": {
+      "slug": "beta-tools"
+    }
+  }
+]

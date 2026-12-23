@@ -124,10 +124,24 @@ impl Default for GrokProbeTimeouts {
     }
 }
 
+/// `Effect.logWarning` with its message and attributes.
+pub type GrokWarningFn = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
 pub struct GrokStatusServices {
+    /// `None` writes warnings to stderr.
+    pub log_warning: Option<GrokWarningFn>,
     pub spawn_and_collect: SpawnAndCollectFn,
     pub initialize: InitializeGrok,
     pub timeouts: GrokProbeTimeouts,
+}
+
+impl GrokStatusServices {
+    fn warn(&self, message: &str, attributes: &str) {
+        match &self.log_warning {
+            Some(log_warning) => log_warning(message, attributes),
+            None => eprintln!("{message} {attributes}"),
+        }
+    }
 }
 
 /// The `GrokSettings` fields the status check reads.
@@ -176,14 +190,21 @@ async fn probe_grok_models(
     let timeout = probe_timeout(services.timeouts.models_ms, environment);
     // Only a clean exit is parsed. Failed invocations print help or error text that
     // must not be read as model slugs or as a login verdict.
-    match run_grok_cli_command(services, settings, &["models"], environment, timeout).await {
+    let failure = match run_grok_cli_command(services, settings, &["models"], environment, timeout)
+        .await
+    {
         Some(Ok(output)) if output.code == 0 => {
-            parse_grok_models_cli_output(&format!("{}\n{}", output.stdout, output.stderr))
+            return parse_grok_models_cli_output(&format!("{}\n{}", output.stdout, output.stderr));
         }
-        _ => GrokModelsCliOutput {
-            authenticated: None,
-            models: Vec::new(),
-        },
+        Some(Ok(output)) => format!("errorTag=ExitCode{}", output.code),
+        // The spawn error is text that can name paths, so only its kind is logged.
+        Some(Err(error)) => format!("commandMissing={}", is_command_missing_error(&error)),
+        None => "errorTag=Timeout".to_string(),
+    };
+    services.warn("Grok CLI model listing failed or timed out.", &failure);
+    GrokModelsCliOutput {
+        authenticated: None,
+        models: Vec::new(),
     }
 }
 
@@ -250,11 +271,14 @@ struct GrokAcpMetadata {
 async fn discover_grok_metadata_via_acp_initialize(
     services: &GrokStatusServices,
     environment: &HashMap<String, String>,
-) -> Option<GrokAcpMetadata> {
+) -> Result<GrokAcpMetadata, &'static str> {
     let initialize = (services.initialize)(environment.clone());
     let timeout = probe_timeout(services.timeouts.acp_ms, environment);
-    let initialized = tokio::time::timeout(timeout, initialize).await.ok()?.ok()?;
-    Some(GrokAcpMetadata {
+    let initialized = tokio::time::timeout(timeout, initialize)
+        .await
+        .map_err(|_| "errorTag=Timeout")?
+        .map_err(|_| "failed=true")?;
+    Ok(GrokAcpMetadata {
         models: super::build_grok_models_from_session_model_state(
             session_model_state_from_initialize(&initialized).as_ref(),
         ),
@@ -369,6 +393,10 @@ pub async fn check_grok_provider_status(
         Some(Ok(output)) => output,
         Some(Err(error)) => {
             let missing = is_command_missing_error(&error);
+            services.warn(
+                "Grok CLI health check failed.",
+                &format!("commandMissing={missing}"),
+            );
             return failed(
                 !missing,
                 None,
@@ -389,6 +417,15 @@ pub async fn check_grok_provider_status(
     };
     let version = parse_cli_version_result(&version_output);
     if version_output.code != 0 {
+        services.warn(
+            "Grok CLI version probe exited with a non-zero status.",
+            &format!(
+                "exitCode={} stdoutLength={} stderrLength={}",
+                version_output.code,
+                version_output.stdout.encode_utf16().count(),
+                version_output.stderr.encode_utf16().count()
+            ),
+        );
         return failed(
             true,
             version.as_deref(),
@@ -430,10 +467,13 @@ pub async fn check_grok_provider_status(
     let skills = to_values(&skills);
 
     let acp = discover_grok_metadata_via_acp_initialize(services, &probe_environment).await;
-    let acp_failed = acp.is_none();
+    let acp_failed = acp.is_err();
     let (acp_models, slash_commands) = match acp {
-        Some(metadata) => (metadata.models, metadata.slash_commands),
-        None => (Vec::new(), vec![compact_slash_command()]),
+        Ok(metadata) => (metadata.models, metadata.slash_commands),
+        Err(failure) => {
+            services.warn("Grok ACP initialize probe failed or timed out.", failure);
+            (Vec::new(), vec![compact_slash_command()])
+        }
     };
 
     let discovered = if acp_models.is_empty() {
@@ -546,6 +586,7 @@ mod tests {
         let last = Mutex::new(Reply::Hang);
         let acp = fake.acp;
         GrokStatusServices {
+            log_warning: None,
             spawn_and_collect: Arc::new(move |_, args, _, _| {
                 let reply = match args.first().map(String::as_str) {
                     Some("--version") => version,
@@ -741,5 +782,68 @@ mod tests {
         );
         assert_eq!(status["auth"]["status"], "unknown");
         assert_eq!(status["models"][0]["slug"], "grok-build");
+    }
+
+    async fn warnings(fake: Fake) -> Vec<String> {
+        let logged = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&logged);
+        let mut services = services(fake);
+        services.log_warning = Some(Arc::new(move |message, attributes| {
+            sink.lock()
+                .expect("sink")
+                .push(format!("{message} {attributes}"));
+        }));
+        let settings = GrokStatusSettings {
+            enabled: true,
+            ..GrokStatusSettings::default()
+        };
+        check_grok_provider_status(&services, &settings, &HashMap::new(), None, "now").await;
+        std::mem::take(&mut *logged.lock().expect("logged"))
+    }
+
+    #[tokio::test]
+    async fn logs_probe_failures_without_their_output() {
+        assert!(warnings(Fake::default()).await.is_empty());
+        for (version, expected) in [
+            (
+                Reply::Fail("boom /secret/path"),
+                "Grok CLI health check failed. commandMissing=false",
+            ),
+            (
+                Reply::Out(3, "secret"),
+                "Grok CLI version probe exited with a non-zero status. exitCode=3 \
+                 stdoutLength=6 stderrLength=0",
+            ),
+        ] {
+            let fake = Fake {
+                version,
+                ..Fake::default()
+            };
+            assert_eq!(warnings(fake).await, [expected]);
+        }
+        for (models, attributes) in [
+            (Reply::Out(2, "secret"), "errorTag=ExitCode2"),
+            (Reply::Fail("boom"), "commandMissing=false"),
+            (Reply::Hang, "errorTag=Timeout"),
+        ] {
+            let fake = Fake {
+                models: vec![models],
+                ..Fake::default()
+            };
+            assert_eq!(
+                warnings(fake).await,
+                [format!(
+                    "Grok CLI model listing failed or timed out. {attributes}"
+                )]
+            );
+        }
+        let fake = Fake {
+            acp: None,
+            ..Fake::default()
+        };
+        assert_eq!(
+            warnings(fake).await,
+            ["Grok ACP initialize probe failed or timed out. failed=true"]
+        );
     }
 }

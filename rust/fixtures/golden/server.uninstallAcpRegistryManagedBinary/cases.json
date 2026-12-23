@@ -1,0 +1,74 @@
+[
+  {
+    "name": "every-version",
+    "method": "server.uninstallAcpRegistryManagedBinary",
+    "payload": {
+      "agentId": "example-agent"
+    },
+    "inUse": false
+  },
+  {
+    "name": "again",
+    "method": "server.uninstallAcpRegistryManagedBinary",
+    "payload": {
+      "agentId": "example-agent"
+    },
+    "inUse": false
+  },
+  {
+    "name": "keeps-packages",
+    "method": "server.uninstallAcpRegistryManagedBinary",
+    "payload": {
+      "agentId": "with-packages"
+    },
+    "inUse": false
+  },
+  {
+    "name": "only-packages-left",
+    "method": "server.uninstallAcpRegistryManagedBinary",
+    "payload": {
+      "agentId": "with-packages"
+    },
+    "inUse": false
+  },
+  {
+    "name": "other-folder-names",
+    "method": "server.uninstallAcpRegistryManagedBinary",
+    "payload": {
+      "agentId": "odd-names"
+    },
+    "inUse": false
+  },
+  {
+    "name": "empty-agent-folder",
+    "method": "server.uninstallAcpRegistryManagedBinary",
+    "payload": {
+      "agentId": "empty-agent"
+    },
+    "inUse": false
+  },
+  {
+    "name": "never-installed",
+    "method": "server.uninstallAcpRegistryManagedBinary",
+    "payload": {
+      "agentId": "never-installed"
+    },
+    "inUse": false
+  },
+  {
+    "name": "in-use",
+    "method": "server.uninstallAcpRegistryManagedBinary",
+    "payload": {
+      "agentId": "in-use"
+    },
+    "inUse": true
+  },
+  {
+    "name": "file-in-place-of-a-version",
+    "method": "server.uninstallAcpRegistryManagedBinary",
+    "payload": {
+      "agentId": "broken"
+    },
+    "inUse": false
+  }
+]

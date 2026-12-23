@@ -119,7 +119,7 @@ impl Composer {
         let config = backend.and_then(Backend::config);
         let can_start_fresh = self.can_start_fresh(config.as_deref());
         let compaction_blocked = self.compaction_blocked(config.as_deref());
-        let can_compact = self.editing().is_none();
+        let can_compact = self.editing().is_none() && self.open_question().is_none();
         let now = ctx.input(|input| input.time);
         if let Some(opened) = &self.opened {
             let place = Place {

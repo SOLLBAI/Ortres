@@ -1,0 +1,40 @@
+[
+  {
+    "name": "from-project",
+    "method": "server.updateAgentSkill",
+    "payload": {
+      "slug": "alpha",
+      "directory": "<root>/project/.claude/skills/alpha-next",
+      "projectRoots": [
+        {
+          "path": "<root>/project",
+          "title": "Client title"
+        }
+      ]
+    }
+  },
+  {
+    "name": "library-copy-itself",
+    "method": "server.updateAgentSkill",
+    "payload": {
+      "slug": "alpha",
+      "directory": "<root>/home/.ortres/library/skills/alpha"
+    }
+  },
+  {
+    "name": "no-such-skill",
+    "method": "server.updateAgentSkill",
+    "payload": {
+      "slug": "missing",
+      "directory": "<root>/project/.claude/skills/gamma"
+    }
+  },
+  {
+    "name": "not-offered",
+    "method": "server.updateAgentSkill",
+    "payload": {
+      "slug": "beta-tools",
+      "directory": "<root>/unknown/.claude/skills/hidden"
+    }
+  }
+]

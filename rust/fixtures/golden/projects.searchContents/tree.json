@@ -1,0 +1,32 @@
+{
+  "files": {
+    "repository/src/shapes.ts": "export const square = 4;\nexport const Square = 16;\nexport const squareSize = 8;\n",
+    "repository/src/crlf.ts": "const needle = 1;\r\nneedles(a.b);\r\nnone\r\n",
+    "repository/src/unicode.ts": "const tên = \"cà phê\"; // needle 🚀 needle\n𐐀foo foo foo𐐀\nCÀ PHÊ và café\n",
+    "repository/src/words.ts": "-foo- -foo- -foo-\nafoo foo_bar\nfoo\n",
+    "repository/docs/dense.txt": "dense line 1\ndense line 2\ndense line 3\ndense line 4\ndense line 5\ndense line 6\ndense line 7\ndense line 8\ndense line 9\ndense line 10\ndense line 11\ndense line 12\ndense line 13\ndense line 14\ndense line 15\ndense line 16\ndense line 17\ndense line 18\ndense line 19\ndense line 20\ndense line 21\ndense line 22\ndense line 23\ndense line 24\ndense line 25\ndense line 26\ndense line 27\ndense line 28\ndense line 29\ndense line 30\ndense line 31\ndense line 32\ndense line 33\ndense line 34\ndense line 35\ndense line 36\ndense line 37\ndense line 38\ndense line 39\ndense line 40\ndense line 41\ndense line 42\ndense line 43\ndense line 44\ndense line 45\ndense line 46\ndense line 47\ndense line 48\ndense line 49\ndense line 50\ndense line 51\ndense line 52\ndense line 53\ndense line 54\ndense line 55\ndense line 56\ndense line 57\ndense line 58\ndense line 59\ndense line 60\ndense line 61\ndense line 62\ndense line 63\ndense line 64\ndense line 65\ndense line 66\ndense line 67\ndense line 68\ndense line 69\ndense line 70\ndense line 71\ndense line 72\ndense line 73\ndense line 74\ndense line 75\ndense line 76\ndense line 77\ndense line 78\ndense line 79\ndense line 80\ndense line 81\ndense line 82\ndense line 83\ndense line 84\ndense line 85\ndense line 86\ndense line 87\ndense line 88\ndense line 89\ndense line 90\ndense line 91\ndense line 92\ndense line 93\ndense line 94\ndense line 95\ndense line 96\ndense line 97\ndense line 98\ndense line 99\ndense line 100\ndense line 101\ndense line 102\ndense line 103\ndense line 104\ndense line 105\ndense line 106\ndense line 107\ndense line 108\ndense line 109\ndense line 110\ndense line 111\ndense line 112\ndense line 113\ndense line 114\ndense line 115\ndense line 116\ndense line 117\ndense line 118\ndense line 119\ndense line 120\n",
+    "repository/docs/long.txt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx needle yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy needle\n",
+    "repository/docs/blob.bin": "\u0000\u0001needle\n",
+    "repository/docs/no-newline.txt": "last needle",
+    "repository/.gitignore": "ignored.txt\nbuild/\n",
+    "repository/ignored.txt": "needle\n",
+    "repository/build/out.txt": "needle\n",
+    "repository/.ignore": "hidden-docs/\n",
+    "repository/hidden-docs/a.txt": "needle\n",
+    "folder/src/shapes.ts": "export const square = 4;\nexport const Square = 16;\nexport const squareSize = 8;\n",
+    "folder/src/crlf.ts": "const needle = 1;\r\nneedles(a.b);\r\nnone\r\n",
+    "folder/src/unicode.ts": "const tên = \"cà phê\"; // needle 🚀 needle\n𐐀foo foo foo𐐀\nCÀ PHÊ và café\n",
+    "folder/src/words.ts": "-foo- -foo- -foo-\nafoo foo_bar\nfoo\n",
+    "folder/docs/dense.txt": "dense line 1\ndense line 2\ndense line 3\ndense line 4\ndense line 5\ndense line 6\ndense line 7\ndense line 8\ndense line 9\ndense line 10\ndense line 11\ndense line 12\ndense line 13\ndense line 14\ndense line 15\ndense line 16\ndense line 17\ndense line 18\ndense line 19\ndense line 20\ndense line 21\ndense line 22\ndense line 23\ndense line 24\ndense line 25\ndense line 26\ndense line 27\ndense line 28\ndense line 29\ndense line 30\ndense line 31\ndense line 32\ndense line 33\ndense line 34\ndense line 35\ndense line 36\ndense line 37\ndense line 38\ndense line 39\ndense line 40\ndense line 41\ndense line 42\ndense line 43\ndense line 44\ndense line 45\ndense line 46\ndense line 47\ndense line 48\ndense line 49\ndense line 50\ndense line 51\ndense line 52\ndense line 53\ndense line 54\ndense line 55\ndense line 56\ndense line 57\ndense line 58\ndense line 59\ndense line 60\ndense line 61\ndense line 62\ndense line 63\ndense line 64\ndense line 65\ndense line 66\ndense line 67\ndense line 68\ndense line 69\ndense line 70\ndense line 71\ndense line 72\ndense line 73\ndense line 74\ndense line 75\ndense line 76\ndense line 77\ndense line 78\ndense line 79\ndense line 80\ndense line 81\ndense line 82\ndense line 83\ndense line 84\ndense line 85\ndense line 86\ndense line 87\ndense line 88\ndense line 89\ndense line 90\ndense line 91\ndense line 92\ndense line 93\ndense line 94\ndense line 95\ndense line 96\ndense line 97\ndense line 98\ndense line 99\ndense line 100\ndense line 101\ndense line 102\ndense line 103\ndense line 104\ndense line 105\ndense line 106\ndense line 107\ndense line 108\ndense line 109\ndense line 110\ndense line 111\ndense line 112\ndense line 113\ndense line 114\ndense line 115\ndense line 116\ndense line 117\ndense line 118\ndense line 119\ndense line 120\n",
+    "folder/docs/long.txt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx needle yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy needle\n",
+    "folder/docs/blob.bin": "\u0000\u0001needle\n",
+    "folder/docs/no-newline.txt": "last needle",
+    "folder/.gitignore": "ignored.txt\nbuild/\n",
+    "folder/ignored.txt": "needle\n",
+    "folder/build/out.txt": "needle\n",
+    "folder/.ignore": "hidden-docs/\n",
+    "folder/hidden-docs/a.txt": "needle\n",
+    "repository/excluded.txt": "needle\n",
+    "a-file.txt": "needle\n"
+  }
+}

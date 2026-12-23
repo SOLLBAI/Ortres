@@ -11,9 +11,17 @@ use super::server_git_hub_credentials::{GH_PROCESS_CONCURRENCY, ProcessRun};
 use super::server_git_hub_rest::HttpClient;
 use crate::server_source_control_host::SourceControlProcessInput;
 
-/// `layer`: `fallback`, unless gh is configured to reach GitHub through a Unix socket. `run` is
-/// the host's `process.run`.
-pub async fn layer(fallback: HttpClient, run: ProcessRun, cwd: String) -> HttpClient {
+/// The `HttpClient`s gh's configuration leaves GitHub's readers with.
+pub struct GitHubHttp {
+    /// Follows redirects; what REST and GraphQL send through.
+    pub api: HttpClient,
+    /// Follows none, so that media fetch decides where its token goes.
+    pub media: HttpClient,
+}
+
+/// `layer`: the fallbacks, unless gh is configured to reach GitHub through a Unix socket. `run`
+/// is the host's `process.run`.
+pub async fn layer(api: HttpClient, media: HttpClient, run: ProcessRun, cwd: String) -> GitHubHttp {
     let env = HashMap::from([
         ("GH_DEBUG".to_string(), Some(String::new())),
         ("GH_PROMPT_DISABLED".to_string(), Some("1".to_string())),
@@ -45,9 +53,13 @@ pub async fn layer(fallback: HttpClient, run: ProcessRun, cwd: String) -> HttpCl
     .map(|output| js_trim(&output.stdout).to_string())
     .unwrap_or_default();
     if socket_path.is_empty() {
-        return fallback;
+        return GitHubHttp { api, media };
     }
-    over_plain_http(socket_transport(&socket_path))
+    let socket = plain_http(socket_transport(&socket_path));
+    GitHubHttp {
+        api: following_redirects(Arc::clone(&socket)),
+        media: socket,
+    }
 }
 
 #[cfg(unix)]
@@ -86,21 +98,30 @@ fn url_host(url: &Url) -> String {
     }
 }
 
-fn over_plain_http(client: HttpClient) -> HttpClient {
+/// gh sends plain HTTP over the socket while preserving the API authority.
+fn plain_http(client: HttpClient) -> HttpClient {
+    Arc::new(move |mut request| {
+        let client = Arc::clone(&client);
+        Box::pin(async move {
+            let mut url = Url::parse(&request.url).map_err(|_| "Invalid URL")?;
+            let host = url_host(&url);
+            url.set_scheme("http").map_err(|()| "Invalid URL")?;
+            request.url = url.to_string();
+            request.headers.retain(|(name, _)| name != "host");
+            request.headers.push(("host".to_string(), host));
+            client(request).await
+        })
+    })
+}
+
+fn following_redirects(client: HttpClient) -> HttpClient {
     Arc::new(move |mut request| {
         let client = Arc::clone(&client);
         Box::pin(async move {
             let mut original_url = Url::parse(&request.url).map_err(|_| "Invalid URL")?;
             let mut redirects = 0;
             loop {
-                // gh sends plain HTTP over the socket while preserving the API authority.
-                let mut url = original_url.clone();
-                url.set_scheme("http").map_err(|()| "Invalid URL")?;
-                request.url = url.to_string();
-                request.headers.retain(|(name, _)| name != "host");
-                request
-                    .headers
-                    .push(("host".to_string(), url_host(&original_url)));
+                request.url = original_url.to_string();
                 let response = client(request.clone()).await?;
                 let location = response
                     .headers
@@ -155,6 +176,11 @@ mod tests {
     use super::super::server_git_hub_rest::{HttpRequest, HttpResponse};
     use super::*;
     use crate::server_source_control_host::SourceControlProcessOutput;
+
+    /// The socket's client as REST and GraphQL get it.
+    fn over_plain_http(client: HttpClient) -> HttpClient {
+        following_redirects(plain_http(client))
+    }
 
     type Seen = Arc<Mutex<Vec<HttpRequest>>>;
 
@@ -257,11 +283,15 @@ mod tests {
             gh(Err(json!({ "_tag": "VcsProcessExitError" }))),
         ] {
             let (fallback, seen) = client(&[]);
-            let http = layer(fallback, run, "/work".to_string()).await;
-            http(request(Method::GET, "https://api.github.com/user", None))
-                .await
-                .unwrap();
-            assert_eq!(seen.lock().unwrap()[0].url, "https://api.github.com/user");
+            let http = layer(Arc::clone(&fallback), fallback, run, "/work".to_string()).await;
+            for http in [http.api, http.media] {
+                http(request(Method::GET, "https://api.github.com/user", None))
+                    .await
+                    .unwrap();
+            }
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 2);
+            assert_eq!(seen[0].url, "https://api.github.com/user");
         }
     }
 
@@ -271,12 +301,14 @@ mod tests {
         let missing = folder.path().join("missing.sock");
         let (fallback, seen) = client(&[]);
         let run = gh(Ok(missing.to_str().unwrap()));
-        let http = layer(fallback, run, "/work".to_string()).await;
-        assert!(
-            http(request(Method::GET, "https://api.github.com/user", None))
-                .await
-                .is_err()
-        );
+        let http = layer(Arc::clone(&fallback), fallback, run, "/work".to_string()).await;
+        for http in [http.api, http.media] {
+            assert!(
+                http(request(Method::GET, "https://api.github.com/user", None))
+                    .await
+                    .is_err()
+            );
+        }
         assert!(seen.lock().unwrap().is_empty());
     }
 
@@ -302,8 +334,10 @@ mod tests {
         });
         let (fallback, _) = client(&[]);
         let run = gh(Ok(path.to_str().unwrap()));
-        let http = layer(fallback, run, "/work".to_string()).await;
-        let mut answer = http(request(Method::GET, "https://api.github.com/user", None))
+        let http = layer(Arc::clone(&fallback), fallback, run, "/work".to_string())
+            .await
+            .api;
+        let mut answer = (http)(request(Method::GET, "https://api.github.com/user", None))
             .await
             .unwrap();
         assert_eq!(answer.status, 200);
@@ -332,6 +366,19 @@ mod tests {
         assert_eq!(seen[1].method, Method::POST);
         assert_eq!(seen[1].body.as_deref(), Some(b"{}".as_slice()));
         assert!(names(&seen[1]).contains(&"authorization"));
+    }
+
+    #[tokio::test]
+    async fn the_media_client_hands_a_redirect_back() {
+        let (http, seen) = client(&[(302, Some("/y"))]);
+        let answer = plain_http(http)(request(Method::GET, "https://api.github.com/x", None))
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 302);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].url, "http://api.github.com/x");
+        assert_eq!(host(&seen[0]), Some("api.github.com"));
     }
 
     #[tokio::test]
@@ -409,5 +456,302 @@ mod tests {
             .unwrap();
         assert_eq!(answer.status, 302);
         assert_eq!(seen.lock().unwrap().len(), 11);
+    }
+
+    #[cfg(unix)]
+    mod over_a_socket {
+        use std::sync::Arc;
+
+        use pretty_assertions::assert_eq;
+        use serde_json::Value;
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::UnixListener;
+
+        use super::*;
+        use crate::forge::source_control_core::server_source_control_rate_limit;
+        use crate::forge::source_control_github::server_git_hub_app_sign_in::{
+            Dependencies, GitHubAppSignIn,
+        };
+        use crate::forge::source_control_github::server_git_hub_credentials::{
+            BoxFuture, GitHubCredentials, HostSettings,
+        };
+        use crate::forge::source_control_github::server_git_hub_graph_ql_client::{
+            GitHubGraphQlClient, GitHubGraphQlTarget, GraphQlRequest,
+        };
+        use crate::forge::source_control_github::server_git_hub_quota;
+        use crate::forge::source_control_github::server_git_hub_request_policy::{
+            GitHubApiError, GitHubRequestContext, GitHubRequestPolicy,
+        };
+        use crate::forge::source_control_github::server_git_hub_rest::{
+            GitHubRest, GitHubRestInput,
+        };
+
+        struct NoSettings;
+
+        impl HostSettings for NoSettings {
+            fn get(&self) -> BoxFuture<'_, Result<Value, Value>> {
+                Box::pin(async { Ok(json!({})) })
+            }
+            fn get_with_secrets(&self, _kind: String) -> BoxFuture<'_, Result<Value, Value>> {
+                self.get()
+            }
+            fn update(&self, _patch: Value) -> BoxFuture<'_, Result<Value, Value>> {
+                self.get()
+            }
+        }
+
+        #[derive(Clone)]
+        struct Received {
+            method: String,
+            path: String,
+            headers: HashMap<String, String>,
+            body: String,
+        }
+
+        type Log = Arc<Mutex<Vec<Received>>>;
+
+        fn reply(path: &str) -> (u16, Option<&'static str>) {
+            match path {
+                "/renamed-user" => (301, Some("user?per_page=1")),
+                "/cross-host" => (301, Some("https://redirect.acme.test:8443/user")),
+                "/loop" => (301, Some("/loop")),
+                "/post-303" => (303, Some("/user")),
+                "/post-307" => (307, Some("/user")),
+                "/cross-post-307" => (307, Some("https://redirect.acme.test:8443/user")),
+                "/cross-post-308" => (308, Some("https://redirect.acme.test:8443/user")),
+                _ => (200, None),
+            }
+        }
+
+        fn serve(listener: UnixListener, log: Log) {
+            tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let log = Arc::clone(&log);
+                    tokio::spawn(async move {
+                        let mut stream = BufReader::new(stream);
+                        let mut line = String::new();
+                        stream.read_line(&mut line).await.unwrap();
+                        let mut parts = line.split(' ').map(str::to_string);
+                        let method = parts.next().unwrap();
+                        let path = parts.next().unwrap();
+                        let mut headers = HashMap::new();
+                        loop {
+                            let mut header = String::new();
+                            stream.read_line(&mut header).await.unwrap();
+                            let Some((name, value)) = header.trim_end().split_once(": ") else {
+                                break;
+                            };
+                            headers.insert(name.to_string(), value.to_string());
+                        }
+                        let length = headers
+                            .get("content-length")
+                            .map_or(0, |length| length.parse().unwrap());
+                        let mut body = vec![0; length];
+                        stream.read_exact(&mut body).await.unwrap();
+                        let (status, location) = reply(&path);
+                        let answer = if path.ends_with("graphql") {
+                            r#"{"data":{"repository":{"pullRequest":{"additions":3}}}}"#
+                        } else {
+                            r#"{"login":"proxy-user"}"#
+                        };
+                        let location = location
+                            .map(|location| format!("location: {location}\r\n"))
+                            .unwrap_or_default();
+                        log.lock().unwrap().push(Received {
+                            method,
+                            path,
+                            headers,
+                            body: String::from_utf8(body).unwrap(),
+                        });
+                        let response = format!(
+                            "HTTP/1.1 {status} Status\r\n{location}\
+                             content-type: application/json\r\n\
+                             content-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                            answer.len()
+                        );
+                        stream.write_all(response.as_bytes()).await.unwrap();
+                    });
+                }
+            });
+        }
+
+        fn last(log: &Log) -> Received {
+            log.lock().unwrap().last().cloned().unwrap()
+        }
+
+        fn read(host: &str, path: &str) -> GitHubRestInput {
+            GitHubRestInput {
+                host: host.to_string(),
+                operation: "user".to_string(),
+                path: path.to_string(),
+                ..GitHubRestInput::default()
+            }
+        }
+
+        // TS: GitHubRest.test.ts, the gh `http_unix_socket` case.
+        #[tokio::test]
+        async fn rest_and_graphql_reach_github_through_ghs_socket() {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("api.sock");
+            let log = Log::default();
+            serve(UnixListener::bind(&path).unwrap(), Arc::clone(&log));
+            let socket = format!("{}\n", path.to_str().unwrap());
+            let gh: ProcessRun = Arc::new(move |input| {
+                let stdout = if input.args[0] == "config" {
+                    socket.clone()
+                } else {
+                    "placeholder\n".to_string()
+                };
+                Box::pin(async move {
+                    Ok(SourceControlProcessOutput {
+                        exit_code: json!(0),
+                        stdout,
+                        stderr: String::new(),
+                        stdout_truncated: false,
+                        stderr_truncated: false,
+                        stdout_invalid_utf8: None,
+                        stderr_invalid_utf8: None,
+                    })
+                })
+            });
+            let (fallback, direct) = client(&[]);
+            let http = layer(
+                Arc::clone(&fallback),
+                fallback,
+                Arc::clone(&gh),
+                "/work".to_string(),
+            )
+            .await;
+            let sign_in = GitHubAppSignIn::make(Dependencies {
+                settings: Arc::new(NoSettings),
+                http_client: Arc::new(|_| Box::pin(async { Err("no network".to_string()) })),
+                client_id: None,
+                now: Arc::new(|| 0.0),
+                sleep: Arc::new(|_| Box::pin(async {})),
+            });
+            let policy = Arc::new(GitHubRequestPolicy::make(
+                Arc::new(GitHubCredentials::make(
+                    Arc::new(NoSettings),
+                    gh,
+                    HashMap::new(),
+                    "/work".to_string(),
+                )),
+                Arc::new(sign_in),
+                Arc::new(server_git_hub_quota::layer()),
+                Arc::new(server_source_control_rate_limit::make()),
+            ));
+            let rest = GitHubRest::make(Arc::clone(&http.api), Arc::clone(&policy));
+            let graphql = GitHubGraphQlClient::layer(Arc::clone(&http.api), policy);
+            let context = GitHubRequestContext::default();
+
+            for (host, api_host, root, graphql_path) in [
+                ("github.com", "api.github.com", "", "/graphql"),
+                (
+                    "git.acme.test:8443",
+                    "git.acme.test:8443",
+                    "/api/v3",
+                    "/api/graphql",
+                ),
+            ] {
+                let answer = rest
+                    .rest(&context, read(host, "user?per_page=1"))
+                    .await
+                    .unwrap();
+                assert_eq!(answer.body, r#"{"login":"proxy-user"}"#);
+                let rest_request = last(&log);
+                let answer = graphql
+                    .execute(
+                        &context,
+                        &GitHubGraphQlTarget {
+                            host: host.to_string(),
+                            operation: "stats".to_string(),
+                            ..GitHubGraphQlTarget::default()
+                        },
+                        &GraphQlRequest {
+                            query: "query Stats { viewer { login } }".to_string(),
+                            operation_name: "Stats".to_string(),
+                            variables: json!({ "owner": "acme", "name": "web", "number": 7 }),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    answer.data,
+                    Some(json!({ "repository": { "pullRequest": { "additions": 3 } } }))
+                );
+                let graphql_request = last(&log);
+                assert_eq!(rest_request.method, "GET");
+                assert_eq!(rest_request.path, format!("{root}/user?per_page=1"));
+                assert_eq!(graphql_request.method, "POST");
+                assert_eq!(graphql_request.path, graphql_path);
+                for request in [&rest_request, &graphql_request] {
+                    for (name, value) in [
+                        ("host", api_host),
+                        ("authorization", "Bearer placeholder"),
+                        ("user-agent", "t3code"),
+                        ("x-github-api-version", "2022-11-28"),
+                    ] {
+                        assert_eq!(request.headers[name], value, "{name}");
+                    }
+                }
+                let body: Value = serde_json::from_str(&graphql_request.body).unwrap();
+                assert_eq!(
+                    body["variables"],
+                    json!({ "owner": "acme", "name": "web", "number": 7 })
+                );
+            }
+
+            rest.rest(&context, read("github.com", "renamed-user"))
+                .await
+                .unwrap();
+            assert_eq!(last(&log).path, "/user?per_page=1");
+            assert_eq!(last(&log).headers["host"], "api.github.com");
+            assert_eq!(last(&log).headers["authorization"], "Bearer placeholder");
+            rest.rest(&context, read("github.com", "cross-host"))
+                .await
+                .unwrap();
+            assert_eq!(last(&log).headers["host"], "redirect.acme.test:8443");
+            assert_eq!(last(&log).headers.get("authorization"), None);
+            let error = rest.rest(&context, read("github.com", "loop")).await;
+            assert!(matches!(error, Err(GitHubApiError::Response(_))));
+            let loops = log
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|request| request.path == "/loop")
+                .count();
+            assert_eq!(loops, 11);
+
+            let query = r#"{"query":"query { viewer { login } }"}"#;
+            for (status, method, body) in [(303, "GET", ""), (307, "POST", query)] {
+                let url = format!("https://api.github.com/post-{status}");
+                (http.api)(request(Method::POST, &url, Some(query)))
+                    .await
+                    .unwrap();
+                let last = last(&log);
+                assert_eq!(
+                    (last.method.as_str(), last.path.as_str(), last.body.as_str()),
+                    (method, "/user", body)
+                );
+            }
+            for status in [307, 308] {
+                let before = log.lock().unwrap().len();
+                let url = format!("https://api.github.com/cross-post-{status}");
+                let answer = (http.api)(request(Method::POST, &url, Some(query)))
+                    .await
+                    .unwrap();
+                assert_eq!(answer.status, status);
+                assert_eq!(log.lock().unwrap().len(), before + 1);
+                assert_eq!(last(&log).headers["host"], "api.github.com");
+            }
+
+            let before = log.lock().unwrap().len();
+            let answer = (http.media)(request(Method::GET, "https://github.com/cross-host", None))
+                .await
+                .unwrap();
+            assert_eq!(answer.status, 301);
+            assert_eq!(log.lock().unwrap().len(), before + 1);
+            assert!(direct.lock().unwrap().is_empty());
+        }
     }
 }

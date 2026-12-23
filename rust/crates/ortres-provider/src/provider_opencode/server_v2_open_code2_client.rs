@@ -161,6 +161,7 @@ pub fn decode_image_job(value: &Value) -> Option<NativeImageJob> {
 }
 
 // Heartbeats arrive every 10-15 seconds; longer silence means stuck, not idle.
+const READ_IMAGE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const SILENT_STREAM_TIMEOUT: Duration = Duration::from_secs(45);
 pub const SUBSCRIPTION_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -447,6 +448,26 @@ impl OpenCode2Api {
         path: &str,
         directory: &str,
     ) -> Result<ReadImageResult, OpenCode2ImageError> {
+        self.read_image_within(path, directory, READ_IMAGE_TIMEOUT)
+            .await
+    }
+
+    async fn read_image_within(
+        &self,
+        path: &str,
+        directory: &str,
+        timeout: Duration,
+    ) -> Result<ReadImageResult, OpenCode2ImageError> {
+        tokio::time::timeout(timeout, self.read_scoped_image(path, directory))
+            .await
+            .map_err(|_| OpenCode2ImageError::new("Timed out reading the image"))?
+    }
+
+    async fn read_scoped_image(
+        &self,
+        path: &str,
+        directory: &str,
+    ) -> Result<ReadImageResult, OpenCode2ImageError> {
         let extension = path_extension(path);
         let Some(mime) = image_preview_mime(&extension) else {
             return Err(OpenCode2ImageError::new("Unsupported image format"));
@@ -633,6 +654,17 @@ pub fn paginate<Input: Clone, Item>(
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn gives_up_on_an_image_that_never_arrives() {
+        let client = OpenCode2Client::make(Arc::new(|_, _, _| Box::pin(std::future::pending())));
+        let api = client.connect("http://127.0.0.1:1", "secret");
+        let error = api
+            .read_image_within("/p/a.png", "/p", Duration::from_millis(1))
+            .await
+            .expect_err("times out");
+        assert_eq!(error.cause, "Timed out reading the image");
+    }
 
     // TS: "encodes non-ASCII passwords as UTF-8"
     #[test]

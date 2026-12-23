@@ -31,6 +31,7 @@ pub(super) struct Window {
     pub(super) body: Body,
     size: Vec2,
     pub(super) visibility: ToolCallVisibility,
+    pub(super) threads: Option<Arc<Vec<Row>>>,
     unreachable: Option<&'static str>,
     pub(super) asked: Asked,
     links: Vec<String>,
@@ -47,6 +48,7 @@ pub(super) fn window() -> Window {
         body: Body::default(),
         size: WINDOW,
         visibility: ToolCallVisibility::ShowAll,
+        threads: None,
         unreachable: None,
         asked: Asked::default(),
         links: Vec::new(),
@@ -88,12 +90,15 @@ impl Window {
                 clock: &Clock::of("en-US", false, TimeZone::UTC),
                 now_ms: NOW,
                 workspace: Some("C:\\repo"),
+                threads: self.threads.as_ref(),
                 unreachable: self.unreachable,
             };
             let pass = self.body.show(ui, state, around);
             asked.earlier |= pass.earlier;
             asked.work.extend(pass.work);
             asked.file = asked.file.take().or(pass.file);
+            asked.details.extend(pass.details);
+            asked.thread = asked.thread.take().or(pass.thread);
         });
         self.asked = asked;
         self.repaint = output.viewport_output[&ViewportId::ROOT].repaint_delay;
@@ -114,6 +119,10 @@ impl Window {
         // egui paints this over widgets that share an id.
         assert!(!has(&shown, "First use of"), "{shown:?}");
         shown
+    }
+
+    pub(super) fn is_idle(&self) -> bool {
+        self.repaint == Duration::MAX
     }
 
     pub(super) fn settle(&mut self, state: &ThreadState) -> Vec<(String, Rect)> {
@@ -161,6 +170,8 @@ impl Window {
             asked.earlier |= self.asked.earlier;
             asked.work.append(&mut self.asked.work);
             asked.file = asked.file.take().or(self.asked.file.take());
+            asked.details.append(&mut self.asked.details);
+            asked.thread = asked.thread.take().or(self.asked.thread.take());
             links.append(&mut self.links);
         }
         self.asked = asked;
@@ -451,7 +462,12 @@ fn a_changed_row_is_measured_again_and_the_others_are_not() {
     let next = state_of(all);
     let projection = next.projection.as_ref().unwrap();
     let rows = &mut window.body.rows;
-    assert!(rows.sync(projection, ToolCallVisibility::ShowAll, &I18n::default()));
+    assert!(rows.sync(
+        projection,
+        ToolCallVisibility::ShowAll,
+        Some("C:\\repo"),
+        &I18n::default()
+    ));
     let stale: Vec<_> = window
         .body
         .rows
