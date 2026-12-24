@@ -18,7 +18,7 @@ use crate::acp_normalize_setup::is_v2_initialize_response;
 use crate::acp_normalize_update::{normalize_session_update, normalize_v1_session_update};
 
 const QUEUE_CAPACITY: usize = 32;
-const REQUEST_ID_START: u64 = 1 << 30;
+pub(crate) const REQUEST_ID_START: u64 = 1 << 30;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
