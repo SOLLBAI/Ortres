@@ -12,13 +12,13 @@ use crate::server_source_control_host::{
     SourceControlProcessOutput,
 };
 
-pub(in super::super) struct Reply {
-    pub(in super::super) status: u16,
-    pub(in super::super) headers: Vec<(&'static str, String)>,
-    pub(in super::super) body: String,
+pub(crate) struct Reply {
+    pub(crate) status: u16,
+    pub(crate) headers: Vec<(&'static str, String)>,
+    pub(crate) body: String,
 }
 
-pub(in super::super) fn reply(status: u16, body: &str) -> Reply {
+pub(crate) fn reply(status: u16, body: &str) -> Reply {
     Reply {
         status,
         headers: Vec::new(),
@@ -26,19 +26,19 @@ pub(in super::super) fn reply(status: u16, body: &str) -> Reply {
     }
 }
 
-pub(in super::super) fn json_reply(body: Value) -> Reply {
+pub(crate) fn json_reply(body: Value) -> Reply {
     reply(200, &body.to_string())
 }
 
-pub(in super::super) type Respond = Arc<dyn Fn(&HttpRequest) -> Reply + Send + Sync>;
+pub(crate) type Respond = Arc<dyn Fn(&HttpRequest) -> Reply + Send + Sync>;
 
 /// The host's settings and git. Every git call is recorded as `[name, ...arguments]`.
-pub(in super::super) struct TestHost {
-    pub(in super::super) settings: Mutex<Value>,
-    pub(in super::super) remote_url: String,
-    pub(in super::super) origin_urls: String,
-    pub(in super::super) local_branches: Vec<String>,
-    pub(in super::super) calls: Mutex<Vec<Value>>,
+pub(crate) struct TestHost {
+    pub(crate) settings: Mutex<Value>,
+    pub(crate) remote_url: String,
+    pub(crate) origin_urls: String,
+    pub(crate) local_branches: Vec<String>,
+    pub(crate) calls: Mutex<Vec<Value>>,
 }
 
 impl TestHost {
@@ -47,7 +47,7 @@ impl TestHost {
         Box::pin(std::future::ready(answer))
     }
 
-    pub(in super::super) fn calls_of(&self, name: &str) -> Vec<Value> {
+    pub(crate) fn calls_of(&self, name: &str) -> Vec<Value> {
         let calls = self.calls.lock().unwrap();
         calls
             .iter()
@@ -57,7 +57,7 @@ impl TestHost {
     }
 
     /// `settings.update({ sourceControlHosts: { bitbucket } })`.
-    pub(in super::super) fn save(&self, bitbucket: &Value) {
+    pub(crate) fn save(&self, bitbucket: &Value) {
         let mut settings = self.settings.lock().unwrap();
         for (name, value) in bitbucket.as_object().unwrap() {
             settings["sourceControlHosts"][KIND][name] = value.clone();
@@ -209,21 +209,21 @@ impl SourceControlHost for TestHost {
     }
 }
 
-pub(in super::super) struct Layer {
-    pub(in super::super) api: Arc<BitbucketApi>,
-    pub(in super::super) host: Arc<TestHost>,
-    pub(in super::super) requests: Arc<Mutex<Vec<HttpRequest>>>,
+pub(crate) struct Layer {
+    pub(crate) api: Arc<BitbucketApi>,
+    pub(crate) host: Arc<TestHost>,
+    pub(crate) requests: Arc<Mutex<Vec<HttpRequest>>>,
     /// `TestClock`, in milliseconds.
-    pub(in super::super) now: Arc<AtomicI64>,
+    pub(crate) now: Arc<AtomicI64>,
 }
 
 impl Layer {
-    pub(in super::super) fn urls(&self) -> Vec<String> {
+    pub(crate) fn urls(&self) -> Vec<String> {
         let requests = self.requests.lock().unwrap();
         requests.iter().map(|request| request.url.clone()).collect()
     }
 
-    pub(in super::super) fn last_authorization(&self) -> Option<String> {
+    pub(crate) fn last_authorization(&self) -> Option<String> {
         let requests = self.requests.lock().unwrap();
         let headers = &requests.last()?.headers;
         let authorization = headers.iter().find(|(name, _)| name == "authorization");
@@ -232,13 +232,13 @@ impl Layer {
 }
 
 /// `makeLayer`'s optional input.
-pub(in super::super) struct LayerInput {
-    pub(in super::super) env: Vec<(&'static str, &'static str)>,
-    pub(in super::super) remote_url: &'static str,
-    pub(in super::super) origin_urls: &'static str,
-    pub(in super::super) local_branches: Vec<String>,
+pub(crate) struct LayerInput {
+    pub(crate) env: Vec<(&'static str, &'static str)>,
+    pub(crate) remote_url: &'static str,
+    pub(crate) origin_urls: &'static str,
+    pub(crate) local_branches: Vec<String>,
     /// Holds the answer until it resolves, in place of answering at once.
-    pub(in super::super) answer: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
+    pub(crate) answer: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
 }
 
 impl Default for LayerInput {
@@ -260,7 +260,7 @@ impl Default for LayerInput {
     }
 }
 
-pub(in super::super) fn make_layer(
+pub(crate) fn make_layer(
     input: LayerInput,
     respond: impl Fn(&HttpRequest) -> Reply + Send + Sync + 'static,
 ) -> Layer {
@@ -324,7 +324,7 @@ pub(in super::super) fn make_layer(
     }
 }
 
-pub(in super::super) fn bitbucket_pull_request() -> Value {
+pub(crate) fn bitbucket_pull_request() -> Value {
     json!({
         "id": 42,
         "title": "Add Bitbucket provider",
@@ -344,7 +344,7 @@ pub(in super::super) fn bitbucket_pull_request() -> Value {
     })
 }
 
-pub(in super::super) fn repository_json() -> Value {
+pub(crate) fn repository_json() -> Value {
     json!({
         "full_name": "pingdotgg/t3code",
         "links": {
@@ -358,7 +358,7 @@ pub(in super::super) fn repository_json() -> Value {
     })
 }
 
-pub(in super::super) fn provider_context(
+pub(crate) fn provider_context(
     base_url: &str,
     remote_name: &str,
     remote_url: &str,

@@ -1,3 +1,15 @@
+mod provider_kiro {
+    pub mod client;
+    pub mod server;
+    pub mod server_acp_support;
+    pub mod server_driver;
+    pub mod server_status;
+    pub mod settings;
+    pub mod server_adapter {
+        pub mod apply_kiro_agent;
+        pub mod kiro_adapter;
+    }
+}
 pub mod acp_content;
 pub mod acp_decode;
 pub mod acp_mcp_identity;
@@ -71,7 +83,9 @@ pub mod provider_acp_registry {
     pub mod server_acp_registry_runtime_coordinator;
     #[path = "server_acp_registry_support/mod.rs"]
     pub mod server_acp_registry_support;
+    pub mod server_auth;
     pub mod server_authentication_state;
+    pub mod server_claude_acp;
     pub mod server_copilot_acp;
     #[path = "server_devin_acp.rs"]
     pub mod server_devin_acp;
@@ -106,6 +120,7 @@ pub mod provider_cursor {
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
     pub mod server_skills;
+    pub mod server_text_generation;
     #[path = "server_transport_failure.rs"]
     pub mod server_transport_failure;
     pub mod server_usage_limits;
@@ -114,13 +129,18 @@ pub mod provider_cursor {
 pub mod provider_failure;
 pub mod provider_failure_text;
 pub mod provider_fx {
+    pub mod client;
+    pub mod server;
     #[path = "server_acp_support.rs"]
     pub mod server_acp_support;
+    pub mod server_adapter;
+    pub mod server_driver;
     pub mod server_maintenance;
     #[path = "server_skills.rs"]
     pub mod server_skills;
     #[path = "server_status/mod.rs"]
     pub mod server_status;
+    pub mod settings;
 }
 pub mod provider_grok {
     #[path = "server_acp_support.rs"]
@@ -244,10 +264,18 @@ pub mod xai_notifications;
 pub mod xai_requests;
 pub mod xai_tool_calls;
 mod provider_noname {
+    pub mod bridge;
+    pub mod client;
+    pub mod server;
+    pub mod server_adapter;
     #[path = "server_api.rs"]
     pub mod server_api;
     #[path = "server_bridge.rs"]
     pub mod server_bridge;
+    pub mod server_driver;
+    pub mod server_status;
+    pub mod settings;
+    pub mod status_test_support;
 }
 mod provider_opencode {
     pub mod server_adapter;

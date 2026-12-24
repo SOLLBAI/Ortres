@@ -285,6 +285,13 @@ pub fn make_provider_thread(
     })
 }
 
+pub mod cursor_projection_target;
+pub mod emit_reasoning;
+pub mod emit_subagent;
+pub mod native_thread_id;
+pub mod nested_tool_result;
+pub mod resolve_user_message;
+pub mod shell_output_text;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {

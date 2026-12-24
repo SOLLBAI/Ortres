@@ -1,5 +1,5 @@
 //! Port of `packages/source-control-cursor-origin/src/server/OriginPullRequestProvider.ts`,
-//! lines 1-463 (part 1 of 2), plus `recover`, which that part calls.
+//! lines 1-463 (part 1 of 2), plus `recover`, which that part calls. `avatar_cache` is part 2.
 #![allow(dead_code)]
 // The error carries the whole TS error value.
 #![allow(clippy::result_large_err, clippy::type_complexity)]
@@ -31,6 +31,7 @@ use crate::server_pull_request_provider::{
     PullRequestReviewThread, PullRequestThreadComment, PullRequestViewerPermissions,
 };
 
+mod avatar_cache;
 mod lookup_cache;
 
 use lookup_cache::{Clock, LookupCache};
@@ -404,6 +405,7 @@ pub struct OriginPullRequestProvider {
     /// Whether a head merges cleanly into a base never changes, and `/mergeability` counts ten
     /// times against the rate limit, so a definite answer is kept for that pair of commits.
     mergeabilities: LookupCache<Read<Mergeability>>,
+    listing: avatar_cache::Listing,
 }
 
 /// `make`.
@@ -435,6 +437,7 @@ pub fn make(cli: Arc<OriginCli>, now: Clock) -> Arc<OriginPullRequestProvider> {
             Ok(answer) if *answer != "unknown" => HOUR_MS,
             _ => 0,
         }),
+        listing: avatar_cache::Listing::default(),
     })
 }
 

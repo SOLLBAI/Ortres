@@ -79,7 +79,7 @@ pub type AcpRequestHandler = Arc<
 pub type AcpNotificationHandler =
     Arc<dyn Fn(Value) -> BoxFuture<'static, Result<(), AcpError>> + Send + Sync>;
 
-/// `AcpSessionRuntime`: only the members the closure uses.
+/// `AcpSessionRuntime`: only the members the closure and the providers' flavors use.
 pub trait AcpRuntime: Send + Sync {
     fn handle_request_permission(&self, handler: AcpRequestHandler) -> BoxFuture<'static, ()>;
     fn handle_elicitation(&self, handler: AcpRequestHandler) -> BoxFuture<'static, ()>;
@@ -96,6 +96,8 @@ pub trait AcpRuntime: Send + Sync {
     fn handle_terminal_release(&self, handler: AcpRequestHandler) -> BoxFuture<'static, ()>;
     fn handle_session_update(&self, handler: AcpNotificationHandler) -> BoxFuture<'static, ()>;
 
+    /// The `initialize` result, without opening a session.
+    fn initialize(&self) -> BoxFuture<'static, Result<Value, AcpError>>;
     fn start(&self) -> BoxFuture<'static, Result<AcpSessionRuntimeStartResult, AcpError>>;
     /// Set when the session runs in a pooled agent process; sessions with one key share it.
     fn shared_process_key(&self) -> Option<String>;
@@ -104,6 +106,10 @@ pub trait AcpRuntime: Send + Sync {
     fn get_mode_state(&self) -> BoxFuture<'static, Option<AcpSessionModeState>>;
     /// `SessionConfigOption` values.
     fn get_config_options(&self) -> BoxFuture<'static, Vec<Value>>;
+    /// `configOptionChanges`: the current options, then every change. It never ends.
+    fn config_option_changes(&self) -> BoxStream<'static, Vec<Value>>;
+    /// Sends `method` as it is, past the checks and the cached state of the setters.
+    fn request(&self, method: &str, params: Value) -> BoxFuture<'static, Result<Value, AcpError>>;
     fn load_session(
         &self,
         session_id: &str,
@@ -144,3 +150,36 @@ pub trait AcpRuntime: Send + Sync {
     /// `spawnAcpRuntime` adds it to `runtimeScope` as a finalizer.
     fn dispose(&self) -> BoxFuture<'static, ()>;
 }
+
+/// The `handle*` members of an [`AcpRuntime`] that wraps the one in `self.$inner`.
+macro_rules! forward_acp_handlers {
+    ($inner:tt) => {
+        $crate::provider_acp::server_adapter::acp_runtime::forward_acp_handlers!(@each $inner
+            AcpRequestHandler handle_request_permission,
+            AcpRequestHandler handle_elicitation,
+            AcpRequestHandler handle_mcp_connect,
+            AcpRequestHandler handle_mcp_message,
+            AcpRequestHandler handle_mcp_disconnect,
+            AcpNotificationHandler handle_mcp_notification,
+            AcpRequestHandler handle_read_text_file,
+            AcpRequestHandler handle_write_text_file,
+            AcpRequestHandler handle_create_terminal,
+            AcpRequestHandler handle_terminal_output,
+            AcpRequestHandler handle_terminal_wait_for_exit,
+            AcpRequestHandler handle_terminal_kill,
+            AcpRequestHandler handle_terminal_release,
+            AcpNotificationHandler handle_session_update,
+        );
+    };
+    (@each $inner:tt $($handler:ident $method:ident,)+) => {
+        $(
+            fn $method(
+                &self,
+                handler: $crate::provider_acp::server_adapter::acp_runtime::$handler,
+            ) -> futures::future::BoxFuture<'static, ()> {
+                self.$inner.$method(handler)
+            }
+        )+
+    };
+}
+pub(crate) use forward_acp_handlers;

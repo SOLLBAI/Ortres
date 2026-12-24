@@ -18,12 +18,15 @@
 //!
 //! The `@cursor/sdk` and contracts types are not generated into
 //! `ortres-types` yet, so the fields this part reads/returns are modelled
-//! locally with exact JSON field names. Effects become futures.
+//! locally with exact JSON field names. The services are traits, so the out-of-process
+//! runner and test doubles are interchangeable.
 
 pub mod cursor_agent_sdk_protocol_logger;
 
 use std::sync::Arc;
 
+use cursor_agent_sdk_protocol_logger::CursorAgentSdkSendCallbacks;
+use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -113,6 +116,18 @@ pub struct SdkErrorShape {
     pub name: Option<String>,
 }
 
+impl From<&Value> for SdkErrorShape {
+    fn from(error: &Value) -> Self {
+        let text = |key: &str| error.get(key).and_then(Value::as_str).map(str::to_owned);
+        Self {
+            message: text("message"),
+            code: text("code"),
+            status: error.get("status").and_then(Value::as_i64),
+            name: text("name"),
+        }
+    }
+}
+
 pub fn is_cursor_agent_sdk_runner_error(error: Option<&CursorAgentSdkRunnerError>) -> bool {
     error.is_some()
 }
@@ -121,10 +136,11 @@ pub fn is_cursor_usage_limit_error(
     cause: Option<&CursorAgentSdkRunnerError>,
     error: Option<&SdkErrorShape>,
 ) -> bool {
-    let error = match (cause, error) {
-        (_, Some(error)) => error,
-        (Some(_), None) => return false,
-        (None, None) => return false,
+    let thrown = cause
+        .and_then(|cause| cause.cause_value.as_ref())
+        .map(SdkErrorShape::from);
+    let Some(error) = error.or(thrown.as_ref()) else {
+        return false;
     };
     error.name.as_deref() == Some("RateLimitError")
         || error.status == Some(429)
@@ -218,18 +234,21 @@ pub enum CursorBackgroundShellEvent {
     },
 }
 
-type SteerFn = Arc<
-    dyn Fn(String) -> std::future::Ready<Result<Value, CursorAgentSdkRunnerError>> + Send + Sync,
->;
+/// The result of an SDK call; dropping it interrupts the call.
+pub type CursorSdkCall<T> = BoxFuture<'static, Result<T, CursorAgentSdkRunnerError>>;
 
 /// `CursorAgentSdkRun`.
-pub struct CursorAgentSdkRun {
-    pub run_id: String,
-    pub agent_id: String,
-    pub wait: std::future::Ready<Result<Value, CursorAgentSdkRunnerError>>,
-    pub cancel: std::future::Ready<Result<(), CursorAgentSdkRunnerError>>,
-    /// Absent on test doubles that never steer. The live runner always sets it.
-    pub steer: Option<SteerFn>,
+pub trait CursorAgentSdkRun: Send + Sync {
+    fn run_id(&self) -> String;
+    fn agent_id(&self) -> String;
+    /// The `RunResult`. Every waiter gets it.
+    fn wait(&self) -> CursorSdkCall<Value>;
+    fn cancel(&self) -> CursorSdkCall<()>;
+    /// The `SteerAckOutcome`. Absent on test doubles that never steer. The live runner always
+    /// sets it.
+    fn steer(&self, _text: String) -> Option<CursorSdkCall<Value>> {
+        None
+    }
 }
 
 /// `CursorContextUsage`.
@@ -261,55 +280,64 @@ pub fn decode_cursor_checkpoint(value: &Value) -> Option<CursorCheckpoint> {
     serde_json::from_value(value.clone()).ok()
 }
 
-type ReadContextUsageFn = Arc<
-    dyn Fn() -> std::future::Ready<Result<Option<CursorContextUsage>, CursorAgentSdkRunnerError>>
-        + Send
-        + Sync,
->;
-
-/// `CursorAgentSdkSession` (effect methods as futures).
-pub struct CursorAgentSdkSession {
-    pub agent_id: String,
+/// `CursorAgentSdkSession`. The members TypeScript marks optional return `None` when absent.
+pub trait CursorAgentSdkSession: Send + Sync {
+    fn agent_id(&self) -> String;
+    fn send(
+        &self,
+        input: CursorAgentSdkSendInput,
+        callbacks: CursorAgentSdkSendCallbacks,
+    ) -> CursorSdkCall<Arc<dyn CursorAgentSdkRun>>;
+    fn list_messages(&self) -> CursorSdkCall<Vec<Value>>;
     /// Context fill at the latest checkpoint, if Cursor saved one. Absent on test doubles.
-    pub read_context_usage: Option<ReadContextUsageFn>,
-    /// False once an out-of-process worker has terminated or started closing; absent on in-process sessions.
-    pub is_alive: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    fn read_context_usage(&self) -> Option<CursorSdkCall<Option<CursorContextUsage>>> {
+        None
+    }
+    /// Whether a run (the latest when omitted) saved a checkpoint of its own. Cursor keeps a
+    /// stopped run only from its first checkpoint on; before that the conversation lacks the
+    /// run's request.
+    fn run_checkpointed(&self, _run_id: Option<String>) -> Option<CursorSdkCall<bool>> {
+        None
+    }
+    /// Rewinds the conversation to just before the run after `run_id`, as `cursor-agent` /rewind
+    /// does. The open agent keeps its old conversation in memory, so reopen it before the next
+    /// send.
+    fn rewind_after_run(&self, _run_id: String) -> Option<CursorSdkCall<()>> {
+        None
+    }
+    /// False once an out-of-process worker has terminated or started closing; absent on
+    /// in-process sessions.
+    fn is_alive(&self) -> Option<bool> {
+        None
+    }
+    fn close(&self) -> CursorSdkCall<()>;
 }
 
 /// `CursorAgentSdkTextGenerateInput`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CursorAgentSdkTextGenerateInput {
     pub prompt: String,
     #[serde(rename = "apiKey")]
     pub api_key: String,
-    pub model: String,
+    /// The SDK's `ModelSelection`.
+    pub model: Value,
     pub cwd: String,
     #[serde(rename = "stateRoot")]
     pub state_root: String,
 }
 
-type TextGenerateFn = Arc<
-    dyn Fn(
-            CursorAgentSdkTextGenerateInput,
-        ) -> std::future::Ready<Result<Value, CursorAgentSdkRunnerError>>
-        + Send
-        + Sync,
->;
-
-/// `CursorAgentSdkRunner` (`Context.Service`): open/assertComplete/textGenerate.
-pub struct CursorAgentSdkRunner {
-    pub open: Arc<
-        dyn Fn(
-                CursorAgentSdkOpenInput,
-            )
-                -> std::future::Ready<Result<CursorAgentSdkSession, CursorAgentSdkRunnerError>>
-            + Send
-            + Sync,
-    >,
-    pub assert_complete:
-        Arc<dyn Fn() -> std::future::Ready<Result<(), CursorAgentSdkRunnerError>> + Send + Sync>,
-    /// Absent on in-process test doubles; the out-of-process runner provides it.
-    pub text_generate: Option<TextGenerateFn>,
+/// `CursorAgentSdkRunner` (`Context.Service`).
+pub trait CursorAgentSdkRunner: Send + Sync {
+    fn open(&self, input: CursorAgentSdkOpenInput)
+    -> CursorSdkCall<Arc<dyn CursorAgentSdkSession>>;
+    fn assert_complete(&self) -> CursorSdkCall<()>;
+    /// The `RunResult`. Absent on in-process test doubles; the out-of-process runner provides it.
+    fn text_generate(
+        &self,
+        _input: CursorAgentSdkTextGenerateInput,
+    ) -> Option<CursorSdkCall<Value>> {
+        None
+    }
 }
 
 /// `CursorAgentSdkLoggedAgentOptions`.

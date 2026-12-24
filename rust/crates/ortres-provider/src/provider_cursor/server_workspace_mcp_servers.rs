@@ -55,7 +55,7 @@ pub enum CursorMcpServer {
             skip_serializing_if = "Option::is_none",
             rename = "startupTimeoutSec"
         )]
-        startup_timeout_sec: Option<f64>,
+        startup_timeout_sec: Option<serde_json::Number>,
     },
     Remote {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -128,9 +128,9 @@ pub fn decode_cursor_mcp_file(
     Some(servers)
 }
 
-/// `decodeDisabledServers`: JSON string array, `None` on failure.
-pub fn decode_disabled_servers(text: &str) -> Option<Vec<String>> {
-    serde_json::from_str(text).ok()
+/// `decodeDisabledServers`: a JSON string array.
+pub fn decode_disabled_servers(text: &str) -> Result<HashSet<String>, serde_json::Error> {
+    serde_json::from_str(text)
 }
 
 /// `expand(value, resolve)`: recursive string / array / object transform.
@@ -478,13 +478,29 @@ pub async fn cursor_workspace_mcp_servers(
     environment: &HashMap<String, String>,
     include_project: bool,
 ) -> Result<Map<String, Value>, Box<dyn std::error::Error + Send + Sync>> {
+    cursor_workspace_mcp_servers_for_home(
+        cwd,
+        environment,
+        include_project,
+        ortres_shared::host_process::home_directory(),
+        &ortres_shared::host_process::environment(),
+    )
+    .await
+}
+
+/// `cursorWorkspaceMcpServers`, given `HostProcess.HomeDirectory` and `HostProcess.Environment`.
+pub async fn cursor_workspace_mcp_servers_for_home(
+    cwd: &str,
+    environment: &HashMap<String, String>,
+    include_project: bool,
+    user_home: String,
+    host_environment: &ortres_shared::host_process::Environment,
+) -> Result<Map<String, Value>, Box<dyn std::error::Error + Send + Sync>> {
     let cwd_path = PathBuf::from(cwd);
     let project_root = git_show_toplevel(&cwd_path)
         .await
         .filter(|root| !root.is_empty())
         .unwrap_or_else(|| cwd.to_owned());
-    let user_home = ortres_shared::host_process::home_directory();
-    let host_environment = ortres_shared::host_process::environment();
     let cursor_data_directory = host_environment
         .iter()
         .find(|(key, _)| key == "CURSOR_DATA_DIR")
@@ -554,7 +570,7 @@ pub async fn cursor_workspace_mcp_servers(
                 continue;
             }
             if disabled.is_none() {
-                disabled = Some(load_disabled(&cursor_data_directory, &project_root));
+                disabled = Some(load_disabled(&cursor_data_directory, &project_root)?);
             }
             if disabled.as_ref().is_some_and(|d| d.contains(&name)) {
                 continue;
@@ -569,19 +585,21 @@ fn path_separator() -> &'static str {
     if cfg!(windows) { "\\" } else { "/" }
 }
 
-fn load_disabled(cursor_data_directory: &Path, project_root: &str) -> HashSet<String> {
+/// `loadDisabled`. An unreadable list is an error: which servers the user turned off is unknown.
+fn load_disabled(
+    cursor_data_directory: &Path,
+    project_root: &str,
+) -> Result<HashSet<String>, Box<dyn std::error::Error + Send + Sync>> {
     let path = cursor_data_directory
         .join("projects")
         .join(cursor_project_slug(project_root))
         .join("mcp-disabled.json");
     let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "[]".to_owned(),
-        Err(_) => return HashSet::new(),
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "[]".to_owned(),
+        Err(error) => return Err(error.into()),
     };
-    decode_disabled_servers(&text)
-        .map(|names| names.into_iter().collect())
-        .unwrap_or_default()
+    Ok(decode_disabled_servers(&text)?)
 }
 
 #[cfg(test)]

@@ -357,14 +357,17 @@ pub struct AcpAdapterV2ExtensionContext<Runtime> {
 }
 
 pub mod acp_completed_turn_should_terminalize_tool;
+pub mod acp_driver_services;
 pub mod acp_mcp_call_launcher;
 pub mod acp_model_selection_error;
 pub mod acp_negotiated_flag;
 pub mod acp_runtime;
 pub mod acp_session;
 pub mod acp_session_parts;
+pub mod acp_session_runtime_options;
 pub mod acp_session_scope;
 pub mod acp_session_test_support;
+pub mod acp_wire_test_support;
 pub mod active_context;
 pub mod apply_finalized_active_turn_subagent_terminal;
 pub mod can_report_background_work;
