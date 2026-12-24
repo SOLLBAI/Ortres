@@ -8,6 +8,8 @@ mod background {
     pub mod host_power_monitor;
 }
 mod acp_registry_catalog;
+mod acp_registry_host;
+mod acp_registry_routes;
 mod peer {
     pub mod link_thread_http;
     pub mod peer_links;
@@ -720,7 +722,7 @@ fn main() -> anyhow::Result<()> {
     if let Some(requested) = attach::requested(&argv) {
         let result = requested
             .map_err(anyhow::Error::from)
-            .and_then(|()| runtime()?.block_on(run_attach()));
+            .and_then(|()| runtime()?.block_on(close_agents_after(run_attach())));
         // Exit here: a blocking stdin read would keep the runtime from dropping.
         let code = match result {
             Ok(()) => 0,
@@ -737,7 +739,24 @@ fn main() -> anyhow::Result<()> {
         std::process::exit(process::process_launcher_worker::run_process_launcher());
     }
     let args = parse_args(argv.into_iter())?;
-    runtime()?.block_on(run(args))
+    runtime()?.block_on(close_agents_after(run(args)))
+}
+
+async fn close_agents_after<T>(serving: impl std::future::Future<Output = T>) -> T {
+    let result = serving.await;
+    close_agents().await;
+    result
+}
+
+/// An agent that does not end must not keep this process, so the wait has a limit.
+async fn close_agents() {
+    let closed = acp_registry_host::close_all();
+    if tokio::time::timeout(std::time::Duration::from_secs(10), closed)
+        .await
+        .is_err()
+    {
+        tracing::warn!("agents were still running when ortresd stopped");
+    }
 }
 
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
@@ -813,6 +832,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
     tokio::select! {
         status = sidecar.child.wait() => {
             let status: std::process::ExitStatus = status?;
+            close_agents().await;
             std::process::exit(status.code().unwrap_or(1));
         }
         Some(result) = prepared.servers.join_next() => {

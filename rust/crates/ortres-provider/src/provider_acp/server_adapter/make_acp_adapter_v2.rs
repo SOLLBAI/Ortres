@@ -173,6 +173,12 @@ fn share_options(options: &AcpSessionOptions) -> AcpSessionOptions {
 /// Closes the scope of a session that never opened; TypeScript's caller closes it.
 struct CloseUnlessOpened(Option<AcpScope>);
 
+impl CloseUnlessOpened {
+    fn opened(mut self) {
+        drop(self.0.take());
+    }
+}
+
 impl Drop for CloseUnlessOpened {
     fn drop(&mut self) {
         if let (Some(scope), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current()) {
@@ -184,14 +190,62 @@ impl Drop for CloseUnlessOpened {
 async fn open_acp_session(
     input: AcpSessionInput,
 ) -> Result<Arc<dyn ProviderAdapterV2SessionRuntime>, AcpSessionConfigureError> {
-    let mut unopened = CloseUnlessOpened(Some(input.session_scope.clone()));
     let session = AcpSession::open(input).await;
     session.add_runtime_scope_finalizer().await;
     let unset_option_defaults = session.initial_start().await?;
     session.open_provider_session(unset_option_defaults).await?;
     session.add_session_finalizer().await;
-    unopened.0 = None;
     Ok(Arc::new(AcpSessionRuntime::new(session)))
+}
+
+impl AcpAdapterV2 {
+    /// `openSession` in a scope that the caller closes, also when this fails.
+    pub fn open_session_in(
+        &self,
+        input: ProviderAdapterV2OpenSessionInput,
+        session_scope: AcpScope,
+    ) -> BoxFuture<'static, Result<Arc<dyn ProviderAdapterV2SessionRuntime>, ProviderAdapterV2Error>>
+    {
+        let options = share_options(&self.options);
+        let host = Arc::clone(&self.host);
+        let services = self.services.clone();
+        let shared_processes = self.shared_processes.clone();
+        Box::pin(async move {
+            let flavor = Arc::clone(&options.flavor);
+            let provider_session_id = input.provider_session_id.clone();
+            let mcp_context = host.read_mcp_context(Some(input.thread_id.clone())).await;
+            open_acp_session(AcpSessionInput {
+                options,
+                input,
+                initial_process_environment: mcp_context.process_environment,
+                host,
+                id_allocator: services.id_allocator,
+                mcp_sessions: services.mcp_sessions,
+                shared_processes,
+                client_terminals_services: services.client_terminals,
+                parts: Arc::new(AcpAdapterParts),
+                session_scope,
+            })
+            .await
+            .map_err(|error| {
+                // Unwrapped, so that `requiresSignIn` still finds the error it knows.
+                let cause: &AcpCause = match &error {
+                    AcpSessionConfigureError::Acp(error) => error,
+                    AcpSessionConfigureError::ModelSelection(error) => error,
+                };
+                let requires_sign_in = flavor
+                    .requires_sign_in
+                    .as_ref()
+                    .is_some_and(|requires| requires(cause));
+                ProviderAdapterV2Error::OpenSession {
+                    driver: flavor.driver.clone(),
+                    provider_session_id,
+                    requires_sign_in: requires_sign_in.then_some(true),
+                    cause: None,
+                }
+            })
+        })
+    }
 }
 
 impl ProviderAdapterV2 for AcpAdapterV2 {
@@ -240,44 +294,13 @@ impl ProviderAdapterV2 for AcpAdapterV2 {
         input: ProviderAdapterV2OpenSessionInput,
     ) -> BoxFuture<'static, Result<Arc<dyn ProviderAdapterV2SessionRuntime>, ProviderAdapterV2Error>>
     {
-        let options = share_options(&self.options);
-        let host = Arc::clone(&self.host);
-        let services = self.services.clone();
-        let shared_processes = self.shared_processes.clone();
+        let session_scope = AcpScope::make();
+        let unopened = CloseUnlessOpened(Some(session_scope.clone()));
+        let opening = self.open_session_in(input, session_scope);
         Box::pin(async move {
-            let flavor = Arc::clone(&options.flavor);
-            let provider_session_id = input.provider_session_id.clone();
-            let mcp_context = host.read_mcp_context(Some(input.thread_id.clone())).await;
-            open_acp_session(AcpSessionInput {
-                options,
-                input,
-                initial_process_environment: mcp_context.process_environment,
-                host,
-                id_allocator: services.id_allocator,
-                mcp_sessions: services.mcp_sessions,
-                shared_processes,
-                client_terminals_services: services.client_terminals,
-                parts: Arc::new(AcpAdapterParts),
-                session_scope: AcpScope::make(),
-            })
-            .await
-            .map_err(|error| {
-                // Unwrapped, so that `requiresSignIn` still finds the error it knows.
-                let cause: &AcpCause = match &error {
-                    AcpSessionConfigureError::Acp(error) => error,
-                    AcpSessionConfigureError::ModelSelection(error) => error,
-                };
-                let requires_sign_in = flavor
-                    .requires_sign_in
-                    .as_ref()
-                    .is_some_and(|requires| requires(cause));
-                ProviderAdapterV2Error::OpenSession {
-                    driver: flavor.driver.clone(),
-                    provider_session_id,
-                    requires_sign_in: requires_sign_in.then_some(true),
-                    cause: None,
-                }
-            })
+            let session = opening.await?;
+            unopened.opened();
+            Ok(session)
         })
     }
 }

@@ -5,6 +5,9 @@
 
 use ortres_shared::js_text::{is_js_space, js_trim};
 
+use crate::provider_acp::server_adapter::acp_session::T3AcpInstructionState;
+use crate::provider_adapter_input::ProviderInteractionMode;
+
 /// `PULL_REQUEST_LINKING_INSTRUCTIONS` (runtimeInstructions.ts).
 pub const PULL_REQUEST_LINKING_INSTRUCTIONS: &str = r####"<pull_request_linking>
 Link each PR you create, take over, or push to: link_pull_request, or link_pull_requests for several, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background. Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Finish any needed branch update and push first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Links and watches persist across pushes. For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, call unwatch_pull_request on any PR you watch. When pull_request_* tools are listed, use them, not gh or cafe, to read, list, open, edit, review, reply on, close, or merge PRs, and ci_logs and ci_rerun for their checks. pull_request_create links for you.
@@ -85,6 +88,61 @@ pub fn t3_code_device_tool_instructions_with_tool_search() -> String {
         .collect::<Vec<_>>()
         .join(",");
     device_tool_instructions(&format!(" Load them with ToolSearch `select:{tools}`."))
+}
+
+/// `T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS`.
+const T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS: &str = r####"ACP fallback: if the T3 tools are absent and `T3_ACP_MCP_NODE` is present, call them through the terminal: `ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" ${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'` (`T3_ACP_MCP_ENTRYPOINT` is unset for a standalone executable). Delegate with `acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'`. On Windows, run `T3_ACP_MCP_CALL` instead and pipe the JSON to stdin, as in PowerShell `'{}' | & $env:T3_ACP_MCP_CALL orchestrator_capabilities -`, writing non-ASCII characters as `\uXXXX` escapes."####;
+
+/// `T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS`.
+const T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS: &str = r####"## Ortres interaction mode: Default
+
+Prefer making reasonable assumptions and carrying out the user's request. Ask a concise question only when a missing user decision would materially change the result. Treat this mode as active until Ortres supplies a different interaction-mode instruction."####;
+
+/// `T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS`.
+const T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS: &str = r####"## Ortres interaction mode: Plan
+
+Investigate with read-only actions and do not edit files or otherwise execute the implementation. Resolve discoverable facts before asking questions. When the requirements are decision complete, return a concrete implementation plan and do not start implementing it. Treat this mode as active until Ortres supplies a different interaction-mode instruction."####;
+
+/// `t3AcpPromptWithInstructions` (orchestrationInstructions.ts). ACP lacks system and developer
+/// fields, so the context goes on the first prompt and on tool and mode changes.
+pub fn t3_acp_prompt_with_instructions(
+    prompt: &str,
+    state: T3AcpInstructionState,
+    previous_state: Option<T3AcpInstructionState>,
+    user_request_first: bool,
+) -> String {
+    // Native slash commands must remain at the start of the prompt.
+    if prompt.trim_start_matches(is_js_space).starts_with('/') || previous_state == Some(state) {
+        return prompt.to_owned();
+    }
+    let mut instructions = vec![
+        match state.interaction_mode {
+            ProviderInteractionMode::Plan => T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS,
+            ProviderInteractionMode::Default => T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+        }
+        .to_owned(),
+    ];
+    if state.has_t3_mcp && state.tools_instructed_by_mcp != Some(true) {
+        instructions.push(js_trim(T3_CODE_BROWSER_TOOL_INSTRUCTIONS).to_owned());
+        if state.has_device_tools {
+            instructions.push(t3_code_device_tool_instructions());
+        }
+        instructions.push(js_trim(&t3_code_orchestration_instructions()).to_owned());
+    }
+    // Kept on the prompt: it is for an agent whose MCP tools (and so their instructions) never loaded.
+    if state.has_t3_mcp {
+        instructions.push(T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS.to_owned());
+    }
+    let instructions = format!(
+        "<t3_code_instructions>\n{}\n</t3_code_instructions>",
+        instructions.join("\n\n")
+    );
+    let user_request = format!("<user_request>\n{prompt}\n</user_request>");
+    if user_request_first {
+        format!("{user_request}\n\n{instructions}")
+    } else {
+        format!("{instructions}\n\n{user_request}")
+    }
 }
 
 pub use crate::provider_adapter_input::{
@@ -276,4 +334,71 @@ pub fn build_workspace_instructions(policy: RuntimePolicyFolders<'_>) -> String 
     }
     lines.extend(tail);
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    const STATE: T3AcpInstructionState = T3AcpInstructionState {
+        interaction_mode: ProviderInteractionMode::Default,
+        has_t3_mcp: true,
+        has_device_tools: false,
+        tools_instructed_by_mcp: None,
+    };
+
+    // orchestrationInstructions.test.ts:102
+    #[test]
+    fn reaches_acp_agents_again_when_device_access_changes_mid_thread() {
+        let with_devices = T3AcpInstructionState {
+            has_device_tools: true,
+            ..STATE
+        };
+        let changed = t3_acp_prompt_with_instructions(
+            "Check the login screen.",
+            with_devices,
+            Some(STATE),
+            false,
+        );
+        assert!(changed.contains(&t3_code_device_tool_instructions()));
+        assert_eq!(
+            t3_acp_prompt_with_instructions("Again.", STATE, Some(STATE), false),
+            "Again."
+        );
+        let first = t3_acp_prompt_with_instructions("Hi.", STATE, None, false);
+        assert!(!first.contains("## Ortres devices"));
+    }
+
+    // orchestrationInstructions.test.ts:116
+    #[test]
+    fn puts_the_user_request_first_when_the_agent_titles_sessions_from_the_prompt() {
+        let request = "<user_request>\nFix the login redirect.\n</user_request>";
+        let prompt = t3_acp_prompt_with_instructions("Fix the login redirect.", STATE, None, true);
+        assert!(prompt.starts_with(&format!("{request}\n\n<t3_code_instructions>\n")));
+        let normal = t3_acp_prompt_with_instructions("Fix the login redirect.", STATE, None, false);
+        assert!(normal.starts_with("<t3_code_instructions>\n"));
+        assert!(normal.ends_with(&format!("\n</t3_code_instructions>\n\n{request}")));
+    }
+
+    #[test]
+    fn leaves_slash_commands_alone_and_repeats_no_guidance_the_mcp_server_gives() {
+        assert_eq!(
+            t3_acp_prompt_with_instructions(" \u{feff}/compact", STATE, None, false),
+            " \u{feff}/compact"
+        );
+        let instructed = T3AcpInstructionState {
+            interaction_mode: ProviderInteractionMode::Plan,
+            has_device_tools: true,
+            tools_instructed_by_mcp: Some(true),
+            ..STATE
+        };
+        assert_eq!(
+            t3_acp_prompt_with_instructions("Plan it.", instructed, None, false),
+            format!(
+                "<t3_code_instructions>\n{T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS}\n\n{T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS}\n</t3_code_instructions>\n\n<user_request>\nPlan it.\n</user_request>"
+            )
+        );
+    }
 }

@@ -2,6 +2,8 @@
 //! ortresd owns (apps/server/src/ortresd/OrtresdInternal.ts). Only a client
 //! presenting the sidecar secret gets a socket; one serves the whole process.
 
+use crate::acp_registry_host::agent_process_host;
+use crate::acp_registry_routes;
 use crate::net::{SIDECAR_HEADER, secret_matches};
 use crate::node_calls::NodeCalls;
 use crate::orchestration_worker_schedule::{Outcome, Schedule};
@@ -266,7 +268,8 @@ fn router(
     let commit_signals = live_threads.clone();
     let attempts = effect_schedule.clone();
     let completions = effect_schedule.clone();
-    let router = TABLE_WRITES.iter().fold(Router::new(), |router, tag| {
+    let router = acp_registry_routes::routes(Router::new(), agent_process_host);
+    let router = TABLE_WRITES.iter().fold(router, |router, tag| {
         let (tables, node) = (tables.clone(), vcs.node().clone());
         router.unary(tag, move |payload, _| {
             let (tables, node) = (tables.clone(), node.clone());
@@ -631,6 +634,22 @@ mod tests {
             vec![Err(CallError::Die(json!(
                 "Expected a non-negative integer\n  at [\"count\"]"
             )))]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn serves_the_acp_registry_methods_to_the_sidecar() -> Result<(), String> {
+        let url = listen().await.map_err(|e| e.to_string())?;
+        assert!(connect(&url, None).await.is_err());
+        let client = connect(&url, Some("secret")).await?;
+        assert_eq!(
+            client
+                .call("internal.acpRegistry.getCapabilities", json!({}))
+                .await,
+            Err(CallError::Die(json!(
+                "internal.acpRegistry.connect is not open"
+            )))
         );
         Ok(())
     }

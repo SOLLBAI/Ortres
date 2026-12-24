@@ -110,6 +110,7 @@ pub mod provider_acp_registry {
     pub mod server_mcp_transport;
     pub mod server_omp_acp;
     pub mod server_probe;
+    pub mod server_runtime_factories;
     pub mod server_text_generation;
     pub mod server_adapter {
         pub mod acp_registry_adapter;
