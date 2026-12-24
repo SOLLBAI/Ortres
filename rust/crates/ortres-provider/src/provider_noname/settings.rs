@@ -15,7 +15,7 @@ fn deserialize_trimmed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Str
     String::deserialize(deserializer).map(|value| js_trim(&value).to_owned())
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoNameSettings {
     #[serde(default)]
@@ -25,16 +25,6 @@ pub struct NoNameSettings {
     /// `CustomModelSetting` values.
     #[serde(default, deserialize_with = "deserialize_custom_models")]
     pub custom_models: Vec<Value>,
-}
-
-impl Default for NoNameSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            server_url: String::new(),
-            custom_models: Vec::new(),
-        }
-    }
 }
 
 /// `noNameServerUrl`.

@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err)]
 
 //! Port of `packages/provider-cursor/src/server/adapter.ts` lines 2435–2901 (#2422): the updates
 //! of a run, how a turn ends, opening the Cursor agent, and skills in a prompt.

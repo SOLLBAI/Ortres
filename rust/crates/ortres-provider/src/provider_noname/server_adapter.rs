@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::type_complexity)]
 
 //! Port of `packages/provider-noname/src/server/adapter.ts`: NoName's flavor of the ACP adapter.
 

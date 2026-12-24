@@ -1,4 +1,9 @@
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::type_complexity
+)]
 
 //! Port of the session tests in `packages/provider-cursor/src/server/adapter.test.ts`. Events
 //! are compared as the JSON they are sent as.
@@ -157,7 +162,7 @@ impl CursorAgentSdkSession for FakeSession {
     fn read_context_usage(&self) -> Option<CursorSdkCall<Option<CursorContextUsage>>> {
         self.context_usage
             .as_ref()
-            .map(|usage| ready(Ok(Some(usage.clone()))))
+            .map(|usage| ready(Ok(Some(*usage))))
     }
 
     fn run_checkpointed(&self, run_id: Option<String>) -> Option<CursorSdkCall<bool>> {

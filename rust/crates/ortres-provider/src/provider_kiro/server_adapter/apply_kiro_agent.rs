@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err)]
 
 //! Port of `packages/provider-kiro/src/server/adapter.ts` lines 311–653: the agent write, the
 //! notification filters, the sub-agent projection and the flavor.

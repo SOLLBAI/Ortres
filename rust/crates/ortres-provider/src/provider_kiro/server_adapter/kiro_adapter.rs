@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err, clippy::type_complexity)]
 
 //! Port of `packages/provider-kiro/src/server/adapter.ts` lines 1–310: Kiro's flavor of the ACP
 //! adapter. The rest of the file is in `apply_kiro_agent`.

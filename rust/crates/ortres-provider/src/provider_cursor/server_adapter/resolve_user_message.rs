@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err)]
 
 //! Port of `packages/provider-cursor/src/server/adapter.ts` lines 2902–3768 (#2423): the message
 //! a turn sends, starting a turn, closing the session, and the session runtime.

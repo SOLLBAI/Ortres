@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::type_complexity)]
 
 //! Port of `packages/provider-fx/src/server/adapter.ts`: fx's flavor of the ACP adapter.
 

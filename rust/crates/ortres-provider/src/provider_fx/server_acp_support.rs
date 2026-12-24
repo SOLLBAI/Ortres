@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err)]
 //! Port of `packages/provider-fx/src/server/acpSupport.ts`.
 
 use std::collections::HashMap;
