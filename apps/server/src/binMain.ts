@@ -40,6 +40,9 @@ export async function runCliCommand() {
     ]);
     await runCursorSdkWorker(NodeServices.layer);
   } else {
+    // Before anything here can spawn: providers and terminals inherit process.env.
+    const { takeSidecarEnv } = await import("./sidecarEnv.ts");
+    const sidecarEnv = takeSidecarEnv(process.env);
     enableCliCompileCache();
     // Windows desktop launches without stdin; attach before reading, except on fast paths using pipes.
     const { attachConsoleStdin } = await import("./cli/consoleStdin.ts");
@@ -49,6 +52,6 @@ export async function runCliCommand() {
     if (process.env.ORTRES_STARTUP_PROFILE_DIR) {
       performance.measure("server.import.binCli", { start: importStart });
     }
-    runCli();
+    runCli(sidecarEnv);
   }
 }

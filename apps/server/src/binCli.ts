@@ -19,6 +19,7 @@ import { pairCommand } from "./cli/pair.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
 import { sharedServerCommandFlags } from "./cli/config.ts";
+import { layerSidecarEnv } from "./sidecarEnv.ts";
 import { projectCommand } from "./cli/project.ts";
 import { threadCommand } from "./cli/thread.ts";
 import { workflowCommand } from "./cli/workflow.ts";
@@ -119,7 +120,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
 
 export const cli = makeCli();
 
-export function runCli() {
+export function runCli(sidecarEnv: Record<string, string>) {
   extendConnectionAttemptTimeout();
   keepOutboundFetchOnHttp1();
   offerCliInstall({
@@ -140,6 +141,7 @@ export function runCli() {
     ),
     Effect.scoped,
     Effect.provide(layerCliRuntime),
+    Effect.provide(layerSidecarEnv(sidecarEnv)),
     NodeRuntime.runMain,
   );
 }
