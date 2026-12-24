@@ -222,6 +222,15 @@ pub struct CommitCommandResult {
     pub cancelled_effect_count: usize,
 }
 
+/// A command the planner accepted without changing events or the outbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitNoopCommandInput {
+    pub command_id: String,
+    pub thread_id: String,
+    pub command_type: String,
+    pub accepted_at: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommitRejectedCommandInput {
     pub command_id: String,
@@ -822,6 +831,45 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
             committed: result.committed,
             cancelled_effect_count: result.cancelled_effect_ids.len(),
         })
+    }
+
+    /// Record an accepted no-op at the thread's current sequence. The sequence read and
+    /// receipt reservation share a transaction with competing commands.
+    pub async fn commit_noop_command_effect(
+        &self,
+        input: CommitNoopCommandInput,
+    ) -> Result<CommitCommandResult, WriteCause> {
+        self.context
+            .with_transaction(Box::pin(async {
+                let receipt = CommandReceiptV2 {
+                    result_sequence: self.latest_sequence(&input.thread_id).await?,
+                    command_id: input.command_id,
+                    thread_id: input.thread_id,
+                    command_type: input.command_type,
+                    accepted_at: input.accepted_at,
+                    status: CommandReceiptV2Status::Accepted,
+                    error: None,
+                };
+                let inserted = self.receipts(|receipts| {
+                    receipts.insert_if_absent(&AnyCommandReceiptV2::Thread(receipt.clone()))
+                })?;
+                if !inserted {
+                    let existing = self.existing_command_result(&receipt.command_id).await?;
+                    return Ok(CommitCommandResult {
+                        receipt: existing.receipt,
+                        stored_events: existing.stored_events,
+                        committed: false,
+                        cancelled_effect_count: 0,
+                    });
+                }
+                Ok(CommitCommandResult {
+                    receipt,
+                    stored_events: Vec::new(),
+                    committed: true,
+                    cancelled_effect_count: 0,
+                })
+            }))
+            .await
     }
 
     /// `commitRejectedCommandEffect`.

@@ -17,7 +17,7 @@ use ortres_orchestration::command_receipt_store::{
 use ortres_orchestration::effect_outbox::{EffectOutboxV2Shape, PendingOrchestrationEffectV2};
 use ortres_orchestration::event_sink::sql_context::{EventSinkOptions, SqlEventSink, layer};
 use ortres_orchestration::event_sink::write_effect::{
-    CancelUnsettledEffects, CommitCommandInput, CommitProjectCommandInput,
+    CancelUnsettledEffects, CommitCommandInput, CommitNoopCommandInput, CommitProjectCommandInput,
     CommitRejectedCommandInput, CommitRejectedProjectCommandInput, ConditionalWriteResult,
     NativeThreadRef, UnlessInterruptRequested, UnlessNativeThreadOwned, WriteCause,
     WriteIfProviderThreadOwnerInput, WriteIfRunCurrentInput, WriteIfUnchangedInput,
@@ -709,6 +709,27 @@ async fn dispatch_thread_creation_commits_and_replays_one_receipt() -> Result<()
     assert!(!repeated.committed);
     assert_eq!(repeated.receipt, first.receipt);
     assert_eq!(repeated.stored_events, first.stored_events);
+    let no_op = CommitNoopCommandInput {
+        command_id: "close-unused-share".to_owned(),
+        thread_id: "thread:acp".to_owned(),
+        command_type: "thread.guest-share.close".to_owned(),
+        accepted_at: now.to_owned(),
+    };
+    let closed = replay
+        .sink
+        .writes
+        .commit_noop_command_effect(no_op.clone())
+        .await?;
+    assert!(closed.committed);
+    assert_eq!(
+        closed.receipt.result_sequence,
+        first.receipt.result_sequence
+    );
+    assert!(closed.stored_events.is_empty());
+    let replayed_close = replay.sink.writes.commit_noop_command_effect(no_op).await?;
+    assert!(!replayed_close.committed);
+    assert_eq!(replayed_close.receipt, closed.receipt);
+    assert!(replayed_close.stored_events.is_empty());
     let mut conflicting = command.clone();
     conflicting["threadId"] = json!("thread:different");
     let conflict =
@@ -735,6 +756,14 @@ async fn dispatch_thread_creation_commits_and_replays_one_receipt() -> Result<()
         [],
         |row| row.get::<_, i64>(0),
     )?, 1);
+    assert_eq!(
+        connection.query_row(
+            "SELECT count(*) FROM orchestration_command_receipts WHERE aggregate_id = 'thread:acp'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?,
+        2
+    );
     Ok(())
 }
 

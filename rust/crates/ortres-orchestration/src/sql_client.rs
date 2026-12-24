@@ -6,12 +6,18 @@
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use futures::future::BoxFuture;
 use rusqlite::Connection;
 
 tokio::task_local! {
-    /// How many transactions the current task has open, one inside another. Tasks a transaction
-    /// spawns do not inherit it: they wait for the transaction, so it must not wait for them.
-    static TRANSACTION_DEPTH: u32;
+    static TRANSACTION: Arc<TransactionScope>;
+}
+
+struct TransactionScope {
+    parent: Option<Arc<Self>>,
+    permit: Arc<tokio::sync::Mutex<()>>,
+    depth: u32,
+    publications: Mutex<Vec<BoxFuture<'static, ()>>>,
 }
 
 /// Milliseconds since the epoch, as `DateTime.now` reads them.
@@ -23,8 +29,8 @@ pub struct SqlClient {
     permit: Arc<tokio::sync::Mutex<()>>,
 }
 
-fn lock(connection: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
-    connection
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -93,14 +99,32 @@ impl SqlClient {
         Arc::clone(&self.connection)
     }
 
-    /// `sql.transactionService` is present.
-    pub fn in_transaction() -> bool {
-        TRANSACTION_DEPTH.try_with(|_| ()).is_ok()
+    pub fn shares_connection(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.permit, &other.permit)
+    }
+
+    fn transaction_in(
+        &self,
+        mut scope: Option<Arc<TransactionScope>>,
+    ) -> Option<Arc<TransactionScope>> {
+        while let Some(frame) = scope {
+            if Arc::ptr_eq(&self.permit, &frame.permit) {
+                return Some(frame);
+            }
+            scope = frame.parent.clone();
+        }
+        None
+    }
+
+    /// `sql.transactionService` is present for this connection.
+    pub fn in_transaction(&self) -> bool {
+        self.transaction_in(TRANSACTION.try_with(Arc::clone).ok())
+            .is_some()
     }
 
     /// Runs statements in the open transaction, or on their own once no transaction is open.
     pub async fn run<T>(&self, statements: impl FnOnce(&Connection) -> T) -> T {
-        let _permit = if Self::in_transaction() {
+        let _permit = if self.in_transaction() {
             None
         } else {
             Some(self.permit.lock().await)
@@ -113,30 +137,50 @@ impl SqlClient {
         &self,
         transaction: impl Future<Output = Result<T, E>>,
     ) -> Result<T, E> {
-        self.with_transaction_then(transaction, std::future::ready)
-            .await
+        self.with_transaction_then(transaction, |_| None).await
     }
 
-    /// Runs `committed` after the commit and before any other transaction can begin, so what
-    /// writers announce arrives in commit order. It gives the result back, and must not run SQL.
-    pub async fn with_transaction_then<T, E: From<rusqlite::Error>, Committed>(
+    /// Publishes in commit order, after the outermost transaction on this connection commits.
+    /// The publication must not run SQL on this connection.
+    pub async fn with_transaction_then<T, E: From<rusqlite::Error>>(
         &self,
         transaction: impl Future<Output = Result<T, E>>,
-        committed: impl FnOnce(T) -> Committed,
-    ) -> Result<T, E>
-    where
-        Committed: Future<Output = T>,
-    {
-        let depth = TRANSACTION_DEPTH.try_with(|depth| *depth).unwrap_or(0);
-        let _permit = if depth == 0 {
-            Some(self.permit.lock().await)
+        committed: impl FnOnce(&T) -> Option<BoxFuture<'static, ()>>,
+    ) -> Result<T, E> {
+        let parent = TRANSACTION.try_with(Arc::clone).ok();
+        let enclosing = self.transaction_in(parent.clone());
+        let permit = if enclosing.is_none() {
+            Some(self.permit.clone().lock_owned().await)
         } else {
             None
         };
+        let depth = enclosing.as_ref().map_or(0, |scope| scope.depth + 1);
+        let scope = Arc::new(TransactionScope {
+            parent,
+            permit: self.permit.clone(),
+            depth,
+            publications: Mutex::default(),
+        });
         let open = OpenTransaction::begin(&self.connection, depth)?;
-        let result = TRANSACTION_DEPTH.scope(depth + 1, transaction).await?;
+        let result = TRANSACTION.scope(scope.clone(), transaction).await?;
         open.commit()?;
-        Ok(committed(result).await)
+        let mut publications = std::mem::take(&mut *lock(&scope.publications));
+        publications.extend(committed(&result));
+        if let Some(enclosing) = enclosing {
+            lock(&enclosing.publications).extend(publications);
+        } else if !publications.is_empty() {
+            // Once COMMIT succeeds, delivery still belongs to the writer if its caller goes away.
+            let delivery = tokio::spawn(async move {
+                let _permit = permit;
+                for publication in publications {
+                    publication.await;
+                }
+            });
+            if let Err(error) = delivery.await {
+                tracing::error!(%error, "Could not publish committed orchestration changes");
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -207,5 +251,99 @@ mod tests {
         drop(dropped);
         waiting.await;
         assert_eq!(written(&client).await, ["waiting"]);
+    }
+
+    #[tokio::test]
+    async fn a_transaction_does_not_grant_access_to_a_different_connection() {
+        let first = client();
+        let second = client();
+        let mut other = Box::pin(second.with_transaction(async {
+            write(&second, "other").await;
+            std::future::pending::<Result<(), rusqlite::Error>>().await
+        }));
+        assert!(futures::poll!(other.as_mut()).is_pending());
+        first
+            .with_transaction(async {
+                let mut blocked = Box::pin(write(&second, "waiting"));
+                assert!(futures::poll!(blocked.as_mut()).is_pending());
+                write(&first, "first").await;
+                Ok::<_, rusqlite::Error>(())
+            })
+            .await
+            .unwrap();
+        drop(other);
+        assert_eq!(written(&first).await, ["first"]);
+        assert!(written(&second).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_savepoint_publishes_only_after_the_outermost_commit() {
+        let client = client();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let publish = |event| -> BoxFuture<'static, ()> {
+            let events = events.clone();
+            Box::pin(async move {
+                lock(&events).push(event);
+            })
+        };
+        let failed = client
+            .with_transaction(async {
+                client
+                    .with_transaction_then(async { Ok::<_, rusqlite::Error>(()) }, |_| {
+                        Some(publish("discarded"))
+                    })
+                    .await?;
+                Err::<(), _>(rusqlite::Error::InvalidQuery)
+            })
+            .await;
+        assert!(failed.is_err());
+        assert!(lock(&events).is_empty());
+
+        client
+            .with_transaction_then(
+                async {
+                    client
+                        .with_transaction_then(async { Ok::<_, rusqlite::Error>(()) }, |_| {
+                            Some(publish("inner"))
+                        })
+                        .await?;
+                    assert!(lock(&events).is_empty());
+                    Ok::<_, rusqlite::Error>(())
+                },
+                |_| Some(publish("outer")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(*lock(&events), ["inner", "outer"]);
+    }
+
+    #[tokio::test]
+    async fn cancellation_after_commit_does_not_drop_publications() {
+        let client = client();
+        let (started, started_rx) = tokio::sync::oneshot::channel();
+        let (release, release_rx) = tokio::sync::oneshot::channel();
+        let (published, published_rx) = tokio::sync::oneshot::channel();
+        let mut commit = Box::pin(client.with_transaction_then(
+            async {
+                write(&client, "committed").await;
+                Ok::<_, rusqlite::Error>(())
+            },
+            |_| {
+                Some(Box::pin(async {
+                    let _ = started.send(());
+                    let _ = release_rx.await;
+                    let _ = published.send(());
+                }))
+            },
+        ));
+        assert!(futures::poll!(commit.as_mut()).is_pending());
+        started_rx.await.unwrap();
+        drop(commit);
+        let mut next_write = Box::pin(write(&client, "next"));
+        assert!(futures::poll!(next_write.as_mut()).is_pending());
+        release.send(()).unwrap();
+        published_rx.await.unwrap();
+        next_write.await;
+        assert_eq!(written(&client).await, ["committed", "next"]);
     }
 }
