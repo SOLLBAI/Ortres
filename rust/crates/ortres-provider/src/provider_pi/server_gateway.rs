@@ -78,7 +78,8 @@ impl PiGatewaySourceTrait for ManagedPiGatewaySource {
         Box::pin(async move {
             let credential = credential?;
             let server =
-                (access.managed_server)(&instance_id, InferenceApiProtocol::ChatCompletions)?;
+                (access.managed_server)(&instance_id, InferenceApiProtocol::ChatCompletions)
+                    .await?;
             if server.server_id == credential.server_id {
                 Some(PiGatewayLaunch { server, credential })
             } else {
@@ -203,16 +204,21 @@ mod tests {
 
     fn access() -> InferenceGatewayAccess {
         InferenceGatewayAccess {
-            resolve: |_, _| None,
-            managed_server: managed,
+            resolve: Arc::new(|_, _| Box::pin(async { None })),
+            managed_server: Arc::new(|instance_id, protocol| {
+                let server = managed(instance_id, protocol);
+                Box::pin(async move { server })
+            }),
             background_credential: Arc::new(|instance_id, protocol| {
                 let held = background(instance_id, protocol);
                 Box::pin(async move {
                     held.map(|held| (held, CredentialLease::new(|| Box::pin(async {}))))
                 })
             }),
-            instance_credential: background,
-            attribute_sessions: |_, _| {},
+            instance_credential: Arc::new(|_, _| Box::pin(async { None })),
+            attribute_sessions: Arc::new(|_, _| {
+                Box::pin(async { CredentialLease::new(|| Box::pin(async {})) })
+            }),
         }
     }
 

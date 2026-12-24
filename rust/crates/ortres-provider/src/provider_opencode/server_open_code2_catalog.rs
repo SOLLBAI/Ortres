@@ -17,6 +17,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::provider_opencode::server_open_code_runtime::OpenCodeRuntimeError;
+use crate::provider_opencode::server_v2_open_code2_client::{OpenCodeClient, OpenCodeClientError};
 
 /// `PROVIDER_NAME_TIMEOUT` (line 8): cold catalogs take seconds; model reads
 /// already retry empty catalogs, so provider names must not stall them.
@@ -68,6 +69,30 @@ pub type ListModelsFn = Arc<
         + Sync,
 >;
 
+/// `client.model.list` of a connected 2.x client. The error the server declared is kept as the
+/// cause, so a reader can tell plugins that are still activating from a failure.
+pub fn client_list_models(client: &OpenCodeClient) -> ListModelsFn {
+    let client = client.clone();
+    Arc::new(move |directory| {
+        let client = client.clone();
+        Box::pin(async move {
+            client
+                .model_list(directory.as_deref())
+                .await
+                .map_err(|error| list_error("model.list", error))
+        })
+    })
+}
+
+fn list_error(operation: &str, error: OpenCodeClientError) -> OpenCodeRuntimeError {
+    let detail = error.to_string();
+    let cause = match error {
+        OpenCodeClientError::Declared { error, .. } => Some(error),
+        OpenCodeClientError::Client(_) => None,
+    };
+    OpenCodeRuntimeError::new(operation, detail).with_cause_value(cause)
+}
+
 /// Client provider-list slice (`client.provider.list`): `{id, name}` rows.
 pub type ListProvidersFn = Arc<
     dyn Fn(
@@ -77,6 +102,26 @@ pub type ListProvidersFn = Arc<
         > + Send
         + Sync,
 >;
+
+/// `client.provider.list` of a connected 2.x client.
+pub fn client_list_providers(client: &OpenCodeClient) -> ListProvidersFn {
+    let client = client.clone();
+    Arc::new(move |directory| {
+        let client = client.clone();
+        Box::pin(async move {
+            let providers = client
+                .provider_list(directory.as_deref())
+                .await
+                .map_err(|error| list_error("provider.list", error))?;
+            let field =
+                |provider: &Value, key| provider[key].as_str().unwrap_or_default().to_string();
+            Ok(providers
+                .iter()
+                .map(|provider| (field(provider, "id"), field(provider, "name")))
+                .collect())
+        })
+    })
+}
 
 fn location_of(directory: Option<&str>) -> Option<String> {
     directory.map(str::to_string)
@@ -224,6 +269,9 @@ pub async fn load_open_code2_directory_catalog(
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::provider_opencode::server_v2_open_code2_client::test_server::{
+        ApiServer, model_info, provider_info,
+    };
     use serde_json::json;
 
     fn models_body() -> Vec<Value> {
@@ -306,6 +354,67 @@ mod tests {
             models[1].release.price, None,
             "tiered-only cost has no base price"
         );
+    }
+
+    #[tokio::test]
+    async fn reads_models_and_provider_names_from_a_server() {
+        let server = ApiServer::start(|request, _| {
+            let data = if request.target.starts_with("/api/provider?") {
+                json!([provider_info("opencode", "OpenCode Zen")])
+            } else {
+                json!([
+                    model_info("opencode", "big-pickle"),
+                    model_info("other", "m")
+                ])
+            };
+            let location = json!({ "directory": "/work" });
+            (200, json!({ "location": location, "data": data }))
+        })
+        .await;
+        let client = server.client();
+        let (models, providers) = (client_list_models(&client), client_list_providers(&client));
+        let listed = load_open_code2_directory_catalog(&models, &providers, Some("/work"))
+            .await
+            .expect("catalog");
+        let names: Vec<_> = listed
+            .iter()
+            .map(|model| (model.provider_id(), model.provider_name.as_deref()))
+            .collect();
+        assert_eq!(names, [("opencode", Some("OpenCode Zen")), ("other", None)]);
+    }
+
+    #[tokio::test]
+    async fn only_the_directory_catalog_needs_the_servers_provider_names() {
+        let refusal = json!({
+            "_tag": "ServiceUnavailableError",
+            "message": "Plugins are activating",
+            "service": "plugin",
+        });
+        let refused = refusal.clone();
+        let server = ApiServer::start(move |request, _| {
+            if request.target.starts_with("/api/provider") {
+                return (503, refused.clone());
+            }
+            let models = [model_info("opencode", "big-pickle")];
+            let location = json!({ "directory": "/work" });
+            (200, json!({ "location": location, "data": models }))
+        })
+        .await;
+        let client = server.client();
+        let (models, providers) = (client_list_models(&client), client_list_providers(&client));
+
+        let error = providers(None).await.expect_err("refused");
+        assert_eq!(error.operation, "provider.list");
+        assert_eq!(error.cause_value.as_deref(), Some(&refusal));
+
+        let listed = load_open_code2_catalog(&models, &providers, None)
+            .await
+            .expect("models without provider names");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].provider_name, None);
+        load_open_code2_directory_catalog(&models, &providers, None)
+            .await
+            .expect_err("the directory catalog needs the names");
     }
 
     // TS: "leaves a model unnamed when the provider list fails" (lines 84-96).

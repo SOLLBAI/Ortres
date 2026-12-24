@@ -78,8 +78,8 @@ pub struct ManagedServerCredential {
 
 type Revoke = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
 
-/// Stands in for the `Scope` a background credential lives in: the credential is revoked when
-/// this is released or dropped. A drop outside a tokio runtime cannot revoke it.
+/// Stands in for the `Scope` a credential or an attribution lives in: it is revoked when this is
+/// released or dropped. A drop outside a tokio runtime cannot revoke it.
 pub struct CredentialLease(Option<Revoke>);
 
 impl CredentialLease {
@@ -105,8 +105,23 @@ impl Drop for CredentialLease {
     }
 }
 
-/// `backgroundCredential`: the credential and the lease that keeps it valid.
-pub type BackgroundCredentialFn = Arc<
+/// `resolve`.
+pub type ResolveFn = Arc<
+    dyn Fn(&str, InferenceApiProtocol) -> BoxFuture<'static, Option<ManagedServerResolution>>
+        + Send
+        + Sync,
+>;
+
+/// `managedServer`.
+pub type ManagedServerFn = Arc<
+    dyn Fn(&str, InferenceApiProtocol) -> BoxFuture<'static, Option<ManagedInferenceServer>>
+        + Send
+        + Sync,
+>;
+
+/// `backgroundCredential` and `instanceCredential`: the credential and the lease that keeps it
+/// valid.
+pub type CredentialFn = Arc<
     dyn Fn(
             &str,
             InferenceApiProtocol,
@@ -116,26 +131,28 @@ pub type BackgroundCredentialFn = Arc<
 >;
 
 /// `threadOf` callback passed to `attributeSessions`.
-pub type ThreadOf = dyn Fn(&str) -> Option<String> + Sync;
+pub type ThreadOf = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// `attributeSessions`: the attribution lasts as long as the lease.
+pub type AttributeSessionsFn =
+    Arc<dyn Fn(&str, ThreadOf) -> BoxFuture<'static, CredentialLease> + Send + Sync>;
 
 /// `InferenceGatewayAccess`: how harnesses reach a linked inference server through T3's
-/// gateway. Each method asks for the protocol it speaks. The Effect `Scope` requirement of
-/// the instance credential and attribution methods is the caller's to discharge when wiring
-/// this in.
+/// gateway. Each method asks for the protocol it speaks.
 #[derive(Clone)]
 pub struct InferenceGatewayAccess {
     /// Undefined when the instance is not linked to a server.
-    pub resolve: fn(&str, InferenceApiProtocol) -> Option<ManagedServerResolution>,
+    pub resolve: ResolveFn,
     /// Undefined unless the linked server is enabled, ready, and serves the protocol.
-    pub managed_server: fn(&str, InferenceApiProtocol) -> Option<ManagedInferenceServer>,
+    pub managed_server: ManagedServerFn,
     /// A short-lived credential for the instance's managed server, revoked with its lease.
-    pub background_credential: BackgroundCredentialFn,
+    pub background_credential: CredentialFn,
     /// For a harness process that serves many threads: attributed to the instance, counted
-    /// as chat, and valid until the scope (the process) closes.
-    pub instance_credential: fn(&str, InferenceApiProtocol) -> Option<ManagedServerCredential>,
+    /// as chat, and valid until its lease (the process) ends.
+    pub instance_credential: CredentialFn,
     /// Lets the instance's shared harness name the thread behind a request: the gateway asks
-    /// `thread_of` with the harness session id the request carries, until the scope closes.
-    pub attribute_sessions: fn(&str, &ThreadOf),
+    /// `thread_of` with the harness session id the request carries, until the lease ends.
+    pub attribute_sessions: AttributeSessionsFn,
 }
 
 #[cfg(test)]
@@ -199,24 +216,32 @@ mod tests {
         })
     }
 
-    fn attribute(instance_id: &str, thread_of: &ThreadOf) {
-        assert_eq!(instance_id, "shared");
-        assert_eq!(thread_of("session-9"), Some("thread-9".to_string()));
-        assert_eq!(thread_of("unknown"), None);
+    fn lease() -> CredentialLease {
+        CredentialLease::new(|| Box::pin(async {}))
     }
 
     fn access() -> InferenceGatewayAccess {
+        let credential: CredentialFn = Arc::new(|instance_id, protocol| {
+            let held = credential(instance_id, protocol);
+            Box::pin(async move { held.map(|held| (held, lease())) })
+        });
         InferenceGatewayAccess {
-            resolve,
-            managed_server,
-            background_credential: Arc::new(|instance_id, protocol| {
-                let held = credential(instance_id, protocol);
-                Box::pin(async move {
-                    held.map(|held| (held, CredentialLease::new(|| Box::pin(async {}))))
-                })
+            resolve: Arc::new(|instance_id, protocol| {
+                let resolution = resolve(instance_id, protocol);
+                Box::pin(async move { resolution })
             }),
+            managed_server: Arc::new(|instance_id, protocol| {
+                let server = managed_server(instance_id, protocol);
+                Box::pin(async move { server })
+            }),
+            background_credential: Arc::clone(&credential),
             instance_credential: credential,
-            attribute_sessions: attribute,
+            attribute_sessions: Arc::new(|instance_id, thread_of| {
+                assert_eq!(instance_id, "shared");
+                assert_eq!(thread_of("session-9"), Some("thread-9".to_string()));
+                assert_eq!(thread_of("unknown"), None);
+                Box::pin(async { lease() })
+            }),
         }
     }
 
@@ -231,30 +256,30 @@ mod tests {
         assert_eq!(InferenceApiProtocol::Messages.as_str(), "messages");
     }
 
-    #[test]
-    fn resolve_reports_managed_unmanaged_and_missing() {
+    #[tokio::test]
+    async fn resolve_reports_managed_unmanaged_and_missing() {
         let access = access();
         assert_eq!(
-            (access.resolve)("linked", InferenceApiProtocol::ChatCompletions),
+            (access.resolve)("linked", InferenceApiProtocol::ChatCompletions).await,
             Some(ManagedServerResolution::Managed { server: server() })
         );
         assert_eq!(
-            (access.resolve)("local", InferenceApiProtocol::Responses),
+            (access.resolve)("local", InferenceApiProtocol::Responses).await,
             Some(ManagedServerResolution::Unmanaged {
                 reason: "Not linked to a server.".to_string(),
                 local: Some(true),
             })
         );
         assert_eq!(
-            (access.resolve)("linked", InferenceApiProtocol::Messages),
+            (access.resolve)("linked", InferenceApiProtocol::Messages).await,
             None
         );
         assert_eq!(
-            (access.managed_server)("linked", InferenceApiProtocol::ChatCompletions),
+            (access.managed_server)("linked", InferenceApiProtocol::ChatCompletions).await,
             Some(server())
         );
         assert_eq!(
-            (access.managed_server)("local", InferenceApiProtocol::ChatCompletions),
+            (access.managed_server)("local", InferenceApiProtocol::ChatCompletions).await,
             None
         );
     }
@@ -306,8 +331,9 @@ mod tests {
             managed.credential.base_url,
             "https://gateway.example.com/inference/srv-1/v1"
         );
-        let instance =
+        let (instance, _lease) =
             (access.instance_credential)("linked", InferenceApiProtocol::ChatCompletions)
+                .await
                 .expect("instance credential");
         assert_eq!(instance, managed);
         assert!(
@@ -317,14 +343,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn attribute_sessions_asks_thread_of_with_the_harness_session_id() {
+    #[tokio::test]
+    async fn attribute_sessions_asks_thread_of_with_the_harness_session_id() {
         let access = access();
-        let thread_of = |harness_session_id: &str| match harness_session_id {
+        let thread_of: ThreadOf = Arc::new(|harness_session_id| match harness_session_id {
             "session-9" => Some("thread-9".to_string()),
             _ => None,
-        };
-        (access.attribute_sessions)("shared", &thread_of);
+        });
+        let lease = (access.attribute_sessions)("shared", thread_of).await;
+        lease.release().await;
     }
 
     #[test]

@@ -1,13 +1,20 @@
 #![allow(dead_code)]
 //! `createOpencodeClient` of `@opencode-ai/sdk/v2` (1.15.13), for the operations Ortres calls.
-//! `event.subscribe` streams and is not one of them.
+//! `event.subscribe` streams, so it has a function of its own.
 
+use std::collections::VecDeque;
+use std::io::ErrorKind;
 use std::sync::Arc;
+use std::time::Duration;
 
+use futures::stream::BoxStream;
+use futures::{StreamExt, stream};
+use ortres_shared::js_text::js_trim_start;
 use reqwest::Method;
 use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use serde_json::{Map, Value, json};
 
+use super::server_adapter::task_session_id::OpenCodeSubscribeFn;
 use super::server_open_code_runtime::OpenCodeRuntimeError;
 use super::server_open_code_runtime::resolve_open_code_variant::{
     OpencodeClientConfig, error_detail,
@@ -209,6 +216,60 @@ fn client_error_message(body: &Value, description: &str) -> String {
     }
 }
 
+/// An `Error` the SDK throws, with its own `cause`.
+struct SdkError {
+    message: String,
+    name: &'static str,
+    cause: Option<Value>,
+}
+
+impl From<String> for SdkError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            name: "Error",
+            cause: None,
+        }
+    }
+}
+
+impl SdkError {
+    fn into_runtime_error(self, operation: &str) -> OpenCodeRuntimeError {
+        let mut value = json!({ "name": self.name, "message": self.message });
+        if let Some(cause) = self.cause {
+            value["cause"] = cause;
+        }
+        let detail = error_detail(&self.message);
+        OpenCodeRuntimeError::with_cause(operation, detail, self.message)
+            .with_cause_value(Some(value))
+    }
+}
+
+/// The `code` Node's fetch gives the cause of a request it could not send; `None` once the
+/// connection was up.
+fn unsent_request_code(error: &reqwest::Error) -> Option<&'static str> {
+    if !error.is_connect() {
+        return None;
+    }
+    let causes = std::iter::successors(std::error::Error::source(error), |cause| cause.source());
+    for cause in causes {
+        if cause.to_string().contains("dns error") {
+            return Some("ENOTFOUND");
+        }
+        let kind = cause
+            .downcast_ref::<std::io::Error>()
+            .map(std::io::Error::kind);
+        match kind {
+            Some(ErrorKind::ConnectionRefused) => return Some("ECONNREFUSED"),
+            Some(ErrorKind::HostUnreachable) => return Some("EHOSTUNREACH"),
+            Some(ErrorKind::NetworkUnreachable) => return Some("ENETUNREACH"),
+            Some(ErrorKind::TimedOut) => return Some("UND_ERR_CONNECT_TIMEOUT"),
+            _ => {}
+        }
+    }
+    error.is_timeout().then_some("UND_ERR_CONNECT_TIMEOUT")
+}
+
 /// `createOpencodeClient`.
 pub fn create_opencode_client(config: &OpencodeClientConfig) -> SdkCallFn {
     let client = reqwest::Client::new();
@@ -218,12 +279,174 @@ pub fn create_opencode_client(config: &OpencodeClientConfig) -> SdkCallFn {
         Box::pin(async move {
             request(&client, &config, name, parameters)
                 .await
-                .map_err(|message| {
-                    let detail = error_detail(&message);
-                    OpenCodeRuntimeError::with_cause(name, detail, message)
-                })
+                .map_err(|error| error.into_runtime_error(name))
         })
     })
+}
+
+/// Node's `bodyTimeout` and `headersTimeout`, which end a request the server went silent on.
+const SILENT_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+const RETRY_DELAY: Duration = Duration::from_secs(3);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
+
+/// `client.event.subscribe()` of the client `createOpencodeClient` makes for `config`. The first
+/// read of the stream connects.
+pub fn create_open_code_subscribe(config: &OpencodeClientConfig) -> OpenCodeSubscribeFn {
+    let config = config.clone();
+    Arc::new(move || {
+        let events = EventStream::new(&config, RETRY_DELAY);
+        Box::pin(async move { Ok(events?.into_stream()) })
+    })
+}
+
+/// `createSseClient`. A failed connection is opened again, for as long as the stream is read; an
+/// answer that ends normally ends the stream.
+struct EventStream {
+    client: reqwest::Client,
+    config: OpencodeClientConfig,
+    url: reqwest::Url,
+    parser: EventParser,
+    response: Option<reqwest::Response>,
+    attempt: u32,
+}
+
+impl EventStream {
+    fn new(
+        config: &OpencodeClientConfig,
+        retry_delay: Duration,
+    ) -> Result<Self, OpenCodeRuntimeError> {
+        const OPERATION: &str = "event.subscribe";
+        let failed = |message: String| SdkError::from(message).into_runtime_error(OPERATION);
+        let base_url = &config.base_url;
+        let url = format!("{}/event", base_url.strip_suffix('/').unwrap_or(base_url));
+        let mut url = reqwest::Url::parse(&url)
+            .map_err(|_| failed(format!("Failed to parse URL from {url}")))?;
+        add_directory(&mut url, &config.directory);
+        let client = reqwest::Client::builder()
+            .read_timeout(SILENT_REQUEST_TIMEOUT)
+            .build()
+            .map_err(|error| failed(error.to_string()))?;
+        Ok(Self {
+            client,
+            config: config.clone(),
+            url,
+            parser: EventParser {
+                retry_delay,
+                ..EventParser::default()
+            },
+            response: None,
+            attempt: 0,
+        })
+    }
+
+    async fn connect(&mut self) -> Option<reqwest::Response> {
+        self.attempt += 1;
+        self.parser.start_response();
+        let mut request = self.client.get(self.url.clone());
+        for (key, value) in &self.config.headers {
+            request = request.header(key, value);
+        }
+        if let Some(id) = &self.parser.last_event_id {
+            request = request.header("Last-Event-ID", id);
+        }
+        let response = request.send().await.ok()?;
+        response.status().is_success().then_some(response)
+    }
+
+    /// The next event, or `None` when the server ended the answer.
+    async fn next(&mut self) -> Option<Value> {
+        loop {
+            if let Some(event) = self.parser.events.pop_front() {
+                return Some(event);
+            }
+            if self.response.is_none() {
+                self.response = self.connect().await;
+            }
+            if let Some(response) = &mut self.response {
+                match response.chunk().await {
+                    Ok(Some(bytes)) => {
+                        self.parser.feed(&bytes);
+                        continue;
+                    }
+                    Ok(None) => return None,
+                    Err(_) => self.response = None,
+                }
+            }
+            let doubled = 2_u32.saturating_pow(self.attempt - 1);
+            let delay = self.parser.retry_delay.saturating_mul(doubled);
+            tokio::time::sleep(delay.min(MAX_RETRY_DELAY)).await;
+        }
+    }
+
+    fn into_stream(self) -> BoxStream<'static, Result<Value, OpenCodeRuntimeError>> {
+        stream::unfold(self, |mut events| async move {
+            let event = events.next().await?;
+            Some((Ok(event), events))
+        })
+        .boxed()
+    }
+}
+
+#[derive(Default)]
+struct EventParser {
+    /// The unfinished event, with every line end as a line feed.
+    buffer: Vec<u8>,
+    after_carriage_return: bool,
+    last_event_id: Option<String>,
+    retry_delay: Duration,
+    events: VecDeque<Value>,
+}
+
+impl EventParser {
+    fn start_response(&mut self) {
+        self.buffer.clear();
+        self.after_carriage_return = false;
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            let follows_return = std::mem::replace(&mut self.after_carriage_return, byte == b'\r');
+            if byte == b'\n' && follows_return {
+                continue;
+            }
+            let byte = if byte == b'\r' { b'\n' } else { byte };
+            self.buffer.push(byte);
+            if self.buffer.ends_with(b"\n\n") {
+                let event = std::mem::take(&mut self.buffer);
+                self.event(&String::from_utf8_lossy(&event));
+            }
+        }
+    }
+
+    fn event(&mut self, text: &str) {
+        let mut data: Vec<&str> = Vec::new();
+        for line in text.lines() {
+            if let Some(value) = line.strip_prefix("data:") {
+                data.push(js_trim_start(value));
+            } else if let Some(id) = line.strip_prefix("id:") {
+                self.last_event_id = Some(js_trim_start(id).to_owned());
+            } else if let Some(delay) = line.strip_prefix("retry:") {
+                // `Number.parseInt`.
+                let delay = js_trim_start(delay);
+                let end = delay.find(|digit: char| !digit.is_ascii_digit());
+                if let Ok(delay) = delay[..end.unwrap_or(delay.len())].parse() {
+                    self.retry_delay = Duration::from_millis(delay);
+                }
+            }
+        }
+        if !data.is_empty() {
+            let data = data.join("\n");
+            let event = serde_json::from_str(&data).unwrap_or(Value::String(data));
+            self.events.push_back(event);
+        }
+    }
+}
+
+/// What the SDK's request hook does to a read: the directory goes into the query.
+fn add_directory(url: &mut reqwest::Url, directory: &str) {
+    if !directory.is_empty() && !url.query_pairs().any(|(key, _)| key == "directory") {
+        url.query_pairs_mut().append_pair("directory", directory);
+    }
 }
 
 async fn request(
@@ -231,7 +454,7 @@ async fn request(
     config: &OpencodeClientConfig,
     name: &str,
     parameters: Option<Value>,
-) -> Result<Value, String> {
+) -> Result<Value, SdkError> {
     let operation = operation(name)
         .ok_or_else(|| format!("The OpenCode SDK operation {name} is not supported"))?;
     let parameters = match parameters {
@@ -245,10 +468,7 @@ async fn request(
     let mut request_headers = Vec::new();
     if has_directory {
         if operation.method == Method::GET {
-            if !url.query_pairs().any(|(key, _)| key == "directory") {
-                url.query_pairs_mut()
-                    .append_pair("directory", &config.directory);
-            }
+            add_directory(&mut url, &config.directory);
         } else {
             request_headers.push((
                 DIRECTORY_HEADER.to_owned(),
@@ -270,10 +490,11 @@ async fn request(
     if !body.is_empty() {
         request = request.json(&body);
     }
-    let response = request
-        .send()
-        .await
-        .map_err(|_| "fetch failed".to_owned())?;
+    let response = request.send().await.map_err(|error| SdkError {
+        message: "fetch failed".to_owned(),
+        name: "TypeError",
+        cause: unsent_request_code(&error).map(|code| json!({ "code": code })),
+    })?;
     let header = |name| {
         response
             .headers()
@@ -284,7 +505,7 @@ async fn request(
     let content_type = header(CONTENT_TYPE);
     let is_empty = header(CONTENT_LENGTH).as_deref() == Some("0");
     if content_type.as_deref() == Some("text/html") {
-        return Err("Request is not supported by this version of OpenCode Server (Server responded with text/html)".to_owned());
+        return Err("Request is not supported by this version of OpenCode Server (Server responded with text/html)".to_owned().into());
     }
     let status = response.status();
     let text = response.text().await.map_err(|_| "terminated".to_owned())?;
@@ -310,7 +531,11 @@ async fn request(
         .map(|reason| format!(" {reason}"))
         .unwrap_or_default();
     let description = format!("{method} {url} → {}{reason}", status.as_u16());
-    Err(client_error_message(&body, &description))
+    Err(SdkError {
+        message: client_error_message(&body, &description),
+        name: "Error",
+        cause: Some(json!({ "body": body, "status": status.as_u16() })),
+    })
 }
 
 #[cfg(test)]
@@ -334,7 +559,7 @@ pub(super) mod tests {
     }
 
     impl SdkRequest {
-        fn header(&self, name: &str) -> Option<&str> {
+        pub fn header(&self, name: &str) -> Option<&str> {
             let (_, value) = self.headers.iter().find(|(key, _)| key == name)?;
             Some(value)
         }
@@ -342,7 +567,7 @@ pub(super) mod tests {
 
     /// A loopback server answering each request once with JSON, or never.
     pub struct SdkServer {
-        base_url: String,
+        pub base_url: String,
         pub started: mpsc::UnboundedReceiver<SdkRequest>,
         /// The path of each unanswered request whose connection the client closed.
         pub dropped: mpsc::UnboundedReceiver<String>,
@@ -495,6 +720,11 @@ pub(super) mod tests {
             let error = server.client("")("provider.list", None).await.unwrap_err();
             assert_eq!(error.operation, "provider.list");
             assert_eq!(error.detail, detail);
+            let cause = error.cause_value.unwrap();
+            assert_eq!(cause["message"], detail);
+            if status != 200 {
+                assert_eq!(cause["cause"]["status"], status);
+            }
         }
         let server = SdkServer::start_raw(|_| Some((503, "text/plain", String::new()))).await;
         let error = server.client("")("global.health", None).await.unwrap_err();
@@ -505,6 +735,52 @@ pub(super) mod tests {
                 server.base_url
             )
         );
+    }
+
+    #[test]
+    fn reads_events_across_chunks_and_line_ends() {
+        let mut parser = EventParser::default();
+        let text = "data: {\"type\":\"a\",\"text\":\"é\"}\r\n\r\nid: 7\nretry: 20ms\ndata: x\ndata: y\n\n:ping\n\ndata: {}";
+        for byte in text.as_bytes() {
+            parser.feed(&[*byte]);
+        }
+        assert_eq!(
+            Vec::from(parser.events),
+            [json!({ "type": "a", "text": "é" }), json!("x\ny")]
+        );
+        assert_eq!(parser.last_event_id.as_deref(), Some("7"));
+        assert_eq!(parser.retry_delay, Duration::from_millis(20));
+    }
+
+    #[tokio::test]
+    async fn event_streams_reconnect_until_an_answer_ends() {
+        let answered = std::sync::atomic::AtomicUsize::new(0);
+        let mut server = SdkServer::start_raw(move |_| {
+            let is_refused = answered.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2;
+            Some(if is_refused {
+                (503, "text/plain", String::new())
+            } else {
+                let events = "data: {\"type\":\"server.connected\"}\n\n";
+                (200, "text/event-stream", events.to_owned())
+            })
+        })
+        .await;
+        let config = OpencodeClientConfig {
+            base_url: server.base_url.clone(),
+            directory: "/work".to_owned(),
+            headers: vec![("Authorization".to_owned(), "Basic x".to_owned())],
+            throw_on_error: true,
+        };
+        let events = EventStream::new(&config, Duration::from_millis(1)).unwrap();
+        let events: Vec<Value> = events.into_stream().map(Result::unwrap).collect().await;
+        assert_eq!(events, [json!({ "type": "server.connected" })]);
+        for _ in 0..3 {
+            let request = server.started.recv().await.unwrap();
+            assert_eq!(request.path, "/event");
+            assert_eq!(request.query, "directory=%2Fwork");
+            assert_eq!(request.header("authorization"), Some("Basic x"));
+        }
+        assert!(server.started.try_recv().is_err());
     }
 
     #[tokio::test]
@@ -520,5 +796,13 @@ pub(super) mod tests {
         });
         let error = client("global.health", None).await.unwrap_err();
         assert_eq!(error.detail, "fetch failed");
+        assert_eq!(
+            *error.cause_value.unwrap(),
+            json!({
+                "name": "TypeError",
+                "message": "fetch failed",
+                "cause": { "code": "ECONNREFUSED" },
+            })
+        );
     }
 }

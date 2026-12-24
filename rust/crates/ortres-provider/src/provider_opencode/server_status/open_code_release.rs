@@ -491,6 +491,12 @@ pub(super) mod tests {
     use tokio::sync::oneshot;
 
     use super::*;
+    use crate::provider_opencode::server_open_code2_catalog::{
+        ListProvidersFn, client_list_models, load_open_code2_catalog,
+    };
+    use crate::provider_opencode::server_v2_open_code2_client::test_server::{
+        ApiServer, model_info,
+    };
 
     #[derive(Default)]
     struct Timers {
@@ -646,6 +652,70 @@ pub(super) mod tests {
         let loader = loader(&clock, list);
         assert_eq!(load(&clock, &loader, 1).await, Ok(two.clone()));
         assert_eq!(load(&clock, &loader, 120).await, Ok(two));
+    }
+
+    #[tokio::test]
+    async fn retries_the_models_a_cold_server_refuses_while_its_plugins_activate() {
+        for (service, reads, loads) in [("plugin", 4, true), ("database", 1, false)] {
+            let served = Mutex::new(0);
+            let mut server = ApiServer::start(move |_, _| {
+                let mut served = lock(&served);
+                *served += 1;
+                if *served <= 2 {
+                    let error = json!({
+                        "_tag": "ServiceUnavailableError",
+                        "message": "Not ready",
+                        "service": service,
+                    });
+                    return (503, error);
+                }
+                let models = [model_info("opencode", "big-pickle")];
+                let location = json!({ "directory": "/work" });
+                (200, json!({ "location": location, "data": models }))
+            })
+            .await;
+            let list_models = client_list_models(&server.client());
+            let list_providers: ListProvidersFn =
+                Arc::new(|_| Box::pin(async { Ok(vec![("opencode".into(), "Zen".into())]) }));
+            let list: ListOpenCode2ModelsFn = Arc::new(move || {
+                let (models, providers) = (Arc::clone(&list_models), Arc::clone(&list_providers));
+                Box::pin(async move { load_open_code2_catalog(&models, &providers, None).await })
+            });
+            let slept = Arc::<Mutex<Vec<Duration>>>::default();
+            let sleeps = Arc::clone(&slept);
+            // Deadlines never pass; the waits between reads end at once.
+            let sleep: Sleep = Arc::new(move |duration| {
+                if duration > PLUGIN_ACTIVATION_RETRY {
+                    return Box::pin(std::future::pending());
+                }
+                lock(&sleeps).push(duration);
+                Box::pin(std::future::ready(()))
+            });
+            let loaded = make_open_code2_model_loader(list, HashMap::new(), sleep)
+                .load()
+                .await;
+            if loads {
+                let models = loaded.unwrap();
+                assert_eq!(models.len(), 1);
+                assert_eq!(models[0].provider_name.as_deref(), Some("Zen"));
+                assert_eq!(
+                    *lock(&slept),
+                    [
+                        PLUGIN_ACTIVATION_RETRY,
+                        PLUGIN_ACTIVATION_RETRY,
+                        CATALOG_SETTLE_INTERVAL
+                    ]
+                );
+            } else {
+                let error = loaded.unwrap_err();
+                assert_eq!(error.cause.as_deref(), Some("Not ready"));
+            }
+            let mut requests = 0;
+            while server.requests.try_recv().is_ok() {
+                requests += 1;
+            }
+            assert_eq!(requests, reads, "{service}");
+        }
     }
 
     #[test]
