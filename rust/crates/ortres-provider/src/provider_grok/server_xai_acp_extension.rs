@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err)]
 
 //! Port of `packages/provider-grok/src/server/xaiAcpExtension.ts`: what registers handlers on the
 //! `AcpSessionRuntime` or wraps it. The payload readers are in `xai_notifications`,
@@ -41,6 +41,14 @@ type Started = Result<AcpSessionRuntimeStartResult, AcpError>;
 type PromptResult = Result<Value, AcpError>;
 
 const COMPLETED_XAI_PROMPT_ID_LIMIT: usize = 128;
+/// The ACP stop reasons; any other one Grok sends counts as `end_turn`.
+const STOP_REASONS: [&str; 5] = [
+    "cancelled",
+    "end_turn",
+    "max_tokens",
+    "max_turn_requests",
+    "refusal",
+];
 const XAI_PROMPT_ERROR: &str = "Grok ended the turn with an error.";
 
 pub fn background_task_status(status: XAiTaskStatus) -> AcpBackgroundTaskStatus {
@@ -152,12 +160,11 @@ fn prompt_id_from_response(response: &Value) -> Option<&str> {
 
 /// `promptResponseFromXAi`.
 fn prompt_response_from_xai(notification: &XAiPromptComplete) -> Value {
-    let stop_reason = match notification.stop_reason.as_deref() {
-        Some(
-            reason @ ("cancelled" | "end_turn" | "max_tokens" | "max_turn_requests" | "refusal"),
-        ) => reason,
-        _ => "end_turn",
-    };
+    let stop_reason = notification
+        .stop_reason
+        .as_deref()
+        .filter(|reason| STOP_REASONS.contains(reason))
+        .unwrap_or("end_turn");
     let mut meta = Map::from_iter([("sessionId".to_owned(), json!(notification.session_id))]);
     if let Some(prompt_id) = &notification.prompt_id {
         meta.insert("promptId".to_owned(), json!(prompt_id));

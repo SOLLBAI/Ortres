@@ -1,4 +1,4 @@
-#![allow(clippy::result_large_err)]
+#![allow(clippy::result_large_err, clippy::type_complexity)]
 #![allow(dead_code)]
 
 //! Port of `packages/provider-grok/src/server/adapter.ts` lines 1–351: the parts of Grok's flavor

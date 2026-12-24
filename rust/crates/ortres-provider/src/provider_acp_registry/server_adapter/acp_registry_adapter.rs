@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::type_complexity)]
 
 //! Port of `packages/provider-acp-registry/src/server/adapter.ts`.
 
@@ -835,7 +835,7 @@ pub async fn make_acp_registry_adapter_v2(
             instance_id: options.instance_id,
             flavor: Arc::new(flavor),
             self_invocation: options.self_invocation,
-            client_terminals: is_devin.then(|| AcpAdapterV2ClientTerminals {
+            client_terminals: is_devin.then_some(AcpAdapterV2ClientTerminals {
                 environment: Some(options.environment),
                 shell_commands: Some(true),
             }),

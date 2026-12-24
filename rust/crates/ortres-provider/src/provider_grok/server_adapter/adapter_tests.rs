@@ -1,4 +1,9 @@
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::type_complexity
+)]
 
 //! `packages/provider-grok/src/server/adapter.test.ts` and
 //! `apps/server/src/orchestration-v2/Adapters/GrokAdapterV2.test.ts`.

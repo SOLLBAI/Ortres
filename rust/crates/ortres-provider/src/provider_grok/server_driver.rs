@@ -548,5 +548,6 @@ pub fn grok_driver(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "driver_tests.rs"]
 mod driver_tests;
