@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::type_complexity)]
 #![allow(clippy::result_large_err)]
 //! Port of `packages/source-control-github/src/server/gitHubConditionalChecks.ts`.
 

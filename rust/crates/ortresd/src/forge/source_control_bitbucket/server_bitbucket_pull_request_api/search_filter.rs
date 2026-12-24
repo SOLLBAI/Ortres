@@ -1,3 +1,5 @@
+#![allow(clippy::type_complexity)]
+
 //! Port of `packages/source-control-bitbucket/src/server/BitbucketPullRequestApi.ts` lines
 //! 313–879: the query builders and `make`. The span annotations are not ported.
 
