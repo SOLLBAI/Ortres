@@ -116,6 +116,19 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     payload: ThreadCreatePlanInput,
     success: OrchestrationV2DomainEventJson,
   }),
+  Rpc.make("internal.orchestration.scheduleEffectWork", {
+    success: Schema.Struct({ id: Schema.Int }),
+    stream: true,
+  }),
+  Rpc.make("internal.orchestration.finishEffectAttempt", {
+    payload: {
+      id: Schema.Int,
+      outcome: Schema.Literals(["worked", "idle", "failed"]),
+      nextClaimableAt: Schema.NullOr(Schema.Int),
+    },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.orchestration.wakeEffectWork", { success: Schema.Null }),
   Rpc.make("internal.orchestration.replayThread", {
     payload: { threadId: ThreadId, afterSequence: Schema.Int, throughSequence: Schema.Int },
     success: Schema.NullOr(Schema.Array(OrchestrationV2StoredEvent)),

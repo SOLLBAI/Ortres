@@ -5,6 +5,9 @@ const deferral = { _tag: "OrtresdDefer" };
 
 /** The writes of a fake ortresd that leaves the task and team tables to this server. */
 export const tableDeferrals = {
+  "internal.orchestration.scheduleEffectWork": () => Stream.die(deferral),
+  "internal.orchestration.finishEffectAttempt": () => Effect.succeed(null),
+  "internal.orchestration.wakeEffectWork": () => Effect.succeed(null),
   "internal.orchestration.planThreadCreate": () => Effect.die(deferral),
   "internal.orchestration.replayThread": () => Effect.succeed(null),
   "internal.orchestration.streamThread": () => Stream.die(deferral),

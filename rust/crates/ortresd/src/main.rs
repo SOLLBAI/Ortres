@@ -286,6 +286,7 @@ mod non_blocking_spawner;
 mod older_settled;
 mod orchestration_get_native_child_work;
 mod orchestration_get_worktree_thread_ids;
+mod orchestration_worker_schedule;
 #[cfg(test)]
 mod orchestration_writes;
 mod owned_tables;

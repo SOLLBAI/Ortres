@@ -4,6 +4,7 @@
 
 use crate::net::{SIDECAR_HEADER, secret_matches};
 use crate::node_calls::NodeCalls;
+use crate::orchestration_worker_schedule::{Outcome, Schedule};
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::proxy::status;
 use crate::server_lifecycle_events::ServerLifecycleEvents;
@@ -45,6 +46,9 @@ const NODE_REQUESTS: &str = "internal.vcs.nodeRequests";
 const ANSWER: &str = "internal.vcs.answer";
 const LIFECYCLE_PUBLISH: &str = "internal.lifecycle.publish";
 const PLAN_THREAD_CREATE: &str = "internal.orchestration.planThreadCreate";
+const SCHEDULE_EFFECT_WORK: &str = "internal.orchestration.scheduleEffectWork";
+const FINISH_EFFECT_ATTEMPT: &str = "internal.orchestration.finishEffectAttempt";
+const WAKE_EFFECT_WORK: &str = "internal.orchestration.wakeEffectWork";
 const REPLAY_THREAD: &str = "internal.orchestration.replayThread";
 const STREAM_THREAD: &str = "internal.orchestration.streamThread";
 const THREAD_COMMITS: &str = "internal.orchestration.threadCommits";
@@ -83,6 +87,7 @@ struct Internal {
     tables: Arc<OwnedTables>,
     read_store: Arc<OnceLock<Arc<crate::db::Store>>>,
     live_threads: LiveThreads,
+    effect_schedule: Arc<Schedule>,
 }
 
 pub async fn serve(
@@ -102,6 +107,7 @@ pub async fn serve(
             tables,
             read_store,
             live_threads: Arc::default(),
+            effect_schedule: Arc::default(),
         }));
     axum::serve(listener, app).await
 }
@@ -122,12 +128,20 @@ async fn upgrade(
     let tables = internal.tables.clone();
     let read_store = internal.read_store.clone();
     let live_threads = internal.live_threads.clone();
+    let effect_schedule = internal.effect_schedule.clone();
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
         .on_upgrade(move |socket| {
             serve_socket(
                 socket,
-                router(vcs, lifecycle, tables, read_store, live_threads),
+                router(
+                    vcs,
+                    lifecycle,
+                    tables,
+                    read_store,
+                    live_threads,
+                    effect_schedule,
+                ),
             )
         })
 }
@@ -233,6 +247,7 @@ fn router(
     tables: Arc<OwnedTables>,
     read_store: Arc<OnceLock<Arc<crate::db::Store>>>,
     live_threads: LiveThreads,
+    effect_schedule: Arc<Schedule>,
 ) -> Router {
     use crate::vcs_status::owner;
     let lifecycle_publish = lifecycle;
@@ -247,6 +262,8 @@ fn router(
     let answers = vcs.node().clone();
     let live_read_store = read_store.clone();
     let commit_signals = live_threads.clone();
+    let attempts = effect_schedule.clone();
+    let completions = effect_schedule.clone();
     let router = TABLE_WRITES.iter().fold(Router::new(), |router, tag| {
         let (tables, node) = (tables.clone(), vcs.node().clone());
         router.unary(tag, move |payload, _| {
@@ -255,6 +272,28 @@ fn router(
         })
     });
     router
+        .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())
+        .unary(FINISH_EFFECT_ATTEMPT, move |payload, _| {
+            let completions = completions.clone();
+            async move {
+                let id = payload["id"]
+                    .as_u64()
+                    .ok_or_else(|| invalid(FINISH_EFFECT_ATTEMPT))?;
+                let result = match payload["outcome"].as_str() {
+                    Some("worked") => Outcome::Worked,
+                    Some("idle") => Outcome::Idle(payload["nextClaimableAt"].as_i64()),
+                    Some("failed") => Outcome::Failed,
+                    _ => return Err(invalid(FINISH_EFFECT_ATTEMPT)),
+                };
+                completions.finish(id, result);
+                Ok(Value::Null)
+            }
+            .boxed()
+        })
+        .unary(WAKE_EFFECT_WORK, move |_, _| {
+            effect_schedule.wake();
+            future::ready(Ok(Value::Null)).boxed()
+        })
         .unary(PLAN_THREAD_CREATE, |payload, _| {
             async move {
                 let command = &payload["command"];
@@ -570,6 +609,50 @@ mod tests {
                 "Expected a non-negative integer\n  at [\"count\"]"
             )))]
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn schedules_effect_attempts_and_wakes_a_parked_slot() -> Result<(), String> {
+        let url = listen().await.map_err(|error| error.to_string())?;
+        let client = connect(&url, Some("secret")).await?;
+        let mut attempts = client.subscribe(SCHEDULE_EFFECT_WORK, Value::Null);
+        let mut ids = Vec::new();
+        for _ in 0..4 {
+            let permit = attempts
+                .next()
+                .await
+                .ok_or("scheduler ended")?
+                .map_err(|e| format!("{e:?}"))?;
+            ids.push(permit["id"].as_u64().ok_or("invalid permit")?);
+        }
+        let duplicate = client
+            .subscribe(SCHEDULE_EFFECT_WORK, Value::Null)
+            .next()
+            .await;
+        assert!(matches!(duplicate, Some(Err(CallError::Die(_)))));
+        assert_eq!(
+            client
+                .call(
+                    FINISH_EFFECT_ATTEMPT,
+                    json!({
+                        "id": ids[0], "outcome": "idle", "nextClaimableAt": null,
+                    })
+                )
+                .await,
+            Ok(Value::Null)
+        );
+        assert_eq!(
+            client.call(WAKE_EFFECT_WORK, Value::Null).await,
+            Ok(Value::Null)
+        );
+        let permit = tokio::time::timeout(std::time::Duration::from_secs(2), attempts.next())
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or("scheduler ended")?
+            .map_err(|e| format!("{e:?}"))?;
+        let next = permit["id"].as_u64().ok_or("invalid permit")?;
+        assert!(!ids.contains(&next));
         Ok(())
     }
 
