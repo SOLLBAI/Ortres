@@ -2,7 +2,7 @@
 
 //! `AcpSessionRuntimeOptions` of `packages/provider-acp/src/server/AcpSessionRuntime.ts`, reduced
 //! to the members the ACP providers' drivers set, and the `AcpSessionRuntime.layer` they build
-//! their runtime with. The runtime itself has no Rust port, so callers pass the layer in.
+//! their runtime with. `server_acp_session_runtime::acp_session_runtime_layer` makes the layer.
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -425,6 +425,77 @@ async fn runs_claude_instance_probes_in_the_server_state_dir_not_the_server_cwd(
     assert_eq!(snapshot["auth"]["status"], "authenticated");
 }
 
+// apps/server/src/provider/ProviderInstanceRegistry.test.ts:430, its Claude half. The CLI is
+// in-process, so the folder named under the home never has to exist.
+#[tokio::test]
+async fn runs_the_claude_readiness_probe_from_configured_tilde_paths() {
+    let fixture = Fixture::new();
+    let home = ortres_shared::host_process::home_directory();
+    let folder = Path::new(&home).join(".ortres-tilde-probe-test");
+    let mut env = fixture.env();
+    Arc::get_mut(&mut env.probe_host).unwrap().home = home.clone();
+
+    let ran = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let spawned = Arc::clone(&ran);
+    let spawn = Arc::clone(&env.snapshot.commands.spawn_and_collect);
+    env.snapshot.commands.spawn_and_collect = Arc::new(
+        move |command: String, args: Vec<String>, environment: HashMap<String, String>, cwd| {
+            spawned.lock().unwrap().push(command.clone());
+            spawn(command, args, environment, cwd)
+        },
+    );
+    let launched = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let probes = Arc::clone(&launched);
+    let connect = Arc::clone(&env.connect_probe);
+    env.connect_probe = Arc::new(move |launch: ClaudeLaunch, cancel| {
+        let environment: HashMap<String, String> = launch.env.iter().cloned().collect();
+        probes.lock().unwrap().push((
+            launch.command.clone(),
+            environment.get("CLAUDE_CONFIG_DIR").cloned(),
+        ));
+        connect(launch, cancel)
+    });
+
+    let input = ProviderDriverCreateInput {
+        instance_id: "claude_tilde".to_owned(),
+        display_name: None,
+        accent_color: None,
+        environment: Vec::new(),
+        enabled: true,
+        config: ClaudeDriverSettings {
+            enabled: true,
+            binary_path: "~/.ortres-tilde-probe-test/bin/claude".to_owned(),
+            home_path: "~/.ortres-tilde-probe-test/home".to_owned(),
+            ..ClaudeDriverSettings::default()
+        },
+        inference_server_id: None,
+    };
+    let claude = create_claude_provider_instance(input, env)
+        .await
+        .unwrap_or_else(|error| panic!("{}", error.detail));
+    let snapshot = refresh(&claude).await;
+    assert_eq!(snapshot["status"], "ready");
+    assert_eq!(snapshot["installed"], true);
+    assert_eq!(snapshot["version"], "2.1.219");
+
+    let binary = folder.join("bin").join("claude");
+    let config_dir = folder.join("home");
+    let ran = ran.lock().unwrap();
+    assert!(!ran.is_empty());
+    for command in ran.iter() {
+        assert_eq!(Path::new(command), binary);
+    }
+    let launched = launched.lock().unwrap();
+    assert!(!launched.is_empty());
+    for (command, directory) in launched.iter() {
+        assert_eq!(Path::new(command), binary);
+        assert_eq!(
+            directory.as_deref().map(Path::new),
+            Some(config_dir.as_path())
+        );
+    }
+}
+
 #[tokio::test]
 async fn applies_the_lowest_max_effort_level_across_claudes_settings_sources() {
     let fixture = Fixture::new();

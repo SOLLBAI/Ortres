@@ -1,25 +1,29 @@
 #![allow(dead_code)]
 
-//! Port of the process-tree and Linux cgroup helpers in
-//! `packages/provider-acp/src/server/AcpSessionRuntime.ts`.
+//! Port of `packages/provider-acp/src/server/AcpSessionRuntime.ts`.
 
 use std::fmt;
 
 pub mod config_options;
 pub mod connection;
 pub mod events;
+pub mod lifecycle;
 pub mod linux_cgroup;
 pub mod load;
 pub mod load_gate;
 pub mod options;
 pub mod pool;
 pub mod process_tree;
+pub mod prompt;
+pub mod runtime;
 pub mod spawn;
 pub mod start;
 pub mod startup_auth;
 pub mod state;
 pub mod terminate;
 pub mod windows_taskkill;
+
+pub use runtime::{acp_session_runtime_layer, acp_shared_process_pools, make_acp_session_runtime};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AcpProcessGroupTerminationError {
@@ -45,14 +49,3 @@ impl fmt::Display for AcpProcessGroupTerminationError {
 }
 
 impl std::error::Error for AcpProcessGroupTerminationError {}
-
-mod startup;
-pub use startup::{AcpSessionRuntime, AcpStartupError, AcpStartupOptions};
-
-mod session;
-pub use session::{AcpSession, AcpSessionOptions};
-
-mod stop;
-
-mod config;
-pub use config::AcpConfigValue;
