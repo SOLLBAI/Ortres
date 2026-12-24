@@ -1350,6 +1350,13 @@ pub fn from_runner(run: Runner, branch_names: Arc<dyn BranchNames>) -> ProviderT
     ProviderTextGeneration { run, branch_names }
 }
 
+impl ProviderTextGeneration {
+    /// The same operations with `wrap` around every run.
+    pub fn map_runner(self, wrap: impl FnOnce(Runner) -> Runner) -> Self {
+        from_runner(wrap(self.run), self.branch_names)
+    }
+}
+
 fn reply_text<'a>(generated: &'a Value, key: &str) -> &'a str {
     generated
         .get(key)

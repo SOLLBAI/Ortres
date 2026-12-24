@@ -67,7 +67,7 @@ winapi-util = "0.1.11"
 rustix = { version = "1", features = ["net", "process"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [target."cfg(unix)".dependencies]
 command-fds = { version = "0.3", features = ["tokio"] }

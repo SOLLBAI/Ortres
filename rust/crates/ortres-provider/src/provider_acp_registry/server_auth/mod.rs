@@ -441,7 +441,7 @@ impl AcpRegistryAuth {
                 .map(str::to_owned),
         );
         let mut env = self.options.environment.clone();
-        env.extend(resolved.spawn.env.clone());
+        env.extend(resolved.spawn.env.clone().unwrap_or_default());
         env.extend(
             method
                 .get("env")

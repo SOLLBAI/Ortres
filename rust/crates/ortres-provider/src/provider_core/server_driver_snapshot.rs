@@ -90,9 +90,17 @@ pub struct DriverIdentity {
 impl DriverIdentity {
     pub fn new<Config>(driver_kind: &str, input: &ProviderDriverCreateInput<Config>) -> Self {
         let continuation = default_provider_continuation_identity(driver_kind, &input.instance_id);
+        Self::with_continuation(continuation, input)
+    }
+
+    /// For a driver whose instances can share one continuation group.
+    pub fn with_continuation<Config>(
+        continuation: ProviderContinuationIdentity,
+        input: &ProviderDriverCreateInput<Config>,
+    ) -> Self {
         let stamp = WithInstanceIdentityInput {
             instance_id: input.instance_id.clone(),
-            driver_kind: driver_kind.to_owned(),
+            driver_kind: continuation.driver_kind.clone(),
             display_name: input.display_name.clone(),
             accent_color: input.accent_color.clone(),
             continuation_group_key: continuation.continuation_key.clone(),
@@ -194,7 +202,12 @@ pub struct DriverSnapshotHooks<S> {
     pub resolve_maintenance: Option<ResolveMaintenance>,
     /// Replaces the version advisory.
     pub enrich: Option<EnrichSnapshot<S>>,
+    /// Replaces `haveProviderSnapshotSettingsChanged`.
+    pub have_settings_changed: Option<HaveSettingsChanged<S>>,
 }
+
+pub type HaveSettingsChanged<S> =
+    Arc<dyn Fn(&ProviderSnapshotSettings<S>, &ProviderSnapshotSettings<S>) -> bool + Send + Sync>;
 
 /// The argument is `fresh`.
 pub type ResolveMaintenance =
@@ -212,6 +225,7 @@ impl<S> Default for DriverSnapshotHooks<S> {
             refresh_on_interval: RefreshOnInterval::Always,
             resolve_maintenance: None,
             enrich: None,
+            have_settings_changed: None,
         }
     }
 }
@@ -271,7 +285,9 @@ where
             std::future::ready(current).boxed()
         }),
         stream_settings,
-        have_settings_changed: Arc::new(have_provider_snapshot_settings_changed),
+        have_settings_changed: hooks
+            .have_settings_changed
+            .unwrap_or_else(|| Arc::new(have_provider_snapshot_settings_changed)),
         initial_snapshot: Box::new(move |_| std::future::ready(initial).boxed()),
         check_provider: Arc::new(move |_| {
             let (draft, identity) = (check(), identity.clone());

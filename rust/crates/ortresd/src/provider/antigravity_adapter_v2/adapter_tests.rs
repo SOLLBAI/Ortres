@@ -1,5 +1,5 @@
-//! `apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts`: the flavor cases.
-//! The rest drive a whole adapter over a scripted agent wire, which this binary cannot reach.
+//! `apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts`: the flavor cases
+//! here, the whole-adapter cases in the modules.
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use futures::future::pending;
@@ -8,7 +8,13 @@ use serde_json::Map;
 
 use super::*;
 
-/// The two protocol helpers as the cases below need them.
+mod files;
+mod harness;
+mod mock_agent;
+mod sessions;
+mod tool_results;
+mod wake;
+
 fn options() -> AntigravityAdapterV2Options {
     AntigravityAdapterV2Options {
         instance_id: "antigravity".to_owned(),
@@ -26,16 +32,6 @@ fn options() -> AntigravityAdapterV2Options {
         continuation_requests: None,
         profile_directory: None,
         attachments_dir: "/state/attachments".to_owned(),
-        classify_antigravity_subagent_tool_call: Arc::new(|_: &AcpToolCallState| Some("subagent")),
-        antigravity_subagent_output: Arc::new(|tool_call: &AcpToolCallState| {
-            tool_call
-                .data
-                .get("rawOutput")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        }),
-        normalize_antigravity_tool_call: Arc::new(Clone::clone),
-        watch_antigravity_prompt_outcome: Arc::new(|_| pending().boxed()),
     }
 }
 

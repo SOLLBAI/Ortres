@@ -1,3 +1,13 @@
+pub mod thread_decode;
+pub mod codex_app_server {
+    pub mod client;
+    pub mod errors;
+    pub mod meta;
+    pub mod protocol;
+    pub mod stdio;
+}
+pub mod claude_query_runner_layer;
+pub mod claude_query_runner_session;
 mod provider_kiro {
     pub mod client;
     pub mod server;
@@ -10,7 +20,10 @@ mod provider_kiro {
         pub mod kiro_adapter;
     }
 }
+pub mod acp_client;
+pub mod acp_client_handlers;
 pub mod acp_connection;
+pub mod acp_connection_writer;
 pub mod acp_content;
 pub mod acp_decode;
 pub mod acp_mcp_identity;

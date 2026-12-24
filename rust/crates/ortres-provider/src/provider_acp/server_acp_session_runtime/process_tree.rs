@@ -330,7 +330,8 @@ fn signal_linux_process(pid: i64, signal: AcpPosixSignal) -> Result<(), String> 
         .arg("-c")
         .arg("kill -s \"$1\" -- \"$2\"")
         .arg("ortres-acp-kill")
-        .arg(signal.as_str())
+        // POSIX `kill -s` takes the name without "SIG", and dash accepts nothing else.
+        .arg(signal.as_str().trim_start_matches("SIG"))
         .arg(pid.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())

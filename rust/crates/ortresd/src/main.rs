@@ -699,6 +699,15 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> anyhow::Result<Args> {
 }
 
 fn main() -> anyhow::Result<()> {
+    // Before anything starts a thread or reads the arguments as text: the launcher replaces
+    // this process with a command that is not ortresd's own.
+    let mut raw = std::env::args_os().skip(1);
+    if raw
+        .next()
+        .is_some_and(|first| first == process::new_session::NEW_SESSION_ARGUMENT)
+    {
+        std::process::exit(process::new_session::run_new_session(raw));
+    }
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if let Some(requested) = attach::requested(&argv) {
         let result = requested

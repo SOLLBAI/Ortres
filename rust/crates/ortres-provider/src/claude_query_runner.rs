@@ -12,12 +12,13 @@
 //!    `setMcpServers` with its two deadlines.
 //!
 //! Not here: the `getSessionMessages` worker (the caller passes the history it read), the agent
-//! scope wrap itself (the caller passes its result), port discovery, the protocol log and the
-//! startup phase callback.
+//! scope wrap itself (the caller passes its result), port discovery and the protocol log. They are
+//! in `claude_query_runner_layer`.
 
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -40,6 +41,8 @@ pub const CLAUDE_BOOT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 pub const CLAUDE_MCP_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(90);
 /// How long a failed open waits for the CLI it killed to exit.
 pub const CLAUDE_CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the SDK leaves a CLI whose input ended: 2 seconds, and on Windows 5 more.
+pub const CLAUDE_EXIT_GRACE: Duration = Duration::from_secs(if cfg!(windows) { 7 } else { 2 });
 /// `CLAUDE_SCRIPT_EXTENSIONS`: entries the SDK runs through `node`, never wrapped in a scope.
 pub const CLAUDE_SCRIPT_EXTENSIONS: [&str; 5] = [".js", ".mjs", ".tsx", ".ts", ".jsx"];
 /// `PortScanner.AGENT_THREAD_ENV`: jobs the agent starts inherit the thread, so port discovery
@@ -626,9 +629,34 @@ pub enum ClaudeQueryOpenError {
     /// TS `ClaudeMcpRegistrationTimeoutError`.
     #[error("{}", startup_timeout_message(*.0))]
     McpRegistrationTimeout(ClaudeStartupPhase),
-    /// The CLI ended while the runner waited on it: the error its message stream would raise.
+    /// A deadline passed and the CLI it stopped did not exit in time, so another CLI must not
+    /// resume its session.
+    #[error("Claude Code did not exit after it was stopped")]
+    ExitUnconfirmed(ClaudeStartupPhase),
     #[error(transparent)]
     Session(ClaudeSessionError),
+}
+
+/// TS `onStartupPhase`: the step the CLI is on before the turn can start; `None` ends it.
+pub type OnStartupPhase = Arc<dyn Fn(Option<&str>) + Send + Sync>;
+
+struct StartupPhase<'a>(Option<&'a OnStartupPhase>);
+
+impl<'a> StartupPhase<'a> {
+    fn start(on_startup_phase: Option<&'a OnStartupPhase>, phase: &str) -> Self {
+        if let Some(on_startup_phase) = on_startup_phase {
+            on_startup_phase(Some(phase));
+        }
+        Self(on_startup_phase)
+    }
+}
+
+impl Drop for StartupPhase<'_> {
+    fn drop(&mut self) {
+        if let Some(on_startup_phase) = self.0 {
+            on_startup_phase(None);
+        }
+    }
 }
 
 fn startup_timeout_message(phase: ClaudeStartupPhase) -> &'static str {
@@ -666,6 +694,9 @@ pub struct ClaudeQueryOpened<T: ClaudeTransport> {
     /// MCP servers the CLI could not register (TS `orchestration-v2.claude-mcp-servers-unavailable`).
     /// Errors and `mcp_status` can echo headers; only server names are kept.
     pub unavailable_mcp_servers: Vec<String>,
+    /// The CLI ended while it started: the error its message stream raises after the frames the
+    /// session still holds.
+    pub failure: Option<ClaudeSessionError>,
 }
 
 pub type CloseFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -673,6 +704,9 @@ pub type CloseFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// A transport a failed open can stop: `SIGKILL`, then wait for the exit.
 pub trait ClaudeQueryTransport: ClaudeTransport + Sized {
     fn kill_and_wait(self) -> CloseFuture;
+    /// The SDK's `Query.close`: ends the CLI's input. Returns before the CLI has exited; one that
+    /// ignores the end of its input is stopped later.
+    fn close(self) -> CloseFuture;
 }
 
 impl ClaudeQueryTransport for ClaudeProcess {
@@ -680,6 +714,14 @@ impl ClaudeQueryTransport for ClaudeProcess {
         Box::pin(async move {
             self.kill().await;
             let _ = self.wait().await;
+        })
+    }
+
+    fn close(self) -> CloseFuture {
+        Box::pin(async move {
+            // A job started since the last poll is recorded before the CLI is told to exit.
+            self.refresh_descendants().await;
+            tokio::spawn(self.end_input(CLAUDE_EXIT_GRACE));
         })
     }
 }
@@ -692,12 +734,13 @@ impl ClaudeQueryTransport for ClaudeProcess {
 ///   ignored (TS `initializationResult().catch(() => undefined)`); then `mcp_set_servers` is
 ///   awaited for `timeouts.mcp_registration`. Its `errors` keys are the unavailable servers; a
 ///   refused request marks every server unavailable. Either deadline fails the open, after the
-///   CLI is killed and has exited (at most `timeouts.close`).
-/// - A CLI that ends meanwhile fails the open with the error the TS message stream raises
-///   (TS returns the query and fails on its first read).
+///   CLI is killed and has exited; `ExitUnconfirmed` when that takes longer than `timeouts.close`.
+/// - `on_startup_phase` hears `mcp` once the CLI booted, and `None` when the registration ends.
+/// - A CLI that ends meanwhile still opens. Its session yields what it wrote, then `failure`.
 pub async fn open_claude_query_with<T, S, F>(
     input: &ClaudeQueryOpenInput,
     timeouts: ClaudeQueryTimeouts,
+    on_startup_phase: Option<&OnStartupPhase>,
     spawn: S,
 ) -> Result<ClaudeQueryOpened<T>, ClaudeQueryOpenError>
 where
@@ -721,24 +764,56 @@ where
     .map_err(ClaudeQueryOpenError::Spawn)?;
     let mut session = ClaudeSession::new(transport);
     let Some(servers) = mcp_servers else {
-        session
-            .begin_initialize(launch.initialize_fields)
-            .await
-            .map_err(ClaudeQueryOpenError::Session)?;
+        match session.begin_initialize(launch.initialize_fields).await {
+            // Only an exited CLI refuses the write, and its message stream tells why it exited.
+            Ok(_) | Err(ClaudeSessionError::Process(_)) => {}
+            Err(error) => return Err(ClaudeQueryOpenError::Session(error)),
+        }
         return Ok(ClaudeQueryOpened {
             session,
             unavailable_mcp_servers: Vec::new(),
+            failure: None,
         });
     };
-    match register_mcp_servers(&mut session, launch.initialize_fields, servers, timeouts).await {
+    let names = js_object(servers.clone().into_iter().collect())
+        .map(|servers| servers.keys().cloned().collect())
+        .unwrap_or_default();
+    let registered = register_mcp_servers(
+        &mut session,
+        launch.initialize_fields,
+        servers,
+        timeouts,
+        on_startup_phase,
+    )
+    .await;
+    match registered {
         Ok(unavailable_mcp_servers) => Ok(ClaudeQueryOpened {
             session,
             unavailable_mcp_servers,
+            failure: None,
         }),
+        Err(ClaudeQueryOpenError::Session(error)) => {
+            let ended = session.has_ended();
+            Ok(ClaudeQueryOpened {
+                session,
+                unavailable_mcp_servers: names,
+                // After a refused write the session has yet to read why the CLI exited, and a
+                // clean exit is not a failure.
+                failure: Some(error).filter(|error| {
+                    ended && !matches!(error, ClaudeSessionError::NoControlResponse(_))
+                }),
+            })
+        }
         Err(error) => {
-            let _ = tokio::time::timeout(timeouts.close, session.into_transport().kill_and_wait())
-                .await;
-            Err(error)
+            let stopped =
+                tokio::time::timeout(timeouts.close, session.into_transport().kill_and_wait())
+                    .await;
+            Err(match error {
+                ClaudeQueryOpenError::McpRegistrationTimeout(phase) if stopped.is_err() => {
+                    ClaudeQueryOpenError::ExitUnconfirmed(phase)
+                }
+                error => error,
+            })
         }
     }
 }
@@ -748,6 +823,7 @@ async fn register_mcp_servers<T: ClaudeTransport>(
     initialize_fields: Map<String, Value>,
     servers: Map<String, Value>,
     timeouts: ClaudeQueryTimeouts,
+    on_startup_phase: Option<&OnStartupPhase>,
 ) -> Result<Vec<String>, ClaudeQueryOpenError> {
     match tokio::time::timeout(timeouts.boot, session.initialize(initialize_fields)).await {
         Err(_) => {
@@ -758,6 +834,7 @@ async fn register_mcp_servers<T: ClaudeTransport>(
         Ok(Ok(_)) | Ok(Err(ClaudeSessionError::ControlRequest(_))) => {}
         Ok(Err(error)) => return Err(ClaudeQueryOpenError::Session(error)),
     }
+    let _phase = StartupPhase::start(on_startup_phase, "mcp");
     // `Object.entries(servers)` then `{ ...servers }`: JavaScript object order.
     let servers = js_object(servers.into_iter().collect())
         .ok_or_else(|| ClaudeQueryOpenError::Options("mcpServers".to_owned()))?;
@@ -791,12 +868,16 @@ async fn register_mcp_servers<T: ClaudeTransport>(
 /// [`open_claude_query_with`] through the P66 supervisor.
 pub async fn open_claude_query(
     input: &ClaudeQueryOpenInput,
+    on_startup_phase: Option<&OnStartupPhase>,
     ownership: Option<&dyn ProcessOwnership>,
     poll: &ClaudeDescendantPoll,
 ) -> Result<ClaudeQueryOpened<ClaudeProcess>, ClaudeQueryOpenError> {
-    open_claude_query_with(input, ClaudeQueryTimeouts::default(), |options| {
-        ClaudeProcess::spawn(options, ownership, poll)
-    })
+    open_claude_query_with(
+        input,
+        ClaudeQueryTimeouts::default(),
+        on_startup_phase,
+        |options| ClaudeProcess::spawn(options, ownership, poll),
+    )
     .await
 }
 

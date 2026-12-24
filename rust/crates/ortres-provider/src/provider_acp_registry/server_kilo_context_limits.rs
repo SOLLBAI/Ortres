@@ -214,8 +214,7 @@ pub fn kilo_model_listing_args(args: &[String]) -> Option<Vec<String>> {
 
 async fn read_listing(spawn: &AcpSpawnInput) -> Option<String> {
     let args = kilo_model_listing_args(&spawn.args)?;
-    // An empty environment is one the launcher did not set: the child inherits this process's.
-    let env = (!spawn.env.is_empty()).then(|| spawn.env.clone());
+    let env = spawn.env.clone();
     let resolved = resolve_spawn_command(
         &spawn.command,
         &args,
@@ -290,7 +289,11 @@ impl Inner {
 
     async fn environment_for(&self, spawn: AcpSpawnInput) -> HashMap<String, String> {
         self.persist();
-        if spawn.env.contains_key(KILO_CONFIG_CONTENT_ENV) {
+        if spawn
+            .env
+            .as_ref()
+            .is_some_and(|env| env.contains_key(KILO_CONFIG_CONTENT_ENV))
+        {
             return HashMap::new();
         }
         let known = || {
@@ -575,7 +578,8 @@ mod tests {
             command: "kilo".to_owned(),
             args: Vec::new(),
             cwd: String::new(),
-            env: HashMap::new(),
+            env: None,
+            extend_env: None,
             shell: None,
         };
         let limits = KiloLimits::new(cache_dir, "my kilo");
@@ -588,6 +592,7 @@ mod tests {
         let mut set_by_the_user = spawn.clone();
         set_by_the_user
             .env
+            .get_or_insert_default()
             .insert(KILO_CONFIG_CONTENT_ENV.to_owned(), "{}".to_owned());
         assert!(limits.environment_for(set_by_the_user).await.is_empty());
         let stored = folder.path().join("cache/kilo-context-limits-my_kilo.json");

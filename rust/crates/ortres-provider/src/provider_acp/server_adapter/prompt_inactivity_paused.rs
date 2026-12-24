@@ -60,13 +60,21 @@ pub fn acp_error_value(error: &AcpError) -> Value {
         "message": error.error_message,
         "errorMessage": error.error_message,
     });
-    if matches!(error.tag(), "AcpRequestError" | "AcpProcessExitedError") {
+    let details = &error.details;
+    if error.tag() == "AcpRequestError" {
         value["code"] = json!(error.code);
+    } else if let Some(code) = details.exit_code {
+        value["code"] = json!(code);
+    }
+    if let Some(pid) = details.pid {
+        value["pid"] = json!(pid);
     }
     for (key, member) in [
         ("method", error.method.as_deref()),
         ("operation", error.operation.as_deref()),
         ("cause", error.cause.as_deref()),
+        ("signal", details.signal.as_deref()),
+        ("stderr", details.stderr.as_deref()),
     ] {
         if let Some(member) = member {
             value[key] = json!(member);
@@ -74,6 +82,9 @@ pub fn acp_error_value(error: &AcpError) -> Value {
     }
     if let Some(data) = &error.data {
         value["data"] = json!(data);
+    }
+    if let Some(source) = &details.source {
+        value["cause"] = acp_error_value(source);
     }
     value
 }

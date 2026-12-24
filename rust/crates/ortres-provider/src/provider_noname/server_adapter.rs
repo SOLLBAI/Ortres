@@ -56,7 +56,8 @@ fn build_no_name_acp_spawn_input(
         command: self_invocation.command.clone(),
         args: self_invocation_args(self_invocation, &["noname-acp".to_owned()]),
         cwd: cwd.to_owned(),
-        env,
+        env: Some(env),
+        extend_env: None,
         shell: None,
     }
 }
@@ -182,14 +183,15 @@ mod tests {
                 command: "/usr/bin/node".to_owned(),
                 args: vec!["/opt/t3/bin.js".to_owned(), "noname-acp".to_owned()],
                 cwd: "/work".to_owned(),
-                env: HashMap::from([
+                env: Some(HashMap::from([
                     ("A".to_owned(), "b".to_owned()),
                     ("ELECTRON_RUN_AS_NODE".to_owned(), "1".to_owned()),
                     (
                         "T3_NONAME_URL".to_owned(),
                         "http://10.0.0.5:9000".to_owned()
                     ),
-                ]),
+                ])),
+                extend_env: None,
                 shell: None,
             }
         );
@@ -236,8 +238,9 @@ mod tests {
             Some(AcpCancelBehavior::WaitForPrompt)
         );
         assert_eq!(started.spawn.args, ["noname-acp"]);
-        assert_eq!(started.spawn.env["A"], "instance");
-        assert_eq!(started.spawn.env["B"], "session");
+        let env = started.spawn.env.as_ref().unwrap();
+        assert_eq!(env["A"], "instance");
+        assert_eq!(env["B"], "session");
     }
 
     #[tokio::test]

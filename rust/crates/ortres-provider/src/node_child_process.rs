@@ -104,6 +104,12 @@ const REQUIRED_WINDOWS_VARIABLES: [&str; 11] = [
 
 /// Must run inside a tokio runtime.
 pub fn spawn_child(input: &ChildCommand) -> io::Result<SpawnedChild> {
+    spawn_child_in_group(input, true)
+}
+
+/// [`spawn_child`] with Node's `detached` as `leads_group`. A child that leads no group, or has
+/// yet to start one, is signalled by itself.
+pub fn spawn_child_in_group(input: &ChildCommand, leads_group: bool) -> io::Result<SpawnedChild> {
     let mut process = base_command(input);
     process
         .stdin(Stdio::piped())
@@ -126,7 +132,11 @@ pub fn spawn_child(input: &ChildCommand) -> io::Result<SpawnedChild> {
         process.envs(env.iter().map(|(name, value)| (name, value)));
     }
     #[cfg(unix)]
-    process.process_group(0);
+    if leads_group {
+        process.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = leads_group;
     #[cfg(windows)]
     process.creation_flags(CREATE_NO_WINDOW);
     let mut child = process.spawn()?;
@@ -227,7 +237,8 @@ impl Process {
             let _ = self.exit().await;
             return;
         }
-        if !signal_group(self.pid, signal).await {
+        // `ChildProcess.kill` falls back to the process when there is no group to signal.
+        if !signal_group(self.pid, signal).await && !signal_one(self.pid, signal).await {
             self.kill_child.notify_one();
         }
         let exited = async {
@@ -352,6 +363,25 @@ async fn signal_group(pid: Option<u32>, signal: &str) -> bool {
     }
     Command::new("/bin/sh")
         .args(["-c", "kill -s \"$1\" -- \"-$2\"", "t3-kill", signal])
+        .arg(pid.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .is_ok_and(|status| status.success())
+}
+
+/// `process.kill(pid, signal)`, with the guard of [`signal_group`].
+async fn signal_one(pid: Option<u32>, signal: &str) -> bool {
+    let Some(pid) = pid.filter(|pid| *pid > 1) else {
+        return false;
+    };
+    if cfg!(windows) {
+        return false;
+    }
+    Command::new("/bin/sh")
+        .args(["-c", "kill -s \"$1\" -- \"$2\"", "t3-kill", signal])
         .arg(pid.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())

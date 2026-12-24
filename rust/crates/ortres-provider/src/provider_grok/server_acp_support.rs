@@ -64,7 +64,8 @@ fn build_grok_acp_spawn_input(
             .map(|arg| (*arg).to_owned())
             .collect(),
         cwd: cwd.to_owned(),
-        env: environment,
+        env: Some(environment),
+        extend_env: None,
         shell: None,
     }
 }
@@ -367,7 +368,7 @@ mod tests {
                 options.spawn.args,
                 ["--permission-mode", "auto", "agent", "stdio"]
             );
-            assert_eq!(options.spawn.env["GROK_OAUTH2_REFERRER"], "t3code");
+            assert_eq!(options.spawn.env.unwrap()["GROK_OAUTH2_REFERRER"], "t3code");
             assert_eq!(options.auth_method_id.as_deref(), Some(method));
             assert_eq!(
                 options.cancel_meta,

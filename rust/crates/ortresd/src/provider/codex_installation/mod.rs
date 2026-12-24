@@ -311,7 +311,9 @@ pub struct ProviderInstallState {
     pub total_bytes: Option<u64>,
     pub version: Option<String>,
     pub installed_version: Option<String>,
-    pub executable_path: Option<String>,
+    /// Always written for Codex, `null` included; Antigravity's state never has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executable_path: Option<Option<String>>,
     /// Absent until an install is known, then the source, or null once it is removed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<Option<CodexSource>>,
@@ -553,7 +555,7 @@ impl CodexInstallation {
             total_bytes: offered.and_then(|release| release.archive_bytes),
             version: offered.map(|release| release.version.clone()),
             installed_version: None,
-            executable_path: None,
+            executable_path: Some(None),
             source: None,
             can_remove: false,
             message: None,

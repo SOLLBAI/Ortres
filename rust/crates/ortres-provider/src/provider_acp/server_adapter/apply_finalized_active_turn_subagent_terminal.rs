@@ -47,13 +47,9 @@ use crate::server_acp_session_router::AcpError;
 /// `AcpRequestError`.
 pub(super) fn acp_request_error(code: i64, message: &str, data: Option<Value>) -> AcpError {
     AcpError {
-        error_tag: "AcpRequestError",
         code,
-        error_message: message.to_owned(),
         data,
-        method: None,
-        operation: None,
-        cause: None,
+        ..AcpError::invalid_params(message)
     }
 }
 
