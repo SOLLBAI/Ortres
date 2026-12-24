@@ -31,6 +31,10 @@ impl Database {
     pub fn connection(&self) -> &Connection {
         &self.connection
     }
+
+    pub fn into_connection(self) -> Connection {
+        self.connection
+    }
 }
 
 /// The connection that writes the tables ortresd owns.

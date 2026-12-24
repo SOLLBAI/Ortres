@@ -1,9 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -11,11 +15,33 @@ import { RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
+import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as ServerConfig from "../config.ts";
+import * as DeviceService from "../device/DeviceService.ts";
+import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
+import * as PreviewManager from "../preview/Manager.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 
 const SECRET = "sidecar-secret";
+const failingAttachment = "thread-1-00000000-0000-4000-8000-0000000000fa-pdf";
+const nativeAttachment = "thread-1-00000000-0000-4000-8000-0000000000dd-pdf";
+let completedAttempt: Deferred.Deferred<number> | undefined;
 
 const handlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
   ...OrtresdInternalTestkit.tableDeferrals,
+  "internal.orchestration.cleanupAttachments": ({ attachmentIds }) =>
+    attachmentIds[0] === failingAttachment
+      ? Effect.fail({ attachmentId: failingAttachment, message: "disk error" })
+      : attachmentIds.length === 1 && attachmentIds[0] === nativeAttachment
+        ? Effect.succeed(null)
+        : Effect.die({ _tag: "OrtresdDefer" }),
+  "internal.orchestration.scheduleEffectWork": () =>
+    Stream.concat(Stream.succeed({ id: 42 }), Stream.never),
+  "internal.orchestration.finishEffectAttempt": ({ id }) =>
+    completedAttempt === undefined
+      ? Effect.succeed(null)
+      : Deferred.succeed(completedAttempt, id).pipe(Effect.as(null)),
   "internal.ping": () => Effect.succeed("pong" as const),
   "internal.ticks": ({ count }) => Stream.range(0, count - 1),
   "internal.vcs.streamBranchStatus": () => Stream.make({ refName: "main", isRepo: true }),
@@ -70,6 +96,103 @@ it.live("calls ortresd's internal methods over one socket", () =>
     assert.strictEqual(yield* client["internal.ping"](), "pong");
     const ticks = yield* Stream.runCollect(client["internal.ticks"]({ count: 3 }));
     assert.deepStrictEqual(Array.from(ticks), [0, 1, 2]);
+  }).pipe(Effect.scoped),
+);
+
+it.live("uses ortresd for cleanup and removes files locally when it defers or fails", () =>
+  Effect.gen(function* () {
+    const client = yield* connect(yield* listen, SECRET);
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cleanup = yield* ResourceCleanupService.ResourceCleanupService.pipe(
+      Effect.provide(ResourceCleanupService.layer),
+      Effect.provideService(OrtresdInternal.OrtresdInternal, client),
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(TerminalManager.TerminalManager, {}),
+          Layer.mock(PreviewManager.PreviewManager, {}),
+          Layer.mock(DeviceService.DeviceService, {}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService, {}),
+        ),
+      ),
+    );
+    const deferredAttachment = "thread-1-00000000-0000-4000-8000-0000000000ed-pdf";
+    const nativeFile = path.join(config.attachmentsDir, `${nativeAttachment}.pdf`);
+    const deferredFile = path.join(config.attachmentsDir, `${deferredAttachment}.pdf`);
+    yield* fs.writeFileString(nativeFile, "test");
+    yield* fs.writeFileString(deferredFile, "test");
+    yield* cleanup.cleanupAttachments([nativeAttachment]);
+    assert.isTrue(yield* fs.exists(nativeFile));
+    yield* cleanup.cleanupAttachments([deferredAttachment]);
+    assert.isFalse(yield* fs.exists(deferredFile));
+    const failingFile = path.join(config.attachmentsDir, `${failingAttachment}.pdf`);
+    yield* fs.writeFileString(failingFile, "test");
+    yield* cleanup.cleanupAttachments([failingAttachment]);
+    assert.isFalse(yield* fs.exists(failingFile));
+  }).pipe(
+    Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ortres-native-cleanup-" })),
+    Effect.provide(NodeServices.layer),
+    Effect.scoped,
+  ),
+);
+
+it.live("executes and acknowledges the worker attempts scheduled by ortresd", () =>
+  Effect.gen(function* () {
+    const client = yield* connect(yield* listen, SECRET);
+    const completed = yield* Deferred.make<number>();
+    completedAttempt = completed;
+    let calls = 0;
+    const worker = Layer.mock(EffectWorker.OrchestrationEffectWorkerV2, {
+      awaitWork: Effect.never,
+      runOnce: (limits) =>
+        Effect.sync(() => {
+          assert.deepEqual(limits, { maxRunningTitleGenerations: 3 });
+          calls += 1;
+          return true;
+        }),
+    });
+    yield* EffectWorker.runOrtresdDaemon.pipe(
+      Effect.provide(worker),
+      Effect.provideService(OrtresdInternal.OrtresdInternal, client),
+      Effect.forkScoped,
+    );
+    assert.equal(yield* Deferred.await(completed).pipe(Effect.timeout("2 seconds")), 42);
+    assert.equal(calls, 1);
+  }).pipe(
+    Effect.scoped,
+    Effect.ensuring(
+      Effect.sync(() => {
+        completedAttempt = undefined;
+      }),
+    ),
+  ),
+);
+
+it.live("runs effects itself once ortresd stops taking their results", () =>
+  Effect.gen(function* () {
+    const client = yield* connect(yield* listen, SECRET);
+    const nodeClaimed = yield* Deferred.make<void>();
+    let calls = 0;
+    const worker = Layer.mock(EffectWorker.OrchestrationEffectWorkerV2, {
+      awaitWork: Effect.never,
+      runOnce: () =>
+        Effect.suspend(() => {
+          calls += 1;
+          return calls === 1
+            ? Effect.succeed(true)
+            : Deferred.succeed(nodeClaimed, undefined).pipe(Effect.andThen(Effect.never));
+        }),
+    });
+    yield* EffectWorker.runOrtresdDaemon.pipe(
+      Effect.provide(worker),
+      Effect.provideService(OrtresdInternal.OrtresdInternal, {
+        ...client,
+        "internal.orchestration.finishEffectAttempt": () => Effect.never,
+      } as unknown as typeof client),
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(nodeClaimed).pipe(Effect.timeout("5 seconds"));
   }).pipe(Effect.scoped),
 );
 

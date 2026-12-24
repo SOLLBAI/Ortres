@@ -222,6 +222,15 @@ pub struct CommitCommandResult {
     pub cancelled_effect_count: usize,
 }
 
+/// A command the planner accepted without changing events or the outbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitNoopCommandInput {
+    pub command_id: String,
+    pub thread_id: String,
+    pub command_type: String,
+    pub accepted_at: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommitRejectedCommandInput {
     pub command_id: String,
@@ -690,6 +699,38 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
             return self.existing_command_result(&input.command_id).await;
         }
 
+        // The thread id is still reserved by a tombstone. Check inside the same write
+        // transaction as the receipt so another command cannot race the create.
+        if input.command_type == "thread.create"
+            && lock(&self.connection)
+                .query_row(
+                    "SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ?1",
+                    [&input.thread_id],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some()
+        {
+            let receipt = CommandReceiptV2 {
+                result_sequence: self.latest_sequence(&input.thread_id).await?,
+                status: CommandReceiptV2Status::Rejected,
+                error: Some(format!(
+                    "Thread {} already exists. Use a new thread id.",
+                    input.thread_id
+                )),
+                ..reserved
+            };
+            self.receipts(|receipts| {
+                receipts.upsert(&AnyCommandReceiptV2::Thread(receipt.clone()))
+            })?;
+            return Ok(CommandCommit {
+                receipt,
+                stored_events: Vec::new(),
+                committed: false,
+                cancelled_effect_ids: Vec::new(),
+            });
+        }
+
         // Planning does not lock the source. Once deletion commits, maintenance
         // can remove its checkpoints, so a new fork must not revive that history.
         if input.command_type == "thread.fork" && self.fork_source_is_gone(&input.events)? {
@@ -790,6 +831,45 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
             committed: result.committed,
             cancelled_effect_count: result.cancelled_effect_ids.len(),
         })
+    }
+
+    /// Record an accepted no-op at the thread's current sequence. The sequence read and
+    /// receipt reservation share a transaction with competing commands.
+    pub async fn commit_noop_command_effect(
+        &self,
+        input: CommitNoopCommandInput,
+    ) -> Result<CommitCommandResult, WriteCause> {
+        self.context
+            .with_transaction(Box::pin(async {
+                let receipt = CommandReceiptV2 {
+                    result_sequence: self.latest_sequence(&input.thread_id).await?,
+                    command_id: input.command_id,
+                    thread_id: input.thread_id,
+                    command_type: input.command_type,
+                    accepted_at: input.accepted_at,
+                    status: CommandReceiptV2Status::Accepted,
+                    error: None,
+                };
+                let inserted = self.receipts(|receipts| {
+                    receipts.insert_if_absent(&AnyCommandReceiptV2::Thread(receipt.clone()))
+                })?;
+                if !inserted {
+                    let existing = self.existing_command_result(&receipt.command_id).await?;
+                    return Ok(CommitCommandResult {
+                        receipt: existing.receipt,
+                        stored_events: existing.stored_events,
+                        committed: false,
+                        cancelled_effect_count: 0,
+                    });
+                }
+                Ok(CommitCommandResult {
+                    receipt,
+                    stored_events: Vec::new(),
+                    committed: true,
+                    cancelled_effect_count: 0,
+                })
+            }))
+            .await
     }
 
     /// `commitRejectedCommandEffect`.
@@ -1287,6 +1367,33 @@ mod tests {
         assert_eq!(replayed.receipt, rejected.receipt);
         assert!(!replayed.committed);
         assert_eq!(world.log.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn rejects_reusing_a_deleted_thread_id_and_replays_the_rejection() {
+        let (sink, world) = sink();
+        lock(&sink.connection)
+            .execute(
+                "INSERT INTO orchestration_v2_projection_threads (thread_id, deleted_at) VALUES (?1, ?2)",
+                ["thread", "2026-05-01T00:00:00.000Z"],
+            )
+            .unwrap();
+        let input = command(
+            "thread.create",
+            vec![event("thread.created", "thread", json!({}))],
+        );
+        let result = sink.commit_command_effect(input.clone()).await.unwrap();
+        assert!(!result.committed);
+        assert_eq!(result.receipt.status, CommandReceiptV2Status::Rejected);
+        assert_eq!(
+            result.receipt.error.as_deref(),
+            Some("Thread thread already exists. Use a new thread id.")
+        );
+        assert!(result.stored_events.is_empty());
+        assert_eq!(world.take_calls(), ["commit:thread,thread"]);
+        let replay = sink.commit_command_effect(input).await.unwrap();
+        assert_eq!(replay, result);
+        assert_eq!(world.take_calls(), ["commit:thread,thread"]);
     }
 
     #[tokio::test]
