@@ -255,7 +255,7 @@ pub(crate) struct ExtraPipe {
 
 /// The process behind a `ChildProcess`.
 pub(crate) enum Running {
-    Native(Child),
+    Native(Box<Child>),
     #[cfg(windows)]
     WithFds(super::windows_launch::FdChild),
 }
@@ -302,7 +302,7 @@ impl Started {
             stdin: child.stdin.take().map(|stdin| Box::new(stdin) as _),
             stdout: child.stdout.take().map(|stdout| Box::new(stdout) as _),
             stderr: child.stderr.take().map(|stderr| Box::new(stderr) as _),
-            child: Running::Native(child),
+            child: Running::Native(Box::new(child)),
             extra,
         }
     }
