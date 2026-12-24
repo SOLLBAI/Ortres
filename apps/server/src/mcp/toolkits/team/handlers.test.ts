@@ -240,6 +240,68 @@ describe("team MCP tools", () => {
     }),
   );
 
+  it.effect("a member changes and removes only rules the team has", () =>
+    Effect.gen(function* () {
+      const initial = doc();
+      const harness = yield* makeHarness({
+        ...initial,
+        groups: initial.groups.map((group) => ({
+          ...group,
+          rules: [{ text: "Run the tests" }, { text: "Reply in Vietnamese" }],
+        })),
+      });
+      const refused = { code: "invalid_request" };
+      expect(
+        yield* harness.call("team_rule_update", {
+          rule: "run the tests",
+          newRule: "Run the changed tests",
+        }),
+      ).toHaveProperty("message");
+      expect(
+        yield* harness.call("team_rule_update", {
+          rule: "Run the tests",
+          newRule: "Reply in Vietnamese",
+        }),
+      ).toMatchObject(refused);
+      expect(
+        yield* harness.call("team_rule_remove", { rules: ["Reply in Vietnamese"] }),
+      ).toHaveProperty("message");
+      expect(
+        yield* harness.call("team_rule_remove", { rules: ["Run the tests", "Rule 2"] }),
+      ).toMatchObject(refused);
+    }),
+  );
+
+  it.effect("the manager removes any card nobody is working on", () =>
+    Effect.gen(function* () {
+      const task = (card: number, status: TeamDocument["tasks"][number]["status"]) => ({
+        id: `t${card}`,
+        agentId: "w",
+        title: `Task ${card}`,
+        status,
+        progress: 0,
+        startedAt: at,
+        finishedAt: null,
+        result: "",
+        assignedBy: "m",
+        card,
+      });
+      const harness = yield* makeHarness({
+        ...doc(),
+        tasks: [task(1, "completed"), task(2, "failed"), task(3, "running")],
+      });
+      expect(
+        yield* harness.call("team_queue_remove", { keys: ["card #1", "card #2"] }),
+      ).toHaveProperty("message", expect.stringContaining("2 card(s)"));
+      expect(
+        yield* harness.call("team_queue_remove", { keys: ["card #1", "card #3"] }),
+      ).toMatchObject({ message: expect.stringContaining("team_cancel") });
+      expect(yield* harness.call("team_queue_remove", { keys: ["card #9"] })).toMatchObject({
+        message: expect.stringContaining("Not on the team's board"),
+      });
+    }),
+  );
+
   it.effect("a member reads a rule file by name and is told the names otherwise", () =>
     Effect.gen(function* () {
       const initial = doc();

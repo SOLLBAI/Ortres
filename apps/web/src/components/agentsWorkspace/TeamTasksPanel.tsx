@@ -53,7 +53,7 @@ import {
   BOARD_COLUMN_LABEL,
   BOARD_COLUMNS,
   boardColumn,
-  latestTakeovers,
+  boardTasks,
   splitIssueNumber,
   taskStatusTone,
   type BoardColumn,
@@ -70,8 +70,6 @@ const STATUS_LABEL: Readonly<Record<Status, string>> = {
   failed: msg("Failed"),
   completed: msg("Done"),
 };
-
-const isWaiting = (task: WorkspaceTask) => task.status === "queued";
 
 /** Newest first for work that ended: what just failed or finished is what people look for. */
 function newestFinishedFirst(a: WorkspaceTask, b: WorkspaceTask): number {
@@ -147,9 +145,7 @@ export function TeamTasksPanel({
   const [showAllDone, setShowAllDone] = useState(false);
   const [adding, setAdding] = useState(false);
   // One card per piece of work: a card's newest task stands for it (a review, a send-back).
-  const assigned = onePerCard(
-    latestTakeovers(tasks.filter((task) => task.assignedBy !== undefined)),
-  );
+  const assigned = boardTasks(tasks);
   const cardOf = (task: WorkspaceTask) =>
     task.card === undefined ? undefined : cards?.get(task.card);
   const columnOf = (task: WorkspaceTask): BoardColumn => {
@@ -198,13 +194,10 @@ export function TeamTasksPanel({
   const cardsIn = (column: BoardColumn): ReadonlyArray<WorkspaceTask> => {
     const cards = shown.filter((task) => columnOf(task) === column);
     switch (column) {
-      // To do lists tasks in the order they will be given out; a queued task from before queues
-      // existed goes after the managed ones.
+      // To do lists tasks in the order they will be given out; then the cards outside the queue
+      // (taken back with nothing waiting for them, or queued before queues existed).
       case "todo":
-        return [
-          ...orderWaiting(cards),
-          ...cards.filter((task) => isWaiting(task) && !isWaitingInQueue(task)),
-        ];
+        return [...orderWaiting(cards), ...cards.filter((task) => !isWaitingInQueue(task))];
       case "working":
       case "checking":
         return cards;
@@ -219,7 +212,8 @@ export function TeamTasksPanel({
     const parent = card?.parent;
     const shownStatus = displayStatus(task, stoppedTaskIds);
     const place = column === "todo" ? waitingForTeam.indexOf(task) : -1;
-    const resting = task.status === "stopped" && task.cancelled === true && task.returned !== true;
+    const inHand =
+      task.status === "running" || task.status === "queued" || task.returning !== undefined;
     const Card = canEditQueue && place !== -1 ? SortableTaskCard : TaskCard;
     return (
       <Card
@@ -227,7 +221,7 @@ export function TeamTasksPanel({
         place={place === -1 ? undefined : place + 1}
         wait={waits?.get(task.id)}
         onRemove={
-          canEditQueue && resting && task.card !== undefined
+          canEditQueue && !inHand && task.card !== undefined
             ? () => onQueueOps!([{ kind: "remove", key: `card #${task.card}` }])
             : undefined
         }
@@ -439,13 +433,6 @@ function MemberBranch({
   );
 }
 
-/** Keeps each card's newest task, so a card shows once however many tasks it went through. */
-function onePerCard(tasks: ReadonlyArray<WorkspaceTask>): ReadonlyArray<WorkspaceTask> {
-  const newest = new Map<number, string>();
-  for (const task of tasks) if (task.card !== undefined) newest.set(task.card, task.id);
-  return tasks.filter((task) => task.card === undefined || newest.get(task.card) === task.id);
-}
-
 /** The user's edits to a card still waiting in To do. */
 interface QueueEditing {
   /** The team's waiting cards in the order they are given out. */
@@ -506,7 +493,7 @@ function TaskCard({
   place?: number | undefined;
   /** Why it is not given out yet. */
   wait?: QueueWait | undefined;
-  /** Takes a cancelled card off the board; absent where it cannot be. */
+  /** Takes the card off the board; absent while a member works on it. */
   onRemove?: (() => void) | undefined;
   /** The board card the task stands for, when it has one. */
   card?: BoardCard | undefined;

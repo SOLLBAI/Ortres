@@ -34,6 +34,8 @@ describe("team tool names", () => {
           call("team_cancel", { members: ["Kilo Code 5"], reason: "Stuck" }),
           call("team_task_return", { cards: [2], reason: "Stuck" }),
           call("team_rule_add", { rule: "Name branches fix/<issue>" }),
+          call("team_rule_update", { rule: "Old", newRule: "New" }),
+          call("team_rule_remove", { rules: ["Stale"] }),
         ],
       },
       "message-1",
@@ -47,7 +49,11 @@ describe("team tool names", () => {
       sends: [{ message: "@Kilo Code 4: Fix the logout" }],
       cancels: [{ members: ["Kilo Code 5"], reason: "Stuck" }],
       returns: [{ cards: [2], reason: "Stuck" }],
-      rules: ["Name branches fix/<issue>"],
+      rules: [
+        { kind: "add", rule: "Name branches fix/<issue>" },
+        { kind: "update", rule: "Old", newRule: "New" },
+        { kind: "remove", rule: "Stale" },
+      ],
     });
     expect(shortToolName(`${prefix}t3_team_context`)).toBe("t3_team_context");
   });
