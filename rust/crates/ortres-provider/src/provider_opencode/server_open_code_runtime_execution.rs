@@ -146,7 +146,7 @@ pub fn startup_exit_error(exit_code: i64, stdout: &str, stderr: &str) -> OpenCod
     }
     let detail = parts.join("\n\n");
     let mut error = runtime_error("startOpenCodeServerProcess", detail);
-    error.reason = reason.map(|reason| reason.to_string());
+    error.reason = reason.map(Into::into);
     error.cause = Some(
         serde_json::to_string(&json!({
             "exitCode": exit_code,

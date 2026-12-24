@@ -315,6 +315,14 @@ impl OpenCodeServerOwner {
         self.close_current(&mut state).await;
     }
 
+    /// `server.exitCode` of a lent process.
+    pub fn exit_code(
+        &self,
+        server: &OpenCodeServerProcess,
+    ) -> Pin<Box<dyn Future<Output = i64> + Send>> {
+        (self.wait_exit)(server)
+    }
+
     pub async fn borrower_count(&self) -> u64 {
         self.state.lock().await.borrowers
     }

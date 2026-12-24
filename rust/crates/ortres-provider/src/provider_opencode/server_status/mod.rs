@@ -391,6 +391,9 @@ pub(crate) fn open_code_capabilities_for_model(
     }
 }
 
+pub mod check_open_code2;
+pub mod open_code_release;
+pub mod read_settled_open_code2_catalog;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {

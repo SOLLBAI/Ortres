@@ -409,6 +409,7 @@ pub fn state_params(state: &str) -> &'static [&'static str] {
     }
 }
 
+pub mod search_filter;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {

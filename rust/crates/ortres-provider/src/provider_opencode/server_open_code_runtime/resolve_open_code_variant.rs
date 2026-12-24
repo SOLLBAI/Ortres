@@ -593,6 +593,16 @@ fn open_code_request_headers(
     headers
 }
 
+/// What `createOpenCodeSdkClient` passes to `createOpencodeClient`.
+pub fn open_code_sdk_client_config(input: &CreateOpenCodeSdkClientInput) -> OpencodeClientConfig {
+    OpencodeClientConfig {
+        base_url: input.base_url.clone(),
+        directory: input.directory.clone(),
+        headers: open_code_request_headers(&input.directory, input.server_password.as_deref()),
+        throw_on_error: true,
+    }
+}
+
 impl OpenCodeRuntime {
     /// `runOpenCodeCommand`.
     pub async fn run_open_code_command(
@@ -656,12 +666,7 @@ impl OpenCodeRuntime {
 
     /// `createOpenCodeSdkClient`.
     pub fn create_open_code_sdk_client(&self, input: &CreateOpenCodeSdkClientInput) -> SdkCallFn {
-        (self.create_opencode_client)(OpencodeClientConfig {
-            base_url: input.base_url.clone(),
-            directory: input.directory.clone(),
-            headers: open_code_request_headers(&input.directory, input.server_password.as_deref()),
-            throw_on_error: true,
-        })
+        (self.create_opencode_client)(open_code_sdk_client_config(input))
     }
 
     /// `verifyOpenCodeServerVersion(client, environment)`: the ported check takes `data` itself.
@@ -864,7 +869,7 @@ async fn await_server_ready(
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-pub(super) mod tests {
+pub(in crate::provider_opencode) mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use futures::FutureExt;

@@ -149,7 +149,11 @@ pub struct OpenCodeRuntimeError {
     pub cause: Option<String>,
     pub detail: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
+    pub reason: Option<Box<str>>,
+    /// `cause` with its fields, as far as JSON can carry the thrown value: the SDK's errors are
+    /// `{ name, message, cause: { status, body } }` or, unsent, `{ …, cause: { code } }`.
+    #[serde(skip)]
+    pub cause_value: Option<Box<Value>>,
 }
 
 impl OpenCodeRuntimeError {
@@ -160,6 +164,7 @@ impl OpenCodeRuntimeError {
             cause: None,
             detail: detail.into(),
             reason: None,
+            cause_value: None,
         }
     }
 
@@ -174,6 +179,7 @@ impl OpenCodeRuntimeError {
             cause: Some(cause.into()),
             detail: detail.into(),
             reason: None,
+            cause_value: None,
         }
     }
 
@@ -183,8 +189,14 @@ impl OpenCodeRuntimeError {
             operation: operation.to_string(),
             cause: None,
             detail: detail.into(),
-            reason: Some(reason.to_string()),
+            reason: Some(reason.into()),
+            cause_value: None,
         }
+    }
+
+    pub fn with_cause_value(mut self, cause_value: Option<Value>) -> Self {
+        self.cause_value = cause_value.map(Box::new);
+        self
     }
 
     pub fn message(&self) -> String {

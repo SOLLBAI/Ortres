@@ -294,6 +294,9 @@ pub fn open_code_context_usage(
     }))
 }
 
+pub mod active_open_code_turn;
+pub mod sdk_response_for_raw_log;
+pub mod task_session_id;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {

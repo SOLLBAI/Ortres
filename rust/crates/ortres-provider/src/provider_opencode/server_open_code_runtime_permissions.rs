@@ -10,6 +10,7 @@
 //! Runtime policies are JSON values (the `ProviderAdapterV2RuntimePolicy`
 //! contract type is not generated for this crate yet).
 
+use ortres_shared::js_text::js_trim;
 use serde_json::Value;
 
 use crate::provider_opencode::server_open_code_runtime::OpenCodePermissionReply;
@@ -118,7 +119,7 @@ fn non_empty_string(value: Option<&Value>) -> Option<String> {
     value
         .and_then(Value::as_str)
         .map(str::to_string)
-        .filter(|text| !text.is_empty())
+        .filter(|text| !js_trim(text).is_empty())
 }
 
 /// `openCodePolicyPermissionRules` (lines 692–795).
@@ -202,10 +203,10 @@ pub fn open_code_policy_permission_rules(runtime_policy: &Value) -> Vec<Permissi
         && let Some(Value::Array(writable_roots)) = record_value(&sandbox_policy, "writableRoots")
     {
         for root in writable_roots.iter().filter_map(Value::as_str) {
-            if !root.trim().is_empty() {
+            if !js_trim(root).is_empty() {
                 rules.push(PermissionRule::new(
                     "external_directory",
-                    &format!("{}/*", root.trim_end_matches('/')),
+                    &format!("{}/*", root.strip_suffix('/').unwrap_or(root)),
                     "allow",
                 ));
             }
@@ -223,7 +224,7 @@ pub fn open_code_policy_permission_rules(runtime_policy: &Value) -> Vec<Permissi
             }
             rules.push(PermissionRule::new(
                 "external_directory",
-                &format!("{}/*", root.trim_end_matches('/')),
+                &format!("{}/*", root.strip_suffix('/').unwrap_or(root)),
                 "allow",
             ));
         }
@@ -599,5 +600,202 @@ mod tests {
         assert_eq!(permission_reply("acceptForSession").as_str(), "always");
         assert_eq!(permission_reply("decline").as_str(), "reject");
         assert_eq!(permission_reply("cancel").as_str(), "reject");
+    }
+
+    fn runtime_policy(runtime_mode: &str, overrides: Value) -> Value {
+        let mut policy = json!({
+            "runtimeMode": runtime_mode,
+            "interactionMode": "default",
+            "cwd": null,
+        });
+        for (key, value) in overrides.as_object().unwrap() {
+            policy[key] = value.clone();
+        }
+        policy
+    }
+
+    fn rules(runtime_mode: &str, overrides: Value) -> Vec<PermissionRule> {
+        open_code_permission_rules(&runtime_policy(runtime_mode, overrides), None)
+    }
+
+    fn copied_to_task_children(rules: &[PermissionRule]) -> Vec<PermissionRule> {
+        rules
+            .iter()
+            .filter(|rule| rule.permission == "external_directory" || rule.action == "deny")
+            .cloned()
+            .collect()
+    }
+
+    fn assert_actions(rules: &[PermissionRule], expected: &[(&str, &str)]) {
+        for (permission, wanted) in expected {
+            assert_eq!(action(rules, permission), *wanted, "{permission}");
+        }
+    }
+
+    // adapter.test.ts:5132
+    #[test]
+    fn maps_runtime_modes_to_safe_open_code_permission_rules() {
+        let approval_required = rules("approval-required", json!({}));
+        assert_actions(
+            &approval_required,
+            &[
+                ("read", "allow"),
+                ("edit", "ask"),
+                ("bash", "ask"),
+                ("doom_loop", "ask"),
+                ("unknown_plugin_tool", "ask"),
+                ("question", "allow"),
+            ],
+        );
+        assert_actions(
+            &rules("auto-accept-edits", json!({})),
+            &[("edit", "allow"), ("bash", "ask")],
+        );
+
+        let full_access = rules("full-access", json!({}));
+        assert_actions(&full_access, &[("bash", "allow"), ("edit", "allow")]);
+        assert_actions(
+            &copied_to_task_children(&full_access),
+            &[("external_directory", "allow")],
+        );
+
+        assert_actions(
+            &rules(
+                "full-access",
+                json!({ "approvalPolicy": { "granular": { "request_permissions": true } } }),
+            ),
+            &[("bash", "ask"), ("read", "allow")],
+        );
+        assert_actions(
+            &rules(
+                "approval-required",
+                json!({ "sandboxPolicy": {
+                    "type": "workspaceWrite",
+                    "writableRoots": ["/tmp/opencode-workspace"],
+                    "networkAccess": false,
+                } }),
+            ),
+            &[("edit", "ask")],
+        );
+
+        // A multi-folder thread reaches its other folders, and edits there still ask.
+        let multi_folder = rules(
+            "approval-required",
+            json!({ "workspace": {
+                "folders": [],
+                "extraRoots": ["/repos/api/", "/repos/api?", "/repos/a*"],
+            } }),
+        );
+        // A root with a glob character would also match its siblings, so it keeps asking.
+        let allowed_roots: Vec<&str> = multi_folder
+            .iter()
+            .filter(|rule| rule.permission == "external_directory" && rule.action == "allow")
+            .map(|rule| rule.pattern.as_str())
+            .collect();
+        assert_eq!(allowed_roots, ["/repos/api/*"]);
+        assert_actions(&multi_folder, &[("edit", "ask")]);
+        let api_root = PermissionRule::new("external_directory", "/repos/api/*", "allow");
+        assert!(!approval_required.contains(&api_root));
+    }
+
+    // adapter.test.ts:5201
+    #[test]
+    fn enforces_non_interactive_sandbox_policy_through_open_code_permissions() {
+        assert_actions(
+            &rules(
+                "full-access",
+                json!({ "approvalPolicy": "never", "sandboxPolicy": {
+                    "type": "readOnly",
+                    "access": { "type": "fullAccess" },
+                    "networkAccess": false,
+                } }),
+            ),
+            &[
+                ("read", "allow"),
+                ("edit", "deny"),
+                ("bash", "deny"),
+                ("webfetch", "deny"),
+                ("doom_loop", "deny"),
+                ("unknown_plugin_tool", "deny"),
+                ("external_directory", "allow"),
+            ],
+        );
+        let workspace_write = rules(
+            "auto-accept-edits",
+            json!({ "approvalPolicy": "never", "sandboxPolicy": {
+                "type": "workspaceWrite",
+                "writableRoots": ["/tmp/opencode-workspace"],
+                "networkAccess": true,
+            } }),
+        );
+        assert_actions(
+            &workspace_write,
+            &[("edit", "allow"), ("bash", "deny"), ("webfetch", "allow")],
+        );
+        assert!(workspace_write.contains(&PermissionRule::new(
+            "external_directory",
+            "/tmp/opencode-workspace/*",
+            "allow"
+        )));
+    }
+
+    // adapter.test.ts:5240
+    #[test]
+    fn preserves_open_codes_recursion_guard_on_task_created_child_sessions() {
+        let full_access = runtime_policy("full-access", json!({}));
+        let approval_required = runtime_policy("approval-required", json!({}));
+        let no_task = PermissionRule::new("task", "*", "deny");
+        let full_access_child = open_code_child_permission_rules(
+            &full_access,
+            std::slice::from_ref(&no_task),
+            &[],
+            None,
+        );
+        assert_actions(
+            &full_access_child,
+            &[("read", "allow"), ("bash", "allow"), ("task", "deny")],
+        );
+
+        let mut initial =
+            copied_to_task_children(&open_code_permission_rules(&approval_required, None));
+        assert_actions(
+            &initial,
+            &[
+                ("bash", "deny"),
+                ("edit", "deny"),
+                ("unknown_plugin_tool", "deny"),
+            ],
+        );
+        initial.push(no_task);
+        assert_actions(
+            &open_code_child_permission_rules(&approval_required, &initial, &[], None),
+            &[("bash", "ask"), ("task", "deny")],
+        );
+        assert_actions(
+            &open_code_child_permission_rules(
+                &approval_required,
+                &full_access_child,
+                &open_code_permission_rules(&full_access, None),
+                None,
+            ),
+            &[("bash", "ask"), ("task", "deny")],
+        );
+    }
+
+    #[test]
+    fn a_root_loses_one_trailing_slash_and_a_blank_policy_is_no_policy() {
+        let roots = rules(
+            "approval-required",
+            json!({ "workspace": { "extraRoots": ["/repos/api//"] } }),
+        );
+        assert!(roots.contains(&PermissionRule::new(
+            "external_directory",
+            "/repos/api//*",
+            "allow"
+        )));
+        assert_actions(
+            &rules("full-access", json!({ "approvalPolicy": " " })),
+            &[("bash", "allow")],
+        );
     }
 }
