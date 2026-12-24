@@ -25,6 +25,9 @@ pub mod windows_taskkill;
 
 pub use runtime::{acp_session_runtime_layer, acp_shared_process_pools, make_acp_session_runtime};
 
+#[cfg(test)]
+mod mock_agent_tests;
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AcpProcessGroupTerminationError {
     pub detail: String,
