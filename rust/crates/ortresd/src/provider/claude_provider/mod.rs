@@ -2,7 +2,7 @@
 
 //! Port of `apps/server/src/provider/ClaudeProvider.ts` lines 1–307 (part 1).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -10,7 +10,7 @@ use std::process::Stdio;
 use ortres_provider::claude_catalog_scope::with_ultracode_toggle;
 use ortres_provider::claude_model_catalog::ServerProviderModel;
 use ortres_provider::claude_process::ClaudeSpawnOptions;
-use ortres_provider::custom_models::read_custom_model_entries;
+use ortres_provider::provider_core::server_snapshot_probe::provider_models_from_settings;
 use ortres_provider::provider_options::ModelCapabilities;
 use ortres_provider::server_status::provider_probe_environment;
 use ortres_shared::env_trampoline::env_trampoline;
@@ -18,80 +18,15 @@ use ortres_shared::js_text::is_js_space;
 use serde_json::{Map, Value, json};
 use tokio::process::{Child, Command};
 
+pub mod claude_capabilities_probe_error;
+pub mod non_empty_probe_string;
+#[cfg(test)]
+mod probe_tests;
+
 pub fn default_claude_model_capabilities() -> ModelCapabilities {
     ModelCapabilities {
         option_descriptors: Some(Vec::new()),
     }
-}
-
-/// `providerModelsFromSettings` (`snapshotProbe.ts`) for the Claude catalog's model type.
-fn provider_models_from_settings(
-    built_in_models: &[ServerProviderModel],
-    custom_models: &Value,
-    custom_model_capabilities: &ModelCapabilities,
-) -> Vec<ServerProviderModel> {
-    let entries = read_custom_model_entries(custom_models);
-    if entries.is_empty() {
-        return built_in_models.to_vec();
-    }
-    let built_in_slugs: HashSet<&str> = built_in_models
-        .iter()
-        .map(|model| model.slug.as_str())
-        .collect();
-    let mut alias_to_slug: HashMap<&str, &str> = HashMap::new();
-    for model in built_in_models {
-        for alias in model.aliases.iter().flatten() {
-            if !built_in_slugs.contains(alias.as_str()) {
-                alias_to_slug.entry(alias).or_insert(&model.slug);
-            }
-        }
-    }
-    let mut name_overrides: HashMap<&str, &str> = HashMap::new();
-    for entry in &entries {
-        if entry.name == entry.slug {
-            continue;
-        }
-        if built_in_slugs.contains(entry.slug.as_str()) {
-            name_overrides.insert(&entry.slug, &entry.name);
-        } else if let Some(successor) = alias_to_slug.get(entry.slug.as_str()) {
-            name_overrides.entry(successor).or_insert(&entry.name);
-        }
-    }
-    let mut models: Vec<ServerProviderModel> = built_in_models
-        .iter()
-        .map(|model| {
-            let mut model = model.clone();
-            if let Some(name) = name_overrides.get(model.slug.as_str()) {
-                model.name = (*name).to_owned();
-                model.short_name = None;
-            }
-            model
-        })
-        .collect();
-    let mut seen = built_in_slugs.clone();
-    for entry in &entries {
-        if alias_to_slug.contains_key(entry.slug.as_str()) || !seen.insert(&entry.slug) {
-            continue;
-        }
-        let capabilities = entry
-            .capabilities
-            .as_ref()
-            .unwrap_or(custom_model_capabilities);
-        models.push(ServerProviderModel {
-            slug: entry.slug.clone(),
-            name: entry.name.clone(),
-            short_name: None,
-            sub_provider: None,
-            aliases: None,
-            badge: None,
-            is_custom: true,
-            is_default: None,
-            is_legacy: None,
-            supports_text_generation: None,
-            capabilities: serde_json::to_value(capabilities).ok(),
-        });
-    }
-    models
 }
 
 /// `claudeProviderModels`; `custom_models` is the raw `customModels` setting value.
@@ -100,11 +35,12 @@ pub fn claude_provider_models(
     custom_models: &Value,
 ) -> Vec<ServerProviderModel> {
     provider_models_from_settings(
-        built_in_models,
-        custom_models,
-        &default_claude_model_capabilities(),
+        built_in_models.iter().map(|model| json!(model)).collect(),
+        custom_models.as_array().map_or(&[][..], Vec::as_slice),
+        &json!(default_claude_model_capabilities()),
     )
     .into_iter()
+    .filter_map(|model| serde_json::from_value::<ServerProviderModel>(model).ok())
     .map(|mut model| {
         if model.is_custom {
             let capabilities = model.capabilities.take().map(|value| {

@@ -7,6 +7,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use futures::FutureExt;
+use ortres_provider::provider_core::server_id_allocator::{
+    IdAllocatorV2, layer_with_legacy_subagent_threads,
+};
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
 use ortres_provider::provider_cursor::server_cursor_agent_sdk::cursor_agent_sdk_protocol_logger::EventNdjsonWriteFn;
 use ortres_provider::provider_cursor::server_cursor_agent_sdk_process_runner::write_frame::layer as cursor_agent_sdk_process_runner_layer;
@@ -17,14 +20,14 @@ use ortres_shared::agent_scope::AgentScopeShape;
 use rusqlite::Connection;
 
 /// `ProviderOrchestrationAdapterInfrastructure`. The type parameters are services without a Rust
-/// port: `ClaudeAgentSdkQueryRunner`, `CodexAppServerClientFactory`, `CursorSdk` and
-/// `IdAllocatorV2`.
-pub struct ProviderOrchestrationAdapterInfrastructure<Claude, Codex, Cursor, Ids> {
+/// layer: `ClaudeAgentSdkQueryRunner` (only its `open` is ported, as `open_claude_query`),
+/// `CodexAppServerClientFactory`, and `CursorSdk`, whose layer configures the JavaScript SDK.
+pub struct ProviderOrchestrationAdapterInfrastructure<Claude, Codex, Cursor> {
     pub claude_agent_sdk_query_runner: Claude,
     pub codex_app_server_client_factory: Codex,
     pub cursor_agent_sdk_runner: Arc<CursorAgentSdkProcessRunner>,
     pub cursor_sdk: Cursor,
-    pub id_allocator: Ids,
+    pub id_allocator: IdAllocatorV2,
     pub provider_continuation_requests: ProviderContinuationRequests,
 }
 
@@ -39,11 +42,8 @@ fn legacy_subagent_thread_ids(connection: &Connection) -> rusqlite::Result<HashS
 }
 
 /// `layerIdAllocator`. Subagent threads created before short ids keep their stored id when an
-/// adapter resumes them. `layer_with_legacy_subagent_threads` is the one of `IdAllocator.ts`.
-pub fn layer_id_allocator<Ids>(
-    connection: &Connection,
-    layer_with_legacy_subagent_threads: impl FnOnce(HashSet<String>) -> Ids,
-) -> Ids {
+/// adapter resumes them.
+pub fn layer_id_allocator(connection: &Connection) -> IdAllocatorV2 {
     let legacy_thread_ids = legacy_subagent_thread_ids(connection).unwrap_or_else(|cause| {
         tracing::warn!(%cause, "orchestration-v2.legacy-subagent-thread-ids-unavailable");
         HashSet::new()
@@ -77,7 +77,7 @@ fn resolve_cursor_worker_launch(host: &CursorWorkerHost) -> CursorSdkWorkerLaunc
     }
 }
 
-/// What `layer` reads or, for a service without a Rust port, merges as given.
+/// What `layer` reads or, for a service without a Rust layer, merges as given.
 pub struct ProviderOrchestrationAdapterInfrastructureInput<Claude, Codex, Cursor> {
     /// `ClaudeAdapterV2.layerQueryRunner`.
     pub claude_agent_sdk_query_runner: Claude,
@@ -96,11 +96,10 @@ pub struct ProviderOrchestrationAdapterInfrastructureInput<Claude, Codex, Cursor
 }
 
 /// `layer`.
-pub fn layer<Claude, Codex, Cursor, Ids>(
+pub fn layer<Claude, Codex, Cursor>(
     input: ProviderOrchestrationAdapterInfrastructureInput<Claude, Codex, Cursor>,
     connection: &Connection,
-    layer_with_legacy_subagent_threads: impl FnOnce(HashSet<String>) -> Ids,
-) -> ProviderOrchestrationAdapterInfrastructure<Claude, Codex, Cursor, Ids> {
+) -> ProviderOrchestrationAdapterInfrastructure<Claude, Codex, Cursor> {
     let cursor_worker = input.cursor_worker;
     ProviderOrchestrationAdapterInfrastructure {
         claude_agent_sdk_query_runner: input.claude_agent_sdk_query_runner,
@@ -114,7 +113,7 @@ pub fn layer<Claude, Codex, Cursor, Ids>(
             input.host_environment,
         ),
         cursor_sdk: input.cursor_sdk,
-        id_allocator: layer_id_allocator(connection, layer_with_legacy_subagent_threads),
+        id_allocator: layer_id_allocator(connection),
         provider_continuation_requests: input.provider_continuation_requests,
     }
 }
@@ -122,6 +121,7 @@ pub fn layer<Claude, Codex, Cursor, Ids>(
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use ortres_provider::provider_core::server_id_allocator::derive::thread_from_provider_thread;
     use ortres_provider::provider_core::server_provider_continuation_requests;
     use ortres_shared::agent_scope::AgentScope;
 
@@ -147,18 +147,35 @@ mod tests {
         connection
     }
 
+    fn subagent_thread(ids: &IdAllocatorV2, native_thread_id: &str) -> String {
+        ids.subagent_thread("claudeAgent", None, native_thread_id)
+    }
+
+    fn assert_short(thread_id: &str) {
+        let digest = thread_id.strip_prefix("thread:subagent:").unwrap();
+        assert_eq!(digest.len(), 16);
+        assert!(
+            digest
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        );
+    }
+
     // ProviderOrchestrationAdapterInfrastructure.test.ts:21 "subagent threads stored under a
-    // legacy id keep it when re-derived", up to the allocator, which has no Rust port.
+    // legacy id keep it when re-derived"
     #[test]
-    fn hands_the_stored_legacy_ids_to_the_allocator() {
-        let ids = layer_id_allocator(&stored_threads(), |ids| ids);
-        assert_eq!(ids, HashSet::from([LEGACY_ID.to_owned()]));
+    fn subagent_threads_stored_under_a_legacy_id_keep_it() {
+        let legacy_id = thread_from_provider_thread("claudeAgent", None, "parent:task-1");
+        assert_eq!(legacy_id, LEGACY_ID);
+        let ids = layer_id_allocator(&stored_threads());
+        assert_eq!(subagent_thread(&ids, "parent:task-1"), legacy_id);
+        assert_short(&subagent_thread(&ids, "parent:task-2"));
     }
 
     #[test]
     fn starts_without_legacy_ids_when_they_cannot_be_read() {
-        let connection = Connection::open_in_memory().unwrap();
-        assert_eq!(layer_id_allocator(&connection, |ids| ids), HashSet::new());
+        let ids = layer_id_allocator(&Connection::open_in_memory().unwrap());
+        assert_short(&subagent_thread(&ids, "parent:task-1"));
     }
 
     fn worker(is_executable: bool, register: Option<RegisterProcess>) -> CursorWorkerHost {
@@ -195,11 +212,14 @@ mod tests {
             host_environment: HashMap::new(),
             provider_continuation_requests: server_provider_continuation_requests::layer(),
         };
-        let services = layer(input, &stored_threads(), |ids| ids.len());
+        let services = layer(input, &stored_threads());
         assert_eq!(services.claude_agent_sdk_query_runner, "claude");
         assert_eq!(services.codex_app_server_client_factory, "codex");
         assert_eq!(services.cursor_sdk, "cursor");
-        assert_eq!(services.id_allocator, 1);
+        assert_eq!(
+            subagent_thread(&services.id_allocator, "parent:task-1"),
+            LEGACY_ID
+        );
         let launch = (services.cursor_agent_sdk_runner.options.resolve_launch)().await;
         assert_eq!(launch.unwrap().command, "/usr/bin/node");
     }

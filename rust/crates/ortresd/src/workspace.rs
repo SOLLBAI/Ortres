@@ -61,6 +61,9 @@ fn resolve_root(root: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+mod runtime_policy_task_folder;
+mod workspace_folders;
+#[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;

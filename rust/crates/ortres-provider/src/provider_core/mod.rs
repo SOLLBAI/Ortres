@@ -9,6 +9,7 @@ pub mod server_driver;
 pub mod server_driver_snapshot;
 pub mod server_driver_snapshot_test_support;
 pub mod server_errors;
+pub mod server_id_allocator;
 pub mod server_inference_gateway;
 pub mod server_instance_environment;
 pub mod server_instance_identity;

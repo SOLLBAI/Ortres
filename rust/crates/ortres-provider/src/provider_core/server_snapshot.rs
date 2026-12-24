@@ -6,7 +6,7 @@
 //! is what drivers hand it through `applyUsageLimits`.
 
 use futures::stream::BoxStream;
-use ortres_types::server::{ServerProvider, ServerSettingsError};
+pub use ortres_types::server::{ServerProvider, ServerProviderUpdateState, ServerSettingsError};
 
 use crate::provider_core::server_maintenance::ProviderMaintenanceCapabilities;
 use crate::provider_core::server_usage_limits::ServerProviderUsageWindow;

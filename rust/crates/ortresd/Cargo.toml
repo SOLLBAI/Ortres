@@ -21,6 +21,7 @@ fff-search = { version = "=0.11.0", default-features = false, features = ["ripgr
 notify = "=9.0.0-rc.4"
 ortres-db = { path = "../ortres-db" }
 ortres-fs = { path = "../ortres-fs" }
+ortres-orchestration = { path = "../ortres-orchestration" }
 ortres-paths = { path = "../ortres-paths" }
 ortres-protocol = { path = "../ortres-protocol" }
 ortres-shared = { path = "../ortres-shared" }
@@ -72,7 +73,6 @@ rustix = { version = "1", features = ["fs"] }
 command-fds = { version = "0.3", features = ["tokio"] }
 
 [dev-dependencies]
-ortres-orchestration = { path = "../ortres-orchestration" }
 pretty_assertions = "1"
 
 [lints]
