@@ -58,6 +58,10 @@ use crate::provider_acp_registry::server_devin_acp::{
     normalize_devin_session_update, normalize_devin_tool_call,
 };
 use crate::provider_acp_registry::server_droid_acp::extract_droid_elicitation_form;
+use crate::provider_acp_registry::server_kilo_compaction::make_kilo_compaction_normalizer;
+use crate::provider_acp_registry::server_kilo_context_limits::{
+    context_window_from_error, make_kilo_context_limits, prompt_error_text,
+};
 use crate::provider_acp_registry::server_kimi_acp::make_kimi_prompt_outcome_watch;
 use crate::provider_acp_registry::server_mcp_transport;
 use crate::provider_acp_registry::server_omp_acp::extract_omp_elicitation_form;
@@ -111,7 +115,7 @@ pub trait KiloContextLimits: Send + Sync {
 
 pub type KiloCompactionNormalizer = Arc<dyn Fn(Value) -> Vec<Value> + Send + Sync>;
 
-/// The functions of `kiloContextLimits.ts` and `kiloCompaction.ts`, which have no Rust port.
+/// The functions of `kiloContextLimits.ts` and `kiloCompaction.ts`; the default is the real ones.
 #[derive(Clone)]
 pub struct KiloAcp {
     /// `makeKiloContextLimits({ cacheDir, instanceId })`.
@@ -123,6 +127,17 @@ pub struct KiloAcp {
     pub prompt_error_text: Arc<dyn Fn(&Value) -> String + Send + Sync>,
     /// `makeKiloCompactionNormalizer`.
     pub make_kilo_compaction_normalizer: Arc<dyn Fn() -> KiloCompactionNormalizer + Send + Sync>,
+}
+
+impl Default for KiloAcp {
+    fn default() -> Self {
+        Self {
+            make_kilo_context_limits: Arc::new(make_kilo_context_limits),
+            context_window_from_error: Arc::new(context_window_from_error),
+            prompt_error_text: Arc::new(prompt_error_text),
+            make_kilo_compaction_normalizer: Arc::new(make_kilo_compaction_normalizer),
+        }
+    }
 }
 
 /// The services `makeAcpRegistryAdapterV2` reads besides those of the ACP adapter.

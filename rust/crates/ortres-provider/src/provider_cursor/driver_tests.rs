@@ -638,7 +638,9 @@ async fn names_a_disabled_instance_after_its_driver() {
         home,
         &Arc::default(),
         &Stored::default(),
-        Arc::new(|_| panic!("Disabled Cursor must not make an HTTP request")),
+        layer_test(Arc::new(|_| {
+            panic!("Disabled Cursor must not make an HTTP request")
+        })),
     );
     let driver = cursor_driver(env);
     let input = ProviderDriverCreateInput {
@@ -668,7 +670,7 @@ async fn adds_the_skills_of_a_folder_to_the_machine_snapshot() {
         home,
         &Arc::default(),
         &Stored::default(),
-        Arc::new(|_| std::future::pending().boxed()),
+        layer_test(Arc::new(|_| std::future::pending().boxed())),
     );
     let (instance, _) = create_cursor_provider_instance(instance_input("cursor", "a-key"), env)
         .await

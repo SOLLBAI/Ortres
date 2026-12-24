@@ -100,6 +100,8 @@ pub mod provider_acp_registry {
     pub mod server_adapter {
         pub mod acp_registry_adapter;
     }
+    pub mod server_kilo_compaction;
+    pub mod server_kilo_context_limits;
 }
 pub mod provider_adapter_input;
 pub mod provider_core;

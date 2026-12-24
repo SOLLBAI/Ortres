@@ -1003,6 +1003,7 @@ impl ProviderAdapterV2 for OpenCodeAdapterV2 {
                     driver: adapter.driver().to_owned(),
                     provider_session_id,
                     requires_sign_in: None,
+                    cause: None,
                 }
             })
         })

@@ -47,7 +47,7 @@ impl AcpRegistryCatalog for FakeCatalog {
                 agent: None,
                 distribution: "local".to_owned(),
                 spawn: AcpSpawnInput {
-                    command: "agent".to_owned(),
+                    command: "/ortres-test/no-such-agent".to_owned(),
                     args: vec!["acp".to_owned()],
                     cwd: cwd.to_owned(),
                     env: HashMap::from([("FROM".to_owned(), "catalog".to_owned())]),
@@ -653,6 +653,41 @@ async fn gives_kilo_the_context_windows_it_learned() {
     assert_eq!(
         *fixture.limits.learned.lock().unwrap(),
         [("a/b".to_owned(), 131_072)]
+    );
+}
+
+/// The whole path with the real functions: a refusal ends up in the next process's config.
+#[tokio::test]
+async fn starts_the_next_kilo_with_the_window_a_refusal_named() {
+    let mut fixture = fixture(false);
+    fixture.services.kilo = KiloAcp::default();
+    let cache = tempfile::tempdir().unwrap();
+    let options = AcpRegistryAdapterV2Options {
+        context_limits_cache_dir: Some(cache.path().to_str().unwrap().to_owned()),
+        ..options(agent("kilo"))
+    };
+    let flavor = make_acp_registry_flavor(&options, &fixture.services).await;
+    let normalize = flavor.normalize_session_update.unwrap();
+    let other = json!({ "sessionId": SESSION, "update": { "sessionUpdate": "plan" } });
+    assert_eq!(normalize(other.clone()), [other]);
+
+    let observe = flavor.observe_prompt_error.unwrap();
+    let refusal = request_error(
+        -32603,
+        "This model's maximum context length is 131072 tokens",
+    );
+    assert!((flavor.make_runtime)(wire_input()).await.is_err());
+    observe(&refusal, Some(&selection("a/b", &[])));
+    assert!((flavor.make_runtime)(wire_input()).await.is_err());
+
+    let launched = fixture.launched.lock().unwrap();
+    assert_eq!(launched[0].spawn.env.get("KILO_CONFIG_CONTENT"), None);
+    let config: Value =
+        serde_json::from_str(&launched[1].spawn.env["KILO_CONFIG_CONTENT"]).unwrap();
+    let limit = json!({ "context": 131_072, "output": 32_000 });
+    assert_eq!(
+        config,
+        json!({ "provider": { "a": { "models": { "b": { "limit": limit } } } } })
     );
 }
 
