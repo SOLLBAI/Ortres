@@ -1107,7 +1107,10 @@ async fn applies_a_changed_runtime_policy_to_the_session_on_resume_and_turn_star
         .await
         .unwrap();
     let to_supervised = json!({ "sessionID": "root", "permission": supervised });
-    assert_eq!(harness.called("session.update"), [to_supervised.clone()]);
+    assert_eq!(
+        harness.called("session.update"),
+        std::slice::from_ref(&to_supervised)
+    );
 
     harness.start(harness.turn("main", "hello")).await;
     let to_full_access = json!({ "sessionID": "root", "permission": full_access });
