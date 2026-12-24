@@ -593,7 +593,8 @@ pub fn make_fx_acp_runtime(
         command,
         args: vec!["acp".to_owned()],
         cwd: input.cwd.clone(),
-        env: environment,
+        env: Some(environment),
+        extend_env: None,
         shell: None,
     };
     layer(AcpSessionRuntimeOptions {
@@ -896,7 +897,8 @@ mod tests {
                     command: command.to_owned(),
                     args: vec!["acp".to_owned()],
                     cwd: WORKSPACE.to_owned(),
-                    env: environment,
+                    env: Some(environment),
+                    extend_env: None,
                     shell: None,
                 }
             );

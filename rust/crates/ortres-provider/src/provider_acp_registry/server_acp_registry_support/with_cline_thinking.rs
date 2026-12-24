@@ -221,15 +221,26 @@ pub struct ResolvedAcpRegistryAgent {
     pub spawn: AcpSpawnInput,
 }
 
-/// `AcpSessionRuntime.AcpSpawnInput` (fields this part fills).
+/// `AcpSessionRuntime.AcpSpawnInput`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcpSpawnInput {
     pub command: String,
     pub args: Vec<String>,
     pub cwd: String,
-    pub env: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<HashMap<String, String>>,
+    #[serde(rename = "extendEnv", default, skip_serializing_if = "Option::is_none")]
+    pub extend_env: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<bool>,
+}
+
+impl AcpSpawnInput {
+    /// `spawnExtendsEnv`. A given `env` is the complete child environment; extending it would put
+    /// back variables the AppImage scrub deleted, such as a mount-only `LD_LIBRARY_PATH`.
+    pub fn extends_env(&self) -> bool {
+        self.extend_env.unwrap_or(self.env.is_none())
+    }
 }
 
 /// `AcpRegistrySettings` (fields `resolve`/`inspect` read).
@@ -455,7 +466,8 @@ pub async fn resolve_with_registry(
             command,
             args,
             cwd: cwd.to_string(),
-            env: spawn_environment,
+            env: Some(spawn_environment),
+            extend_env: None,
             shell: None,
         },
     })
@@ -578,7 +590,8 @@ pub async fn resolve(
                 command,
                 args: settings.command_args.clone(),
                 cwd: cwd.to_string(),
-                env,
+                env: Some(env),
+                extend_env: None,
                 shell: Some(false),
             },
         });
@@ -617,7 +630,8 @@ pub async fn resolve(
                 ),
                 command: absolute_command,
                 cwd: cwd.to_string(),
-                env,
+                env: Some(env),
+                extend_env: None,
                 shell: Some(false),
             },
         });

@@ -349,14 +349,23 @@ fn make_acp_registry_runtime(
                 .await
                 .map_err(|cause| acp_spawn_error(&settings.agent_id, cause.message()))?;
             let mut spawn = resolved.spawn;
-            spawn
-                .env
-                .extend(input.process_environment.take().unwrap_or_default());
+            if let Some(process_environment) = input.process_environment.take() {
+                spawn
+                    .env
+                    .get_or_insert_default()
+                    .extend(process_environment);
+            }
             // Kilo learns the context windows its config leaves out, so it compacts before
             // overflowing.
             if let Some(kilo_limits) = kilo_limits {
                 let learned = kilo_limits.environment_for(spawn.clone()).await;
-                spawn.env.extend(learned);
+                if !learned.is_empty() {
+                    if spawn.env.is_none() {
+                        // Without an env of its own the child inherits the host's; keep that.
+                        spawn.extend_env = Some(true);
+                    }
+                    spawn.env.get_or_insert_default().extend(learned);
+                }
             }
             let auth_method_id = Some(settings.auth_method_id.clone());
             session_runtime(AcpSessionRuntimeOptions {
@@ -377,15 +386,7 @@ fn acp_spawn_error(agent_id: &str, cause: &str) -> AcpError {
     } else {
         agent_id
     };
-    AcpError {
-        error_tag: "AcpSpawnError",
-        code: 0,
-        error_message: format!("Failed to spawn ACP process for command: {command}"),
-        data: None,
-        method: None,
-        operation: None,
-        cause: Some(cause.to_owned()),
-    }
+    AcpError::spawn(Some(command), cause)
 }
 
 /// `MULTI_SESSION_ACP_AGENT_IDS`: registry agents verified to run many `session/new` sessions on

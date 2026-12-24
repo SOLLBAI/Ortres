@@ -292,7 +292,7 @@ impl CodexInstallation {
             state.source = Some(Some(CodexSource::Local));
             state.operation_id = None;
             state.installed_version = Some(local.version);
-            state.executable_path = Some(local.executable_path);
+            state.executable_path = Some(Some(local.executable_path));
             state.downloaded_bytes = 0;
             state.total_bytes = None;
             state.message = None;
@@ -381,7 +381,7 @@ impl CodexInstallation {
             state.phase = ProviderInstallPhase::Succeeded;
             state.source = Some(Some(CodexSource::Managed));
             state.installed_version = Some(executable.version);
-            state.executable_path = Some(executable.executable_path);
+            state.executable_path = Some(Some(executable.executable_path));
             state.message = None;
         });
     }

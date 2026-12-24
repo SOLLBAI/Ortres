@@ -3,6 +3,7 @@
 //! Port of `apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts`: Antigravity's
 //! flavor of the ACP adapter. It lives here because what it wires together is in this binary.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use ortres_provider::acp_session_config::AcpSessionModeState;
 use ortres_provider::acp_tool_call::{AcpToolCallState, AcpToolCallStatus};
+use ortres_provider::antigravity_edit_input::read_antigravity_pre_edit_file;
 use ortres_provider::antigravity_questions::{
     antigravity_approval_options, extract_antigravity_user_input_question,
     make_antigravity_user_input_response,
@@ -38,7 +40,6 @@ use ortres_provider::provider_acp::server_adapter::acp_session::{
 use ortres_provider::provider_acp::server_adapter::make_acp_adapter_v2::{
     AcpAdapterV2, AcpAdapterV2Services, make_acp_adapter_v2,
 };
-use ortres_provider::provider_acp::server_adapter::node_status::PromptOutcomeCheck;
 use ortres_provider::provider_acp::server_adapter::{
     AcpAdapterV2NativeLogging, AcpAdapterV2RuntimeInput, AcpCallback,
 };
@@ -73,6 +74,15 @@ use crate::provider::acp::antigravity_acp_support::{
 };
 use crate::provider::acp::antigravity_client_files::read_antigravity_client_text_file;
 use crate::provider::user_input_attachments::ChatAttachment;
+
+mod prompt_outcome;
+mod tool_call;
+
+use prompt_outcome::watch_antigravity_prompt_outcome;
+use tool_call::{
+    antigravity_subagent_output, classify_antigravity_subagent_tool_call,
+    normalize_antigravity_tool_call,
+};
 
 pub const ANTIGRAVITY_PROVIDER: &str = "antigravity";
 
@@ -113,8 +123,7 @@ pub type WithProcess = Arc<
         + Sync,
 >;
 
-/// `AntigravityAdapterV2Options` with `AntigravityFlavorServices`. The protocol helpers and the
-/// turn-outcome watcher that have no Rust port are members named after them.
+/// `AntigravityAdapterV2Options` with `AntigravityFlavorServices`.
 #[derive(Clone)]
 pub struct AntigravityAdapterV2Options {
     pub instance_id: String,
@@ -135,13 +144,6 @@ pub struct AntigravityAdapterV2Options {
     pub profile_directory: Option<String>,
     /// `host.paths.attachmentsDir`.
     pub attachments_dir: String,
-    pub classify_antigravity_subagent_tool_call:
-        Arc<dyn Fn(&AcpToolCallState) -> Option<&'static str> + Send + Sync>,
-    pub antigravity_subagent_output: Arc<dyn Fn(&AcpToolCallState) -> Option<String> + Send + Sync>,
-    pub normalize_antigravity_tool_call:
-        Arc<dyn Fn(&AcpToolCallState) -> AcpToolCallState + Send + Sync>,
-    /// `(profileDirectory, sessionId)`.
-    pub watch_antigravity_prompt_outcome: AcpTask<(String, String), PromptOutcomeCheck>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -155,7 +157,7 @@ fn error_surface(error: &AcpError) -> AcpErrorSurface {
             error_message: error.error_message.clone(),
         }),
         "AcpTransportError" => AcpErrorSurface::Transport(AcpTransportError {
-            detail: error.error_message.clone(),
+            detail: error.details.detail.clone().unwrap_or_default(),
         }),
         _ => AcpErrorSurface::Other(json!(error.error_message)),
     }
@@ -163,13 +165,9 @@ fn error_surface(error: &AcpError) -> AcpErrorSurface {
 
 fn request_error(code: i64, error_message: String, data: Option<Value>) -> AcpError {
     AcpError {
-        error_tag: "AcpRequestError",
         code,
-        error_message,
         data,
-        method: None,
-        operation: None,
-        cause: None,
+        ..AcpError::invalid_params(error_message)
     }
 }
 
@@ -514,10 +512,9 @@ async fn apply_model_selection(
 /// children stay read-only. Only permission prompts carry the launch; `NativeChildWorkQuery`
 /// matches their ids by this text.
 fn extract_antigravity_subagent_update(
-    options: &AntigravityAdapterV2Options,
     tool_call: &AcpToolCallState,
 ) -> Option<AcpAdapterV2SubagentUpdate> {
-    if (options.classify_antigravity_subagent_tool_call)(tool_call) != Some("subagent") {
+    if classify_antigravity_subagent_tool_call(tool_call, None) != Some("subagent") {
         return None;
     }
     let status = match tool_call.status {
@@ -534,7 +531,7 @@ fn extract_antigravity_subagent_update(
         Some((title, prompt)) => (Some(title), Some(prompt)),
         None => (None, None),
     };
-    let output = || (options.antigravity_subagent_output)(tool_call);
+    let output = || antigravity_subagent_output(tool_call);
     Some(AcpAdapterV2SubagentUpdate {
         native_task_id: tool_call.tool_call_id.clone(),
         prompt: prompt
@@ -549,7 +546,8 @@ fn extract_antigravity_subagent_update(
         result: (status == AcpSubagentUpdateStatus::Failed)
             .then(output)
             .flatten(),
-        suppress_normal_tool: false,
+        // TypeScript leaves it unset, which the adapter reads as true.
+        suppress_normal_tool: true,
     })
 }
 
@@ -769,14 +767,12 @@ pub fn make_antigravity_acp_adapter_flavor(
             }),
         })
     }));
-    let normalize = Arc::clone(&options.normalize_antigravity_tool_call);
-    flavor.normalize_tool_call = Some(Arc::new(move |tool_call: &AcpToolCallState| {
-        normalize(tool_call)
+    flavor.normalize_tool_call = Some(Arc::new(|tool_call: &AcpToolCallState| {
+        normalize_antigravity_tool_call(tool_call, &|path| {
+            read_antigravity_pre_edit_file(Path::new(path))
+        })
     }));
-    let subagents = options.clone();
-    flavor.extract_subagent_update = Some(Arc::new(move |tool_call: &AcpToolCallState| {
-        extract_antigravity_subagent_update(&subagents, tool_call)
-    }));
+    flavor.extract_subagent_update = Some(Arc::new(extract_antigravity_subagent_update));
     flavor.supports_image_prompts = true;
     flavor.compact_via_advertised_command = true;
     flavor.requires_sign_in = Some(Arc::new(|cause: &AcpCause| {
@@ -790,10 +786,9 @@ pub fn make_antigravity_acp_adapter_flavor(
     flavor.reports_per_turn_prompt_usage = true;
     flavor.gemini_prompt_usage = true;
     if let Some(profile) = options.profile_directory.clone() {
-        let watch = Arc::clone(&options.watch_antigravity_prompt_outcome);
         let directory = profile.clone();
         flavor.watch_prompt_outcome = Some(Arc::new(move |session_id| {
-            watch((directory.clone(), session_id))
+            watch_antigravity_prompt_outcome(directory.clone(), session_id).boxed()
         }));
         let directory = profile.clone();
         flavor.subagents_outliving_prompt = Some(Arc::new(move |session_id, native_task_ids| {

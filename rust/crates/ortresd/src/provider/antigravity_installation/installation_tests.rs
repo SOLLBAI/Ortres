@@ -72,6 +72,10 @@ fn starts_idle_in_the_platform_directory() {
     assert!(installation.supported);
     let state = installation.state.borrow().clone();
     assert_eq!(state.driver, "antigravity");
+    // TypeScript never sets these keys for Antigravity, so they are left off the wire.
+    let wire = serde_json::to_value(&state).unwrap();
+    assert_eq!(wire.get("executablePath"), None);
+    assert_eq!(wire.get("source"), None);
     assert_eq!(state.phase, ProviderInstallPhase::Idle);
     assert_eq!(state.version, None);
     assert!(!is_running(&state));

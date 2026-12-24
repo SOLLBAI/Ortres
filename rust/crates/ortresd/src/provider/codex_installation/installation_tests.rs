@@ -451,7 +451,7 @@ async fn reuses_installed_codex_without_downloading_or_taking_ownership_of_it() 
         assert_eq!(source(&state), Some(CodexSource::Local));
         assert_eq!(state.phase, ProviderInstallPhase::Succeeded);
         assert_eq!(state.installed_version.as_deref(), Some(version));
-        assert_eq!(state.executable_path.as_ref(), Some(&local_path));
+        assert_eq!(state.executable_path, Some(Some(local_path.clone())));
         assert!(!state.can_remove);
         assert_eq!(
             h.resolve().await,
@@ -494,7 +494,10 @@ async fn downloads_the_pinned_release_when_the_local_cli_is_unsupported_or_broke
         let installed = h.succeed().await;
         let executable = h.resolve().await;
         assert_eq!(executable.source, CodexSource::Managed);
-        assert_eq!(installed.executable_path, Some(executable.executable_path));
+        assert_eq!(
+            installed.executable_path,
+            Some(Some(executable.executable_path))
+        );
         assert_eq!(h.downloads(), 1);
         assert!(h.local_binary_path.exists());
     }
@@ -914,7 +917,7 @@ async fn protects_active_process_leases_and_removes_the_runtime_after_release() 
     assert!(!h.installation.managed_directory.exists());
     let state = h.installation.state();
     assert_eq!(state.installed_version, None);
-    assert_eq!(state.executable_path, None);
+    assert_eq!(state.executable_path, Some(None));
 }
 
 #[tokio::test]
@@ -933,7 +936,7 @@ async fn keeps_an_activated_runtime_when_a_later_update_fails_verification() {
     .await;
     assert_eq!(
         update.installation.state().executable_path,
-        Some(first.resolve().await.executable_path)
+        Some(Some(first.resolve().await.executable_path))
     );
     assert_eq!(update.run().await.phase, ProviderInstallPhase::Failed);
     assert_eq!(update.resolve().await.version, VERSION);

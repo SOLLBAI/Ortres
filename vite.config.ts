@@ -203,6 +203,9 @@ export default defineConfig({
       "rust/schema/acp-decode.json",
       // Parity cases written one per line by packages/effect-acp/scripts/rust-acp-decode-parity.ts.
       "rust/fixtures/acp_decode/**",
+      // The same for packages/contracts/scripts/rust-thread-decode-parity.ts.
+      "rust/schema/thread-decode.json",
+      "rust/fixtures/thread_decode/**",
       // Vendored and generated C.
       "apps/mobile/modules/t3-highlights/Vendor/**",
       "apps/mobile/modules/t3-highlights/cpp/generated/**",

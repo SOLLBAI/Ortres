@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
-use tokio::sync::{Mutex as AsyncMutex, Notify, watch};
+use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc, watch};
 
 use crate::claude_descendants::{
     ClaudeDescendantTracker, ClaudeProcessRow, KillTarget, claude_descendant_kill_target,
@@ -159,6 +159,8 @@ async fn send_signal(target: i64, signal: ProcessSignal) -> Result<(), ClaudePro
         .arg("t3-kill")
         .arg(signal.name())
         .arg(target.to_string())
+        // Callers read "No such process" in the answer; a shell may translate it.
+        .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -440,12 +442,12 @@ impl StderrState {
 
 /// Decodes UTF-8 across chunk boundaries like Node's `setEncoding("utf8")`.
 #[derive(Default)]
-struct Utf8Chunks {
+pub(crate) struct Utf8Chunks {
     pending: Vec<u8>,
 }
 
 impl Utf8Chunks {
-    fn push(&mut self, bytes: &[u8]) -> String {
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> String {
         self.pending.extend_from_slice(bytes);
         let mut out = String::new();
         loop {
@@ -474,7 +476,7 @@ impl Utf8Chunks {
         }
     }
 
-    fn finish(&mut self) -> String {
+    pub(crate) fn finish(&mut self) -> String {
         let rest = String::from_utf8_lossy(&self.pending).into_owned();
         self.pending.clear();
         rest
@@ -509,8 +511,11 @@ type ExitSlot = Option<Result<ExitStatus, String>>;
 /// exit that kills the group and what the CLI left behind.
 pub struct ClaudeProcess {
     pid: Option<u32>,
-    stdin: Option<ChildStdin>,
+    /// Lines for the task that owns the pipe.
+    stdin: Option<mpsc::UnboundedSender<Vec<u8>>>,
     stdout: BufReader<ChildStdout>,
+    /// What a cancelled `next_line` had read of its line.
+    partial_line: Vec<u8>,
     stderr: Arc<StderrState>,
     stderr_closed: watch::Receiver<bool>,
     exit: watch::Receiver<ExitSlot>,
@@ -544,35 +549,34 @@ impl ClaudeProcess {
         self.pid
     }
 
-    /// Writes one line (a `\n` is appended) and flushes it.
+    /// Queues one line (a `\n` is appended) for the CLI, as Node's `stdin.write` does. It never
+    /// waits for the CLI to read: a CLI blocked on a full stdout reads no stdin until the caller
+    /// takes lines again.
     pub async fn write_line(&mut self, json_line: &str) -> Result<(), ClaudeProcessError> {
-        let stdin = self.stdin.as_mut().ok_or(ClaudeProcessError::StdinClosed)?;
+        let stdin = self.stdin.as_ref().ok_or(ClaudeProcessError::StdinClosed)?;
         let mut line = Vec::with_capacity(json_line.len() + 1);
         line.extend_from_slice(json_line.as_bytes());
         line.push(b'\n');
         stdin
-            .write_all(&line)
-            .await
-            .map_err(ClaudeProcessError::Io)?;
-        stdin.flush().await.map_err(ClaudeProcessError::Io)
+            .send(line)
+            .map_err(|_| ClaudeProcessError::StdinClosed)
     }
 
-    /// Closes stdin: the end of input for the CLI.
+    /// Closes stdin after the queued lines: the end of input for the CLI.
     pub fn close_stdin(&mut self) {
         self.stdin = None;
     }
 
-    /// Next stdout line without its `\n`; `None` at EOF.
+    /// Next stdout line without its `\n`; `None` at EOF. Cancel safe.
     pub async fn next_line(&mut self) -> Result<Option<String>, ClaudeProcessError> {
-        let mut line = Vec::new();
-        let read = self
-            .stdout
-            .read_until(b'\n', &mut line)
+        self.stdout
+            .read_until(b'\n', &mut self.partial_line)
             .await
             .map_err(ClaudeProcessError::Io)?;
-        if read == 0 {
+        if self.partial_line.is_empty() {
             return Ok(None);
         }
+        let mut line = std::mem::take(&mut self.partial_line);
         if line.last() == Some(&b'\n') {
             line.pop();
         }
@@ -650,9 +654,14 @@ impl ClaudeProcess {
     }
 
     /// Ask nicely (close stdin), then `SIGKILL` the group after a grace period.
-    pub async fn shutdown(mut self, grace: Duration) {
+    pub async fn shutdown(self, grace: Duration) {
         // A job started since the last poll is recorded before the CLI is told to exit.
         self.refresh_descendants().await;
+        self.end_input(grace).await;
+    }
+
+    /// [`Self::shutdown`] after its last descendant read.
+    pub(crate) async fn end_input(mut self, grace: Duration) {
         self.close_stdin();
         if tokio::time::timeout(grace, self.wait()).await.is_err() {
             self.kill().await;
@@ -685,9 +694,22 @@ struct Supervised {
     watch_pipe: Arc<StdMutex<Option<std::fs::File>>>,
 }
 
+async fn write_stdin(mut stdin: ChildStdin, mut lines: mpsc::UnboundedReceiver<Vec<u8>>) {
+    while let Some(line) = lines.recv().await {
+        // The exit tells why the CLI stopped reading.
+        if stdin.write_all(&line).await.is_err() || stdin.flush().await.is_err() {
+            return;
+        }
+    }
+}
+
 /// Starts the stderr drain and the exit task, and returns the caller's handle.
 fn supervise(mut supervised: Supervised) -> Result<ClaudeProcess, ClaudeProcessError> {
-    let stdin = supervised.child.stdin.take();
+    let stdin = supervised.child.stdin.take().map(|stdin| {
+        let (sender, lines) = mpsc::unbounded_channel();
+        tokio::spawn(write_stdin(stdin, lines));
+        sender
+    });
     let stdout = supervised.child.stdout.take();
     let stderr = supervised.child.stderr.take();
     let (Some(stdout), Some(stderr)) = (stdout, stderr) else {
@@ -715,6 +737,7 @@ fn supervise(mut supervised: Supervised) -> Result<ClaudeProcess, ClaudeProcessE
         pid: supervised.pid,
         stdin,
         stdout: BufReader::new(stdout),
+        partial_line: Vec::new(),
         stderr: stderr_state,
         stderr_closed,
         exit,
@@ -1011,6 +1034,218 @@ mod tests {
         out.push_str(&decoder.finish());
         assert_eq!(out, "aé😀");
         assert_eq!(decoder.push(&[0xff, b'a']), "\u{fffd}a");
+    }
+
+    fn process_row(pid: i64, ppid: i64, started_second: u8) -> ClaudeProcessRow {
+        ClaudeProcessRow {
+            pid,
+            ppid,
+            pgid: pid,
+            started: format!("Sun Nov 15 10:00:0{started_second} 2026"),
+        }
+    }
+
+    /// Each read reports that it began, then answers the next table the test sends.
+    struct SentTables {
+        began: tokio::sync::mpsc::UnboundedSender<()>,
+        tables: AsyncMutex<tokio::sync::mpsc::UnboundedReceiver<Vec<ClaudeProcessRow>>>,
+    }
+
+    impl ProcessTableReader for SentTables {
+        fn read(&self) -> ProcessTableFuture<'_> {
+            Box::pin(async {
+                let _ = self.began.send(());
+                self.tables.lock().await.recv().await.unwrap_or_default()
+            })
+        }
+    }
+
+    struct ManualPoll {
+        poll: ClaudeDescendantPoll,
+        reads: tokio::sync::mpsc::UnboundedReceiver<()>,
+        send: tokio::sync::mpsc::UnboundedSender<Vec<ClaudeProcessRow>>,
+    }
+
+    /// A poll whose own loop never starts, so only the test reads.
+    fn manual_poll() -> ManualPoll {
+        let (began, reads) = tokio::sync::mpsc::unbounded_channel();
+        let (send, tables) = tokio::sync::mpsc::unbounded_channel();
+        let tables = AsyncMutex::new(tables);
+        let reader = Arc::new(SentTables { began, tables });
+        let poll = ClaudeDescendantPoll::with_reader(reader, CLAUDE_DESCENDANT_POLL);
+        lock(&poll.inner.state).polling = true;
+        ManualPoll { poll, reads, send }
+    }
+
+    fn tracked_pids(tracker: &DescendantTracker) -> Vec<i64> {
+        let tracker = lock(&tracker.cli.tracker);
+        let mut pids: Vec<i64> = tracker.tracked().iter().map(|(_, row)| row.pid).collect();
+        pids.sort_unstable();
+        pids
+    }
+
+    fn two_clis() -> Vec<ClaudeProcessRow> {
+        vec![
+            process_row(1000, 10, 0),
+            process_row(1100, 1000, 1),
+            process_row(2000, 10, 0),
+            process_row(2100, 2000, 1),
+        ]
+    }
+
+    // ClaudeAgentSdkQueryRunner.test.ts:770
+    #[tokio::test]
+    async fn claude_process_keeps_only_the_descendants_still_running() {
+        let ManualPoll {
+            poll,
+            reads: _reads,
+            send,
+        } = manual_poll();
+        let tracker = poll.track(1000);
+        let jobs = |round: i64| (0..4).map(move |job| 1100 + round * 4 + job);
+        for round in 0..50 {
+            let mut table = vec![process_row(1000, 10, 0), process_row(1001, 1000, 0)];
+            // A job that outlives the shell that started it is re-parented.
+            if round == 0 {
+                table.push(process_row(1003, 1000, 0));
+            }
+            table.push(process_row(1002, if round == 0 { 1003 } else { 1 }, 0));
+            table.extend(jobs(round).map(|pid| process_row(pid, 1001, 1)));
+            send.send(table).unwrap();
+            tracker.refresh().await;
+            // A failed `ps` reads as no rows.
+            send.send(Vec::new()).unwrap();
+            tracker.refresh().await;
+        }
+        let expected: Vec<i64> = [1001, 1002].into_iter().chain(jobs(49)).collect();
+        assert_eq!(tracked_pids(&tracker), expected);
+    }
+
+    // ClaudeAgentSdkQueryRunner.test.ts:800
+    #[tokio::test]
+    async fn claude_process_leftovers_never_name_a_process_that_took_a_jobs_pid() {
+        let ManualPoll {
+            poll,
+            reads: _reads,
+            send,
+        } = manual_poll();
+        let tracker = poll.track(1000);
+        let cli = process_row(1000, 10, 0);
+        let orphan = process_row(1300, 1, 1);
+        // Unrelated processes take both finished jobs' pids, one in the second its job started.
+        let unrelated = [process_row(1100, 1, 2), process_row(1200, 1, 1)];
+        send.send(vec![
+            cli.clone(),
+            process_row(1001, 1000, 0),
+            process_row(1100, 1001, 1),
+            process_row(1200, 1001, 1),
+            process_row(1300, 1001, 1),
+        ])
+        .unwrap();
+        send.send(vec![cli.clone(), orphan.clone()]).unwrap();
+        let mut reused = vec![cli];
+        reused.extend(unrelated.clone());
+        reused.push(orphan.clone());
+        send.send(reused.clone()).unwrap();
+        send.send(reused.split_off(1)).unwrap();
+        for _ in 0..3 {
+            tracker.refresh().await;
+        }
+        let left = tracker.leftovers().await;
+        let left: Vec<i64> = left.iter().map(|row| row.pid).collect();
+        assert_eq!(left, [1300]);
+    }
+
+    // ClaudeAgentSdkQueryRunner.test.ts:833
+    #[tokio::test]
+    async fn claude_process_leftovers_join_overlapping_reads() {
+        let ManualPoll {
+            poll,
+            mut reads,
+            send,
+        } = manual_poll();
+        let tracker = poll.track(1000);
+        let cli = process_row(1000, 10, 0);
+        send.send(vec![
+            cli.clone(),
+            process_row(1001, 1000, 0),
+            process_row(1100, 1001, 1),
+        ])
+        .unwrap();
+        tracker.refresh().await;
+        reads.recv().await.unwrap();
+
+        let answers = async {
+            reads.recv().await.unwrap();
+            send.send(vec![
+                cli.clone(),
+                process_row(1100, 1, 1),
+                process_row(1200, 1100, 1),
+            ])
+            .unwrap();
+            send.send(vec![
+                cli.clone(),
+                process_row(1200, 1, 1),
+                process_row(1300, 1000, 2),
+            ])
+            .unwrap();
+        };
+        futures::join!(tracker.refresh(), tracker.refresh(), answers);
+        send.send(vec![process_row(1200, 1, 1), process_row(1300, 1, 2)])
+            .unwrap();
+        let mut left: Vec<i64> = tracker
+            .leftovers()
+            .await
+            .iter()
+            .map(|row| row.pid)
+            .collect();
+        left.sort_unstable();
+        assert_eq!(left, [1200, 1300]);
+    }
+
+    // ClaudeAgentSdkQueryRunner.test.ts:871
+    #[tokio::test]
+    async fn claude_process_table_is_read_once_per_poll_for_every_working_cli() {
+        let ManualPoll { poll, reads, send } = manual_poll();
+        for _ in 0..4 {
+            send.send(two_clis()).unwrap();
+        }
+        let (first, second) = (poll.track(1000), poll.track(2000));
+        first.work();
+        second.work();
+        poll.poll().await;
+        assert_eq!(reads.len(), 1);
+        assert_eq!(tracked_pids(&first), [1100]);
+        assert_eq!(tracked_pids(&second), [2100]);
+        first.leftovers().await;
+        assert!(poll.has_live());
+        // A settled turn reads the table once more, then idles out of polls.
+        second.settle().await;
+        assert_eq!(reads.len(), 3);
+        assert!(!poll.has_live());
+        poll.poll().await;
+        assert_eq!(reads.len(), 3);
+    }
+
+    // ClaudeAgentSdkQueryRunner.test.ts:910
+    #[tokio::test]
+    async fn claude_process_poll_skips_a_cli_that_started_working_after_the_read_began() {
+        let ManualPoll {
+            poll,
+            mut reads,
+            send,
+        } = manual_poll();
+        let (first, late) = (poll.track(1000), poll.track(2000));
+        first.work();
+        let start_late = async {
+            reads.recv().await.unwrap();
+            // The earlier process at pid 2000 exited and the pid went to a newly tracked CLI.
+            late.work();
+            send.send(two_clis()).unwrap();
+        };
+        futures::join!(poll.poll(), start_late);
+        assert_eq!(tracked_pids(&first), [1100]);
+        assert_eq!(tracked_pids(&late), Vec::<i64>::new());
     }
 
     #[cfg(unix)]

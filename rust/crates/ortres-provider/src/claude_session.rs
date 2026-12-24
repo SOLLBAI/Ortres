@@ -158,7 +158,7 @@ fn is_signal_name(name: &str) -> bool {
 }
 
 #[cfg(unix)]
-fn exit_signal_name(status: ExitStatus) -> Option<String> {
+pub(crate) fn exit_signal_name(status: ExitStatus) -> Option<String> {
     use std::os::unix::process::ExitStatusExt;
     // The numbers POSIX fixes and Linux and macOS share; Node names others too, so they read as
     // `SIG<n>` here and `unknown` in the clean status.
@@ -182,7 +182,7 @@ fn exit_signal_name(status: ExitStatus) -> Option<String> {
 }
 
 #[cfg(not(unix))]
-fn exit_signal_name(_status: ExitStatus) -> Option<String> {
+pub(crate) fn exit_signal_name(_status: ExitStatus) -> Option<String> {
     None
 }
 
@@ -526,7 +526,7 @@ pub type TransportFuture<'a, T> =
 /// The line transport under a session: the supervised CLI, or an in-memory fake in tests.
 pub trait ClaudeTransport: Send {
     fn write_line<'a>(&'a mut self, line: &'a str) -> TransportFuture<'a, ()>;
-    /// Next stdout line; `None` at EOF.
+    /// Next stdout line; `None` at EOF. Cancel safe.
     fn next_line(&mut self) -> TransportFuture<'_, Option<String>>;
     /// How the CLI exited, after EOF.
     fn exit_report(&mut self) -> TransportFuture<'_, ClaudeExitReport>;
@@ -672,6 +672,14 @@ pub struct ClaudeSession<T: ClaudeTransport> {
     conversation_missing: bool,
     errors: ErrorResultMemory,
     ended: bool,
+    startup_exit: Option<ClaudeStartupExit>,
+}
+
+/// A CLI that exited before its first message, with the stderr its failure leaves out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeStartupExit {
+    pub status: String,
+    pub stderr: String,
 }
 
 impl<T: ClaudeTransport> ClaudeSession<T> {
@@ -684,7 +692,23 @@ impl<T: ClaudeTransport> ClaudeSession<T> {
             conversation_missing: false,
             errors: ErrorResultMemory::default(),
             ended: false,
+            startup_exit: None,
         }
+    }
+
+    /// The CLI closed its output.
+    pub fn has_ended(&self) -> bool {
+        self.ended
+    }
+
+    /// Set once the CLI exited before its first message.
+    pub fn startup_exit(&self) -> Option<&ClaudeStartupExit> {
+        self.startup_exit.as_ref()
+    }
+
+    /// The frames read while waiting for a control response.
+    pub fn take_buffered(&mut self) -> VecDeque<ClaudeInbound> {
+        std::mem::take(&mut self.buffered)
     }
 
     pub fn transport(&self) -> &T {
@@ -734,6 +758,7 @@ impl<T: ClaudeTransport> ClaudeSession<T> {
     pub async fn send_message(&mut self, message: &Value) -> Result<(), ClaudeSessionError> {
         let line = encode(message)?;
         self.transport.write_line(&line).await?;
+        self.transport.work();
         Ok(())
     }
 
@@ -791,22 +816,36 @@ impl<T: ClaudeTransport> ClaudeSession<T> {
             if self.ended {
                 return Ok(None);
             }
-            let Some(line) = self.transport.next_line().await? else {
-                self.ended = true;
-                return self.finish().await.map(|()| None);
-            };
-            let outcome = self.channel.handle_line(&line)?;
-            for reply in &outcome.replies {
-                self.transport.write_line(reply).await?;
+            let line = self.read_line().await?;
+            if let Some(inbound) = self.accept_line(line).await? {
+                return Ok(Some(inbound));
             }
-            let Some(inbound) = outcome.inbound else {
-                continue;
-            };
-            if let ClaudeInbound::Message(message) = &inbound {
-                self.observe(message).await?;
-            }
-            return Ok(Some(inbound));
         }
+    }
+
+    /// The next stdout line for [`Self::accept_line`]. Cancel safe, unlike [`Self::next`].
+    pub async fn read_line(&mut self) -> Result<Option<String>, ClaudeSessionError> {
+        Ok(self.transport.next_line().await?)
+    }
+
+    /// What a line from [`Self::read_line`] means; `None` for one the session handles itself.
+    /// The end of the output (`None`) waits for the CLI's exit and fails as [`Self::next`] does.
+    pub async fn accept_line(
+        &mut self,
+        line: Option<String>,
+    ) -> Result<Option<ClaudeInbound>, ClaudeSessionError> {
+        let Some(line) = line else {
+            self.ended = true;
+            return self.finish().await.map(|()| None);
+        };
+        let outcome = self.channel.handle_line(&line)?;
+        for reply in &outcome.replies {
+            self.transport.write_line(reply).await?;
+        }
+        if let Some(ClaudeInbound::Message(message)) = &outcome.inbound {
+            self.observe(message).await?;
+        }
+        Ok(outcome.inbound)
     }
 
     async fn await_control_response(
@@ -872,6 +911,14 @@ impl<T: ClaudeTransport> ClaudeSession<T> {
         } else {
             report.stderr_tail.as_str()
         };
+        if !self.answered
+            && let ClaudeSessionError::ProcessExit { status, .. } = &cause
+        {
+            self.startup_exit = Some(ClaudeStartupExit {
+                status: status.clone(),
+                stderr: stderr.to_owned(),
+            });
+        }
         if stderr.contains(CLAUDE_ROOT_REFUSAL) {
             return Err(ClaudeSessionError::RootRefusal);
         }

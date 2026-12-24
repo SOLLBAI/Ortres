@@ -56,7 +56,8 @@ pub fn build_kiro_acp_spawn_input(
         command,
         args,
         cwd: cwd.to_owned(),
-        env: environment,
+        env: Some(environment),
+        extend_env: None,
         shell: None,
     }
 }
@@ -151,7 +152,8 @@ mod tests {
                         .map(str::to_owned)
                         .to_vec(),
                     cwd: "/work".to_owned(),
-                    env: environment.clone(),
+                    env: Some(environment.clone()),
+                    extend_env: None,
                     shell: None,
                 }
             );

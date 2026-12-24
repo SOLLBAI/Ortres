@@ -5,8 +5,18 @@
 
 use std::fmt;
 
+pub mod connection;
+pub mod events;
 pub mod linux_cgroup;
+pub mod load_gate;
+pub mod options;
+pub mod pool;
 pub mod process_tree;
+pub mod spawn;
+pub mod startup_auth;
+pub mod state;
+pub mod terminate;
+pub mod windows_taskkill;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AcpProcessGroupTerminationError {

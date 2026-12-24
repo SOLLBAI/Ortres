@@ -395,6 +395,10 @@ impl ClaudeQueryTransport for FakeCli {
         self.killed.store(true, Ordering::SeqCst);
         Box::pin(async {})
     }
+
+    fn close(self) -> CloseFuture {
+        Box::pin(async {})
+    }
 }
 
 fn answer(frame: &Value, response: Value) -> Value {
@@ -443,7 +447,7 @@ async fn open(
         close: Duration::from_millis(200),
     };
     let record = spawned.clone();
-    let result = open_claude_query_with(&input, timeouts, |options| {
+    let result = open_claude_query_with(&input, timeouts, None, |options| {
         *record.lock().unwrap() = Some(options);
         async move { Ok(cli) }
     })
@@ -581,13 +585,15 @@ async fn each_deadline_fails_the_open_and_kills_the_cli() {
 }
 
 #[tokio::test]
-async fn a_cli_that_ends_while_starting_fails_the_open_with_its_exit() {
+async fn a_cli_that_ends_while_starting_opens_and_keeps_its_exit() {
     let opened = open(with_servers(), false, |_| Vec::new()).await;
+    let query = opened.result.unwrap();
     assert!(matches!(
-        opened.result.err().unwrap(),
-        ClaudeQueryOpenError::Session(ClaudeSessionError::StartupExit { .. })
+        query.failure,
+        Some(ClaudeSessionError::StartupExit { .. })
     ));
-    assert!(opened.killed);
+    assert_eq!(query.unavailable_mcp_servers, ["2", "t3-code"]);
+    assert!(!opened.killed);
 }
 
 #[test]

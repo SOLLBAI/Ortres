@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
+use ortres_provider::thread_decode::{decode_history_page, decode_stream_item, decode_turn_item};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -53,17 +54,6 @@ pub struct PeerLinkThreadReadError {
     pub message: String,
     /// The failure underneath, when the read got as far as the link or the linked environment.
     pub cause: Option<String>,
-}
-
-/// The contract schemas the relay decodes with, whose types are not in this crate.
-pub trait ThreadCodecs: Send + Sync {
-    /// `decodeStreamItem`: `None` for an item this version cannot read, or can read only as an
-    /// `unknown-event`, which cannot be encoded again.
-    fn stream_item(&self, data: &str) -> Option<Value>;
-    /// `decodeHistoryPage`.
-    fn history_page(&self, body: Value) -> Result<Value, String>;
-    /// `decodeItem`.
-    fn item(&self, body: Value) -> Result<Value, String>;
 }
 
 fn decode_refusal(text: &str) -> Option<String> {
@@ -242,20 +232,17 @@ struct Opened {
 pub struct PeerThreadRelay {
     links: Arc<dyn PeerLinks>,
     http_client: Arc<dyn PeerHttp>,
-    codecs: Arc<dyn ThreadCodecs>,
     sleep: Sleep,
 }
 
 pub fn make(
     links: Arc<dyn PeerLinks>,
     http_client: Arc<dyn PeerHttp>,
-    codecs: Arc<dyn ThreadCodecs>,
     sleep: Sleep,
 ) -> PeerThreadRelay {
     PeerThreadRelay {
         links,
         http_client,
-        codecs,
         sleep,
     }
 }
@@ -275,7 +262,7 @@ impl Relayed {
         loop {
             // An item this version cannot read is skipped, as the owner's own client skips it.
             while let Some(event) = self.events.pop_front() {
-                if let Some(item) = self.relay.codecs.stream_item(&event.data) {
+                if let Some(item) = decode_stream_item(&event.data) {
                     return Ok(item);
                 }
             }
@@ -458,8 +445,7 @@ impl PeerThreadRelay {
         let opened = self
             .open(input, PEER_LINK_THREAD_HISTORY_ROUTE, &[("cursor", cursor)])
             .await?;
-        self.read_json(opened, |body| self.codecs.history_page(body))
-            .await
+        self.read_json(opened, decode_history_page).await
     }
 
     /// One item in full, for a row the reader opens.
@@ -471,7 +457,7 @@ impl PeerThreadRelay {
         let opened = self
             .open(input, PEER_LINK_THREAD_ITEM_ROUTE, &[("item", item_id)])
             .await?;
-        self.read_json(opened, |body| self.codecs.item(body)).await
+        self.read_json(opened, decode_turn_item).await
     }
 }
 
@@ -492,36 +478,6 @@ mod tests {
     const URL: &str = "https://box.example";
     const LATER: i64 = 1_000_000;
 
-    /// Reads items by shape alone: an event type it does not list came from a newer version.
-    struct Codecs;
-
-    impl ThreadCodecs for Codecs {
-        fn stream_item(&self, data: &str) -> Option<Value> {
-            let item: Value = serde_json::from_str(data).ok()?;
-            match item["kind"].as_str()? {
-                "snapshot" => Some(item),
-                "event" if item["event"]["type"] == "thread.archived" => Some(item),
-                _ => None,
-            }
-        }
-
-        fn history_page(&self, body: Value) -> Result<Value, String> {
-            if body.get("nextCursor").is_some() {
-                Ok(body)
-            } else {
-                Err("not a history page".to_owned())
-            }
-        }
-
-        fn item(&self, body: Value) -> Result<Value, String> {
-            if body.get("item").is_some() {
-                Ok(body)
-            } else {
-                Err("not an item".to_owned())
-            }
-        }
-    }
-
     fn input() -> PeerLinkThreadInput {
         PeerLinkThreadInput {
             environment_id: "environment-box".to_owned(),
@@ -529,14 +485,42 @@ mod tests {
         }
     }
 
+    /// The thread of `PeerThreadRelay.test.ts`, as TypeScript encodes it.
+    const THREAD: &str = r#"{"createdBy":"user","creationSource":"web","id":"thread:box","projectId":"project:mcp-test","title":"On the box","providerInstanceId":"codex","modelSelection":{"instanceId":"codex","model":"gpt-5"},"runtimeMode":"full-access","interactionMode":"default","branch":null,"worktreePath":null,"activeProviderThreadId":null,"lineage":{"parentThreadId":null,"relationshipToParent":null,"rootThreadId":"thread:box"},"forkedFrom":null,"createdAt":"1970-01-01T00:00:00.000Z","updatedAt":"1970-01-01T00:00:00.000Z","archivedAt":null,"settledOverride":null,"settledAt":null,"lastVisitedAt":null,"deletedAt":null}"#;
+
+    fn thread() -> Value {
+        serde_json::from_str(THREAD).unwrap()
+    }
+
     fn snapshot() -> Value {
-        json!({ "kind": "snapshot", "snapshotSequence": 7,
-            "projection": { "thread": { "id": "thread:box", "title": "On the box" } } })
+        let mut projection = json!({ "thread": thread(), "updatedAt": "1970-01-01T00:00:00.000Z" });
+        for records in [
+            "runs",
+            "attempts",
+            "nodes",
+            "subagents",
+            "providerSessions",
+            "providerThreads",
+            "providerTurns",
+            "runtimeRequests",
+            "messages",
+            "plans",
+            "turnItems",
+            "checkpointScopes",
+            "checkpoints",
+            "contextHandoffs",
+            "contextTransfers",
+            "visibleTurnItems",
+        ] {
+            projection[records] = json!([]);
+        }
+        json!({ "kind": "snapshot", "snapshotSequence": 7, "projection": projection })
     }
 
     fn archived(sequence: i64) -> Value {
-        json!({ "kind": "event", "sequence": sequence,
-            "event": { "type": "thread.archived", "threadId": "thread:box" } })
+        json!({ "kind": "event", "sequence": sequence, "event": {
+            "id": format!("event:{sequence}"), "type": "thread.archived", "threadId": "thread:box",
+            "occurredAt": "1970-01-01T00:00:00.000Z", "payload": thread() } })
     }
 
     fn frame(item: &Value) -> Result<Vec<u8>, String> {
@@ -569,12 +553,7 @@ mod tests {
     }
 
     fn relay_over(links: &Arc<FakeLinks>, http: &Arc<FakeHttp>) -> PeerThreadRelay {
-        make(
-            links.clone(),
-            http.clone(),
-            Arc::new(Codecs),
-            manual_sleep().0,
-        )
+        make(links.clone(), http.clone(), manual_sleep().0)
     }
 
     #[tokio::test]
@@ -641,7 +620,6 @@ mod tests {
         let relay = make(
             links.clone(),
             serve(vec![streaming(200, stream::pending().boxed())]),
-            Arc::new(Codecs),
             sleep,
         );
         let mut subscription = relay.subscribe(input());
@@ -659,7 +637,6 @@ mod tests {
                 streaming(200, stream::pending().boxed()),
                 streaming(200, stream::iter([Err("reset".to_owned())]).boxed()),
             ]),
-            Arc::new(Codecs),
             Arc::new(|duration| {
                 if duration == SILENT_STREAM_TIMEOUT {
                     async {}.boxed()
@@ -798,7 +775,7 @@ mod tests {
         let http = serve(vec![stalled(200), stalled(403)]);
         let links = FakeLinks::new(URL, true, LATER);
         let (sleep, mut sleeps) = manual_sleep();
-        let relay = make(links.clone(), http, Arc::new(Codecs), sleep);
+        let relay = make(links.clone(), http, sleep);
 
         let reader = relay.clone();
         let item = tokio::spawn(async move { reader.item(&input(), "item:box").await });

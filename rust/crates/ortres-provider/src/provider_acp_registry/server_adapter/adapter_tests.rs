@@ -50,7 +50,8 @@ impl AcpRegistryCatalog for FakeCatalog {
                     command: "/ortres-test/no-such-agent".to_owned(),
                     args: vec!["acp".to_owned()],
                     cwd: cwd.to_owned(),
-                    env: HashMap::from([("FROM".to_owned(), "catalog".to_owned())]),
+                    env: Some(HashMap::from([("FROM".to_owned(), "catalog".to_owned())])),
+                    extend_env: None,
                     shell: None,
                 },
             })
@@ -72,7 +73,7 @@ impl KiloContextLimits for FakeLimits {
     }
 
     fn environment_for(&self, spawn: AcpSpawnInput) -> BoxFuture<'static, HashMap<String, String>> {
-        assert_eq!(spawn.env["FROM"], "process");
+        assert_eq!(spawn.env.unwrap()["FROM"], "process");
         let environment = [("KILO_CONFIG_CONTENT".to_owned(), "{}".to_owned())];
         std::future::ready(HashMap::from(environment)).boxed()
     }
@@ -596,8 +597,11 @@ async fn launches_the_resolved_agent_with_the_selection_and_process_environment(
         launched[0].custom_models,
         Some(vec!["own-model".to_owned()])
     );
-    assert_eq!(launched[0].spawn.env["FROM"], "process");
-    assert_eq!(launched[0].spawn.env["ORTRES_THREAD_ID"], "thread-1");
+    assert_eq!(launched[0].spawn.env.as_ref().unwrap()["FROM"], "process");
+    assert_eq!(
+        launched[0].spawn.env.as_ref().unwrap()["ORTRES_THREAD_ID"],
+        "thread-1"
+    );
 }
 
 #[tokio::test]
@@ -637,7 +641,10 @@ async fn gives_kilo_the_context_windows_it_learned() {
     input.process_environment = Some(HashMap::from([("FROM".to_owned(), "process".to_owned())]));
     assert!((flavor.make_runtime)(input).await.is_err());
     let launched = fixture.launched.lock().unwrap();
-    assert_eq!(launched[0].spawn.env["KILO_CONFIG_CONTENT"], "{}");
+    assert_eq!(
+        launched[0].spawn.env.as_ref().unwrap()["KILO_CONFIG_CONTENT"],
+        "{}"
+    );
 
     let observe = flavor.observe_prompt_error.unwrap();
     let refusal = request_error(
@@ -681,9 +688,18 @@ async fn starts_the_next_kilo_with_the_window_a_refusal_named() {
     assert!((flavor.make_runtime)(wire_input()).await.is_err());
 
     let launched = fixture.launched.lock().unwrap();
-    assert_eq!(launched[0].spawn.env.get("KILO_CONFIG_CONTENT"), None);
+    assert_eq!(
+        launched[0]
+            .spawn
+            .env
+            .as_ref()
+            .unwrap()
+            .get("KILO_CONFIG_CONTENT"),
+        None
+    );
     let config: Value =
-        serde_json::from_str(&launched[1].spawn.env["KILO_CONFIG_CONTENT"]).unwrap();
+        serde_json::from_str(&launched[1].spawn.env.as_ref().unwrap()["KILO_CONFIG_CONTENT"])
+            .unwrap();
     let limit = json!({ "context": 131_072, "output": 32_000 });
     assert_eq!(
         config,

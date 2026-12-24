@@ -1241,7 +1241,8 @@ pub(crate) mod test_support {
             command: command.to_owned(),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             cwd: "/project".to_owned(),
-            env: HashMap::new(),
+            env: Some(HashMap::new()),
+            extend_env: None,
             shell: None,
         }
     }

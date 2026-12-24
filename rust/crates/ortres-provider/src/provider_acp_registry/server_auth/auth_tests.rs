@@ -174,7 +174,11 @@ impl AcpRegistryCatalog for FakeCatalog {
                 command: "/managed/agent".to_owned(),
                 args: vec!["--acp".to_owned()],
                 cwd: "/workspace".to_owned(),
-                env: strings(&[("OVERRIDE", "spawn"), ("AGENT_HOME", "/custom/home")]),
+                env: Some(strings(&[
+                    ("OVERRIDE", "spawn"),
+                    ("AGENT_HOME", "/custom/home"),
+                ])),
+                extend_env: None,
                 shell: None,
             },
         })))

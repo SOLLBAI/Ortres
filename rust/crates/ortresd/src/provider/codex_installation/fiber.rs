@@ -235,7 +235,7 @@ impl CodexInstallation {
             state.phase = ProviderInstallPhase::Idle;
             state.downloaded_bytes = 0;
             state.installed_version = None;
-            state.executable_path = None;
+            state.executable_path = Some(None);
             state.source = Some(None);
             state.can_remove = false;
             state.message = None;
@@ -297,7 +297,7 @@ impl CodexInstallation {
             state.version = offered.version;
             state.total_bytes = offered.total_bytes;
             state.installed_version = Some(installed.version);
-            state.executable_path = Some(installed.executable_path);
+            state.executable_path = Some(Some(installed.executable_path));
             state.source = Some(Some(CodexSource::Managed));
         });
         // A supported older runtime still resolves, so a raised pin needs its own update.
