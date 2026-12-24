@@ -3,8 +3,13 @@
 //! Declarations: OPENCODE_GATEWAY_TOKEN_ENV, openCodeGatewayProviderId, parseConfigObject, withOpenCodeGateway, OpenCodeGatewaySource, unmanagedOpenCodeGatewaySource, makeOpenCodeGatewaySource, openCodeGatewayStatusNote
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use futures::future::BoxFuture;
 use serde_json::{Map, Value};
+
+use crate::provider_opencode::server_open_code_runtime_environment::ProcessEnv;
+use crate::server_mcp_session::McpProviderSessionConfig;
 
 pub const OPENCODE_GATEWAY_TOKEN_ENV: &str = "T3_INFERENCE_TOKEN";
 
@@ -158,6 +163,70 @@ pub struct ManagedServerResolution {
     pub managed: bool,
     pub reason: Option<String>,
     pub server: ManagedServer,
+}
+
+/// The environment of a server process, and what gives its credential back once it stopped.
+pub type ProcessGateway = (ProcessEnv, Box<dyn Fn() + Send + Sync>);
+
+/// `threadOf`: the T3 thread of a harness session.
+pub type ThreadOfSessionFn = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// `OpenCodeGatewaySource`.
+pub trait OpenCodeGatewaySource: Send + Sync {
+    /// `None` when the instance is not linked to an inference server.
+    fn resolution(&self) -> BoxFuture<'static, Option<ManagedServerResolution>>;
+    /// For an OpenCode server process T3 starts: one credential per process, attributed to the
+    /// instance. The gateway attributes a request to a thread only through the session id
+    /// OpenCode 2 sends, which the adapter maps while it tracks the thread.
+    fn for_process(&self, environment: ProcessEnv) -> BoxFuture<'static, ProcessGateway>;
+    /// Changes when the managed server or its models do, so an idle shared process is restarted.
+    fn process_key(&self) -> BoxFuture<'static, String>;
+    /// A process serving one thread uses the credential minted with that thread's MCP session.
+    fn for_session(
+        &self,
+        environment: ProcessEnv,
+        mcp_session: Option<McpProviderSessionConfig>,
+    ) -> BoxFuture<'static, ProcessEnv>;
+    /// Attributes a shared process's requests by the session id they name, until the returned
+    /// function runs.
+    fn attribute_sessions(
+        &self,
+        thread_of: ThreadOfSessionFn,
+    ) -> BoxFuture<'static, Box<dyn FnOnce() + Send>>;
+}
+
+/// `unmanagedOpenCodeGatewaySource`.
+pub struct UnmanagedOpenCodeGatewaySource;
+
+impl OpenCodeGatewaySource for UnmanagedOpenCodeGatewaySource {
+    fn resolution(&self) -> BoxFuture<'static, Option<ManagedServerResolution>> {
+        Box::pin(async { None })
+    }
+
+    fn for_process(&self, environment: ProcessEnv) -> BoxFuture<'static, ProcessGateway> {
+        let release: Box<dyn Fn() + Send + Sync> = Box::new(|| {});
+        Box::pin(async move { (environment, release) })
+    }
+
+    fn process_key(&self) -> BoxFuture<'static, String> {
+        Box::pin(async { String::new() })
+    }
+
+    fn for_session(
+        &self,
+        environment: ProcessEnv,
+        _mcp_session: Option<McpProviderSessionConfig>,
+    ) -> BoxFuture<'static, ProcessEnv> {
+        Box::pin(async move { environment })
+    }
+
+    fn attribute_sessions(
+        &self,
+        _thread_of: ThreadOfSessionFn,
+    ) -> BoxFuture<'static, Box<dyn FnOnce() + Send>> {
+        let release: Box<dyn FnOnce() + Send> = Box::new(|| {});
+        Box::pin(async move { release })
+    }
 }
 
 pub fn open_code_gateway_status_note(

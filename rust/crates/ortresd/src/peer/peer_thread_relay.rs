@@ -136,10 +136,19 @@ fn from_status(status: u16, code: Option<&str>, label: &str) -> PeerLinkThreadRe
     }
 }
 
-/// `Sse.decode()`: the `data` of each event, from the bytes of a stream.
+/// `Sse.Event`, without the id nobody here reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SseEvent {
+    /// `message` when the stream names none.
+    pub event: String,
+    pub data: String,
+}
+
+/// `Sse.decode()`, from the bytes of a stream.
 #[derive(Default)]
-struct SseDecoder {
+pub(crate) struct SseDecoder {
     line: Vec<u8>,
+    event: String,
     data: String,
     /// String code units held in `line` and `data`.
     units: usize,
@@ -150,7 +159,11 @@ struct SseDecoder {
 impl SseDecoder {
     const MAX_EVENT_SIZE: usize = 10 * 1024 * 1024;
 
-    fn feed(&mut self, chunk: &[u8], events: &mut VecDeque<String>) -> Result<(), String> {
+    pub(crate) fn feed(
+        &mut self,
+        chunk: &[u8],
+        events: &mut VecDeque<SseEvent>,
+    ) -> Result<(), String> {
         for byte in chunk {
             let after_return = std::mem::take(&mut self.skip_line_feed);
             match byte {
@@ -179,7 +192,7 @@ impl SseDecoder {
         Ok(())
     }
 
-    fn end_line(&mut self, line: &str, events: &mut VecDeque<String>) -> Result<(), String> {
+    fn end_line(&mut self, line: &str, events: &mut VecDeque<SseEvent>) -> Result<(), String> {
         let line = if std::mem::replace(&mut self.past_first_line, true) {
             line
         } else {
@@ -187,8 +200,12 @@ impl SseDecoder {
         };
         if line.is_empty() {
             let mut data = std::mem::take(&mut self.data);
+            let mut event = std::mem::take(&mut self.event);
             if data.pop().is_some() {
-                events.push_back(data);
+                if event.is_empty() {
+                    event.push_str("message");
+                }
+                events.push_back(SseEvent { event, data });
             }
         } else {
             let (field, value) = line.split_once(':').unwrap_or((line, ""));
@@ -196,6 +213,8 @@ impl SseDecoder {
             if field == "data" {
                 self.data.push_str(value);
                 self.data.push('\n');
+            } else if field == "event" {
+                value.clone_into(&mut self.event);
             } else if field == "retry"
                 && !value.is_empty()
                 && value.bytes().all(|byte| byte.is_ascii_digit())
@@ -246,7 +265,7 @@ struct Relayed {
     label: String,
     body: BoxStream<'static, Result<Vec<u8>, String>>,
     decoder: SseDecoder,
-    events: VecDeque<String>,
+    events: VecDeque<SseEvent>,
     /// Why the stream ends, once the events before it are passed on.
     failure: Option<PeerLinkThreadReadError>,
 }
@@ -255,8 +274,8 @@ impl Relayed {
     async fn next(&mut self) -> Result<Value, PeerLinkThreadReadError> {
         loop {
             // An item this version cannot read is skipped, as the owner's own client skips it.
-            while let Some(data) = self.events.pop_front() {
-                if let Some(item) = self.relay.codecs.stream_item(&data) {
+            while let Some(event) = self.events.pop_front() {
+                if let Some(item) = self.relay.codecs.stream_item(&event.data) {
                     return Ok(item);
                 }
             }
@@ -804,14 +823,19 @@ mod tests {
 
     #[test]
     fn decodes_server_sent_events_split_anywhere() {
-        let text = "\u{feff}: heartbeat\r\ndata: xin chào\r\ndata:hai\r\n\r\nevent: ping\n\nid: 1\rdata: 🧵\r\rdata: unfinished";
+        let text = "\u{feff}: heartbeat\r\nevent: greeting\r\ndata: xin chào\r\ndata:hai\r\n\r\nevent: ping\n\nid: 1\rdata: 🧵\r\rdata: unfinished";
+        let event = |event: &str, data: &str| SseEvent {
+            event: event.to_owned(),
+            data: data.to_owned(),
+        };
         for size in 1..=text.len() {
             let mut decoder = SseDecoder::default();
             let mut events = VecDeque::new();
             for chunk in text.as_bytes().chunks(size) {
                 decoder.feed(chunk, &mut events).unwrap();
             }
-            assert_eq!(events, ["xin chào\nhai", "🧵"], "chunks of {size}");
+            let expected = [event("greeting", "xin chào\nhai"), event("message", "🧵")];
+            assert_eq!(events, expected, "chunks of {size}");
         }
         let mut decoder = SseDecoder::default();
         let mut events = VecDeque::new();
@@ -820,7 +844,7 @@ mod tests {
                 .feed(b"data: a\n\nretry: 10\n", &mut events)
                 .is_err()
         );
-        assert_eq!(events, ["a"]);
+        assert_eq!(events, [event("message", "a")]);
         let mut decoder = SseDecoder::default();
         assert_eq!(
             decoder.feed(&vec![b'a'; SseDecoder::MAX_EVENT_SIZE + 1], &mut events),

@@ -32,7 +32,7 @@ use crate::server_pull_request_provider::{
 };
 
 mod avatar_cache;
-mod lookup_cache;
+pub(crate) mod lookup_cache;
 
 use lookup_cache::{Clock, LookupCache};
 

@@ -312,7 +312,7 @@ pub fn read_settings(settings: &Value) -> GitHubHostSettings {
     decoded().unwrap_or_default()
 }
 
-fn provider_label(settings: &Value, provider: &str) -> String {
+pub(super) fn provider_label(settings: &Value, provider: &str) -> String {
     settings
         .get("secretProviders")
         .and_then(|providers| providers.get(provider))

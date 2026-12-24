@@ -181,9 +181,12 @@ mod forge {
         pub mod server_tan_stack_source_credentials;
         pub mod server_tan_stack_source_events;
         pub mod server_tan_stack_source_hosts;
+        pub mod server_tan_stack_source_issue_tracker;
         pub mod server_tan_stack_source_json;
         #[path = "server_tan_stack_source_listing.rs"]
         pub mod server_tan_stack_source_listing;
+        pub mod server_tan_stack_source_pull_request_provider;
+        pub mod server_tan_stack_source_source_control_provider;
         pub mod shared_definition;
         pub mod shared_icon;
     }
@@ -193,18 +196,22 @@ mod forge {
         #[path = "server_git_hub_change_request_template.rs"]
         pub mod server_git_hub_change_request_template;
         pub mod server_git_hub_cli_process;
+        pub mod server_git_hub_conditional_checks;
         pub mod server_git_hub_credentials;
         pub mod server_git_hub_graph_ql_client;
         pub mod server_git_hub_http_client;
         pub mod server_git_hub_issue_json;
         pub mod server_git_hub_issue_templates;
+        pub mod server_git_hub_issue_tracker;
         pub mod server_git_hub_media_fetch;
+        pub mod server_git_hub_pull_request_events;
         pub mod server_git_hub_pull_requests;
         #[path = "server_git_hub_quota.rs"]
         pub mod server_git_hub_quota;
         pub mod server_git_hub_repository_resolution;
         pub mod server_git_hub_request_policy;
         pub mod server_git_hub_rest;
+        pub mod server_git_hub_source_control_provider;
         pub mod server_github_stack_rebase;
         pub mod shared_definition;
         pub mod shared_icon;
@@ -239,6 +246,7 @@ mod forge {
         #[path = "server_git_lab_merge_request_json/raw_user.rs"]
         pub mod server_git_lab_merge_request_json_raw_user;
         pub mod server_git_lab_pull_request_cli;
+        pub mod server_git_lab_pull_request_provider;
         pub mod server_git_lab_source_control_provider;
         pub mod shared_definition;
         pub mod shared_icon;
@@ -259,6 +267,7 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod source_control_cursor_origin {
+        pub mod server_driver;
         pub mod server_origin_cli;
         pub mod server_origin_pull_request_provider;
         pub mod server_origin_pull_requests;

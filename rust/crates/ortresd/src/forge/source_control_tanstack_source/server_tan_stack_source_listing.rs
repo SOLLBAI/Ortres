@@ -3,6 +3,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
+use std::future::Future;
 
 /// A row of a Source listing, which comes newest first by creation within one state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,129 +172,148 @@ fn newer(a: &ListedRow, b: &ListedRow) -> bool {
     a.created_at > b.created_at || (a.created_at == b.created_at && a.number > b.number)
 }
 
-struct StateRead {
-    state: String,
-    rows: Vec<(ListedRow, String)>,
-    next: Option<String>,
-    oldest: Option<ListedRow>,
+/// A row `read_merged` can order.
+pub trait Listed: Clone {
+    fn listed(&self) -> ListedRow;
 }
 
-/// Reads `states` and merges them newest first.
-#[allow(clippy::type_complexity)]
-pub fn read_merged(
-    states: &[String],
+impl Listed for ListedRow {
+    fn listed(&self) -> ListedRow {
+        self.clone()
+    }
+}
+
+struct StateRead<A> {
+    state: String,
+    rows: Vec<(A, String)>,
+    next: Option<String>,
+    oldest: Option<A>,
+}
+
+async fn read_state<A: Listed, E, F, Fut>(
+    state: &str,
+    mut page: String,
+    after: Option<&ListedRow>,
+    limit: usize,
+    max_pages: usize,
+    read_page: &F,
+) -> Result<StateRead<A>, E>
+where
+    F: Fn(String, Option<String>) -> Fut,
+    Fut: Future<Output = Result<(Vec<A>, Option<String>), E>>,
+{
+    let is_new = |row: &A| after.is_none_or(|after| newer(after, &row.listed()));
+    let mut rows: Vec<(A, String)> = Vec::new();
+    let mut oldest: Option<A> = None;
+    let mut pages = 0usize;
+    let mut next: Option<String>;
+    loop {
+        let page_arg = (page != FIRST_PAGE).then(|| page.clone());
+        let (items, read_next) = read_page(state.to_owned(), page_arg).await?;
+        pages += 1;
+        for row in &items {
+            if is_new(row) {
+                rows.push((row.clone(), page.clone()));
+            }
+        }
+        oldest = items.last().cloned().or(oldest);
+        next = if items.is_empty() { None } else { read_next };
+        if let Some(next_page) = &next {
+            page.clone_from(next_page);
+        }
+        if !(next.is_some() && rows.len() <= limit && pages < max_pages) {
+            break;
+        }
+    }
+    Ok(StateRead {
+        state: state.to_owned(),
+        rows,
+        next,
+        oldest,
+    })
+}
+
+/// Reads `states` (Source lists open and closed apart) and merges them newest first. A row is
+/// handed over only once every state that has more pages has been read past it, so a later page
+/// can never hold a row that belonged earlier. The cursor survives rows above it closing.
+pub async fn read_merged<A: Listed, E, F, Fut>(
+    states: &[&str],
     cursor: Option<&str>,
     limit: usize,
     max_pages: usize,
-    read_page: &mut dyn FnMut(
-        &str,
-        Option<&str>,
-    ) -> Result<(Vec<ListedRow>, Option<String>), String>,
-    mut keep: Option<&mut dyn FnMut(&ListedRow) -> bool>,
-) -> Result<(Vec<ListedRow>, Option<String>), String> {
+    read_page: F,
+    mut keep: impl FnMut(&A) -> bool,
+) -> Result<(Vec<A>, Option<String>), E>
+where
+    F: Fn(String, Option<String>) -> Fut,
+    Fut: Future<Output = Result<(Vec<A>, Option<String>), E>>,
+{
     let resumed = cursor.and_then(decode_cursor);
     let after = resumed.as_ref().and_then(|cursor| cursor.after.clone());
-    let is_new = |row: &ListedRow| after.as_ref().is_none_or(|after| newer(after, row));
-    let mut reads = Vec::new();
-    for state in states {
-        let active = resumed
-            .as_ref()
-            .is_none_or(|cursor| cursor.pages.get(state).is_none_or(|page| page.is_some()));
-        if !active {
-            continue;
-        }
-        let mut page: String = resumed
-            .as_ref()
-            .and_then(|cursor| cursor.pages.get(state))
-            .and_then(|page| page.clone())
-            .unwrap_or_default();
-        let mut rows: Vec<(ListedRow, String)> = Vec::new();
-        let mut oldest: Option<ListedRow> = None;
-        let mut pages = 0usize;
-        let mut next: Option<String>;
-        loop {
-            let page_arg = if page == FIRST_PAGE {
-                None
-            } else {
-                Some(page.as_str())
-            };
-            let (items, read_next) = read_page(state, page_arg)?;
-            pages += 1;
-            for row in &items {
-                if is_new(row) {
-                    rows.push((row.clone(), page.clone()));
-                }
-            }
-            oldest = items.last().cloned().or(oldest);
-            next = if items.is_empty() { None } else { read_next };
-            if let Some(next_page) = &next {
-                page = next_page.clone();
-            }
-            if !(next.is_some() && rows.len() <= limit && pages < max_pages) {
-                break;
-            }
-        }
-        reads.push(StateRead {
-            state: state.clone(),
-            rows,
-            next,
-            oldest,
+    let reads = states
+        .iter()
+        .filter(|state| {
+            resumed
+                .as_ref()
+                .is_none_or(|cursor| cursor.pages.get(**state).is_none_or(|page| page.is_some()))
+        })
+        .map(|state| {
+            let page = resumed
+                .as_ref()
+                .and_then(|cursor| cursor.pages.get(*state))
+                .and_then(|page| page.clone())
+                .unwrap_or_default();
+            read_state(state, page, after.as_ref(), limit, max_pages, &read_page)
         });
-    }
+    let reads: Vec<StateRead<A>> = futures::future::try_join_all(reads).await?;
+    // Rows older than the oldest one read from a state that has more may yet be beaten by its
+    // next page, so they wait for a later call.
     let mut cutoff: Option<ListedRow> = None;
     for read in &reads {
         if read.next.is_some()
-            && let Some(oldest) = &read.oldest
-            && cutoff.as_ref().is_none_or(|latest| newer(oldest, latest))
+            && let Some(oldest) = read.oldest.as_ref().map(Listed::listed)
+            && cutoff.as_ref().is_none_or(|latest| newer(&oldest, latest))
         {
-            cutoff = Some(oldest.clone());
+            cutoff = Some(oldest);
         }
     }
-    let mut merged: Vec<(ListedRow, String)> = reads
+    let mut merged: Vec<&A> = reads
         .iter()
-        .flat_map(|read| {
-            read.rows
-                .iter()
-                .map(move |(row, page)| (row.clone(), page.clone(), read.state.clone()))
+        .flat_map(|read| read.rows.iter().map(|(row, _)| row))
+        .filter(|row| {
+            cutoff
+                .as_ref()
+                .is_none_or(|cutoff| !newer(cutoff, &row.listed()))
         })
-        .filter(|(row, _, _)| cutoff.as_ref().is_none_or(|cutoff| !newer(cutoff, row)))
-        .map(|(row, page, _)| (row, page))
         .collect();
-    merged.sort_by(|(a, _), (b, _)| {
-        if newer(a, b) {
+    merged.sort_by(|a, b| {
+        let (a, b) = (a.listed(), b.listed());
+        if newer(&a, &b) {
             Ordering::Less
-        } else if newer(b, a) {
+        } else if newer(&b, &a) {
             Ordering::Greater
         } else {
             Ordering::Equal
         }
     });
+    // A row that changed state between the reads of two states is in both; it is one row.
     let mut seen = HashSet::new();
-    let merged: Vec<ListedRow> = merged
-        .into_iter()
-        .map(|(row, _)| row)
-        .filter(|row| seen.insert(row.number))
-        .collect();
-    let mut delivered: Vec<ListedRow> = Vec::new();
+    merged.retain(|row| seen.insert(row.listed().number));
+    let mut delivered: Vec<A> = Vec::new();
     let mut consumed = 0usize;
     for row in &merged {
         if delivered.len() >= limit {
             break;
         }
         consumed += 1;
-        let keep_row = match keep.as_mut() {
-            Some(keep) => keep(row),
-            None => true,
-        };
-        if keep_row {
-            delivered.push(row.clone());
+        if keep(row) {
+            delivered.push((*row).clone());
         }
     }
-    let last: Option<ListedRow> = if consumed == 0 {
-        None
-    } else {
-        merged.get(consumed - 1).cloned()
-    };
+    let last: Option<ListedRow> = consumed
+        .checked_sub(1)
+        .and_then(|index| merged.get(index))
+        .map(|row| row.listed());
     let mut pages: BTreeMap<String, Option<String>> = resumed
         .as_ref()
         .map(|cursor| cursor.pages.clone())
@@ -302,7 +322,7 @@ pub fn read_merged(
         let pending = read
             .rows
             .iter()
-            .find(|(row, _)| last.as_ref().is_none_or(|last| newer(last, row)));
+            .find(|(row, _)| last.as_ref().is_none_or(|last| newer(last, &row.listed())));
         pages.insert(
             read.state.clone(),
             match pending {
@@ -312,17 +332,12 @@ pub fn read_merged(
         );
     }
     let more = pages.values().any(Option::is_some) || consumed < merged.len();
-    let next = if more {
-        Some(encode_cursor(&ListCursor {
-            after: match &last {
-                Some(last) => Some(last.clone()),
-                None => after,
-            },
+    let next = more.then(|| {
+        encode_cursor(&ListCursor {
+            after: last.or(after),
             pages,
-        }))
-    } else {
-        None
-    };
+        })
+    });
     Ok((delivered, next))
 }
 
@@ -330,8 +345,44 @@ pub fn read_merged(
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use std::collections::HashMap;
+    use std::sync::Mutex;
 
     use super::*;
+
+    type Pages = HashMap<(String, String), (Vec<ListedRow>, Option<String>)>;
+
+    fn pages<const N: usize>(entries: [(&str, &str, Vec<ListedRow>, Option<&str>); N]) -> Pages {
+        entries
+            .into_iter()
+            .map(|(state, page, items, next)| {
+                (
+                    (state.to_owned(), page.to_owned()),
+                    (items, next.map(str::to_owned)),
+                )
+            })
+            .collect()
+    }
+
+    /// One `read_merged` with one page of each state per call.
+    async fn merge(
+        states: &[&str],
+        cursor: Option<&str>,
+        limit: usize,
+        pages: &Pages,
+        reads: &Mutex<Vec<String>>,
+        keep: impl FnMut(&ListedRow) -> bool,
+    ) -> (Vec<ListedRow>, Option<String>) {
+        let read_page = |state: String, page: Option<String>| {
+            let page = page.unwrap_or_default();
+            reads.lock().unwrap().push(format!("{state}:{page}"));
+            std::future::ready(Ok::<_, std::convert::Infallible>(
+                pages.get(&(state, page)).cloned().unwrap_or_default(),
+            ))
+        };
+        read_merged(states, cursor, limit, 1, read_page, keep)
+            .await
+            .unwrap()
+    }
 
     fn row(created_at: u64) -> ListedRow {
         ListedRow {
@@ -340,113 +391,60 @@ mod tests {
         }
     }
 
-    #[test]
-    fn holds_back_a_row_until_every_state_with_more_pages_is_read_past_it() {
-        let mut pages = HashMap::new();
-        pages.insert(
-            ("open".to_owned(), String::new()),
-            (vec![row(100)], Some("o2".to_owned())),
-        );
-        pages.insert(("open".to_owned(), "o2".to_owned()), (vec![row(90)], None));
-        pages.insert(("closed".to_owned(), String::new()), (vec![row(40)], None));
-        let reads = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
-        let reads_for = std::rc::Rc::clone(&reads);
-        let mut read_page = move |state: &str, page: Option<&str>| {
-            reads_for
-                .borrow_mut()
-                .push(format!("{state}:{}", page.unwrap_or("")));
-            let key = (state.to_owned(), page.unwrap_or("").to_owned());
-            let (items, next) = pages.get(&key).cloned().unwrap_or_default();
-            Ok((items, next))
-        };
-        let states = vec!["open".to_owned(), "closed".to_owned()];
-        let (first_items, first_next) =
-            read_merged(&states, None, 10, 1, &mut read_page, None).expect("first");
+    // tanStackSourceListing.test.ts
+    #[tokio::test]
+    async fn holds_back_a_row_until_every_state_with_more_pages_is_read_past_it() {
+        let pages = pages([
+            ("open", "", vec![row(100)], Some("o2")),
+            ("open", "o2", vec![row(90)], None),
+            ("closed", "", vec![row(40)], None),
+        ]);
+        let reads = Mutex::new(Vec::new());
+        let states = ["open", "closed"];
+        let (first_items, first_next) = merge(&states, None, 10, &pages, &reads, |_| true).await;
         assert_eq!(first_items, vec![row(100)]);
         let (second_items, second_next) =
-            read_merged(&states, first_next.as_deref(), 10, 1, &mut read_page, None)
-                .expect("second");
+            merge(&states, first_next.as_deref(), 10, &pages, &reads, |_| true).await;
         assert_eq!(second_items, vec![row(90), row(40)]);
         assert_eq!(second_next, None);
         assert_eq!(
-            *reads.borrow(),
+            reads.lock().unwrap().clone(),
             vec!["open:", "closed:", "open:o2", "closed:"]
         );
     }
 
-    #[test]
-    fn moves_past_rows_a_filter_drops_so_the_scan_budget_never_pins_it_in_place() {
-        let mut pages = HashMap::new();
-        pages.insert(
-            ("closed".to_owned(), String::new()),
-            (vec![row(50), row(49)], Some("c2".to_owned())),
-        );
-        pages.insert(
-            ("closed".to_owned(), "c2".to_owned()),
-            (vec![row(48)], Some("c3".to_owned())),
-        );
-        pages.insert(
-            ("closed".to_owned(), "c3".to_owned()),
-            (vec![row(47)], None),
-        );
-        let mut reads = Vec::new();
-        let mut read_page = move |state: &str, page: Option<&str>| {
-            reads.push(format!("{state}:{}", page.unwrap_or("")));
-            let key = (state.to_owned(), page.unwrap_or("").to_owned());
-            let (items, next) = pages.get(&key).cloned().unwrap_or_default();
-            Ok((items, next))
-        };
-        let states = vec!["closed".to_owned()];
-        let mut keep = |item: &ListedRow| item.created_at == 47;
-        let (mut items, mut next) =
-            read_merged(&states, None, 1, 1, &mut read_page, Some(&mut keep)).expect("first");
+    #[tokio::test]
+    async fn moves_past_rows_a_filter_drops_so_the_scan_budget_never_pins_it_in_place() {
+        let pages = pages([
+            ("closed", "", vec![row(50), row(49)], Some("c2")),
+            ("closed", "c2", vec![row(48)], Some("c3")),
+            ("closed", "c3", vec![row(47)], None),
+        ]);
+        let reads = Mutex::new(Vec::new());
+        let keep = |item: &ListedRow| item.created_at == 47;
+        let (items, mut next) = merge(&["closed"], None, 1, &pages, &reads, keep).await;
         let mut seen: Vec<u64> = items.iter().map(|item| item.created_at).collect();
-        let mut calls = 0;
-        while calls < 5 {
+        for _ in 0..5 {
             let Some(cursor) = next.take() else {
                 break;
             };
-            let (page_items, page_next) = read_merged(
-                &states,
-                Some(&cursor),
-                1,
-                1,
-                &mut read_page,
-                Some(&mut keep),
-            )
-            .expect("page");
-            seen.extend(page_items.iter().map(|item| item.created_at));
-            items = page_items;
+            let (items, page_next) =
+                merge(&["closed"], Some(&cursor), 1, &pages, &reads, keep).await;
+            seen.extend(items.iter().map(|item| item.created_at));
             next = page_next;
-            calls += 1;
         }
-        let _ = items;
         assert_eq!(seen, vec![47]);
         assert_eq!(next, None);
     }
 
-    #[test]
-    fn hands_over_a_row_seen_in_two_states_once() {
-        let mut pages = HashMap::new();
-        pages.insert(
-            ("open".to_owned(), String::new()),
-            (vec![row(90), row(80)], None),
-        );
-        pages.insert(("closed".to_owned(), String::new()), (vec![row(90)], None));
-        let mut read_page = move |state: &str, page: Option<&str>| {
-            let key = (state.to_owned(), page.unwrap_or("").to_owned());
-            let (items, next) = pages.get(&key).cloned().unwrap_or_default();
-            Ok((items, next))
-        };
-        let (items, _) = read_merged(
-            &["open".to_owned(), "closed".to_owned()],
-            None,
-            10,
-            1,
-            &mut read_page,
-            None,
-        )
-        .expect("merged");
+    #[tokio::test]
+    async fn hands_over_a_row_seen_in_two_states_once() {
+        let pages = pages([
+            ("open", "", vec![row(90), row(80)], None),
+            ("closed", "", vec![row(90)], None),
+        ]);
+        let reads = Mutex::new(Vec::new());
+        let (items, _) = merge(&["open", "closed"], None, 10, &pages, &reads, |_| true).await;
         assert_eq!(
             items.iter().map(|item| item.number).collect::<Vec<_>>(),
             vec![90, 80]

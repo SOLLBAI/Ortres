@@ -563,6 +563,7 @@ pub fn remark_keep_autolink_suffixes(tree: &mut MarkdownAstNode, source: &str) {
     visit(tree, &source);
 }
 
+pub mod script_punctuation;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {

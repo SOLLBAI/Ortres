@@ -117,6 +117,13 @@ impl<V: Clone + Send + Sync + 'static> LookupCache<V> {
         lock(&self.entries).list.retain(|entry| entry.key != key);
     }
 
+    /// Drops every key `matches` names.
+    pub fn invalidate_where(&self, matches: impl Fn(&str) -> bool) {
+        lock(&self.entries)
+            .list
+            .retain(|entry| !matches(&entry.key));
+    }
+
     pub fn invalidate_all(&self) {
         lock(&self.entries).list.clear();
     }

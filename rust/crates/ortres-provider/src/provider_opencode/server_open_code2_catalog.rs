@@ -175,6 +175,7 @@ fn catalog_error(cause: OpenCodeRuntimeError) -> OpenCodeRuntimeError {
         "The OpenCode server could not list its models.".to_string(),
         cause.detail.clone(),
     )
+    .with_cause_value(cause.cause_value.map(|value| *value))
 }
 
 /// `readCatalog` core (lines 19–58) over injected client slices.
