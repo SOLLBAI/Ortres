@@ -102,12 +102,18 @@ pub fn layer(services: ProviderHostServices) -> ProviderHost {
     ProviderHost {
         paths,
         settings,
-        // The host asks synchronously and this daemon runs one thread, so the settings read the
-        // policy awaits must not depend on the runtime making progress.
+        // The host asks synchronously and this daemon runs one thread, so waiting here for a
+        // settings read could stop the server; an answer that is not there yet counts as no.
         should_run_background_work: Box::new(move |scope| {
             match serde_json::from_value::<BackgroundScope>(scope.clone()) {
                 Ok(scope) => {
-                    futures::executor::block_on(background_policy.should_run_scope_work(&scope))
+                    let answer = background_policy
+                        .should_run_scope_work(&scope)
+                        .now_or_never();
+                    if answer.is_none() {
+                        tracing::warn!("Skipped background work: the policy had no answer yet.");
+                    }
+                    answer.unwrap_or(false)
                 }
                 Err(error) => {
                     tracing::warn!(%error, "Not a background scope.");
@@ -123,7 +129,9 @@ pub fn layer(services: ProviderHostServices) -> ProviderHost {
         }),
         // The resolver only reads file metadata, so it finishes on its first poll.
         resolve_extracted_text_path: Some(Box::new(|path| {
-            futures::executor::block_on(document_text::resolve_extracted_text_path(path))
+            document_text::resolve_extracted_text_path(path)
+                .now_or_never()
+                .flatten()
         })),
         track_agent,
         credentials: Box::new(move |namespace, binding_id| {
