@@ -2,6 +2,7 @@ import { CommandId, type RunId } from "@ortres/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlError from "effect/sql/SqlError";
 
 import * as RunFinalizationService from "./RunFinalizationService.ts";
@@ -24,6 +26,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
@@ -1120,3 +1123,92 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
   );
 
 export const runDaemon = runDaemonWithOptions();
+
+export const runOrtresdDaemon = Effect.scoped(
+  Effect.gen(function* () {
+    const worker = yield* OrchestrationEffectWorkerV2;
+    const ortresd = yield* OrtresdInternal.OrtresdInternal;
+    const scope = yield* Effect.scope;
+    const ready = yield* Deferred.make<void>();
+    // The scheduler keeps a slot until it hears back, so one lost message hands over to Node.
+    const lost = yield* Deferred.make<void>();
+    const limits = { maxRunningTitleGenerations: DEFAULT_EFFECT_WORKER_CONCURRENCY - 1 };
+    const attempt = Effect.fn("EffectWorker.sidecarAttempt")(function* ({ id }: { id: number }) {
+      const result = yield* worker.runOnce(limits).pipe(
+        Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Orchestration effect worker failed", cause).pipe(
+                Effect.as("failed" as const),
+              ),
+        ),
+      );
+      const nextClaimableAt =
+        result === "idle"
+          ? yield* worker.nextClaimableAt(limits).pipe(
+              Effect.map(Option.map(DateTime.toEpochMillis)),
+              Effect.map(Option.getOrNull),
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning(
+                      "Failed to read the next orchestration effect deadline",
+                      cause,
+                    ).pipe(Effect.as(null)),
+              ),
+            )
+          : null;
+      yield* ortresd["internal.orchestration.finishEffectAttempt"]({
+        id,
+        outcome: result,
+        nextClaimableAt,
+      }).pipe(
+        Effect.timeout("500 millis"),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("ortresd did not take an effect result", cause).pipe(
+                Effect.andThen(Deferred.succeed(lost, undefined)),
+              ),
+        ),
+      );
+    });
+    const permits = ortresd["internal.orchestration.scheduleEffectWork"]().pipe(
+      // The Rust scheduler polls every 30 seconds even without a wake notification.
+      Stream.timeout("45 seconds"),
+      Stream.runForEach((permit) =>
+        Deferred.succeed(ready, undefined).pipe(
+          Effect.andThen(attempt(permit).pipe(Effect.forkIn(scope))),
+        ),
+      ),
+    );
+    const notify = Stream.fromEffectRepeat(worker.awaitWork).pipe(
+      Stream.groupedWithin(64, Duration.millis(16)),
+      Stream.runForEach(() =>
+        ortresd["internal.orchestration.wakeEffectWork"]().pipe(Effect.timeout("500 millis")),
+      ),
+    );
+    const awaitConnection = Deferred.await(ready).pipe(
+      Effect.timeout("2 seconds"),
+      Effect.andThen(Effect.never),
+    );
+    yield* Effect.raceAllFirst([permits, notify, awaitConnection, Deferred.await(lost)]).pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("ortresd effect scheduling disconnected", cause),
+      ),
+    );
+    // Attempts already holding a lease outlive the scheduler stream, as they do after a slot timeout.
+    yield* runDaemon;
+  }),
+);
+
+export const runDaemonFromEnvironment = Effect.gen(function* () {
+  const config = yield* OrtresdInternal.OrtresdInternalConfig.pipe(
+    Effect.orElseSucceed(Option.none),
+  );
+  if (Option.isNone(config)) return yield* runDaemon;
+  yield* runOrtresdDaemon.pipe(Effect.provide(OrtresdInternal.layer(config.value)));
+});

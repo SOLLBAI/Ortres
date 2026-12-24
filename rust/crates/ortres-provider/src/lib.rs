@@ -10,6 +10,7 @@ mod provider_kiro {
         pub mod kiro_adapter;
     }
 }
+pub mod acp_connection;
 pub mod acp_content;
 pub mod acp_decode;
 pub mod acp_mcp_identity;

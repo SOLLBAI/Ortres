@@ -2580,15 +2580,32 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
       lastVisitedAt: null,
     });
 
-    const items = yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: 0 }).pipe(
-      Effect.flatMap(Stream.runCollect),
-      Effect.provideService(ThreadManagement.ThreadManagementService, {
-        ensureLegacyTranscript: () => Effect.void,
-        streamStoredEventsFrom: () => Stream.empty,
-      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const collect = (reader?: Parameters<typeof subscribeOrchestrationV2Thread>[1]) =>
+      subscribeOrchestrationV2Thread({ threadId, afterSequence: 0 }, reader).pipe(
+        Effect.flatMap(Stream.runCollect),
+        Effect.provideService(ThreadManagement.ThreadManagementService, {
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: () => Stream.empty,
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      );
+    const nodeItems = yield* collect();
+    let reads = 0;
+    const nativeItems = yield* collect(
+      /* The internal RPC returns this persisted replay window. */
+      (request) =>
+        Effect.gen(function* () {
+          reads += 1;
+          assert.deepEqual(request, { threadId, afterSequence: 0, throughSequence: 3 });
+          return Array.from(
+            yield* store.readAgentEvents(request).pipe(Stream.runCollect, Effect.orDie),
+          );
+        }),
     );
+    assert.equal(reads, 1);
+    assert.deepEqual(nativeItems, nodeItems);
     assert.deepEqual(
-      Array.from(items).map((item) => item.kind === "event" && item.event.type),
+      Array.from(nativeItems).map((item) => item.kind === "event" && item.event.type),
       ["thread.deleted"],
     );
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),

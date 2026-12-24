@@ -1,8 +1,10 @@
 import { ThreadId } from "@ortres/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
@@ -12,6 +14,7 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
 
 export class ResourceCleanupError extends Schema.TaggedError<ResourceCleanupError>()(
   "ResourceCleanupError",
@@ -51,6 +54,7 @@ export const layer = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+    const ortresd = yield* Effect.serviceOption(OrtresdInternal.OrtresdInternal);
     return {
       cleanupScheduledTasks: Effect.fn("ResourceCleanupService.cleanupScheduledTasks")(function (
         threadId: ThreadId,
@@ -104,7 +108,7 @@ export const layer = Layer.effect(
       cleanupAttachments: Effect.fn("ResourceCleanupService.cleanupAttachments")(function (
         attachmentIds: ReadonlyArray<string>,
       ) {
-        return Effect.forEach(
+        const here = Effect.forEach(
           attachmentIds,
           (attachmentId) => {
             const extension = parseAttachmentFileExtension(attachmentId);
@@ -130,6 +134,13 @@ export const layer = Layer.effect(
                 );
           },
           { discard: true, concurrency: 4 },
+        );
+        if (attachmentIds.length === 0 || Option.isNone(ortresd)) return here;
+        return ortresd.value["internal.orchestration.cleanupAttachments"]({ attachmentIds }).pipe(
+          Effect.asVoid,
+          Effect.timeout("30 seconds"),
+          // Deleting again is safe: both sides ignore files that are already gone.
+          Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : here)),
         );
       }),
     };

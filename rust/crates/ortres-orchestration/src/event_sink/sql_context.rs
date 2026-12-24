@@ -36,9 +36,15 @@ use crate::turn_item_position_store::{
 
 type Batch = Arc<Mutex<ProviderBatchPublication>>;
 
+struct BatchScope {
+    parent: Option<Arc<Self>>,
+    client: SqlClient,
+    batch: Batch,
+}
+
 tokio::task_local! {
     /// `CurrentProviderBatch`.
-    static CURRENT_PROVIDER_BATCH: Batch;
+    static CURRENT_PROVIDER_BATCH: Arc<BatchScope>;
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -47,8 +53,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn current_batch() -> Option<Batch> {
-    CURRENT_PROVIDER_BATCH.try_with(Arc::clone).ok()
+fn current_batch(client: &SqlClient) -> Option<Batch> {
+    let mut scope = CURRENT_PROVIDER_BATCH.try_with(Arc::clone).ok();
+    while let Some(frame) = scope {
+        if client.shares_connection(&frame.client) {
+            return Some(frame.batch.clone());
+        }
+        scope = frame.parent.clone();
+    }
+    None
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -92,11 +105,9 @@ impl Commits {
     ) -> Result<T, WriteCause> {
         self.client
             .with_transaction_then(transaction, |committed| {
-                let delivery = self.deliver(publication(&committed));
-                async move {
-                    delivery.await;
-                    committed
-                }
+                let publication = publication(committed);
+                let owner = self.clone();
+                Some(Box::pin(async move { owner.deliver(publication).await }))
             })
             .await
     }
@@ -120,10 +131,15 @@ impl Commits {
         &self,
         effect: impl Future<Output = Result<T, WriteCause>>,
     ) -> Result<T, WriteCause> {
-        if current_batch().is_some() {
+        if current_batch(&self.client).is_some() {
             return effect.await;
         }
         let batch = Batch::default();
+        let scope = Arc::new(BatchScope {
+            parent: CURRENT_PROVIDER_BATCH.try_with(Arc::clone).ok(),
+            client: self.client.clone(),
+            batch: batch.clone(),
+        });
         // Normalization mutates run-local state, so only a transaction that never began is retried.
         let mut effect = Some(effect);
         let mut retries = 0;
@@ -133,20 +149,18 @@ impl Commits {
                 .with_transaction_then(
                     async {
                         let effect = effect.take().ok_or("The provider batch already ran.")?;
-                        let result = CURRENT_PROVIDER_BATCH
-                            .scope(Arc::clone(&batch), effect)
-                            .await?;
+                        let result = CURRENT_PROVIDER_BATCH.scope(scope.clone(), effect).await?;
                         self.finish_batch(&lock(&batch))?;
                         Ok::<_, WriteCause>(result)
                     },
-                    |result| {
+                    |_| {
                         let publications = std::mem::take(&mut lock(&batch).publish);
-                        async move {
+                        let owner = self.clone();
+                        Some(Box::pin(async move {
                             for publication in publications {
-                                self.deliver(publication).await;
+                                owner.deliver(publication).await;
                             }
-                            result
-                        }
+                        }))
                     },
                 )
                 .await;
@@ -175,7 +189,7 @@ impl Commits {
         &self,
         work: impl Future<Output = Result<(), CommitBatchError>>,
     ) -> Result<(), CommitBatchError> {
-        let batch = current_batch();
+        let batch = current_batch(&self.client);
         let before = batch.as_ref().map(|batch| {
             let batch = lock(batch);
             (
@@ -326,7 +340,7 @@ impl EventSinkContext for SqlEventSinkContext {
         transaction: BoxFuture<'_, Result<T, WriteCause>>,
         publication: impl FnOnce(&T) -> Publication + Send,
     ) -> Result<T, WriteCause> {
-        if let Some(batch) = current_batch() {
+        if let Some(batch) = current_batch(&self.commits.client) {
             let committed = transaction.await?;
             lock(&batch).publish.push(publication(&committed));
             return Ok(committed);
@@ -334,7 +348,7 @@ impl EventSinkContext for SqlEventSinkContext {
         let commit = self
             .commits
             .commit_then_publish_now(transaction, publication);
-        if SqlClient::in_transaction() {
+        if self.commits.client.in_transaction() {
             return commit.await;
         }
         self.coordinator
@@ -351,7 +365,7 @@ impl EventSinkContext for SqlEventSinkContext {
     }
 
     fn count_batch_events(&self, count: usize) {
-        if let Some(batch) = current_batch() {
+        if let Some(batch) = current_batch(&self.commits.client) {
             lock(&batch).event_count += count;
         }
     }
@@ -445,7 +459,7 @@ impl EventSinkContext for SqlEventSinkContext {
         &self,
         stored_events: &[OrchestrationV2StoredEvent],
     ) -> Result<(), WriteCause> {
-        let batch = current_batch();
+        let batch = current_batch(&self.commits.client);
         let mut batch = batch.as_deref().map(lock);
         let connection = self.commits.client.connection();
         let connection = lock(&connection);

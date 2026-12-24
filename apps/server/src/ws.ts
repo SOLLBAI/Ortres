@@ -11,7 +11,9 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as OrtresdInternal from "./ortresd/OrtresdInternal.ts";
 
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
@@ -69,6 +71,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadStreamItem,
   type ApplicationStoredEvent,
   type ProjectEntriesFailure,
@@ -863,17 +866,26 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
     ),
 );
 
+type ThreadReplayReader = (input: {
+  readonly threadId: ThreadId;
+  readonly afterSequence: number;
+  readonly throughSequence: number;
+}) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent> | null>;
+
 export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subscribeThread")(
-  function* (input: {
-    readonly threadId: ThreadId;
-    readonly afterSequence?: number;
-    readonly requestCompletionMarker?: boolean;
-    readonly acceptBoundedSnapshot?: boolean;
-    readonly acceptDeferredWork?: boolean;
-    readonly acceptCompactTurnItems?: boolean;
-    readonly acceptDedupedBodies?: boolean;
-    readonly acceptCompactIds?: boolean;
-  }) {
+  function* (
+    input: {
+      readonly threadId: ThreadId;
+      readonly afterSequence?: number;
+      readonly requestCompletionMarker?: boolean;
+      readonly acceptBoundedSnapshot?: boolean;
+      readonly acceptDeferredWork?: boolean;
+      readonly acceptCompactTurnItems?: boolean;
+      readonly acceptDedupedBodies?: boolean;
+      readonly acceptCompactIds?: boolean;
+    },
+    readThreadReplay?: ThreadReplayReader,
+  ) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const dedupeBodies = input.acceptDedupedBodies === true;
     // Replay, snapshot, and live tail share one deduper: it must see every delivered record.
@@ -914,33 +926,39 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           ),
         );
 
-    const loadReplayThrough = (afterSequence: number, throughSequence: number) =>
-      applicationEvents
-        .readAgentEvents({
-          threadId: input.threadId,
-          afterSequence,
-          throughSequence,
-          limit: THREAD_RESUME_MAX_REPLAY_EVENTS + 1,
-          // Downgrades can leave unknown rows; skip them and resume live from highWater so later events survive.
-          skipUnknownEventTypes: true,
-        })
-        .pipe(
-          Stream.map((stored) => ({
-            kind: "event" as const,
-            sequence: stored.sequence,
-            event: projectDomainEventForWire(stored.event),
-          })),
-          Stream.runCollect,
-          Effect.map((items) => Array.from(items)),
-          Effect.mapError(
-            (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
-                threadId: input.threadId,
-                message: `Failed while replaying orchestration V2 thread ${input.threadId}`,
-                cause,
-              }),
-          ),
-        );
+    const loadReplayThrough = Effect.fnUntraced(function* (
+      afterSequence: number,
+      throughSequence: number,
+    ) {
+      if (afterSequence === throughSequence) return [];
+      const request = { threadId: input.threadId, afterSequence, throughSequence };
+      const native = readThreadReplay === undefined ? null : yield* readThreadReplay(request);
+      const events =
+        native ??
+        (yield* applicationEvents
+          .readAgentEvents({
+            ...request,
+            limit: THREAD_RESUME_MAX_REPLAY_EVENTS + 1,
+            // Downgrades can leave unknown rows; skip them and resume live from highWater so later events survive.
+            skipUnknownEventTypes: true,
+          })
+          .pipe(
+            Stream.runCollect,
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2GetThreadProjectionError({
+                  threadId: input.threadId,
+                  message: `Failed while replaying orchestration V2 thread ${input.threadId}`,
+                  cause,
+                }),
+            ),
+          ));
+      return Array.from(events, (stored) => ({
+        kind: "event" as const,
+        sequence: stored.sequence,
+        event: projectDomainEventForWire(stored.event),
+      }));
+    });
 
     const completionMarker =
       input.requestCompletionMarker === true
@@ -1396,6 +1414,7 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  readThreadReplay?: ThreadReplayReader,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2352,7 +2371,7 @@ export const layerWsRpc = (
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadViewers.view(input.threadId)),
-              Effect.andThen(subscribeOrchestrationV2Thread(input)),
+              Effect.andThen(subscribeOrchestrationV2Thread(input, readThreadReplay)),
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
@@ -3844,6 +3863,17 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const sql = yield* SqlClient.SqlClient;
     const sidecar = yield* SidecarConfig;
+    const ortresd = yield* Effect.serviceOption(OrtresdInternal.OrtresdInternal);
+    const readThreadReplay: ThreadReplayReader | undefined = Option.isSome(ortresd)
+      ? (input) =>
+          ortresd.value["internal.orchestration.replayThread"](input).pipe(
+            Effect.timeoutOption("500 millis"),
+            Effect.map(Option.getOrNull),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
+            ),
+          )
+      : undefined;
     const e2eeEnvironmentId = yield* Effect.flatMap(
       ServerEnvironment.ServerEnvironment,
       (serverEnvironment) => serverEnvironment.getEnvironmentId,
@@ -3934,7 +3964,13 @@ export const layer = Layer.unwrap(
           return httpEffect;
         }).pipe(
           Effect.provide(
-            layerWsRpc(session, serverBrowser, reportProfiles, readSettingsClient(url.value)).pipe(
+            layerWsRpc(
+              session,
+              serverBrowser,
+              reportProfiles,
+              readSettingsClient(url.value),
+              readThreadReplay,
+            ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
@@ -4039,6 +4075,14 @@ export const layer = Layer.unwrap(
   }),
 ).pipe(
   Layer.provide(NpmRelease.layer),
+  Layer.provide(
+    Layer.unwrap(
+      Effect.map(
+        OrtresdInternal.OrtresdInternalConfig,
+        Option.match({ onNone: () => Layer.empty, onSome: () => OrtresdInternal.layerFromConfig }),
+      ),
+    ),
+  ),
   // The E2EE socket wrap runs per upgrade and needs these services; providing
   // them here keeps them out of every consumer of this layer.
   Layer.provide(layerE2eeCrypto),

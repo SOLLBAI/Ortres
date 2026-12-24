@@ -20,6 +20,10 @@ impl Store {
         }
     }
 
+    pub fn attachments_dir(&self) -> Option<PathBuf> {
+        Some(self.path.parent()?.join("attachments"))
+    }
+
     /// A connection of its own, for a long read that must not hold the shared one. `None`
     /// while Node's migrations have not reached the expected head.
     pub fn open_separate(&self) -> Option<Database> {
