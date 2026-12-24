@@ -60,6 +60,7 @@ fn resolve_root(root: &str) -> Option<String> {
     (!is_filesystem_root).then_some(real)
 }
 
+mod workspace_folders;
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {

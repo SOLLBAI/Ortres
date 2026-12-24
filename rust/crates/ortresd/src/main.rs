@@ -435,7 +435,10 @@ mod provider {
         pub mod claude_maintenance;
         pub mod codex_usage;
     }
+    pub mod antigravity_adapter_v2;
     pub mod antigravity_auth;
+    pub mod antigravity_installation;
+    pub mod antigravity_provider;
     pub mod claude_code_model_routes;
     pub mod claude_provider;
     pub mod codex_fallback_instructions;
@@ -460,6 +463,7 @@ mod provider {
     #[path = "provider_maintenance_command_coordinator.rs"]
     pub mod provider_maintenance_command_coordinator;
     pub mod provider_orchestration_adapter_infrastructure;
+    pub mod provider_registry;
     #[path = "provider_status_cache.rs"]
     pub mod provider_status_cache;
     #[path = "provider_workspace_id.rs"]
@@ -1023,6 +1027,7 @@ mod usage;
 mod webhook_filter;
 mod zip_archive;
 mod text_generation {
+    pub mod antigravity_text_generation;
     pub mod claude_text_generation;
     pub mod codex_text_generation;
     #[path = "text_generation_presets.rs"]

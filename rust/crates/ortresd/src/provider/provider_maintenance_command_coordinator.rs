@@ -133,6 +133,8 @@ struct HeldLock {
     /// The file system keeps whole seconds only.
     whole_seconds: bool,
     last_update: i64,
+    /// How long the owner may go without refreshing before another process takes the lock.
+    stale_ms: i64,
     /// Released, or lost to another process: the folder is no longer ours to touch.
     released: bool,
 }
@@ -140,15 +142,19 @@ struct HeldLock {
 impl HeldLock {
     /// proper-lockfile's `acquireLock`.
     fn acquire(path: &Path, now: i64) -> Result<Self, MachineLockError> {
+        Self::acquire_with_stale(path, now, STALE_MS)
+    }
+
+    fn acquire_with_stale(path: &Path, now: i64, stale_ms: i64) -> Result<Self, MachineLockError> {
         match fs::create_dir(path) {
-            Ok(()) => return Self::created(path, now),
+            Ok(()) => return Self::created(path, now, stale_ms),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 let mtime = match mtime_ms(path) {
                     Ok(mtime) => Some(mtime),
                     Err(error) if error.kind() == ErrorKind::NotFound => None,
                     Err(error) => return Err(error.into()),
                 };
-                if mtime.is_some_and(|mtime| mtime >= now - STALE_MS) {
+                if mtime.is_some_and(|mtime| mtime >= now - stale_ms) {
                     return Err(MachineLockError {
                         held: true,
                         cause: error,
@@ -162,7 +168,7 @@ impl HeldLock {
         }
         // The folder was stale or has just gone. Whoever makes it now has the lock.
         match fs::create_dir(path) {
-            Ok(()) => Self::created(path, now),
+            Ok(()) => Self::created(path, now, stale_ms),
             Err(cause) => Err(MachineLockError {
                 held: cause.kind() == ErrorKind::AlreadyExists,
                 cause,
@@ -171,7 +177,7 @@ impl HeldLock {
     }
 
     /// proper-lockfile's `probe`: a time that is not on the second shows the file system's precision.
-    fn created(path: &Path, now: i64) -> Result<Self, MachineLockError> {
+    fn created(path: &Path, now: i64, stale_ms: i64) -> Result<Self, MachineLockError> {
         let probed = set_mtime(path, ceil_to_second(now) + 5).and_then(|()| mtime_ms(path));
         match probed {
             Ok(mtime) => Ok(Self {
@@ -179,6 +185,7 @@ impl HeldLock {
                 mtime,
                 whole_seconds: mtime % 1_000 == 0,
                 last_update: now,
+                stale_ms,
                 released: false,
             }),
             Err(error) => {
@@ -214,7 +221,8 @@ impl HeldLock {
                 Some(UPDATE)
             }
             Err(error)
-                if error.kind() != ErrorKind::NotFound && self.last_update + STALE_MS >= now =>
+                if error.kind() != ErrorKind::NotFound
+                    && self.last_update + self.stale_ms >= now =>
             {
                 Some(UPDATE_RETRY)
             }
@@ -296,6 +304,51 @@ async fn acquire_machine_lock(lock_key: &str) -> Result<MachineLock, MachineLock
             Ok(Err(error)) => return Err(error),
             Err(error) => return Err(io::Error::other(error).into()),
         }
+    }
+}
+
+/// A proper-lockfile lock on a folder the caller names, kept fresh until dropped.
+pub struct FolderLock {
+    _lock: MachineLock,
+}
+
+/// Why [`lock_folder`] failed: `held` when another owner has it (`ELOCKED`).
+#[derive(Debug)]
+pub struct FolderLockError {
+    pub held: bool,
+    pub cause: io::Error,
+}
+
+/// proper-lockfile's `lock` with `realpath: false`: `folder` is the `<file>.lock` folder, and every
+/// failed attempt is retried after the next of `delays`.
+pub async fn lock_folder(
+    folder: &Path,
+    stale_ms: i64,
+    delays: &[Duration],
+) -> Result<FolderLock, FolderLockError> {
+    let mut delays = delays.iter();
+    loop {
+        let path = folder.to_owned();
+        // If this future is dropped meanwhile, the unclaimed result releases the lock.
+        let attempt = tokio::task::spawn_blocking(move || {
+            HeldLock::acquire_with_stale(&path, now_ms(), stale_ms)
+        });
+        let error = match attempt.await {
+            Ok(Ok(lock)) => {
+                return Ok(FolderLock {
+                    _lock: MachineLock::keep_fresh(lock),
+                });
+            }
+            Ok(Err(error)) => error,
+            Err(error) => io::Error::other(error).into(),
+        };
+        let Some(delay) = delays.next() else {
+            return Err(FolderLockError {
+                held: error.held,
+                cause: error.cause,
+            });
+        };
+        tokio::time::sleep(*delay).await;
     }
 }
 
