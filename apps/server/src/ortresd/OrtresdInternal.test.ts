@@ -1,10 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -13,12 +16,23 @@ import { RpcSerialization, RpcServer } from "effect/rpc";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as ServerConfig from "../config.ts";
+import * as DeviceService from "../device/DeviceService.ts";
+import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
+import * as PreviewManager from "../preview/Manager.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 
 const SECRET = "sidecar-secret";
+const nativeAttachment = "thread-1-00000000-0000-4000-8000-0000000000dd-pdf";
 let completedAttempt: Deferred.Deferred<number> | undefined;
 
 const handlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
   ...OrtresdInternalTestkit.tableDeferrals,
+  "internal.orchestration.cleanupAttachments": ({ attachmentIds }) =>
+    attachmentIds.length === 1 && attachmentIds[0] === nativeAttachment
+      ? Effect.succeed(null)
+      : Effect.die({ _tag: "OrtresdDefer" }),
   "internal.orchestration.scheduleEffectWork": () =>
     Stream.concat(Stream.succeed({ id: 42 }), Stream.never),
   "internal.orchestration.finishEffectAttempt": ({ id }) =>
@@ -80,6 +94,40 @@ it.live("calls ortresd's internal methods over one socket", () =>
     const ticks = yield* Stream.runCollect(client["internal.ticks"]({ count: 3 }));
     assert.deepStrictEqual(Array.from(ticks), [0, 1, 2]);
   }).pipe(Effect.scoped),
+);
+
+it.live("uses ortresd for cleanup and removes files locally only on deferral", () =>
+  Effect.gen(function* () {
+    const client = yield* connect(yield* listen, SECRET);
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cleanup = yield* ResourceCleanupService.ResourceCleanupService.pipe(
+      Effect.provide(ResourceCleanupService.layer),
+      Effect.provideService(OrtresdInternal.OrtresdInternal, client),
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(TerminalManager.TerminalManager, {}),
+          Layer.mock(PreviewManager.PreviewManager, {}),
+          Layer.mock(DeviceService.DeviceService, {}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService, {}),
+        ),
+      ),
+    );
+    const deferredAttachment = "thread-1-00000000-0000-4000-8000-0000000000ed-pdf";
+    const nativeFile = path.join(config.attachmentsDir, `${nativeAttachment}.pdf`);
+    const deferredFile = path.join(config.attachmentsDir, `${deferredAttachment}.pdf`);
+    yield* fs.writeFileString(nativeFile, "test");
+    yield* fs.writeFileString(deferredFile, "test");
+    yield* cleanup.cleanupAttachments([nativeAttachment]);
+    assert.isTrue(yield* fs.exists(nativeFile));
+    yield* cleanup.cleanupAttachments([deferredAttachment]);
+    assert.isFalse(yield* fs.exists(deferredFile));
+  }).pipe(
+    Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ortres-native-cleanup-" })),
+    Effect.provide(NodeServices.layer),
+    Effect.scoped,
+  ),
 );
 
 it.live("executes and acknowledges the worker attempts scheduled by ortresd", () =>

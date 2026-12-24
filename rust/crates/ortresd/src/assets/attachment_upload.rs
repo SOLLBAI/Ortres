@@ -468,6 +468,14 @@ pub(crate) fn resolve_attachment_path_by_id(
     None
 }
 
+/// An explicit extension locates extracted text even after the attachment has gone.
+pub(crate) fn resolve_attachment_cleanup_path(attachments_dir: &str, id: &str) -> Option<String> {
+    resolve_attachment_path_by_id(attachments_dir, id).or_else(|| {
+        let extension = parse_attachment_file_extension(id)?;
+        resolve_attachment_relative_path(attachments_dir, &format!("{id}.{extension}"))
+    })
+}
+
 fn parse_attachment_id_from_relative_path(relative_path: &str) -> Option<String> {
     let normalized = normalize_attachment_relative_path(relative_path)?;
     if normalized.contains('/') {

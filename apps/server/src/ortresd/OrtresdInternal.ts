@@ -129,6 +129,11 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     success: Schema.Null,
   }),
   Rpc.make("internal.orchestration.wakeEffectWork", { success: Schema.Null }),
+  Rpc.make("internal.orchestration.cleanupAttachments", {
+    payload: { attachmentIds: Schema.Array(Schema.String) },
+    success: Schema.Null,
+    error: Schema.Struct({ attachmentId: Schema.String, message: Schema.String }),
+  }),
   Rpc.make("internal.orchestration.replayThread", {
     payload: { threadId: ThreadId, afterSequence: Schema.Int, throughSequence: Schema.Int },
     success: Schema.NullOr(Schema.Array(OrchestrationV2StoredEvent)),
@@ -367,5 +372,11 @@ const layerThreadCreatePlanner = Layer.effect(
 export const layerOptionalThreadCreatePlanner = Layer.unwrap(
   OrtresdInternalConfig.pipe(
     Effect.map(Option.match({ onNone: () => Layer.empty, onSome: () => layerThreadCreatePlanner })),
+  ),
+);
+
+export const layerOptional = Layer.unwrap(
+  OrtresdInternalConfig.pipe(
+    Effect.map(Option.match({ onNone: () => Layer.empty, onSome: () => layerFromConfig })),
   ),
 );

@@ -49,6 +49,7 @@ const PLAN_THREAD_CREATE: &str = "internal.orchestration.planThreadCreate";
 const SCHEDULE_EFFECT_WORK: &str = "internal.orchestration.scheduleEffectWork";
 const FINISH_EFFECT_ATTEMPT: &str = "internal.orchestration.finishEffectAttempt";
 const WAKE_EFFECT_WORK: &str = "internal.orchestration.wakeEffectWork";
+const CLEANUP_ATTACHMENTS: &str = "internal.orchestration.cleanupAttachments";
 const REPLAY_THREAD: &str = "internal.orchestration.replayThread";
 const STREAM_THREAD: &str = "internal.orchestration.streamThread";
 const THREAD_COMMITS: &str = "internal.orchestration.threadCommits";
@@ -261,6 +262,7 @@ fn router(
     let node = vcs.node().clone();
     let answers = vcs.node().clone();
     let live_read_store = read_store.clone();
+    let cleanup_store = read_store.clone();
     let commit_signals = live_threads.clone();
     let attempts = effect_schedule.clone();
     let completions = effect_schedule.clone();
@@ -293,6 +295,27 @@ fn router(
         .unary(WAKE_EFFECT_WORK, move |_, _| {
             effect_schedule.wake();
             future::ready(Ok(Value::Null)).boxed()
+        })
+        .unary(CLEANUP_ATTACHMENTS, move |payload, _| {
+            let attachments_dir = cleanup_store
+                .get()
+                .and_then(|store| store.attachments_dir());
+            async move {
+                let Some(attachments_dir) = attachments_dir else {
+                    return Err(crate::methods::hand_back_because(
+                        crate::methods::HandBack::Db,
+                    ));
+                };
+                tokio::task::spawn_blocking(move || {
+                    let ids = payload["attachmentIds"]
+                        .as_array()
+                        .ok_or_else(|| invalid(CLEANUP_ATTACHMENTS))?;
+                    crate::attachments_delete::cleanup_effect(&attachments_dir, ids)
+                })
+                .await
+                .map_err(|error| Failure::Die(json!(error.to_string())))?
+            }
+            .boxed()
         })
         .unary(PLAN_THREAD_CREATE, |payload, _| {
             async move {
@@ -653,6 +676,63 @@ mod tests {
             .map_err(|e| format!("{e:?}"))?;
         let next = permit["id"].as_u64().ok_or("invalid permit")?;
         assert!(!ids.contains(&next));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn executes_attachment_cleanup_for_the_sidecar() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let tables = crate::owned_tables::testing::tables();
+        let store = tables.store();
+        let directory = store
+            .attachments_dir()
+            .ok_or("missing attachments directory")?;
+        std::fs::create_dir(&directory)?;
+        let claimed = "thread-1-00000000-0000-4000-8000-0000000000dd-pdf";
+        let text_only = "thread-1-00000000-0000-4000-8000-0000000000ed-pdf";
+        let file = directory.join(format!("{claimed}.pdf"));
+        let sidecar_text = directory.join(format!("{claimed}.pdf.txt"));
+        let orphaned_text = directory.join(format!("{text_only}.pdf.txt"));
+        let keep = directory.join("keep.pdf");
+        for path in [&file, &sidecar_text, &orphaned_text, &keep] {
+            std::fs::write(path, b"test")?;
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        tokio::spawn(serve(
+            listener,
+            "secret".into(),
+            Arc::default(),
+            crate::server_lifecycle_events::layer(),
+            tables.owned.clone(),
+            Arc::new(OnceLock::from(store)),
+        ));
+        let client = connect(&url(address), Some("secret")).await?;
+        assert!(
+            client
+                .call(
+                    CLEANUP_ATTACHMENTS,
+                    json!({"attachmentIds":[claimed,"../keep"]})
+                )
+                .await
+                .is_err()
+        );
+        assert!(file.is_file());
+        for _ in 0..2 {
+            assert_eq!(
+                client
+                    .call(
+                        CLEANUP_ATTACHMENTS,
+                        json!({"attachmentIds":[claimed,text_only]})
+                    )
+                    .await,
+                Ok(Value::Null)
+            );
+        }
+        assert!(!file.exists());
+        assert!(!sidecar_text.exists());
+        assert!(!orphaned_text.exists());
+        assert!(keep.is_file());
         Ok(())
     }
 
