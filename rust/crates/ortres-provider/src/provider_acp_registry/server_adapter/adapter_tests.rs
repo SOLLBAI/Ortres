@@ -1,0 +1,803 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+//! Port of `clineThinking.test.ts` and of the cases of `AcpRegistryAdapterV2.test.ts` that depend
+//! on the registry flavor. The TypeScript cases run a mock agent process; here a fake
+//! `AcpSessionRuntime.layer` records what it is built with, or a scripted agent answers.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use pretty_assertions::assert_eq;
+use tokio::sync::Notify;
+
+use super::*;
+use crate::provider_acp::server_adapter::acp_model_selection_error::AcpUrlElicitation;
+use crate::provider_acp::server_adapter::acp_wire_test_support::{
+    WireScript, WireServices, WireSession, answer, outbound, selection, soon, wire_input,
+};
+use crate::provider_acp_registry::server_acp_registry_runtime_coordinator;
+use crate::provider_acp_registry::server_acp_registry_support::AcpRegistryError;
+use crate::provider_acp_registry::server_acp_registry_support::with_cline_thinking::ResolvedAcpRegistryAgent;
+use crate::provider_core::server_provider_adapter::ProviderAdapterV2;
+
+const SESSION: &str = "registry-session";
+
+/// Resolves every agent to the same launch and records what it was asked for.
+#[derive(Default)]
+struct FakeCatalog {
+    fails: bool,
+    resolved: Mutex<Vec<(AcpRegistrySettings, HashMap<String, String>)>>,
+}
+
+impl AcpRegistryCatalog for FakeCatalog {
+    fn resolve<'a>(
+        &'a self,
+        settings: &'a AcpRegistrySettings,
+        cwd: &'a str,
+        environment: &'a HashMap<String, String>,
+    ) -> BoxFuture<'a, Result<ResolvedAcpRegistryAgent, AcpRegistryError>> {
+        let asked = (settings.clone(), environment.clone());
+        self.resolved.lock().unwrap().push(asked);
+        let answer = if self.fails {
+            Err(AcpRegistryError {
+                reason: "runner_unavailable".to_owned(),
+                detail: "Recorded the launch environment.".to_owned(),
+            })
+        } else {
+            Ok(ResolvedAcpRegistryAgent {
+                agent: None,
+                distribution: "local".to_owned(),
+                spawn: AcpSpawnInput {
+                    command: "agent".to_owned(),
+                    args: vec!["acp".to_owned()],
+                    cwd: cwd.to_owned(),
+                    env: HashMap::from([("FROM".to_owned(), "catalog".to_owned())]),
+                    shell: None,
+                },
+            })
+        };
+        std::future::ready(answer).boxed()
+    }
+}
+
+#[derive(Default)]
+struct FakeLimits {
+    learned: Mutex<Vec<(String, u64)>>,
+}
+
+impl KiloContextLimits for FakeLimits {
+    fn learn(&self, model: &str, context: u64) -> bool {
+        let mut learned = self.learned.lock().unwrap();
+        learned.push((model.to_owned(), context));
+        true
+    }
+
+    fn environment_for(&self, spawn: AcpSpawnInput) -> BoxFuture<'static, HashMap<String, String>> {
+        assert_eq!(spawn.env["FROM"], "process");
+        let environment = [("KILO_CONFIG_CONTENT".to_owned(), "{}".to_owned())];
+        std::future::ready(HashMap::from(environment)).boxed()
+    }
+}
+
+struct Fixture {
+    catalog: Arc<FakeCatalog>,
+    limits: Arc<FakeLimits>,
+    launched: Arc<Mutex<Vec<AcpSessionRuntimeOptions>>>,
+    services: AcpRegistryAdapterServices,
+}
+
+fn fixture(fails: bool) -> Fixture {
+    let catalog = Arc::new(FakeCatalog {
+        fails,
+        ..FakeCatalog::default()
+    });
+    let limits = Arc::<FakeLimits>::default();
+    let launched = Arc::<Mutex<Vec<AcpSessionRuntimeOptions>>>::default();
+    let kilo_limits = Arc::clone(&limits);
+    let launches = Arc::clone(&launched);
+    let services = AcpRegistryAdapterServices {
+        catalog: catalog.clone(),
+        runtime_coordinator: None,
+        session_runtime: Arc::new(move |options| {
+            launches.lock().unwrap().push(options);
+            std::future::ready(Err(AcpError::transport("spawn", "NotFound"))).boxed()
+        }),
+        kilo: KiloAcp {
+            make_kilo_context_limits: Arc::new(move |cache_dir, instance_id| {
+                assert_eq!((&*cache_dir, &*instance_id), ("/cache", "instance"));
+                let limits: Arc<dyn KiloContextLimits> = kilo_limits.clone();
+                std::future::ready(limits).boxed()
+            }),
+            context_window_from_error: Arc::new(|text| {
+                text.contains("maximum context length").then_some(131_072)
+            }),
+            prompt_error_text: Arc::new(|error| {
+                error["errorMessage"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            }),
+            make_kilo_compaction_normalizer: Arc::new(|| {
+                Arc::new(|update| vec![json!("kilo"), update])
+            }),
+        },
+    };
+    Fixture {
+        catalog,
+        limits,
+        launched,
+        services,
+    }
+}
+
+fn options(config: Value) -> AcpRegistryAdapterV2Options {
+    AcpRegistryAdapterV2Options {
+        instance_id: "instance".to_owned(),
+        settings: serde_json::from_value(config).unwrap(),
+        display_name: None,
+        environment: HashMap::new(),
+        self_invocation: SelfInvocation {
+            command: "/opt/ortres".to_owned(),
+            entrypoint: None,
+        },
+        native_logging: None,
+        make_runtime: None,
+        continuation_requests: None,
+        assert_complete: None,
+        context_limits_cache_dir: Some("/cache".to_owned()),
+    }
+}
+
+fn local(command_path: &str) -> Value {
+    json!({ "source": "local", "commandPath": command_path })
+}
+
+fn agent(agent_id: &str) -> Value {
+    json!({ "agentId": agent_id })
+}
+
+async fn flavor_of(config: Value) -> AcpSessionFlavor {
+    make_acp_registry_flavor(&options(config), &fixture(false).services).await
+}
+
+fn thinking(level: Option<&str>) -> ModelSelection {
+    let options: Vec<(&str, &str)> = level
+        .iter()
+        .map(|level| (CLINE_THINKING_OPTION_ID, *level))
+        .collect();
+    selection("cline-model", &options)
+}
+
+// clineThinking.test.ts:26 "gives each session of one instance its own level, in any order"
+#[test]
+fn gives_each_session_of_one_instance_its_own_level() {
+    for level in ["high", "low", "high"] {
+        let picked = cline_thinking_for_selection(Some(&thinking(Some(level))), "medium");
+        assert_eq!(picked, level);
+    }
+}
+
+// clineThinking.test.ts:33 "falls back to the instance default for an unset or unknown level"
+#[test]
+fn falls_back_to_the_instance_default_level() {
+    for selection in [
+        Some(thinking(Some("default"))),
+        Some(thinking(Some("turbo"))),
+        Some(thinking(None)),
+        None,
+    ] {
+        let picked = cline_thinking_for_selection(selection.as_ref(), "medium");
+        assert_eq!(picked, "medium");
+    }
+}
+
+fn request_error(code: i64, message: &str) -> AcpError {
+    AcpError {
+        code,
+        ..AcpError::invalid_params(message)
+    }
+}
+
+// AcpRegistryAdapterV2.test.ts:645 "preserves and sanitizes structured ACP errors without exposing
+// arbitrary defects"
+#[test]
+fn preserves_and_sanitizes_structured_acp_errors() {
+    use OrchestrationV2ProviderFailureClass::{ProviderError, UsageLimit};
+    let limit = "Rate limit exceeded for mistral (model: mistral-vibe-cli-latest).";
+    assert_eq!(
+        json!(acp_registry_prompt_failure(
+            "mistral-vibe",
+            &request_error(-31001, limit)
+        )),
+        json!({
+            "class": "usage_limit",
+            "message": limit,
+            "code": "-31001",
+            "retryable": null,
+        })
+    );
+    let busy = request_error(-31001, "Agent busy.");
+    for (agent_id, class) in [("other-agent", ProviderError), ("mistral-vibe", UsageLimit)] {
+        assert_eq!(acp_registry_prompt_failure(agent_id, &busy).class, class);
+    }
+    for (message, class) in [
+        (
+            "429 Too Many Requests: you have exceeded your usage quota. Try again later.",
+            UsageLimit,
+        ),
+        ("Rate limit reached for requests", UsageLimit),
+        ("You have reached your usage limit.", UsageLimit),
+        ("402 Payment Required: insufficient credits", ProviderError),
+        ("Internal error", ProviderError),
+        ("Request id 14291 failed", ProviderError),
+    ] {
+        let failure = acp_registry_prompt_failure("kilo", &request_error(-32603, message));
+        assert_eq!(failure.class, class, "{message}");
+    }
+    let defect = std::io::Error::other("private defect");
+    assert_eq!(
+        acp_registry_prompt_failure("mistral-vibe", &defect).message,
+        "Provider turn failed."
+    );
+    let secret = "Request rejected. api_key=private-key https://example.test/?token=secret";
+    let rejected = acp_registry_prompt_failure("any-agent", &request_error(-32603, secret));
+    assert!(rejected.message.contains("Request rejected."));
+    assert!(!rejected.message.contains("private-key"));
+    assert!(!rejected.message.contains("token=secret"));
+}
+
+// AcpRegistryAdapterV2.test.ts:1377 "launches Claude Agent on ACP v2 unless its instance
+// environment decides", without its fallback session
+#[tokio::test]
+async fn launches_claude_agent_on_acp_v2_unless_its_environment_decides() {
+    let name = "CLAUDE_AGENT_ACP_EXPERIMENTAL_V2";
+    for (config, environment, expected) in [
+        (agent("claude-acp"), None, Some("1")),
+        (
+            local("/opt/bin/claude-agent-acp"),
+            Some(("PATH", "/opt/bin")),
+            Some("1"),
+        ),
+        (agent("claude-acp"), Some((name, "0")), Some("0")),
+        (agent("gemini"), None, None),
+    ] {
+        let fixture = fixture(true);
+        let mut options = options(config);
+        options.environment = environment
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        let wire = WireServices::make();
+        let adapter =
+            make_acp_registry_adapter_v2(options, &fixture.services, wire.services.clone()).await;
+        let opened =
+            WireSession::open(&adapter, "full-access", selection("default", &[]), None).await;
+        assert!(opened.is_err());
+        let resolved = fixture.catalog.resolved.lock().unwrap();
+        assert_eq!(resolved[0].1.get(name).map(String::as_str), expected);
+    }
+}
+
+// AcpRegistryAdapterV2.test.ts:1472 "never steers Copilot by cancelling its prompt"
+#[tokio::test]
+async fn never_steers_copilot_by_cancelling_its_prompt() {
+    for (config, by_restart) in [
+        (agent("github-copilot-cli"), false),
+        (local(r"C:\tools\copilot.cmd"), false),
+        (agent("gemini"), true),
+    ] {
+        let wire = WireServices::make();
+        let services = fixture(false).services;
+        let adapter =
+            make_acp_registry_adapter_v2(options(config), &services, wire.services.clone()).await;
+        let capabilities = json!(adapter.get_capabilities().await.unwrap());
+        let turns = &capabilities["turns"];
+        assert_eq!(turns["supportsInterrupt"], true);
+        assert_eq!(turns["supportsActiveSteering"], false);
+        assert_eq!(turns["supportsSteeringByInterruptRestart"], by_restart);
+    }
+}
+
+// AcpRegistryAdapterV2.test.ts:1507 "gives HTTP-capable agents T3's MCP server over HTTP": the
+// choice the flavor makes; which servers a session sends is the ACP adapter's part.
+#[tokio::test]
+async fn gives_http_capable_agents_the_mcp_server_over_http() {
+    let mut command_code = local(r"C:\tools\cmdc.exe");
+    command_code["commandArgs"] = json!(["acp"]);
+    let mut node = local(r"C:\tools\node.exe");
+    node["commandArgs"] = json!(["agent.mjs"]);
+    for (config, http, deferred) in [
+        (agent("github-copilot-cli"), true, Some(true)),
+        (agent("gemini"), false, None),
+        (command_code, true, None),
+        (node, false, None),
+        (agent("kilo"), true, None),
+        (json!({ "source": "m3-native" }), true, None),
+    ] {
+        let flavor = flavor_of(config.clone()).await;
+        assert_eq!(flavor.mcp_over_http, Some(http), "{config}");
+        assert_eq!(flavor.defer_mcp_tools, deferred, "{config}");
+    }
+}
+
+// AcpRegistryAdapterV2.test.ts:2234 "does not drop Hermes' reply after a background process
+// finishes" and :455 "continues late output only for agy": the flags that decide it.
+#[tokio::test]
+async fn lets_only_agents_that_wake_themselves_continue_after_a_turn() {
+    let hermes = json!({ "agentInfo": { "name": "hermes-agent", "version": "0.23.1" } });
+    let other = json!({ "agentInfo": { "name": "generic-agent" } });
+    for (config, initialized, continues) in [
+        (local("node"), &hermes, true),
+        (local("node"), &other, false),
+        (local("/root/.local/bin/agy"), &other, true),
+        (local(r"C:\tools\agy.exe"), &other, true),
+        (local("/opt/bin/other-agent"), &other, false),
+    ] {
+        let is_agy = config["commandPath"].as_str().unwrap().contains("agy");
+        let flavor = flavor_of(config).await;
+        for flag in [
+            flavor.enable_post_settle_continuation,
+            flavor.defer_finalize_for_background_work,
+        ] {
+            let Some(AcpNegotiatedFlag::Negotiated(decide)) = flag else {
+                panic!("the initialize reply decides");
+            };
+            assert_eq!(decide(initialized), continues);
+        }
+        assert_eq!(flavor.wake_on_detached_request, is_agy);
+        assert_eq!(flavor.reply_ends_with_usage_update, is_agy);
+    }
+}
+
+fn update(update: Value) -> Value {
+    json!({
+        "type": "emit_inbound",
+        "label": "session/update",
+        "frame": {
+            "kind": "notification",
+            "method": "session/update",
+            "params": { "sessionId": SESSION, "update": update },
+        },
+    })
+}
+
+fn open_frames() -> Vec<Value> {
+    vec![
+        outbound("initialize", json!("<any>")),
+        answer(
+            "initialize",
+            json!({ "protocolVersion": 1, "agentCapabilities": {}, "authMethods": [] }),
+        ),
+        outbound("session/new", json!("<any>")),
+        answer("session/new", json!({ "sessionId": SESSION })),
+        outbound("session/prompt", json!("<any>")),
+    ]
+}
+
+/// The events of one turn of a scripted local agent.
+async fn run_turn(command_path: &str, prompted: Vec<Value>) -> Vec<Value> {
+    let script = WireScript::new(open_frames().into_iter().chain(prompted).collect());
+    let agent = script.clone();
+    let wire = WireServices::make();
+    let options = AcpRegistryAdapterV2Options {
+        make_runtime: Some(Arc::new(move |input| {
+            let runtime = agent.runtime(input) as AcpRuntimeRef;
+            std::future::ready(Ok(runtime)).boxed()
+        })),
+        ..options(local(command_path))
+    };
+    let services = fixture(false).services;
+    let adapter = make_acp_registry_adapter_v2(options, &services, wire.services.clone()).await;
+    let model = selection("default", &[]);
+    let mut session = WireSession::open(&adapter, "full-access", model.clone(), None)
+        .await
+        .unwrap();
+    session.start(1, model).await;
+    let events = session.collect_turn().await;
+    session.close(&script).await;
+    events
+}
+
+// AcpRegistryAdapterV2.test.ts:2956 "counts per-turn usage for a local glm command"
+#[tokio::test]
+async fn counts_per_turn_usage_for_a_local_glm_command() {
+    let usage = json!({ "totalTokens": 3_000, "inputTokens": 2_500, "outputTokens": 500 });
+    let done = json!({ "stopReason": "end_turn", "usage": usage });
+    let events = run_turn("/opt/glm/bin/glm", vec![answer("session/prompt", done)]).await;
+    let completed = events
+        .iter()
+        .rfind(|event| {
+            event["type"] == "provider_turn.updated"
+                && event["providerTurn"]["status"] == "completed"
+        })
+        .unwrap();
+    assert_eq!(
+        completed["providerTurn"]["turnTokenUsage"],
+        json!({
+            "usageScope": "main_agent",
+            "usageStatus": "complete",
+            "hasSubagents": false,
+            "inputTokens": 2_500,
+            "outputTokens": 500,
+        })
+    );
+    assert_eq!(events.last().unwrap()["status"], "completed");
+}
+
+// AcpRegistryAdapterV2.test.ts:3016 "surfaces Mistral's retry notice for a local vibe command"
+#[tokio::test]
+async fn surfaces_mistrals_retry_notice_for_a_local_vibe_command() {
+    let retrying = json!({
+        "type": "emit_inbound",
+        "label": MISTRAL_VIBE_RETRYING,
+        "frame": {
+            "kind": "notification",
+            "method": MISTRAL_VIBE_RETRYING,
+            "params": {
+                "sessionId": SESSION,
+                "category": "rate_limited",
+                "detail": "Backing off for 30s",
+            },
+        },
+    });
+    let reply = json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "Done." },
+    });
+    let done = answer("session/prompt", json!({ "stopReason": "end_turn" }));
+    let events = run_turn(
+        "/opt/vibe/bin/vibe-acp",
+        vec![retrying, update(reply), done],
+    )
+    .await;
+    let retry = events
+        .iter()
+        .find(|event| event["type"] == "turn_item.updated" && event["turnItem"]["type"] == "error")
+        .expect("a provider retry item");
+    let item = &retry["turnItem"];
+    assert_eq!(item["title"], "Provider retry");
+    assert_eq!(item["failure"]["class"], "usage_limit");
+    assert_eq!(item["retry"]["attempt"], 1);
+    assert_eq!(events.last().unwrap()["status"], "completed");
+}
+
+#[tokio::test]
+async fn recognizes_agents_by_registry_id_or_local_command() {
+    for (config, form, usage, claude, kimi, extensions) in [
+        (agent("factory-droid"), true, false, false, false, false),
+        (local("/bin/droid"), true, false, false, false, false),
+        (local(r"C:\bin\OMP.CMD"), true, false, false, false, false),
+        (agent("opencode-v2"), true, false, false, false, false),
+        (local("opencode-v2.exe"), true, false, false, false, false),
+        (agent("glm-acp-agent"), false, true, false, false, false),
+        (agent("claude-acp"), false, false, true, false, false),
+        (agent("kimi-code"), false, false, false, true, false),
+        (local("kimi"), false, false, false, true, false),
+        (agent("mistral-vibe"), false, false, false, false, true),
+        (local("mistral-vibe-acp"), false, false, false, false, true),
+        (
+            agent("github-copilot-cli"),
+            false,
+            false,
+            false,
+            false,
+            true,
+        ),
+        (local("kimi.bat"), false, false, false, false, false),
+        // A registry agent is known by its id, whatever its unused local command says.
+        (
+            json!({ "agentId": "gemini", "commandPath": "droid" }),
+            false,
+            false,
+            false,
+            false,
+            false,
+        ),
+    ] {
+        let flavor = flavor_of(config.clone()).await;
+        assert_eq!(flavor.extract_elicitation_form.is_some(), form, "{config}");
+        assert_eq!(flavor.reports_per_turn_prompt_usage, usage, "{config}");
+        assert_eq!(flavor.follow_agent_work_state, claude, "{config}");
+        assert_eq!(flavor.watch_prompt_outcome.is_some(), kimi, "{config}");
+        assert_eq!(flavor.register_extensions.is_some(), extensions, "{config}");
+        assert!(flavor.compact_via_advertised_command, "{config}");
+    }
+    let native = flavor_of(json!({ "source": "m3-native" })).await;
+    assert!(native.supports_multiple_sessions_per_process);
+    assert_eq!(
+        native.shared_process_needs_distinct_directories,
+        Some(false)
+    );
+}
+
+#[tokio::test]
+async fn restarts_cline_only_when_its_level_changes() {
+    let mut config = agent("cline");
+    config["thinking"] = json!("medium");
+    let flavor = flavor_of(config).await;
+    assert!(flavor.user_request_before_instructions);
+    assert_eq!(
+        flavor.owned_model_option_ids,
+        Some(vec!["cline_thinking".to_owned()])
+    );
+    let restarts = flavor.selection_requires_runtime_restart.unwrap();
+    let (medium, high) = (thinking(Some("medium")), thinking(Some("high")));
+    assert!(!restarts(&thinking(None), &medium));
+    assert!(restarts(&medium, &high));
+}
+
+#[tokio::test]
+async fn reads_devin_and_copilot_subagents() {
+    let tool = |data: Value| AcpToolCallState {
+        tool_call_id: "task-1".to_owned(),
+        kind: None,
+        title: None,
+        status: None,
+        command: None,
+        detail: None,
+        data: data.as_object().unwrap().clone(),
+    };
+    let devin = flavor_of(agent("devin")).await;
+    let started = json!({ "agentId": "child-1", "task": "Look around", "title": "Look" });
+    let update = devin.extract_subagent_update.unwrap()(&tool(json!({
+        "meta": { "cognition.ai/subagent_started": started },
+    })))
+    .unwrap();
+    assert_eq!(update.prompt, "Look around");
+    assert_eq!(update.title.as_deref(), Some("Look"));
+    assert_eq!(update.status, AcpSubagentUpdateStatus::Running);
+    assert_eq!(
+        devin.client_capabilities_meta.unwrap()["cognition.ai/subagentSupport"],
+        true
+    );
+
+    let copilot = flavor_of(agent("github-copilot-cli")).await;
+    let input = json!({ "agent_type": "explore", "prompt": "Look around" });
+    let update =
+        copilot.extract_subagent_update.unwrap()(&tool(json!({ "rawInput": input }))).unwrap();
+    assert_eq!(update.native_task_id, "task-1");
+    assert_eq!(
+        update.child_session_id.as_deref(),
+        Some("copilot-task:task-1")
+    );
+    assert!(copilot.always_set_model);
+    let lost = AcpError {
+        method: Some("session/prompt".to_owned()),
+        ..request_error(
+            -32603,
+            "session event delivery failed: session not found: abc",
+        )
+    };
+    let restart = copilot.restart_runtime_after_prompt_error.unwrap();
+    assert!(restart(&lost));
+    assert!(!restart(&request_error(-32603, "other")));
+}
+
+#[tokio::test]
+async fn launches_the_resolved_agent_with_the_selection_and_process_environment() {
+    let fixture = fixture(false);
+    let mut config = agent("cline");
+    config["authMethodId"] = json!("oauth");
+    config["customModels"] = json!([{ "slug": "own-model", "name": "Own" }]);
+    let flavor = make_acp_registry_flavor(&options(config), &fixture.services).await;
+    let mut input = wire_input();
+    input.model_selection = thinking(Some("high"));
+    input.process_environment = Some(HashMap::from([
+        ("FROM".to_owned(), "process".to_owned()),
+        ("ORTRES_THREAD_ID".to_owned(), "thread-1".to_owned()),
+    ]));
+    assert!((flavor.make_runtime)(input).await.is_err());
+    assert_eq!(
+        fixture.catalog.resolved.lock().unwrap()[0].0.thinking,
+        "high"
+    );
+    let launched = fixture.launched.lock().unwrap();
+    assert_eq!(launched[0].auth_method_id.as_deref(), Some("oauth"));
+    assert_eq!(
+        launched[0].custom_models,
+        Some(vec!["own-model".to_owned()])
+    );
+    assert_eq!(launched[0].spawn.env["FROM"], "process");
+    assert_eq!(launched[0].spawn.env["ORTRES_THREAD_ID"], "thread-1");
+}
+
+#[tokio::test]
+async fn names_the_agent_it_could_not_resolve() {
+    for (config, command) in [(agent("gemini"), "gemini"), (local("x"), "acpRegistry")] {
+        let flavor = make_acp_registry_flavor(&options(config), &fixture(true).services).await;
+        let Err(error) = (flavor.make_runtime)(wire_input()).await else {
+            panic!("the catalog failed");
+        };
+        assert_eq!(error.tag(), "AcpSpawnError");
+        assert_eq!(
+            error.error_message,
+            format!("Failed to spawn ACP process for command: {command}")
+        );
+        assert_eq!(
+            error.cause.as_deref(),
+            Some("Recorded the launch environment.")
+        );
+    }
+}
+
+#[tokio::test]
+async fn gives_kilo_the_context_windows_it_learned() {
+    let fixture = fixture(false);
+    let flavor = make_acp_registry_flavor(&options(agent("kilo")), &fixture.services).await;
+    assert!(flavor.supports_compaction);
+    assert!(!flavor.compact_via_advertised_command);
+    assert!(flavor.supports_multiple_sessions_per_process);
+    assert_eq!(
+        flavor.capabilities["tools"]["readsMcpServerInstructions"],
+        true
+    );
+    let normalize = flavor.normalize_session_update.unwrap();
+    assert_eq!(normalize(json!(1)), [json!("kilo"), json!(1)]);
+
+    let mut input = wire_input();
+    input.process_environment = Some(HashMap::from([("FROM".to_owned(), "process".to_owned())]));
+    assert!((flavor.make_runtime)(input).await.is_err());
+    let launched = fixture.launched.lock().unwrap();
+    assert_eq!(launched[0].spawn.env["KILO_CONFIG_CONTENT"], "{}");
+
+    let observe = flavor.observe_prompt_error.unwrap();
+    let refusal = request_error(
+        -32603,
+        "This model's maximum context length is 131072 tokens",
+    );
+    observe(&refusal, None);
+    observe(
+        &request_error(-32603, "other"),
+        Some(&selection("a/b", &[])),
+    );
+    observe(&refusal, Some(&selection("a/b", &[])));
+    assert_eq!(
+        *fixture.limits.learned.lock().unwrap(),
+        [("a/b".to_owned(), 131_072)]
+    );
+}
+
+#[tokio::test]
+async fn publishes_what_a_session_advertises() {
+    let coordinator = server_acp_registry_runtime_coordinator::layer();
+    let mut fixture = fixture(false);
+    fixture.services.runtime_coordinator = Some(coordinator.clone());
+    let kilo = make_acp_registry_flavor(&options(agent("kilo")), &fixture.services).await;
+    let command = json!({ "name": "review", "description": "Review" });
+    kilo.on_available_commands_update.unwrap()(vec![command]).await;
+    let commands = coordinator
+        .get_available_commands("instance")
+        .await
+        .unwrap();
+    let names: Vec<&Value> = commands["slashCommands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|command| &command["name"])
+        .collect();
+    assert_eq!(names, ["review", "compact"]);
+    assert!(kilo.unset_option_defaults.is_none());
+
+    let copilot = agent("github-copilot-cli");
+    let copilot = make_acp_registry_flavor(&options(copilot), &fixture.services).await;
+    let defaults = copilot.unset_option_defaults.unwrap();
+    assert_eq!(defaults().await, Vec::<Value>::new());
+    let effort = json!({
+        "id": "reasoning_effort",
+        "name": "Reasoning",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [{ "value": "low", "name": "Low" }, { "value": "high", "name": "High" }],
+    });
+    copilot.on_session_configuration_update.unwrap()(vec![effort], None, None).await;
+    assert_eq!(
+        defaults().await,
+        [json!({ "id": "reasoning_effort", "value": "high" })]
+    );
+}
+
+#[tokio::test]
+async fn offers_only_web_addresses_to_sign_in_with() {
+    let coordinator = server_acp_registry_runtime_coordinator::layer();
+    let mut fixture = fixture(false);
+    fixture.services.runtime_coordinator = Some(coordinator.clone());
+    let flavor = make_acp_registry_flavor(&options(agent("gemini")), &fixture.services).await;
+    let on_url = flavor.on_url_elicitation.unwrap();
+    for (elicitation_id, url) in [("id", "file:///etc/passwd"), (" ", "https://example.com/")] {
+        let request = AcpUrlElicitation {
+            elicitation_id: elicitation_id.to_owned(),
+            url: url.to_owned(),
+            message: String::new(),
+        };
+        assert!(!on_url(request).await);
+    }
+    assert_eq!(coordinator.get_url_auth_action("instance").await, None);
+    let asked = on_url(AcpUrlElicitation {
+        elicitation_id: " sign-in ".to_owned(),
+        url: "https://example.com/sign-in".to_owned(),
+        message: " Sign in ".to_owned(),
+    });
+    let asked = tokio::spawn(asked);
+    let action = soon(async {
+        loop {
+            if let Some(action) = coordinator.get_url_auth_action("instance").await {
+                return action;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    asked.abort();
+    assert_eq!(action["elicitationId"], "sign-in");
+    assert_eq!(action["url"], "https://example.com/sign-in");
+    assert_eq!(action["message"], "Sign in");
+}
+
+/// Until one start of an agent has succeeded, its starts run one at a time.
+#[tokio::test]
+async fn starts_alone_until_one_start_has_succeeded() {
+    let mut fixture = fixture(false);
+    fixture.services.runtime_coordinator = Some(server_acp_registry_runtime_coordinator::layer());
+    let flavor = make_acp_registry_flavor(&options(agent("gemini")), &fixture.services).await;
+    let start = flavor.with_runtime_startup.unwrap();
+    let (reached, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    start(std::future::ready(false).boxed()).await;
+    let held = start({
+        let (reached, release) = (Arc::clone(&reached), Arc::clone(&release));
+        async move {
+            reached.notify_one();
+            release.notified().await;
+            true
+        }
+        .boxed()
+    });
+    let held = tokio::spawn(held);
+    soon(reached.notified()).await;
+    let ran = Arc::new(AtomicU64::new(0));
+    let counted = Arc::clone(&ran);
+    let second = tokio::spawn(start(
+        async move {
+            counted.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+        .boxed(),
+    ));
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(ran.load(Ordering::SeqCst), 0);
+    release.notify_one();
+    soon(held).await.unwrap();
+    soon(second).await.unwrap();
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn checks_a_kimi_prompt_against_its_session_log() {
+    let home = tempfile::tempdir().unwrap();
+    let mut options = options(agent("kimi-code"));
+    let path = home.path().to_str().unwrap().to_owned();
+    options
+        .environment
+        .insert("KIMI_CODE_HOME".to_owned(), path);
+    let flavor = make_acp_registry_flavor(&options, &fixture(false).services).await;
+    let watch = flavor.watch_prompt_outcome.unwrap();
+    let check = watch("session-1".to_owned()).await;
+    let log = home.path().join("sessions/workspace/session-1/agents/main");
+    std::fs::create_dir_all(&log).unwrap();
+    let ended = json!({
+        "type": "turn.ended",
+        "agentId": "main",
+        "reason": "failed",
+        "error": { "code": "provider.rate_limit", "message": "Slow down" },
+    });
+    std::fs::write(log.join("wire.jsonl"), format!("{ended}\n")).unwrap();
+    let outcome = check(json!({ "stopReason": "end_turn" }), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome.failure.class,
+        OrchestrationV2ProviderFailureClass::UsageLimit
+    );
+    assert_eq!(outcome.thread_disposition, ThreadDisposition::Reusable);
+}

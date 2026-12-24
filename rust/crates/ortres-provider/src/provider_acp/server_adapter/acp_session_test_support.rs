@@ -750,6 +750,8 @@ pub struct RecordingRuntime {
     pub events: Mutex<Vec<AcpSessionRuntimeEvent>>,
     pub request_handlers: Mutex<HashMap<&'static str, AcpRequestHandler>>,
     pub notification_handlers: Mutex<HashMap<&'static str, AcpNotificationHandler>>,
+    pub ext_request_handlers: Mutex<HashMap<String, AcpRequestHandler>>,
+    pub ext_notification_handlers: Mutex<HashMap<String, AcpNotificationHandler>>,
 }
 
 impl RecordingRuntime {
@@ -815,6 +817,22 @@ impl AcpRuntime for RecordingRuntime {
     }
     fn handle_session_update(&self, handler: AcpNotificationHandler) -> BoxFuture<'static, ()> {
         lock(&self.notification_handlers).insert("handle_session_update", handler);
+        Box::pin(ready(()))
+    }
+    fn handle_ext_request(
+        &self,
+        method: &str,
+        handler: AcpRequestHandler,
+    ) -> BoxFuture<'static, ()> {
+        lock(&self.ext_request_handlers).insert(method.to_owned(), handler);
+        Box::pin(ready(()))
+    }
+    fn handle_ext_notification(
+        &self,
+        method: &str,
+        handler: AcpNotificationHandler,
+    ) -> BoxFuture<'static, ()> {
+        lock(&self.ext_notification_handlers).insert(method.to_owned(), handler);
         Box::pin(ready(()))
     }
     fn initialize(&self) -> BoxFuture<'static, Result<Value, AcpError>> {
@@ -972,9 +990,22 @@ impl AcpRuntime for RecordingRuntime {
         let answer = self.calls.answer("set_mode");
         Box::pin(ready(answer))
     }
-    fn set_session_model(&self, model_id: &str) -> BoxFuture<'static, Result<Value, AcpError>> {
-        lock(&self.sent).push(("set_session_model", json!(model_id)));
+    fn set_session_model(
+        &self,
+        model_id: &str,
+        meta: Option<Value>,
+    ) -> BoxFuture<'static, Result<Value, AcpError>> {
+        let sent = match meta {
+            None => json!(model_id),
+            Some(meta) => json!({"modelId": model_id, "_meta": meta}),
+        };
+        lock(&self.sent).push(("set_session_model", sent));
         let answer = self.calls.answer("set_session_model");
+        Box::pin(ready(answer))
+    }
+    fn set_model(&self, model: &str) -> BoxFuture<'static, Result<(), AcpError>> {
+        lock(&self.sent).push(("set_model", json!(model)));
+        let answer = self.calls.answer("set_model");
         Box::pin(ready(answer))
     }
     fn set_config_option(

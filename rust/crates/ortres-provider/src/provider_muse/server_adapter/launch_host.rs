@@ -315,6 +315,7 @@ impl MuseSession {
                 driver: MUSE_PROVIDER.to_owned(),
                 provider_session_id: self.input.provider_session_id.clone(),
                 requires_sign_in: None,
+                cause: None,
             })?;
         self.state().host = Some(Arc::clone(&created));
         self.add_finalizer(MuseFinalizer::ReleaseHost {

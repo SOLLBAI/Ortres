@@ -454,10 +454,12 @@ mod provider {
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
     pub mod provider_credential_store;
+    pub mod provider_host_live;
     pub mod provider_instance_registry;
     pub mod provider_instance_registry_mutator;
     #[path = "provider_maintenance_command_coordinator.rs"]
     pub mod provider_maintenance_command_coordinator;
+    pub mod provider_orchestration_adapter_infrastructure;
     #[path = "provider_status_cache.rs"]
     pub mod provider_status_cache;
     #[path = "provider_workspace_id.rs"]

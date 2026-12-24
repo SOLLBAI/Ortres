@@ -275,6 +275,7 @@ impl ProviderAdapterV2 for AcpAdapterV2 {
                     driver: flavor.driver.clone(),
                     provider_session_id,
                     requires_sign_in: requires_sign_in.then_some(true),
+                    cause: None,
                 }
             })
         })
@@ -854,6 +855,7 @@ mod tests {
                     driver: "test".to_owned(),
                     provider_session_id: "provider-session".to_owned(),
                     requires_sign_in: signed_out.then_some(true),
+                    cause: None,
                 })
             );
             settle().await;

@@ -86,9 +86,10 @@ impl ServerLifecycleEvents {
     /// Completes once the first ready event is published.
     pub async fn await_ready(&self) {
         let mut ready = self.ready.subscribe();
-        match ready.wait_for(|value| *value).await {
-            Ok(_) => {}
-            Err(_) => std::future::pending::<()>().await,
+        // The read guard `wait_for` returns is dropped here, so the future stays `Send`.
+        let became_ready = ready.wait_for(|value| *value).await.is_ok();
+        if !became_ready {
+            std::future::pending::<()>().await;
         }
     }
 }

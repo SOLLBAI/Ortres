@@ -7,13 +7,18 @@
 //! The contract types come from `packages/contracts/src/previewAutomation.ts`.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
 
+use futures::future::BoxFuture;
 use ortres_shared::js_text::js_trim;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::mcp::mcp_invocation_context::McpThreadInvocationScope;
+
+pub mod make;
 
 pub const HOST_RESPONSE_GRACE_MS: u64 = 1_000;
 
@@ -553,9 +558,14 @@ pub struct PreviewAutomationConnectOptions {
     pub preferred: Option<bool>,
 }
 
-/// The service. `connect`, `focus_host`, `respond` and `invoke` come with lines 365–737.
+/// The clock a response deadline runs on.
+pub type Sleep = Arc<dyn Fn(Duration) -> BoxFuture<'static, ()> + Send + Sync>;
+
+/// The service. `connect`, `focus_host`, `respond` and `invoke` are in `make`.
 pub struct PreviewAutomationBroker {
-    state: tokio::sync::Mutex<BrokerState>,
+    /// Never held across an await, so a dropped stream can disconnect at once.
+    state: std::sync::Mutex<BrokerState>,
+    sleep: Sleep,
 }
 
 /// A connection's queue; `same_channel` tells two connections apart.

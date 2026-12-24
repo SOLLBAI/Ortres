@@ -5,55 +5,75 @@
 
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ServerProviderUsageWindow {
     pub id: String,
     pub kind: String,
     pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_ids: Option<Vec<String>>,
     pub used_percent: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub window_duration_mins: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ServerProviderResetCreditOption {
     pub credit_id: String,
     pub label: String,
     pub description: String,
     pub available_count: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ServerProviderResetCredits {
     pub available_count: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub next_expires_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub next_credit_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<ServerProviderResetCreditOption>>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ServerProviderExternalUsage {
     pub label: String,
     pub url: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ServerProviderUnavailable {
     pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ServerProviderUsageLimits {
     pub checked_at: String,
     pub windows: Vec<ServerProviderUsageWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub zero_spend_cap: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub credential_fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reset_credits: Option<ServerProviderResetCredits>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub external_usage: Option<ServerProviderExternalUsage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<ServerProviderUnavailable>,
 }
 

@@ -230,11 +230,16 @@ impl WireShared {
     }
 
     async fn request(self: Arc<Self>, method: String, params: Value, expected: Value) {
-        assert_eq!(method, "session/request_permission");
-        let handler = lock(&self.handlers.request_handlers)
-            .get("handle_request_permission")
-            .cloned()
-            .unwrap();
+        let handler = if method == "session/request_permission" {
+            lock(&self.handlers.request_handlers)
+                .get("handle_request_permission")
+                .cloned()
+        } else {
+            lock(&self.handlers.ext_request_handlers)
+                .get(&method)
+                .cloned()
+        };
+        let handler = handler.unwrap_or_else(|| panic!("no handler for {method}"));
         let context = AcpRequestContext {
             request_id: "transport".to_owned(),
             method: method.clone(),
@@ -281,7 +286,14 @@ impl WireShared {
                 "notification" if method == "session/update" => {
                     self.notify(&frame["params"]).await;
                 }
-                "notification" => {}
+                "notification" => {
+                    let handler = lock(&self.handlers.ext_notification_handlers)
+                        .get(&method)
+                        .cloned();
+                    if let Some(handler) = handler {
+                        handler(frame["params"].clone()).await.unwrap();
+                    }
+                }
                 "request" => {
                     let expected = lock(&self.script).pop_front().unwrap();
                     assert_eq!(expected["type"], "expect_outbound");
@@ -530,8 +542,30 @@ impl AcpRuntime for WireRuntime {
         }
         .boxed()
     }
-    fn set_session_model(&self, _model_id: &str) -> BoxFuture<'static, Result<Value, AcpError>> {
-        panic!("the scripted agents select models by config option")
+    fn set_session_model(
+        &self,
+        model_id: &str,
+        meta: Option<Value>,
+    ) -> BoxFuture<'static, Result<Value, AcpError>> {
+        let mut params = json!({ "sessionId": self.session_id(), "modelId": model_id });
+        if let Some(meta) = meta {
+            params["_meta"] = meta;
+        }
+        self.write("session/set_model", params)
+    }
+    fn set_model(&self, model: &str) -> BoxFuture<'static, Result<(), AcpError>> {
+        let options = self.shared.config_options.borrow().clone();
+        let id = options
+            .iter()
+            .find(|option| option["category"] == "model")
+            .and_then(|option| option["id"].as_str())
+            .unwrap_or("model");
+        let write = self.set_config_option(
+            id,
+            OptionValue::String(model.to_owned()),
+            AcpSetConfigOptionOptions::default(),
+        );
+        async move { write.await.map(|_| ()) }.boxed()
     }
     fn set_config_option(
         &self,

@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use futures::FutureExt;
+use futures::future::BoxFuture;
 use futures::stream::Stream;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
@@ -121,13 +123,17 @@ pub struct SdkLoginResult {
 }
 
 #[allow(clippy::type_complexity)]
-type LoginFn = Arc<
+pub type LoginFn = Arc<
     dyn Fn(
             SdkLoginOptions,
         ) -> Pin<Box<dyn Future<Output = Result<SdkLoginResult, CursorSdkError>> + Send>>
         + Send
         + Sync,
 >;
+
+/// `CursorAuthOptions["onChanged"]`.
+pub type OnCursorAuthChanged =
+    Arc<dyn Fn(bool) -> BoxFuture<'static, Result<(), ProviderSetupError>> + Send + Sync>;
 
 /// `CursorAuthOptions`.
 #[derive(Clone)]
@@ -139,7 +145,7 @@ pub struct CursorAuthOptions {
     pub api_key: Option<String>,
     pub store: Arc<dyn SdkCredentialStore>,
     pub credential_binding: Option<CredentialBinding>,
-    pub on_changed: Arc<dyn Fn(bool) -> Result<(), ProviderSetupError> + Send + Sync>,
+    pub on_changed: OnCursorAuthChanged,
     pub login: Option<LoginFn>,
     /// Rust test hook for `Effect.logWarning`; not part of the TS options.
     pub log_warning: Option<Arc<dyn Fn(&str, &str) + Send + Sync>>,
@@ -334,7 +340,7 @@ impl Inner {
         Ok(())
     }
 
-    fn close_all_sessions(&self) {
+    async fn close_all_sessions(&self) {
         let sessions: Vec<Arc<AccessSession>> = {
             let mut guard = self
                 .sessions
@@ -342,29 +348,45 @@ impl Inner {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             guard.drain(..).collect()
         };
-        for session in sessions {
-            session.close();
-        }
+        futures::future::join_all(sessions.iter().map(|session| session.close())).await;
     }
 }
+
+type Finalizer = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
 
 pub struct AccessSession {
     inner: Weak<Inner>,
     closed_sender: watch::Sender<bool>,
     closed_receiver: watch::Receiver<bool>,
-    finalizers: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+    /// `None` once the session closes.
+    finalizers: Mutex<Option<Vec<Finalizer>>>,
 }
 
 impl AccessSession {
     pub fn on_close(&self, finalizer: impl FnOnce() + Send + 'static) {
-        if *self.closed_receiver.borrow() {
-            finalizers_run(Box::new(finalizer));
-            return;
+        self.add_finalizer(move || {
+            finalizer();
+            std::future::ready(()).boxed()
+        });
+    }
+
+    /// `Scope.addFinalizer`: closing waits for `finalizer`. It runs at once when the session has
+    /// already closed.
+    pub fn add_finalizer(
+        &self,
+        finalizer: impl FnOnce() -> BoxFuture<'static, ()> + Send + 'static,
+    ) {
+        {
+            let mut finalizers = self
+                .finalizers
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(finalizers) = finalizers.as_mut() {
+                finalizers.push(Box::new(finalizer));
+                return;
+            }
         }
-        self.finalizers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(Box::new(finalizer));
+        tokio::spawn(finalizer());
     }
 
     pub async fn closed(&self) {
@@ -379,26 +401,30 @@ impl AccessSession {
         }
     }
 
-    fn close(&self) {
-        if *self.closed_receiver.borrow() {
+    /// `Scope.close(child, Exit.void)`; a later call does nothing.
+    pub async fn close(&self) {
+        let finalizers = self
+            .finalizers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        let Some(finalizers) = finalizers else {
             return;
-        }
-        let finalizers = {
-            let mut guard = self
-                .finalizers
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            std::mem::take(&mut *guard)
         };
+        if let Some(inner) = self.inner.upgrade() {
+            inner
+                .sessions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .retain(|session| !std::ptr::eq(Arc::as_ptr(session), self));
+        }
         for finalizer in finalizers.into_iter().rev() {
-            finalizers_run(Box::new(finalizer));
+            // A finalizer that panics must not keep the others from running.
+            let run = std::panic::AssertUnwindSafe(async move { finalizer().await });
+            let _ = run.catch_unwind().await;
         }
         let _ = self.closed_sender.send(true);
     }
-}
-
-fn finalizers_run(finalizer: Box<dyn FnOnce() + Send>) {
-    if let Ok(()) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(finalizer)) {}
 }
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
@@ -451,7 +477,7 @@ impl CursorAuth {
             inner: Arc::downgrade(inner),
             closed_sender,
             closed_receiver,
-            finalizers: Mutex::new(Vec::new()),
+            finalizers: Mutex::new(Some(Vec::new())),
         });
         let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::SeqCst);
         let _ = session_id;
@@ -468,12 +494,12 @@ impl CursorAuth {
             result = &mut future => match result {
                 Ok(value) => Ok(value),
                 Err(error) => {
-                    session.close();
+                    session.close().await;
                     Err(Box::new(error))
                 }
             },
             _ = &mut closed => {
-                session.close();
+                session.close().await;
                 Err(Box::new(setup_error(
                     inner,
                     "session",
@@ -753,7 +779,7 @@ impl ProviderAuthController {
             }
         }
         let stop_result = stop_sessions().await;
-        inner.close_all_sessions();
+        inner.close_all_sessions().await;
         let result: Result<(), ProviderSetupError> = async {
             stop_result?;
             inner.options.store.clear().await.map_err(|_| {
@@ -763,7 +789,7 @@ impl ProviderAuthController {
                     "Could not clear the Cursor sign-in. Try again.",
                 )
             })?;
-            (inner.options.on_changed)(false)?;
+            (inner.options.on_changed)(false).await?;
             Ok(())
         }
         .await;
@@ -914,7 +940,7 @@ async fn run_login_inner(
     } else {
         Ok(())
     };
-    inner.close_all_sessions();
+    inner.close_all_sessions().await;
     if let Err(error) = stop_result {
         log_login_failure(inner, &error.detail);
         return Err(error);
@@ -1048,7 +1074,7 @@ async fn run_login_inner(
             "Could not save the Cursor sign-in. Try again.",
         ));
     }
-    if let Err(error) = (options.on_changed)(true) {
+    if let Err(error) = (options.on_changed)(true).await {
         if options.store.clear().await.is_err() {
             return Err(setup_error(
                 inner,
@@ -1236,7 +1262,7 @@ mod tests {
         instance_id: Option<&'static str>,
         enabled: Option<bool>,
         api_key: Option<&'static str>,
-        on_changed: Option<Arc<dyn Fn(bool) -> Result<(), ProviderSetupError> + Send + Sync>>,
+        on_changed: Option<OnCursorAuthChanged>,
         login: Option<LoginFn>,
         log_warning: Option<Arc<dyn Fn(&str, &str) + Send + Sync>>,
     }
@@ -1266,7 +1292,7 @@ mod tests {
         let on_changed = overrides.on_changed.unwrap_or_else(|| {
             Arc::new(move |signed_in| {
                 changes_for_callback.lock().unwrap().push(signed_in);
-                Ok(())
+                std::future::ready(Ok(())).boxed()
             })
         });
         let login = overrides.login.or_else(|| {
@@ -1529,13 +1555,14 @@ mod tests {
         let harness = make_harness(HarnessOverrides {
             on_changed: Some(Arc::new(move |signed_in| {
                 if signed_in && rejected_for_change.load(Ordering::SeqCst) {
-                    return Err(ProviderSetupError {
+                    let error = ProviderSetupError {
                         instance_id: "cursor-personal".to_string(),
                         operation: "start".to_string(),
                         detail: rejection_message.to_string(),
-                    });
+                    };
+                    return std::future::ready(Err(error)).boxed();
                 }
-                Ok(())
+                std::future::ready(Ok(())).boxed()
             })),
             ..HarnessOverrides::default()
         });

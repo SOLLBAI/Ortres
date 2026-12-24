@@ -17,6 +17,8 @@ use serde_json::Value;
 
 use crate::context_boundary::turn_items_since_context_boundary;
 
+pub mod make_context_handoff_service;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextHandoffPrepareError {
     pub thread_id: String,
