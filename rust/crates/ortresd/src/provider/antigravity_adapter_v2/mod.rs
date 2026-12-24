@@ -171,19 +171,6 @@ fn request_error(code: i64, error_message: String, data: Option<Value>) -> AcpEr
     }
 }
 
-fn acp_error(error: AcpErrorSurface) -> AcpError {
-    match error {
-        AcpErrorSurface::Request(error) => request_error(error.code, error.error_message, None),
-        AcpErrorSurface::Transport(error) => {
-            AcpError::transport(&error.detail, error.detail.clone())
-        }
-        AcpErrorSurface::Other(value) => {
-            let detail = value.to_string();
-            AcpError::transport(&detail, detail.clone())
-        }
-    }
-}
-
 fn setup_failure(error: ProviderSetupError) -> AcpError {
     AcpError::transport(&error.detail, error.detail.clone())
 }
@@ -499,11 +486,7 @@ async fn apply_model_selection(
         &runtime,
         model.as_deref(),
         default_model.as_deref(),
-        |cause| {
-            lock(&runtime.failed)
-                .take()
-                .unwrap_or_else(|| acp_error(cause))
-        },
+        |cause| lock(&runtime.failed).take().unwrap_or_else(|| cause.into()),
     )
     .await
 }
@@ -645,7 +628,7 @@ async fn attachment_prompt(
         },
     )
     .await
-    .map_err(acp_error)?;
+    .map_err(AcpError::from)?;
     if !js_trim(&text).is_empty() && !blocks.is_empty() {
         blocks.remove(0);
     }

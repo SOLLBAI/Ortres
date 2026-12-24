@@ -1,19 +1,22 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err)]
 
 //! Port of `apps/server/src/provider/acp/AntigravityAcpSupport.ts` lines 1–334 (part 1): release
-//! gates, session modes, permission answers, model selection and the ACP runtime options for
-//! Antigravity. ACP values stay decoded JSON.
+//! gates, session modes, permission answers, model selection and the ACP runtime for Antigravity.
+//! ACP values stay decoded JSON.
 
-use std::future::Future;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use futures::stream::BoxStream;
 use ortres_provider::antigravity_session_repairs::normalize_antigravity_session_update;
+use ortres_provider::provider_acp::server_adapter::AcpClientInfo;
+use ortres_provider::provider_acp::server_adapter::acp_runtime::AcpRuntimeRef;
+use ortres_provider::provider_acp::server_adapter::acp_session_runtime_options::{
+    AcpCancelBehavior, AcpResumeMethod, AcpSessionRuntimeLayer, AcpSessionRuntimeOptions,
+};
+use ortres_provider::server_acp_session_router::AcpError;
 use ortres_provider::server_client_policy::{acp_permission_disposition, unknown_record};
 use ortres_shared::server_settings::ANTIGRAVITY_DEFAULT_MODEL;
 use ortres_store::thread_wait::T3_MCP_TOOL_NAMES;
-use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
@@ -22,6 +25,7 @@ use crate::antigravity_auth_support::rule_copies_json::{
 };
 use crate::antigravity_auth_support::{AcpErrorSurface, AcpRequestError, AntigravityAuthMethod};
 use crate::list_folders::is_js_space;
+use crate::provider::provider_compatibility::package_version;
 
 pub mod image_mime_types;
 
@@ -77,124 +81,107 @@ pub fn antigravity_appends_system_prompt(initialize_result: &Value) -> bool {
 pub fn antigravity_session_meta(
     initialize_result: &Value,
     system_prompt_append: Option<&str>,
-) -> Option<Value> {
+) -> Option<Map<String, Value>> {
     system_prompt_append
         .filter(|_| antigravity_appends_system_prompt(initialize_result))
-        .map(|append| json!({ "antigravity": { "systemPrompt": { "append": append } } }))
-}
-
-/// `AcpSessionRuntimeOptions["clientInfo"]`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AcpClientInfo {
-    pub name: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<&'static str>,
-    pub version: String,
+        .map(|append| {
+            let extension = json!({ "systemPrompt": { "append": append } });
+            Map::from_iter([("antigravity".to_owned(), extension)])
+        })
 }
 
 /// `antigravityClientInfo`. Older releases offer non-Gemini models only to allowlisted clients such
-/// as Zed. `package_version` is the version in `apps/server/package.json`.
-pub fn antigravity_client_info(version: Option<&str>, package_version: &str) -> AcpClientInfo {
-    if is_at_least(version, OPEN_MODEL_ACCESS_RELEASE) {
-        AcpClientInfo {
-            name: "t3-code",
-            title: Some("Ortres"),
-            version: package_version.to_owned(),
-        }
+/// as Zed.
+pub fn antigravity_client_info(version: Option<&str>) -> AcpClientInfo {
+    let (name, title, version) = if is_at_least(version, OPEN_MODEL_ACCESS_RELEASE) {
+        ("t3-code", Some("Ortres"), package_version())
     } else {
-        AcpClientInfo {
-            name: "zed",
-            title: None,
-            version: "0.0.0".to_owned(),
-        }
+        ("zed", None, "0.0.0")
+    };
+    AcpClientInfo {
+        name: name.to_owned(),
+        title: title.map(str::to_owned),
+        version: version.to_owned(),
     }
 }
 
-/// `AntigravityAcpRuntimeInput`. `Base` is every other `AcpSessionRuntimeOptions` field, which
-/// passes through unread.
-pub struct AntigravityAcpRuntimeInput<Base> {
-    pub base: Base,
+/// `AntigravityAcpRuntimeInput`.
+pub struct AntigravityAcpRuntimeInput {
+    /// The caller's `AcpSessionRuntimeOptions`. `make_antigravity_acp_runtime` replaces the members
+    /// the TypeScript type leaves out, and adds to the client capabilities.
+    pub options: AcpSessionRuntimeOptions,
     pub on_authorization_url: Option<OnAuthorizationUrlFn>,
     /// Serve `fs/read_text_file` from T3 instead of the agent's native reader.
     pub client_file_reads: bool,
-    pub client_capabilities: Map<String, Value>,
     /// The installed version, known before `initialize`; it picks the client name.
     pub runtime_version: Option<String>,
     /// Conversational sessions only; helpers and probes leave the system prompt untouched.
     pub session_system_prompt_append: Option<String>,
     pub auth_method: Option<AntigravityAuthMethod>,
-    pub package_version: String,
 }
 
-/// The agent's stdout.
-pub type AcpStdout = BoxStream<'static, Result<Vec<u8>, AcpErrorSurface>>;
-/// `AcpSessionRuntimeOptions["transformSessionUpdate"]`.
-pub type TransformSessionUpdateFn = Arc<dyn Fn(Value) -> Value + Send + Sync>;
-
-/// `AcpSessionRuntimeOptions["sessionMeta"]`: takes the `InitializeResponse`.
-pub type SessionMetaFn = Arc<dyn Fn(&Value) -> Option<Value> + Send + Sync>;
-
-/// The `AcpSessionRuntimeOptions` Antigravity decides, beside the caller's `base`.
-pub struct AntigravityAcpSessionOptions<Base> {
-    pub base: Base,
-    pub auth_method_id: &'static str,
-    pub authenticate_eagerly: bool,
-    pub resume_method: &'static str,
-    pub cancel_behavior: &'static str,
-    pub client_info: AcpClientInfo,
-    pub session_meta: SessionMetaFn,
-    pub client_capabilities: Value,
-    pub transform_stdout: Box<dyn Fn(AcpStdout) -> AcpStdout + Send + Sync>,
-    pub on_stderr:
-        Arc<dyn Fn(String) -> BoxFuture<'static, Result<(), AcpErrorSurface>> + Send + Sync>,
-    pub transform_session_update: TransformSessionUpdateFn,
+impl From<AcpErrorSurface> for AcpError {
+    fn from(error: AcpErrorSurface) -> Self {
+        match error {
+            AcpErrorSurface::Request(error) => Self {
+                code: error.code,
+                ..Self::invalid_params(error.error_message)
+            },
+            AcpErrorSurface::Transport(error) => {
+                Self::transport(&error.detail, error.detail.clone())
+            }
+            AcpErrorSurface::Other(value) => {
+                let detail = value.to_string();
+                Self::transport(&detail, detail.clone())
+            }
+        }
+    }
 }
 
-/// `makeAntigravityAcpRuntime`. `make_runtime` is `AcpSessionRuntime.layer`.
-pub async fn make_antigravity_acp_runtime<Base, Runtime, Error, Made>(
-    input: AntigravityAcpRuntimeInput<Base>,
-    make_runtime: impl FnOnce(AntigravityAcpSessionOptions<Base>) -> Made,
-) -> Result<Runtime, Error>
-where
-    Made: Future<Output = Result<Runtime, Error>>,
-{
-    let mut client_capabilities = input.client_capabilities;
+/// `makeAntigravityAcpRuntime`. `layer` is `AcpSessionRuntime.layer` with the caller's
+/// `childProcessSpawner`: `acp_session_runtime_layer` of `server_acp_session_runtime`.
+pub async fn make_antigravity_acp_runtime(
+    layer: &AcpSessionRuntimeLayer,
+    input: AntigravityAcpRuntimeInput,
+) -> Result<AcpRuntimeRef, AcpError> {
+    let mut client_capabilities = match input.options.client_capabilities {
+        Some(Value::Object(client_capabilities)) => client_capabilities,
+        _ => Map::new(),
+    };
     // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.
     client_capabilities.insert(
         "fs".to_owned(),
         json!({ "readTextFile": input.client_file_reads, "writeTextFile": false }),
     );
     client_capabilities.insert("terminal".to_owned(), Value::Bool(false));
+    let auth_method_id = input
+        .auth_method
+        .map_or("oauth-personal", AntigravityAuthMethod::as_str);
     let system_prompt_append = input.session_system_prompt_append;
     let stderr = Arc::new(Mutex::new(make_antigravity_stderr_handler(
         input.on_authorization_url.clone(),
     )));
-    make_runtime(AntigravityAcpSessionOptions {
-        base: input.base,
-        auth_method_id: input
-            .auth_method
-            .map_or("oauth-personal", AntigravityAuthMethod::as_str),
-        authenticate_eagerly: true,
-        resume_method: "resume",
-        cancel_behavior: "wait-for-prompt",
-        client_info: antigravity_client_info(
-            input.runtime_version.as_deref(),
-            &input.package_version,
-        ),
-        session_meta: Arc::new(move |initialize_result| {
+    layer(AcpSessionRuntimeOptions {
+        auth_method_id: Some(auth_method_id.to_owned()),
+        authenticate_eagerly: Some(true),
+        resume_method: Some(AcpResumeMethod::Resume),
+        cancel_behavior: Some(AcpCancelBehavior::WaitForPrompt),
+        client_info: antigravity_client_info(input.runtime_version.as_deref()),
+        session_meta: Some(Arc::new(move |initialize_result| {
             antigravity_session_meta(initialize_result, system_prompt_append.as_deref())
-        }),
-        client_capabilities: Value::Object(client_capabilities),
-        transform_stdout: Box::new(make_antigravity_stdout_transform(
+        })),
+        client_capabilities: Some(Value::Object(client_capabilities)),
+        transform_stdout: Some(Arc::new(make_antigravity_stdout_transform(
             input.on_authorization_url,
-        )),
-        on_stderr: Arc::new(move |text| {
+        ))),
+        on_stderr: Some(Arc::new(move |text| {
             let stderr = Arc::clone(&stderr);
-            Box::pin(async move { stderr.lock().await.handle(&text).await })
-        }),
-        transform_session_update: Arc::new(|notification| {
+            Box::pin(async move { Ok(stderr.lock().await.handle(&text).await?) })
+        })),
+        transform_session_update: Some(Arc::new(|notification| {
             normalize_antigravity_session_update(&notification)
-        }),
+        })),
+        ..input.options
     })
     .await
 }
@@ -463,12 +450,13 @@ fn invalid_params(error_message: String) -> AcpErrorSurface {
 mod tests {
     use std::sync::Mutex as StdMutex;
 
-    use futures::StreamExt;
     use pretty_assertions::assert_eq;
 
     use super::*;
 
-    const AUTHORIZATION_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2F&state=test-state";
+    fn object(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
+    }
 
     #[test]
     fn gates_the_system_append_and_the_client_name_by_release() {
@@ -492,12 +480,12 @@ mod tests {
             assert_eq!(antigravity_session_meta(&initialize, None), None);
             assert_eq!(
                 antigravity_session_meta(&initialize, Some("<pull_request_linking/>")),
-                advertised_append.then(|| json!({
+                advertised_append.then(|| object(json!({
                     "antigravity": { "systemPrompt": { "append": "<pull_request_linking/>" } },
-                }))
+                })))
             );
             assert_eq!(
-                antigravity_client_info(version, "1.1.0").name,
+                antigravity_client_info(version).name,
                 if own_name { "t3-code" } else { "zed" }
             );
         }
@@ -861,100 +849,8 @@ mod tests {
         let boolean = [json!({ "category": "thought_level", "type": "boolean" })];
         assert_eq!(antigravity_thinking_config(Some(&boolean)), None);
     }
-
-    fn runtime_input(
-        on_authorization_url: Option<OnAuthorizationUrlFn>,
-    ) -> AntigravityAcpRuntimeInput<&'static str> {
-        AntigravityAcpRuntimeInput {
-            base: "base",
-            on_authorization_url,
-            client_file_reads: true,
-            client_capabilities: json!({ "elicitation": { "form": {} }, "terminal": true })
-                .as_object()
-                .unwrap()
-                .clone(),
-            runtime_version: Some("1.5.1".to_owned()),
-            session_system_prompt_append: Some("append".to_owned()),
-            auth_method: None,
-            package_version: "1.1.0".to_owned(),
-        }
-    }
-
-    #[tokio::test]
-    async fn builds_the_runtime_options() {
-        let urls = Arc::new(StdMutex::new(Vec::new()));
-        let on_authorization_url: OnAuthorizationUrlFn = {
-            let urls = Arc::clone(&urls);
-            Arc::new(move |url| {
-                urls.lock().unwrap().push(url);
-                Box::pin(async { Ok(()) })
-            })
-        };
-        let options = make_antigravity_acp_runtime(
-            runtime_input(Some(on_authorization_url)),
-            |options| async { Ok::<_, AcpErrorSurface>(options) },
-        )
-        .await
-        .unwrap();
-        assert_eq!(options.base, "base");
-        assert_eq!(options.auth_method_id, "oauth-personal");
-        assert!(options.authenticate_eagerly);
-        assert_eq!(options.resume_method, "resume");
-        assert_eq!(options.cancel_behavior, "wait-for-prompt");
-        assert_eq!(
-            serde_json::to_value(&options.client_info).unwrap(),
-            json!({ "name": "t3-code", "title": "Ortres", "version": "1.1.0" })
-        );
-        assert_eq!(
-            options.client_capabilities,
-            json!({
-                "elicitation": { "form": {} },
-                "terminal": false,
-                "fs": { "readTextFile": true, "writeTextFile": false },
-            })
-        );
-        let initialized = json!({
-            "agentCapabilities": { "_meta": { "antigravity": { "systemPrompt": { "append": true } } } },
-        });
-        assert_eq!(
-            (options.session_meta)(&initialized),
-            Some(json!({ "antigravity": { "systemPrompt": { "append": "append" } } }))
-        );
-        assert_eq!(
-            (options.transform_session_update)(json!({
-                "sessionId": "session-1",
-                "update": {
-                    "sessionUpdate": "tool_call",
-                    "toolCallId": "call_t3_send",
-                    "title": "Run mcp_t3-code_send_to_user",
-                    "rawInput": { "message": "Hello", "toolSummary": "Send greeting" },
-                },
-            })),
-            json!({
-                "sessionId": "session-1",
-                "update": {
-                    "sessionUpdate": "tool_call",
-                    "toolCallId": "call_t3_send",
-                    "title": "Run mcp_t3-code_send_to_user",
-                    "rawInput": { "message": "Hello" },
-                },
-            })
-        );
-
-        let prefix = crate::antigravity_auth_support::ANTIGRAVITY_AUTH_STDOUT_PREFIX;
-        let chunk = format!("{prefix}{AUTHORIZATION_URL}\n{{}}\n").into_bytes();
-        let stdout = futures::stream::iter([Ok(chunk)]).boxed();
-        let lines: Vec<_> = (options.transform_stdout)(stdout).collect().await;
-        assert_eq!(lines, [Ok(b"{}\n".to_vec())]);
-        // One link split over two chunks reaches the same handler.
-        let (first, second) = AUTHORIZATION_URL.split_at(20);
-        (options.on_stderr)(format!("{prefix}{first}"))
-            .await
-            .unwrap();
-        (options.on_stderr)(format!("{second}\n")).await.unwrap();
-        assert_eq!(
-            *urls.lock().unwrap(),
-            [AUTHORIZATION_URL, AUTHORIZATION_URL]
-        );
-    }
 }
+
+#[cfg(test)]
+#[path = "runtime_tests.rs"]
+mod runtime_tests;

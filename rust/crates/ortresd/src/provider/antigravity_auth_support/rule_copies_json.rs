@@ -763,12 +763,14 @@ impl StdoutLines {
     }
 }
 
-/// `makeAntigravityStdoutTransform`: takes the sign-in links out of the agent's stdout.
-pub fn make_antigravity_stdout_transform<S>(
+/// `makeAntigravityStdoutTransform`: takes the sign-in links out of the agent's stdout. An error of
+/// `stdout` itself passes through unchanged.
+pub fn make_antigravity_stdout_transform<S, E>(
     on_authorization_url: Option<OnAuthorizationUrlFn>,
-) -> impl Fn(S) -> BoxStream<'static, Result<Vec<u8>, AcpErrorSurface>>
+) -> impl Fn(S) -> BoxStream<'static, Result<Vec<u8>, E>>
 where
-    S: Stream<Item = Result<Vec<u8>, AcpErrorSurface>> + Send + Unpin + 'static,
+    S: Stream<Item = Result<Vec<u8>, E>> + Send + Unpin + 'static,
+    E: From<AcpErrorSurface> + Send + 'static,
 {
     move |stdout| {
         let on_authorization_url = on_authorization_url.clone();
