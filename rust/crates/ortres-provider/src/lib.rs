@@ -97,11 +97,18 @@ pub mod provider_acp_registry {
     pub mod server_omp_acp;
     pub mod server_probe;
     pub mod server_text_generation;
+    pub mod server_adapter {
+        pub mod acp_registry_adapter;
+    }
+    pub mod server_kilo_compaction;
+    pub mod server_kilo_context_limits;
 }
 pub mod provider_adapter_input;
 pub mod provider_core;
 pub mod provider_cursor {
     //! Ports of `packages/provider-cursor/src/server/` small files.
+    pub mod client;
+    pub mod server;
     pub mod server_account_cache;
     pub mod server_adapter;
     pub mod server_api_key;
@@ -117,14 +124,17 @@ pub mod provider_cursor {
     pub mod server_cursor_sdk;
     #[path = "server_cursor_usage_accounts.rs"]
     pub mod server_cursor_usage_accounts;
+    pub mod server_driver;
     #[path = "server_sdk.rs"]
     pub mod server_sdk;
     pub mod server_skills;
+    pub mod server_status;
     pub mod server_text_generation;
     #[path = "server_transport_failure.rs"]
     pub mod server_transport_failure;
     pub mod server_usage_limits;
     pub mod server_workspace_mcp_servers;
+    pub mod settings;
 }
 pub mod provider_failure;
 pub mod provider_failure_text;
@@ -143,21 +153,35 @@ pub mod provider_fx {
     pub mod settings;
 }
 pub mod provider_grok {
+    pub mod client;
+    pub mod server;
     #[path = "server_acp_support.rs"]
     pub mod server_acp_support;
+    pub mod server_driver;
     pub mod server_probe_environment;
     pub mod server_skills;
     pub mod server_status;
     pub mod server_text_generation;
     pub mod server_usage_limits;
+    pub mod server_xai_acp_extension;
+    pub mod settings;
+    pub mod server_adapter {
+        pub mod grok_adapter;
+        pub mod make_grok_acp_adapter_flavor;
+    }
 }
 pub mod provider_muse {
+    pub mod host_test_support;
+    pub mod server;
     pub mod server_adapter;
+    pub mod server_driver;
     pub mod server_maintenance;
     pub mod server_muse_usage_home;
+    pub mod server_status;
     pub mod server_text_generation;
     pub mod server_usage;
     pub mod server_usage_limits;
+    pub mod settings;
 }
 pub mod provider_omp {
     pub mod client;

@@ -292,7 +292,10 @@ impl AcpSession {
         };
         let (sender, mut result) = tokio::sync::oneshot::channel();
         with_runtime_startup(Box::pin(async move {
-            let _ = sender.send(startup.await);
+            let started = startup.await;
+            let succeeded = started.is_ok();
+            let _ = sender.send(started);
+            succeeded
         }))
         .await;
         result.try_recv().unwrap_or_else(|_| {
@@ -946,7 +949,7 @@ impl AcpSession {
         }
         if text(models, "currentModelId") != Some(&requested) {
             self.live_runtime()?
-                .set_session_model(&requested)
+                .set_session_model(&requested, None)
                 .await
                 .map_err(rejected_model)?;
         }
@@ -1623,7 +1626,11 @@ mod tests {
     #[tokio::test]
     async fn runs_the_startup_inside_the_flavors_wrapper() {
         let (test, factory) = open_with(|flavor| {
-            flavor.with_runtime_startup = Some(Arc::new(|startup| startup));
+            flavor.with_runtime_startup = Some(Arc::new(|startup| {
+                Box::pin(async move {
+                    assert!(startup.await);
+                })
+            }));
         })
         .await;
         factory.add(Ok(started("root")));

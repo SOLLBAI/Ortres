@@ -24,6 +24,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use ortres_shared::js_text::js_trim;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -150,29 +151,40 @@ pub fn compatible_distribution(
     })
 }
 
-/// `CLINE_THINKING_LEVELS` + `isClineAcpRegistryAgent` (from the cline part of this file).
-pub const CLINE_THINKING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+/// `CLINE_THINKING_LEVELS` of `packages/contracts/src/acpRegistry.ts`: the levels Cline accepts as
+/// `--thinking`.
+pub const CLINE_THINKING_LEVELS: [&str; 5] = ["none", "low", "medium", "high", "xhigh"];
 
+/// `isClineAcpRegistryAgent` of `packages/contracts/src/acpRegistry.ts`.
 pub fn is_cline_acp_registry_agent(input: &ClineAgentInput) -> bool {
-    // Implemented by later parts in the TS file; the shape this slice checks:
-    // the `cline` agent id with a cline-named command.
-    let command_name = input
-        .command
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(input.command)
-        .to_lowercase();
-    input.agent_id == "cline"
-        && (command_name == "cline"
-            || command_name == "cline.exe"
-            || command_name == "cline.cmd"
-            || command_name == "cline.bat")
+    let names_cline = |text: &str| text.to_ascii_lowercase().contains("cline");
+    let is_cline_executable = |path: &str| {
+        let executable = js_trim(path).rsplit(['/', '\\']).next().unwrap_or_default();
+        matches!(
+            executable.to_ascii_lowercase().as_str(),
+            "cline" | "cline.cmd" | "cline.bat" | "cline.ps1" | "cline.exe"
+        )
+    };
+    if names_cline(input.agent_id) || is_cline_executable(input.command) {
+        return true;
+    }
+    // When the command is a runtime such as node, its first non-flag argument is the script.
+    let script = input.args.iter().find(|arg| !arg.starts_with('-'));
+    if script.is_some_and(|script| {
+        let path = script.replace('\\', "/").to_ascii_lowercase();
+        is_cline_executable(script) || path.contains("/node_modules/cline/")
+    }) {
+        return true;
+    }
+    names_cline(input.display_name)
 }
 
+#[derive(Default)]
 pub struct ClineAgentInput<'a> {
     pub agent_id: &'a str,
     pub command: &'a str,
     pub args: &'a [String],
+    pub display_name: &'a str,
 }
 
 /// `withClineThinking` (lines 2021–2032).
@@ -188,6 +200,7 @@ pub fn with_cline_thinking(
             agent_id,
             command,
             args,
+            display_name: "",
         })
     {
         let mut next = args.to_vec();
@@ -847,9 +860,54 @@ mod tests {
             ["acp"]
         );
         assert_eq!(
-            with_cline_thinking(&["acp".to_string()], "cline", "other-tool", "high"),
-            ["acp"]
+            with_cline_thinking(&["acp".to_string()], "cline", "other-tool", "none"),
+            ["acp", "--thinking", "none"]
         );
+    }
+
+    // packages/contracts/src/acpRegistry.test.ts:49 "recognizes Cline by registry id, executable,
+    // then display name" and :68 "recognizes a local Cline launched through node"
+    #[test]
+    fn recognizes_cline_by_id_executable_script_then_display_name() {
+        let is_cline = |agent_id, command, args: &[&str], display_name| {
+            let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+            is_cline_acp_registry_agent(&ClineAgentInput {
+                agent_id,
+                command,
+                args: &args,
+                display_name,
+            })
+        };
+        assert!(is_cline("cline", "", &[], ""));
+        assert!(is_cline("custom-agent", "/opt/cline", &[], ""));
+        assert!(is_cline("custom-agent", r"C:\tools\cline.cmd", &[], ""));
+        assert!(!is_cline(
+            "custom-agent",
+            r"C:\tools\cline-helper.exe",
+            &[],
+            ""
+        ));
+        assert!(is_cline("", "", &[], "My Cline"));
+        assert!(!is_cline("devin", "", &[], "Devin"));
+        assert!(is_cline(
+            "",
+            r"C:\Program Files\nodejs\node.EXE",
+            &[
+                r"C:\Users\me\AppData\Roaming\npm\node_modules\cline\bin\cline",
+                "--acp"
+            ],
+            "",
+        ));
+        assert!(!is_cline(
+            "",
+            "/usr/bin/node",
+            &[
+                "--no-warnings",
+                "/opt/tools/other-agent/bin/agent.js",
+                "--acp"
+            ],
+            "",
+        ));
     }
 
     #[tokio::test]

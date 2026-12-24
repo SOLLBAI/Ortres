@@ -195,8 +195,9 @@ pub struct AcpAdapterV2Flavor<Runtime, Pool = ()> {
     >,
     pub on_url_elicitation: Option<AcpTask<AcpUrlElicitation, bool>>,
     pub extract_elicitation_form: Option<AcpRead<Value, Option<AcpExtractedElicitationForm>>>,
-    /// Wraps the startup effect; the caller passes its result out through a channel.
-    pub with_runtime_startup: Option<AcpTask<BoxFuture<'static, ()>, ()>>,
+    /// Wraps the startup effect, which resolves to whether the runtime started; the caller passes
+    /// its result out through a channel.
+    pub with_runtime_startup: Option<AcpTask<BoxFuture<'static, bool>, ()>>,
     pub supports_multiple_sessions_per_process: bool,
     /// On unless `Some(false)`.
     pub shared_process_needs_distinct_directories: Option<bool>,

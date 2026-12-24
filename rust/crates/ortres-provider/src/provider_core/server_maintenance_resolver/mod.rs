@@ -196,6 +196,9 @@ pub struct ProviderMaintenanceCommandAction {
     pub lock_key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<HashMap<String, String>>,
+    /// See `server_maintenance::ProviderMaintenanceCommandAction::unset_env`.
+    #[serde(rename = "unsetEnv", default, skip_serializing_if = "Vec::is_empty")]
+    pub unset_env: Vec<String>,
 }
 
 /// `ProviderMaintenanceCapabilities` (fields this part returns).
@@ -264,6 +267,7 @@ pub fn make_provider_maintenance_capabilities(
                 args: input.update_args.clone(),
                 lock_key: lock_key.to_string(),
                 env: input.env.clone(),
+                unset_env: Vec::new(),
             })
         }
         _ => None,
@@ -327,6 +331,7 @@ pub fn make_targeted_provider_update_action(
         args,
         lock_key: update.lock_key.clone(),
         env: update.env.clone(),
+        unset_env: update.unset_env.clone(),
     })
 }
 

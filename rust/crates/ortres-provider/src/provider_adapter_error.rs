@@ -33,6 +33,9 @@ pub enum ProviderAdapterV2Error {
         provider_session_id: String,
         #[serde(skip_serializing_if = "skip_none")]
         requires_sign_in: Option<bool>,
+        /// The refusal that stopped the open, as its fields and `message`.
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
     },
 
     #[serde(rename = "ProviderAdapterCloseSessionError")]
@@ -403,6 +406,7 @@ mod tests {
                     driver: "claude".into(),
                     provider_session_id: "s-1".into(),
                     requires_sign_in: Some(true),
+                    cause: None,
                 },
                 "Failed to open claude provider session s-1.",
             ),

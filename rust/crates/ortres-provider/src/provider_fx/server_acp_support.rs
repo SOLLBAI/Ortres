@@ -383,8 +383,15 @@ impl AcpRuntime for FxSessionModeRuntime {
         )
         .boxed()
     }
-    fn set_session_model(&self, model_id: &str) -> BoxFuture<'static, Result<Value, AcpError>> {
-        self.runtime.set_session_model(model_id)
+    fn set_session_model(
+        &self,
+        model_id: &str,
+        meta: Option<Value>,
+    ) -> BoxFuture<'static, Result<Value, AcpError>> {
+        self.runtime.set_session_model(model_id, meta)
+    }
+    fn set_model(&self, model: &str) -> BoxFuture<'static, Result<(), AcpError>> {
+        self.runtime.set_model(model)
     }
     fn set_config_option(
         &self,

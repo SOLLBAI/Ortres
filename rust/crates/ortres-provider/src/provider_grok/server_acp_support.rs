@@ -1,15 +1,21 @@
 #![allow(dead_code)]
 //! Port of `packages/provider-grok/src/server/acpSupport.ts`.
-//!
-//! The full ACP session runtime, process ownership, spawn input, and base model
-//! resolution wait on unported dependencies and are listed in NOT DONE.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use futures::FutureExt;
+use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
+use super::server_xai_acp_extension::make_xai_prompt_completion_runtime;
 use crate::acp_session_config::js_trim;
+use crate::provider_acp::server_adapter::acp_runtime::AcpRuntimeRef;
+use crate::provider_acp::server_adapter::acp_session_runtime_options::{
+    AcpSessionRuntimeLayer, AcpSessionRuntimeOptions,
+};
+use crate::provider_acp_registry::server_acp_registry_support::with_cline_thinking::AcpSpawnInput;
+use crate::server_acp_session_router::AcpError;
 
 pub const GROK_API_KEY_ENV: &str = "XAI_API_KEY";
 pub const GROK_OAUTH2_REFERRER_ENV: &str = "GROK_OAUTH2_REFERRER";
@@ -33,6 +39,33 @@ pub fn grok_acp_spawn_args(runtime_mode: Option<&str>) -> &'static [&'static str
         Some("auto") => &["--permission-mode", "auto", "agent", "stdio"],
         Some("full-access") => &["agent", "--always-approve", "stdio"],
         Some(_) => &["--permission-mode", "default", "agent", "stdio"],
+    }
+}
+
+/// `buildGrokAcpSpawnInput`.
+fn build_grok_acp_spawn_input(
+    binary_path: &str,
+    cwd: &str,
+    mut environment: HashMap<String, String>,
+    runtime_mode: Option<&str>,
+) -> AcpSpawnInput {
+    environment.insert(
+        GROK_OAUTH2_REFERRER_ENV.to_owned(),
+        T3_CODE_OAUTH_REFERRER.to_owned(),
+    );
+    AcpSpawnInput {
+        command: if binary_path.is_empty() {
+            "grok".to_owned()
+        } else {
+            binary_path.to_owned()
+        },
+        args: grok_acp_spawn_args(runtime_mode)
+            .iter()
+            .map(|arg| (*arg).to_owned())
+            .collect(),
+        cwd: cwd.to_owned(),
+        env: environment,
+        shell: None,
     }
 }
 
@@ -93,6 +126,47 @@ pub fn grok_approval_options(request: &Value) -> Vec<Value> {
         result.push(json!({ "decision": "accept", "label": "Approve" }));
     }
     result
+}
+
+/// What `makeGrokAcpRuntime` takes besides the shared runtime options.
+pub struct GrokAcpLaunch<'a> {
+    pub binary_path: &'a str,
+    pub environment: HashMap<String, String>,
+    pub cwd: &'a str,
+    pub runtime_mode: Option<&'a str>,
+    /// `process.platform`.
+    pub platform: &'a str,
+}
+
+/// `makeGrokAcpRuntime`; `make_options` gets the launch.
+pub fn make_grok_acp_runtime(
+    layer: &AcpSessionRuntimeLayer,
+    launch: GrokAcpLaunch<'_>,
+    make_options: impl FnOnce(AcpSpawnInput) -> AcpSessionRuntimeOptions,
+) -> BoxFuture<'static, Result<AcpRuntimeRef, AcpError>> {
+    let auth_method_id = resolve_grok_auth_method_id(Some(&launch.environment));
+    let spawn = build_grok_acp_spawn_input(
+        launch.binary_path,
+        launch.cwd,
+        launch.environment,
+        launch.runtime_mode,
+    );
+    let options = make_options(spawn);
+    let mut cancel_meta = options.cancel_meta.clone().unwrap_or_else(|| json!({}));
+    cancel_meta["cancelTrigger"] = GROK_ACP_CANCEL_META["cancelTrigger"].clone();
+    let runtime = layer(AcpSessionRuntimeOptions {
+        auth_method_id: Some(auth_method_id.to_owned()),
+        cancel_meta: Some(cancel_meta),
+        initialize_meta: Some(GROK_ACP_INITIALIZE_META.clone()),
+        // Grok's session/load can stay unanswered after replay finishes.
+        session_load_replay_idle_readiness: Some(true),
+        // macOS lacks a stable libproc identity provider for Grok's nested detached tool groups.
+        own_descendant_process_groups: Some(launch.platform == "linux"),
+        own_detached_process_group: Some(true),
+        process_group_platform: Some(launch.platform.to_owned()),
+        ..options
+    });
+    async move { Ok(make_xai_prompt_completion_runtime(runtime.await?).await) }.boxed()
 }
 
 // This product name is not an ACP model ID; it selects the current session model.
@@ -203,11 +277,112 @@ where
     Ok(Some(target_model_id.to_owned()))
 }
 
+/// `applyGrokAcpModelSelection` for a `setSessionModel` that is a future.
+pub async fn select_grok_acp_model<F, Sent, E>(
+    set_session_model: F,
+    current_model_id: Option<&str>,
+    requested_model_id: Option<&str>,
+    requested_reasoning_effort: Option<&str>,
+) -> Result<Option<String>, E>
+where
+    F: FnOnce(String, Option<Value>) -> Sent,
+    Sent: Future<Output = Result<(), E>>,
+{
+    #[derive(Default)]
+    struct Write(Option<(String, Option<Value>)>);
+
+    impl AcpSessionRuntime for Write {
+        type Error = std::convert::Infallible;
+
+        fn set_session_model(
+            &mut self,
+            model_id: &str,
+            meta: Option<Value>,
+        ) -> Result<Value, Self::Error> {
+            self.0 = Some((model_id.to_owned(), meta));
+            Ok(json!({}))
+        }
+    }
+
+    let mut write = Write::default();
+    let Ok(applied) = apply_grok_acp_model_selection(
+        &mut write,
+        current_model_id,
+        None,
+        requested_model_id,
+        requested_reasoning_effort,
+        |cause| cause,
+    );
+    if let Some((model_id, meta)) = write.0 {
+        set_session_model(model_id, meta).await?;
+    }
+    Ok(applied)
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
-    use serde_json::json;
+    use crate::provider_acp::server_adapter::acp_session_test_support::RecordingRuntime as RecordingAcpRuntime;
+    use crate::provider_acp::server_adapter::acp_wire_test_support::wire_input;
+
+    #[tokio::test]
+    async fn launches_grok_with_its_sign_in_and_process_ownership() {
+        for (binary_path, command, key, method, platform, descendants) in [
+            ("", "grok", " ", "cached_token", "darwin", false),
+            (
+                "/opt/grok",
+                "/opt/grok",
+                "key",
+                "xai.api_key",
+                "linux",
+                true,
+            ),
+        ] {
+            let launched = Arc::new(Mutex::new(None));
+            let seen = Arc::clone(&launched);
+            let layer: AcpSessionRuntimeLayer = Arc::new(move |options| {
+                *seen.lock().unwrap() = Some(options);
+                let runtime: AcpRuntimeRef = Arc::new(RecordingAcpRuntime::default());
+                std::future::ready(Ok(runtime)).boxed()
+            });
+            let launch = GrokAcpLaunch {
+                binary_path,
+                environment: HashMap::from([(GROK_API_KEY_ENV.to_owned(), key.to_owned())]),
+                cwd: "/work",
+                runtime_mode: Some("auto"),
+                platform,
+            };
+            make_grok_acp_runtime(&layer, launch, |spawn| AcpSessionRuntimeOptions {
+                cancel_meta: Some(json!({ "kept": true })),
+                ..AcpSessionRuntimeOptions::from_adapter_input(wire_input(), spawn)
+            })
+            .await
+            .unwrap();
+            let options = launched.lock().unwrap().take().unwrap();
+            assert_eq!(options.spawn.command, command);
+            assert_eq!(
+                options.spawn.args,
+                ["--permission-mode", "auto", "agent", "stdio"]
+            );
+            assert_eq!(options.spawn.env["GROK_OAUTH2_REFERRER"], "t3code");
+            assert_eq!(options.auth_method_id.as_deref(), Some(method));
+            assert_eq!(
+                options.cancel_meta,
+                Some(json!({ "kept": true, "cancelTrigger": "ctrl_c" }))
+            );
+            assert_eq!(
+                options.initialize_meta,
+                Some(json!({ "clientType": "extension" }))
+            );
+            assert_eq!(options.session_load_replay_idle_readiness, Some(true));
+            assert_eq!(options.own_detached_process_group, Some(true));
+            assert_eq!(options.own_descendant_process_groups, Some(descendants));
+            assert_eq!(options.process_group_platform.as_deref(), Some(platform));
+        }
+    }
 
     struct RecordingRuntime {
         calls: Vec<(String, Option<Value>)>,

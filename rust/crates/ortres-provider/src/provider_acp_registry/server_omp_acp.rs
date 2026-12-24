@@ -80,7 +80,10 @@ fn is_question_id(id: &str) -> bool {
 /// `extractOmpElicitationForm` — returns `(questions, respond)`.
 pub fn extract_omp_elicitation_form(
     request: &Value,
-) -> Option<(Vec<Value>, Box<dyn Fn(&Map<String, Value>) -> Value>)> {
+) -> Option<(
+    Vec<Value>,
+    Box<dyn Fn(&Map<String, Value>) -> Value + Send + Sync>,
+)> {
     let request = request.as_object()?;
     if request.get("mode").and_then(Value::as_str) != Some("form") {
         return None;

@@ -633,6 +633,7 @@ async fn pins_npm_updates_to_the_owning_global_prefix_and_the_providers_path() {
             ]),
             lock_key: format!("npm-global:{}", normalize_command_path(&root)),
             env: Some(provider_env),
+            unset_env: Vec::new(),
         }
     );
     assert_eq!(resolved.capabilities.latest_version, Some(None));
@@ -1300,6 +1301,7 @@ fn native_action(path: &str) -> Action {
         args: strings(&["update"]),
         lock_key: "nativePackageTool-native".to_string(),
         env: None,
+        unset_env: Vec::new(),
     }
 }
 

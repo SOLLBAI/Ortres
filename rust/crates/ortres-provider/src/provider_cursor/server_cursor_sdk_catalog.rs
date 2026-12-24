@@ -2,18 +2,16 @@
 
 //! The Cursor SDK catalog, ported from
 //! `packages/provider-cursor/src/server/CursorSdkCatalog.ts`.
-//!
-//! NOT DONE: `makeLiveProbes` and `layer`. The live probes need an HTTP client and
-//! `ortres-provider` has none; adding a dependency is outside this file's allowed
-//! changes. The error mapping its inner `request` helper performs for a non-2xx
-//! response is ported as `error_from_response`, and `layerTest` is ported as
-//! `layer_test` (it needs no HTTP client).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use futures::FutureExt;
+use futures::future::{BoxFuture, WeakShared};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// `CursorSdkCatalogSnapshot`.
@@ -61,15 +59,42 @@ impl std::fmt::Display for CursorSdkCatalogError {
 
 impl std::error::Error for CursorSdkCatalogError {}
 
+/// `Schema.optionalKey`: the key may be missing, but its value is not `null`.
+fn optional_key<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
 /// `CatalogUser` (the `/v1/me` response schema).
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogUser {
     pub api_key_name: String,
     pub created_at: String,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub user_id: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub user_email: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub user_first_name: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub user_last_name: Option<String>,
 }
 
@@ -85,6 +110,11 @@ pub struct ModelParameterValue {
 #[serde(rename_all = "camelCase")]
 pub struct CatalogModelParameterValue {
     pub value: String,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub display_name: Option<String>,
 }
 
@@ -93,6 +123,11 @@ pub struct CatalogModelParameterValue {
 #[serde(rename_all = "camelCase")]
 pub struct CatalogModelParameter {
     pub id: String,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub display_name: Option<String>,
     pub values: Vec<CatalogModelParameterValue>,
 }
@@ -103,8 +138,23 @@ pub struct CatalogModelParameter {
 pub struct CatalogModelVariant {
     pub params: Vec<ModelParameterValue>,
     pub display_name: String,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub description: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub is_default: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub is_max_mode: Option<bool>,
 }
 
@@ -114,9 +164,29 @@ pub struct CatalogModelVariant {
 pub struct CatalogModel {
     pub id: String,
     pub display_name: String,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub description: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub aliases: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub parameters: Option<Vec<CatalogModelParameter>>,
+    #[serde(
+        default,
+        deserialize_with = "optional_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub variants: Option<Vec<CatalogModelVariant>>,
 }
 
@@ -172,458 +242,630 @@ pub fn is_catalog_error(_error: &CursorSdkCatalogError) -> bool {
 /// The error the `request` helper inside `makeLiveProbes` builds for a non-2xx response:
 /// the envelope wins over the bare error shape, and the cause falls back to
 /// `Cursor <path> returned HTTP <status>.`.
-fn error_from_response(status: i64, path: &str, body: &Value) -> CursorSdkCatalogError {
-    let parsed = decode_api_error_envelope(body)
+fn error_from_response(status: u16, path: &str, body: &Value) -> CursorSdkCatalogError {
+    let error = decode_api_error_envelope(body)
         .map(|envelope| envelope.error)
-        .or_else(|| decode_api_error(body));
-    let (code, message) = match &parsed {
-        Some(error) => (error.code.clone(), error.message.clone()),
-        None => (None, None),
-    };
+        .or_else(|| decode_api_error(body))
+        .unwrap_or(ApiError {
+            code: None,
+            message: None,
+        });
     CursorSdkCatalogError {
         authentication_failure: status == 401,
-        status: Some(status),
-        code,
-        cause: message.unwrap_or_else(|| format!("Cursor {path} returned HTTP {status}.")),
+        status: Some(i64::from(status)),
+        code: error.code,
+        cause: error
+            .message
+            .unwrap_or_else(|| format!("Cursor {path} returned HTTP {status}.")),
     }
 }
 
-type CatalogUserProbe =
-    Arc<dyn Fn(&str) -> Result<CatalogUser, CursorSdkCatalogError> + Send + Sync>;
-type CatalogModelsProbe =
-    Arc<dyn Fn(&str) -> Result<Vec<CatalogModel>, CursorSdkCatalogError> + Send + Sync>;
+/// A failed request or an unreadable answer. The address stays out: a configured one can carry a
+/// password.
+fn error_from_request(error: reqwest::Error) -> CursorSdkCatalogError {
+    let error = error.without_url();
+    let causes = std::iter::successors(Some(&error as &dyn std::error::Error), |error| {
+        error.source()
+    });
+    let causes: Vec<String> = causes.map(ToString::to_string).collect();
+    CursorSdkCatalogError {
+        authentication_failure: false,
+        status: None,
+        code: None,
+        cause: causes.join(": "),
+    }
+}
 
-/// `CursorSdkCatalogProbes`.
+type CatalogResult<T> = Result<T, CursorSdkCatalogError>;
+type CatalogProbe<T> = Arc<dyn Fn(String) -> BoxFuture<'static, CatalogResult<T>> + Send + Sync>;
+
+/// `CursorSdkCatalogProbes`. Both take an API key.
 #[derive(Clone)]
 pub struct CursorSdkCatalogProbes {
-    pub read_user: CatalogUserProbe,
-    pub read_models: CatalogModelsProbe,
+    pub read_user: CatalogProbe<CatalogUser>,
+    pub read_models: CatalogProbe<Vec<CatalogModel>>,
+}
+
+/// Catalog discovery uses public HTTP routes so signed-in startup does not initialize the agent
+/// runtime.
+#[derive(Clone)]
+struct LiveProbes {
+    client: reqwest::Client,
+    base_url: String,
+}
+
+impl LiveProbes {
+    async fn request<T: DeserializeOwned>(&self, api_key: &str, path: &str) -> CatalogResult<T> {
+        let answered = async {
+            let response = self
+                .client
+                .get(format!("{}{path}", self.base_url))
+                .bearer_auth(api_key)
+                .send()
+                .await
+                .map_err(error_from_request)?;
+            let status = response.status();
+            if !status.is_success() {
+                let body = response.json().await.unwrap_or_default();
+                return Err(error_from_response(status.as_u16(), path, &body));
+            }
+            response.json().await.map_err(error_from_request)
+        };
+        // The cause is logged, and an answer could repeat the key it refused.
+        answered.await.map_err(|error| CursorSdkCatalogError {
+            cause: if api_key.is_empty() {
+                error.cause
+            } else {
+                error.cause.replace(api_key, "[redacted]")
+            },
+            ..error
+        })
+    }
+}
+
+/// `baseUrl`. `environment` is the one `Config.String` reads.
+fn base_url(environment: &HashMap<String, String>) -> String {
+    let base_url = environment
+        .get("CURSOR_BACKEND_URL")
+        .map_or("https://api.cursor.com", String::as_str);
+    base_url.strip_suffix('/').unwrap_or(base_url).to_owned()
+}
+
+/// `makeLiveProbes`.
+fn make_live_probes(
+    client: reqwest::Client,
+    environment: &HashMap<String, String>,
+) -> CursorSdkCatalogProbes {
+    let probes = LiveProbes {
+        client,
+        base_url: base_url(environment),
+    };
+    let models = probes.clone();
+    CursorSdkCatalogProbes {
+        read_user: Arc::new(move |api_key| {
+            let probes = probes.clone();
+            async move { probes.request(&api_key, "/v1/me").await }.boxed()
+        }),
+        read_models: Arc::new(move |api_key| {
+            let probes = models.clone();
+            async move {
+                let body: CatalogModels = probes.request(&api_key, "/v1/models").await?;
+                Ok(body.items)
+            }
+            .boxed()
+        }),
+    }
 }
 
 const MODEL_CACHE_CAPACITY: usize = 32;
 const MODEL_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 
-type ModelCache = Arc<Mutex<HashMap<String, (Instant, Vec<CatalogModel>)>>>;
+type ModelLookup = BoxFuture<'static, CatalogResult<Vec<CatalogModel>>>;
 
-#[derive(Clone)]
-enum CursorSdkCatalogInner {
-    Probes {
-        probes: CursorSdkCatalogProbes,
-        cache: ModelCache,
-    },
-    ReadOverride(fn(&str) -> Result<CursorSdkCatalogSnapshot, CursorSdkCatalogError>),
+enum ModelEntry {
+    /// The lookup its readers share. It ends with the last of them, so it is only held weakly.
+    Pending(WeakShared<ModelLookup>),
+    Listed(Vec<CatalogModel>, Instant),
 }
+
+/// `modelCache`, a `Cache.makeWith`: the entries by API key, the least recently read one first.
+struct ModelCache {
+    read_models: CatalogProbe<Vec<CatalogModel>>,
+    time_to_live: Duration,
+    entries: Mutex<Vec<(String, u64, ModelEntry)>>,
+    next_id: AtomicU64,
+}
+
+impl ModelCache {
+    fn new(read_models: CatalogProbe<Vec<CatalogModel>>, time_to_live: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            read_models,
+            time_to_live,
+            entries: Mutex::default(),
+            next_id: AtomicU64::new(0),
+        })
+    }
+
+    fn entries(&self) -> MutexGuard<'_, Vec<(String, u64, ModelEntry)>> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `Cache.get`.
+    fn get(self: &Arc<Self>, api_key: String) -> ModelLookup {
+        let mut entries = self.entries();
+        if let Some(index) = entries.iter().position(|(key, ..)| *key == api_key) {
+            let entry = entries.remove(index);
+            let found = match &entry.2 {
+                ModelEntry::Pending(lookup) => lookup.upgrade().map(FutureExt::boxed),
+                ModelEntry::Listed(models, expires_at) => (Instant::now() < *expires_at)
+                    .then(|| std::future::ready(Ok(models.clone())).boxed()),
+            };
+            if let Some(found) = found {
+                entries.push(entry);
+                return found;
+            }
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (cache, key) = (Arc::clone(self), api_key.clone());
+        let lookup = async move {
+            let result = (cache.read_models)(key).await;
+            cache.settle(id, &result);
+            result
+        }
+        .boxed()
+        .shared();
+        if let Some(pending) = lookup.downgrade() {
+            entries.push((api_key, id, ModelEntry::Pending(pending)));
+        }
+        if entries.len() > MODEL_CACHE_CAPACITY {
+            entries.remove(0);
+        }
+        lookup.boxed()
+    }
+
+    /// Keeps the models of a lookup that found any; a later read asks again after another end.
+    fn settle(&self, id: u64, result: &CatalogResult<Vec<CatalogModel>>) {
+        let mut entries = self.entries();
+        let Some(index) = entries.iter().position(|(_, entry, _)| *entry == id) else {
+            return;
+        };
+        match result {
+            Ok(models) if !models.is_empty() => {
+                let expires_at = Instant::now() + self.time_to_live;
+                entries[index].2 = ModelEntry::Listed(models.clone(), expires_at);
+            }
+            _ => {
+                entries.remove(index);
+            }
+        }
+    }
+}
+
+/// `CursorSdkCatalog.read`, for an API key.
+pub type ReadCursorSdkCatalog = CatalogProbe<CursorSdkCatalogSnapshot>;
 
 /// `CursorSdkCatalog`.
 #[derive(Clone)]
 pub struct CursorSdkCatalog {
-    inner: CursorSdkCatalogInner,
-}
-
-impl CursorSdkCatalog {
-    /// `CursorSdkCatalog.read`.
-    pub fn read(&self, api_key: &str) -> Result<CursorSdkCatalogSnapshot, CursorSdkCatalogError> {
-        match &self.inner {
-            CursorSdkCatalogInner::ReadOverride(read) => read(api_key),
-            CursorSdkCatalogInner::Probes { probes, cache } => {
-                // Enterprise teams can block account labels while model discovery still works.
-                let user_result = (probes.read_user)(api_key);
-                let models = models_cached(cache, probes, api_key)?;
-                let user = match user_result {
-                    Ok(user) => Some(user),
-                    Err(error) if error.account_blocked() => None,
-                    Err(error) => return Err(error),
-                };
-                Ok(CursorSdkCatalogSnapshot { user, models })
-            }
-        }
-    }
-}
-
-fn models_cached(
-    cache: &ModelCache,
-    probes: &CursorSdkCatalogProbes,
-    api_key: &str,
-) -> Result<Vec<CatalogModel>, CursorSdkCatalogError> {
-    // The cache lock is held across the probe call so concurrent first discovery for
-    // the same key shares one request, like `Cache.makeWith` in the TS port.
-    let mut cache = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((at, models)) = cache.get(api_key) {
-        if at.elapsed() < MODEL_CACHE_TTL {
-            return Ok(models.clone());
-        }
-        cache.remove(api_key);
-    }
-    let models = (probes.read_models)(api_key)?;
-    if !models.is_empty() {
-        if cache.len() >= MODEL_CACHE_CAPACITY
-            && !cache.contains_key(api_key)
-            && let Some(oldest) = cache
-                .iter()
-                .min_by_key(|(_, (at, _))| *at)
-                .map(|(key, _)| key.clone())
-        {
-            cache.remove(&oldest);
-        }
-        cache.insert(api_key.to_string(), (Instant::now(), models.clone()));
-    }
-    Ok(models)
+    pub read: ReadCursorSdkCatalog,
 }
 
 /// `makeCursorSdkCatalog`.
 pub fn make_cursor_sdk_catalog(probes: CursorSdkCatalogProbes) -> CursorSdkCatalog {
+    let read_user = probes.read_user;
+    let model_cache = ModelCache::new(probes.read_models, MODEL_CACHE_TTL);
     CursorSdkCatalog {
-        inner: CursorSdkCatalogInner::Probes {
-            probes,
-            cache: Arc::new(Mutex::new(HashMap::new())),
-        },
+        read: Arc::new(move |api_key| {
+            let (read_user, model_cache) = (Arc::clone(&read_user), Arc::clone(&model_cache));
+            async move {
+                // Enterprise teams can block account labels while model discovery still works.
+                let user = read_user(api_key.clone()).map(|user| match user {
+                    Ok(user) => Ok(Some(user)),
+                    Err(error) if error.account_blocked() => Ok(None),
+                    Err(error) => Err(error),
+                });
+                let (user, models) = futures::try_join!(user, model_cache.get(api_key))?;
+                Ok(CursorSdkCatalogSnapshot { user, models })
+            }
+            .boxed()
+        }),
     }
 }
 
+/// `layer`. `client` is its `HttpClient`; `environment` is the server's own.
+pub fn layer(client: reqwest::Client, environment: &HashMap<String, String>) -> CursorSdkCatalog {
+    make_cursor_sdk_catalog(make_live_probes(client, environment))
+}
+
 /// `layerTest`.
-pub fn layer_test(
-    read: fn(&str) -> Result<CursorSdkCatalogSnapshot, CursorSdkCatalogError>,
-) -> CursorSdkCatalog {
-    CursorSdkCatalog {
-        inner: CursorSdkCatalogInner::ReadOverride(read),
+pub fn layer_test(read: ReadCursorSdkCatalog) -> CursorSdkCatalog {
+    CursorSdkCatalog { read }
+}
+
+/// A Cursor API on this machine.
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+pub(crate) mod test_api {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    pub(crate) struct TestApi {
+        /// `CURSOR_BACKEND_URL` for this API.
+        pub(crate) environment: HashMap<String, String>,
+        /// The request line and the `authorization` header of each request.
+        pub(crate) requests: Arc<Mutex<Vec<(String, String)>>>,
+        server: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for TestApi {
+        fn drop(&mut self) {
+            self.server.abort();
+        }
+    }
+
+    /// A client that ignores the machine's proxy settings.
+    pub(crate) fn client() -> reqwest::Client {
+        reqwest::Client::builder().no_proxy().build().unwrap()
+    }
+
+    /// Serves what `answer` gives for a path: the status and the body.
+    pub(crate) async fn serve(
+        answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static,
+    ) -> TestApi {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let requests: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+        let recorded = Arc::clone(&requests);
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    match socket.read_u8().await {
+                        Ok(byte) => request.push(byte),
+                        Err(_) => break,
+                    }
+                }
+                let request = String::from_utf8(request).unwrap();
+                let Some(line) = request.lines().next() else {
+                    continue;
+                };
+                let authorization = request.lines().find_map(|line| {
+                    let (name, value) = line.split_once(": ")?;
+                    name.eq_ignore_ascii_case("authorization").then_some(value)
+                });
+                let line = line.trim_end_matches(" HTTP/1.1").to_owned();
+                let (status, body) = answer(line.trim_start_matches("GET "));
+                let authorization = authorization.unwrap_or_default().to_owned();
+                recorded.lock().unwrap().push((line, authorization));
+                let length = body.len();
+                let response = format!(
+                    "HTTP/1.1 {status} Answer\r\ncontent-type: application/json\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
+                );
+                // A reader that failed on the other route has already hung up.
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+        TestApi {
+            environment: HashMap::from([("CURSOR_BACKEND_URL".to_owned(), url)]),
+            requests,
+            server,
+        }
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
-    use super::*;
-    use serde_json::json;
-    use std::sync::Condvar;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
-    fn user() -> CatalogUser {
-        CatalogUser {
-            api_key_name: "test-key".to_string(),
-            created_at: "2026-01-01T00:00:00.000Z".to_string(),
-            user_id: None,
-            user_email: Some("cursor@example.com".to_string()),
-            user_first_name: None,
-            user_last_name: None,
-        }
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+    use tokio::sync::{Notify, watch};
+
+    use super::test_api::{client, serve};
+    use super::*;
+
+    const HANG: Duration = Duration::from_secs(20);
+
+    async fn soon<T>(future: impl Future<Output = T>) -> T {
+        tokio::time::timeout(HANG, future).await.unwrap()
+    }
+
+    fn user() -> Value {
+        json!({
+            "apiKeyName": "test-key",
+            "userEmail": "cursor@example.com",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+        })
     }
 
     fn model() -> CatalogModel {
-        CatalogModel {
-            id: "claude-opus-4-8".to_string(),
-            display_name: "Opus 4.8".to_string(),
-            description: None,
-            aliases: None,
-            parameters: Some(vec![]),
-            variants: None,
-        }
+        let model = json!({ "id": "claude-opus-4-8", "displayName": "Opus 4.8", "parameters": [] });
+        serde_json::from_value(model).unwrap()
     }
 
-    fn rich_model() -> CatalogModel {
-        let mut model = model();
-        model.aliases = Some(vec!["opus".to_string()]);
-        model.parameters = Some(vec![CatalogModelParameter {
-            id: "fast".to_string(),
-            display_name: None,
-            values: vec![CatalogModelParameterValue {
-                value: "true".to_string(),
-                display_name: None,
+    fn models() -> Value {
+        json!([{
+            "id": "claude-opus-4-8",
+            "displayName": "Opus 4.8",
+            "aliases": ["opus"],
+            "parameters": [{ "id": "fast", "values": [{ "value": "true" }] }],
+            "variants": [{
+                "params": [{ "id": "fast", "value": "true" }],
+                "displayName": "Fast",
+                "isDefault": true,
+                "isMaxMode": true,
             }],
-        }]);
-        model.variants = Some(vec![CatalogModelVariant {
-            params: vec![ModelParameterValue {
-                id: "fast".to_string(),
-                value: "true".to_string(),
-            }],
-            display_name: "Fast".to_string(),
-            description: None,
-            is_default: Some(true),
-            is_max_mode: Some(true),
-        }]);
-        model
+        }])
     }
 
-    fn rich_models_body() -> Value {
-        json!({
-            "items": [{
-                "id": "claude-opus-4-8",
-                "displayName": "Opus 4.8",
-                "aliases": ["opus"],
-                "parameters": [{ "id": "fast", "values": [{ "value": "true" }] }],
-                "variants": [{
-                    "displayName": "Fast",
-                    "params": [{ "id": "fast", "value": "true" }],
-                    "isDefault": true,
-                    "isMaxMode": true
-                }]
-            }]
+    /// Reads a catalog whose `route` answers with `status` and `body`; the other route works.
+    async fn read_route(
+        route: &'static str,
+        status: u16,
+        body: String,
+    ) -> CatalogResult<CursorSdkCatalogSnapshot> {
+        let api = serve(move |path| {
+            if path == format!("/v1/{route}") {
+                (status, body.clone())
+            } else if path == "/v1/me" {
+                (200, user().to_string())
+            } else {
+                (200, json!({ "items": models() }).to_string())
+            }
         })
-    }
-
-    fn decode_error() -> CursorSdkCatalogError {
-        CursorSdkCatalogError {
-            authentication_failure: false,
-            status: None,
-            code: None,
-            cause: "Cursor SDK catalog request failed.".to_string(),
+        .await;
+        let catalog = layer(client(), &api.environment);
+        let result = soon((catalog.read)("test-key".to_owned())).await;
+        let requests = api.requests.lock().unwrap();
+        for (_, authorization) in requests.iter() {
+            assert_eq!(authorization, "Bearer test-key");
         }
+        let asked = format!("GET /v1/{route}");
+        assert!(requests.iter().any(|(line, _)| *line == asked));
+        result
     }
 
-    /// Probes that behave like the live ones for one TS table row: the named route
-    /// answers with the row's status/body (a 200 `models` row is the missing-name
-    /// decode failure, a 200 `me` row with a string body is the invalid-JSON one),
-    /// the other route answers normally.
-    fn catalog_for_route(route: &str, status: i64, body: Value) -> CursorSdkCatalog {
-        let user_body = body.clone();
-        let models_body = body;
-        let route_for_user = route.to_string();
-        let route_for_models = route.to_string();
-        make_cursor_sdk_catalog(CursorSdkCatalogProbes {
-            read_user: Arc::new(move |_| {
-                if route_for_user != "me" {
-                    return Ok(user());
+    // CursorSdkCatalog.test.ts:41 "reads $route HTTP $status as $expected without loading the
+    // SDK", its ten cases. Rust has no SDK that it could load.
+    #[tokio::test]
+    async fn reads_each_answer_as_the_sdk_would() {
+        let feature = json!({ "error": { "code": "feature_unavailable" } }).to_string();
+        let bare_plan = json!({ "code": "plan_required" }).to_string();
+        let plan = json!({ "error": { "code": "plan_required" } }).to_string();
+        let nameless = json!({ "items": [{ "id": "missing-name" }] }).to_string();
+        for (route, status, body, expected) in [
+            ("me", 200, user().to_string(), "ready"),
+            ("me", 401, feature.clone(), "unauthenticated"),
+            ("me", 403, feature, "no-user"),
+            ("me", 403, "Forbidden".to_owned(), "no-user"),
+            ("me", 403, bare_plan, "plan"),
+            ("models", 403, plan, "plan"),
+            ("models", 403, "{}".to_owned(), "blocked"),
+            ("me", 503, "Unavailable".to_owned(), "error"),
+            ("models", 200, nameless, "error"),
+            ("me", 200, "invalid JSON".to_owned(), "error"),
+        ] {
+            match read_route(route, status, body).await {
+                Ok(snapshot) => {
+                    let found = (expected == "ready").then(user);
+                    assert_eq!(json!(snapshot.user), json!(found), "{route} {status}");
+                    assert_eq!(json!(snapshot.models), models(), "{route} {status}");
+                    assert!(matches!(expected, "ready" | "no-user"));
                 }
-                if status == 200 {
-                    if user_body.as_str().is_some() {
-                        Err(decode_error())
+                Err(error) => {
+                    let kind = [
+                        (error.authentication_failure, "unauthenticated"),
+                        (error.plan_required(), "plan"),
+                        (error.account_blocked(), "blocked"),
+                    ];
+                    let kind: Vec<&str> = kind
+                        .iter()
+                        .filter_map(|(is, kind)| is.then_some(*kind))
+                        .collect();
+                    let wanted = if expected == "error" {
+                        vec![]
                     } else {
-                        Ok(user())
+                        vec![expected]
+                    };
+                    assert_eq!(kind, wanted, "{route} {status}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn names_the_cause_without_the_key() {
+        let error = read_route("me", 503, "Unavailable".to_owned())
+            .await
+            .unwrap_err();
+        assert_eq!(error.cause, "Cursor /v1/me returned HTTP 503.");
+        assert_eq!(error.message(), "Cursor SDK catalog request failed.");
+
+        let refused = json!({ "error": { "message": "Bad key test-key." } });
+        let error = read_route("me", 401, refused.to_string())
+            .await
+            .unwrap_err();
+        assert_eq!(error.cause, "Bad key [redacted].");
+        assert_eq!(error.message(), "Cursor SDK authentication failed.");
+
+        // `Schema.optionalKey` takes a missing value, not `null`.
+        let mut nameless = user();
+        nameless["userEmail"] = Value::Null;
+        let error = read_route("me", 200, nameless.to_string())
+            .await
+            .unwrap_err();
+        assert_eq!(error.status, None);
+        assert!(error.cause.starts_with("error decoding response body"));
+    }
+
+    #[tokio::test]
+    async fn fails_when_the_api_cannot_be_reached() {
+        // Nothing listens on a port whose listener is gone.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let environment = HashMap::from([("CURSOR_BACKEND_URL".to_owned(), url)]);
+        let catalog = layer(client(), &environment);
+        let error = soon((catalog.read)("test-key".to_owned()))
+            .await
+            .unwrap_err();
+        assert!(!error.authentication_failure);
+        assert_eq!((error.status, &error.code), (None, &None));
+        assert!(error.cause.starts_with("error sending request"));
+        assert!(!format!("{error:?}").contains("test-key"));
+    }
+
+    fn probes(read_models: CatalogProbe<Vec<CatalogModel>>) -> CursorSdkCatalogProbes {
+        CursorSdkCatalogProbes {
+            read_user: Arc::new(|_| {
+                std::future::ready(Ok(serde_json::from_value(user()).unwrap())).boxed()
+            }),
+            read_models,
+        }
+    }
+
+    // CursorSdkCatalog.test.ts:134 "shares concurrent first model discovery until the response
+    // arrives"
+    #[tokio::test]
+    async fn shares_concurrent_first_model_discovery_until_the_response_arrives() {
+        let (user_calls, model_calls) =
+            (Arc::<AtomicUsize>::default(), Arc::<AtomicUsize>::default());
+        let (models_entered, second_user_entered) =
+            (Arc::<Notify>::default(), Arc::<Notify>::default());
+        let (respond, response) = watch::channel(false);
+        let catalog = make_cursor_sdk_catalog(CursorSdkCatalogProbes {
+            read_user: {
+                let (calls, entered) = (user_calls.clone(), second_user_entered.clone());
+                Arc::new(move |_| {
+                    if calls.fetch_add(1, Ordering::SeqCst) == 1 {
+                        entered.notify_one();
                     }
-                } else {
-                    Err(error_from_response(status, "/v1/me", &user_body))
-                }
-            }),
-            read_models: Arc::new(move |_| {
-                if route_for_models != "models" {
-                    return Ok(vec![rich_model()]);
-                }
-                if status == 200 {
-                    Err(decode_error())
-                } else {
-                    Err(error_from_response(status, "/v1/models", &models_body))
-                }
-            }),
-        })
-    }
-
-    fn assert_error(catalog: &CursorSdkCatalog, auth: bool, plan: bool, blocked: bool) {
-        let error = catalog.read("test-key").expect_err("read fails");
-        assert!(is_catalog_error(&error));
-        assert_eq!(error.authentication_failure, auth);
-        assert_eq!(error.plan_required(), plan);
-        assert_eq!(error.account_blocked(), blocked);
-    }
-
-    // TS `it.effect.each` rows (CursorSdkCatalog.test.ts lines 41-62). The TS test also
-    // asserts the SDK is never loaded and the request carried `Bearer test-key`; there
-    // is no SDK loader or HTTP layer in this port (see NOT DONE for makeLiveProbes).
-
-    #[test]
-    fn me_200_is_ready() {
-        let decoded: CatalogModels =
-            serde_json::from_value(rich_models_body()).expect("models decode");
-        assert_eq!(decoded.items, vec![rich_model()]);
-        let catalog = catalog_for_route("me", 200, json!(user()));
-        let snapshot = catalog.read("test-key").expect("ready");
-        assert_eq!(
-            snapshot,
-            CursorSdkCatalogSnapshot {
-                user: Some(user()),
-                models: vec![rich_model()],
-            }
-        );
-    }
-
-    #[test]
-    fn me_401_is_unauthenticated() {
-        let catalog = catalog_for_route(
-            "me",
-            401,
-            json!({ "error": { "code": "feature_unavailable" } }),
-        );
-        assert_error(&catalog, true, false, false);
-        assert_eq!(
-            catalog.read("test-key").expect_err("read fails").message(),
-            "Cursor SDK authentication failed."
-        );
-    }
-
-    #[test]
-    fn me_403_feature_unavailable_is_no_user() {
-        let catalog = catalog_for_route(
-            "me",
-            403,
-            json!({ "error": { "code": "feature_unavailable" } }),
-        );
-        let snapshot = catalog
-            .read("test-key")
-            .expect("no-user still reads models");
-        assert_eq!(snapshot.user, None);
-        assert_eq!(snapshot.models, vec![rich_model()]);
-    }
-
-    #[test]
-    fn me_403_string_body_is_no_user() {
-        let catalog = catalog_for_route("me", 403, json!("Forbidden"));
-        let snapshot = catalog
-            .read("test-key")
-            .expect("no-user still reads models");
-        assert_eq!(snapshot.user, None);
-        assert_eq!(snapshot.models, vec![rich_model()]);
-    }
-
-    #[test]
-    fn me_403_plan_required_is_plan() {
-        let catalog = catalog_for_route("me", 403, json!({ "code": "plan_required" }));
-        assert_error(&catalog, false, true, false);
-    }
-
-    #[test]
-    fn models_403_plan_required_envelope_is_plan() {
-        let catalog = catalog_for_route(
-            "models",
-            403,
-            json!({ "error": { "code": "plan_required" } }),
-        );
-        assert_error(&catalog, false, true, false);
-    }
-
-    #[test]
-    fn models_403_empty_body_is_blocked() {
-        let catalog = catalog_for_route("models", 403, json!({}));
-        assert_error(&catalog, false, false, true);
-    }
-
-    #[test]
-    fn me_503_is_error() {
-        let catalog = catalog_for_route("me", 503, json!("Unavailable"));
-        assert_error(&catalog, false, false, false);
-        assert_eq!(
-            error_from_response(503, "/v1/me", &json!("Unavailable")).cause,
-            "Cursor /v1/me returned HTTP 503."
-        );
-    }
-
-    #[test]
-    fn models_200_missing_display_name_is_error() {
-        assert!(
-            serde_json::from_value::<CatalogModels>(json!({ "items": [{ "id": "missing-name" }] }))
-                .is_err()
-        );
-        let catalog = catalog_for_route(
-            "models",
-            200,
-            json!({ "items": [{ "id": "missing-name" }] }),
-        );
-        assert_error(&catalog, false, false, false);
-    }
-
-    #[test]
-    fn me_200_invalid_json_is_error() {
-        assert!(serde_json::from_value::<CatalogUser>(json!("invalid JSON")).is_err());
-        let catalog = catalog_for_route("me", 200, json!("invalid JSON"));
-        assert_error(&catalog, false, false, false);
-    }
-
-    #[test]
-    fn shares_concurrent_first_model_discovery_until_the_response_arrives() {
-        struct Gate {
-            entered: bool,
-            released: bool,
-            calls: usize,
+                    std::future::ready(Ok(serde_json::from_value(user()).unwrap())).boxed()
+                })
+            },
+            read_models: {
+                let (calls, entered) = (model_calls.clone(), models_entered.clone());
+                Arc::new(move |_| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    entered.notify_one();
+                    let mut response = response.clone();
+                    async move {
+                        response.wait_for(|sent| *sent).await.unwrap();
+                        Ok(vec![model()])
+                    }
+                    .boxed()
+                })
+            },
+        });
+        assert_eq!(model_calls.load(Ordering::SeqCst), 0);
+        let first = tokio::spawn((catalog.read)("test-key".to_owned()));
+        soon(models_entered.notified()).await;
+        let second = tokio::spawn((catalog.read)("test-key".to_owned()));
+        soon(second_user_entered.notified()).await;
+        assert_eq!(model_calls.load(Ordering::SeqCst), 1);
+        respond.send(true).unwrap();
+        for read in [first, second] {
+            assert_eq!(soon(read).await.unwrap().unwrap().models, [model()]);
         }
-        let gate = Arc::new((
-            Mutex::new(Gate {
-                entered: false,
-                released: false,
-                calls: 0,
-            }),
-            Condvar::new(),
-        ));
-        let probe_gate = Arc::clone(&gate);
-        let probes = CursorSdkCatalogProbes {
-            read_user: Arc::new(|_| Ok(user())),
-            read_models: Arc::new(move |_| {
-                let mut state = probe_gate.0.lock().unwrap();
-                state.calls += 1;
-                state.entered = true;
-                probe_gate.1.notify_all();
-                while !state.released {
-                    state = probe_gate.1.wait(state).unwrap();
-                }
-                Ok(vec![model()])
-            }),
-        };
-        let catalog = make_cursor_sdk_catalog(probes);
-        let first_catalog = catalog.clone();
-        let first = std::thread::spawn(move || first_catalog.read("test-key"));
-        {
-            let mut state = gate.0.lock().unwrap();
-            while !state.entered {
-                state = gate.1.wait(state).unwrap();
-            }
-        }
-        let second_catalog = catalog.clone();
-        let second = std::thread::spawn(move || second_catalog.read("test-key"));
-        {
-            let mut state = gate.0.lock().unwrap();
-            state.released = true;
-            gate.1.notify_all();
-        }
-        assert_eq!(
-            first.join().unwrap().expect("first read").models,
-            vec![model()]
-        );
-        assert_eq!(
-            second.join().unwrap().expect("second read").models,
-            vec![model()]
-        );
-        assert_eq!(gate.0.lock().unwrap().calls, 1);
-
-        // `layerTest` installs the given read with no probes at all.
-        fn read(_api_key: &str) -> Result<CursorSdkCatalogSnapshot, CursorSdkCatalogError> {
-            Ok(CursorSdkCatalogSnapshot {
-                user: None,
-                models: vec![model()],
-            })
-        }
-        assert_eq!(
-            layer_test(read)
-                .read("test-key")
-                .expect("override read")
-                .models,
-            vec![model()]
-        );
+        assert_eq!(model_calls.load(Ordering::SeqCst), 1);
     }
 
-    #[test]
-    fn does_not_cache_failed_or_empty_model_discovery() {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let probe_calls = Arc::clone(&calls);
-        let probes = CursorSdkCatalogProbes {
-            read_user: Arc::new(|_| Ok(user())),
-            read_models: Arc::new(move |_| match probe_calls.fetch_add(1, Ordering::SeqCst) {
-                0 => Err(decode_error()),
+    // CursorSdkCatalog.test.ts:171 "does not cache failed or empty model discovery"
+    #[tokio::test]
+    async fn does_not_cache_failed_or_empty_model_discovery() {
+        let calls = Arc::<AtomicUsize>::default();
+        let counted = Arc::clone(&calls);
+        let catalog = make_cursor_sdk_catalog(probes(Arc::new(move |_| {
+            let result = match counted.fetch_add(1, Ordering::SeqCst) {
+                0 => Err(CursorSdkCatalogError {
+                    authentication_failure: false,
+                    status: None,
+                    code: None,
+                    cause: "catalog unavailable".to_owned(),
+                }),
                 1 => Ok(vec![]),
                 _ => Ok(vec![model()]),
-            }),
-        };
-        let catalog = make_cursor_sdk_catalog(probes);
-        assert!(catalog.read("test-key").is_err());
-        assert_eq!(
-            catalog.read("test-key").expect("empty models").models,
-            Vec::<CatalogModel>::new()
-        );
-        assert_eq!(
-            catalog.read("test-key").expect("models").models,
-            vec![model()]
-        );
-        assert_eq!(
-            catalog.read("test-key").expect("cached models").models,
-            vec![model()]
-        );
+            };
+            std::future::ready(result).boxed()
+        })));
+        let read = || (catalog.read)("test-key".to_owned());
+        assert!(read().await.is_err());
+        assert_eq!(read().await.unwrap().models, []);
+        assert_eq!(read().await.unwrap().models, [model()]);
+        assert_eq!(read().await.unwrap().models, [model()]);
         assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    /// Records the key of each lookup.
+    fn recording_cache(time_to_live: Duration) -> (Arc<ModelCache>, Arc<Mutex<Vec<String>>>) {
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let recorded = Arc::clone(&asked);
+        let read_models: CatalogProbe<Vec<CatalogModel>> = Arc::new(move |key| {
+            recorded.lock().unwrap().push(key);
+            std::future::ready(Ok(vec![model()])).boxed()
+        });
+        (ModelCache::new(read_models, time_to_live), asked)
+    }
+
+    #[tokio::test]
+    async fn asks_again_after_the_time_to_live() {
+        for (time_to_live, lookups) in [(MODEL_CACHE_TTL, 1), (Duration::ZERO, 2)] {
+            let (cache, asked) = recording_cache(time_to_live);
+            for _ in 0..2 {
+                cache.get("key".to_owned()).await.unwrap();
+            }
+            assert_eq!(asked.lock().unwrap().len(), lookups);
+        }
+    }
+
+    #[tokio::test]
+    async fn drops_the_least_recently_read_key_of_33() {
+        let (cache, asked) = recording_cache(MODEL_CACHE_TTL);
+        for key in 0..MODEL_CACHE_CAPACITY {
+            cache.get(key.to_string()).await.unwrap();
+        }
+        for key in ["0", "new", "0", "1"] {
+            cache.get(key.to_owned()).await.unwrap();
+        }
+        assert_eq!(asked.lock().unwrap()[MODEL_CACHE_CAPACITY..], ["new", "1"]);
+    }
+
+    /// The driver gives up on a slow read and starts another, which must not join the old one.
+    #[tokio::test]
+    async fn ends_a_lookup_with_its_last_reader() {
+        let calls = Arc::<AtomicUsize>::default();
+        let counted = Arc::clone(&calls);
+        let read_models: CatalogProbe<Vec<CatalogModel>> = Arc::new(move |_| {
+            if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                std::future::pending().boxed()
+            } else {
+                std::future::ready(Ok(vec![model()])).boxed()
+            }
+        });
+        let cache = ModelCache::new(read_models, MODEL_CACHE_TTL);
+        let mut abandoned = cache.get("key".to_owned());
+        assert!(futures::poll!(&mut abandoned).is_pending());
+        drop(abandoned);
+        let models = soon(cache.get("key".to_owned())).await.unwrap();
+        assert_eq!(models, [model()]);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn asks_cursor_unless_another_backend_is_set() {
+        let base_url = |url: Option<&str>| {
+            let environment = url
+                .map(|url| ("CURSOR_BACKEND_URL".to_owned(), url.to_owned()))
+                .into_iter()
+                .collect();
+            base_url(&environment)
+        };
+        assert_eq!(base_url(None), "https://api.cursor.com");
+        assert_eq!(base_url(Some("http://localhost:1/")), "http://localhost:1");
+        assert_eq!(base_url(Some("http://localhost:1")), "http://localhost:1");
     }
 }

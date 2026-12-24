@@ -16,6 +16,9 @@ pub struct ProviderMaintenanceCommandAction {
     /// The provider's environment, including its PATH and custom home
     /// (`NodeJS.ProcessEnv`; entries with no value are absent).
     pub env: Option<HashMap<String, String>>,
+    /// The entries of `env` that TypeScript sets to `undefined`. The runner extends the server's
+    /// own environment, so it must remove these names from it.
+    pub unset_env: Vec<String>,
 }
 
 /// `(current, latest)` comparison, by sign like the TS number return.
@@ -91,6 +94,7 @@ mod tests {
                 args: vec!["install".into(), "-g".into()],
                 lock_key: "omp-update".into(),
                 env: Some(HashMap::from([("PATH".into(), "/usr/bin".into())])),
+                unset_env: Vec::new(),
             }),
             latest_version: Some(Some("1.2.3".into())),
             lookup_latest_version: Some(Arc::new(|| Box::pin(async { Some("1.2.3".to_string()) }))),

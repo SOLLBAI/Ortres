@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 //! `AcpSessionRuntimeOptions` of `packages/provider-acp/src/server/AcpSessionRuntime.ts`, reduced
-//! to the members the fx, Kiro and NoName drivers set, and the `AcpSessionRuntime.layer` they build
+//! to the members the ACP providers' drivers set, and the `AcpSessionRuntime.layer` they build
 //! their runtime with. The runtime itself has no Rust port, so callers pass the layer in.
 
 use super::acp_model_selection_error::AcpTask;
@@ -36,6 +36,18 @@ pub struct AcpSessionRuntimeOptions {
     pub resume_method: Option<AcpResumeMethod>,
     pub interrupt_prompt_on_cancel: Option<bool>,
     pub cancel_behavior: Option<AcpCancelBehavior>,
+    /// `CancelNotification["_meta"]`.
+    pub cancel_meta: Option<serde_json::Value>,
+    /// `InitializeRequest["_meta"]`.
+    pub initialize_meta: Option<serde_json::Value>,
+    pub auth_method_id: Option<String>,
+    /// Treat replay going quiet as loaded, for agents whose `session/load` may never reply.
+    pub session_load_replay_idle_readiness: Option<bool>,
+    pub own_detached_process_group: Option<bool>,
+    pub own_descendant_process_groups: Option<bool>,
+    pub process_group_platform: Option<String>,
+    /// Unadvertised model ids accepted by the config option; the agent validates them.
+    pub custom_models: Option<Vec<String>>,
     /// `InitializeRequest["clientCapabilities"]`.
     pub client_capabilities: Option<serde_json::Value>,
     pub mcp_servers: Option<Vec<AcpMcpServer>>,
@@ -65,6 +77,14 @@ impl AcpSessionRuntimeOptions {
             resume_method: None,
             interrupt_prompt_on_cancel: None,
             cancel_behavior: None,
+            cancel_meta: None,
+            initialize_meta: None,
+            auth_method_id: None,
+            session_load_replay_idle_readiness: None,
+            own_detached_process_group: None,
+            own_descendant_process_groups: None,
+            process_group_platform: None,
+            custom_models: None,
             client_capabilities: None,
             mcp_servers: None,
             acp_mcp_servers: None,
@@ -95,6 +115,14 @@ impl AcpSessionRuntimeOptions {
             resume_method: None,
             interrupt_prompt_on_cancel: input.interrupt_prompt_on_cancel,
             cancel_behavior: None,
+            cancel_meta: None,
+            initialize_meta: None,
+            auth_method_id: None,
+            session_load_replay_idle_readiness: None,
+            own_detached_process_group: None,
+            own_descendant_process_groups: None,
+            process_group_platform: None,
+            custom_models: None,
             client_capabilities: input.client_capabilities,
             mcp_servers: Some(input.mcp_servers),
             acp_mcp_servers: input.acp_mcp_servers,

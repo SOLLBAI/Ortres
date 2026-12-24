@@ -4,10 +4,19 @@
 //! `packages/provider-acp-registry/src/server/copilotAcp.ts`.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
+use futures::FutureExt;
+use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+
+use crate::provider_acp::server_adapter::acp_runtime::{AcpNotificationHandler, AcpRuntimeRef};
+use crate::provider_acp::server_adapter::{
+    AcpAdapterV2ExtensionContext, AcpForegroundState, AcpForegroundWorkNotice, AcpSubagentNotice,
+    AcpSubagentStatus,
+};
+use crate::server_acp_session_router::AcpError;
 
 pub const COPILOT_META_KEY: &str = "github.com/copilot";
 pub const COPILOT_SESSION_EVENT: &str = "github.com/copilot/sessionEvent";
@@ -139,7 +148,7 @@ pub fn copilot_tool_identity(data: &Map<String, Value>) -> Option<CopilotToolIde
 }
 
 /// The `{ registerExtensions, normalizeSessionUpdate }` object returned by
-/// `makeCopilotSubagentRouting` (`registerExtensions` needs the unported ACP extension context).
+/// `makeCopilotSubagentRouting`.
 #[derive(Debug, Default)]
 pub struct CopilotSubagentRouting {
     sessions: HashMap<String, CopilotSessionAttribution>,
@@ -151,7 +160,154 @@ fn should_release(current: &CopilotSessionAttribution) -> bool {
         && current.tool_identity_by_call_id.is_empty()
 }
 
+/// `registerExtensions`; `routing` is also what normalizes the session's updates.
+pub fn register_copilot_extensions(
+    routing: &Arc<Mutex<CopilotSubagentRouting>>,
+    context: AcpAdapterV2ExtensionContext<AcpRuntimeRef>,
+) -> BoxFuture<'static, Result<(), AcpError>> {
+    let routing = Arc::clone(routing);
+    let runtime = Arc::clone(&context.runtime);
+    let context = Arc::new(context);
+    let handler: AcpNotificationHandler = Arc::new(move |params| {
+        let Ok(event) = serde_json::from_value::<CopilotSessionEvent>(params) else {
+            let error =
+                AcpError::invalid_extension_payload(COPILOT_SESSION_EVENT, "CopilotSessionEvent");
+            return std::future::ready(Err(error)).boxed();
+        };
+        let effect = routing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .session_event(event);
+        let context = Arc::clone(&context);
+        async move {
+            match effect {
+                Some(CopilotSessionEffect::FinishSubagent(notice)) => {
+                    (context.finish_subagent)(notice).await;
+                }
+                Some(CopilotSessionEffect::MarkSessionCompacted(session_id)) => {
+                    (context.mark_session_compacted)(session_id).await;
+                }
+                Some(CopilotSessionEffect::ReportForegroundWork(notice)) => {
+                    (context.report_foreground_work)(notice).await;
+                }
+                None => {}
+            }
+            Ok(())
+        }
+        .boxed()
+    });
+    async move {
+        runtime
+            .handle_ext_notification(COPILOT_SESSION_EVENT, handler)
+            .await;
+        Ok(())
+    }
+    .boxed()
+}
+
+/// What a session event asks of the extension context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CopilotSessionEffect {
+    FinishSubagent(AcpSubagentNotice),
+    MarkSessionCompacted(String),
+    ReportForegroundWork(AcpForegroundWorkNotice),
+}
+
 impl CopilotSubagentRouting {
+    fn session(&mut self, session_id: &str) -> &mut CopilotSessionAttribution {
+        self.sessions.entry(session_id.to_owned()).or_default()
+    }
+
+    /// The handler of `registerExtensions`, up to the context call it ends in.
+    fn session_event(&mut self, event: CopilotSessionEvent) -> Option<CopilotSessionEffect> {
+        let data = event.data.unwrap_or_default();
+        let string = |key: &str| data.get(key).and_then(Value::as_str).map(str::to_owned);
+        match event.r#type.as_str() {
+            "assistant.message_delta" | "assistant.reasoning_delta" => {
+                let text = string("deltaContent")?;
+                let current = self.session(&event.session_id);
+                // Copilot 1.0.114+ names a subagent's deltas only by agentId, without
+                // parentToolCallId.
+                let task = string("parentToolCallId").or_else(|| {
+                    current
+                        .task_by_agent_id
+                        .get(event.agent_id.as_deref()?)
+                        .cloned()
+                });
+                let mut delta = json!({ "kind": event.r#type, "text": text });
+                if let Some(task) = task {
+                    delta["task"] = json!(task);
+                }
+                current.delta = Some(delta);
+                None
+            }
+            "subagent.started" => {
+                let (agent_id, tool_call_id) = (event.agent_id?, string("toolCallId")?);
+                self.session(&event.session_id)
+                    .task_by_agent_id
+                    .insert(agent_id, tool_call_id);
+                None
+            }
+            "tool.execution_start" => {
+                let (identity, tool_call_id) =
+                    (copilot_tool_identity(&data)?, string("toolCallId")?);
+                self.session(&event.session_id)
+                    .tool_identity_by_call_id
+                    .insert(tool_call_id, identity);
+                None
+            }
+            "subagent.completed" | "subagent.failed" => {
+                if let (Some(current), Some(agent_id)) =
+                    (self.sessions.get_mut(&event.session_id), &event.agent_id)
+                {
+                    current.task_by_agent_id.remove(agent_id);
+                    if should_release(current) {
+                        self.sessions.remove(&event.session_id);
+                    }
+                }
+                // Background tasks end only here; their tool call settles at launch.
+                Some(CopilotSessionEffect::FinishSubagent(AcpSubagentNotice {
+                    child_session_id: child_session_id(&string("toolCallId")?),
+                    session_id: event.session_id,
+                    status: if event.r#type == "subagent.failed" {
+                        AcpSubagentStatus::Failed
+                    } else {
+                        AcpSubagentStatus::Completed
+                    },
+                    result: string("error"),
+                }))
+            }
+            // Copilot sends no ACP compaction_update; agentId marks a subagent's own compaction.
+            // Older Copilot builds report a successful compaction without `outcome`.
+            "session.compaction_complete" => {
+                let applied = event.agent_id.is_none()
+                    && data.get("success") == Some(&json!(true))
+                    && data
+                        .get("outcome")
+                        .is_none_or(|outcome| outcome == "applied");
+                applied.then_some(CopilotSessionEffect::MarkSessionCompacted(event.session_id))
+            }
+            // Copilot holds session/prompt while an attached async shell runs
+            // (github/copilot-cli#5293).
+            "assistant.turn_start" | "assistant.idle" => {
+                if event.agent_id.is_some() || data.get("aborted") == Some(&json!(true)) {
+                    return None;
+                }
+                Some(CopilotSessionEffect::ReportForegroundWork(
+                    AcpForegroundWorkNotice {
+                        session_id: event.session_id,
+                        state: if event.r#type == "assistant.idle" {
+                            AcpForegroundState::Idle
+                        } else {
+                            AcpForegroundState::Running
+                        },
+                    },
+                ))
+            }
+            _ => None,
+        }
+    }
+
     /// `normalizeSessionUpdate`.
     pub fn normalize_session_update(&mut self, notification: &Value) -> Value {
         let Some(notification_object) = notification.as_object() else {
@@ -403,6 +559,102 @@ mod tests {
         assert_eq!(record(&json!(["not-record"])), None);
         assert!(record(&json!({"a": 1})).is_some());
         assert_eq!(child_session_id("call-1"), "copilot-task:call-1");
+    }
+
+    #[test]
+    fn turns_session_events_into_attribution_and_context_calls() {
+        let mut routing = make_copilot_subagent_routing();
+        let mut send = |kind: &str, agent_id: Option<&str>, data: Value| {
+            let mut event = json!({ "sessionId": "root", "type": kind, "data": data });
+            if let Some(agent_id) = agent_id {
+                event["agentId"] = json!(agent_id);
+            }
+            let effect = routing.session_event(serde_json::from_value(event).unwrap());
+            (effect, routing.sessions.get("root").cloned())
+        };
+        let foreground = |state| {
+            Some(CopilotSessionEffect::ReportForegroundWork(
+                AcpForegroundWorkNotice {
+                    session_id: "root".to_owned(),
+                    state,
+                },
+            ))
+        };
+        let compacted = Some(CopilotSessionEffect::MarkSessionCompacted(
+            "root".to_owned(),
+        ));
+
+        send(
+            "subagent.started",
+            Some("agent-1"),
+            json!({ "toolCallId": "task-1" }),
+        );
+        for (parent, agent_id, task) in [
+            (json!({}), Some("agent-1"), Some("task-1")),
+            (
+                json!({ "parentToolCallId": "task-2" }),
+                None,
+                Some("task-2"),
+            ),
+            (json!({}), None, None),
+        ] {
+            let mut data = parent;
+            data["deltaContent"] = json!("hi");
+            let (_, current) = send("assistant.message_delta", agent_id, data);
+            let mut delta = json!({ "kind": "assistant.message_delta", "text": "hi" });
+            if let Some(task) = task {
+                delta["task"] = json!(task);
+            }
+            assert_eq!(current.unwrap().delta, Some(delta));
+        }
+        let (_, current) = send(
+            "tool.execution_start",
+            None,
+            json!({ "toolCallId": "call-1", "toolName": "rg" }),
+        );
+        assert_eq!(
+            current.unwrap().tool_identity_by_call_id["call-1"],
+            CopilotToolIdentity::Search
+        );
+        let (effect, current) = send(
+            "subagent.failed",
+            Some("agent-1"),
+            json!({ "toolCallId": "task-1", "error": "boom" }),
+        );
+        assert_eq!(
+            effect,
+            Some(CopilotSessionEffect::FinishSubagent(AcpSubagentNotice {
+                session_id: "root".to_owned(),
+                child_session_id: "copilot-task:task-1".to_owned(),
+                status: AcpSubagentStatus::Failed,
+                result: Some("boom".to_owned()),
+            }))
+        );
+        assert!(current.unwrap().task_by_agent_id.is_empty());
+
+        for (agent_id, data, expected) in [
+            (None, json!({ "success": true }), compacted.clone()),
+            (
+                None,
+                json!({ "success": true, "outcome": "applied" }),
+                compacted,
+            ),
+            (None, json!({ "success": true, "outcome": "skipped" }), None),
+            (Some("agent-1"), json!({ "success": true }), None),
+            (None, json!({ "success": false }), None),
+        ] {
+            let (effect, _) = send("session.compaction_complete", agent_id, data);
+            assert_eq!(effect, expected);
+        }
+        let idle = "assistant.idle";
+        let (running, _) = send("assistant.turn_start", None, json!({}));
+        assert_eq!(running, foreground(AcpForegroundState::Running));
+        assert_eq!(
+            send(idle, None, json!({})).0,
+            foreground(AcpForegroundState::Idle)
+        );
+        assert_eq!(send(idle, None, json!({ "aborted": true })).0, None);
+        assert_eq!(send(idle, Some("agent-1"), json!({})).0, None);
     }
 
     #[test]

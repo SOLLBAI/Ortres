@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 #![allow(clippy::result_large_err)]
 
-//! What the `create` of `FxDriver`, `KiroDriver` and `NoNameDriver` share: the services they read,
+//! What the `create` of the provider drivers share: the services they read,
 //! the managed snapshot over `makeProviderSnapshotSettingsSource`, and `unsupportedTextGeneration`.
 
 use std::collections::BTreeMap;
@@ -30,8 +30,8 @@ use super::server_maintenance_resolver::{
     ManualOnlyInput, make_manual_only_provider_maintenance_capabilities,
 };
 use super::server_managed_provider::{
-    MadeManagedServerProvider, ManagedProviderHost, ManagedServerProviderInput, RefreshOnInterval,
-    make_managed_server_provider,
+    EnrichSnapshotInput, MadeManagedServerProvider, ManagedProviderHost,
+    ManagedServerProviderInput, RefreshOnInterval, make_managed_server_provider,
 };
 use super::server_provider_host::SettingsStream;
 use super::server_provider_latest_versions::ProviderLatestVersions;
@@ -133,7 +133,7 @@ fn error_text(error: &ServerSettingsError) -> String {
 }
 
 /// `ResolvedMaintenance` as the capabilities TypeScript has in one object.
-fn capabilities(resolved: &Arc<ResolvedMaintenance>) -> ProviderMaintenanceCapabilities {
+pub fn capabilities(resolved: &Arc<ResolvedMaintenance>) -> ProviderMaintenanceCapabilities {
     let full = &resolved.capabilities;
     ProviderMaintenanceCapabilities {
         provider: full.provider.clone(),
@@ -187,9 +187,49 @@ pub struct DriverSnapshotInput<S> {
     pub enrich_version_advisory: bool,
 }
 
+/// What only some drivers pass to `makeManagedServerProvider`.
+pub struct DriverSnapshotHooks<S> {
+    pub refresh_on_interval: RefreshOnInterval,
+    /// Replaces `DriverSnapshotInput::resolve_maintenance` as the snapshot's own resolver.
+    pub resolve_maintenance: Option<ResolveMaintenance>,
+    /// Replaces the version advisory.
+    pub enrich: Option<EnrichSnapshot<S>>,
+}
+
+/// The argument is `fresh`.
+pub type ResolveMaintenance =
+    Arc<dyn Fn(bool) -> BoxFuture<'static, ProviderMaintenanceCapabilities> + Send + Sync>;
+
+pub type EnrichSnapshot<S> = Arc<
+    dyn Fn(EnrichSnapshotInput<ProviderSnapshotSettings<S>>) -> BoxFuture<'static, ()>
+        + Send
+        + Sync,
+>;
+
+impl<S> Default for DriverSnapshotHooks<S> {
+    fn default() -> Self {
+        Self {
+            refresh_on_interval: RefreshOnInterval::Always,
+            resolve_maintenance: None,
+            enrich: None,
+        }
+    }
+}
+
 /// The error text is the cause of the driver's "Failed to build … snapshot." error.
 pub async fn make_driver_snapshot<S>(
     input: DriverSnapshotInput<S>,
+    services: &DriverSnapshotServices,
+) -> Result<DriverSnapshot<S>, String>
+where
+    S: Clone + PartialEq + Send + Sync + 'static,
+{
+    make_driver_snapshot_with(input, DriverSnapshotHooks::default(), services).await
+}
+
+pub async fn make_driver_snapshot_with<S>(
+    input: DriverSnapshotInput<S>,
+    hooks: DriverSnapshotHooks<S>,
     services: &DriverSnapshotServices,
 ) -> Result<DriverSnapshot<S>, String>
 where
@@ -214,9 +254,11 @@ where
     let enrich = Arc::clone(&resolve_maintenance);
     let enrich_services = services.clone();
     let managed = ManagedServerProviderInput {
-        resolve_maintenance: Arc::new(move |fresh| {
-            let resolution = Arc::clone(&resolve_maintenance);
-            async move { capabilities(&resolution.get(fresh).await) }.boxed()
+        resolve_maintenance: hooks.resolve_maintenance.unwrap_or_else(|| {
+            Arc::new(move |fresh| {
+                let resolution = Arc::clone(&resolve_maintenance);
+                async move { capabilities(&resolution.get(fresh).await) }.boxed()
+            })
         }),
         get_settings: Arc::new(move || {
             let (current, _) = make_provider_snapshot_settings_source(
@@ -242,32 +284,32 @@ where
         }),
         check_usage_limits: None,
         invalidate_usage_cache: None,
-        enrich_snapshot: enrich_version_advisory.then(|| {
-            Arc::new(
-                move |input: super::server_managed_provider::EnrichSnapshotInput<
-                    ProviderSnapshotSettings<S>,
-                >| {
-                    let (resolution, services) = (Arc::clone(&enrich), enrich_services.clone());
-                    async move {
-                        let maintenance = resolution.get(false).await;
-                        let now_iso = Arc::clone(&services.now_iso);
-                        let enriched = enrich_provider_snapshot_with_version_advisory(
-                            &services.latest_versions,
-                            &services.http_client,
-                            move || now_iso(),
-                            input.snapshot,
-                            Some(&maintenance),
-                            Some(input.settings.enable_provider_update_checks),
-                        )
-                        .await;
-                        (input.publish_snapshot)(enriched);
-                    }
-                    .boxed()
-                },
-            ) as _
+        enrich_snapshot: hooks.enrich.or_else(|| {
+            enrich_version_advisory.then(|| {
+                Arc::new(
+                    move |input: EnrichSnapshotInput<ProviderSnapshotSettings<S>>| {
+                        let (resolution, services) = (Arc::clone(&enrich), enrich_services.clone());
+                        async move {
+                            let maintenance = resolution.get(false).await;
+                            let now_iso = Arc::clone(&services.now_iso);
+                            let enriched = enrich_provider_snapshot_with_version_advisory(
+                                &services.latest_versions,
+                                &services.http_client,
+                                move || now_iso(),
+                                input.snapshot,
+                                Some(&maintenance),
+                                Some(input.settings.enable_provider_update_checks),
+                            )
+                            .await;
+                            (input.publish_snapshot)(enriched);
+                        }
+                        .boxed()
+                    },
+                ) as _
+            })
         }),
         refresh_interval: None,
-        refresh_on_interval: RefreshOnInterval::Always,
+        refresh_on_interval: hooks.refresh_on_interval,
         check_provider_on_settings_change: None,
     };
     let host = ManagedProviderHost {

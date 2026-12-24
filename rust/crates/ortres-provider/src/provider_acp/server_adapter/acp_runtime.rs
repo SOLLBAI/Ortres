@@ -95,6 +95,18 @@ pub trait AcpRuntime: Send + Sync {
     fn handle_terminal_kill(&self, handler: AcpRequestHandler) -> BoxFuture<'static, ()>;
     fn handle_terminal_release(&self, handler: AcpRequestHandler) -> BoxFuture<'static, ()>;
     fn handle_session_update(&self, handler: AcpNotificationHandler) -> BoxFuture<'static, ()>;
+    /// `handler` gets the params undecoded, and decodes them as the TypeScript schema does.
+    fn handle_ext_request(
+        &self,
+        method: &str,
+        handler: AcpRequestHandler,
+    ) -> BoxFuture<'static, ()>;
+    /// See `handle_ext_request`.
+    fn handle_ext_notification(
+        &self,
+        method: &str,
+        handler: AcpNotificationHandler,
+    ) -> BoxFuture<'static, ()>;
 
     /// The `initialize` result, without opening a session.
     fn initialize(&self) -> BoxFuture<'static, Result<Value, AcpError>>;
@@ -139,7 +151,14 @@ pub trait AcpRuntime: Send + Sync {
         &self,
     ) -> Option<BoxFuture<'static, Result<(), AcpProcessGroupTerminationError>>>;
     fn set_mode(&self, mode_id: &str) -> BoxFuture<'static, Result<Value, AcpError>>;
-    fn set_session_model(&self, model_id: &str) -> BoxFuture<'static, Result<Value, AcpError>>;
+    /// `meta` is the request's `_meta`.
+    fn set_session_model(
+        &self,
+        model_id: &str,
+        meta: Option<Value>,
+    ) -> BoxFuture<'static, Result<Value, AcpError>>;
+    /// Writes the session's model config option.
+    fn set_model(&self, model: &str) -> BoxFuture<'static, Result<(), AcpError>>;
     fn set_config_option(
         &self,
         config_id: &str,
@@ -151,9 +170,23 @@ pub trait AcpRuntime: Send + Sync {
     fn dispose(&self) -> BoxFuture<'static, ()>;
 }
 
-/// The `handle*` members of an [`AcpRuntime`] that wraps the one in `self.$inner`.
+/// The `handle*` members of an [`AcpRuntime`] that wraps the one in `self.$inner`;
+/// `own handle_ext_notification` leaves that one to the wrapper.
 macro_rules! forward_acp_handlers {
     ($inner:tt) => {
+        $crate::provider_acp::server_adapter::acp_runtime::forward_acp_handlers!(
+            $inner, own handle_ext_notification
+        );
+
+        fn handle_ext_notification(
+            &self,
+            method: &str,
+            handler: $crate::provider_acp::server_adapter::acp_runtime::AcpNotificationHandler,
+        ) -> futures::future::BoxFuture<'static, ()> {
+            self.$inner.handle_ext_notification(method, handler)
+        }
+    };
+    ($inner:tt, own handle_ext_notification) => {
         $crate::provider_acp::server_adapter::acp_runtime::forward_acp_handlers!(@each $inner
             AcpRequestHandler handle_request_permission,
             AcpRequestHandler handle_elicitation,
@@ -170,6 +203,14 @@ macro_rules! forward_acp_handlers {
             AcpRequestHandler handle_terminal_release,
             AcpNotificationHandler handle_session_update,
         );
+
+        fn handle_ext_request(
+            &self,
+            method: &str,
+            handler: $crate::provider_acp::server_adapter::acp_runtime::AcpRequestHandler,
+        ) -> futures::future::BoxFuture<'static, ()> {
+            self.$inner.handle_ext_request(method, handler)
+        }
     };
     (@each $inner:tt $($handler:ident $method:ident,)+) => {
         $(

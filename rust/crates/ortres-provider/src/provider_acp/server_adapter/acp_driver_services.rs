@@ -32,22 +32,28 @@ pub struct AcpDriverServices {
     pub platform: String,
 }
 
+/// The `ProviderInstanceEnvironmentVariable`s among the values of a driver's `environment`.
+pub fn provider_instance_variables(
+    environment: &[Value],
+) -> Vec<ProviderInstanceEnvironmentVariable> {
+    environment
+        .iter()
+        .filter_map(|variable| {
+            Some(ProviderInstanceEnvironmentVariable {
+                name: variable["name"].as_str()?.to_owned(),
+                value: variable["value"].as_str().map(str::to_owned),
+                sensitive: variable["sensitive"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect()
+}
+
 impl AcpDriverServices {
     /// `mergeProviderInstanceEnvironment(environment, hostEnvironment)`; `environment` holds
     /// `ProviderInstanceEnvironmentVariable` values.
     pub fn merge_environment(&self, environment: &[Value]) -> HashMap<String, String> {
-        let variables: Vec<ProviderInstanceEnvironmentVariable> = environment
-            .iter()
-            .filter_map(|variable| {
-                Some(ProviderInstanceEnvironmentVariable {
-                    name: variable["name"].as_str()?.to_owned(),
-                    value: variable["value"].as_str().map(str::to_owned),
-                    sensitive: variable["sensitive"].as_bool().unwrap_or(false),
-                })
-            })
-            .collect();
         merge_provider_instance_environment(
-            Some(&variables),
+            Some(&provider_instance_variables(environment)),
             &self.host_environment,
             &self.home,
             &self.platform,

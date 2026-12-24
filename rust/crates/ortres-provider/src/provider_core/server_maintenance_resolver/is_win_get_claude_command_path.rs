@@ -182,6 +182,7 @@ impl ResolvedMaintenance {
                     args: update.args,
                     lock_key: update.lock_key,
                     env: update.env,
+                    unset_env: update.unset_env,
                 }),
                 latest_version: basic.latest_version,
                 lookup_latest_version: None,
@@ -206,6 +207,7 @@ impl ResolvedMaintenance {
                 args: update.args.clone(),
                 lock_key: update.lock_key.clone(),
                 env: update.env.clone(),
+                unset_env: update.unset_env.clone(),
             }),
             latest_version: full.latest_version.clone(),
             lookup_latest_version: self.lookup_latest_version.as_ref().map(|_| ()),
@@ -724,7 +726,7 @@ pub(super) async fn resolve_npm_global_latest_version(
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-pub(super) mod testing {
+pub(crate) mod testing {
     use super::*;
 
     type OnSpawn = dyn Fn(&str, &[String]) -> (String, i64) + Send + Sync;

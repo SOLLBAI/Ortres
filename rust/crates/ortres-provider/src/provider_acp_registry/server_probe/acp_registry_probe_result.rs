@@ -638,7 +638,7 @@ fn file_name_of(command: &str) -> String {
 }
 
 /// `isKiloAcpAgent` from `settings.ts`, which the port in `settings` leaves out.
-fn is_kilo_acp_agent(settings: &AcpRegistrySettings) -> bool {
+pub(crate) fn is_kilo_acp_agent(settings: &AcpRegistrySettings) -> bool {
     if is_local_acp_source(&settings.source) {
         matches!(
             file_name_of(&settings.command_path).as_str(),
@@ -651,7 +651,7 @@ fn is_kilo_acp_agent(settings: &AcpRegistrySettings) -> bool {
 
 /// `KILO_COMPACT_COMMAND` from `kiloCompaction.ts`: Kilo's ACP server runs `/compact` but leaves it
 /// out of the commands it advertises.
-fn kilo_compact_command() -> Value {
+pub(crate) fn kilo_compact_command() -> Value {
     json!({
         "name": "compact",
         "description": "Summarize the conversation to free up context",
