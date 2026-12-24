@@ -11,13 +11,17 @@ use ortres_provider::acp_session_config::AcpSessionMode;
 use ortres_provider::acp_session_update::{AcpParsedSessionEvent, parse_session_update_event};
 use ortres_provider::antigravity_session_repairs::normalize_antigravity_session_update;
 use ortres_provider::provider_acp::server_adapter::acp_runtime::AcpSessionRuntimeEvent;
+use ortres_provider::provider_acp::server_adapter::acp_session_runtime_options::{
+    AcpSessionRuntimeLayer, AcpSessionRuntimeOptions,
+};
 use ortres_provider::provider_acp::server_adapter::node_status::AcpDeferred;
+use ortres_provider::provider_acp_registry::server_acp_registry_support::with_cline_thinking::AcpSpawnInput;
 use ortres_provider::server_acp_session_router::AcpRequestContext;
 use tokio::sync::watch;
 
 use super::super::*;
 use crate::provider::acp::antigravity_acp_support::{
-    AntigravityAcpRuntimeInput, AntigravityAcpSessionOptions, make_antigravity_acp_runtime,
+    AntigravityAcpRuntimeInput, make_antigravity_acp_runtime,
 };
 
 pub(super) const SESSION_ID: &str = "mock-session-1";
@@ -108,50 +112,51 @@ impl Agent {
     /// `makeAntigravityAcpRuntime` over this agent.
     pub fn make_runtime(&self) -> MakeAntigravityRuntime {
         let agent = self.clone();
-        Arc::new(move |input: AntigravityAdapterV2RuntimeInput| {
+        let layer: AcpSessionRuntimeLayer = Arc::new(move |options| {
             let agent = agent.clone();
+            async move { Ok(agent.attach(options)) }.boxed()
+        });
+        Arc::new(move |input: AntigravityAdapterV2RuntimeInput| {
+            let layer = Arc::clone(&layer);
             async move {
-                let base = input.input;
-                let client_capabilities = base
-                    .client_capabilities
-                    .as_ref()
-                    .and_then(Value::as_object)
-                    .cloned()
-                    .unwrap_or_default();
+                let spawn = AcpSpawnInput {
+                    command: "agy".to_owned(),
+                    args: vec!["acp".to_owned()],
+                    cwd: input.input.cwd.clone(),
+                    env: None,
+                    extend_env: None,
+                    shell: None,
+                };
                 make_antigravity_acp_runtime(
+                    &layer,
                     AntigravityAcpRuntimeInput {
-                        base,
+                        options: AcpSessionRuntimeOptions::from_adapter_input(input.input, spawn),
                         on_authorization_url: None,
                         client_file_reads: input.client_file_reads,
-                        client_capabilities,
                         runtime_version: None,
                         session_system_prompt_append: Some(
                             input.session_system_prompt_append.to_owned(),
                         ),
                         auth_method: None,
-                        package_version: "0.0.0".to_owned(),
-                    },
-                    |options| async move {
-                        Ok::<AcpRuntimeRef, AntigravityRuntimeError>(agent.attach(options))
                     },
                 )
                 .await
+                .map_err(AntigravityRuntimeError::Acp)
             }
             .boxed()
         })
     }
 
-    fn attach(
-        &self,
-        options: AntigravityAcpSessionOptions<AcpAdapterV2RuntimeInput<AcpSharedProcessPoolRef>>,
-    ) -> AcpRuntimeRef {
-        let session_meta = (options.session_meta)(&self.initialize_result());
+    fn attach(&self, options: AcpSessionRuntimeOptions) -> AcpRuntimeRef {
+        let session_meta = options
+            .session_meta
+            .and_then(|session_meta| session_meta(&self.initialize_result()));
         *lock(&self.0.started) = Started {
-            client_capabilities: options.client_capabilities,
-            client_info_name: options.client_info.name.to_owned(),
-            session_meta,
-            extra_roots: options.base.extra_roots.clone(),
-            on_termination: Some(Arc::clone(&options.base.on_termination)),
+            client_capabilities: options.client_capabilities.unwrap_or_default(),
+            client_info_name: options.client_info.name,
+            session_meta: session_meta.map(Value::Object),
+            extra_roots: options.extra_roots,
+            on_termination: options.on_termination,
         };
         Arc::new(self.clone())
     }
