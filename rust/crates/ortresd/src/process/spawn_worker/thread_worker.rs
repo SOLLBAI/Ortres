@@ -139,9 +139,7 @@ fn handle(
         } => {
             let empty = Map::new();
             let options = options.as_object().unwrap_or(&empty);
-            let launched = locked(spawn_lock, thread_id, || {
-                launch(&command, &args, options, add_extra_pipes)
-            });
+            let launched = locked(spawn_lock, thread_id, || start(&command, &args, options));
             match launched {
                 Ok(child) => {
                     children.insert(id, supervise(id, child, on, closed));
@@ -249,10 +247,65 @@ fn stdio_of(kind: &Value) -> Stdio {
 }
 
 /// A child's pipe at descriptor 3 or above, which carries both directions.
-struct ExtraPipe {
-    fd: usize,
-    reader: Box<dyn AsyncRead + Send + Unpin>,
-    writer: Box<dyn AsyncWrite + Send + Unpin>,
+pub(crate) struct ExtraPipe {
+    pub fd: usize,
+    pub reader: Box<dyn AsyncRead + Send + Unpin>,
+    pub writer: Box<dyn AsyncWrite + Send + Unpin>,
+}
+
+/// The process behind a `ChildProcess`.
+pub(crate) enum Running {
+    Native(Child),
+    #[cfg(windows)]
+    WithFds(super::windows_launch::FdChild),
+}
+
+impl Running {
+    fn id(&self) -> Option<u32> {
+        match self {
+            Self::Native(child) => child.id(),
+            #[cfg(windows)]
+            Self::WithFds(child) => Some(child.id()),
+        }
+    }
+
+    /// Cancel safe.
+    pub(crate) async fn wait(&mut self) -> io::Result<ExitStatus> {
+        match self {
+            Self::Native(child) => child.wait().await,
+            #[cfg(windows)]
+            Self::WithFds(child) => child.wait().await,
+        }
+    }
+
+    fn start_kill(&mut self) -> io::Result<()> {
+        match self {
+            Self::Native(child) => child.start_kill(),
+            #[cfg(windows)]
+            Self::WithFds(child) => child.start_kill(),
+        }
+    }
+}
+
+/// A child and this side of its pipes.
+pub(crate) struct Started<C = Running> {
+    pub child: C,
+    pub stdin: Option<Box<dyn AsyncWrite + Send + Unpin>>,
+    pub stdout: Option<Box<dyn AsyncRead + Send + Unpin>>,
+    pub stderr: Option<Box<dyn AsyncRead + Send + Unpin>>,
+    pub extra: Vec<ExtraPipe>,
+}
+
+impl Started {
+    fn native(mut child: Child, extra: Vec<ExtraPipe>) -> Self {
+        Self {
+            stdin: child.stdin.take().map(|stdin| Box::new(stdin) as _),
+            stdout: child.stdout.take().map(|stdout| Box::new(stdout) as _),
+            stderr: child.stderr.take().map(|stderr| Box::new(stderr) as _),
+            child: Running::Native(child),
+            extra,
+        }
+    }
 }
 
 /// As libuv does, a socket pair for each: the child gets one end as its descriptor.
@@ -295,10 +348,93 @@ fn add_extra_pipes(process: &mut Command, fds: &[usize]) -> io::Result<Vec<Extra
         .collect()
 }
 
-/// Windows passes no descriptors above stderr to a child here; `launch` refuses them.
-#[cfg(not(unix))]
-fn add_extra_pipes(_: &mut Command, _: &[usize]) -> io::Result<Vec<ExtraPipe>> {
-    Ok(Vec::new())
+/// Needs a runtime.
+#[cfg(unix)]
+fn start(
+    command: &str,
+    args: &[String],
+    options: &Map<String, Value>,
+) -> Result<Started, SerializedError> {
+    let (child, extra) = launch(command, args, options, add_extra_pipes)?;
+    Ok(Started::native(child, extra))
+}
+
+/// Needs a runtime. `std::process` passes no descriptors above stderr to a Windows child, so only
+/// a launch that has some goes another way.
+#[cfg(windows)]
+pub(crate) fn start(
+    command: &str,
+    args: &[String],
+    options: &Map<String, Value>,
+) -> Result<Started, SerializedError> {
+    use super::windows_launch::{self, Request};
+
+    let fds = extra_fds(command, options)?;
+    if fds.is_empty() {
+        let (child, ()) = launch(command, args, options, |_, _| Ok(()))?;
+        return Ok(Started::native(child, Vec::new()));
+    }
+    let stdio = options.get("stdio").and_then(Value::as_array);
+    let kind = |fd: usize| {
+        stdio
+            .and_then(|stdio| stdio.get(fd))
+            .unwrap_or(&Value::Null)
+    };
+    let extra: Vec<_> = fds
+        .into_iter()
+        .map(|fd| (fd, kind(fd) == "overlapped"))
+        .collect();
+    let env = options.get("env").and_then(Value::as_object).map(|env| {
+        env.iter()
+            .filter_map(|(name, value)| Some((name.into(), value.as_str()?.into())))
+            .collect()
+    });
+    let started = windows_launch::start(&Request {
+        line: command_line(
+            command,
+            args,
+            options.get("shell"),
+            is_set(options, "windowsVerbatimArguments"),
+        ),
+        cwd: options.get("cwd").and_then(Value::as_str),
+        env,
+        detached: is_set(options, "detached"),
+        hide_window: is_set(options, "windowsHide"),
+        stdio: [kind(0), kind(1), kind(2)],
+        extra: &extra,
+    })
+    .map_err(|error| launch_error(command, args, &error))?;
+    Ok(Started {
+        child: Running::WithFds(started.child),
+        stdin: started.stdin,
+        stdout: started.stdout,
+        stderr: started.stderr,
+        extra: started.extra,
+    })
+}
+
+fn is_set(options: &Map<String, Value>, name: &str) -> bool {
+    options.get(name).and_then(Value::as_bool) == Some(true)
+}
+
+/// The descriptors from 3 up that `options.stdio` pipes, ascending.
+fn extra_fds(command: &str, options: &Map<String, Value>) -> Result<Vec<usize>, SerializedError> {
+    let stdio = options.get("stdio").and_then(Value::as_array);
+    let mut extra_fds = Vec::new();
+    for (fd, kind) in stdio.into_iter().flatten().enumerate().skip(3) {
+        match kind.as_str() {
+            // Node leaves such a descriptor closed.
+            Some("ignore") => {}
+            Some("pipe" | "overlapped") => extra_fds.push(fd),
+            _ => {
+                return Err(coded_error(
+                    &format!("spawn {command} ENOTSUP: descriptor {fd} cannot be passed on"),
+                    "ENOTSUP",
+                ));
+            }
+        }
+    }
+    Ok(extra_fds)
 }
 
 /// `child_process.spawn` for the options its callers here pass. `add_pipes` connects the
@@ -309,28 +445,16 @@ pub(crate) fn launch<Pipes>(
     options: &Map<String, Value>,
     add_pipes: impl FnOnce(&mut Command, &[usize]) -> io::Result<Pipes>,
 ) -> Result<(Child, Pipes), SerializedError> {
-    let is_set = |name: &str| options.get(name).and_then(Value::as_bool) == Some(true);
+    let is_set = |name: &str| is_set(options, name);
     let stdio = options.get("stdio").and_then(Value::as_array);
-    let mut extra_fds = Vec::new();
-    for (fd, kind) in stdio.into_iter().flatten().enumerate().skip(3) {
-        match kind.as_str() {
-            // Node leaves such a descriptor closed.
-            Some("ignore") => {}
-            Some("pipe" | "overlapped") if cfg!(unix) => extra_fds.push(fd),
-            _ => {
-                return Err(coded_error(
-                    &format!("spawn {command} ENOTSUP: descriptor {fd} cannot be passed on"),
-                    "ENOTSUP",
-                ));
-            }
-        }
-    }
+    let extra_fds = extra_fds(command, options)?;
     let mut process = command_line(
         command,
         args,
         options.get("shell"),
         is_set("windowsVerbatimArguments"),
-    );
+    )
+    .into_command();
     let kind = |fd: usize| {
         stdio
             .and_then(|stdio| stdio.get(fd))
@@ -372,7 +496,38 @@ pub(crate) fn launch<Pipes>(
         .map_err(|error| launch_error(command, args, &error))
 }
 
-fn command_line(command: &str, args: &[String], shell: Option<&Value>, verbatim: bool) -> Command {
+pub(crate) enum Argument {
+    Quoted(String),
+    /// Goes to a Windows program as it is.
+    #[cfg(windows)]
+    Raw(String),
+}
+
+pub(crate) struct CommandLine {
+    pub program: String,
+    pub args: Vec<Argument>,
+}
+
+impl CommandLine {
+    fn into_command(self) -> Command {
+        let mut process = Command::new(self.program);
+        for arg in self.args {
+            match arg {
+                Argument::Quoted(arg) => process.arg(arg),
+                #[cfg(windows)]
+                Argument::Raw(arg) => process.raw_arg(arg),
+            };
+        }
+        process
+    }
+}
+
+fn command_line(
+    command: &str,
+    args: &[String],
+    shell: Option<&Value>,
+    verbatim: bool,
+) -> CommandLine {
     let shell_path = match shell {
         Some(Value::String(path)) if !path.is_empty() => Some(path.clone()),
         Some(Value::Bool(true)) if cfg!(windows) => {
@@ -381,41 +536,54 @@ fn command_line(command: &str, args: &[String], shell: Option<&Value>, verbatim:
         Some(Value::Bool(true)) => Some("/bin/sh".to_owned()),
         _ => None,
     };
-    let Some(shell_path) = shell_path else {
-        let mut process = Command::new(command);
+    let quoted = |args: &[&str]| -> Vec<Argument> {
+        args.iter()
+            .map(|arg| Argument::Quoted((*arg).to_owned()))
+            .collect()
+    };
+    let Some(program) = shell_path else {
         #[cfg(windows)]
         if verbatim {
-            for arg in args {
-                process.raw_arg(arg);
-            }
-            return process;
+            return CommandLine {
+                program: command.to_owned(),
+                args: args.iter().cloned().map(Argument::Raw).collect(),
+            };
         }
         let _ = verbatim;
-        process.args(args);
-        return process;
+        return CommandLine {
+            program: command.to_owned(),
+            args: args.iter().cloned().map(Argument::Quoted).collect(),
+        };
     };
     let line = std::iter::once(command)
         .chain(args.iter().map(String::as_str))
         .collect::<Vec<_>>()
         .join(" ");
-    let mut process = Command::new(&shell_path);
     #[cfg(windows)]
-    if shell_path.to_lowercase().ends_with("cmd.exe") {
-        process
-            .args(["/d", "/s", "/c"])
-            .raw_arg(format!("\"{line}\""));
-        return process;
+    if program.to_lowercase().ends_with("cmd.exe") {
+        let mut args = quoted(&["/d", "/s", "/c"]);
+        args.push(Argument::Raw(format!("\"{line}\"")));
+        return CommandLine { program, args };
     }
-    process.args(["-c", &line]);
-    process
+    CommandLine {
+        program,
+        args: quoted(&["-c", &line]),
+    }
 }
 
 fn supervise(
     id: i64,
-    (mut child, extra): (Child, Vec<ExtraPipe>),
+    started: Started,
     on: &OnWorkerEvent,
     closed: &mpsc::UnboundedSender<i64>,
 ) -> RunningChild {
+    let Started {
+        child,
+        stdin,
+        stdout,
+        stderr,
+        extra,
+    } = started;
     let streams = extra.last().map_or(3, |pipe| pipe.fd + 1);
     let flags = || (0..streams).map(|_| watch::Sender::new(false)).collect();
     let paused: Vec<watch::Sender<bool>> = flags();
@@ -427,7 +595,7 @@ fn supervise(
         pid: child.id().map(i64::from),
     }));
     let mut writers = HashMap::new();
-    if let Some(stdin) = child.stdin.take() {
+    if let Some(stdin) = stdin {
         let (writes, requests) = mpsc::unbounded_channel();
         let destroyed = destroyed[0].subscribe();
         let on = Arc::clone(on);
@@ -435,7 +603,7 @@ fn supervise(
         writers.insert(0, writes);
     }
     let mut readers = JoinSet::new();
-    if let Some(stdout) = child.stdout.take() {
+    if let Some(stdout) = stdout {
         let (paused, destroyed) = (paused[1].subscribe(), destroyed[1].subscribe());
         readers.spawn(read_output(
             id,
@@ -446,7 +614,7 @@ fn supervise(
             Arc::clone(on),
         ));
     }
-    if let Some(stderr) = child.stderr.take() {
+    if let Some(stderr) = stderr {
         let (paused, destroyed) = (paused[2].subscribe(), destroyed[2].subscribe());
         readers.spawn(read_output(
             id,
@@ -588,7 +756,7 @@ async fn read_output(
 
 /// Delivers each `child.kill(signal)` until the child has exited.
 async fn wait_or_kill(
-    mut child: Child,
+    mut child: Running,
     mut kills: mpsc::UnboundedReceiver<String>,
 ) -> (Option<i64>, Option<String>) {
     // Windows has no signals: libuv ends the process and reports the one it was asked for.

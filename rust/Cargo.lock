@@ -3814,6 +3814,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ortres-winfd"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ortresd"
 version = "0.1.0"
 dependencies = [
@@ -3838,6 +3846,7 @@ dependencies = [
  "ortres-provider",
  "ortres-shared",
  "ortres-store",
+ "ortres-winfd",
  "p256",
  "pretty_assertions",
  "regex",
