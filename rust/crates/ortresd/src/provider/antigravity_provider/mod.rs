@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err, clippy::type_complexity)]
 
 //! Port of `apps/server/src/provider/AntigravityProvider.ts` lines 1–457 (part 1): the model
 //! catalog, the published state, the health check, the usage read and `onSessionStarted`.

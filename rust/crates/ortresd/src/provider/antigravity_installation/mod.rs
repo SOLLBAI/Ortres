@@ -276,7 +276,8 @@ pub fn is_antigravity_cli(candidates: &[&str]) -> bool {
     })
 }
 
-pub(crate) use super::codex_installation::is_running;
+#[cfg(test)]
+use super::codex_installation::is_running;
 
 /// What `inspectManagedFile` found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

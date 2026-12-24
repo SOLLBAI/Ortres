@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use ortres_provider::provider_core::server_id_allocator::{IdAllocatorV2, allocate};
 use ortres_provider::server_handoff_budget::{
     handoff_coverage, handoff_token_cap_config, historical_message, render_history, select_history,
 };
@@ -25,6 +26,21 @@ pub trait ContextHandoffIds: Send + Sync {
         from_provider_instance_id: &'a str,
         to_provider_instance_id: &'a str,
     ) -> BoxFuture<'a, Result<String, String>>;
+}
+
+impl ContextHandoffIds for IdAllocatorV2 {
+    fn context_handoff<'a>(
+        &'a self,
+        thread_id: &'a str,
+        from_provider_instance_id: &'a str,
+        to_provider_instance_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(std::future::ready(Ok(allocate::context_handoff(
+            thread_id,
+            from_provider_instance_id,
+            to_provider_instance_id,
+        ))))
+    }
 }
 
 struct ContextHandoffService {
@@ -367,6 +383,17 @@ mod tests {
 
     fn utf16_length(text: &str) -> usize {
         text.encode_utf16().count()
+    }
+
+    #[tokio::test]
+    async fn the_servers_id_allocator_names_the_thread_and_both_instances() {
+        let ids = IdAllocatorV2::default();
+        let id = ids
+            .context_handoff("thread:1", "codex", "claude")
+            .await
+            .expect("id");
+        assert!(id.starts_with("context-handoff:thread:"));
+        assert!(id.contains(":from-provider-instance:codex:to-provider-instance:claude:"));
     }
 
     // ContextHandoffService.test.ts:75

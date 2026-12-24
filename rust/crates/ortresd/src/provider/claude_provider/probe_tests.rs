@@ -1,3 +1,5 @@
+#![allow(clippy::type_complexity)]
+
 //! `ClaudeProvider.ts` lines 308–958 have no TypeScript test; one test per branch.
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

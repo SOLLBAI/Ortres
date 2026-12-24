@@ -60,6 +60,8 @@ fn resolve_root(root: &str) -> Option<String> {
     (!is_filesystem_root).then_some(real)
 }
 
+#[cfg(test)]
+mod runtime_policy_task_folder;
 mod workspace_folders;
 #[cfg(test)]
 #[allow(clippy::expect_used)]
