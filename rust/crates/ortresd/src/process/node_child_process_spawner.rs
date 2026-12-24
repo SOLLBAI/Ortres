@@ -48,7 +48,12 @@ pub struct NodeChildProcessSpawner {
 }
 
 /// `toPlatformError`.
-fn to_platform_error(method: &str, error: &io::Error, command: &str, args: &[String]) -> Value {
+pub(crate) fn to_platform_error(
+    method: &str,
+    error: &io::Error,
+    command: &str,
+    args: &[String],
+) -> Value {
     let tag = match error.kind() {
         io::ErrorKind::NotFound => "NotFound",
         io::ErrorKind::PermissionDenied => "PermissionDenied",

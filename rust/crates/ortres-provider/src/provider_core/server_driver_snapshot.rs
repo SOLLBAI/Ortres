@@ -133,6 +133,16 @@ fn settings_error(operation: ServerSettingsErrorOperation, cause: String) -> Ser
     }
 }
 
+/// A driver whose own settings read failed.
+pub fn read_settings_error(cause: String) -> ServerSettingsError {
+    settings_error(ServerSettingsErrorOperation::ReadFile, cause)
+}
+
+/// A driver whose snapshot draft is not a `ServerProvider`.
+pub fn normalize_settings_error(cause: String) -> ServerSettingsError {
+    settings_error(ServerSettingsErrorOperation::Normalize, cause)
+}
+
 fn error_text(error: &ServerSettingsError) -> String {
     match &error.cause {
         Some(Some(Value::String(cause))) => cause.clone(),

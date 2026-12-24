@@ -8,6 +8,7 @@
 
 use std::any::Any;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use futures::future::BoxFuture;
 
@@ -51,7 +52,7 @@ pub struct ProviderInstance {
     pub workspace_rescans: Option<futures::stream::BoxStream<'static, String>>,
     pub refresh_models:
         Option<Box<dyn Fn() -> BoxFuture<'static, Result<(), ProviderDriverError>> + Send + Sync>>,
-    pub invalidate_caches: Option<BoxFuture<'static, ()>>,
+    pub invalidate_caches: Option<Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>>,
     /// Moves a long-lived service onto a newly updated binary before its version is read back.
     pub after_update: Option<BoxFuture<'static, Result<(), ProviderDriverError>>>,
     pub consume_reset_credit: Option<

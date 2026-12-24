@@ -1,10 +1,7 @@
 #![allow(dead_code)]
 
-//! Port of `packages/shared/src/markdownPipeline.ts` lines 1–330 (part 1): the plugin order and
-//! the tree passes this file owns.
-//!
-//! The Markdown parser (`remark-parse`, `remark-gfm`), `remark-rehype` and `rehype-raw`'s HTML
-//! parser are not ported, so the passes work on trees a caller supplies.
+//! Port of `packages/shared/src/markdownPipeline.ts`: the plugin order and the tree passes this
+//! file owns. [`MarkdownProcessor`] runs them on Markdown text.
 
 use std::sync::LazyLock;
 
@@ -176,6 +173,7 @@ pub enum RemarkPlugin {
     LinkAbsoluteFilePaths,
     KeepWindowsPaths,
     GithubAlerts,
+    EnableOrderedListNumbers,
     KeepOrderedListNumbers,
     NormalizeListItemIndentation,
     CodexDirectives,
@@ -183,6 +181,7 @@ pub enum RemarkPlugin {
     Breaks,
     PreserveCodeMeta,
     NormalizeLinksAndTagInlineCode,
+    AssistantInsights,
 }
 
 pub const CHAT_MARKDOWN_REMARK_PLUGINS: [RemarkPlugin; 12] = [
@@ -368,7 +367,7 @@ pub struct MarkdownAstNode {
 }
 
 impl MarkdownAstNode {
-    fn text_value(&self) -> Option<&str> {
+    pub(crate) fn text_value(&self) -> Option<&str> {
         (self.node_type == "text").then(|| self.value.as_deref().unwrap_or_default())
     }
 }
@@ -563,7 +562,20 @@ pub fn remark_keep_autolink_suffixes(tree: &mut MarkdownAstNode, source: &str) {
     visit(tree, &source);
 }
 
+pub mod gfm_autolink_literal;
+mod html_parser;
+mod html_properties;
+mod html_tree;
+pub mod mdast_to_hast;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+pub(crate) mod pipeline_tests;
+mod processor;
 pub mod script_punctuation;
+
+pub use processor::{
+    MarkdownProcessor, chat_markdown_image_sources, decode_markdown_link_escapes, remark_breaks,
+};
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {

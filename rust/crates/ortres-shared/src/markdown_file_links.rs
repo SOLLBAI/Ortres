@@ -6,8 +6,10 @@ use ortres_paths::{
 };
 
 use crate::codex_file_citations::{
-    has_relative_prefix, markdown_file_link_parts, strip_position_suffix,
+    POSIX_FILE_ROOT_PREFIXES, has_file_extension, has_position_suffix, has_relative_prefix,
+    is_extensionless_file_name, markdown_file_link_parts, strip_position_suffix,
 };
+use crate::js_text::is_js_space;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FilePosition {
@@ -69,6 +71,84 @@ pub fn parse_markdown_file_link(href: &str) -> Option<FilePosition> {
         line,
         column,
     })
+}
+
+/// One of `absoluteFilePathMatches`; `index` is a byte index into the text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AbsoluteFilePathMatch {
+    pub index: usize,
+    pub path: String,
+}
+
+/// `source` without the punctuation that ends its sentence or closes what surrounds it.
+fn trimmed_prose_path(source: &str) -> &str {
+    let balance = |open: char, close: char| {
+        source.chars().fold(0_i64, |depth, character| {
+            depth + i64::from(character == open) - i64::from(character == close)
+        })
+    };
+    let mut parentheses = balance('(', ')');
+    let mut brackets = balance('[', ']');
+    source.trim_end_matches(|character| match character {
+        ')' if parentheses < 0 => {
+            parentheses += 1;
+            true
+        }
+        ']' if brackets < 0 => {
+            brackets += 1;
+            true
+        }
+        character => ".,;!?:".contains(character),
+    })
+}
+
+fn is_prose_file_path(path: &str) -> bool {
+    let has_position = has_position_suffix(path);
+    let is_rooted = POSIX_FILE_ROOT_PREFIXES
+        .iter()
+        .any(|prefix| path.starts_with(prefix));
+    // Prose ends a path at whitespace, so `/Users/me/Library/Application Support/...` must not link.
+    let basename = path.rsplit('/').next().unwrap_or(path);
+    (is_rooted || has_position)
+        && (has_position || has_file_extension(basename) || is_extensionless_file_name(basename))
+        && parse_markdown_file_link(path).is_some()
+}
+
+/// `absoluteFilePathMatches`: bare prose paths need a filesystem root or a position, so
+/// `/api/users.json` stays a route, and a file-shaped last segment.
+pub fn absolute_file_path_matches(text: &str) -> Vec<AbsoluteFilePathMatch> {
+    let ends_path = |character: char| is_js_space(character) || "<>\"'`".contains(character);
+    let mut matches = Vec::new();
+    let mut index = 0;
+    let mut previous: Option<char> = None;
+    let mut rest = text;
+    while let Some(character) = rest.chars().next() {
+        let opens = previous.is_none_or(|before| is_js_space(before) || "([\"'".contains(before));
+        let length = if character == '/' && opens {
+            rest.find(ends_path).unwrap_or(rest.len())
+        } else {
+            1
+        };
+        let mut taken = character.len_utf8();
+        if length > 1 {
+            let source = &rest[..length];
+            taken = length;
+            let path = trimmed_prose_path(source);
+            // Trimming `/tmp/a/....` to `/tmp/a/` would hide its elided segment.
+            let is_elided = path.ends_with('/') && source[path.len()..].starts_with("...");
+            if !is_elided && is_prose_file_path(path) {
+                matches.push(AbsoluteFilePathMatch {
+                    index,
+                    path: path.to_owned(),
+                });
+            }
+        }
+        let (consumed, after) = rest.split_at(taken);
+        index += consumed.len();
+        previous = consumed.chars().next_back();
+        rest = after;
+    }
+    matches
 }
 
 fn is_windows_style(path: &str) -> bool {

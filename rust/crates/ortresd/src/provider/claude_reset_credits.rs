@@ -472,27 +472,27 @@ fn read_access_token(config_dir: &Path, platform: &str) -> Result<Option<String>
 }
 
 #[derive(Debug, Clone)]
-struct HttpRequest {
-    method: &'static str,
-    url: String,
-    url_params: Vec<(&'static str, &'static str)>,
-    headers: HashMap<String, String>,
-    body: Option<Vec<u8>>,
+pub struct HttpRequest {
+    pub method: &'static str,
+    pub url: String,
+    pub url_params: Vec<(&'static str, &'static str)>,
+    pub headers: HashMap<String, String>,
+    pub body: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone)]
-struct HttpResponse {
-    status: u16,
-    body: Vec<u8>,
+pub struct HttpResponse {
+    pub status: u16,
+    pub body: Vec<u8>,
 }
 
-type HttpFuture = Pin<Box<dyn Future<Output = Result<HttpResponse, String>> + Send>>;
+pub type HttpFuture = Pin<Box<dyn Future<Output = Result<HttpResponse, String>> + Send>>;
 
-trait ClaudeHttpClient: Send + Sync {
+pub trait ClaudeHttpClient: Send + Sync {
     fn execute(&self, request: HttpRequest) -> HttpFuture;
 }
 
-struct ReqwestClaudeHttpClient;
+pub struct ReqwestClaudeHttpClient;
 
 impl ClaudeHttpClient for ReqwestClaudeHttpClient {
     fn execute(&self, request: HttpRequest) -> HttpFuture {
@@ -559,7 +559,7 @@ pub async fn read_claude_reset_credits(
     .await
 }
 
-async fn read_claude_reset_credits_with(
+pub async fn read_claude_reset_credits_with(
     config_dir: &Path,
     version: &str,
     platform: &str,
@@ -664,7 +664,7 @@ pub async fn consume_claude_reset_credit(
     .await
 }
 
-async fn consume_claude_reset_credit_with(
+pub async fn consume_claude_reset_credit_with(
     config_dir: &Path,
     account_config_path: &Path,
     version: &str,

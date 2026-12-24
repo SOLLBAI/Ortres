@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 
 use super::{MarkdownAstNode, MarkdownPoint, MarkdownPosition, RAW_HTML_TAG_PATTERN, is_web_url};
 use crate::js_text::js_trim;
+use crate::markdown_file_links::AbsoluteFilePathMatch;
 use crate::markdown_hast::{
     ChatMarkdownImageProperties, ColorScheme, MarkdownImageHastNode, chat_markdown_image_source,
 };
@@ -348,13 +349,6 @@ pub fn remark_end_autolinks_at_script_punctuation(
     }
 }
 
-/// One of `absoluteFilePathMatches`; `index` is a byte index into the text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AbsoluteFilePathMatch {
-    pub index: usize,
-    pub path: String,
-}
-
 /// Whether `tag` starts with `start`, whatever its case, and then one of `ends` or whitespace.
 fn opens_with(tag: &str, start: &str, ends: &[char]) -> bool {
     tag.get(..start.len())
@@ -445,7 +439,7 @@ pub fn remark_link_absolute_file_paths(
 }
 
 /// Sets one of the node's `data.hProperties`, and keeps the rest of its `data`.
-fn set_h_property(node: &mut MarkdownAstNode, name: &str, value: String) {
+pub(crate) fn set_h_property(node: &mut MarkdownAstNode, name: &str, value: String) {
     let data = node
         .rest
         .entry("data")

@@ -206,6 +206,8 @@ export default defineConfig({
       // The same for packages/contracts/scripts/rust-thread-decode-parity.ts.
       "rust/schema/thread-decode.json",
       "rust/fixtures/thread_decode/**",
+      // Trees written by packages/shared/scripts/rust-markdown-golden.ts.
+      "rust/fixtures/markdown/**",
       // Vendored and generated C.
       "apps/mobile/modules/t3-highlights/Vendor/**",
       "apps/mobile/modules/t3-highlights/cpp/generated/**",

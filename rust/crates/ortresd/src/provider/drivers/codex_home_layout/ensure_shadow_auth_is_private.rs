@@ -5,18 +5,14 @@
 
 use std::fs;
 
+use ortres_provider::provider_core::server_driver::ProviderContinuationIdentity;
+
 use super::{
     CodexHomeLayout, CodexHomeMode, CodexShadowHomeError, CodexShadowHomePathConflictError,
     CodexShadowHomePrivateEntrySymlinkError, KNOWN_SHARED_DIRECTORIES, LinkState,
     PRIVATE_ENTRY_NAMES, SHADOW_LOCAL_ENTRY_NAMES, ShadowInput, ensure_symlink, filesystem_error,
     join_path, read_link_state, remove_private_symlink,
 };
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderContinuationIdentity {
-    pub driver_kind: String,
-    pub continuation_key: String,
-}
 
 fn ensure_shadow_auth_is_private(input: &ShadowInput<'_>) -> Result<(), CodexShadowHomeError> {
     let entry_name = "auth.json";

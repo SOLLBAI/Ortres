@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Port of `packages/shared/src/markdownLeadingWhitespace.ts`.
 //!
 //! Offsets and columns are UTF-16 based, as mdast positions are.
@@ -6,43 +5,10 @@
 use std::sync::LazyLock;
 
 use regex::{Regex, RegexBuilder};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, json};
 
 use crate::markdown_github_alerts::GITHUB_ALERT_MARKER;
-pub(crate) use crate::markdown_list_indentation::keeps_leading_whitespace;
-pub use crate::markdown_list_indentation::remark_enable_leading_whitespace;
-
-/// `MarkdownPoint`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MarkdownPoint {
-    pub line: usize,
-    pub column: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offset: Option<usize>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MarkdownPosition {
-    pub start: MarkdownPoint,
-    pub end: MarkdownPoint,
-}
-
-/// `MarkdownNode`; `extra` carries the mdast fields this plugin does not read.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct MarkdownNode {
-    pub r#type: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub value: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub position: Option<MarkdownPosition>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub children: Option<Vec<MarkdownNode>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data: Option<Value>,
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
+use crate::markdown_pipeline::{MarkdownAstNode, MarkdownPoint};
 
 enum Container {
     Quote,
@@ -315,26 +281,29 @@ impl Source {
     }
 }
 
-fn whitespace_node(value: &str) -> MarkdownNode {
-    MarkdownNode {
-        r#type: "text".to_owned(),
+fn whitespace_node(value: &str) -> MarkdownAstNode {
+    MarkdownAstNode {
+        node_type: "text".to_owned(),
         value: Some(value.to_owned()),
         // Converting to HTML trims a whitespace-only text, and the first text after a line break;
         // the empty text takes that trim.
-        data: Some(json!({
-            "hName": "span",
-            "hProperties": { "dataLeadingWhitespace": "" },
-            "hChildren": [
-                { "type": "text", "value": "" },
-                { "type": "text", "value": value },
-            ],
-        })),
-        ..MarkdownNode::default()
+        rest: Map::from_iter([(
+            "data".to_owned(),
+            json!({
+                "hName": "span",
+                "hProperties": { "dataLeadingWhitespace": "" },
+                "hChildren": [
+                    { "type": "text", "value": "" },
+                    { "type": "text", "value": value },
+                ],
+            }),
+        )]),
+        ..MarkdownAstNode::default()
     }
 }
 
 /// Whether `node` starts with a space, tab or line ending, which a line start drops or hides.
-fn starts_blank(node: &MarkdownNode) -> bool {
+fn starts_blank(node: &MarkdownAstNode) -> bool {
     match &node.value {
         Some(value) => value.starts_with([' ', '\t', '\r', '\n']),
         None => node
@@ -346,8 +315,8 @@ fn starts_blank(node: &MarkdownNode) -> bool {
 }
 
 /// Split or trimmed texts drop their position: nothing later reads a text node's.
-fn with_value(node: &MarkdownNode, value: &str) -> MarkdownNode {
-    MarkdownNode {
+fn with_value(node: &MarkdownAstNode, value: &str) -> MarkdownAstNode {
+    MarkdownAstNode {
         value: Some(value.to_owned()),
         position: None,
         ..node.clone()
@@ -355,26 +324,26 @@ fn with_value(node: &MarkdownNode, value: &str) -> MarkdownNode {
 }
 
 /// `node` with the start trim that converting to HTML gives whatever follows a line break.
-fn trimmed_after_break(node: &MarkdownNode) -> MarkdownNode {
+fn trimmed_after_break(node: &MarkdownAstNode) -> MarkdownAstNode {
     let value = node.value.as_deref().unwrap_or("");
-    if node.r#type == "text" && value.starts_with([' ', '\t']) {
+    if node.node_type == "text" && value.starts_with([' ', '\t']) {
         return with_value(node, value.trim_start_matches([' ', '\t']));
     }
     // Code turns its line endings into spaces first.
-    if node.r#type == "inlineCode" && value.starts_with([' ', '\t', '\r', '\n']) {
-        return MarkdownNode {
+    if node.node_type == "inlineCode" && value.starts_with([' ', '\t', '\r', '\n']) {
+        return MarkdownAstNode {
             value: Some(value.trim_start_matches([' ', '\t', '\r', '\n']).to_owned()),
             ..node.clone()
         };
     }
     let mut result = node.clone();
-    if INLINE_CONTAINERS.contains(&node.r#type.as_str())
-        && node.r#type != "linkReference"
+    if INLINE_CONTAINERS.contains(&node.node_type.as_str())
+        && node.node_type != "linkReference"
         && let Some(head) = result
             .children
             .as_mut()
             .and_then(|children| children.first_mut())
-        && head.r#type == "text"
+        && head.node_type == "text"
     {
         *head = trimmed_after_break(head);
     }
@@ -382,7 +351,7 @@ fn trimmed_after_break(node: &MarkdownNode) -> MarkdownNode {
 }
 
 /// A child, and whether this plugin inserted it.
-type WalkedChild = (MarkdownNode, bool);
+type WalkedChild = (MarkdownAstNode, bool);
 
 /// Converting to HTML trims the start of the node after a line break, and the span now takes that
 /// place, so the node after the span gets the same trim. A line whose content still starts with
@@ -395,8 +364,8 @@ fn settle(children: &mut Vec<WalkedChild>, at: usize, after_break: bool) {
         .iter()
         .skip(at + 1)
         .map(|(node, _)| node)
-        .find(|node| !(node.r#type == "text" && node.value.as_deref() == Some("")));
-    if content.is_none_or(|content| content.r#type == "break" || starts_blank(content)) {
+        .find(|node| !(node.node_type == "text" && node.value.as_deref() == Some("")));
+    if content.is_none_or(|content| content.node_type == "break" || starts_blank(content)) {
         children.remove(at);
     }
 }
@@ -414,7 +383,7 @@ impl ParagraphWalk<'_> {
         self.source.typed_whitespace(line, &self.start, self.chain)
     }
 
-    fn split(&mut self, text: MarkdownNode) -> Vec<WalkedChild> {
+    fn split(&mut self, text: MarkdownAstNode) -> Vec<WalkedChild> {
         let value = text.value.as_deref().unwrap_or("");
         // Line endings are ASCII, so counting bytes gives valid slice bounds.
         let endings = line_ending_ends(value.bytes().map(u16::from));
@@ -447,16 +416,16 @@ impl ParagraphWalk<'_> {
         parts
     }
 
-    fn walk(&mut self, parent: &mut MarkdownNode) {
+    fn walk(&mut self, parent: &mut MarkdownAstNode) {
         let mut children: Vec<WalkedChild> = Vec::new();
         for mut child in parent.children.take().unwrap_or_default() {
             if let Some(position) = &child.position {
                 self.line = position.start.line;
             }
             let end_line = child.position.as_ref().map(|position| position.end.line);
-            if child.r#type == "text" {
+            if child.node_type == "text" {
                 children.extend(self.split(child));
-            } else if child.r#type == "break" {
+            } else if child.node_type == "break" {
                 children.push((child, false));
                 self.line = end_line.unwrap_or(self.line + 1);
                 let whitespace = self.typed(self.line);
@@ -464,7 +433,7 @@ impl ParagraphWalk<'_> {
                     children.push((whitespace_node(&whitespace), true));
                 }
             } else {
-                if INLINE_CONTAINERS.contains(&child.r#type.as_str()) {
+                if INLINE_CONTAINERS.contains(&child.node_type.as_str()) {
                     self.walk(&mut child);
                 }
                 children.push((child, false));
@@ -483,7 +452,7 @@ impl ParagraphWalk<'_> {
 
 fn restore_paragraph(
     source: &Source,
-    paragraph: &mut MarkdownNode,
+    paragraph: &mut MarkdownAstNode,
     chain: &mut [Container],
     skip_first_line: bool,
 ) {
@@ -533,13 +502,13 @@ static ALERT_MARKER: LazyLock<Option<Regex>> = LazyLock::new(|| {
 });
 
 /// The alert plugin reads the marker from the first text, and drops the marker's line.
-fn starts_with_alert_marker(paragraph: &MarkdownNode) -> bool {
+fn starts_with_alert_marker(paragraph: &MarkdownAstNode) -> bool {
     paragraph
         .children
         .as_ref()
         .and_then(|children| children.first())
         .is_some_and(|first| {
-            first.r#type == "text"
+            first.node_type == "text"
                 && ALERT_MARKER
                     .as_ref()
                     .is_some_and(|marker| marker.is_match(first.value.as_deref().unwrap_or("")))
@@ -548,16 +517,16 @@ fn starts_with_alert_marker(paragraph: &MarkdownNode) -> bool {
 
 fn visit(
     source: &Source,
-    node: &mut MarkdownNode,
+    node: &mut MarkdownAstNode,
     chain: &mut Vec<Container>,
     first_in_quote: bool,
 ) {
-    if node.r#type == "paragraph" {
+    if node.node_type == "paragraph" {
         let skip_first_line = first_in_quote && starts_with_alert_marker(node);
         restore_paragraph(source, node, chain, skip_first_line);
         return;
     }
-    let container = match node.r#type.as_str() {
+    let container = match node.node_type.as_str() {
         "root" | "list" => None,
         "blockquote" => Some(Container::Quote),
         "listItem" => Some(Container::Item {
@@ -572,7 +541,7 @@ fn visit(
     };
     let depth = chain.len();
     chain.extend(container);
-    let is_quote = node.r#type == "blockquote";
+    let is_quote = node.node_type == "blockquote";
     for (index, child) in node.children.iter_mut().flatten().enumerate() {
         visit(source, child, chain, is_quote && index == 0);
     }
@@ -583,7 +552,7 @@ fn visit(
 /// what was typed past the structure CommonMark reads, such as a list item's indentation or a
 /// quote's marker, in spans the stylesheet keeps whitespace in. `source` is the text the node's
 /// offsets point into; `indent` is how far its lines are already indented.
-pub fn keep_leading_whitespace(node: &mut MarkdownNode, source: &str, indent: usize) {
+pub fn keep_leading_whitespace(node: &mut MarkdownAstNode, source: &str, indent: usize) {
     let text: Vec<u16> = source.encode_utf16().collect();
     if !may_keep_whitespace(&text) {
         return;
@@ -597,19 +566,11 @@ pub fn keep_leading_whitespace(node: &mut MarkdownNode, source: &str, indent: us
     visit(&Source { text, line_starts }, node, &mut chain, false);
 }
 
-/// Sits before plugins that split text without positions, and before list recovery.
-pub fn remark_keep_leading_whitespace<T>(processor: &T) -> impl Fn(&mut MarkdownNode, &str) {
-    let enabled = keeps_leading_whitespace(processor);
-    move |tree, file| {
-        if enabled {
-            keep_leading_whitespace(tree, file, 0);
-        }
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
     /// `[start line, start offset, end line, end offset]`.
@@ -628,19 +589,19 @@ mod tests {
         json!({ "type": kind, "position": position(at), "children": children })
     }
 
-    fn keep(tree: Value, source: &str, indent: usize) -> MarkdownNode {
-        let mut node: MarkdownNode = serde_json::from_value(tree).unwrap();
+    fn keep(tree: Value, source: &str, indent: usize) -> MarkdownAstNode {
+        let mut node: MarkdownAstNode = serde_json::from_value(tree).unwrap();
         keep_leading_whitespace(&mut node, source, indent);
         node
     }
 
     /// The texts in order; an inserted span shows as `<…>`.
-    fn texts(node: &MarkdownNode) -> Vec<String> {
+    fn texts(node: &MarkdownAstNode) -> Vec<String> {
         let mut result: Vec<String> = node
             .value
             .iter()
             .map(|value| {
-                if node.data.is_some() {
+                if node.rest.contains_key("data") {
                     format!("<{value}>")
                 } else {
                     value.clone()
@@ -670,7 +631,10 @@ mod tests {
             ["<  >", "one\n\u{1f600}\r\n", "< \t >", "two"]
         );
         assert_eq!(
-            node.children.unwrap()[0].children.as_ref().unwrap()[0].data,
+            node.children.unwrap()[0].children.as_ref().unwrap()[0]
+                .rest
+                .get("data")
+                .cloned(),
             Some(json!({
                 "hName": "span",
                 "hProperties": { "dataLeadingWhitespace": "" },
@@ -796,19 +760,5 @@ mod tests {
             )]),
         );
         assert_eq!(texts(&keep(tree, source, 3)), ["a\n", "<  >", "b"]);
-    }
-
-    #[test]
-    fn only_runs_for_processors_that_opted_in() {
-        let source = "  a";
-        let tree = parent("paragraph", [1, 2, 1, 3], json!([text("a", [1, 2, 1, 3])]));
-        let mut node: MarkdownNode = serde_json::from_value(tree).unwrap();
-        let processor = Box::new(1_u8);
-        let before = node.clone();
-        remark_keep_leading_whitespace(processor.as_ref())(&mut node, source);
-        assert_eq!(node, before);
-        remark_enable_leading_whitespace(processor.as_ref());
-        remark_keep_leading_whitespace(processor.as_ref())(&mut node, source);
-        assert_eq!(texts(&node), ["<  >", "a"]);
     }
 }

@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use ortres_paths::is_windows_absolute_path;
 use serde_json::Value;
 
+use crate::micromark::decode_string;
+
 /// `DestinationCompileContext`: `stack` holds `{ type, url? }` nodes; `decoded` is `resume()` and
 /// `authored` is `sliceSerialize(token)`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -93,69 +95,6 @@ fn is_js_space(character: char) -> bool {
 
 fn is_word_character(character: char) -> bool {
     character.is_ascii_alphanumeric() || character == '_'
-}
-
-/// `decodeString` from `micromark-util-decode-string`: backslash punctuation escapes and
-/// character references are decoded once.
-pub fn decode_string(value: &str) -> String {
-    let characters: Vec<char> = value.chars().collect();
-    let mut decoded = String::with_capacity(value.len());
-    let mut index = 0usize;
-    while index < characters.len() {
-        let character = characters[index];
-        if character == '\\'
-            && let Some(next) = characters.get(index + 1)
-            && next.is_ascii_punctuation()
-        {
-            decoded.push(*next);
-            index += 2;
-            continue;
-        }
-        if character == '&'
-            && let Some((replacement, consumed)) = decode_reference(&characters[index..])
-        {
-            decoded.push(replacement);
-            index += consumed;
-            continue;
-        }
-        decoded.push(character);
-        index += 1;
-    }
-    decoded
-}
-
-fn decode_reference(characters: &[char]) -> Option<(char, usize)> {
-    let mut end = 1usize;
-    while end < characters.len() && end <= 32 {
-        let character = characters[end];
-        if character == ';' {
-            let reference: String = characters[1..end].iter().collect();
-            let decoded = if let Some(hex) = reference
-                .strip_prefix("#x")
-                .or_else(|| reference.strip_prefix("#X"))
-            {
-                u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
-            } else if let Some(decimal) = reference.strip_prefix('#') {
-                decimal.parse::<u32>().ok().and_then(char::from_u32)
-            } else {
-                match reference.as_str() {
-                    "amp" => Some('&'),
-                    "lt" => Some('<'),
-                    "gt" => Some('>'),
-                    "quot" => Some('"'),
-                    "apos" => Some('\''),
-                    "nbsp" => Some('\u{00a0}'),
-                    _ => None,
-                }
-            };
-            return decoded.map(|decoded| (decoded, end + 1));
-        }
-        if !character.is_ascii_alphanumeric() && character != '#' {
-            return None;
-        }
-        end += 1;
-    }
-    None
 }
 
 fn destination_url(decoded: &str, authored: &str) -> String {
