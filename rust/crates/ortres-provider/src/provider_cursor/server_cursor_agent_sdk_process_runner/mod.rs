@@ -3,9 +3,11 @@
 //! 1): the shared types, the runner's services, `spawnWorker` up to the pipes it reads, and what
 //! the worker's messages and exit do.
 //!
-//! `@cursor/sdk` is JavaScript, so the worker stays a Node child process. `request` and `close`
-//! (lines 507 onwards) are passed in as `WorkerHooks`; the other parts add their methods to
-//! `SpawnedCursorWorker`.
+//! `@cursor/sdk` is JavaScript, so the worker stays a Node child process. `write_frame` holds the
+//! rest: the worker's requests, the sessions on it, and the `CursorAgentSdkRunner` itself. Its
+//! `request` and `close` reach this part as `WorkerHooks`.
+
+pub mod write_frame;
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
@@ -224,7 +226,7 @@ pub struct SpawnedCursorWorker {
     cleanup_id: u64,
     scope: Mutex<Option<WorkerScope>>,
     /// The child's stdin; holding the lock is the `writeMutex` permit.
-    pub stdin: tokio::sync::Mutex<Option<ChildStdin>>,
+    pub stdin: Arc<tokio::sync::Mutex<Option<ChildStdin>>>,
     pub closed: AtomicBool,
     /// `closedDone`.
     pub closed_done: watch::Sender<bool>,
@@ -257,6 +259,8 @@ pub struct CursorAgentSdkProcessRunner {
     host_environment: HashMap<String, String>,
     active_cleanups: Mutex<BTreeMap<u64, Cleanup>>,
     next_cleanup_id: AtomicU64,
+    /// The worker every session and text generation shares; the lock is `sharedLock`.
+    shared: tokio::sync::Mutex<Option<Arc<write_frame::WorkerLease>>>,
 }
 
 /// `makeCursorAgentSdkProcessRunner`: `agentScope` and `hostEnvironment` are its services.
@@ -271,6 +275,7 @@ pub fn make_cursor_agent_sdk_process_runner(
         host_environment,
         active_cleanups: Mutex::default(),
         next_cleanup_id: AtomicU64::new(0),
+        shared: tokio::sync::Mutex::default(),
     })
 }
 
@@ -359,7 +364,7 @@ impl CursorAgentSdkProcessRunner {
             hooks,
             cleanup_id,
             scope: Mutex::new(Some(scope)),
-            stdin: tokio::sync::Mutex::new(stdin),
+            stdin: Arc::new(tokio::sync::Mutex::new(stdin)),
             closed: AtomicBool::new(false),
             closed_done: watch::Sender::new(false),
             protocol_loggers: Mutex::default(),
@@ -367,7 +372,7 @@ impl CursorAgentSdkProcessRunner {
             state: Mutex::default(),
             shell_stop_count: AtomicU64::new(0),
         });
-        // Until the lines past 506 replace it, cleaning up means closing the scope.
+        // Until `acquire_worker` replaces it, cleaning up means closing the scope.
         let weak = Arc::downgrade(&worker);
         worker.set_active_cleanup(Arc::new(move || {
             let worker = weak.upgrade();
@@ -857,7 +862,7 @@ mod tests {
             hooks,
             cleanup_id: 0,
             scope: Mutex::new(None),
-            stdin: tokio::sync::Mutex::new(None),
+            stdin: Arc::new(tokio::sync::Mutex::new(None)),
             closed: AtomicBool::new(false),
             closed_done: watch::Sender::new(false),
             protocol_loggers: Mutex::default(),

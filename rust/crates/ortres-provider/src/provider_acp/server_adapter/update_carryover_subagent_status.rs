@@ -84,7 +84,7 @@ enum AdmittedPermission {
     Pending(AcpBegunApproval),
 }
 
-fn acp_runtime_policy(policy: &ProviderAdapterV2RuntimePolicy) -> AcpRuntimePolicy {
+pub(crate) fn acp_runtime_policy(policy: &ProviderAdapterV2RuntimePolicy) -> AcpRuntimePolicy {
     AcpRuntimePolicy {
         runtime_mode: match policy.runtime_mode {
             RuntimeMode::ApprovalRequired => "approval-required",

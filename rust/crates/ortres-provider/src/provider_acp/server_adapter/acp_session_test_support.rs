@@ -10,6 +10,7 @@ use std::future::ready;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
@@ -816,6 +817,10 @@ impl AcpRuntime for RecordingRuntime {
         lock(&self.notification_handlers).insert("handle_session_update", handler);
         Box::pin(ready(()))
     }
+    fn initialize(&self) -> BoxFuture<'static, Result<Value, AcpError>> {
+        let answer = self.calls.answer("initialize");
+        Box::pin(ready(answer))
+    }
     fn start(&self) -> BoxFuture<'static, Result<AcpSessionRuntimeStartResult, AcpError>> {
         let answer = self.calls.answer("start");
         let handler = self.update_handler();
@@ -846,6 +851,16 @@ impl AcpRuntime for RecordingRuntime {
     }
     fn get_config_options(&self) -> BoxFuture<'static, Vec<Value>> {
         let answer = self.calls.answer("get_config_options");
+        Box::pin(ready(answer))
+    }
+    /// The queued list of option lists, then nothing.
+    fn config_option_changes(&self) -> BoxStream<'static, Vec<Value>> {
+        let changes: Vec<Vec<Value>> = self.calls.answer("config_option_changes");
+        Box::pin(futures::stream::iter(changes).chain(futures::stream::pending()))
+    }
+    fn request(&self, method: &str, params: Value) -> BoxFuture<'static, Result<Value, AcpError>> {
+        lock(&self.sent).push(("request", json!({"method": method, "params": params})));
+        let answer = self.calls.answer("request");
         Box::pin(ready(answer))
     }
     fn load_session(

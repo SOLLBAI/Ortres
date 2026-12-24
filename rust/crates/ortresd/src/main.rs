@@ -1,4 +1,10 @@
+mod diagnostics {
+    pub mod process_diagnostics;
+    pub mod process_resource_monitor;
+}
+mod server_ownership;
 mod background {
+    pub mod background_policy;
     pub mod host_power_monitor;
 }
 mod acp_registry_catalog;
@@ -150,8 +156,10 @@ mod forge {
     }
     pub mod source_control_bitbucket {
         pub mod server_bitbucket_api;
+        pub mod server_bitbucket_pull_request_api;
         pub mod server_bitbucket_pull_request_json;
         pub mod server_bitbucket_pull_requests;
+        pub mod server_bitbucket_source_control_provider;
         pub mod shared_definition;
         pub mod shared_icon;
     }
@@ -169,7 +177,9 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod source_control_tanstack_source {
+        pub mod server_tan_stack_source_api;
         pub mod server_tan_stack_source_credentials;
+        pub mod server_tan_stack_source_events;
         pub mod server_tan_stack_source_hosts;
         pub mod server_tan_stack_source_json;
         #[path = "server_tan_stack_source_listing.rs"]
@@ -418,6 +428,7 @@ mod provider {
     }
     pub mod antigravity_auth;
     pub mod claude_code_model_routes;
+    pub mod claude_provider;
     pub mod codex_fallback_instructions;
     pub mod codex_gateway;
     pub mod codex_installation;

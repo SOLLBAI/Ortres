@@ -1,20 +1,35 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err)]
 //! Port of `packages/provider-fx/src/server/acpSupport.ts`.
-//!
-//! `AcpSessionRuntime` is reduced to the config-option methods used by
-//! `applyFxModelSelection` and `applyFxEffortDefault`. The full runtime
-//! service (`withFxSessionMode`) and `makeFxAcpRuntime` wait on the ACP session
-//! runtime/process ports; they are listed in NOT DONE.
 
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
 
+use futures::FutureExt;
+use futures::future::BoxFuture;
+use futures::stream::BoxStream;
+use ortres_shared::js_text::js_trim;
 use serde_json::{Value, json};
 
-use crate::acp_session_config::collect_session_config_option_values;
-use crate::provider_options::{
-    ModelSelection, ProviderOptionChoice, ProviderOptionDescriptor, SelectProviderOptionDescriptor,
-    SelectType, get_model_selection_string_option_value,
+use super::settings::FxSettings;
+use crate::acp_session_config::{AcpSessionModeState, collect_session_config_option_values};
+use crate::provider_acp::server_adapter::AcpAdapterV2RuntimeInput;
+use crate::provider_acp::server_adapter::acp_runtime::{
+    AcpPromptOptions, AcpRuntime, AcpRuntimeRef, AcpSessionActivationOptions,
+    AcpSessionRuntimeEvent, AcpSetConfigOptionOptions, AcpSharedProcessPoolRef,
+    forward_acp_handlers,
 };
+use crate::provider_acp::server_adapter::acp_session_runtime_options::{
+    AcpCancelBehavior, AcpSessionRuntimeLayer, AcpSessionRuntimeOptions,
+};
+use crate::provider_acp::server_adapter::acp_session_scope::lock;
+use crate::provider_acp_registry::server_acp_registry_support::with_cline_thinking::AcpSpawnInput;
+use crate::provider_acp_registry::server_probe::acp_registry_probe_result::AcpSessionRuntimeStartResult;
+use crate::provider_options::{
+    ModelSelection, OptionValue, ProviderOptionChoice, ProviderOptionDescriptor,
+    SelectProviderOptionDescriptor, SelectType, get_model_selection_string_option_value,
+};
+use crate::server_acp_session_router::AcpError;
+use crate::server_acp_session_runtime::AcpProcessGroupTerminationError;
 use crate::server_client_policy::{
     AcpPermissionDisposition, AcpRuntimePolicy, acp_permission_disposition,
 };
@@ -63,7 +78,7 @@ pub const FX_SUPPORTED_RUNTIME_MODES: [&str; 2] = ["approval-required", "auto"];
 /// fx 0.0.14+; fx 0.0.13 has no such mode.
 pub const FX_FULL_ACCESS_MODE_ID: &str = "full-access";
 /// fx 0.0.13 answers a cancelled prompt with `stopReason: cancelled`.
-pub const FX_ACP_CANCEL_BEHAVIOR: &str = "wait-for-prompt";
+pub const FX_ACP_CANCEL_BEHAVIOR: AcpCancelBehavior = AcpCancelBehavior::WaitForPrompt;
 /// fx inherits the user's `~/.fx/mcp.json` servers only when session setup asks for them.
 pub static FX_SESSION_META: LazyLock<Value> =
     LazyLock::new(|| json!({ "fx": { "profileMcpServers": true } }));
@@ -85,18 +100,6 @@ impl std::fmt::Display for AcpRequestError {
 }
 
 impl std::error::Error for AcpRequestError {}
-
-/// The `getConfigOptions`/`setConfigOption` methods of `AcpSessionRuntime["Service"]`.
-#[allow(async_fn_in_trait)]
-pub trait AcpSessionRuntime {
-    fn get_config_options(&mut self) -> Result<Vec<Value>, AcpRequestError>;
-    fn set_config_option(
-        &mut self,
-        config_id: &str,
-        value: Value,
-        allow_unlisted_value: bool,
-    ) -> Result<Value, AcpRequestError>;
-}
 
 /// `isCancelledFxCommand`.
 pub fn is_cancelled_fx_command(payload: &Value) -> bool {
@@ -222,6 +225,180 @@ pub fn fx_mode_id(requested: &str, advertised: &[String]) -> Option<String> {
         .find(|candidate| advertised.contains(candidate))
 }
 
+/// `withFxSessionMode`.
+///
+/// fx 0.0.13 reports `ask` on a new or loaded session but enforces its saved default until a client
+/// writes the mode, and the runtime skips writes that match the reported mode. So the first write
+/// after start or load always goes out. A mode fx does not advertise fails before anything is sent.
+pub fn with_fx_session_mode(runtime: AcpRuntimeRef) -> AcpRuntimeRef {
+    Arc::new(FxSessionModeRuntime {
+        runtime,
+        pending_session_id: Arc::default(),
+    })
+}
+
+type PendingSessionId = Arc<std::sync::Mutex<Option<String>>>;
+
+struct FxSessionModeRuntime {
+    runtime: AcpRuntimeRef,
+    pending_session_id: PendingSessionId,
+}
+
+type Started = Result<AcpSessionRuntimeStartResult, AcpError>;
+
+impl FxSessionModeRuntime {
+    fn activated(&self, start: BoxFuture<'static, Started>) -> BoxFuture<'static, Started> {
+        let pending = Arc::clone(&self.pending_session_id);
+        async move {
+            let result = start.await?;
+            *lock(&pending) = Some(result.session_id.clone());
+            Ok(result)
+        }
+        .boxed()
+    }
+}
+
+async fn set_fx_mode(
+    runtime: AcpRuntimeRef,
+    pending: PendingSessionId,
+    requested: String,
+) -> Result<Value, AcpError> {
+    let state = runtime.get_mode_state().await;
+    let advertised: Vec<String> = state
+        .iter()
+        .flat_map(|state| &state.available_modes)
+        .map(|mode| mode.id.clone())
+        .collect();
+    let Some(target) = fx_mode_id(&requested, &advertised) else {
+        let listed = if advertised.is_empty() {
+            "no modes".to_owned()
+        } else {
+            advertised.join(", ")
+        };
+        return Err(AcpError {
+            data: Some(json!({
+                "configId": FX_MODE_CONFIG_ID,
+                "allowedValues": advertised,
+                "receivedValue": requested,
+            })),
+            ..AcpError::invalid_params(format!(
+                "fx cannot run in mode \"{requested}\"; it advertises {listed}."
+            ))
+        });
+    };
+    let session_id = lock(&pending).clone();
+    let response = match session_id {
+        Some(session_id) if state.is_some_and(|state| state.current_mode_id == target) => {
+            let params = json!({
+                "sessionId": session_id,
+                "configId": FX_MODE_CONFIG_ID,
+                "value": target,
+            });
+            runtime.request("session/set_config_option", params).await?;
+            json!({})
+        }
+        _ => runtime.set_mode(&target).await?,
+    };
+    // Only a write fx took counts, so a retried setup sends it again.
+    *lock(&pending) = None;
+    Ok(response)
+}
+
+impl AcpRuntime for FxSessionModeRuntime {
+    forward_acp_handlers!(runtime);
+
+    fn initialize(&self) -> BoxFuture<'static, Result<Value, AcpError>> {
+        self.runtime.initialize()
+    }
+    fn start(&self) -> BoxFuture<'static, Started> {
+        self.activated(self.runtime.start())
+    }
+    fn shared_process_key(&self) -> Option<String> {
+        self.runtime.shared_process_key()
+    }
+    fn get_events(&self) -> BoxStream<'static, AcpSessionRuntimeEvent> {
+        self.runtime.get_events()
+    }
+    fn drain_events(&self) -> BoxFuture<'static, ()> {
+        self.runtime.drain_events()
+    }
+    fn get_mode_state(&self) -> BoxFuture<'static, Option<AcpSessionModeState>> {
+        self.runtime.get_mode_state()
+    }
+    fn get_config_options(&self) -> BoxFuture<'static, Vec<Value>> {
+        self.runtime.get_config_options()
+    }
+    fn config_option_changes(&self) -> BoxStream<'static, Vec<Value>> {
+        self.runtime.config_option_changes()
+    }
+    fn request(&self, method: &str, params: Value) -> BoxFuture<'static, Result<Value, AcpError>> {
+        self.runtime.request(method, params)
+    }
+    fn load_session(
+        &self,
+        session_id: &str,
+        options: AcpSessionActivationOptions,
+    ) -> BoxFuture<'static, Started> {
+        self.activated(self.runtime.load_session(session_id, options))
+    }
+    fn resume_session(
+        &self,
+        session_id: &str,
+        options: AcpSessionActivationOptions,
+    ) -> BoxFuture<'static, Started> {
+        self.activated(self.runtime.resume_session(session_id, options))
+    }
+    /// The TypeScript wrapper takes no fork `_meta`, so it drops one.
+    fn fork_session(
+        &self,
+        session_id: &str,
+        options: AcpSessionActivationOptions,
+        _meta: Option<Value>,
+    ) -> BoxFuture<'static, Started> {
+        self.activated(self.runtime.fork_session(session_id, options, None))
+    }
+    fn close_session(&self) -> BoxFuture<'static, Result<Value, AcpError>> {
+        self.runtime.close_session()
+    }
+    fn prompt(
+        &self,
+        payload: Value,
+        options: AcpPromptOptions,
+    ) -> BoxFuture<'static, Result<Value, AcpError>> {
+        self.runtime.prompt(payload, options)
+    }
+    fn cancel(&self) -> BoxFuture<'static, Result<(), AcpError>> {
+        self.runtime.cancel()
+    }
+    fn terminate_process_group(
+        &self,
+    ) -> Option<BoxFuture<'static, Result<(), AcpProcessGroupTerminationError>>> {
+        self.runtime.terminate_process_group()
+    }
+    fn set_mode(&self, mode_id: &str) -> BoxFuture<'static, Result<Value, AcpError>> {
+        set_fx_mode(
+            Arc::clone(&self.runtime),
+            Arc::clone(&self.pending_session_id),
+            mode_id.to_owned(),
+        )
+        .boxed()
+    }
+    fn set_session_model(&self, model_id: &str) -> BoxFuture<'static, Result<Value, AcpError>> {
+        self.runtime.set_session_model(model_id)
+    }
+    fn set_config_option(
+        &self,
+        config_id: &str,
+        value: OptionValue,
+        options: AcpSetConfigOptionOptions,
+    ) -> BoxFuture<'static, Result<Value, AcpError>> {
+        self.runtime.set_config_option(config_id, value, options)
+    }
+    fn dispose(&self) -> BoxFuture<'static, ()> {
+        self.runtime.dispose()
+    }
+}
+
 /// `FxModelChoice`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FxModelChoice {
@@ -252,170 +429,171 @@ pub fn parse_fx_model_slug(slug: &str, backends: &[String]) -> FxModelChoice {
     }
 }
 
-fn select_option(options: &[Value], id: &str) -> Option<Value> {
+fn select_option<'a>(options: &'a [Value], id: &str) -> Option<&'a Value> {
     options
         .iter()
-        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
-        .filter(|entry| entry.get("type").and_then(Value::as_str) == Some("select"))
-        .cloned()
+        .find(|entry| entry["id"] == id)
+        .filter(|entry| entry["type"] == "select")
 }
 
-fn option_current_value(option: &Value) -> Option<String> {
-    option
-        .get("currentValue")
-        .and_then(Value::as_str)
-        .map(str::to_string)
+fn current_value(option: Option<&Value>) -> Option<String> {
+    option?["currentValue"].as_str().map(str::to_owned)
 }
 
-/// `applyFxModelSelection`.
-pub async fn apply_fx_model_selection<R: AcpSessionRuntime>(
-    runtime: &mut R,
+async fn write_config_option(
+    runtime: &AcpRuntimeRef,
+    config_id: &str,
+    value: &str,
+    allow_unlisted_value: bool,
+) -> Result<(), AcpError> {
+    let options = AcpSetConfigOptionOptions {
+        allow_unlisted_value,
+        ..AcpSetConfigOptionOptions::default()
+    };
+    runtime
+        .set_config_option(config_id, OptionValue::String(value.to_owned()), options)
+        .await
+        .map(|_| ())
+}
+
+/// `applyFxModelSelection`: fx's model catalog changes with its backend, so it must be read after
+/// the provider write. `default_choice` runs only for "Default"; `log_ignored` receives what
+/// stopped the way back to the session's own backend after a failure.
+pub async fn apply_fx_model_selection(
+    runtime: &AcpRuntimeRef,
     model_selection: &ModelSelection,
-    default_choice: Option<FxModelChoice>,
-) -> Result<Option<String>, AcpRequestError> {
-    let original_options = runtime.get_config_options()?;
+    default_choice: Option<BoxFuture<'static, Option<FxModelChoice>>>,
+    log_ignored: impl Fn(&AcpError),
+) -> Result<Option<String>, AcpError> {
+    let original_options = runtime.get_config_options().await;
     let backend_option = select_option(&original_options, FX_PROVIDER_CONFIG_ID);
-    let original_backend = backend_option.as_ref().and_then(option_current_value);
-    let original_model = select_option(&original_options, FX_MODEL_CONFIG_ID)
-        .as_ref()
-        .and_then(option_current_value);
-    let requested = model_selection.model.trim();
+    let original_backend = current_value(backend_option);
+    let original_model = current_value(select_option(&original_options, FX_MODEL_CONFIG_ID));
+    let backends = backend_option
+        .map(collect_session_config_option_values)
+        .unwrap_or_default();
+    let requested = js_trim(&model_selection.model);
     let is_default = requested.is_empty() || requested == FX_DEFAULT_MODEL_SLUG;
     let target = if is_default {
-        default_choice
+        match default_choice {
+            Some(default_choice) => default_choice.await,
+            None => None,
+        }
     } else {
-        let backends = backend_option
-            .as_ref()
-            .map(collect_session_config_option_values)
-            .unwrap_or_default();
         Some(parse_fx_model_slug(requested, &backends))
     };
-    let can_select_backend = target
-        .as_ref()
-        .is_none_or(|target| target.backend.is_none())
-        || backend_option.as_ref().is_some_and(|backend_option| {
-            let current = option_current_value(backend_option);
-            let values = collect_session_config_option_values(backend_option);
-            let target_backend = target
-                .as_ref()
-                .and_then(|target| target.backend.as_deref())
-                .unwrap_or("");
-            current.as_deref() == Some(target_backend)
-                || values.iter().any(|value| value == target_backend)
-        });
-    let changing_backend = target
-        .as_ref()
-        .and_then(|target| target.backend.as_deref())
-        .is_some()
-        && backend_option.is_some()
-        && can_select_backend
-        && target.as_ref().and_then(|target| target.backend.as_deref())
-            != backend_option
-                .as_ref()
-                .and_then(option_current_value)
-                .as_deref();
+    let target_backend = target.as_ref().and_then(|target| target.backend.clone());
+    let can_select_backend = target_backend.as_ref().is_none_or(|backend| {
+        backend_option.is_some()
+            && (Some(backend) == original_backend.as_ref() || backends.contains(backend))
+    });
+    let new_backend = target_backend.filter(|backend| {
+        backend_option.is_some() && can_select_backend && Some(backend) != original_backend.as_ref()
+    });
 
-    let result = async {
-        if changing_backend
-            && let Some(backend) = target.as_ref().and_then(|target| target.backend.as_deref())
-        {
-            runtime.set_config_option(
-                FX_PROVIDER_CONFIG_ID,
-                Value::String(backend.to_string()),
-                false,
-            )?;
+    let selected = async {
+        if let Some(backend) = &new_backend {
+            write_config_option(runtime, FX_PROVIDER_CONFIG_ID, backend, false).await?;
         }
-        let model_option = select_option(&runtime.get_config_options()?, FX_MODEL_CONFIG_ID);
-        let current = model_option.as_ref().and_then(option_current_value);
-        let Some(target) = target.as_ref() else {
+        let options = runtime.get_config_options().await;
+        let model_option = select_option(&options, FX_MODEL_CONFIG_ID);
+        let current = current_value(model_option);
+        let Some(target) = target.filter(|target| Some(&target.model) != current.as_ref()) else {
             return Ok(current);
         };
-        if Some(target.model.as_str()) == current.as_deref() {
-            return Ok(current);
-        }
         if is_default && !can_select_backend {
             return Ok(current);
         }
-        if is_default
-            && model_option.as_ref().is_none_or(|model_option| {
-                !collect_session_config_option_values(model_option).contains(&target.model)
-            })
-        {
-            return Err(AcpRequestError {
-                code: -32602,
-                error_message: "The default fx model is unavailable on its configured backend."
-                    .to_string(),
+        let listed = model_option.is_some_and(|option| {
+            collect_session_config_option_values(option).contains(&target.model)
+        });
+        if is_default && !listed {
+            return Err(AcpError {
                 data: Some(json!({ "configId": FX_MODEL_CONFIG_ID })),
+                ..AcpError::invalid_params(
+                    "The default fx model is unavailable on its configured backend.",
+                )
             });
         }
-        runtime.set_config_option(
-            FX_MODEL_CONFIG_ID,
-            Value::String(target.model.clone()),
-            true,
-        )?;
-        Ok(Some(target.model.clone()))
+        write_config_option(runtime, FX_MODEL_CONFIG_ID, &target.model, true).await?;
+        Ok(Some(target.model))
     }
     .await;
 
-    if result.is_err()
-        && changing_backend
+    if selected.is_err()
+        && new_backend.is_some()
         && let Some(original_backend) = original_backend
+        && let Err(error) = restore_fx_backend(runtime, &original_backend, original_model).await
     {
-        let restore = async {
-            runtime.set_config_option(
-                FX_PROVIDER_CONFIG_ID,
-                Value::String(original_backend),
-                false,
-            )?;
-            if let Some(original_model) = original_model {
-                let restored = select_option(&runtime.get_config_options()?, FX_MODEL_CONFIG_ID);
-                if restored.as_ref().and_then(option_current_value).as_deref()
-                    != Some(original_model.as_str())
-                {
-                    runtime.set_config_option(
-                        FX_MODEL_CONFIG_ID,
-                        Value::String(original_model),
-                        true,
-                    )?;
-                }
-            }
-            Ok::<(), AcpRequestError>(())
-        }
-        .await;
-        let _ = restore;
+        log_ignored(&error);
     }
-    result
+    selected
 }
 
-/// `applyFxEffortDefault`.
-pub async fn apply_fx_effort_default<R: AcpSessionRuntime>(
-    runtime: &mut R,
+async fn restore_fx_backend(
+    runtime: &AcpRuntimeRef,
+    original_backend: &str,
+    original_model: Option<String>,
+) -> Result<(), AcpError> {
+    write_config_option(runtime, FX_PROVIDER_CONFIG_ID, original_backend, false).await?;
+    let options = runtime.get_config_options().await;
+    let restored_model = current_value(select_option(&options, FX_MODEL_CONFIG_ID));
+    match original_model {
+        Some(model) if restored_model.as_ref() != Some(&model) => {
+            write_config_option(runtime, FX_MODEL_CONFIG_ID, &model, true).await
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `applyFxEffortDefault`: the shared option loop writes a stored effort; a thread without one
+/// starts at medium.
+pub async fn apply_fx_effort_default(
+    runtime: &AcpRuntimeRef,
     model_selection: &ModelSelection,
-) -> Result<(), AcpRequestError> {
-    if get_model_selection_string_option_value(Some(model_selection), FX_EFFORT_CONFIG_ID).is_some()
-    {
+) -> Result<(), AcpError> {
+    let stored =
+        get_model_selection_string_option_value(Some(model_selection), FX_EFFORT_CONFIG_ID);
+    if stored.is_some_and(|effort| !effort.is_empty()) {
         return Ok(());
     }
-    let option = runtime.get_config_options()?.into_iter().find(|entry| {
-        entry.get("id").and_then(Value::as_str) == Some(FX_EFFORT_CONFIG_ID)
-            && entry.get("type").and_then(Value::as_str) == Some("select")
+    let options = runtime.get_config_options().await;
+    let offers_default = options.iter().any(|entry| {
+        entry["id"] == FX_EFFORT_CONFIG_ID
+            && collect_session_config_option_values(entry)
+                .iter()
+                .any(|value| value == FX_DEFAULT_EFFORT)
     });
-    if let Some(option) = option
-        && collect_session_config_option_values(&option).contains(&FX_DEFAULT_EFFORT.to_string())
-    {
-        runtime.set_config_option(
-            FX_EFFORT_CONFIG_ID,
-            Value::String(FX_DEFAULT_EFFORT.to_string()),
-            false,
-        )?;
+    if offers_default {
+        write_config_option(runtime, FX_EFFORT_CONFIG_ID, FX_DEFAULT_EFFORT, false).await?;
     }
     Ok(())
 }
 
-// NOT DONE: `withFxSessionMode` wraps the full `AcpSessionRuntime["Service"]`
-// (`start`/`loadSession`/`resumeSession`/`forkSession`/`setMode`/`request`), which is not ported
-// yet. `makeFxAcpRuntime` builds `AcpSessionRuntime.layer` with a child-process spawner; the
-// runtime and spawner are not ported. Both are listed in the report.
+/// `makeFxAcpRuntime`. `environment` is the whole environment of `fx acp`.
+pub fn make_fx_acp_runtime(
+    layer: &AcpSessionRuntimeLayer,
+    fx_settings: &FxSettings,
+    environment: HashMap<String, String>,
+    input: AcpAdapterV2RuntimeInput<AcpSharedProcessPoolRef>,
+) -> BoxFuture<'static, Result<AcpRuntimeRef, AcpError>> {
+    let command = if fx_settings.binary_path.is_empty() {
+        "fx".to_owned()
+    } else {
+        fx_settings.binary_path.clone()
+    };
+    let spawn = AcpSpawnInput {
+        command,
+        args: vec!["acp".to_owned()],
+        cwd: input.cwd.clone(),
+        env: environment,
+        shell: None,
+    };
+    layer(AcpSessionRuntimeOptions {
+        cancel_behavior: Some(FX_ACP_CANCEL_BEHAVIOR),
+        ..AcpSessionRuntimeOptions::from_adapter_input(input, spawn)
+    })
+}
 
 #[cfg(test)]
 #[allow(
@@ -426,6 +604,9 @@ pub async fn apply_fx_effort_default<R: AcpSessionRuntime>(
 )]
 mod tests {
     use super::*;
+    use crate::provider_acp::server_adapter::acp_wire_test_support::{
+        WORKSPACE, WireScript, answer, outbound, selection, wire_input,
+    };
     use pretty_assertions::assert_eq;
 
     fn policy(runtime_mode: &str, extra: Value) -> AcpRuntimePolicy {
@@ -493,122 +674,231 @@ mod tests {
         }
     }
 
-    struct FakeRuntime {
-        backend: String,
-        model: String,
-        reject_gateway_default: bool,
+    fn select(id: &str, current: &str, values: &[&str]) -> Value {
+        let options: Vec<Value> = values
+            .iter()
+            .map(|value| json!({ "value": value, "name": value }))
+            .collect();
+        json!({ "id": id, "name": id, "type": "select", "currentValue": current, "options": options })
     }
 
-    impl AcpSessionRuntime for FakeRuntime {
-        fn get_config_options(&mut self) -> Result<Vec<Value>, AcpRequestError> {
-            let backend = self.backend.clone();
-            let model = self.model.clone();
-            let model_options = if backend == "codex" {
-                vec!["codex-default", "codex-custom"]
-            } else {
-                let mut options = vec!["gateway-fallback"];
-                if self.reject_gateway_default {
-                    options.push("gateway-default");
-                }
-                options
-            };
-            let backends: Vec<Value> = ["codex", "gateway"]
-                .iter()
-                .map(|value| json!({ "value": value, "name": value }))
-                .collect();
-            let model_choices: Vec<Value> = model_options
-                .iter()
-                .map(|value| json!({ "value": value, "name": value }))
-                .collect();
-            Ok(vec![
-                json!({
-                    "id": "provider",
-                    "name": "provider",
-                    "type": "select",
-                    "currentValue": backend,
-                    "options": backends,
-                }),
-                json!({
-                    "id": "model",
-                    "name": "model",
-                    "type": "select",
-                    "currentValue": model,
-                    "options": model_choices,
-                }),
-            ])
-        }
-
-        fn set_config_option(
-            &mut self,
-            id: &str,
-            value: Value,
-            _allow_unlisted_value: bool,
-        ) -> Result<Value, AcpRequestError> {
-            let value = match value {
-                Value::String(text) => text,
-                Value::Bool(boolean) => boolean.to_string(),
-                _ => String::new(),
-            };
-            if id == "provider" {
-                self.backend = value;
-                self.model = if self.backend == "codex" {
-                    "codex-default".to_string()
-                } else {
-                    "gateway-fallback".to_string()
-                };
-            } else if id == "model" {
-                if value == "gateway-default" {
-                    return Err(AcpRequestError {
-                        code: -32602,
-                        error_message: "Model rejected".to_string(),
-                        data: None,
-                    });
-                }
-                self.model = value;
-            }
-            Ok(json!({ "configOptions": self.get_config_options()? }))
-        }
+    fn write(config_id: &str, value: &str) -> Value {
+        let params = json!({ "sessionId": "fx-session-01", "configId": config_id, "value": value });
+        outbound("session/set_config_option", params)
     }
 
-    #[tokio::test]
-    async fn restores_the_original_backend_and_model_when_default_is_unavailable() {
-        extend_restore_case(false).await;
-    }
-
-    #[tokio::test]
-    async fn restores_the_original_backend_and_model_when_default_is_rejected() {
-        extend_restore_case(true).await;
-    }
-
-    async fn extend_restore_case(rejected: bool) {
-        let failure = if rejected { "rejected" } else { "unavailable" };
-        let mut runtime = FakeRuntime {
-            backend: "codex".to_string(),
-            model: "codex-custom".to_string(),
-            reject_gateway_default: failure == "rejected",
-        };
-        let selection = ModelSelection {
-            instance_id: "fx".to_string(),
-            model: "default".to_string(),
-            options: None,
-        };
-        let result = apply_fx_model_selection(
-            &mut runtime,
-            &selection,
-            Some(FxModelChoice {
-                backend: Some("gateway".to_string()),
-                model: "gateway-default".to_string(),
-            }),
+    fn written(options: &[Value]) -> Value {
+        answer(
+            "session/set_config_option",
+            json!({ "configOptions": options }),
         )
-        .await;
-        let error = result.expect_err("must fail");
-        assert!(error.error_message.contains(if failure == "unavailable" {
-            "The default fx model is unavailable on its configured backend."
-        } else {
-            "Model rejected"
-        }));
-        assert_eq!(runtime.backend, "codex");
-        assert_eq!(runtime.model, "codex-custom");
+    }
+
+    fn opened(setup: Value) -> Vec<Value> {
+        vec![
+            outbound("initialize", json!("<any>")),
+            answer("initialize", json!({ "protocolVersion": 1 })),
+            outbound("session/new", json!("<any>")),
+            answer("session/new", setup),
+        ]
+    }
+
+    async fn started(script: &WireScript) -> AcpRuntimeRef {
+        let runtime = with_fx_session_mode(script.runtime(wire_input()));
+        runtime.start().await.unwrap();
+        runtime
+    }
+
+    fn default_model() -> ModelSelection {
+        selection("default", &[])
+    }
+
+    // acpSupport.test.ts, "restores the original backend and model when Default is %s"
+    #[tokio::test]
+    async fn restores_the_original_backend_and_model_when_default_is_unavailable_or_rejected() {
+        let codex = |model: &str| {
+            [
+                select("provider", "codex", &["codex", "gateway"]),
+                select("model", model, &["codex-default", "codex-custom"]),
+            ]
+        };
+        for rejected in [false, true] {
+            let mut models = vec!["gateway-fallback"];
+            if rejected {
+                models.push("gateway-default");
+            }
+            let mut frames = opened(json!({
+                "sessionId": "fx-session-01", "configOptions": codex("codex-custom"),
+            }));
+            frames.extend([
+                write("provider", "gateway"),
+                written(&[
+                    select("provider", "gateway", &["codex", "gateway"]),
+                    select("model", "gateway-fallback", &models),
+                ]),
+            ]);
+            if rejected {
+                let mut refusal = answer("session/set_config_option", Value::Null);
+                refusal["frame"]["error"] = json!({ "code": -32602, "message": "Model rejected" });
+                frames.extend([write("model", "gateway-default"), refusal]);
+            }
+            frames.extend([
+                write("provider", "codex"),
+                written(&codex("codex-default")),
+                write("model", "codex-custom"),
+                written(&codex("codex-custom")),
+            ]);
+            let script = WireScript::new(frames);
+            let runtime = started(&script).await;
+            let choice = FxModelChoice {
+                backend: Some("gateway".to_owned()),
+                model: "gateway-default".to_owned(),
+            };
+            let error = apply_fx_model_selection(
+                &runtime,
+                &default_model(),
+                Some(async { Some(choice) }.boxed()),
+                |error| panic!("the way back failed: {error}"),
+            )
+            .await
+            .unwrap_err();
+            let message = if rejected {
+                "Model rejected"
+            } else {
+                "The default fx model is unavailable on its configured backend."
+            };
+            assert_eq!(error.error_message, message);
+            assert_eq!(
+                runtime.get_config_options().await,
+                codex("codex-custom").to_vec()
+            );
+            script.assert_complete().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn starts_a_thread_without_an_effort_at_medium() {
+        let efforts = ["auto", "medium", "xhigh"];
+        for (selection, writes) in [
+            (selection("m", &[]), true),
+            (selection("m", &[("effort", "")]), true),
+            (selection("m", &[("effort", "xhigh")]), false),
+        ] {
+            let mut frames = opened(json!({
+                "sessionId": "fx-session-01",
+                "configOptions": [select("effort", "xhigh", &efforts)],
+            }));
+            if writes {
+                frames.extend([
+                    write("effort", "medium"),
+                    written(&[select("effort", "medium", &efforts)]),
+                ]);
+            }
+            let script = WireScript::new(frames);
+            let runtime = started(&script).await;
+            apply_fx_effort_default(&runtime, &selection).await.unwrap();
+            script.assert_complete().await;
+        }
+    }
+
+    fn with_modes(current: &str) -> Value {
+        let modes: Vec<Value> = ["code", "ask"]
+            .iter()
+            .map(|id| json!({ "id": id, "name": id }))
+            .collect();
+        let mut mode = select("mode", current, &["code", "ask"]);
+        mode["category"] = json!("mode");
+        json!({
+            "sessionId": "fx-session-01",
+            "configOptions": [mode],
+            "modes": { "currentModeId": current, "availableModes": modes },
+        })
+    }
+
+    #[tokio::test]
+    async fn writes_the_mode_once_after_each_start_even_when_fx_reports_it() {
+        let mut frames = opened(with_modes("ask"));
+        let options = with_modes("ask")["configOptions"]
+            .as_array()
+            .unwrap()
+            .clone();
+        // A refused write does not count: the next one goes out too.
+        let mut refusal = answer("session/set_config_option", Value::Null);
+        refusal["frame"]["error"] = json!({ "code": -32603, "message": "busy" });
+        frames.extend([write("mode", "ask"), refusal]);
+        frames.extend([write("mode", "ask"), written(&options)]);
+        let script = WireScript::new(frames);
+        let runtime = started(&script).await;
+        assert_eq!(
+            runtime.set_mode("ask").await.unwrap_err().error_message,
+            "busy"
+        );
+        runtime.set_mode("ask").await.unwrap();
+        runtime.set_mode("ask").await.unwrap();
+        script.assert_complete().await;
+    }
+
+    #[tokio::test]
+    async fn refuses_a_mode_fx_does_not_advertise() {
+        let script = WireScript::new(opened(with_modes("ask")));
+        let runtime = started(&script).await;
+        let error = runtime.set_mode("full-access").await.unwrap_err();
+        assert_eq!(error.code, -32602);
+        assert_eq!(
+            error.error_message,
+            "fx cannot run in mode \"full-access\"; it advertises code, ask."
+        );
+        assert_eq!(
+            error.data,
+            Some(json!({
+                "configId": "mode",
+                "allowedValues": ["code", "ask"],
+                "receivedValue": "full-access",
+            }))
+        );
+        script.assert_complete().await;
+        let script = WireScript::new(opened(json!({ "sessionId": "fx-session-01" })));
+        let runtime = started(&script).await;
+        assert_eq!(
+            runtime.set_mode("plan").await.unwrap_err().error_message,
+            "fx cannot run in mode \"plan\"; it advertises no modes."
+        );
+    }
+
+    #[tokio::test]
+    async fn launches_fx_acp_and_waits_for_a_cancelled_prompt() {
+        for (configured, command) in [("/opt/fx", "/opt/fx"), ("", "fx")] {
+            let seen = Arc::new(std::sync::Mutex::new(None));
+            let sink = Arc::clone(&seen);
+            let layer: AcpSessionRuntimeLayer = Arc::new(move |options| {
+                *lock(&sink) = Some(options);
+                async { Err(AcpError::invalid_params("not started")) }.boxed()
+            });
+            let settings = FxSettings {
+                binary_path: configured.to_owned(),
+                ..FxSettings::default()
+            };
+            let environment = HashMap::from([("FX_PROVIDER".to_owned(), "codex".to_owned())]);
+            let started =
+                make_fx_acp_runtime(&layer, &settings, environment.clone(), wire_input()).await;
+            assert!(started.is_err());
+            let options = lock(&seen).take().unwrap();
+            assert_eq!(
+                options.spawn,
+                AcpSpawnInput {
+                    command: command.to_owned(),
+                    args: vec!["acp".to_owned()],
+                    cwd: WORKSPACE.to_owned(),
+                    env: environment,
+                    shell: None,
+                }
+            );
+            assert_eq!(options.cwd, WORKSPACE);
+            assert_eq!(
+                options.cancel_behavior,
+                Some(AcpCancelBehavior::WaitForPrompt)
+            );
+        }
     }
 
     fn fx_update(content: Vec<Value>, extra: Value) -> Value {

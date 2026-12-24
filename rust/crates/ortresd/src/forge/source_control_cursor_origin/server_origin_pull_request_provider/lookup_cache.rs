@@ -116,6 +116,10 @@ impl<V: Clone + Send + Sync + 'static> LookupCache<V> {
     pub fn invalidate(&self, key: &str) {
         lock(&self.entries).list.retain(|entry| entry.key != key);
     }
+
+    pub fn invalidate_all(&self) {
+        lock(&self.entries).list.clear();
+    }
 }
 
 #[cfg(test)]

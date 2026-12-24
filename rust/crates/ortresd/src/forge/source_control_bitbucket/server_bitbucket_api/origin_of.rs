@@ -843,7 +843,7 @@ pub(super) enum ResolveCheckoutRemoteError {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "origin_of/test_layer.rs"]
-pub(super) mod test_layer;
+pub(crate) mod test_layer;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

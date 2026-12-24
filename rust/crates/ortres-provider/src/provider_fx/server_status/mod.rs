@@ -1,816 +1,497 @@
 #![allow(dead_code)]
 
-//! Port of `packages/provider-fx/src/server/status.ts` (411 lines).
-//!
-//! Declarations: `fxPresentation`, `FX_MODEL_CAPABILITIES`, `FX_BUILT_IN_BACKENDS`,
-//! `FxBackendProbe`, `fxModels`, `fxSubProviders`, `snapshot`,
-//! `buildInitialFxProviderSnapshot`, `runFxCli`, `readFxCli`, `FxStatus`,
-//! `decodeFxStatus`, `FxModels`, `decodeFxModels`, `FxProfileSettings`,
-//! `decodeFxProfileSettings`, `VERSION_PROBE_TIMEOUT_MS`, `fxAuth`,
-//! `fxStatusBackend`, `readFxConfiguredBackends`, `probeFxBackend`,
-//! `checkFxProviderStatus`, `readFxDefaultChoice`. Depends on the `acpSupport`
-//! (#2097), `shell` (#2120–#2191), `model`, and `snapshotProbe` ports. Effects
-//! become futures over an injected spawner; the contracts snapshot types are
-//! modelled locally with exact JSON field names.
+//! Port of `packages/provider-fx/src/server/status.ts`.
 
-use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use ortres_shared::js_text::js_trim;
+use serde_json::{Map, Value, json};
 
-use crate::provider_fx::server_acp_support::{
-    FX_DEFAULT_MODEL_SLUG, FX_DRIVER_KIND, FX_FULL_ACCESS_MODE_ID, FX_SUPPORTED_RUNTIME_MODES,
-    FxModelChoice, fx_model_slug,
+use super::server_acp_support::{
+    FX_DEFAULT_MODEL_SLUG, FX_DRIVER_KIND, FX_EFFORT_OPTION_DESCRIPTOR, FX_FULL_ACCESS_MODE_ID,
+    FX_SUPPORTED_RUNTIME_MODES, FxModelChoice, fx_model_slug,
+};
+use super::settings::FxSettings;
+pub use crate::provider_core::server_snapshot_probe::AUTH_PROBE_TIMEOUT_MS;
+use crate::provider_core::server_snapshot_probe::{
+    BuildServerProviderInput, ProbeCommands, ProviderProbeResult, ServerProviderPresentation,
+    build_server_provider, non_empty_trimmed, provider_models_from_settings,
+};
+use crate::server_status::{
+    CommandResult, is_command_missing_error, parse_cli_version_result, provider_probe_environment,
+    resolve_provider_probe_timeout_ms,
 };
 
-/// FxSettings fields this file reads.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct FxSettings {
-    pub binary_path: Option<String>,
-    pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom_models: Option<Vec<CustomModel>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CustomModel {
-    pub slug: String,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sub_provider: Option<String>,
-}
-
-/// `ServerProviderModel` fields this part returns.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServerProviderModel {
-    pub slug: String,
-    pub name: String,
-    #[serde(
-        rename = "subProvider",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub sub_provider: Option<String>,
-    #[serde(rename = "isCustom")]
-    pub is_custom: bool,
-    #[serde(rename = "isDefault", default, skip_serializing_if = "Option::is_none")]
-    pub is_default: Option<bool>,
-    pub capabilities: ModelCapabilities,
-}
-
-/// `createModelCapabilities` output shape (`@ortres/shared/model`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModelCapabilities {
-    #[serde(
-        rename = "optionDescriptors",
-        default,
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    pub option_descriptors: Vec<Value>,
-}
-
-pub fn create_model_capabilities(option_descriptors: Vec<Value>) -> ModelCapabilities {
-    ModelCapabilities { option_descriptors }
-}
-
-/// `ServerProviderSubProvider`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServerProviderSubProvider {
-    pub name: String,
-    #[serde(
-        rename = "unavailableReason",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub unavailable_reason: Option<String>,
-}
-
-/// `ServerProviderAuth`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServerProviderAuth {
-    pub status: String,
-    pub label: Option<String>,
-}
-
-/// `ProviderProbeResult` (fields this part fills).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderProbeResult {
-    pub installed: bool,
-    pub version: Option<String>,
-    pub status: String,
-    pub auth: ServerProviderAuth,
-    pub message: Option<String>,
-}
-
-/// `ServerProviderDraft` (fields this part fills).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServerProviderDraft {
-    pub driver: String,
-    pub presentation: FxPresentation,
-    pub enabled: bool,
-    #[serde(rename = "checkedAt")]
-    pub checked_at: String,
-    pub models: Vec<ServerProviderModel>,
-    pub installed: bool,
-    pub version: Option<String>,
-    pub status: String,
-    pub auth: ServerProviderAuth,
-    pub message: Option<String>,
-    #[serde(
-        rename = "subProviders",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub sub_providers: Option<Vec<ServerProviderSubProvider>>,
-    #[serde(rename = "supportsTextGeneration")]
-    pub supports_text_generation: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FxPresentation {
-    #[serde(rename = "displayName")]
-    pub display_name: String,
-    #[serde(rename = "showInteractionModeToggle")]
-    pub show_interaction_mode_toggle: bool,
-    #[serde(rename = "supportedRuntimeModes")]
-    pub supported_runtime_modes: Vec<String>,
-}
-
-pub fn fx_presentation(full_access: bool) -> FxPresentation {
-    let mut modes: Vec<String> = FX_SUPPORTED_RUNTIME_MODES
-        .iter()
-        .map(|mode| (*mode).to_string())
-        .collect();
+fn fx_presentation(full_access: bool) -> ServerProviderPresentation {
+    let mut modes = FX_SUPPORTED_RUNTIME_MODES.to_vec();
     if full_access {
-        modes.push("full-access".to_string());
+        modes.push("full-access");
     }
-    FxPresentation {
-        display_name: "fx".to_string(),
-        show_interaction_mode_toggle: false,
-        supported_runtime_modes: modes,
+    ServerProviderPresentation {
+        display_name: "fx",
+        show_interaction_mode_toggle: Some(false),
+        supported_runtime_modes: Some(modes),
+        ..ServerProviderPresentation::default()
     }
 }
 
-/// `FX_EFFORT_OPTION_DESCRIPTOR` fields (`acpSupport`).
-pub fn fx_effort_option_descriptor() -> Value {
-    serde_json::to_value(&*crate::provider_fx::server_acp_support::FX_EFFORT_OPTION_DESCRIPTOR)
-        .unwrap_or(Value::Null)
+/// `FX_MODEL_CAPABILITIES`.
+fn fx_model_capabilities() -> Value {
+    json!({ "optionDescriptors": [*FX_EFFORT_OPTION_DESCRIPTOR] })
 }
 
-pub fn fx_model_capabilities() -> ModelCapabilities {
-    create_model_capabilities(vec![fx_effort_option_descriptor()])
+struct FxBackend {
+    id: String,
+    name: String,
+    login: Option<&'static str>,
 }
 
-/// `FX_BUILT_IN_BACKENDS` (in the order fx's `provider` option lists them).
-pub const FX_BUILT_IN_BACKENDS: [FxBuiltinBackend; 3] = [
-    FxBuiltinBackend {
-        id: "gateway",
-        name: "Vercel AI Gateway",
-        login: Some("fx login"),
-    },
-    FxBuiltinBackend {
-        id: "codex",
-        name: "Codex subscription",
-        login: Some("fx login codex"),
-    },
-    FxBuiltinBackend {
-        id: "grok",
-        name: "Grok subscription",
-        login: Some("fx login grok"),
-    },
+/// fx's built-in backends, in the order its `provider` option lists them: id, name, login.
+const FX_BUILT_IN_BACKENDS: [(&str, &str, &str); 3] = [
+    ("gateway", "Vercel AI Gateway", "fx login"),
+    ("codex", "Codex subscription", "fx login codex"),
+    ("grok", "Grok subscription", "fx login grok"),
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FxBuiltinBackend {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub login: Option<&'static str>,
-}
-
 /// What `fx status` and `fx models` report for one backend.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FxBackendProbe {
-    pub id: String,
-    pub name: String,
-    /// Undefined when its status could not be read.
-    pub signed_in: Option<bool>,
-    pub sign_in_hint: String,
-    pub models: Option<Vec<String>>,
+struct FxBackendProbe {
+    id: String,
+    name: String,
+    /// `None` when its status could not be read.
+    signed_in: Option<bool>,
+    sign_in_hint: String,
+    models: Option<Vec<String>>,
 }
 
-/**
- * "Default" runs what fx would start a new session on in the thread's
- * folder; the label shows the machine-wide choice. Other models carry their
- * backend in the slug, and only signed-in backends list any.
- */
-pub fn fx_models(
+/// "Default" runs what fx would start a new session on in the thread's folder; the label shows the
+/// machine-wide choice. Other models carry their backend in the slug, and only signed-in backends
+/// list any.
+fn fx_models(
     settings: &FxSettings,
     default_model: Option<&str>,
     backends: &[FxBackendProbe],
-) -> Vec<ServerProviderModel> {
+) -> Vec<Value> {
     let capabilities = fx_model_capabilities();
-    let mut models: Vec<ServerProviderModel> = vec![ServerProviderModel {
-        slug: FX_DEFAULT_MODEL_SLUG.to_string(),
-        name: match default_model {
-            None => "Default".to_string(),
-            Some(model) => format!("Default ({model})"),
-        },
-        sub_provider: None,
-        is_custom: false,
-        is_default: Some(true),
-        capabilities: capabilities.clone(),
-    }];
-    for backend in backends {
-        if backend.signed_in == Some(false) {
-            continue;
-        }
-        let Some(backend_models) = &backend.models else {
-            continue;
-        };
-        let mut seen = std::collections::HashSet::new();
-        for id in backend_models {
-            if seen.insert(id.clone()) {
-                models.push(ServerProviderModel {
-                    slug: fx_model_slug(&backend.id, id),
-                    name: id.clone(),
-                    sub_provider: Some(backend.name.clone()),
-                    is_custom: false,
-                    is_default: None,
-                    capabilities: capabilities.clone(),
-                });
-            }
+    let mut models = vec![json!({
+        "slug": FX_DEFAULT_MODEL_SLUG,
+        "name": default_model
+            .map_or_else(|| "Default".to_owned(), |model| format!("Default ({model})")),
+        "isCustom": false,
+        "isDefault": true,
+        "capabilities": capabilities,
+    })];
+    for backend in backends
+        .iter()
+        .filter(|backend| backend.signed_in != Some(false))
+    {
+        let mut seen = HashSet::new();
+        for id in backend
+            .models
+            .iter()
+            .flatten()
+            .filter(|id| seen.insert(*id))
+        {
+            models.push(json!({
+                "slug": fx_model_slug(&backend.id, id),
+                "name": id,
+                "subProvider": backend.name,
+                "isCustom": false,
+                "capabilities": capabilities,
+            }));
         }
     }
-    if let Some(custom) = &settings.custom_models {
-        for model in custom {
-            models.push(ServerProviderModel {
-                slug: model.slug.clone(),
-                name: model.name.clone(),
-                sub_provider: model.sub_provider.clone(),
-                is_custom: true,
-                is_default: None,
-                capabilities: capabilities.clone(),
-            });
-        }
-    }
-    models
+    provider_models_from_settings(models, &settings.custom_models, &capabilities)
 }
 
-pub fn fx_sub_providers(backends: &[FxBackendProbe]) -> Vec<ServerProviderSubProvider> {
-    // A failed listing does not stop a backend's models from running; the server keeps its earlier ones.
+/// A failed listing does not stop a backend's models from running; the server keeps its earlier
+/// ones.
+fn fx_sub_providers(backends: &[FxBackendProbe]) -> Vec<Value> {
     backends
         .iter()
-        .map(|backend| ServerProviderSubProvider {
-            name: backend.name.clone(),
-            unavailable_reason: if backend.signed_in == Some(false) {
-                Some(backend.sign_in_hint.clone())
+        .map(|backend| {
+            if backend.signed_in == Some(false) {
+                json!({ "name": backend.name, "unavailableReason": backend.sign_in_hint })
             } else {
-                None
-            },
+                json!({ "name": backend.name })
+            }
         })
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn snapshot(
+fn snapshot(
     settings: &FxSettings,
     checked_at: &str,
-    probe: &ProviderProbeResult,
+    probe: ProviderProbeResult,
     default_model: Option<&str>,
     backends: &[FxBackendProbe],
     full_access: bool,
-) -> ServerProviderDraft {
-    ServerProviderDraft {
-        driver: FX_DRIVER_KIND.to_string(),
+) -> Map<String, Value> {
+    let mut draft = build_server_provider(BuildServerProviderInput {
+        driver: Some(FX_DRIVER_KIND),
         presentation: fx_presentation(full_access),
         enabled: settings.enabled,
-        checked_at: checked_at.to_string(),
+        checked_at,
         models: fx_models(settings, default_model, backends),
-        installed: probe.installed,
-        version: probe.version.clone(),
-        status: probe.status.clone(),
-        auth: probe.auth.clone(),
-        message: probe.message.clone(),
-        sub_providers: if backends.is_empty() {
-            None
-        } else {
-            Some(fx_sub_providers(backends))
-        },
-        // Every `fx acp` session is saved under `~/.fx` and ACP has no session
-        // delete, so a throwaway text-generation session would stay on disk.
-        supports_text_generation: false,
+        slash_commands: Vec::new(),
+        probe,
+    });
+    if !backends.is_empty() {
+        draft.insert(
+            "subProviders".to_owned(),
+            Value::from(fx_sub_providers(backends)),
+        );
+    }
+    // Every `fx acp` session is saved under `~/.fx` and ACP has no session delete, so a throwaway
+    // text-generation session would stay on disk.
+    draft.insert("supportsTextGeneration".to_owned(), json!(false));
+    draft
+}
+
+fn unknown_auth_probe(
+    installed: bool,
+    version: Option<String>,
+    status: &'static str,
+    message: &str,
+) -> ProviderProbeResult {
+    ProviderProbeResult {
+        installed,
+        version,
+        status,
+        auth: json!({ "status": "unknown" }),
+        message: Some(message.to_owned()),
+        usage_limits: None,
     }
 }
 
+/// `buildInitialFxProviderSnapshot`; `checked_at` is `DateTime.now`.
 pub fn build_initial_fx_provider_snapshot(
     settings: &FxSettings,
     checked_at: &str,
-) -> ServerProviderDraft {
-    snapshot(
-        settings,
-        checked_at,
-        &ProviderProbeResult {
-            installed: settings.enabled,
-            version: None,
-            status: "warning".to_string(),
-            auth: ServerProviderAuth {
-                status: "unknown".to_string(),
-                label: None,
-            },
-            message: Some(if settings.enabled {
-                "Checking fx CLI availability...".to_string()
-            } else {
-                "fx is disabled in Ortres settings.".to_string()
-            }),
-        },
-        None,
-        &[],
-        false,
-    )
-}
-
-/// Reads a file at the given path, or returns `None` when it is unavailable.
-pub type FxFileReader = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
-
-/// `ChildProcessSpawner.spawn` equivalent: returns stdout + exit code.
-pub type SpawnFn = Arc<
-    dyn Fn(
-            String,
-            Vec<String>,
-            Option<String>,
-        ) -> Pin<Box<dyn Future<Output = Result<SpawnOutput, SpawnError>> + Send>>
-        + Send
-        + Sync,
->;
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SpawnOutput {
-    pub stdout: String,
-    pub code: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpawnError {
-    pub message: String,
-    pub missing_command: bool,
-}
-
-impl SpawnError {
-    pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            missing_command: false,
-        }
-    }
-    pub fn command_missing() -> Self {
-        Self {
-            message: "ENOENT".to_string(),
-            missing_command: true,
-        }
-    }
-}
-
-/// `runFxCli` (lines 152–168): resolves the spawn command, collects output.
-pub async fn run_fx_cli(
-    spawn: &SpawnFn,
-    settings: &FxSettings,
-    args: &[&str],
-    environment: &HashMap<String, String>,
-    cwd: Option<&str>,
-) -> Result<SpawnOutput, SpawnError> {
-    let command = settings.binary_path.as_deref().unwrap_or("fx");
-    let (resolved_command, resolved_args) = resolve_spawn(command, args, environment);
-    spawn(resolved_command, resolved_args, cwd.map(str::to_string)).await
-}
-
-fn resolve_spawn(
-    command: &str,
-    args: &[&str],
-    _environment: &HashMap<String, String>,
-) -> (String, Vec<String>) {
-    // resolveSpawnCommand handles Windows `.cmd` shims; the injected spawner receives the base command.
-    (
-        command.to_string(),
-        args.iter().map(|arg| (*arg).to_string()).collect(),
-    )
-}
-
-/// `readFxCli` (lines 171–182): stdout of a successful run, or None; timeout via AUTH_TIMEOUT.
-pub async fn read_fx_cli(
-    spawn: &SpawnFn,
-    settings: &FxSettings,
-    args: &[&str],
-    environment: &HashMap<String, String>,
-    cwd: Option<&str>,
-    timeout: std::time::Duration,
-) -> Option<String> {
-    match tokio::time::timeout(timeout, run_fx_cli(spawn, settings, args, environment, cwd)).await {
-        Ok(Ok(output)) if output.code == 0 => Some(output.stdout),
-        _ => None,
-    }
-}
-
-/// `FxStatus` (lines 190–198).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct FxStatus {
-    pub auth: Option<String>,
-    pub auth_help: Option<String>,
-    pub model: Option<String>,
-    pub model_source: Option<String>,
-    pub modes: Option<Vec<FxMode>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FxMode {
-    pub id: String,
-}
-
-/// `decodeFxStatus`.
-pub fn decode_fx_status(json: &str) -> Option<FxStatus> {
-    serde_json::from_str(json).ok()
-}
-
-/// `FxModels` (lines 200–201).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FxModels {
-    pub ids: Vec<String>,
-}
-
-/// `decodeFxModels`.
-pub fn decode_fx_models(json: &str) -> Option<FxModels> {
-    serde_json::from_str(json).ok()
-}
-
-/// `FxProfileSettings` (lines 202–207).
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct FxProfileSettings {
-    pub providers: Option<std::collections::BTreeMap<String, Value>>,
-}
-
-/// `decodeFxProfileSettings`.
-pub fn decode_fx_profile_settings(json: &str) -> Option<FxProfileSettings> {
-    serde_json::from_str(json).ok()
-}
-
-pub const VERSION_PROBE_TIMEOUT_MS: u64 = 10_000;
-
-/// `AUTH_PROBE_TIMEOUT_MS` from snapshotProbe (used by readFxCli).
-pub const AUTH_PROBE_TIMEOUT_MS: u64 = 10_000;
-
-pub fn non_empty_trimmed(value: Option<&str>) -> Option<String> {
-    let value = value?.trim_matches(|c: char| {
-        matches!(
-            c,
-            '\u{9}'..='\u{d}'
-                | '\u{20}'
-                | '\u{a0}'
-                | '\u{1680}'
-                | '\u{2000}'..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-        )
-    });
-    if value.is_empty() {
-        None
+) -> Map<String, Value> {
+    let message = if settings.enabled {
+        "Checking fx CLI availability..."
     } else {
-        Some(value.to_string())
+        "fx is disabled in Ortres settings."
+    };
+    let probe = unknown_auth_probe(settings.enabled, None, "warning", message);
+    snapshot(settings, checked_at, probe, None, &[], false)
+}
+
+/// `runFxCli` within `timeout_ms`; `None` when it does not answer in time.
+async fn run_fx_cli(
+    commands: &ProbeCommands,
+    settings: &FxSettings,
+    args: &[&str],
+    environment: &HashMap<String, String>,
+    cwd: Option<&str>,
+    timeout_ms: u64,
+) -> Option<Result<CommandResult, String>> {
+    let command = if settings.binary_path.is_empty() {
+        "fx"
+    } else {
+        &settings.binary_path
+    };
+    commands
+        .run(command, args, environment, cwd, timeout_ms)
+        .await
+}
+
+/// Stdout of a successful run, or none. Never opens an ACP session, which fx would save.
+async fn read_fx_cli(
+    commands: &ProbeCommands,
+    settings: &FxSettings,
+    args: &[&str],
+    environment: &HashMap<String, String>,
+    cwd: Option<&str>,
+) -> Option<String> {
+    let timeout_ms =
+        resolve_provider_probe_timeout_ms(FX_DRIVER_KIND, AUTH_PROBE_TIMEOUT_MS, environment);
+    let output = run_fx_cli(commands, settings, args, environment, cwd, timeout_ms)
+        .await?
+        .ok()?;
+    (output.code == 0).then_some(output.stdout)
+}
+
+/// `fx status --json`: `auth` names the login method, `missing` when signed out. `model_source`
+/// names a backend other than the gateway, by its label for a built-in one and its id for a
+/// configured endpoint. fx 0.0.14+ also lists the ACP session `modes`; 0.0.13 omits them.
+#[derive(Default)]
+struct FxStatus {
+    auth: Option<String>,
+    auth_help: Option<String>,
+    model: Option<String>,
+    model_source: Option<String>,
+    modes: Vec<String>,
+}
+
+fn decode_fx_status(text: &str) -> Option<FxStatus> {
+    let parsed: Value = serde_json::from_str(text).ok()?;
+    let fields = parsed.as_object()?;
+    let read = |key: &str| match fields.get(key) {
+        None => Some(None),
+        Some(value) => value.as_str().map(|text| Some(text.to_owned())),
+    };
+    Some(FxStatus {
+        auth: read("auth")?,
+        auth_help: read("auth_help")?,
+        model: read("model")?,
+        model_source: read("model_source")?,
+        modes: match fields.get("modes") {
+            None => Vec::new(),
+            Some(modes) => modes
+                .as_array()?
+                .iter()
+                .map(|mode| mode.get("id")?.as_str().map(str::to_owned))
+                .collect::<Option<_>>()?,
+        },
+    })
+}
+
+fn decode_fx_models(text: &str) -> Option<Vec<String>> {
+    let parsed: Value = serde_json::from_str(text).ok()?;
+    parsed
+        .get("ids")?
+        .as_array()?
+        .iter()
+        .map(|id| id.as_str().map(str::to_owned))
+        .collect()
+}
+
+const VERSION_PROBE_TIMEOUT_MS: u64 = 10_000;
+
+fn fx_auth(auth: Option<&str>) -> Value {
+    match non_empty_trimmed(auth).as_deref() {
+        None => json!({ "status": "unknown" }),
+        Some("missing") => json!({ "status": "unauthenticated" }),
+        Some(method) => json!({ "status": "authenticated", "label": method }),
     }
 }
 
-pub fn fx_auth(auth: Option<&str>) -> ServerProviderAuth {
-    let method = non_empty_trimmed(auth);
-    match method {
-        None => ServerProviderAuth {
-            status: "unknown".to_string(),
-            label: None,
-        },
-        Some(method) if method == "missing" => ServerProviderAuth {
-            status: "unauthenticated".to_string(),
-            label: None,
-        },
-        Some(method) => ServerProviderAuth {
-            status: "authenticated".to_string(),
-            label: Some(method),
-        },
-    }
+fn fx_status_backend(model_source: Option<&str>) -> String {
+    let Some(source) = non_empty_trimmed(model_source) else {
+        return "gateway".to_owned();
+    };
+    FX_BUILT_IN_BACKENDS
+        .iter()
+        .find(|(_, name, _)| *name == source)
+        .map_or(source, |(id, _, _)| (*id).to_owned())
 }
 
-pub fn fx_status_backend(model_source: Option<&str>) -> String {
-    match non_empty_trimmed(model_source) {
-        None => "gateway".to_string(),
-        Some(source) => FX_BUILT_IN_BACKENDS
+/// fx's own id rule, `/^[A-Za-z][\w-]*$/`; the built-in names are reserved.
+fn is_configured_backend_id(id: &str) -> bool {
+    id.starts_with(|char: char| char.is_ascii_alphabetic())
+        && id
+            .chars()
+            .all(|char| char.is_ascii_alphanumeric() || char == '_' || char == '-')
+        && !FX_BUILT_IN_BACKENDS
             .iter()
-            .find(|backend| backend.name == source)
-            .map(|backend| backend.id.to_string())
-            .unwrap_or(source),
-    }
+            .any(|(built_in, _, _)| built_in.eq_ignore_ascii_case(id))
 }
 
 /// Configured endpoints are the `providers` keys of fx's profile settings.
-pub fn read_fx_configured_backends(
-    environment: &HashMap<String, String>,
-    read_file: &dyn Fn(&str) -> Option<String>,
-) -> Vec<String> {
-    // fx keeps its profile in `FX_HOME` when set, else `~/.fx`.
-    let fx_home = environment
-        .get("FX_HOME")
-        .map(|value| value.trim().to_string());
-    let home = environment
-        .get("HOME")
-        .map(|value| value.trim().to_string());
-    let profile = match (fx_home, home) {
-        (Some(value), _) if !value.is_empty() => Some(value),
-        (_, Some(home)) if !home.is_empty() => Some(format!("{home}/.fx")),
-        _ => None,
+fn read_fx_configured_backends(environment: &HashMap<String, String>) -> Vec<String> {
+    let folder = |name: &str| {
+        environment
+            .get(name)
+            .map(|folder| js_trim(folder))
+            .filter(|folder| !folder.is_empty())
     };
-    let Some(profile) = profile else {
+    // fx keeps its profile in `FX_HOME` when set, else `~/.fx`.
+    let Some(profile) = folder("FX_HOME")
+        .map(|home| Path::new(home).to_path_buf())
+        .or_else(|| Some(Path::new(folder("HOME")?).join(".fx")))
+    else {
         return Vec::new();
     };
-    let settings_path = format!("{profile}/settings.json");
-    let text = read_file(&settings_path).unwrap_or_default();
-    let providers = decode_fx_profile_settings(&text)
-        .and_then(|parsed| parsed.providers)
-        .unwrap_or_default();
-    // fx's own id rule; the built-in names are reserved.
+    let settings: Option<Value> =
+        std::fs::read(profile.join("settings.json"))
+            .ok()
+            .and_then(|bytes| {
+                let text = String::from_utf8_lossy(&bytes);
+                serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()
+            });
+    let Some(providers) = settings
+        .as_ref()
+        .and_then(|settings| settings.get("providers")?.as_object())
+    else {
+        return Vec::new();
+    };
     providers
         .keys()
-        .filter(|id| {
-            is_valid_fx_provider_id(id)
-                && !FX_BUILT_IN_BACKENDS
-                    .iter()
-                    .any(|backend| backend.id.eq_ignore_ascii_case(id))
-        })
+        .filter(|id| is_configured_backend_id(id))
         .cloned()
         .collect()
 }
 
-fn is_valid_fx_provider_id(id: &str) -> bool {
-    // /^[A-Za-z][\w-]*$/
-    let mut chars = id.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic())
-        && chars.all(|character| {
-            character.is_ascii_alphanumeric() || character == '_' || character == '-'
-        })
-        && !id.is_empty()
-}
-
-/// `probeFxBackend` (lines 253–280).
-pub async fn probe_fx_backend(
-    spawn: &SpawnFn,
+/// `FX_PROVIDER` points `fx status` and `fx models` at one backend. fx refuses a backend without a
+/// saved model unless `FX_MODEL` names one; any value does, since neither command uses it.
+async fn probe_fx_backend(
+    commands: &ProbeCommands,
     settings: &FxSettings,
     environment: &HashMap<String, String>,
-    backend: &FxBackendProbeInput,
-    timeout: std::time::Duration,
+    backend: FxBackend,
 ) -> FxBackendProbe {
     let mut env = environment.clone();
-    env.insert("FX_PROVIDER".to_string(), backend.id.clone());
-    env.insert("FX_MODEL".to_string(), FX_DEFAULT_MODEL_SLUG.to_string());
-    let status_text =
-        read_fx_cli(spawn, settings, &["status", "--json"], &env, None, timeout).await;
-    let status = status_text.as_deref().and_then(decode_fx_status);
-    let auth_status = fx_auth(status.as_ref().and_then(|status| status.auth.as_deref())).status;
-    let signed_in = if auth_status == "unknown" {
-        None
-    } else {
-        Some(auth_status == "authenticated")
+    env.insert("FX_PROVIDER".to_owned(), backend.id.clone());
+    env.insert("FX_MODEL".to_owned(), FX_DEFAULT_MODEL_SLUG.to_owned());
+    let status = read_fx_cli(commands, settings, &["status", "--json"], &env, None)
+        .await
+        .and_then(|text| decode_fx_status(&text))
+        .unwrap_or_default();
+    let signed_in = match fx_auth(status.auth.as_deref())["status"].as_str() {
+        Some("authenticated") => Some(true),
+        Some("unauthenticated") => Some(false),
+        _ => None,
     };
     let models = if signed_in == Some(false) {
         None
     } else {
-        let models_text =
-            read_fx_cli(spawn, settings, &["models", "--json"], &env, None, timeout).await;
-        models_text
-            .as_deref()
-            .and_then(decode_fx_models)
-            .map(|models| {
-                models
-                    .ids
-                    .iter()
+        read_fx_cli(commands, settings, &["models", "--json"], &env, None)
+            .await
+            .and_then(|text| decode_fx_models(&text))
+            .map(|ids| {
+                ids.iter()
                     .filter_map(|id| non_empty_trimmed(Some(id)))
                     .collect()
             })
     };
-    let sign_in_hint = match &backend.login {
-        None => non_empty_trimmed(
-            status
-                .as_ref()
-                .and_then(|status| status.auth_help.as_deref()),
-        )
-        .unwrap_or_else(|| "fx has no credential for this backend.".to_string()),
-        Some(login) => format!("Signed out. Run `{login}` on this machine."),
-    };
     FxBackendProbe {
-        id: backend.id.clone(),
-        name: backend.name.clone(),
+        sign_in_hint: match backend.login {
+            None => non_empty_trimmed(status.auth_help.as_deref())
+                .unwrap_or_else(|| "fx has no credential for this backend.".to_owned()),
+            Some(login) => format!("Signed out. Run `{login}` on this machine."),
+        },
+        id: backend.id,
+        name: backend.name,
         signed_in,
-        sign_in_hint,
         models,
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FxBackendProbeInput {
-    pub id: String,
-    pub name: String,
-    pub login: Option<String>,
-}
-
-/// `checkFxProviderStatus` (lines 286–390).
-#[allow(clippy::too_many_lines)]
+/// `checkFxProviderStatus`: reads `fx --version`, `fx status --json` (the default backend and
+/// model) and, for every backend, its sign-in and `fx models --json`.
 pub async fn check_fx_provider_status(
-    spawn: &SpawnFn,
+    commands: &ProbeCommands,
     settings: &FxSettings,
     environment: &HashMap<String, String>,
     checked_at: &str,
-    probe_environment: &HashMap<String, String>,
-    read_file: FxFileReader,
-) -> ServerProviderDraft {
+) -> Map<String, Value> {
+    let unavailable = |probe| snapshot(settings, checked_at, probe, None, &[], false);
     if !settings.enabled {
-        return snapshot(
-            settings,
-            checked_at,
-            &ProviderProbeResult {
-                installed: false,
-                version: None,
-                status: "warning".to_string(),
-                auth: ServerProviderAuth {
-                    status: "unknown".to_string(),
-                    label: None,
-                },
-                message: Some("fx is disabled in Ortres settings.".to_string()),
-            },
-            None,
-            &[],
+        return unavailable(unknown_auth_probe(
             false,
-        );
+            None,
+            "warning",
+            "fx is disabled in Ortres settings.",
+        ));
     }
 
-    let version_result = tokio::time::timeout(
-        std::time::Duration::from_millis(VERSION_PROBE_TIMEOUT_MS),
-        run_fx_cli(spawn, settings, &["--version"], probe_environment, None),
+    let probe_environment = provider_probe_environment(environment);
+    let version_output = run_fx_cli(
+        commands,
+        settings,
+        &["--version"],
+        &probe_environment,
+        None,
+        resolve_provider_probe_timeout_ms(FX_DRIVER_KIND, VERSION_PROBE_TIMEOUT_MS, environment),
     )
     .await;
-    let version_output = match version_result {
-        Ok(Ok(output)) => output,
-        Ok(Err(error)) => {
-            let missing = error.missing_command;
-            return snapshot(
-                settings,
-                checked_at,
-                &ProviderProbeResult {
-                    installed: !missing,
-                    version: None,
-                    status: "error".to_string(),
-                    auth: ServerProviderAuth {
-                        status: "unknown".to_string(),
-                        label: None,
-                    },
-                    message: Some(if missing {
-                        "fx is not installed or not on PATH.".to_string()
-                    } else {
-                        "Failed to run `fx --version`.".to_string()
-                    }),
-                },
-                None,
-                &[],
+    let version_output = match version_output {
+        Some(Ok(output)) => output,
+        Some(Err(error)) if is_command_missing_error(&error) => {
+            return unavailable(unknown_auth_probe(
                 false,
-            );
+                None,
+                "error",
+                "fx is not installed or not on PATH.",
+            ));
         }
-        Err(_) => {
-            return snapshot(
-                settings,
-                checked_at,
-                &ProviderProbeResult {
-                    installed: true,
-                    version: None,
-                    status: "error".to_string(),
-                    auth: ServerProviderAuth {
-                        status: "unknown".to_string(),
-                        label: None,
-                    },
-                    message: Some("Failed to run `fx --version`.".to_string()),
-                },
+        _ => {
+            return unavailable(unknown_auth_probe(
+                true,
                 None,
-                &[],
-                false,
-            );
+                "error",
+                "Failed to run `fx --version`.",
+            ));
         }
     };
-    let version = parse_cli_version(&version_output.stdout);
+    let version = parse_cli_version_result(&version_output);
     if version_output.code != 0 {
-        return snapshot(
-            settings,
-            checked_at,
-            &ProviderProbeResult {
-                installed: true,
-                version,
-                status: "error".to_string(),
-                auth: ServerProviderAuth {
-                    status: "unknown".to_string(),
-                    label: None,
-                },
-                message: Some("fx is installed but failed to run.".to_string()),
-            },
-            None,
-            &[],
-            false,
-        );
+        return unavailable(unknown_auth_probe(
+            true,
+            version,
+            "error",
+            "fx is installed but failed to run.",
+        ));
     }
 
-    let status_text = read_fx_cli(
-        spawn,
+    let status = read_fx_cli(
+        commands,
         settings,
         &["status", "--json"],
-        probe_environment,
+        &probe_environment,
         None,
-        std::time::Duration::from_millis(AUTH_PROBE_TIMEOUT_MS),
     )
-    .await;
-    let status = status_text.as_deref().and_then(decode_fx_status);
-
-    let mut backend_inputs: Vec<FxBackendProbeInput> = FX_BUILT_IN_BACKENDS
+    .await
+    .and_then(|text| decode_fx_status(&text))
+    .unwrap_or_default();
+    let built_in = FX_BUILT_IN_BACKENDS
         .iter()
-        .map(|backend| FxBackendProbeInput {
-            id: backend.id.to_string(),
-            name: backend.name.to_string(),
-            login: backend.login.map(str::to_string),
-        })
-        .collect();
-    for id in read_fx_configured_backends(environment, &*read_file) {
-        backend_inputs.push(FxBackendProbeInput {
+        .map(|(id, name, login)| FxBackend {
+            id: (*id).to_owned(),
+            name: (*name).to_owned(),
+            login: Some(login),
+        });
+    let configured = read_fx_configured_backends(environment)
+        .into_iter()
+        .map(|id| FxBackend {
             name: id.clone(),
             id,
             login: None,
         });
-    }
-    let mut backends: Vec<FxBackendProbe> = Vec::new();
-    for input in &backend_inputs {
-        backends.push(
-            probe_fx_backend(
-                spawn,
-                settings,
-                probe_environment,
-                input,
-                std::time::Duration::from_millis(AUTH_PROBE_TIMEOUT_MS),
-            )
-            .await,
-        );
-    }
-
-    let default_model =
-        non_empty_trimmed(status.as_ref().and_then(|status| status.model.as_deref()));
-    let default_backend_id = fx_status_backend(
-        status
-            .as_ref()
-            .and_then(|status| status.model_source.as_deref()),
-    );
-    let default_backend = backends
+    let backends = futures::future::join_all(
+        built_in
+            .chain(configured)
+            .map(|backend| probe_fx_backend(commands, settings, &probe_environment, backend)),
+    )
+    .await;
+    let default_model = non_empty_trimmed(status.model.as_deref());
+    let default_backend_id = fx_status_backend(status.model_source.as_deref());
+    let signed_out_default = backends
         .iter()
-        .find(|backend| backend.id == default_backend_id);
-    // A ready snapshot replaces the model list, so every backend that may be signed in must have listed.
-    let listed: Vec<&FxBackendProbe> = backends
+        .find(|backend| backend.id == default_backend_id)
+        .filter(|backend| backend.signed_in == Some(false));
+    // A ready snapshot replaces the model list, so every backend that may be signed in must have
+    // listed.
+    let listed: Vec<_> = backends
         .iter()
         .filter(|backend| backend.signed_in != Some(false))
         .collect();
     let listing_failed = listed.is_empty() || listed.iter().any(|backend| backend.models.is_none());
-    let signed_in_backend = backends
+    let signed_in = backends
         .iter()
         .find(|backend| backend.signed_in == Some(true));
-    let status_auth = fx_auth(status.as_ref().and_then(|status| status.auth.as_deref()));
-    let auth = if status_auth.status != "authenticated"
-        && let Some(signed_in) = signed_in_backend
-    {
-        ServerProviderAuth {
-            status: "authenticated".to_string(),
-            label: Some(signed_in.name.clone()),
+    let status_auth = fx_auth(status.auth.as_deref());
+    let auth = match signed_in {
+        Some(backend) if status_auth["status"] != "authenticated" => {
+            json!({ "status": "authenticated", "label": backend.name })
         }
-    } else {
-        status_auth
+        _ => status_auth,
     };
-    let (probe_status, probe_message) = if auth.status == "unauthenticated" {
-        ("error", Some("Run `fx login` to sign in.".to_string()))
-    } else if auth.status == "unknown" {
+    let (state, message) = if auth["status"] == "unauthenticated" {
+        ("error", Some("Run `fx login` to sign in.".to_owned()))
+    } else if auth["status"] == "unknown" {
         (
             "warning",
-            Some("fx is installed but login state could not be determined.".to_string()),
+            Some("fx is installed but login state could not be determined.".to_owned()),
         )
-    } else if let Some(default_backend) = default_backend
-        && default_backend.signed_in == Some(false)
-    {
+    } else if let Some(backend) = signed_out_default {
         (
             "warning",
             Some(format!(
                 "fx's default backend, {}, is signed out. Pick a model on another backend or sign in.",
-                default_backend.name
+                backend.name
             )),
         )
     } else if listing_failed {
@@ -818,282 +499,55 @@ pub async fn check_fx_provider_status(
             "warning",
             Some(
                 "fx is installed but model listing failed. Model options may be incomplete."
-                    .to_string(),
+                    .to_owned(),
             ),
         )
     } else {
         ("ready", None)
     };
-    let full_access = status
-        .as_ref()
-        .and_then(|status| status.modes.as_ref())
-        .is_some_and(|modes| modes.iter().any(|mode| mode.id == FX_FULL_ACCESS_MODE_ID));
     snapshot(
         settings,
         checked_at,
-        &ProviderProbeResult {
+        ProviderProbeResult {
             installed: true,
             version,
-            status: probe_status.to_string(),
+            status: state,
             auth,
-            message: probe_message,
+            message,
+            usage_limits: None,
         },
         default_model.as_deref(),
         &backends,
-        full_access,
+        status
+            .modes
+            .iter()
+            .any(|mode| mode == FX_FULL_ACCESS_MODE_ID),
     )
 }
 
-/// `readFxDefaultChoice` (lines 396–411).
+/// `readFxDefaultChoice`: the backend and model fx starts a new session on in `cwd`, which can
+/// come from fx's settings for that folder. `None` when `fx status` fails.
 pub async fn read_fx_default_choice(
-    spawn: &SpawnFn,
+    commands: &ProbeCommands,
     settings: &FxSettings,
     environment: &HashMap<String, String>,
     cwd: &str,
 ) -> Option<FxModelChoice> {
-    let status_text = read_fx_cli(
-        spawn,
+    let text = read_fx_cli(
+        commands,
         settings,
         &["status", "--json"],
         environment,
         Some(cwd),
-        std::time::Duration::from_millis(AUTH_PROBE_TIMEOUT_MS),
     )
-    .await;
-    let status = status_text.as_deref().and_then(decode_fx_status)?;
-    let model = non_empty_trimmed(status.model.as_deref())?;
+    .await?;
+    let status = decode_fx_status(&text)?;
     Some(FxModelChoice {
+        model: non_empty_trimmed(status.model.as_deref())?,
         backend: Some(fx_status_backend(status.model_source.as_deref())),
-        model,
     })
 }
 
-/// `parseCliVersionResult` equivalent for `--version` stdout.
-pub fn parse_cli_version(stdout: &str) -> Option<String> {
-    // snapshotProbe takes the first version-like token.
-    for token in stdout.split_whitespace() {
-        let cleaned = token.trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
-        let parts: Vec<&str> = cleaned.split('.').collect();
-        if parts.len() == 3
-            && parts
-                .iter()
-                .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
-        {
-            return Some(cleaned.to_string());
-        }
-    }
-    None
-}
-
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    fn settings(enabled: bool) -> FxSettings {
-        FxSettings {
-            binary_path: None,
-            enabled,
-            custom_models: None,
-        }
-    }
-
-    fn probe(
-        id: &str,
-        name: &str,
-        signed_in: Option<bool>,
-        models: Option<Vec<&str>>,
-    ) -> FxBackendProbe {
-        FxBackendProbe {
-            id: id.to_string(),
-            name: name.to_string(),
-            signed_in,
-            sign_in_hint: "Signed out. Run `fx login` on this machine.".to_string(),
-            models: models.map(|items| items.iter().map(|item| (*item).to_string()).collect()),
-        }
-    }
-
-    // TS: snapshot branches (initial snapshot, presentation, sub-providers)
-    #[test]
-    fn initial_snapshot_and_presentation_follow_settings() {
-        let enabled = build_initial_fx_provider_snapshot(&settings(true), "2026-01-01T00:00:00Z");
-        assert_eq!(enabled.driver, "fx");
-        assert_eq!(enabled.presentation.display_name, "fx");
-        assert!(!enabled.presentation.show_interaction_mode_toggle);
-        assert_eq!(
-            enabled.presentation.supported_runtime_modes,
-            ["approval-required", "auto"]
-        );
-        assert!(!enabled.supports_text_generation);
-        assert_eq!(
-            enabled.message.as_deref(),
-            Some("Checking fx CLI availability...")
-        );
-        assert_eq!(enabled.models.len(), 1);
-        assert_eq!(enabled.models[0].name, "Default");
-
-        let disabled = build_initial_fx_provider_snapshot(&settings(false), "2026-01-01T00:00:00Z");
-        assert_eq!(
-            disabled.message.as_deref(),
-            Some("fx is disabled in Ortres settings.")
-        );
-        assert!(!disabled.installed);
-
-        let full = fx_presentation(true);
-        assert_eq!(
-            full.supported_runtime_modes,
-            ["approval-required", "auto", "full-access"]
-        );
-    }
-
-    #[test]
-    fn fx_models_and_sub_providers_follow_sign_in_state() {
-        let backends = vec![
-            probe(
-                "gateway",
-                "Vercel AI Gateway",
-                Some(true),
-                Some(vec!["gpt-5", "gpt-5"]),
-            ),
-            probe("codex", "Codex subscription", Some(false), None),
-            probe("grok", "Grok subscription", None, None),
-        ];
-        let models = fx_models(&settings(true), Some("gpt-5"), &backends);
-        assert_eq!(models[0].name, "Default (gpt-5)");
-        assert!(models.iter().any(|model| model.slug.contains("gpt-5")));
-        assert!(
-            !models
-                .iter()
-                .any(|model| model.sub_provider.as_deref() == Some("Codex subscription"))
-        );
-        let subs = fx_sub_providers(&backends);
-        assert_eq!(subs.len(), 3);
-        assert_eq!(
-            subs[1].unavailable_reason.as_deref(),
-            Some("Signed out. Run `fx login` on this machine.")
-        );
-        assert_eq!(subs[0].unavailable_reason, None);
-    }
-
-    // TS: auth / status-backend / schema decoders (pure branches)
-    #[test]
-    fn fx_auth_and_status_backend_mapping() {
-        assert_eq!(fx_auth(None).status, "unknown");
-        assert_eq!(fx_auth(Some("  ")).status, "unknown");
-        assert_eq!(fx_auth(Some("missing")).status, "unauthenticated");
-        let authenticated = fx_auth(Some(" oauth "));
-        assert_eq!(authenticated.status, "authenticated");
-        assert_eq!(authenticated.label.as_deref(), Some("oauth"));
-
-        assert_eq!(fx_status_backend(None), "gateway");
-        assert_eq!(fx_status_backend(Some("Codex subscription")), "codex");
-        assert_eq!(fx_status_backend(Some("Vercel AI Gateway")), "gateway");
-        assert_eq!(
-            fx_status_backend(Some("custom-endpoint")),
-            "custom-endpoint"
-        );
-
-        let status = decode_fx_status(
-            r#"{"auth":"oauth","auth_help":"run fx login","model":"gpt-5","model_source":"Codex subscription","modes":[{"id":"full-access"}]}"#,
-        )
-        .expect("status");
-        assert_eq!(status.model.as_deref(), Some("gpt-5"));
-        assert_eq!(status.modes.expect("modes")[0].id, "full-access");
-        assert_eq!(
-            decode_fx_models(r#"{"ids":["a","b"]}"#)
-                .expect("models")
-                .ids,
-            ["a", "b"]
-        );
-        assert!(decode_fx_models(r#"{"nope":[]}"#).is_none());
-        let profile =
-            decode_fx_profile_settings(r#"{"providers":{"custom":{}}}"#).expect("profile");
-        assert!(profile.providers.expect("providers").contains_key("custom"));
-        assert_eq!(VERSION_PROBE_TIMEOUT_MS, 10_000);
-        assert_eq!(AUTH_PROBE_TIMEOUT_MS, 10_000);
-    }
-
-    #[test]
-    fn configured_backends_filter_reserved_and_invalid_ids() {
-        use std::collections::HashMap as Map;
-        let env = Map::from([("FX_HOME".to_string(), "/fx-home".to_string())]);
-        let backends = read_fx_configured_backends(&env, &|path| {
-            assert_eq!(path, "/fx-home/settings.json");
-            Some(
-                r#"{"providers":{"gateway":{},"Codex":{},"custom-1":{},"1bad":{},"ok_id":{}}}"#
-                    .to_string(),
-            )
-        });
-        assert_eq!(backends, ["custom-1", "ok_id"]);
-
-        let home_env = Map::from([("HOME".to_string(), "/home/u".to_string())]);
-        let from_home = read_fx_configured_backends(&home_env, &|path| {
-            assert_eq!(path, "/home/u/.fx/settings.json");
-            Some(r#"{"providers":{"mine":{}}}"#.to_string())
-        });
-        assert_eq!(from_home, ["mine"]);
-        assert!(read_fx_configured_backends(&Map::new(), &|_| None).is_empty());
-    }
-
-    #[tokio::test]
-    async fn probe_backend_reads_status_and_models() {
-        let spawn: SpawnFn = Arc::new(|_command, args, _cwd| {
-            Box::pin(async move {
-                if args == ["status", "--json"] {
-                    Ok(SpawnOutput {
-                        stdout: r#"{"auth":"oauth"}"#.to_string(),
-                        code: 0,
-                    })
-                } else if args == ["models", "--json"] {
-                    Ok(SpawnOutput {
-                        stdout: r#"{"ids":["gpt-5",""]}"#.to_string(),
-                        code: 0,
-                    })
-                } else {
-                    Ok(SpawnOutput {
-                        stdout: String::new(),
-                        code: 1,
-                    })
-                }
-            })
-        });
-        let env = HashMap::new();
-        let probed = probe_fx_backend(
-            &spawn,
-            &settings(true),
-            &env,
-            &FxBackendProbeInput {
-                id: "gateway".to_string(),
-                name: "Vercel AI Gateway".to_string(),
-                login: Some("fx login".to_string()),
-            },
-            std::time::Duration::from_secs(5),
-        )
-        .await;
-        assert_eq!(probed.signed_in, Some(true));
-        assert_eq!(probed.models, Some(vec!["gpt-5".to_string()]));
-        assert_eq!(
-            probed.sign_in_hint,
-            "Signed out. Run `fx login` on this machine."
-        );
-    }
-
-    #[tokio::test]
-    async fn default_choice_reads_status_in_cwd() {
-        let spawn: SpawnFn = Arc::new(|_command, args, cwd| {
-            Box::pin(async move {
-                assert_eq!(args, ["status", "--json"]);
-                assert_eq!(cwd.as_deref(), Some("/ws"));
-                Ok(SpawnOutput {
-                    stdout: r#"{"model":"gpt-5","model_source":"Codex subscription"}"#.to_string(),
-                    code: 0,
-                })
-            })
-        });
-        let choice = read_fx_default_choice(&spawn, &settings(true), &HashMap::new(), "/ws")
-            .await
-            .expect("choice");
-        assert_eq!(choice.backend.as_deref(), Some("codex"));
-        assert_eq!(choice.model, "gpt-5");
-    }
-}
+#[path = "status_tests.rs"]
+mod tests;
