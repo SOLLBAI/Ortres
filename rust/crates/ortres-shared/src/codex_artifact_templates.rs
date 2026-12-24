@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const CODEX_ARTIFACT_TEMPLATE_KINDS: [&str; 10] = [
@@ -20,7 +21,8 @@ pub const CODEX_ARTIFACT_TEMPLATE_KINDS: [&str; 10] = [
     "slack",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum CodexArtifactTemplateKind {
     Document,
     Presentation,
@@ -69,7 +71,8 @@ impl CodexArtifactTemplateKind {
 
 pub const CODEX_ARTIFACT_TEMPLATE_GALLERY_KINDS: [&str; 2] = ["imagegen", "product-design"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum CodexArtifactTemplateGalleryKind {
     Imagegen,
     ProductDesign,
@@ -85,10 +88,12 @@ impl CodexArtifactTemplateGalleryKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CodexArtifactTemplate {
     pub artifact_kind: CodexArtifactTemplateKind,
     pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gallery_kind: Option<CodexArtifactTemplateGalleryKind>,
     pub skill_directory: String,
     pub skill_name: String,

@@ -1,0 +1,665 @@
+//! The blocks of `ProviderInstanceRegistry.test.ts` that need only the Claude driver. The fake
+//! CLI answers like `testing/ProviderInstanceRegistryLive.fixture.mjs`, behind the probe's
+//! `connect` and command runner, so nothing is spawned.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+use std::collections::VecDeque;
+use std::future::{pending, ready};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use ortres_provider::claude_session::{ClaudeExitReport, ClaudeTransport, TransportFuture};
+use ortres_provider::provider_core::server_maintenance_resolver::claude_maintenance::make_claude_maintenance_resolution;
+use ortres_provider::provider_core::server_maintenance_resolver::is_win_get_claude_command_path::HostResolverServices;
+use ortres_provider::provider_core::server_maintenance_resolver::make_cached_provider_maintenance_resolution::RegistryClient;
+use ortres_provider::provider_core::server_provider_latest_versions::ProviderLatestVersions;
+use ortres_provider::provider_core::server_snapshot_probe::ProbeCommands;
+use ortres_provider::provider_core::server_text_generation_operations::GitBranchNames;
+use ortres_provider::server_status::CommandResult;
+use pretty_assertions::assert_eq;
+use tempfile::TempDir;
+
+use super::*;
+use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner};
+use crate::provider::claude_reset_credits::{HttpFuture, HttpRequest, HttpResponse};
+use crate::reset_credit_coordinator::layer_test;
+
+struct NoRegistry;
+
+impl RegistryClient for NoRegistry {
+    fn get(
+        &self,
+        _url: String,
+        _accept: &'static str,
+    ) -> BoxFuture<'static, Result<(u16, String), String>> {
+        ready(Ok((404, String::new()))).boxed()
+    }
+}
+
+struct NoProcesses;
+
+impl ChildProcessSpawner for NoProcesses {
+    fn spawn(
+        &self,
+        _command: String,
+        _args: Vec<String>,
+        _cwd: Option<String>,
+        _env: Option<HashMap<String, String>>,
+        _extend_env: bool,
+        _shell: bool,
+        _force_kill_after_ms: u64,
+    ) -> BoxFuture<'static, Result<Arc<dyn ChildProcessHandle>, Value>> {
+        ready(Err(json!("no process is expected"))).boxed()
+    }
+}
+
+/// The SDK query mock of the organization test.
+#[derive(Default)]
+struct Mock {
+    probes: AtomicUsize,
+    successful: AtomicUsize,
+    fail: std::sync::atomic::AtomicBool,
+}
+
+struct FakeClaude {
+    env: HashMap<String, String>,
+    mock: Option<Arc<Mock>>,
+    lines: VecDeque<String>,
+}
+
+impl FakeClaude {
+    fn exists(&self, name: &str) -> Option<bool> {
+        self.env.get(name).map(|path| Path::new(path).exists())
+    }
+
+    fn signed_out(&self) -> bool {
+        self.exists("T3_CLAUDE_LOGIN_MARKER") == Some(false)
+    }
+
+    fn initialize(&self) -> Result<Value, &'static str> {
+        let account = if let Some(mock) = &self.mock {
+            mock.probes.fetch_add(1, Ordering::SeqCst);
+            if mock.fail.load(Ordering::SeqCst) {
+                return Err("initialization failed");
+            }
+            let first = mock.successful.fetch_add(1, Ordering::SeqCst) == 0;
+            let (command, email) = if first {
+                ("last-good", "account-a@example.com")
+            } else {
+                ("recovered", "account-b@example.com")
+            };
+            return Ok(json!({
+                "commands": [{ "name": command, "description": "", "argumentHint": "" }],
+                "models": [],
+                "account": { "email": email, "subscriptionType": "pro", "tokenSource": "oauth" },
+            }));
+        } else if self.signed_out() {
+            json!({ "tokenSource": "none", "apiProvider": "firstParty" })
+        } else {
+            json!({ "email": "test@example.com", "subscriptionType": "pro", "tokenSource": "oauth" })
+        };
+        Ok(json!({ "commands": [], "agents": [], "models": [], "account": account }))
+    }
+
+    fn usage(&self) -> Result<Value, &'static str> {
+        if self.mock.is_some() {
+            return Ok(json!({
+                "rate_limits_available": true,
+                "rate_limits": {
+                    "five_hour": { "utilization": 12, "resets_at": "2026-07-18T14:39:00Z" },
+                },
+            }));
+        }
+        if self.signed_out() {
+            return Ok(json!({
+                "session": {}, "rate_limits_available": false, "rate_limits": null,
+            }));
+        }
+        let redeemed = self.exists("T3_CLAUDE_RESET_MARKER") == Some(true);
+        if self.exists("T3_CLAUDE_USAGE_FAILS_UNTIL") == Some(false)
+            || (self.env.contains_key("T3_CLAUDE_USAGE_FAILS_AFTER_CLAIM") && redeemed)
+        {
+            return Err("usage failed");
+        }
+        Ok(json!({
+            "session": {},
+            "subscription_type": "pro",
+            "rate_limits_available": true,
+            "rate_limits": {
+                "five_hour": { "utilization": if redeemed { 0 } else { 100 }, "resets_at": null },
+            },
+        }))
+    }
+
+    fn settings(&self) -> Result<Value, &'static str> {
+        if self.env.contains_key("T3_CLAUDE_SETTINGS_UNSUPPORTED") {
+            return Err("Unsupported control request subtype: get_settings");
+        }
+        let sources: Value = self
+            .env
+            .get("T3_CLAUDE_SETTINGS_SOURCES")
+            .map_or_else(|| json!([]), |text| serde_json::from_str(text).unwrap());
+        // Like Claude Code, `effective` is the last-writer merge, which hides per-source caps.
+        let mut effective = Map::new();
+        let mut model_settings = Map::new();
+        for source in sources.as_array().unwrap() {
+            let settings = source["settings"].as_object().unwrap();
+            effective.extend(settings.clone());
+            if let Some(models) = settings.get("modelSettings").and_then(Value::as_object) {
+                model_settings.extend(models.clone());
+            }
+        }
+        effective.insert("modelSettings".to_owned(), Value::Object(model_settings));
+        Ok(json!({ "effective": effective, "sources": sources }))
+    }
+}
+
+impl ClaudeTransport for FakeClaude {
+    fn write_line<'a>(&'a mut self, line: &'a str) -> TransportFuture<'a, ()> {
+        let frame: Value = serde_json::from_str(line).unwrap();
+        let answer = match frame["request"]["subtype"].as_str() {
+            Some("initialize") => Some(self.initialize()),
+            Some("get_usage") => Some(self.usage()),
+            Some("get_settings") => Some(self.settings()),
+            _ => None,
+        };
+        if let Some(answer) = answer {
+            let id = frame["request_id"].clone();
+            let response = match answer {
+                Ok(response) => {
+                    json!({ "subtype": "success", "request_id": id, "response": response })
+                }
+                Err(error) => json!({ "subtype": "error", "request_id": id, "error": error }),
+            };
+            self.lines
+                .push_back(json!({ "type": "control_response", "response": response }).to_string());
+        }
+        ready(Ok(())).boxed()
+    }
+
+    fn next_line(&mut self) -> TransportFuture<'_, Option<String>> {
+        match self.lines.pop_front() {
+            Some(line) => ready(Ok(Some(line))).boxed(),
+            None => pending().boxed(),
+        }
+    }
+
+    fn exit_report(&mut self) -> TransportFuture<'_, ClaudeExitReport> {
+        ready(Ok(ClaudeExitReport::from_status(None, String::new()))).boxed()
+    }
+}
+
+/// The reset-credit endpoints.
+struct ResetHttp {
+    marker: String,
+    result: &'static str,
+}
+
+impl ClaudeHttpClient for ResetHttp {
+    fn execute(&self, request: HttpRequest) -> HttpFuture {
+        let body = if request.url.ends_with("/api/oauth/usage") {
+            json!({
+                "cedar_ember": {
+                    "eligible": true,
+                    "next_grant_id": "grant_a",
+                    "grants": [{ "id": "grant_a", "resets_left": 1, "usable_now": true }],
+                },
+            })
+        } else if request.url.ends_with("/reset_rate_limits") {
+            std::fs::write(&self.marker, "redeemed").unwrap();
+            json!({ "result": self.result })
+        } else {
+            json!({ "version": "0.0.0" })
+        };
+        let response = HttpResponse {
+            status: 200,
+            body: body.to_string().into_bytes(),
+        };
+        Box::pin(ready(Ok(response)))
+    }
+}
+
+struct Fixture {
+    temp: TempDir,
+    mock: Option<Arc<Mock>>,
+    result: &'static str,
+}
+
+fn text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(temp.path().join("claude-home")).unwrap();
+        std::fs::create_dir(temp.path().join("state")).unwrap();
+        Self {
+            temp,
+            mock: None,
+            result: "reset",
+        }
+    }
+
+    fn home(&self, name: &str) -> String {
+        text(&self.temp.path().join("claude-home").join(name))
+    }
+
+    fn state_dir(&self) -> String {
+        text(&self.temp.path().join("state"))
+    }
+
+    fn env(&self) -> ClaudeDriverEnv {
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let now_iso: Arc<dyn Fn() -> String + Send + Sync> = Arc::new(move || {
+            let tick = ticks.fetch_add(1, Ordering::SeqCst);
+            format!("2026-07-18T12:{:02}:{:02}.000Z", tick / 60 % 60, tick % 60)
+        });
+        let commands = ProbeCommands {
+            spawn_and_collect: Arc::new(
+                |_, args: Vec<String>, env: HashMap<String, String>, cwd| {
+                    let refused = env
+                        .get("T3_CLAUDE_REQUIRED_CWD")
+                        .is_some_and(|required| cwd.as_ref() != Some(required));
+                    let version = args.iter().any(|arg| arg == "--version");
+                    Box::pin(ready(Ok(CommandResult {
+                        stdout: if version && !refused {
+                            "claude 2.1.219\n".to_owned()
+                        } else {
+                            String::new()
+                        },
+                        stderr: String::new(),
+                        code: i64::from(!version || refused),
+                    })))
+                },
+            ),
+            sleep: Arc::new(|duration| tokio::time::sleep(duration).boxed()),
+        };
+        let client: Arc<dyn RegistryClient> = Arc::new(NoRegistry);
+        let maintenance_client = Arc::clone(&client);
+        let mock = self.mock.clone();
+        let state_dir = self.state_dir();
+        ClaudeDriverEnv {
+            snapshot: DriverSnapshotServices {
+                get_settings: Arc::new(|| Ok(json!({}))),
+                subscribe_settings: Arc::new(|| Ok(futures::stream::pending().boxed())),
+                should_run_background_work: Arc::new(|_| false),
+                await_server_ready: None,
+                log_error: Arc::new(|error| panic!("{error}")),
+                commands,
+                http_client: client,
+                latest_versions: Arc::new(ProviderLatestVersions::new()),
+                maintenance: HostResolverServices::live(),
+                kernel_release: "6.0.0".to_owned(),
+                now_iso: Arc::clone(&now_iso),
+            },
+            probe_host: Arc::new(ClaudeProbeHost {
+                platform: "linux".to_owned(),
+                home: text(self.temp.path()),
+                supports_env_chdir: false,
+                managed_mcp_config: false,
+                sleep: Arc::new(|duration| tokio::time::sleep(duration).boxed()),
+                now_iso,
+            }),
+            host_environment: Vec::new(),
+            state_dir: state_dir.clone(),
+            current_model_catalog: Arc::new(|| None),
+            refresh_model_catalog: Arc::new(|| {}),
+            resolve_settings: Arc::new(|_| {
+                ready(Ok(ResolvedSettings {
+                    effective: json!({}),
+                    sources: Vec::new(),
+                }))
+                .boxed()
+            }),
+            connect_probe: Arc::new(move |launch: ClaudeLaunch, _| {
+                let env: HashMap<String, String> = launch.env.iter().cloned().collect();
+                let cwd = launch.cwd.clone().map(|cwd| text(Path::new(&cwd)));
+                let refused = env
+                    .get("T3_CLAUDE_REQUIRED_CWD")
+                    .is_some_and(|required| cwd.as_ref() != Some(required));
+                let child = if refused {
+                    Err(io::Error::other(
+                        "claude: refusing to run outside the state dir",
+                    ))
+                } else {
+                    Ok(BoxedClaudeTransport(Box::new(FakeClaude {
+                        env,
+                        mock: mock.clone(),
+                        lines: VecDeque::new(),
+                    })))
+                };
+                ready(child).boxed()
+            }),
+            maintenance: Arc::new(move |binary_path, environment| {
+                make_claude_maintenance_resolution(
+                    Arc::new(HostResolverServices),
+                    Arc::clone(&maintenance_client),
+                    Some(binary_path),
+                    Some(environment),
+                )
+            }),
+            reset_credits: Arc::new(layer_test()),
+            reset_credits_http: Arc::new(ResetHttp {
+                marker: self.home("redeemed"),
+                result: self.result,
+            }),
+            text_generation: CliTextGenerationServices {
+                spawner: Arc::new(NoProcesses),
+                attachments_dir: String::new(),
+                branch_names: Arc::new(GitBranchNames),
+            },
+            create_claude_adapter_v2: Arc::new(|_, _| {
+                ready(Ok(Box::new(()) as Box<dyn Any + Send + Sync>)).boxed()
+            }),
+        }
+    }
+
+    async fn create(&self, environment: &[(&str, &str)]) -> ClaudeDriverInstance {
+        let input = ProviderDriverCreateInput {
+            instance_id: "claude_test".to_owned(),
+            display_name: None,
+            accent_color: None,
+            environment: environment
+                .iter()
+                .map(|(name, value)| json!({ "name": name, "value": value, "sensitive": false }))
+                .collect(),
+            enabled: true,
+            config: ClaudeDriverSettings {
+                enabled: true,
+                binary_path: text(&self.temp.path().join("claude")),
+                home_path: text(&self.temp.path().join("claude-home")),
+                ..ClaudeDriverSettings::default()
+            },
+            inference_server_id: None,
+        };
+        create_claude_provider_instance(input, self.env())
+            .await
+            .unwrap_or_else(|error| panic!("{}", error.detail))
+    }
+}
+
+async fn refresh(claude: &ClaudeDriverInstance) -> Value {
+    json!(claude.snapshot.refresh().await)
+}
+
+async fn invalidate(claude: &ClaudeDriverInstance) {
+    (claude.instance.invalidate_caches.as_ref().unwrap())().await;
+}
+
+fn effort_labels(model: &Value) -> Vec<(String, String)> {
+    model["capabilities"]["optionDescriptors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|descriptor| descriptor["id"] == "effort" && descriptor["type"] == "select")
+        .flat_map(|descriptor| descriptor["options"].as_array().unwrap())
+        .map(|option| {
+            let field = |key: &str| option[key].as_str().unwrap().to_owned();
+            (field("id"), field("label"))
+        })
+        .collect()
+}
+
+fn command_names(snapshot: &Value) -> Vec<String> {
+    snapshot["slashCommands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|command| command["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn runs_claude_instance_probes_in_the_server_state_dir_not_the_server_cwd() {
+    let fixture = Fixture::new();
+    // Packaged desktop starts in $HOME, where some claude wrappers refuse to run.
+    let claude = fixture
+        .create(&[("T3_CLAUDE_REQUIRED_CWD", &fixture.state_dir())])
+        .await;
+
+    let snapshot = refresh(&claude).await;
+    assert_eq!(snapshot["status"], "ready");
+    assert_eq!(snapshot["version"], "2.1.219");
+    assert_eq!(snapshot["auth"]["status"], "authenticated");
+}
+
+#[tokio::test]
+async fn applies_the_lowest_max_effort_level_across_claudes_settings_sources() {
+    let fixture = Fixture::new();
+    // The merged `effective` settings read as exempting Opus 5; the flag tier's top-level cap
+    // still applies to it.
+    let sources = json!([
+        {
+            "source": "userSettings",
+            "settings": { "modelSettings": { "claude-opus-5": { "maxEffortLevel": "max" } } },
+        },
+        { "source": "flagSettings", "settings": { "maxEffortLevel": "high" } },
+    ])
+    .to_string();
+    let claude = fixture
+        .create(&[("T3_CLAUDE_SETTINGS_SOURCES", &sources)])
+        .await;
+
+    let snapshot = refresh(&claude).await;
+    let model = snapshot["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["slug"] == "claude-opus-5")
+        .unwrap();
+    let max = effort_labels(model)
+        .into_iter()
+        .find(|(id, _)| id == "max")
+        .map(|(_, label)| label);
+    assert_eq!(max.as_deref(), Some("Max (capped to High)"));
+}
+
+#[tokio::test]
+async fn keeps_usage_and_uncapped_efforts_when_the_cli_rejects_get_settings() {
+    let fixture = Fixture::new();
+    let claude = fixture
+        .create(&[("T3_CLAUDE_SETTINGS_UNSUPPORTED", "1")])
+        .await;
+
+    let snapshot = refresh(&claude).await;
+    let labels: Vec<String> = snapshot["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(effort_labels)
+        .map(|(_, label)| label)
+        .collect();
+    assert!(labels.iter().any(|label| label == "Max"));
+    assert!(!labels.iter().any(|label| label.contains("capped")));
+    assert_eq!(snapshot["auth"]["status"], "authenticated");
+    assert_eq!(snapshot["auth"]["email"], "test@example.com");
+    assert_eq!(
+        snapshot["usageLimits"]["windows"][0]["usedPercent"].as_f64(),
+        Some(100.0)
+    );
+}
+
+#[tokio::test]
+async fn scopes_claudes_one_probe_fallback_to_the_logged_in_organization() {
+    let mut fixture = Fixture::new();
+    let mock = Arc::new(Mock::default());
+    fixture.mock = Some(Arc::clone(&mock));
+    let account = fixture.home(".claude.json");
+    let sign_in = |organization: &str| {
+        let config = json!({ "oauthAccount": { "organizationUuid": organization } });
+        std::fs::write(&account, config.to_string()).unwrap();
+    };
+    sign_in("org-a");
+    let claude = fixture.create(&[]).await;
+    let probes = || mock.probes.load(Ordering::SeqCst);
+    let workspace = |organization: &str| json!(provider_workspace_id_digest(organization));
+
+    let first = refresh(&claude).await;
+    assert_eq!(first["status"], "ready");
+    assert_eq!(first["auth"]["email"], "account-a@example.com");
+    assert_eq!(first["auth"]["workspaceId"], workspace("org-a"));
+    assert!(command_names(&first).contains(&"last-good".to_owned()));
+    assert_eq!(first["usageLimits"]["unavailable"], Value::Null);
+    assert_eq!(probes(), 1);
+
+    sign_in("org-b");
+    invalidate(&claude).await;
+    mock.fail.store(true, Ordering::SeqCst);
+    let changed = refresh(&claude).await;
+    assert_eq!(changed["status"], "warning");
+    assert_eq!(changed["auth"]["status"], "unknown");
+    assert_eq!(
+        changed["message"],
+        "Claude Agent CLI failed while checking account status."
+    );
+    assert!(changed["checkedAt"] != first["checkedAt"]);
+    assert_eq!(changed["usageLimits"], Value::Null);
+    assert!(!command_names(&changed).contains(&"last-good".to_owned()));
+    let failed_probes = probes();
+    assert!(failed_probes > 1);
+
+    mock.fail.store(false, Ordering::SeqCst);
+    let recovered = refresh(&claude).await;
+    assert_eq!(recovered["status"], "ready");
+    assert_eq!(recovered["auth"]["email"], "account-b@example.com");
+    assert_eq!(recovered["auth"]["workspaceId"], workspace("org-b"));
+    assert!(command_names(&recovered).contains(&"recovered".to_owned()));
+    assert_eq!(recovered["usageLimits"]["unavailable"], Value::Null);
+    let recovered_probes = probes();
+    assert!(recovered_probes > failed_probes);
+
+    // A usage refresh drops the cached probe and keeps the last good account. `invalidate_caches`
+    // forgets that account too.
+    mock.fail.store(true, Ordering::SeqCst);
+    claude
+        .snapshot
+        .refresh_usage()
+        .await
+        .expect("the usage can be refreshed")
+        .expect("the settings are read");
+    let same_account = snapshot_json(&claude.snapshot).await;
+    assert_eq!(same_account["status"], "ready");
+    assert_eq!(same_account["auth"]["email"], "account-b@example.com");
+    assert_eq!(same_account["auth"]["workspaceId"], workspace("org-b"));
+    assert!(command_names(&same_account).contains(&"recovered".to_owned()));
+    assert_eq!(
+        same_account["usageLimits"]["checkedAt"],
+        recovered["usageLimits"]["checkedAt"]
+    );
+    assert_eq!(
+        same_account["usageLimits"]["windows"],
+        recovered["usageLimits"]["windows"]
+    );
+    let same_account_probes = probes();
+    assert!(same_account_probes > recovered_probes);
+
+    let repeated = refresh(&claude).await;
+    assert_eq!(repeated["status"], "warning");
+    assert_eq!(repeated["auth"]["status"], "unknown");
+    assert_eq!(
+        repeated["message"],
+        "Claude Agent CLI failed while checking account status."
+    );
+    assert!(!command_names(&repeated).contains(&"recovered".to_owned()));
+    assert!(probes() > same_account_probes);
+}
+
+/// `redeemClaudeReset`: the outcome and the snapshot after it.
+async fn redeem(
+    result: &'static str,
+    usage_fails_after_claim: bool,
+) -> (Result<String, ProviderDriverError>, Value) {
+    let mut fixture = Fixture::new();
+    fixture.result = result;
+    let marker = fixture.home("redeemed");
+    std::fs::write(
+        fixture.home(".credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"fake-token"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.home(".claude.json"),
+        r#"{"oauthAccount":{"organizationUuid":"fake-org"}}"#,
+    )
+    .unwrap();
+    let mut environment = vec![("T3_CLAUDE_RESET_MARKER", marker.as_str())];
+    if usage_fails_after_claim {
+        environment.push(("T3_CLAUDE_USAGE_FAILS_AFTER_CLAIM", "1"));
+    }
+    let claude = fixture.create(&environment).await;
+    let before = refresh(&claude).await;
+    assert_eq!(
+        before["usageLimits"]["windows"][0]["usedPercent"].as_f64(),
+        Some(100.0)
+    );
+    assert_eq!(
+        before["usageLimits"]["resetCredits"]["nextCreditId"],
+        "grant_a"
+    );
+    let consume = claude.instance.consume_reset_credit.as_ref().unwrap();
+    let outcome = consume(None).await;
+    (outcome, snapshot_json(&claude.snapshot).await)
+}
+
+#[tokio::test]
+async fn refreshes_claude_usage_after_redeeming_a_reset() {
+    let (outcome, after) = redeem("reset", false).await;
+
+    assert_eq!(outcome.unwrap(), "reset");
+    assert_eq!(
+        after["usageLimits"]["windows"][0]["usedPercent"].as_f64(),
+        Some(0.0)
+    );
+}
+
+#[tokio::test]
+async fn reports_claudes_answer_when_a_claim_changed_nothing_and_the_reprobe_fails() {
+    let (outcome, _) = redeem("already_used", true).await;
+
+    assert_eq!(outcome.unwrap(), "alreadyRedeemed");
+}
+
+/// `makeClaudeCacheFixture`: a first refresh, the recovery, and a second refresh.
+async fn across_recovery(marker_variable: &str) -> (Value, Value) {
+    let fixture = Fixture::new();
+    let recovered = fixture.home("recovered");
+    let claude = fixture.create(&[(marker_variable, &recovered)]).await;
+    let before = refresh(&claude).await;
+    std::fs::write(&recovered, "").unwrap();
+    (before, refresh(&claude).await)
+}
+
+fn assert_five_hour_usage(after: &Value) {
+    assert_eq!(after["auth"]["status"], "authenticated");
+    assert_eq!(after["usageLimits"]["unavailable"], Value::Null);
+    let windows: Vec<&str> = after["usageLimits"]["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|window| window["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(windows, ["five_hour"]);
+}
+
+#[tokio::test]
+async fn shows_claude_usage_on_the_first_refresh_after_signing_back_in() {
+    let (before, after) = across_recovery("T3_CLAUDE_LOGIN_MARKER").await;
+
+    assert_eq!(before["auth"]["status"], "unauthenticated");
+    assert_eq!(before["usageLimits"], Value::Null);
+    assert_five_hour_usage(&after);
+}
+
+#[tokio::test]
+async fn retries_claude_usage_on_the_first_refresh_after_a_failed_usage_read() {
+    let (before, after) = across_recovery("T3_CLAUDE_USAGE_FAILS_UNTIL").await;
+
+    assert_eq!(before["auth"]["status"], "authenticated");
+    assert_eq!(
+        before["usageLimits"]["unavailable"]["reason"],
+        "probeFailed"
+    );
+    assert_five_hour_usage(&after);
+}

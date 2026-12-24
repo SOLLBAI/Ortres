@@ -19,9 +19,9 @@ use ortres_provider::provider_cursor::server_cursor_agent_sdk_process_runner::{
 use ortres_shared::agent_scope::AgentScopeShape;
 use rusqlite::Connection;
 
-/// `ProviderOrchestrationAdapterInfrastructure`. The type parameters are services without a Rust
-/// layer: `ClaudeAgentSdkQueryRunner` (only its `open` is ported, as `open_claude_query`),
-/// `CodexAppServerClientFactory`, and `CursorSdk`, whose layer configures the JavaScript SDK.
+/// `ProviderOrchestrationAdapterInfrastructure`. The type parameters are `ClaudeAgentSdkQueryRunner`
+/// and `CodexAppServerClientFactory`, which a replay replaces, and `CursorSdk`, whose layer
+/// configures the JavaScript SDK inside the Cursor worker and so has no Rust layer.
 pub struct ProviderOrchestrationAdapterInfrastructure<Claude, Codex, Cursor> {
     pub claude_agent_sdk_query_runner: Claude,
     pub codex_app_server_client_factory: Codex,
@@ -77,11 +77,11 @@ fn resolve_cursor_worker_launch(host: &CursorWorkerHost) -> CursorSdkWorkerLaunc
     }
 }
 
-/// What `layer` reads or, for a service without a Rust layer, merges as given.
+/// What `layer` reads or, for a service behind a type parameter, merges as given.
 pub struct ProviderOrchestrationAdapterInfrastructureInput<Claude, Codex, Cursor> {
-    /// `ClaudeAdapterV2.layerQueryRunner`.
+    /// `ClaudeAdapterV2.layerQueryRunner`: `claude_query_runner_layer::layer_query_runner`.
     pub claude_agent_sdk_query_runner: Claude,
-    /// `CodexAdapterV2.layerAppServerClientFactory`.
+    /// `CodexAdapterV2.layerAppServerClientFactory`: `LayerAppServerClientFactory`.
     pub codex_app_server_client_factory: Codex,
     /// `CursorSdk.layer`.
     pub cursor_sdk: Cursor,
@@ -121,9 +121,13 @@ pub fn layer<Claude, Codex, Cursor>(
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use std::process::Stdio;
+    use std::time::Duration;
+
     use ortres_provider::provider_core::server_id_allocator::derive::thread_from_provider_thread;
     use ortres_provider::provider_core::server_provider_continuation_requests;
     use ortres_shared::agent_scope::AgentScope;
+    use tokio::io::AsyncWriteExt as _;
 
     use super::*;
 
@@ -198,6 +202,56 @@ mod tests {
         let launch = resolve_cursor_worker_launch(&worker(true, Some(register)));
         assert_eq!(launch.args, ["__cursor-sdk-worker"]);
         assert!(launch.register_process.is_some());
+    }
+
+    /// A checkout with `node_modules`, whose server this case starts with `node`.
+    const NODE_CHECKOUT_ENV: &str = "ORTRES_NODE_CHECKOUT";
+
+    // ProviderOrchestrationAdapterInfrastructure.test.ts:49 "spawns the __cursor-sdk-worker CLI
+    // fast path and shuts down cleanly on close"
+    #[tokio::test]
+    async fn spawns_the_cursor_worker_and_shuts_down_cleanly_on_close() {
+        let Ok(checkout) = std::env::var(NODE_CHECKOUT_ENV) else {
+            eprintln!(
+                "SKIPPED: set {NODE_CHECKOUT_ENV} to a checkout with node_modules to run this"
+            );
+            return;
+        };
+        let launch = resolve_cursor_worker_launch(&CursorWorkerHost {
+            executable_path: "node".to_owned(),
+            is_executable: false,
+            entry: format!("{checkout}/apps/server/src/bin.ts"),
+            register: None,
+        });
+        let mut child = tokio::process::Command::new(&launch.command)
+            .args(&launch.args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        // Held open: the worker ends because of the frame, not because its input ended.
+        let mut stdin = child.stdin.take().unwrap();
+        stdin
+            .write_all(b"{\"id\":1,\"type\":\"close\"}\n")
+            .await
+            .unwrap();
+        let output = tokio::time::timeout(Duration::from_secs(60), child.wait_with_output())
+            .await
+            .expect("the worker exits")
+            .unwrap();
+        drop(stdin);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+            serde_json::json!({ "type": "response", "id": 1, "ok": true, "result": null })
+        );
     }
 
     #[tokio::test]

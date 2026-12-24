@@ -422,6 +422,8 @@ mod provider {
     #[path = "harness_discovery/mod.rs"]
     pub mod harness_discovery;
     pub mod drivers {
+        #[path = "claude_driver/mod.rs"]
+        pub mod claude_driver;
         pub mod claude_executable;
         pub mod claude_home;
         pub mod claude_skill_dispatch;
@@ -434,6 +436,8 @@ mod provider {
         }
         pub mod antigravity_usage;
         pub mod claude_maintenance;
+        pub mod codex_driver;
+        pub mod codex_managed_provider;
         pub mod codex_usage;
     }
     pub mod antigravity_adapter_v2;
@@ -442,10 +446,14 @@ mod provider {
     pub mod antigravity_provider;
     pub mod claude_code_model_routes;
     pub mod claude_provider;
+    pub mod codex_app_server_client_factory;
     pub mod codex_fallback_instructions;
     pub mod codex_gateway;
     pub mod codex_installation;
     pub mod codex_managed_home;
+    pub mod codex_managed_token_broker;
+    pub mod codex_provider;
+    pub mod codex_usage_limits;
     #[path = "document_text.rs"]
     pub mod document_text;
     pub mod errors;

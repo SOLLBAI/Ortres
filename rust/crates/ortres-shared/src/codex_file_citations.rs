@@ -151,7 +151,7 @@ const EXTENSIONLESS_FILE_NAMES: [&str; 27] = [
     "CODEOWNERS",
 ];
 
-const POSIX_FILE_ROOT_PREFIXES: [&str; 24] = [
+pub(crate) const POSIX_FILE_ROOT_PREFIXES: [&str; 24] = [
     "/Users/",
     "/home/",
     "/tmp/",
@@ -178,11 +178,11 @@ const POSIX_FILE_ROOT_PREFIXES: [&str; 24] = [
     "/workspaces/",
 ];
 
-fn is_extensionless_file_name(name: &str) -> bool {
+pub(crate) fn is_extensionless_file_name(name: &str) -> bool {
     EXTENSIONLESS_FILE_NAMES.contains(&name)
 }
 
-fn has_position_suffix(path: &str) -> bool {
+pub(crate) fn has_position_suffix(path: &str) -> bool {
     // /:[0-9]+(?::[0-9]+|-[0-9]+)?$/
     let bytes = path.as_bytes();
     let Some(colon) = path.rfind(':') else {
@@ -239,7 +239,7 @@ fn is_elided_path_segment(path: &str) -> bool {
     matches_cached(&ELIDED_PATH_SEGMENT_RE, ELIDED_PATH_SEGMENT_PATTERN, path)
 }
 
-fn has_file_extension(path: &str) -> bool {
+pub(crate) fn has_file_extension(path: &str) -> bool {
     matches_cached(&FILE_EXTENSION_RE, FILE_EXTENSION_PATTERN, path)
 }
 

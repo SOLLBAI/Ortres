@@ -66,6 +66,7 @@ pub mod markdown_pipeline;
 pub mod markdown_windows_paths;
 pub mod mcp_response_payloads;
 pub mod media_preview;
+pub mod micromark;
 pub mod native_sqlite_worker;
 pub mod net;
 pub mod node_runtime;
