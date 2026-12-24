@@ -1,3 +1,5 @@
+#![allow(clippy::type_complexity)]
+
 //! `PreviewAutomationBroker.test.ts`, with its line above each case.
 
 use std::collections::HashMap;
