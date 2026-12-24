@@ -527,8 +527,8 @@ mod tests {
         let (sender, revocations) = mpsc::unbounded_channel();
         let counter = Arc::clone(&revoked);
         let access = InferenceGatewayAccess {
-            resolve: |_, _| None,
-            managed_server: |_, _| None,
+            resolve: Arc::new(|_, _| Box::pin(async { None })),
+            managed_server: Arc::new(|_, _| Box::pin(async { None })),
             background_credential: Arc::new(move |_, _| {
                 let counter = Arc::clone(&counter);
                 let sender = sender.clone();
@@ -554,8 +554,10 @@ mod tests {
                     Some((held, lease))
                 })
             }),
-            instance_credential: |_, _| None,
-            attribute_sessions: |_, _| {},
+            instance_credential: Arc::new(|_, _| Box::pin(async { None })),
+            attribute_sessions: Arc::new(|_, _| {
+                Box::pin(async { CredentialLease::new(|| Box::pin(async {})) })
+            }),
         };
         Borrowed {
             source: make_pi_gateway_source("pi", &cache.path().to_string_lossy(), Some(access)),

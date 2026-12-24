@@ -294,8 +294,13 @@ pub fn open_code_context_usage(
     }))
 }
 
+pub mod abort_descendants;
 pub mod active_open_code_turn;
+pub mod handle_message_updated;
+pub mod input_provider_session_id;
+pub mod resolve_session_owner;
 pub mod sdk_response_for_raw_log;
+pub mod settle_launched_subagents;
 pub mod task_session_id;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

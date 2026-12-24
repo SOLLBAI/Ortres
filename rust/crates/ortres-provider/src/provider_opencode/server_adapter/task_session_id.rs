@@ -998,14 +998,15 @@ impl ProviderAdapterV2 for OpenCodeAdapterV2 {
         let adapter = self.clone();
         Box::pin(async move {
             let provider_session_id = input.provider_session_id.clone();
-            adapter.open_open_code_session(input).await.map_err(|_| {
-                ProviderAdapterV2Error::OpenSession {
+            adapter
+                .open_open_code_session(input)
+                .await
+                .map_err(|error| ProviderAdapterV2Error::OpenSession {
                     driver: adapter.driver().to_owned(),
                     provider_session_id,
                     requires_sign_in: None,
-                    cause: None,
-                }
-            })
+                    cause: Some(Box::new(error.to_cause())),
+                })
         })
     }
 }
@@ -1651,6 +1652,9 @@ mod tests {
             error.to_string(),
             "Failed to open opencode provider session thread-session."
         );
+        let cause = &json!(error)["cause"];
+        assert_eq!(cause["_tag"], "OpenCodeRuntimeError");
+        assert_eq!(cause["operation"], "event.subscribe");
         assert_eq!(
             failing.disconnected(),
             [json!(t3_mcp_server_name("thread"))]

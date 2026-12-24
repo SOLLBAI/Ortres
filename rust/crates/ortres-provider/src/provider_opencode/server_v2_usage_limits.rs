@@ -412,7 +412,7 @@ async fn read_within(
 mod tests {
     use super::*;
     use crate::provider_opencode::server_v2_open_code2_client::{
-        HttpGet, HttpResponse, OpenCode2Api, OpenCode2Client,
+        HttpRequest, HttpResponse, OpenCode2Api, OpenCode2Client,
     };
     use futures::StreamExt;
     use serde_json::{Value, json};
@@ -436,7 +436,7 @@ mod tests {
     fn connect_to(
         base_url: &str,
         password: &str,
-        reply: impl Fn(HttpGet) -> HttpResponse + Send + Sync + 'static,
+        reply: impl Fn(HttpRequest) -> HttpResponse + Send + Sync + 'static,
     ) -> OpenCode2Api {
         OpenCode2Client::make(Arc::new(move |request| {
             let response = reply(request);

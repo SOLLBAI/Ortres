@@ -2,12 +2,13 @@
 //! Port of packages/provider-opencode/src/server/gateway.ts 159 lines
 //! Declarations: OPENCODE_GATEWAY_TOKEN_ENV, openCodeGatewayProviderId, parseConfigObject, withOpenCodeGateway, OpenCodeGatewaySource, unmanagedOpenCodeGatewaySource, makeOpenCodeGatewaySource, openCodeGatewayStatusNote
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
+use crate::provider_core::server_inference_gateway::ManagedServerCredential;
+pub use crate::provider_core::server_inference_gateway::ManagedServerResolution;
 use crate::provider_opencode::server_open_code_runtime_environment::ProcessEnv;
 use crate::server_mcp_session::McpProviderSessionConfig;
 
@@ -25,144 +26,73 @@ pub fn parse_config_object(content: &str) -> Option<Map<String, Value>> {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct InferenceModel {
-    pub id: String,
-    pub reasoning_efforts: Option<Vec<String>>,
-    pub images: Option<bool>,
-    pub context_window: Option<u64>,
-    pub max_output_tokens: Option<u64>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ManagedServer {
-    pub server_id: String,
-    pub display_name: String,
-    pub models: Vec<InferenceModel>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ManagedServerCredential {
-    pub token: String,
-    pub base_url: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct ManagedServerAndCredential {
-    pub server: ManagedServer,
-    pub credential: ManagedServerCredential,
-}
-
+/// Adds `t3-<serverId>` to the OPENCODE_CONFIG_CONTENT overlay, keeping the user's overlay.
+/// OpenCode merges it over its config files; 2.x still reads this `provider` shape.
 pub fn with_open_code_gateway(
-    mut environment: HashMap<String, String>,
-    gateway: Option<&ManagedServerAndCredential>,
-) -> HashMap<String, String> {
-    let gateway = match gateway {
-        Some(g) => g,
-        None => return environment,
+    mut environment: ProcessEnv,
+    gateway: Option<&ManagedServerCredential>,
+) -> ProcessEnv {
+    let Some(ManagedServerCredential { server, credential }) = gateway else {
+        return environment;
     };
     let content = environment
         .get("OPENCODE_CONFIG_CONTENT")
-        .cloned()
-        .unwrap_or_else(|| "{}".to_string());
-    let overlay = match parse_config_object(&content) {
-        Some(m) => m,
-        None => return environment,
+        .and_then(Option::as_deref);
+    // An overlay T3 cannot parse stays the user's; OpenCode then runs unmanaged.
+    let Some(mut overlay) = parse_config_object(content.unwrap_or("{}")) else {
+        return environment;
     };
-    let providers = overlay
-        .get("provider")
-        .and_then(|v| v.as_object())
-        .cloned()
-        .unwrap_or_default();
-
-    let mut models_map = Map::new();
-    for model in &gateway.server.models {
-        let mut model_obj = Map::new();
-        model_obj.insert("name".to_string(), Value::String(model.id.clone()));
-        if let Some(efforts) = &model.reasoning_efforts
-            && !efforts.is_empty()
-        {
-            model_obj.insert("reasoning".to_string(), Value::Bool(true));
-        }
-        let images = model.images.unwrap_or(true);
-        if images {
-            model_obj.insert("attachment".to_string(), Value::Bool(true));
-            let mut modalities = Map::new();
-            modalities.insert(
-                "input".to_string(),
-                Value::Array(vec![
-                    Value::String("text".to_string()),
-                    Value::String("image".to_string()),
-                ]),
-            );
-            modalities.insert(
-                "output".to_string(),
-                Value::Array(vec![Value::String("text".to_string())]),
-            );
-            model_obj.insert("modalities".to_string(), Value::Object(modalities));
-        }
-        if let Some(ctx) = model.context_window {
-            let mut limit = Map::new();
-            limit.insert("context".to_string(), Value::Number(ctx.into()));
-            let output = std::cmp::min(model.max_output_tokens.unwrap_or(ctx), ctx);
-            limit.insert("output".to_string(), Value::Number(output.into()));
-            model_obj.insert("limit".to_string(), Value::Object(limit));
-        }
-        models_map.insert(model.id.clone(), Value::Object(model_obj));
-    }
-
-    let provider_id = open_code_gateway_provider_id(&gateway.server.server_id);
-    let mut provider_entry = Map::new();
-    provider_entry.insert(
-        "npm".to_string(),
-        Value::String("@ai-sdk/openai-compatible".to_string()),
+    let mut providers = match overlay.get("provider") {
+        Some(Value::Object(providers)) => providers.clone(),
+        // `{ ...array }` keeps the items under their index.
+        Some(Value::Array(items)) => (0..)
+            .zip(items)
+            .map(|(index, item): (usize, _)| (index.to_string(), item.clone()))
+            .collect(),
+        _ => Map::new(),
+    };
+    let models: Map<String, Value> = server
+        .models
+        .iter()
+        .map(|model| {
+            let mut entry = json!({ "name": model.id });
+            let efforts = model.reasoning_efforts.as_ref();
+            if efforts.is_some_and(|efforts| !efforts.is_empty()) {
+                entry["reasoning"] = json!(true);
+            }
+            if model.images != Some(false) {
+                entry["attachment"] = json!(true);
+                entry["modalities"] = json!({ "input": ["text", "image"], "output": ["text"] });
+            }
+            if let Some(context) = model.context_window {
+                let output = model.max_output_tokens.unwrap_or(context).min(context);
+                entry["limit"] = json!({ "context": context, "output": output });
+            }
+            (model.id.clone(), entry)
+        })
+        .collect();
+    providers.insert(
+        open_code_gateway_provider_id(&server.server_id),
+        json!({
+            "npm": "@ai-sdk/openai-compatible",
+            "name": format!("{} (T3)", server.display_name),
+            "options": {
+                "baseURL": credential.base_url,
+                "apiKey": format!("{{env:{OPENCODE_GATEWAY_TOKEN_ENV}}}"),
+            },
+            "models": models,
+        }),
     );
-    provider_entry.insert(
-        "name".to_string(),
-        Value::String(format!("{} (T3)", gateway.server.display_name)),
-    );
-    let mut options = Map::new();
-    options.insert(
-        "baseURL".to_string(),
-        Value::String(gateway.credential.base_url.clone()),
-    );
-    options.insert(
-        "apiKey".to_string(),
-        Value::String(format!("{{env:{}}}", OPENCODE_GATEWAY_TOKEN_ENV)),
-    );
-    provider_entry.insert("options".to_string(), Value::Object(options));
-    provider_entry.insert("models".to_string(), Value::Object(models_map));
-
-    let mut new_providers = Map::new();
-    for (k, v) in providers {
-        new_providers.insert(k, v);
-    }
-    new_providers.insert(provider_id, Value::Object(provider_entry));
-
-    let mut new_overlay = Map::new();
-    for (k, v) in overlay {
-        if k != "provider" {
-            new_overlay.insert(k, v);
-        }
-    }
-    new_overlay.insert("provider".to_string(), Value::Object(new_providers));
-
+    overlay.insert("provider".to_string(), Value::Object(providers));
     environment.insert(
         OPENCODE_GATEWAY_TOKEN_ENV.to_string(),
-        gateway.credential.token.clone(),
+        Some(credential.token.clone()),
     );
     environment.insert(
         "OPENCODE_CONFIG_CONTENT".to_string(),
-        Value::Object(new_overlay).to_string(),
+        Some(Value::Object(overlay).to_string()),
     );
     environment
-}
-
-#[derive(Debug, Clone)]
-pub struct ManagedServerResolution {
-    pub managed: bool,
-    pub reason: Option<String>,
-    pub server: ManagedServer,
 }
 
 /// The environment of a server process, and what gives its credential back once it stopped.
@@ -240,29 +170,61 @@ pub fn open_code_gateway_status_note(
                 .to_string(),
         );
     }
-    if !resolution.managed {
-        return Some(format!(
-            "{} OpenCode runs unmanaged.",
-            resolution.reason.as_deref().unwrap_or("")
-        ));
-    }
-    let models_len = resolution.server.models.len();
+    let server = match resolution {
+        ManagedServerResolution::Unmanaged { reason, .. } => {
+            return Some(format!("{reason} OpenCode runs unmanaged."));
+        }
+        ManagedServerResolution::Managed { server } => server,
+    };
+    let count = server.models.len();
     Some(format!(
-        "Ortres manages {} with {} model{}.",
-        open_code_gateway_provider_id(&resolution.server.server_id),
-        models_len,
-        if models_len == 1 { "" } else { "s" }
+        "Ortres manages {} with {count} model{}.",
+        open_code_gateway_provider_id(&server.server_id),
+        if count == 1 { "" } else { "s" }
     ))
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod tests {
-    use super::*;
+pub(in crate::provider_opencode) mod tests {
+    use pretty_assertions::assert_eq;
 
-    #[test]
-    fn open_code_gateway_provider_id_prefixes_t3() {
-        assert_eq!(open_code_gateway_provider_id("my-server"), "t3-my-server");
+    use super::*;
+    use crate::provider_core::server_inference_gateway::{
+        ManagedInferenceModel, ManagedInferenceServer,
+    };
+    use crate::server_mcp_session::InferenceGatewayCredential;
+
+    pub fn server() -> ManagedInferenceServer {
+        let model = |id: &str| ManagedInferenceModel {
+            id: id.to_owned(),
+            context_window: None,
+            max_output_tokens: None,
+            reasoning_efforts: None,
+            images: Some(false),
+        };
+        ManagedInferenceServer {
+            server_id: "rtx".to_owned(),
+            display_name: "rtx".to_owned(),
+            models: vec![
+                ManagedInferenceModel {
+                    context_window: Some(813_056),
+                    max_output_tokens: Some(32_768),
+                    reasoning_efforts: Some(vec!["high".to_owned()]),
+                    images: Some(true),
+                    ..model("GLM-5.3-Flash")
+                },
+                model("tiny"),
+            ],
+        }
+    }
+
+    pub fn credential(token: &str) -> InferenceGatewayCredential {
+        InferenceGatewayCredential {
+            server_id: "rtx".to_owned(),
+            base_url: "http://t3/inference/rtx/v1".to_owned(),
+            token: token.to_owned(),
+        }
     }
 
     #[test]
@@ -274,124 +236,93 @@ mod tests {
         assert!(parse_config_object("null").is_none());
     }
 
+    // gateway.test.ts:32
     #[test]
-    fn with_open_code_gateway_returns_env_unchanged_when_no_gateway() {
-        let mut env = HashMap::new();
-        env.insert("FOO".to_string(), "bar".to_string());
-        let result = with_open_code_gateway(env.clone(), None);
-        assert_eq!(result, env);
-    }
-
-    #[test]
-    fn with_open_code_gateway_returns_env_unchanged_when_overlay_unparsable() {
-        let mut env = HashMap::new();
-        env.insert(
-            "OPENCODE_CONFIG_CONTENT".to_string(),
-            "not json".to_string(),
-        );
-        let gw = ManagedServerAndCredential {
-            server: ManagedServer {
-                server_id: "s1".to_string(),
-                display_name: "Server 1".to_string(),
-                models: vec![],
-            },
-            credential: ManagedServerCredential {
-                token: "tok".to_string(),
-                base_url: "https://example.com".to_string(),
-            },
+    fn adds_the_managed_provider_to_the_users_config_overlay_without_writing_the_token_into_it() {
+        let gateway = ManagedServerCredential {
+            server: server(),
+            credential: credential("secret"),
         };
-        let result = with_open_code_gateway(env.clone(), Some(&gw));
-        assert_eq!(result, env);
+        let overlay = json!({
+            "model": "local/glm",
+            "provider": { "local": { "npm": "@ai-sdk/openai-compatible" } },
+        });
+        let environment = ProcessEnv::from([
+            ("PATH".to_owned(), Some("/bin".to_owned())),
+            (
+                "OPENCODE_CONFIG_CONTENT".to_owned(),
+                Some(overlay.to_string()),
+            ),
+        ]);
+        assert_eq!(
+            with_open_code_gateway(environment.clone(), None),
+            environment
+        );
+        let environment = with_open_code_gateway(environment, Some(&gateway));
+        let value = |name: &str| environment[name].as_deref().unwrap();
+        assert_eq!(value("PATH"), "/bin");
+        assert_eq!(value(OPENCODE_GATEWAY_TOKEN_ENV), "secret");
+        let content = value("OPENCODE_CONFIG_CONTENT");
+        assert!(!content.contains("secret"));
+        assert_eq!(
+            serde_json::from_str::<Value>(content).unwrap(),
+            json!({
+                "model": "local/glm",
+                "provider": {
+                    "local": { "npm": "@ai-sdk/openai-compatible" },
+                    "t3-rtx": {
+                        "npm": "@ai-sdk/openai-compatible",
+                        "name": "rtx (T3)",
+                        "options": {
+                            "baseURL": "http://t3/inference/rtx/v1",
+                            "apiKey": "{env:T3_INFERENCE_TOKEN}",
+                        },
+                        "models": {
+                            "GLM-5.3-Flash": {
+                                "name": "GLM-5.3-Flash",
+                                "reasoning": true,
+                                "attachment": true,
+                                "modalities": { "input": ["text", "image"], "output": ["text"] },
+                                "limit": { "context": 813_056, "output": 32_768 },
+                            },
+                            "tiny": { "name": "tiny" },
+                        },
+                    },
+                },
+            })
+        );
+
+        let unparseable = ProcessEnv::from([(
+            "OPENCODE_CONFIG_CONTENT".to_owned(),
+            Some("{ // jsonc".to_owned()),
+        )]);
+        assert_eq!(
+            with_open_code_gateway(unparseable.clone(), Some(&gateway)),
+            unparseable
+        );
     }
 
+    // gateway.test.ts:131
     #[test]
-    fn with_open_code_gateway_adds_token_and_provider() {
-        let env = HashMap::new();
-        let gw = ManagedServerAndCredential {
-            server: ManagedServer {
-                server_id: "srv1".to_string(),
-                display_name: "My Server".to_string(),
-                models: vec![InferenceModel {
-                    id: "model-a".to_string(),
-                    reasoning_efforts: Some(vec!["high".to_string()]),
-                    images: Some(true),
-                    context_window: Some(10000),
-                    max_output_tokens: Some(2000),
-                }],
-            },
-            credential: ManagedServerCredential {
-                token: "secret-token".to_string(),
-                base_url: "https://gateway.example.com".to_string(),
-            },
+    fn the_status_says_what_t3_manages_or_why_not() {
+        let managed = ManagedServerResolution::Managed { server: server() };
+        let unmanaged = ManagedServerResolution::Unmanaged {
+            reason: "No Chat API.".to_owned(),
+            local: None,
         };
-        let result = with_open_code_gateway(env, Some(&gw));
-        assert_eq!(
-            result.get(OPENCODE_GATEWAY_TOKEN_ENV).unwrap(),
-            "secret-token"
-        );
-        let content = result.get("OPENCODE_CONFIG_CONTENT").unwrap();
-        let parsed: Value = serde_json::from_str(content).unwrap();
-        let provider = &parsed["provider"]["t3-srv1"];
-        assert_eq!(provider["npm"], "@ai-sdk/openai-compatible");
-        assert_eq!(provider["name"], "My Server (T3)");
-        assert_eq!(
-            provider["options"]["baseURL"],
-            "https://gateway.example.com"
-        );
-        assert_eq!(provider["models"]["model-a"]["reasoning"], true);
-        assert_eq!(provider["models"]["model-a"]["attachment"], true);
-        assert_eq!(provider["models"]["model-a"]["limit"]["context"], 10000);
-        assert_eq!(provider["models"]["model-a"]["limit"]["output"], 2000);
-    }
-
-    #[test]
-    fn status_note_cases() {
         assert_eq!(open_code_gateway_status_note(None, false), None);
-        let res_unmanaged = ManagedServerResolution {
-            managed: false,
-            reason: Some("Reason".to_string()),
-            server: ManagedServer {
-                server_id: "s".to_string(),
-                display_name: "d".to_string(),
-                models: vec![],
-            },
-        };
         assert_eq!(
-            open_code_gateway_status_note(Some(&res_unmanaged), false).unwrap(),
-            "Reason OpenCode runs unmanaged."
+            open_code_gateway_status_note(Some(&managed), false).unwrap(),
+            "Ortres manages t3-rtx with 2 models."
         );
-        let res_managed = ManagedServerResolution {
-            managed: true,
-            reason: None,
-            server: ManagedServer {
-                server_id: "s1".to_string(),
-                display_name: "d".to_string(),
-                models: vec![
-                    InferenceModel {
-                        id: "m1".to_string(),
-                        reasoning_efforts: None,
-                        images: None,
-                        context_window: None,
-                        max_output_tokens: None,
-                    },
-                    InferenceModel {
-                        id: "m2".to_string(),
-                        reasoning_efforts: None,
-                        images: None,
-                        context_window: None,
-                        max_output_tokens: None,
-                    },
-                ],
-            },
-        };
         assert_eq!(
-            open_code_gateway_status_note(Some(&res_managed), false).unwrap(),
-            "Ortres manages t3-s1 with 2 models."
+            open_code_gateway_status_note(Some(&unmanaged), false).unwrap(),
+            "No Chat API. OpenCode runs unmanaged."
         );
         assert!(
-            open_code_gateway_status_note(Some(&res_managed), true)
+            open_code_gateway_status_note(Some(&managed), true)
                 .unwrap()
-                .contains("Ortres manages the linked inference server only for OpenCode")
+                .contains("clear the server URL")
         );
     }
 }

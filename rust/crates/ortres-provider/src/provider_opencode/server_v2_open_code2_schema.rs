@@ -1,7 +1,8 @@
 #![allow(dead_code)]
 //! The parts of `@opencode/schema` and `@opencode/protocol` 2.0.28 that
 //! `OpenCode2Client.ts` decodes with: `OpenCodeEvent`, `PublicSessionMessage`,
-//! `SessionMessagesResponse`, `ServerInfo` and their declared errors.
+//! `SessionMessagesResponse`, `ServerInfo`, and the payloads, responses and
+//! declared errors of the calls `OpenCodeClient` has.
 //! Decoding follows Effect's `Schema`: undeclared struct keys are dropped, an
 //! optional key may be absent but not null, and the first failure is reported.
 
@@ -84,6 +85,8 @@ pub enum Schema {
     NonEmptyArray(Box<Schema>),
     Record(Box<Schema>, Box<Schema>),
     Struct(Vec<Field>),
+    /// `Schema.StructWithRest` with a `Record(String, Any)`: undeclared keys are kept.
+    OpenStruct(Vec<Field>),
     Union(Vec<Schema>),
 }
 
@@ -157,6 +160,7 @@ impl Schema {
             Self::NonEmptyArray(item) => decode_items(item, value, 1),
             Self::Record(key, item) => decode_record(key, item, value),
             Self::Struct(fields) => decode_struct(fields, value),
+            Self::OpenStruct(fields) => decode_open_struct(fields, value),
             Self::Union(members) => decode_union(members, value),
         }
     }
@@ -249,6 +253,16 @@ fn decode_struct(fields: &[Field], value: Value) -> Decoded {
         }
     }
     Ok(Value::Object(out))
+}
+
+fn decode_open_struct(fields: &[Field], value: Value) -> Decoded {
+    let mut decoded = decode_struct(fields, value.clone())?;
+    if let (Value::Object(object), Value::Object(out)) = (value, &mut decoded) {
+        for (name, value) in object {
+            out.entry(name).or_insert(value);
+        }
+    }
+    Ok(decoded)
 }
 
 fn decode_union(members: &[Schema], value: Value) -> Decoded {
@@ -559,6 +573,7 @@ fn prompt_fields() -> Vec<Field> {
         text("mime"),
         required("source", source),
         optional_text("name"),
+        optional_text("description"),
         mention(),
     ]);
     let agent = Schema::Struct(vec![text("name"), mention()]);
@@ -808,7 +823,286 @@ pub static SERVER_INFO: LazyLock<Schema> = LazyLock::new(|| {
     ])
 });
 
-/// The errors `server.info` and `session.messages` declare, with their HTTP status.
+/// `PublicSessionInfo`.
+fn public_session_info() -> Schema {
+    Schema::Struct(vec![
+        required("id", session_id()),
+        optional("parentID", session_id()),
+        optional(
+            "fork",
+            Schema::Struct(vec![
+                required("sessionID", session_id()),
+                required("boundary", fork_boundary()),
+            ]),
+        ),
+        text("projectID"),
+        optional_text("agent"),
+        optional("model", model_ref()),
+        required("cost", Schema::Number),
+        required("tokens", token_usage()),
+        optional(
+            "outcome",
+            Schema::Literals(&["succeeded", "failed", "interrupted"]),
+        ),
+        required(
+            "time",
+            Schema::Struct(vec![
+                required("created", Schema::DateMs),
+                required("updated", Schema::DateMs),
+                optional("idle", Schema::DateMs),
+                optional("viewed", Schema::DateMs),
+                optional("archived", Schema::DateMs),
+            ]),
+        ),
+        optional_text("title"),
+        optional_text("subpath"),
+        optional("metadata", record()),
+        optional("permissions", ruleset()),
+        optional("revert", revert()),
+        required("location", public_location_ref()),
+    ])
+}
+
+/// The payload of `session.create`.
+pub static SESSION_CREATE_PAYLOAD: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::Struct(vec![
+        optional("id", session_id()),
+        optional("parentID", session_id()),
+        optional_text("title"),
+        optional_text("agent"),
+        optional("model", model_ref()),
+        optional("location", public_location_ref()),
+        optional("metadata", record()),
+        optional("permissions", ruleset()),
+    ])
+});
+
+/// The response of `session.create`.
+pub static SESSION_CREATE_RESPONSE: LazyLock<Schema> =
+    LazyLock::new(|| Schema::Struct(vec![required("data", public_session_info())]));
+
+/// The payload of `session.prompt`. Its files name a `uri`; the server reads their data.
+pub static SESSION_PROMPT_PAYLOAD: LazyLock<Schema> = LazyLock::new(|| {
+    let file = Schema::Struct(vec![
+        text("uri"),
+        optional_text("name"),
+        optional_text("description"),
+        mention(),
+    ]);
+    let agent = Schema::Struct(vec![text("name"), mention()]);
+    let skill = Schema::Struct(vec![text("id"), mention()]);
+    Schema::Struct(vec![
+        optional("id", message_id()),
+        text("text"),
+        optional("files", array(file)),
+        optional("agents", array(agent)),
+        optional("skills", array(skill)),
+        optional("metadata", record()),
+        optional("delivery", delivery()),
+        optional("resume", Schema::Boolean),
+    ])
+});
+
+/// The response of `session.prompt`: a `Session.Inbox.User`.
+pub static SESSION_PROMPT_RESPONSE: LazyLock<Schema> = LazyLock::new(|| {
+    let mut payload = prompt_fields();
+    payload.push(optional("metadata", record()));
+    let user = Schema::Struct(vec![
+        required("id", message_id()),
+        required("sessionID", session_id()),
+        required(
+            "time",
+            Schema::Struct(vec![required("created", Schema::DateMs)]),
+        ),
+        literal("type", "user"),
+        required("payload", Schema::Struct(payload)),
+        required("delivery", delivery()),
+    ]);
+    Schema::Struct(vec![required("data", user)])
+});
+
+/// `SessionInterruptResponse`.
+pub static SESSION_INTERRUPT_RESPONSE: LazyLock<Schema> =
+    LazyLock::new(|| Schema::Struct(vec![required("interrupted", Schema::Boolean)]));
+
+/// The payload of `session.permission.reply`.
+pub static PERMISSION_REPLY_PAYLOAD: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::Struct(vec![
+        required("decision", Schema::Literals(&["once", "always", "reject"])),
+        optional_text("message"),
+    ])
+});
+
+fn text_record() -> Schema {
+    Schema::Record(Box::new(Schema::Text), Box::new(Schema::Text))
+}
+
+/// `Schema.Int`.
+fn safe_integer() -> Schema {
+    Schema::Integer(-MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)
+}
+
+/// `Model.Overlays`.
+fn model_overlays() -> Vec<Field> {
+    overlays(vec![compaction(), encoding()])
+}
+
+fn overlays(settings: Vec<Field>) -> Vec<Field> {
+    vec![
+        optional("settings", Schema::OpenStruct(settings)),
+        optional("headers", text_record()),
+        optional("body", record()),
+    ]
+}
+
+fn compaction() -> Field {
+    let kind = |kind: &'static str| Schema::Struct(vec![literal("type", kind)]);
+    optional(
+        "compaction",
+        Schema::Union(vec![kind("summary"), kind("native")]),
+    )
+}
+
+fn encoding() -> Field {
+    optional("encoding", Schema::Literals(&["zstd", "gzip", "none"]))
+}
+
+/// `Model.Compatibility`.
+fn model_compatibility() -> Schema {
+    let mut fields = provider_compatibility();
+    fields.extend(
+        ["supportsThinkingBlockBinding", "supportsEffortUpdates"]
+            .map(|name| optional(name, Schema::Boolean)),
+    );
+    Schema::Struct(fields)
+}
+
+/// The fields of `Provider.Compatibility`.
+fn provider_compatibility() -> Vec<Field> {
+    let flag = |name: &'static str| optional(name, Schema::Boolean);
+    vec![
+        optional_text("reasoningField"),
+        flag("requireReasoning"),
+        optional(
+            "maxTokensField",
+            Schema::Literals(&["max_completion_tokens", "max_tokens"]),
+        ),
+        flag("requireFinishReason"),
+        flag("requireAssistantAfterTool"),
+        flag("supportsPromptCacheKey"),
+        optional("cacheFormat", Schema::Literals(&["anthropic", "alibaba"])),
+    ]
+}
+
+/// `Provider.Info`.
+fn provider_info() -> Schema {
+    let timeout = |name: &'static str| {
+        let off = Schema::Literal(Value::Bool(false));
+        optional(name, Schema::Union(vec![Schema::Number, off]))
+    };
+    let mut fields = vec![
+        text("id"),
+        optional_text("canonical"),
+        optional_text("integrationID"),
+        text("name"),
+        required(
+            "activation",
+            Schema::Literals(&["auto", "enabled", "disabled"]),
+        ),
+        text("package"),
+        optional("compatibility", Schema::Struct(provider_compatibility())),
+    ];
+    fields.extend(overlays(vec![
+        timeout("timeout"),
+        timeout("headerTimeout"),
+        timeout("chunkTimeout"),
+        compaction(),
+        optional("transport", Schema::Literals(&["http", "websocket"])),
+        encoding(),
+    ]));
+    Schema::Struct(fields)
+}
+
+/// `Model.Info`.
+fn model_info() -> Schema {
+    let mut variant = vec![text("id")];
+    variant.extend(model_overlays());
+    let tier = Schema::Struct(vec![
+        literal("type", "context"),
+        required("size", safe_integer()),
+    ]);
+    let cost = Schema::Struct(vec![
+        optional("tier", tier),
+        required("input", Schema::Number),
+        required("output", Schema::Number),
+        required(
+            "cache",
+            Schema::Struct(vec![
+                required("read", Schema::Number),
+                required("write", Schema::Number),
+            ]),
+        ),
+    ]);
+    let mut fields = vec![
+        text("id"),
+        text("modelID"),
+        text("providerID"),
+        optional_text("canonical"),
+        optional_text("family"),
+        text("name"),
+        optional("compatibility", model_compatibility()),
+        optional_text("package"),
+    ];
+    fields.extend(model_overlays());
+    fields.extend([
+        required(
+            "capabilities",
+            Schema::Struct(vec![
+                required("tools", Schema::Boolean),
+                required("input", array(Schema::Text)),
+                required("output", array(Schema::Text)),
+            ]),
+        ),
+        required("variants", array(Schema::Struct(variant))),
+        required(
+            "time",
+            Schema::Struct(vec![required("released", Schema::Number)]),
+        ),
+        required("cost", array(cost)),
+        required(
+            "status",
+            Schema::Literals(&["alpha", "beta", "deprecated", "active"]),
+        ),
+        required("enabled", Schema::Boolean),
+        required(
+            "limit",
+            Schema::Struct(vec![
+                required("context", safe_integer()),
+                optional("input", safe_integer()),
+                required("output", safe_integer()),
+            ]),
+        ),
+    ]);
+    Schema::Struct(fields)
+}
+
+/// The response of `model.list`.
+pub static MODEL_LIST_RESPONSE: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::Struct(vec![
+        required("location", public_location_ref()),
+        required("data", array(model_info())),
+    ])
+});
+
+/// The response of `provider.list`.
+pub static PROVIDER_LIST_RESPONSE: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::Struct(vec![
+        required("location", public_location_ref()),
+        required("data", array(provider_info())),
+    ])
+});
+
+/// The errors the client's calls declare, with their HTTP status.
 pub static DECLARED_ERRORS: LazyLock<Vec<(u16, &'static str, Schema)>> = LazyLock::new(|| {
     let tagged = |tag: &'static str, mut fields: Vec<Field>| {
         fields.insert(0, literal("_tag", tag));
@@ -843,6 +1137,29 @@ pub static DECLARED_ERRORS: LazyLock<Vec<(u16, &'static str, Schema)>> = LazyLoc
             500,
             "UnknownError",
             tagged("UnknownError", vec![optional_text("ref")]),
+        ),
+        (
+            404,
+            "LocationNotFoundError",
+            tagged(
+                "LocationNotFoundError",
+                vec![required("location", public_location_ref())],
+            ),
+        ),
+        (
+            404,
+            "PermissionNotFoundError",
+            tagged("PermissionNotFoundError", vec![text("requestID")]),
+        ),
+        (
+            409,
+            "ConflictError",
+            tagged("ConflictError", vec![optional_text("resource")]),
+        ),
+        (
+            503,
+            "ServiceUnavailableError",
+            tagged("ServiceUnavailableError", vec![optional_text("service")]),
         ),
     ]
 });
@@ -945,14 +1262,19 @@ fn revert() -> Schema {
     ])
 }
 
-fn session_lifecycle_events() -> Vec<Schema> {
-    let instruction_hash = || Schema::TextWhere("a SHA-256 hash", is_instruction_hash);
+/// `Session.ForkBoundary`.
+fn fork_boundary() -> Schema {
     let boundary = |kind: &'static str| {
         Schema::Struct(vec![
             literal("type", kind),
             required("messageID", message_id()),
         ])
     };
+    Schema::Union(vec![boundary("before"), boundary("through")])
+}
+
+fn session_lifecycle_events() -> Vec<Schema> {
+    let instruction_hash = || Schema::TextWhere("a SHA-256 hash", is_instruction_hash);
     let inbox = |fields: Vec<Field>| {
         let mut all = vec![required("inboxID", message_id())];
         all.extend(fields);
@@ -1015,10 +1337,7 @@ fn session_lifecycle_events() -> Vec<Schema> {
             2,
             vec![
                 required("parentID", session_id()),
-                required(
-                    "boundary",
-                    Schema::Union(vec![boundary("before"), boundary("through")]),
-                ),
+                required("boundary", fork_boundary()),
                 optional(
                     "instructions",
                     Schema::Record(
@@ -1729,6 +2048,35 @@ mod tests {
         assert!(is_instruction_entry_key("a.b_c-1") && !is_instruction_entry_key("-a"));
         assert!(is_project_vcs("git") && !is_project_vcs("1git"));
         assert!(is_instruction_hash(&"a0".repeat(32)) && !is_instruction_hash(&"g0".repeat(32)));
+    }
+
+    #[test]
+    fn a_listed_model_keeps_the_settings_its_schema_does_not_name() {
+        let model = json!({
+            "id": "big-pickle",
+            "modelID": "big-pickle",
+            "providerID": "opencode",
+            "name": "Big Pickle",
+            "settings": { "encoding": "zstd", "effort": { "level": 3 } },
+            "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
+            "variants": [{ "id": "high", "body": { "any": [1] } }],
+            "time": { "released": 1.5 },
+            "cost": [{ "input": 0, "output": 0, "cache": { "read": 0, "write": 0 } }],
+            "status": "active",
+            "enabled": true,
+            "limit": { "context": 200_000, "output": 32_000 },
+        });
+        let mut future = model.clone();
+        future["future"] = json!(true);
+        assert_eq!(model_info().decode(future), Ok(model.clone()));
+
+        let mut encoded = model.clone();
+        encoded["settings"]["encoding"] = json!("br");
+        let error = model_info().decode(encoded).expect_err("unknown encoding");
+        assert_eq!(error.path, ["[\"settings\"]", "[\"encoding\"]"]);
+        let mut unpriced = model;
+        unpriced["cost"][0]["tier"] = json!({ "type": "tokens", "size": 1 });
+        assert!(model_info().decode(unpriced).is_err());
     }
 
     #[test]
