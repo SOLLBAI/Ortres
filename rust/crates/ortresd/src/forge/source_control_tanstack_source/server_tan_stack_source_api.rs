@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 // The error carries the whole TS error value.
-#![allow(clippy::result_large_err)]
+#![allow(clippy::result_large_err, clippy::type_complexity)]
 
 //! Port of `packages/source-control-tanstack-source/src/server/TanStackSourceApi.ts`.
 //!
@@ -196,7 +196,7 @@ fn finite_number(text: &str) -> Option<f64> {
 
 fn retry_at_from(headers: &HashMap<String, String>, now: f64) -> Option<f64> {
     let seconds = finite_number(headers.get("retry-after")?)?;
-    (seconds >= 0.0).then(|| now + seconds * 1_000.0)
+    (seconds >= 0.0).then_some(now + seconds * 1_000.0)
 }
 
 fn current_time_millis() -> f64 {
