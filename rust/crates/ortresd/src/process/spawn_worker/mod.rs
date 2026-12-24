@@ -18,6 +18,8 @@ pub mod pool_spawner;
 #[allow(clippy::module_inception)]
 pub mod spawn_worker;
 pub mod thread_worker;
+#[cfg(windows)]
+mod windows_launch;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

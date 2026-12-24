@@ -3,7 +3,8 @@
 //! host channel and `NodeFS.write(fd)` for its control channel in
 //! `apps/server/src/resourceMonitor/DesktopHostChannel.ts`.
 //!
-//! Taking ownership of a raw descriptor needs `unsafe`, so each is duplicated through the kernel.
+//! Taking ownership of a raw descriptor needs `unsafe`, so each is duplicated through the kernel,
+//! on Windows by `ortres_winfd`.
 //! The inherited descriptor stays open until this process exits: dropping the stream does not show
 //! the desktop app an end of file.
 
@@ -108,27 +109,138 @@ mod platform {
     }
 }
 
-/// A Windows child finds descriptors from 3 up in a table only the C runtime reads, and turning
-/// one into a handle (`_get_osfhandle`) is an `unsafe` call.
-#[cfg(not(unix))]
+/// Threads, as neither async type of tokio fits. `NamedPipeClient` needs an overlapped handle, and
+/// Node gives a child one only for `"overlapped"`, not for the `"pipe"` the desktop app uses.
+/// `ChildStdout` reads on tokio's blocking pool, where a read that waits for the desktop app would
+/// keep the runtime from shutting down. These threads end with the pipe or the process.
+#[cfg(windows)]
 mod platform {
-    use std::io;
+    use std::fs::File;
+    use std::io::{self, Read as _, Write as _};
+    use std::pin::Pin;
+    use std::task::{Context, Poll, ready};
 
-    use tokio::io::{AsyncRead, AsyncWrite};
+    use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+    use tokio::sync::{mpsc, oneshot};
 
-    fn unsupported<T>(fd: i64) -> io::Result<T> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!("descriptor {fd} cannot be opened on this platform"),
-        ))
+    const READ_SIZE: usize = 64 * 1024;
+
+    fn open(fd: i64) -> io::Result<File> {
+        let fd = usize::try_from(fd)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        ortres_winfd::take_inherited_pipe(fd).map(File::from)
+    }
+
+    fn thread(run: impl FnOnce() + Send + 'static) -> io::Result<()> {
+        std::thread::Builder::new()
+            .name("ortres-desktop-host".to_owned())
+            .spawn(run)
+            .map(drop)
+    }
+
+    struct Reader {
+        chunks: mpsc::Receiver<io::Result<Vec<u8>>>,
+        chunk: Vec<u8>,
+        taken: usize,
+    }
+
+    impl AsyncRead for Reader {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+            buffer: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            if self.taken == self.chunk.len() {
+                let Some(chunk) = ready!(self.chunks.poll_recv(context)) else {
+                    return Poll::Ready(Ok(()));
+                };
+                self.chunk = chunk?;
+                self.taken = 0;
+            }
+            let rest = &self.chunk[self.taken..];
+            let count = rest.len().min(buffer.remaining());
+            buffer.put_slice(&rest[..count]);
+            self.taken += count;
+            Poll::Ready(Ok(()))
+        }
     }
 
     pub fn readable(fd: i64) -> io::Result<Box<dyn AsyncRead + Send + Unpin>> {
-        unsupported(fd)
+        let mut pipe = open(fd)?;
+        let (send, chunks) = mpsc::channel(1);
+        thread(move || {
+            let mut buffer = vec![0; READ_SIZE];
+            loop {
+                let chunk = match pipe.read(&mut buffer) {
+                    Ok(0) => return,
+                    Ok(count) => Ok(buffer[..count].to_vec()),
+                    Err(error) => Err(error),
+                };
+                let failed = chunk.is_err();
+                if send.blocking_send(chunk).is_err() || failed {
+                    return;
+                }
+            }
+        })?;
+        Ok(Box::new(Reader {
+            chunks,
+            chunk: Vec::new(),
+            taken: 0,
+        }))
+    }
+
+    type Write = (Vec<u8>, oneshot::Sender<io::Result<()>>);
+
+    /// Accepts one write at a time; its failure shows at the next write or flush.
+    struct Writer {
+        writes: std::sync::mpsc::Sender<Write>,
+        pending: Option<oneshot::Receiver<io::Result<()>>>,
+    }
+
+    impl AsyncWrite for Writer {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            ready!(self.as_mut().poll_flush(context))?;
+            if bytes.is_empty() {
+                return Poll::Ready(Ok(0));
+            }
+            let (done, pending) = oneshot::channel();
+            self.writes
+                .send((bytes.to_vec(), done))
+                .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
+            self.pending = Some(pending);
+            Poll::Ready(Ok(bytes.len()))
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+            let Some(pending) = &mut self.pending else {
+                return Poll::Ready(Ok(()));
+            };
+            let written = ready!(Pin::new(pending).poll(context));
+            self.pending = None;
+            Poll::Ready(written.unwrap_or_else(|_| Err(io::ErrorKind::BrokenPipe.into())))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+            self.poll_flush(context)
+        }
     }
 
     pub fn writable(fd: i64) -> io::Result<Box<dyn AsyncWrite + Send + Unpin>> {
-        unsupported(fd)
+        let mut pipe = open(fd)?;
+        let (writes, requests) = std::sync::mpsc::channel::<Write>();
+        thread(move || {
+            for (bytes, done) in requests {
+                let _ = done.send(pipe.write_all(&bytes));
+            }
+        })?;
+        Ok(Box::new(Writer {
+            writes,
+            pending: None,
+        }))
     }
 }
 
@@ -195,13 +307,82 @@ mod tests {
         }
     }
 
-    #[cfg(not(unix))]
-    #[test]
-    fn reports_descriptors_as_unsupported() {
-        let kinds = [
-            open_desktop_host(4).err().unwrap().kind(),
-            open_desktop_host_control(5).err().unwrap().kind(),
-        ];
-        assert_eq!(kinds, [io::ErrorKind::Unsupported; 2]);
+    #[cfg(windows)]
+    mod windows {
+        use std::process::{Command, Stdio};
+
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        use super::*;
+
+        const FIXTURE_ENV: &str = "ORTRES_HOST_DESCRIPTOR_FIXTURE";
+        const LARGE: usize = 1024 * 1024;
+
+        /// Runs only in the child of the test below: sends descriptor 3 back through 4, then stops
+        /// its runtime while a read of 5 still waits for the parent.
+        #[test]
+        fn inherited_fixture() {
+            if std::env::var_os(FIXTURE_ENV).is_none() {
+                return;
+            }
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(async {
+                let mut host = open_desktop_host(3).unwrap();
+                let mut control = open_desktop_host_control(4).unwrap();
+                assert_eq!((host.fd, control.fd), (3, 4));
+                let mut received = vec![0; LARGE];
+                host.stream.read_exact(&mut received).await.unwrap();
+                assert_eq!(host.stream.read(&mut [0]).await.unwrap(), 0);
+                control.stream.write_all(&received).await.unwrap();
+                control.stream.flush().await.unwrap();
+                let mut waiting = open_desktop_host(5).unwrap();
+                let read = futures::FutureExt::now_or_never(waiting.stream.read_u8());
+                assert!(read.is_none());
+            });
+            drop(runtime);
+            std::process::exit(17);
+        }
+
+        #[test]
+        fn reads_and_writes_the_pipes_a_node_parent_passes() {
+            let script = "const { spawn } = require('node:child_process');
+                const [exe, test, size, kind] = process.argv.slice(1);
+                const stdio = ['ignore', 'inherit', 'inherit', kind, kind, kind];
+                const child = spawn(exe, ['--exact', test, '--nocapture'], { stdio });
+                const sent = Buffer.alloc(Number(size), 'sample ');
+                const received = [];
+                child.stdio[4].on('data', (chunk) => received.push(chunk));
+                child.stdio[3].end(sent);
+                child.on('close', (code) => {
+                  process.exitCode = code === 17 && Buffer.concat(received).equals(sent) ? 0 : 1;
+                });";
+            let module = module_path!().split_once("::").unwrap().1;
+            for kind in ["pipe", "overlapped"] {
+                let output = Command::new("node")
+                    .args(["-e", script, "--"])
+                    .arg(std::env::current_exe().unwrap())
+                    .args([
+                        &format!("{module}::inherited_fixture"),
+                        &LARGE.to_string(),
+                        kind,
+                    ])
+                    .env(FIXTURE_ENV, "1")
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{kind}: {output:?}");
+            }
+        }
+
+        #[test]
+        fn refuses_a_descriptor_the_parent_did_not_pass() {
+            let kinds = [
+                open_desktop_host(200).err().unwrap().kind(),
+                open_desktop_host_control(201).err().unwrap().kind(),
+                open_desktop_host(-1).err().unwrap().kind(),
+            ];
+            let missing = io::ErrorKind::NotFound;
+            assert_eq!(kinds, [missing, missing, io::ErrorKind::InvalidInput]);
+        }
     }
 }

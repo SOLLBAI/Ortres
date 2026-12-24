@@ -493,19 +493,83 @@ mod tests {
             .unwrap();
     }
 
+    // TS: "preserves stdin, large output, env, cwd, literal args and additional descriptors", the
+    // fd 3 part.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn additional_descriptors_carry_both_directions() {
+        const LARGE: usize = 1024 * 1024;
+        let spawner = spawner();
+        let node = |kind: &str, script: &str| {
+            spawn_with_fd3(&spawner, kind, "node", &["-e".into(), script.into()])
+        };
+        let read_all = async |child: &PooledChild| {
+            let mut bytes = Vec::new();
+            while let Some(chunk) = child.next(3).await {
+                bytes.extend(chunk);
+            }
+            bytes
+        };
+        let both = async {
+            let extra = node("pipe", "require('node:fs').writeSync(3, 'fd3 value')");
+            let (fd3, exit) = tokio::join!(read_all(&extra), extra.exited());
+            assert_eq!(fd3, b"fd3 value");
+            assert_eq!(exit, Ok((Some(0), None)));
+
+            // The child's end of "pipe" does one thing at a time, so there a script that reads
+            // and writes at once hangs under Node's own spawn too.
+            for (kind, script) in [
+                (
+                    "pipe",
+                    "const fs = require('node:fs');
+                     const all = Buffer.alloc(1024 * 1024);
+                     for (let at = 0; at < all.length;)
+                       at += fs.readSync(3, all, at, all.length - at, null);
+                     for (let at = 0; at < all.length;) at += fs.writeSync(3, all, at);
+                     process.exit(fs.readSync(3, all) === 0 ? 7 : 8);",
+                ),
+                (
+                    "overlapped",
+                    "const socket = new (require('node:net').Socket)({ fd: 3 });
+                     socket.on('data', (chunk) => socket.write(chunk));
+                     socket.on('end', () => process.exit(7));",
+                ),
+            ] {
+                // Sends everything back, then reports the end through its exit code.
+                let echo = node(kind, script);
+                let sent: Vec<u8> = (0..LARGE).map(|index| (index % 251) as u8).collect();
+                let receive = async {
+                    let mut received = Vec::new();
+                    while received.len() < LARGE {
+                        received.extend(echo.next(3).await.unwrap());
+                    }
+                    received
+                };
+                let (written, received) = tokio::join!(echo.write_all(3, &sent), receive);
+                written.unwrap();
+                assert!(received == sent);
+                echo.end(3).await;
+                assert_eq!(read_all(&echo).await, b"");
+                assert_eq!(echo.exited().await, Ok((Some(7), None)));
+            }
+
+            let killed = node("pipe", "require('node:fs').readSync(3, Buffer.alloc(1))");
+            killed.spawned().await.unwrap();
+            assert!(killed.kill());
+            let (code, signal) = killed.exited().await.unwrap();
+            assert_eq!((code, signal.as_deref()), (None, Some("SIGTERM")));
+            assert_eq!(read_all(&killed).await, b"");
+        };
+        tokio::time::timeout(Duration::from_secs(60), both)
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn refuses_descriptors_it_cannot_pass_on() {
         let spawner = spawner();
-        // Node can pipe more than three descriptors on Windows; safe Rust cannot.
-        let kinds: &[&str] = if cfg!(windows) {
-            &["inherit", "pipe"]
-        } else {
-            &["inherit"]
-        };
-        for kind in kinds {
-            let child = spawn_with_fd3(&spawner, kind, &fixture_command(), &fixture_args(&[]));
-            assert!(child.spawned().await.unwrap_err().contains("ENOTSUP"));
-        }
+        let child = spawn_with_fd3(&spawner, "inherit", &fixture_command(), &fixture_args(&[]));
+        assert!(child.spawned().await.unwrap_err().contains("ENOTSUP"));
     }
 
     // TS: "reports launch errors and exit codes, and keeps launching after either"
