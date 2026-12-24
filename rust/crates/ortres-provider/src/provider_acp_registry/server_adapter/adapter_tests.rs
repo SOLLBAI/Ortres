@@ -17,7 +17,14 @@ use crate::provider_acp::server_adapter::acp_wire_test_support::{
 use crate::provider_acp_registry::server_acp_registry_runtime_coordinator;
 use crate::provider_acp_registry::server_acp_registry_support::AcpRegistryError;
 use crate::provider_acp_registry::server_acp_registry_support::with_cline_thinking::ResolvedAcpRegistryAgent;
+use crate::provider_adapter_input::{
+    ProviderAdapterV2RuntimeRequestResponseInput, ProviderApprovalDecision,
+};
 use crate::provider_core::server_provider_adapter::ProviderAdapterV2;
+use crate::server_acp_session_runtime::runtime::tests::{host, result, scripted_agent};
+use crate::server_acp_session_runtime::runtime::{
+    acp_session_runtime_layer, acp_shared_process_pools,
+};
 
 const SESSION: &str = "registry-session";
 
@@ -851,4 +858,110 @@ async fn checks_a_kimi_prompt_against_its_session_log() {
         OrchestrationV2ProviderFailureClass::UsageLimit
     );
     assert_eq!(outcome.thread_disposition, ThreadDisposition::Reusable);
+}
+
+// New: the adapter on the real runtime and a small agent process.
+#[tokio::test]
+async fn runs_a_turn_with_an_agent_process() {
+    let params = |update: Value| json!({ "sessionId": SESSION, "update": update });
+    let send = |method: &str, params: Value| json!({ "jsonrpc": "2.0", "method": method, "params": params });
+    let tool = json!({
+        "toolCallId": "tool-call-1",
+        "title": "Terminal",
+        "kind": "execute",
+        "status": "pending",
+    });
+    let mut tool_call = tool.clone();
+    tool_call["sessionUpdate"] = json!("tool_call");
+    let mut permission = send(
+        "session/request_permission",
+        json!({
+            "sessionId": SESSION,
+            "toolCall": tool,
+            "options": [
+                { "optionId": "allow-once", "name": "Allow once", "kind": "allow_once" },
+                { "optionId": "reject-once", "name": "Reject", "kind": "reject_once" },
+            ],
+        }),
+    );
+    permission["id"] = json!(1);
+    let agent = scripted_agent(&[
+        vec![result(
+            0,
+            json!({ "protocolVersion": 1, "agentCapabilities": {}, "authMethods": [] }),
+        )],
+        vec![result(1, json!({ "sessionId": SESSION }))],
+        vec![
+            send(
+                "session/update",
+                params(json!({
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": "hello from the process" },
+                })),
+            ),
+            send("session/update", params(tool_call)),
+            permission,
+        ],
+        vec![result(2, json!({ "stopReason": "end_turn" }))],
+    ]);
+
+    let layer = acp_session_runtime_layer(host());
+    let runtimes = Arc::<Mutex<Vec<AcpRuntimeRef>>>::default();
+    let started = Arc::clone(&runtimes);
+    let services = AcpRegistryAdapterServices {
+        session_runtime: Arc::new(move |options| {
+            let opening = layer(AcpSessionRuntimeOptions {
+                spawn: agent.clone(),
+                ..options
+            });
+            let started = Arc::clone(&started);
+            async move {
+                let runtime = opening.await?;
+                started.lock().unwrap().push(Arc::clone(&runtime));
+                Ok(runtime)
+            }
+            .boxed()
+        }),
+        ..fixture(false).services
+    };
+    let wire = WireServices::make();
+    let adapter_services = AcpAdapterV2Services {
+        make_shared_process_pool: acp_shared_process_pools(),
+        ..wire.services.clone()
+    };
+    let options = options(local("/opt/ortres-test/agent"));
+    let adapter = make_acp_registry_adapter_v2(options, &services, adapter_services).await;
+    let model = selection("default", &[]);
+    let mut session = WireSession::open(&adapter, "approval-required", model.clone(), None)
+        .await
+        .unwrap();
+    session.start(1, model).await;
+    let is_pending = |event: &Value| {
+        event["type"] == "runtime_request.updated" && event["runtimeRequest"]["status"] == "pending"
+    };
+    let mut events = session.until(is_pending).await;
+    let request = &events.last().unwrap()["runtimeRequest"]["id"];
+    let response = ProviderAdapterV2RuntimeRequestResponseInput {
+        request_id: request.as_str().unwrap().to_owned(),
+        decision: Some(ProviderApprovalDecision::Accept),
+        feedback: None,
+        answers: None,
+    };
+    soon(session.runtime.respond_to_runtime_request(response))
+        .await
+        .unwrap();
+    events.extend(session.collect_turn().await);
+    assert_eq!(events.last().unwrap()["status"], "completed");
+    assert!(json!(events).to_string().contains("hello from the process"));
+
+    drop(session);
+    drop(adapter);
+    let runtime = runtimes.lock().unwrap().pop().unwrap();
+    soon(async {
+        while runtime.start().await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(runtimes.lock().unwrap().is_empty(), "one agent process");
 }
