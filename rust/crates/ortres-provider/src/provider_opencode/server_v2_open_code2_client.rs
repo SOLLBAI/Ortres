@@ -2,9 +2,9 @@
 
 //! Port of `packages/provider-opencode/src/server/v2/OpenCode2Client.ts`.
 //!
-//! The HTTP transport is passed in. Of the generated `@opencode/client` only
-//! `server.info` and `message.list` are here; the other calls belong to the
-//! adapter, text generation and catalog ports that make them.
+//! The HTTP transport is passed in. Of the generated `@opencode/client` 2.0.28
+//! only the calls that a port makes are here; the others belong to the adapter
+//! and catalog ports that will make them.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -17,8 +17,10 @@ use serde_json::{Map, Value};
 
 use crate::provider_core::server_usage_limits::ServerProviderUsageLimits;
 use crate::provider_opencode::server_v2_open_code2_schema::{
-    DECLARED_ERRORS, OPEN_CODE_EVENT, SERVER_INFO, SESSION_MESSAGES_RESPONSE, Schema, SchemaError,
-    array, literal, parse_json, required, text,
+    DECLARED_ERRORS, MODEL_LIST_RESPONSE, OPEN_CODE_EVENT, PERMISSION_REPLY_PAYLOAD,
+    PROVIDER_LIST_RESPONSE, SERVER_INFO, SESSION_CREATE_PAYLOAD, SESSION_CREATE_RESPONSE,
+    SESSION_INTERRUPT_RESPONSE, SESSION_MESSAGES_RESPONSE, SESSION_PROMPT_PAYLOAD,
+    SESSION_PROMPT_RESPONSE, Schema, SchemaError, array, literal, parse_json, required, text,
 };
 use crate::provider_opencode::server_v2_usage_limits::read_server_usage_limits;
 
@@ -379,11 +381,21 @@ pub fn is_message_list_url(url: &str) -> bool {
     })
 }
 
-/// A GET request; `params` become the query. No `Debug`: the headers carry the password.
-pub struct HttpGet {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpMethod {
+    Get,
+    Post,
+    Delete,
+}
+
+/// `params` become the query. No `Debug`: the headers carry the password.
+pub struct HttpRequest {
+    pub method: HttpMethod,
     pub url: String,
     pub params: Vec<(String, String)>,
     pub headers: HashMap<String, String>,
+    /// Sent as JSON.
+    pub body: Option<Value>,
 }
 
 /// `HttpClientResponse`. Dropping `body` cancels the request.
@@ -418,11 +430,11 @@ impl HttpResponse {
 }
 
 /// `HttpClient.HttpClient`: resolves once the response headers arrive.
-pub type HttpGetFn =
-    Arc<dyn Fn(HttpGet) -> BoxFuture<'static, Result<HttpResponse, String>> + Send + Sync>;
+pub type HttpSendFn =
+    Arc<dyn Fn(HttpRequest) -> BoxFuture<'static, Result<HttpResponse, String>> + Send + Sync>;
 
 /// The production transport.
-pub fn reqwest_http(client: reqwest::Client) -> HttpGetFn {
+pub fn reqwest_http(client: reqwest::Client) -> HttpSendFn {
     Arc::new(move |request| {
         let client = client.clone();
         Box::pin(async move {
@@ -431,9 +443,19 @@ pub fn reqwest_http(client: reqwest::Client) -> HttpGetFn {
             // The password header is the only credential; userinfo would replace it.
             let _ = url.set_username("");
             let _ = url.set_password(None);
-            let mut call = client.get(url).query(&request.params);
+            let method = match request.method {
+                HttpMethod::Get => reqwest::Method::GET,
+                HttpMethod::Post => reqwest::Method::POST,
+                HttpMethod::Delete => reqwest::Method::DELETE,
+            };
+            let mut call = client.request(method, url).query(&request.params);
             for (name, value) in &request.headers {
                 call = call.header(name, value);
+            }
+            if let Some(body) = &request.body {
+                call = call
+                    .header("content-type", "application/json")
+                    .body(body.to_string());
             }
             let response = call
                 .send()
@@ -568,7 +590,7 @@ impl<Cause: Into<ClientErrorCause>> From<Cause> for OpenCodeClientError {
 pub struct AuthenticatedHttp {
     base_url: String,
     authorization: String,
-    http: HttpGetFn,
+    http: HttpSendFn,
 }
 
 /// Puts the path before a query the configured URL carries.
@@ -584,24 +606,28 @@ impl AuthenticatedHttp {
         path: &str,
         params: Vec<(String, String)>,
     ) -> Result<HttpResponse, HttpClientError> {
-        self.send(path, params, None).await
+        self.send(HttpMethod::Get, path, params, None, None).await
     }
 
     async fn send(
         &self,
+        method: HttpMethod,
         path: &str,
         params: Vec<(String, String)>,
         accept: Option<&str>,
+        body: Option<Value>,
     ) -> Result<HttpResponse, HttpClientError> {
         let mut headers =
             HashMap::from([("Authorization".to_string(), self.authorization.clone())]);
         if let Some(accept) = accept {
             headers.insert("accept".to_string(), accept.to_string());
         }
-        (self.http)(HttpGet {
+        (self.http)(HttpRequest {
+            method,
             url: api_url(&self.base_url, path),
             params,
             headers,
+            body,
         })
         .await
         .map_err(|description| HttpClientError::Transport {
@@ -687,7 +713,33 @@ fn invalid_input(expected: &str, actual: Value, key: &str) -> OpenCodeClientErro
     .into()
 }
 
-/// `OpenCodeClient`, limited to the calls in the module note.
+/// An ID in a call's `input`, which its path takes.
+fn path_id<'a>(input: &'a Value, key: &str, prefix: &str) -> Result<&'a str, OpenCodeClientError> {
+    match input[key].as_str() {
+        Some(id) if id.starts_with(prefix) => Ok(id),
+        _ => {
+            let expected = format!("a string starting with \"{prefix}\"");
+            Err(invalid_input(&expected, input[key].clone(), key))
+        }
+    }
+}
+
+fn session_path(input: &Value, rest: &str) -> Result<String, OpenCodeClientError> {
+    let id = encode_uri_component(path_id(input, "sessionID", "ses")?);
+    Ok(format!("/api/session/{id}{rest}"))
+}
+
+/// A request that is not a GET, and the errors its endpoint declares.
+struct WriteCall<'a> {
+    method: HttpMethod,
+    path: String,
+    params: Vec<(String, String)>,
+    body: Option<Value>,
+    errors: &'a [&'a str],
+}
+
+/// `OpenCodeClient`, limited to the calls in the module note. Calls that take a `Value` read the
+/// generated client's input object and ignore the keys it does not name.
 #[derive(Clone)]
 pub struct OpenCodeClient {
     http: AuthenticatedHttp,
@@ -749,6 +801,172 @@ impl OpenCodeClient {
             .await
     }
 
+    /// `client.model.list(input)`: the listed `Model.Info`s. While a cold server's location plugins
+    /// activate it fails with a `ServiceUnavailableError` whose `service` is `plugin`.
+    pub async fn model_list(
+        &self,
+        directory: Option<&str>,
+    ) -> Result<Vec<Value>, OpenCodeClientError> {
+        self.list("/api/model", directory, &MODEL_LIST_RESPONSE)
+            .await
+    }
+
+    /// `client.provider.list(input)`: the listed `Provider.Info`s.
+    pub async fn provider_list(
+        &self,
+        directory: Option<&str>,
+    ) -> Result<Vec<Value>, OpenCodeClientError> {
+        self.list("/api/provider", directory, &PROVIDER_LIST_RESPONSE)
+            .await
+    }
+
+    /// The `data` of a list that belongs to a location.
+    async fn list(
+        &self,
+        path: &str,
+        directory: Option<&str>,
+        response: &Schema,
+    ) -> Result<Vec<Value>, OpenCodeClientError> {
+        let params = directory
+            .map(|directory| param("location[directory]", directory))
+            .into_iter()
+            .collect();
+        let errors = [
+            "UnauthorizedError",
+            "InvalidRequestError",
+            "LocationNotFoundError",
+            "ServiceUnavailableError",
+        ];
+        let listed: Listed = self.call(path, params, response, &errors).await?;
+        Ok(listed.data)
+    }
+
+    /// `client.session.create(input)`: the new `Session.Info`.
+    pub async fn session_create(&self, input: &Value) -> Result<Value, OpenCodeClientError> {
+        let call = WriteCall {
+            method: HttpMethod::Post,
+            path: "/api/session".to_string(),
+            params: Vec::new(),
+            body: Some(SESSION_CREATE_PAYLOAD.decode(input.clone())?),
+            errors: &[
+                "UnauthorizedError",
+                "InvalidRequestError",
+                "SessionNotFoundError",
+            ],
+        };
+        self.write(call, &SESSION_CREATE_RESPONSE)
+            .await
+            .map(|mut answer| answer["data"].take())
+    }
+
+    /// `client.session.prompt(input)`: the admitted `Session.Inbox.User`.
+    pub async fn session_prompt(&self, input: &Value) -> Result<Value, OpenCodeClientError> {
+        let call = WriteCall {
+            method: HttpMethod::Post,
+            path: session_path(input, "/prompt")?,
+            params: Vec::new(),
+            body: Some(SESSION_PROMPT_PAYLOAD.decode(input.clone())?),
+            errors: &[
+                "UnauthorizedError",
+                "InvalidRequestError",
+                "ConflictError",
+                "SessionNotFoundError",
+                "LocationNotFoundError",
+            ],
+        };
+        self.write(call, &SESSION_PROMPT_RESPONSE)
+            .await
+            .map(|mut answer| answer["data"].take())
+    }
+
+    /// `client.session.interrupt(input)`: `{ interrupted }`.
+    pub async fn session_interrupt(&self, input: &Value) -> Result<Value, OpenCodeClientError> {
+        let path = session_path(input, "/interrupt")?;
+        let params = match input.get("resume") {
+            None => Vec::new(),
+            Some(Value::Bool(resume)) => vec![param("resume", &resume.to_string())],
+            Some(other) => return Err(invalid_input("boolean", other.clone(), "resume")),
+        };
+        let call = WriteCall {
+            method: HttpMethod::Post,
+            path,
+            params,
+            body: None,
+            errors: &[
+                "UnauthorizedError",
+                "InvalidRequestError",
+                "SessionNotFoundError",
+                "LocationNotFoundError",
+            ],
+        };
+        self.write(call, &SESSION_INTERRUPT_RESPONSE).await
+    }
+
+    /// `client.session.remove(input)`: also removes the session's children.
+    pub async fn session_remove(&self, input: &Value) -> Result<(), OpenCodeClientError> {
+        let call = WriteCall {
+            method: HttpMethod::Delete,
+            path: session_path(input, "")?,
+            params: Vec::new(),
+            body: None,
+            errors: &[
+                "UnauthorizedError",
+                "InvalidRequestError",
+                "SessionNotFoundError",
+            ],
+        };
+        self.write_without_content(call).await
+    }
+
+    /// `client.permission.reply(input)`.
+    pub async fn permission_reply(&self, input: &Value) -> Result<(), OpenCodeClientError> {
+        let request_id = encode_uri_component(path_id(input, "requestID", "per")?);
+        let call = WriteCall {
+            method: HttpMethod::Post,
+            path: session_path(input, &format!("/permission/{request_id}/reply"))?,
+            params: Vec::new(),
+            body: Some(PERMISSION_REPLY_PAYLOAD.decode(input.clone())?),
+            errors: &[
+                "UnauthorizedError",
+                "InvalidRequestError",
+                "SessionNotFoundError",
+                "PermissionNotFoundError",
+                "LocationNotFoundError",
+            ],
+        };
+        self.write_without_content(call).await
+    }
+
+    async fn write(
+        &self,
+        call: WriteCall<'_>,
+        success: &Schema,
+    ) -> Result<Value, OpenCodeClientError> {
+        let bytes = self.answered(call, 200).await?;
+        Ok(schema_body_json(success, &bytes)?)
+    }
+
+    /// `HttpApiSchema.NoContent`.
+    async fn write_without_content(&self, call: WriteCall<'_>) -> Result<(), OpenCodeClientError> {
+        self.answered(call, 204).await.map(drop)
+    }
+
+    async fn answered(
+        &self,
+        call: WriteCall<'_>,
+        success: u16,
+    ) -> Result<Vec<u8>, OpenCodeClientError> {
+        let WriteCall {
+            method,
+            path,
+            params,
+            body,
+            errors,
+        } = call;
+        let response = self.http.send(method, &path, params, None, body).await?;
+        success_body(response, success, errors).await
+    }
+
     async fn call<Output: serde::de::DeserializeOwned>(
         &self,
         path: &str,
@@ -757,15 +975,7 @@ impl OpenCodeClient {
         errors: &[&str],
     ) -> Result<Output, OpenCodeClientError> {
         let response = self.http.get(path, params).await?;
-        let status = response.status;
-        if status != 200 {
-            let declared = match response.bytes().await {
-                Ok(bytes) => declared_error(status, &bytes, errors),
-                Err(_) => None,
-            };
-            return Err(declared.unwrap_or_else(|| HttpClientError::Status(status).into()));
-        }
-        let bytes = response.bytes().await?;
+        let bytes = success_body(response, 200, errors).await?;
         let text = String::from_utf8_lossy(&bytes);
         let page = is_message_list_url(path)
             .then(|| decode_page(&text))
@@ -777,6 +987,29 @@ impl OpenCodeClient {
         let decoded = success.decode(body)?;
         Ok(serde_json::from_value(decoded).map_err(|error| not_json(&error))?)
     }
+}
+
+/// Each item has passed the schema of its list.
+#[derive(Deserialize)]
+struct Listed {
+    data: Vec<Value>,
+}
+
+/// The body of an answer with the endpoint's `success` status.
+async fn success_body(
+    response: HttpResponse,
+    success: u16,
+    errors: &[&str],
+) -> Result<Vec<u8>, OpenCodeClientError> {
+    let status = response.status;
+    if status == success {
+        return Ok(response.bytes().await?);
+    }
+    let declared = match response.bytes().await {
+        Ok(bytes) => declared_error(status, &bytes, errors),
+        Err(_) => None,
+    };
+    Err(declared.unwrap_or_else(|| HttpClientError::Status(status).into()))
 }
 
 fn declared_error(status: u16, bytes: &[u8], errors: &[&str]) -> Option<OpenCodeClientError> {
@@ -1087,9 +1320,13 @@ impl OpenCode2Api {
         subscription: Duration,
         silence: Duration,
     ) -> Result<OpenCode2Events, HttpClientError> {
-        let accepted = self
-            .http
-            .send("/api/event", Vec::new(), Some("text/event-stream"));
+        let accepted = self.http.send(
+            HttpMethod::Get,
+            "/api/event",
+            Vec::new(),
+            Some("text/event-stream"),
+            None,
+        );
         let response = tokio::time::timeout(subscription, accepted)
             .await
             .map_err(|_| HttpClientError::Transport {
@@ -1214,16 +1451,16 @@ fn encode_uri_component(value: &str) -> String {
 
 /// `OpenCode2Client` (`Context.Service`): connect.
 pub struct OpenCode2Client {
-    pub http: HttpGetFn,
+    pub http: HttpSendFn,
 }
 
 impl OpenCode2Client {
     /// `make` / `layer` equivalents: build from the injected HTTP client.
-    pub fn make(http: HttpGetFn) -> Self {
+    pub fn make(http: HttpSendFn) -> Self {
         Self { http }
     }
 
-    pub fn layer(http: HttpGetFn) -> Self {
+    pub fn layer(http: HttpSendFn) -> Self {
         Self::make(http)
     }
 
@@ -1264,10 +1501,434 @@ pub fn paginate<Input: Clone, Item>(
     out
 }
 
+/// A loopback OpenCode 2 server for this module's tests and its callers'.
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+pub(super) mod test_server {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::{mpsc, watch};
+
+    use super::*;
+
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct ApiRequest {
+        pub method: String,
+        /// The path with its query.
+        pub target: String,
+        pub content_type: Option<String>,
+        pub authorization: Option<String>,
+        pub body: Value,
+    }
+
+    pub struct ApiServer {
+        pub base_url: String,
+        pub requests: mpsc::UnboundedReceiver<ApiRequest>,
+    }
+
+    async fn read_request(stream: &mut TcpStream) -> ApiRequest {
+        let mut received = Vec::new();
+        let mut buffer = [0; 4096];
+        loop {
+            let text = String::from_utf8_lossy(&received).into_owned();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let header = |name: &str| {
+                    head.lines().skip(1).find_map(|line| {
+                        let (key, value) = line.split_once(": ")?;
+                        key.eq_ignore_ascii_case(name).then(|| value.to_owned())
+                    })
+                };
+                let length = header("content-length").map_or(0, |length| length.parse().unwrap());
+                if body.len() >= length {
+                    let mut start = head.split(' ');
+                    return ApiRequest {
+                        method: start.next().unwrap().to_owned(),
+                        target: start.next().unwrap().to_owned(),
+                        content_type: header("content-type"),
+                        authorization: header("authorization"),
+                        body: serde_json::from_str(body).unwrap_or(Value::Null),
+                    };
+                }
+            }
+            let read = stream.read(&mut buffer).await.unwrap();
+            assert_ne!(read, 0, "the request ended early");
+            received.extend_from_slice(&buffer[..read]);
+        }
+    }
+
+    async fn play(mut stream: TcpStream, mut events: watch::Receiver<Vec<Value>>) {
+        let head =
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+        stream.write_all(head.as_bytes()).await.unwrap();
+        let played: String = match events.wait_for(|events| !events.is_empty()).await {
+            Ok(events) => events
+                .iter()
+                .map(|event| format!("data: {event}\n\n"))
+                .collect(),
+            Err(_) => return,
+        };
+        stream.write_all(played.as_bytes()).await.unwrap();
+        let _ = stream.read(&mut [0; 1]).await;
+    }
+
+    impl ApiServer {
+        /// `answer` gives the status and the JSON body; `Null` sends none. What it puts in the
+        /// sender goes out on every `/api/event` stream.
+        pub async fn start(
+            answer: impl Fn(&ApiRequest, &watch::Sender<Vec<Value>>) -> (u16, Value)
+            + Send
+            + Sync
+            + 'static,
+        ) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base_url = format!("http://{}", listener.local_addr().unwrap());
+            let (sender, requests) = mpsc::unbounded_channel();
+            let (answer, played) = (Arc::new(answer), watch::Sender::new(Vec::new()));
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let (sender, answer) = (sender.clone(), Arc::clone(&answer));
+                    let played = played.clone();
+                    tokio::spawn(async move {
+                        let request = read_request(&mut stream).await;
+                        if request.target == "/api/event" {
+                            return play(stream, played.subscribe()).await;
+                        }
+                        let (status, body) = answer(&request, &played);
+                        let _ = sender.send(request);
+                        let body = if body.is_null() {
+                            String::new()
+                        } else {
+                            body.to_string()
+                        };
+                        let length = body.len();
+                        let head = format!(
+                            "HTTP/1.1 {status} Status\r\ncontent-type: application/json\r\n\
+                             content-length: {length}\r\nconnection: close\r\n\r\n"
+                        );
+                        stream.write_all(head.as_bytes()).await.unwrap();
+                        stream.write_all(body.as_bytes()).await.unwrap();
+                        let _ = stream.shutdown().await;
+                    });
+                }
+            });
+            Self { base_url, requests }
+        }
+
+        pub fn connector() -> OpenCode2Client {
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            OpenCode2Client::make(reqwest_http(client))
+        }
+
+        pub fn client(&self) -> OpenCodeClient {
+            Self::connector().connect(&self.base_url, "secret").client
+        }
+    }
+
+    pub fn session_info(id: &str) -> Value {
+        serde_json::json!({
+            "id": id,
+            "projectID": "global",
+            "cost": 0,
+            "tokens": {
+                "input": 0,
+                "output": 0,
+                "reasoning": 0,
+                "cache": { "read": 0, "write": 0 },
+            },
+            "time": { "created": 1, "updated": 1 },
+            "location": { "directory": "/work" },
+        })
+    }
+
+    pub fn inbox_user(session_id: &str, text: &str) -> Value {
+        serde_json::json!({
+            "id": "msg_1",
+            "sessionID": session_id,
+            "time": { "created": 1 },
+            "type": "user",
+            "payload": { "text": text },
+            "delivery": "steer",
+        })
+    }
+
+    pub fn provider_info(id: &str, name: &str) -> Value {
+        serde_json::json!({
+            "id": id,
+            "integrationID": id,
+            "name": name,
+            "activation": "auto",
+            "package": "@ai-sdk/openai-compatible",
+            "compatibility": { "requireReasoning": true },
+            "settings": { "timeout": false, "chunkTimeout": 1500, "baseURL": "http://x.invalid" },
+        })
+    }
+
+    pub fn model_info(provider_id: &str, id: &str) -> Value {
+        serde_json::json!({
+            "id": id,
+            "modelID": id,
+            "providerID": provider_id,
+            "name": id,
+            "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
+            "variants": [{ "id": "high" }],
+            "time": { "released": 1 },
+            "cost": [],
+            "status": "active",
+            "enabled": true,
+            "limit": { "context": 200_000, "output": 32_000 },
+        })
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use serde_json::json;
+
+    use super::test_server::{ApiServer, inbox_user, model_info, provider_info, session_info};
     use super::*;
+
+    #[tokio::test]
+    async fn writes_carry_the_input_where_the_endpoint_takes_it() {
+        let mut server = ApiServer::start(|request, _| {
+            let mut session = session_info("ses_1");
+            session["future"] = json!(true);
+            match (request.method.as_str(), request.target.as_str()) {
+                ("POST", "/api/session") => (200, json!({ "data": session })),
+                ("POST", "/api/session/ses_a%2F1/prompt") => {
+                    (200, json!({ "data": inbox_user("ses_a/1", "Hi") }))
+                }
+                ("POST", target) if target.contains("/interrupt") => {
+                    (200, json!({ "interrupted": true }))
+                }
+                _ => (204, Value::Null),
+            }
+        })
+        .await;
+        let client = server.client();
+
+        let permissions = json!([{ "action": "*", "resource": "*", "effect": "ask" }]);
+        let create = json!({
+            "title": "Ortres",
+            "location": { "directory": "/work" },
+            "model": { "providerID": "opencode", "id": "big-pickle", "variant": "high" },
+            "permissions": permissions,
+        });
+        let mut input = create.clone();
+        input["unknown"] = json!(1);
+        let created = client.session_create(&input).await.expect("created");
+        assert_eq!(created, session_info("ses_1"));
+        let request = server.requests.recv().await.expect("request");
+        assert_eq!(request.content_type.as_deref(), Some("application/json"));
+        assert_eq!(
+            request.authorization,
+            Some(basic_authorization("secret")),
+            "every call signs in"
+        );
+        assert_eq!(request.body, create);
+
+        let files = json!([{ "uri": "file:///a.png", "name": "a.png" }]);
+        let prompt = json!({ "sessionID": "ses_a/1", "text": "Hi", "files": files });
+        let admitted = client.session_prompt(&prompt).await.expect("admitted");
+        assert_eq!(admitted, inbox_user("ses_a/1", "Hi"));
+        let request = server.requests.recv().await.expect("request");
+        assert_eq!(request.body, json!({ "text": "Hi", "files": files }));
+
+        for (input, target) in [
+            (
+                json!({ "sessionID": "ses_1" }),
+                "/api/session/ses_1/interrupt",
+            ),
+            (
+                json!({ "sessionID": "ses_1", "resume": true }),
+                "/api/session/ses_1/interrupt?resume=true",
+            ),
+        ] {
+            let answer = client.session_interrupt(&input).await;
+            assert_eq!(answer, Ok(json!({ "interrupted": true })));
+            let request = server.requests.recv().await.expect("request");
+            assert_eq!(
+                (request.method.as_str(), request.target.as_str()),
+                ("POST", target)
+            );
+            assert_eq!((request.content_type, request.body), (None, Value::Null));
+        }
+
+        let remove = json!({ "sessionID": "ses_1" });
+        assert_eq!(client.session_remove(&remove).await, Ok(()));
+        let request = server.requests.recv().await.expect("request");
+        assert_eq!(
+            (request.method.as_str(), request.target.as_str()),
+            ("DELETE", "/api/session/ses_1")
+        );
+
+        let reply = json!({
+            "sessionID": "ses_1",
+            "requestID": "per_1",
+            "decision": "reject",
+            "message": "No tools.",
+        });
+        assert_eq!(client.permission_reply(&reply).await, Ok(()));
+        let request = server.requests.recv().await.expect("request");
+        assert_eq!(
+            (request.method.as_str(), request.target.as_str()),
+            ("POST", "/api/session/ses_1/permission/per_1/reply")
+        );
+        assert_eq!(
+            request.body,
+            json!({ "decision": "reject", "message": "No tools." })
+        );
+    }
+
+    #[tokio::test]
+    async fn an_input_its_schema_refuses_is_never_sent() {
+        let mut server = ApiServer::start(|_, _| (204, Value::Null)).await;
+        let client = server.client();
+        let session = json!({ "sessionID": "1" });
+        let refusals = [
+            client.session_remove(&session).await.err(),
+            client.session_interrupt(&json!({})).await.err(),
+            client
+                .session_interrupt(&json!({ "sessionID": "ses_1", "resume": "yes" }))
+                .await
+                .err(),
+            client
+                .session_prompt(&json!({ "sessionID": "ses_1" }))
+                .await
+                .err(),
+            client.session_create(&json!({ "title": null })).await.err(),
+            client
+                .permission_reply(&json!({
+                    "sessionID": "ses_1",
+                    "requestID": "per_1",
+                    "decision": "never",
+                }))
+                .await
+                .err(),
+        ];
+        for refusal in refusals {
+            assert!(
+                matches!(
+                    refusal,
+                    Some(OpenCodeClientError::Client(ClientErrorCause::Schema(_)))
+                ),
+                "{refusal:?}"
+            );
+        }
+        assert!(server.requests.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn writes_fail_with_the_errors_their_endpoint_declares() {
+        for (status, tag, fields) in [
+            (409, "ConflictError", json!({ "resource": "msg_1" })),
+            (404, "SessionNotFoundError", json!({ "sessionID": "ses_1" })),
+            (
+                404,
+                "LocationNotFoundError",
+                json!({ "location": { "directory": "/gone" } }),
+            ),
+        ] {
+            let mut error = fields;
+            error["_tag"] = json!(tag);
+            error["message"] = json!("refused");
+            let body = error.clone();
+            let server = ApiServer::start(move |_, _| (status, body.clone())).await;
+            let client = server.client();
+            let prompt = json!({ "sessionID": "ses_1", "text": "Hi" });
+            let refused = client.session_prompt(&prompt).await.expect_err("refused");
+            assert_eq!(refused.to_string(), "refused");
+            assert_eq!(refused, OpenCodeClientError::Declared { tag, error });
+            // `session.remove` declares only one of them.
+            let removed = client.session_remove(&prompt).await.expect_err("refused");
+            assert_eq!(
+                matches!(removed, OpenCodeClientError::Declared { .. }),
+                tag == "SessionNotFoundError"
+            );
+        }
+        // A call without content answers 204 and nothing else.
+        let server = ApiServer::start(|_, _| (200, json!({}))).await;
+        let removed = server
+            .client()
+            .session_remove(&json!({ "sessionID": "ses_1" }))
+            .await;
+        assert_eq!(removed, Err(HttpClientError::Status(200).into()));
+    }
+
+    #[tokio::test]
+    async fn lists_the_models_of_a_directory() {
+        let mut server = ApiServer::start(|_, _| {
+            let models = [model_info("opencode", "big-pickle")];
+            let location = json!({ "directory": "/work dir" });
+            (200, json!({ "location": location, "data": models }))
+        })
+        .await;
+        let client = server.client();
+        for (directory, target) in [
+            (None, "/api/model"),
+            (
+                Some("/work dir"),
+                "/api/model?location%5Bdirectory%5D=%2Fwork+dir",
+            ),
+        ] {
+            let models = client.model_list(directory).await.expect("models");
+            assert_eq!(models, [model_info("opencode", "big-pickle")]);
+            let request = server.requests.recv().await.expect("request");
+            assert_eq!(
+                (request.method.as_str(), request.target.as_str()),
+                ("GET", target)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn lists_the_providers_of_a_directory() {
+        let mut server = ApiServer::start(|_, _| {
+            let mut provider = provider_info("opencode-go", "OpenCode Go");
+            provider["future"] = json!(true);
+            let location = json!({ "directory": "/work dir" });
+            (200, json!({ "location": location, "data": [provider] }))
+        })
+        .await;
+        let client = server.client();
+        for (directory, target) in [
+            (None, "/api/provider"),
+            (
+                Some("/work dir"),
+                "/api/provider?location%5Bdirectory%5D=%2Fwork+dir",
+            ),
+        ] {
+            let providers = client.provider_list(directory).await.expect("providers");
+            assert_eq!(providers, [provider_info("opencode-go", "OpenCode Go")]);
+            let request = server.requests.recv().await.expect("request");
+            assert_eq!(
+                (request.method.as_str(), request.target.as_str()),
+                ("GET", target)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_a_provider_the_sdk_does_not_describe() {
+        for (field, value) in [
+            ("activation", json!("sometimes")),
+            ("settings", json!({ "timeout": true })),
+            ("name", Value::Null),
+        ] {
+            let server = ApiServer::start(move |_, _| {
+                let mut provider = provider_info("opencode", "OpenCode Zen");
+                provider[field] = value.clone();
+                let location = json!({ "directory": "/work" });
+                (200, json!({ "location": location, "data": [provider] }))
+            })
+            .await;
+            let listed = server.client().provider_list(None).await;
+            assert!(
+                matches!(listed, Err(OpenCodeClientError::Client(_))),
+                "{field}: {listed:?}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn gives_up_on_an_image_that_never_arrives() {
@@ -1433,7 +2094,7 @@ mod tests {
     fn connect_to(
         base_url: &str,
         password: &str,
-        reply: impl Fn(HttpGet) -> HttpResponse + Send + Sync + 'static,
+        reply: impl Fn(HttpRequest) -> HttpResponse + Send + Sync + 'static,
     ) -> OpenCode2Api {
         OpenCode2Client::make(Arc::new(move |request| {
             let response = reply(request);
@@ -1443,7 +2104,7 @@ mod tests {
     }
 
     /// A body that yields its chunks, then stays open until dropped.
-    fn open_stream(chunks: Vec<Vec<u8>>, dropped: tokio::sync::oneshot::Sender<()>) -> HttpGetFn {
+    fn open_stream(chunks: Vec<Vec<u8>>, dropped: tokio::sync::oneshot::Sender<()>) -> HttpSendFn {
         let held = std::sync::Mutex::new(Some((chunks, dropped)));
         Arc::new(move |_| {
             let (chunks, dropped) = held.lock().unwrap().take().expect("one request");

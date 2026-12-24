@@ -26,8 +26,7 @@ const RESPONSES_PROTOCOL: InferenceApiProtocol = InferenceApiProtocol::Responses
 /// Stands in for the `Scope` a background credential lives in: dropping it revokes the credential.
 pub type CredentialLease = Box<dyn Any + Send>;
 
-/// The methods of `InferenceGatewayAccess` that Codex calls. The struct `ortres-provider` declares
-/// holds plain function pointers, which cannot reach a running gateway.
+/// The methods of `InferenceGatewayAccess` that Codex calls.
 pub trait InferenceGatewayAccess: Send + Sync {
     fn resolve<'a>(
         &'a self,

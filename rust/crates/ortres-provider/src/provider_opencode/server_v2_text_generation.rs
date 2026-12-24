@@ -21,7 +21,7 @@ use crate::provider_opencode::server_open_code_runtime::resolve_open_code_varian
 use crate::provider_opencode::server_open_code_server_owner::TreeError;
 use crate::provider_opencode::server_text_generation::{AttachmentPathFn, WarningFn};
 use crate::provider_opencode::server_v2_open_code2_client::{
-    HttpClientError, OpenCode2Events, OpenCode2StreamEvent,
+    HttpClientError, OpenCode2Events, OpenCode2StreamEvent, OpenCodeClient,
 };
 use crate::provider_opencode::server_v2_open_code2_server::{OpenCode2Connection, OpenCode2Server};
 use crate::server_attachment_prompt::is_provider_native_image_attachment;
@@ -35,9 +35,30 @@ const SESSION_CALL_TIMEOUT: Duration = Duration::from_secs(5);
 pub type OpenCode2CallFn =
     Arc<dyn Fn(&'static str, Value) -> BoxFuture<'static, Result<Value, String>> + Send + Sync>;
 
+/// The calls of a connection's own client.
+pub fn open_code2_calls(connection: &OpenCode2Connection) -> OpenCode2CallFn {
+    let client = connection.api.client.clone();
+    Arc::new(move |call, input| {
+        let client = client.clone();
+        Box::pin(async move { client_call(&client, call, &input).await })
+    })
+}
+
+async fn client_call(client: &OpenCodeClient, call: &str, input: &Value) -> Result<Value, String> {
+    let answer = match call {
+        "session.create" => client.session_create(input).await,
+        "session.prompt" => client.session_prompt(input).await,
+        "session.interrupt" => client.session_interrupt(input).await,
+        "session.remove" => client.session_remove(input).await.map(|()| Value::Null),
+        "permission.reply" => client.permission_reply(input).await.map(|()| Value::Null),
+        _ => return Err(format!("The OpenCode 2 client has no {call} call.")),
+    };
+    answer.map_err(|error| error.to_string())
+}
+
 pub struct OpenCode2TextGenerationServices {
     pub server: Arc<OpenCode2Server>,
-    /// `connection.client`.
+    /// `connection.client`: `open_code2_calls`.
     pub client: Arc<dyn Fn(&OpenCode2Connection) -> OpenCode2CallFn + Send + Sync>,
     pub resolve_attachment_path: AttachmentPathFn,
     pub log_warning: WarningFn,
@@ -404,6 +425,9 @@ mod tests {
     use super::*;
     use crate::provider_core::server_text_generation_operations::Operation;
     use crate::provider_opencode::server_open_code_runtime_environment::ProcessEnv;
+    use crate::provider_opencode::server_v2_open_code2_client::test_server::{
+        ApiServer, inbox_user, session_info,
+    };
     use crate::provider_opencode::server_v2_open_code2_client::{
         OpenCode2Client, OpenCode2EventError, OpenCode2SilentStreamError, OpenCode2UnreadableStart,
         OpenCode2UnreadableTerminal,
@@ -534,6 +558,29 @@ mod tests {
             calls,
             warnings,
         }
+    }
+
+    fn external_server(url: &str, client: OpenCode2Client) -> OpenCode2Server {
+        let runtime = OpenCode2Runtime {
+            start: Arc::new(|_, _, _, _, _| panic!("a configured server is not started")),
+            wait_exit: Arc::new(|_| Box::pin(std::future::pending())),
+            is_running: Arc::new(|_| Box::pin(async { false })),
+            close_server: Arc::new(|_| Box::pin(async {})),
+        };
+        OpenCode2Server::make(
+            OpenCode2ServerInput {
+                binary_path: "opencode".to_owned(),
+                server_url: url.to_owned(),
+                server_password: "secret-password".to_owned(),
+                directory: "/work".to_owned(),
+                environment: ProcessEnv::new(),
+                prepare_environment: None,
+                environment_key: None,
+            },
+            client,
+            &(Arc::new(|bytes: &mut [u8]| bytes.fill(0)) as _),
+            runtime,
+        )
     }
 
     fn names(calls: &Calls) -> Vec<&'static str> {
@@ -806,27 +853,100 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unreachable_server_fails_without_its_password() {
-        let runtime = OpenCode2Runtime {
-            start: Arc::new(|_, _, _, _, _| panic!("a configured server is not started")),
-            wait_exit: Arc::new(|_| Box::pin(std::future::pending())),
-            is_running: Arc::new(|_| Box::pin(async { false })),
-            close_server: Arc::new(|_| Box::pin(async {})),
+    async fn generates_over_http_with_the_connections_own_client() {
+        let durable = |kind: &str, seq: u64, mut data: Value| {
+            data["sessionID"] = json!("ses_1");
+            json!({
+                "id": format!("evt_{seq}"),
+                "created": 1,
+                "type": kind,
+                "durable": { "aggregateID": "ses_1", "seq": seq, "version": 1 },
+                "data": data,
+            })
         };
-        let server = OpenCode2Server::make(
-            OpenCode2ServerInput {
-                binary_path: "opencode".to_owned(),
-                server_url: "http://127.0.0.1:9".to_owned(),
-                server_password: "secret-password".to_owned(),
-                directory: "/work".to_owned(),
-                environment: ProcessEnv::new(),
-                prepare_environment: None,
-                environment_key: None,
+        let asked = json!({
+            "id": "evt_0",
+            "created": 1,
+            "type": "permission.asked",
+            "data": {
+                "id": "per_1",
+                "sessionID": "ses_1",
+                "action": "read",
+                "resources": ["*"],
             },
-            OpenCode2Client::make(Arc::new(|_| Box::pin(async { Err("refused".to_owned()) }))),
-            &(Arc::new(|bytes: &mut [u8]| bytes.fill(0)) as _),
-            runtime,
+        });
+        let reply = json!({
+            "assistantMessageID": "msg_2",
+            "ordinal": 0,
+            "text": r#"{"title":"Named"}"#,
+        });
+        let played = vec![
+            asked,
+            durable("session.text.ended", 1, reply),
+            durable("session.execution.succeeded", 2, json!({})),
+        ];
+        let mut http = ApiServer::start(move |request, events| {
+            let target = request.target.as_str();
+            match (request.method.as_str(), target) {
+                ("GET", "/api/info") => (
+                    200,
+                    json!({
+                        "version": "2.0.28",
+                        "pid": 1,
+                        "urls": [],
+                        "paths": { "tmp": "/tmp" },
+                    }),
+                ),
+                ("POST", "/api/session") => (200, json!({ "data": session_info("ses_1") })),
+                ("POST", "/api/session/ses_1/prompt") => {
+                    events.send_replace(played.clone());
+                    (200, json!({ "data": inbox_user("ses_1", "Name it") }))
+                }
+                ("POST" | "DELETE", _) => (204, Value::Null),
+                _ => (404, Value::Null),
+            }
+        })
+        .await;
+        let warnings = Arc::<Mutex<Vec<String>>>::default();
+        let warned = Arc::clone(&warnings);
+        let run = make(OpenCode2TextGenerationServices {
+            server: Arc::new(external_server(&http.base_url, ApiServer::connector())),
+            client: Arc::new(open_code2_calls),
+            resolve_attachment_path: Arc::new(|_| None),
+            log_warning: Arc::new(move |line| lock(&warned).push(line.to_owned())),
+        });
+        let mut named = request();
+        named.output_schema = json!({
+            "type": "object",
+            "properties": { "title": { "type": "string" } },
+            "required": ["title"],
+        });
+        assert_eq!(run(named).await, Ok(json!({ "title": "Named" })));
+        assert_eq!(*lock(&warnings), Vec::<String>::new());
+
+        let mut writes = Vec::new();
+        while let Ok(request) = http.requests.try_recv() {
+            if request.method != "GET" {
+                writes.push((request.method, request.target));
+            }
+        }
+        let write = |method: &str, target: &str| (method.to_owned(), target.to_owned());
+        assert_eq!(
+            writes,
+            [
+                write("POST", "/api/session"),
+                write("POST", "/api/session/ses_1/prompt"),
+                write("POST", "/api/session/ses_1/permission/per_1/reply"),
+                write("DELETE", "/api/session/ses_1"),
+            ]
         );
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_server_fails_without_its_password() {
+        let refusing =
+            OpenCode2Client::make(Arc::new(|_| Box::pin(async { Err("refused".to_owned()) })));
+        let server = external_server("http://127.0.0.1:9", refusing);
         let run = make(OpenCode2TextGenerationServices {
             server: Arc::new(server),
             client: Arc::new(|_| panic!("no connection was made")),
