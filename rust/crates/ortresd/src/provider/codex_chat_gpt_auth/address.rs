@@ -795,7 +795,7 @@ impl CodexChatGptAuth {
                         "Could not start the local sign-in callback. Try again.",
                     )
                 })?;
-                49_152 + (random % (65_536 - 49_152))
+                (49_152 + (random % (65_536 - 49_152))) as u16
             }
         };
         let _server = server.map(|(server, _)| server);
@@ -1054,7 +1054,7 @@ impl CodexChatGptAuth {
             .or_else(|| {
                 previous
                     .filter(|record| registered_client_id == Some(record.client_id.as_str()))
-                    .and_then(|record| record.subject.clone())
+                    .map(|record| record.subject.clone())
             });
         if registered_client_id.is_some()
             && expected_subject
@@ -1456,7 +1456,15 @@ impl CodexChatGptAuth {
             ));
         }
         Ok(ChatGptTransferredProfile {
-            registration,
+            registration: ChatGptReconnectProfile {
+                client_id: registration.client_id,
+                subject: registration.subject,
+                email: registration.email,
+                redirect_uri: registration.redirect_uri,
+                connection_label: registration.connection_label,
+                sharing_enabled: registration.sharing_enabled,
+                id_token_hint: None,
+            },
             credentials,
         })
     }
