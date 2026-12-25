@@ -1062,7 +1062,10 @@ mod tests {
             config: pinned.clone(),
         };
         let (background, background_lease) = registry.issue_background_inference(&server, None);
-        assert_eq!(background.base_url, "http://127.0.0.1:43123/inference/rtx/v1");
+        assert_eq!(
+            background.base_url,
+            "http://127.0.0.1:43123/inference/rtx/v1"
+        );
         assert!(registry.resolve(&background.token).is_none());
         assert_eq!(
             registry.resolve_inference(&background.token),
