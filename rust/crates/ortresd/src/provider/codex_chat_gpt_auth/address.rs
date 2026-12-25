@@ -1302,10 +1302,9 @@ impl CodexChatGptAuth {
             let status = response.status().as_u16();
             (status == 200, status >= 500)
         };
-        match tokio::time::timeout(Duration::from_secs(10), work).await {
-            Ok(result) => result,
-            Err(_) => (false, true),
-        }
+        tokio::time::timeout(Duration::from_secs(10), work)
+            .await
+            .unwrap_or((false, true))
     }
 
     async fn remove_saved_method(
