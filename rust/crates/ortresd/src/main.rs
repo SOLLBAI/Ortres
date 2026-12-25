@@ -1144,6 +1144,8 @@ mod text_generation {
     pub mod antigravity_text_generation;
     pub mod claude_text_generation;
     pub mod codex_text_generation;
+    #[allow(clippy::module_inception)]
+    pub mod text_generation;
     #[path = "text_generation_presets.rs"]
     pub mod text_generation_presets;
     #[path = "text_generator_drivers.rs"]
