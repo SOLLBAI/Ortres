@@ -56,7 +56,13 @@ export interface WorkspaceAgent {
     /** The chat message it came in, so the member can answer it with team_send's `reply`. */
     readonly messageId?: string;
     /** It reached this member as an @mention, not as a reply to work it handed out. */
-    readonly mention?: { readonly depth: number };
+    readonly mention?: {
+      readonly depth: number;
+      /** The manager wrote it, so what the member answers goes back to the manager. */
+      readonly byManager?: boolean;
+      /** The answer to a message the manager wrote (see answersManager). */
+      readonly report?: boolean;
+    };
   }>;
   /**
    * Tasks whose results it already heard in a final-summary turn, so a late reply to the same
@@ -379,6 +385,8 @@ export interface WorkspaceGroupRequest {
   readonly handoffTaskId?: string;
   /** Hand-offs between the user's message and this request (0 for the user's own). */
   readonly depth?: number;
+  /** The manager's @mention started it: with no hand-off to answer, the manager hears it. */
+  readonly answersManager?: boolean;
   /** Times this request was told to continue or moved to a backup model after stopping. */
   readonly attempt?: number;
   /** The models this request has run on, once it was moved to a backup (see stoppedRecovery). */
