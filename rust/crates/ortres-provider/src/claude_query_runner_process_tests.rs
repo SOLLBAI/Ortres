@@ -16,10 +16,14 @@ use super::*;
 use crate::claude_process::{ProcessTableFuture, ProcessTableReader, PsProcessTable};
 
 const LIMIT: Duration = Duration::from_secs(30);
-/// Starts a job outside the CLI's process group.
+/// Starts a job outside the CLI's process group, and goes on once it is outside: a job still in
+/// the group dies with it, before anything reads the process table for it.
 const OWN_GROUP_JOB: &str = r#"dir=$(dirname "$0")
-perl -e 'setpgrp(0, 0); exec @ARGV' sleep 600 > "$dir/alive" &
-echo $! > "$dir/leftover.pid""#;
+mkfifo "$dir/moved"
+perl -e 'setpgrp(0, 0); open(my $moved, ">", shift) or die; close($moved); exec @ARGV' \
+  "$dir/moved" sleep 600 > "$dir/alive" &
+echo $! > "$dir/leftover.pid"
+read -r _ < "$dir/moved""#;
 
 /// `fakeClaudeCli`; dropping it stops the job it left.
 struct FakeClaude {

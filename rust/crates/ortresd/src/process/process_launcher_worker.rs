@@ -450,7 +450,7 @@ pub mod linux {
                 }
             });
 
-            let (reader, events) = (Arc::clone(&channel), Arc::clone(&on));
+            let (reader, events) = (Arc::clone(&channel), on);
             let still_connected = Arc::clone(&connected);
             runtime.spawn(async move {
                 let mut lines = Lines::default();
@@ -476,6 +476,7 @@ pub mod linux {
                 events(WorkerMessage::Closed);
             });
 
+            let exited = Arc::clone(&channel);
             runtime.spawn(async move {
                 loop {
                     tokio::select! {
@@ -487,7 +488,10 @@ pub mod linux {
                         }
                     }
                 }
-                on(WorkerMessage::Closed);
+                // The reader reports the end once it has read what the helper sent before dying:
+                // reporting it from here could pass a `pid` still in the socket, and leave that
+                // command running.
+                exited.close();
             });
 
             Some(Arc::new(HelperProcess {
@@ -1041,6 +1045,8 @@ pub mod linux {
                 };
 
                 let paused = Arc::new(AtomicBool::new(false));
+                let handing_over = Arc::new(tokio::sync::Notify::new());
+                let reached = Arc::clone(&handing_over);
                 let intercept: Intercept = Arc::new(move |helper, message| {
                     let is_pipe = matches!(
                         &message,
@@ -1048,6 +1054,7 @@ pub mod linux {
                     );
                     if is_pipe && !paused.swap(true, Ordering::SeqCst) {
                         assert!(kill(helper, "SIGSTOP"));
+                        reached.notify_one();
                         return Some(message);
                     }
                     let is_closed = matches!(&message, WorkerMessage::Closed);
@@ -1057,6 +1064,8 @@ pub mod linux {
                 let script = r#"exec 3>"$0"; echo ready >&3; exec sleep 1000"#;
                 let child = run(&launcher, "sh", &["-c", script, fifo.to_str().unwrap()]).await;
                 assert_eq!(read_alive().await, b"ready\n");
+                // The command can write that before the server has read a word about it.
+                handing_over.notified().await;
                 assert!(kill(launcher.current_pid().unwrap(), "SIGKILL"));
 
                 assert_eq!(
