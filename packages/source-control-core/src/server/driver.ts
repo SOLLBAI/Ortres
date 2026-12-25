@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
+import type * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import type * as FeatureFlags from "@ortres/shared/FeatureFlags";
 
@@ -57,6 +58,14 @@ export interface SourceControlSignIn {
   ) => Effect.Effect<SourceControlAppRepositories, SourceControlSignInError>;
 }
 
+/** The token behind `signIn`, for a caller that cannot read or refresh the saved session itself. */
+export interface SourceControlAppToken {
+  /** None when not signed in; fails when a due refresh could not be done, never None for that. */
+  readonly token: (host: string) => Effect.Effect<Option.Option<string>, Error>;
+  /** Refreshes on the next `token` when `rejected` is the token the host just refused. */
+  readonly invalidate: (host: string, rejected: string) => Effect.Effect<void>;
+}
+
 export interface SourceControlDriverInstance {
   readonly sourceControl: SourceControlProvider.SourceControlProvider["Service"];
   readonly discovery: SourceControlProviderDiscoverySpec;
@@ -76,6 +85,7 @@ export interface SourceControlDriverInstance {
     Scope.Scope
   >;
   readonly signIn?: SourceControlSignIn;
+  readonly appToken?: SourceControlAppToken;
   /** Whether the server's account on `host` starred `repository` (`owner/name`). */
   readonly isRepositoryStarred?: (host: string, repository: string) => Effect.Effect<boolean>;
   /** Stars `repository` as the server's account on `host`; false when the forge refused. */

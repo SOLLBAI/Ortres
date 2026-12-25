@@ -12,13 +12,13 @@ use ortres_shared::js_json;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde_json::{Map, Value, json};
 
-use crate::domain_event::normalize_domain_event;
+use crate::domain_event::{is_known_event_type, normalize_domain_event};
 use crate::errors::{PersistenceDecodeError, PersistenceSqlError, sqlite_error_cause};
 use crate::errors::{to_persistence_decode_error, to_persistence_sql_error};
 use crate::project_event::{
     application_event_metadata, application_project_event, stored_project_icon,
 };
-use crate::turn_item_payload::trimmed;
+use crate::turn_item_payload::{trimmed, utf16_len};
 
 /// `EVENT_LOG_PRUNED_THROUGH`: events at or below this metadata row's sequence may be gone.
 pub const EVENT_LOG_PRUNED_THROUGH: &str = "event-log-pruned-through";
@@ -26,6 +26,8 @@ pub const EVENT_LOG_PRUNED_THROUGH: &str = "event-log-pruned-through";
 const READ_PAGE_SIZE: i64 = 500;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const MAX_PROMPT_HINTS: usize = 4096;
+const PROJECT_EVENT_TYPES: [&str; 3] =
+    ["project.created", "project.meta-updated", "project.deleted"];
 
 /// A subagent event saved with a `promptSequence` gets the prompt of the event it points at.
 const RESTORED_PAYLOAD_JSON: &str = "CASE
@@ -172,6 +174,37 @@ pub struct AgentEventFilter {
 pub struct AgentEventPage {
     pub events: Vec<Value>,
     pub next: Option<i64>,
+}
+
+/// A row left out of a replay because this version does not know its event type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedEvent {
+    pub aggregate_kind: String,
+    pub sequence: i64,
+    /// UTF-16 units of the type, which may be too long or private to log.
+    pub event_type_length: usize,
+}
+
+/// One page of a client replay. `next` and `skipped` come from the stored rows, so a page
+/// without events can still have a next page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReplayPage {
+    pub events: Vec<Value>,
+    pub skipped: Vec<SkippedEvent>,
+    pub next: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentReplayStats {
+    pub event_count: i64,
+    pub raw_payload_bytes: i64,
+    pub has_create_event: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplayStats {
+    pub event_count: i64,
+    pub raw_payload_bytes: i64,
 }
 
 /// The appends of `OrchestrationEventStore`. One instance serves the whole database, since the
@@ -487,6 +520,24 @@ impl ApplicationEventRow {
         .ok()
     }
 
+    /// `rowToApplicationStoredEvent`.
+    fn to_application_stored_event(&self) -> Option<Value> {
+        if self.aggregate_kind == "project" {
+            self.to_project_event()
+        } else {
+            self.to_v2_stored_event()
+        }
+    }
+
+    /// `keepKnownEventTypeRow`.
+    fn has_known_event_type(&self) -> bool {
+        if self.aggregate_kind == "project" {
+            PROJECT_EVENT_TYPES.contains(&self.event_type.as_str())
+        } else {
+            is_known_event_type(&self.event_type)
+        }
+    }
+
     /// `rowToV2StoredEvent`.
     fn to_v2_stored_event(&self) -> Option<Value> {
         let mut event = json!({
@@ -510,26 +561,55 @@ impl ApplicationEventRow {
     }
 }
 
-/// One page of `readAgentEvents`: at most `limit` events after `after_sequence`.
-pub fn read_agent_events_page(
+/// `readApplicationRows`. ?1 is the cursor, ?2 the last sequence and ?3 the limit.
+fn read_application_rows(
+    connection: &Connection,
+    index: &str,
+    conditions: &str,
+    bindings: Vec<rusqlite::types::Value>,
+) -> rusqlite::Result<Vec<ApplicationEventRow>> {
+    connection
+        .prepare_cached(&format!(
+            "SELECT
+               sequence,
+               event_id,
+               command_id,
+               aggregate_kind,
+               stream_id,
+               event_type,
+               occurred_at,
+               {RESTORED_PAYLOAD_JSON} AS payload_json,
+               metadata_json,
+               causation_event_id,
+               correlation_id
+             FROM orchestration_events {index}
+             WHERE sequence > ?1
+               AND sequence <= ?2
+               AND ({conditions})
+             ORDER BY sequence ASC
+             LIMIT ?3"
+        ))?
+        .query_map(params_from_iter(bindings), ApplicationEventRow::read)?
+        .collect()
+}
+
+/// The rows of one `readAgentEvents` page, and where the next page starts.
+fn read_agent_rows(
     connection: &Connection,
     after_sequence: i64,
     limit: i64,
     filter: &AgentEventFilter,
-) -> Stored<AgentEventPage> {
+) -> Stored<(Vec<ApplicationEventRow>, Option<i64>)> {
     let page_limit = limit.min(READ_PAGE_SIZE);
     if page_limit <= 0 {
-        return Ok(AgentEventPage {
-            events: Vec::new(),
-            next: None,
-        });
+        return Ok((Vec::new(), None));
     }
     let filters = [
         ("stream_id", &filter.thread_id),
         ("command_id", &filter.command_id),
         ("event_type", &filter.event_type),
     ];
-    let mut conditions = String::new();
+    let mut conditions = "application_event_version = 2 AND aggregate_kind = 'thread'".to_owned();
     let mut bindings: Vec<rusqlite::types::Value> = vec![
         after_sequence.into(),
         filter.through_sequence.unwrap_or(MAX_SAFE_INTEGER).into(),
@@ -547,32 +627,7 @@ pub fn read_agent_events_page(
     } else {
         ""
     };
-    let rows = connection
-        .prepare_cached(&format!(
-            "SELECT
-               sequence,
-               event_id,
-               command_id,
-               aggregate_kind,
-               stream_id,
-               event_type,
-               occurred_at,
-               {RESTORED_PAYLOAD_JSON} AS payload_json,
-               metadata_json,
-               causation_event_id,
-               correlation_id
-             FROM orchestration_events {index}
-             WHERE sequence > ?1
-               AND sequence <= ?2
-               AND (application_event_version = 2 AND aggregate_kind = 'thread'){conditions}
-             ORDER BY sequence ASC
-             LIMIT ?3"
-        ))
-        .and_then(|mut statement| {
-            statement
-                .query_map(params_from_iter(bindings), ApplicationEventRow::read)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-        })
+    let rows = read_application_rows(connection, index, &conditions, bindings)
         .map_err(sql_error("OrchestrationEventStore.readAgentEvents:query"))?;
     let next = rows.last().map(|row| row.sequence).filter(|last| {
         rows.len() as i64 == page_limit
@@ -581,18 +636,200 @@ pub fn read_agent_events_page(
                 .through_sequence
                 .is_none_or(|through| *last < through)
     });
-    let events = rows
-        .iter()
+    Ok((rows, next))
+}
+
+fn decode_rows(
+    rows: &[ApplicationEventRow],
+    operation: &str,
+    decode: fn(&ApplicationEventRow) -> Option<Value>,
+) -> Stored<Vec<Value>> {
+    rows.iter()
         .map(|row| {
-            row.to_v2_stored_event().ok_or_else(|| {
-                decode_error(
-                    "OrchestrationEventStore.readAgentEvents:decode",
-                    format_args!("Invalid event {}.", row.sequence),
-                )
+            decode(row).ok_or_else(|| {
+                decode_error(operation, format_args!("Invalid event {}.", row.sequence))
             })
         })
-        .collect::<Stored<_>>()?;
+        .collect()
+}
+
+/// `keepKnownEventTypeRow` over a page. The caller logs what was skipped.
+fn keep_known(rows: Vec<ApplicationEventRow>) -> (Vec<ApplicationEventRow>, Vec<SkippedEvent>) {
+    let (known, unknown): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .partition(ApplicationEventRow::has_known_event_type);
+    let skipped = unknown
+        .into_iter()
+        .map(|row| SkippedEvent {
+            sequence: row.sequence,
+            event_type_length: utf16_len(&row.event_type),
+            aggregate_kind: row.aggregate_kind,
+        })
+        .collect();
+    (known, skipped)
+}
+
+const DECODE_AGENT_EVENTS: &str = "OrchestrationEventStore.readAgentEvents:decode";
+
+/// One page of `readAgentEvents`: at most `limit` events after `after_sequence`.
+pub fn read_agent_events_page(
+    connection: &Connection,
+    after_sequence: i64,
+    limit: i64,
+    filter: &AgentEventFilter,
+) -> Stored<AgentEventPage> {
+    let (rows, next) = read_agent_rows(connection, after_sequence, limit, filter)?;
+    let events = decode_rows(
+        &rows,
+        DECODE_AGENT_EVENTS,
+        ApplicationEventRow::to_v2_stored_event,
+    )?;
     Ok(AgentEventPage { events, next })
+}
+
+/// [`read_agent_events_page`] with `skipUnknownEventTypes`, for client replay only. Skipped rows
+/// count toward `limit`.
+pub fn read_known_agent_events_page(
+    connection: &Connection,
+    after_sequence: i64,
+    limit: i64,
+    filter: &AgentEventFilter,
+) -> Stored<ReplayPage> {
+    let (rows, next) = read_agent_rows(connection, after_sequence, limit, filter)?;
+    let (rows, skipped) = keep_known(rows);
+    let events = decode_rows(
+        &rows,
+        DECODE_AGENT_EVENTS,
+        ApplicationEventRow::to_v2_stored_event,
+    )?;
+    Ok(ReplayPage {
+        events,
+        skipped,
+        next,
+    })
+}
+
+/// One page of `readApplicationEvents`: project and agent events after `after_sequence`. An
+/// unknown event type fails the page unless `skip_unknown_event_types`; only client replay may
+/// set it.
+pub fn read_application_events_page(
+    connection: &Connection,
+    after_sequence: i64,
+    through_sequence: i64,
+    skip_unknown_event_types: bool,
+) -> Stored<ReplayPage> {
+    let rows = read_application_rows(
+        connection,
+        "INDEXED BY idx_orchestration_events_application_high_water",
+        "aggregate_kind = 'project'
+         OR (application_event_version = 2 AND aggregate_kind = 'thread')",
+        vec![
+            after_sequence.into(),
+            through_sequence.into(),
+            READ_PAGE_SIZE.into(),
+        ],
+    )
+    .map_err(sql_error(
+        "OrchestrationEventStore.readApplicationEvents:query",
+    ))?;
+    let next = rows
+        .last()
+        .map(|row| row.sequence)
+        .filter(|last| rows.len() as i64 == READ_PAGE_SIZE && *last < through_sequence);
+    let (rows, skipped) = if skip_unknown_event_types {
+        keep_known(rows)
+    } else {
+        (rows, Vec::new())
+    };
+    let events = decode_rows(
+        &rows,
+        "OrchestrationEventStore.readApplicationEvents:decode",
+        ApplicationEventRow::to_application_stored_event,
+    )?;
+    Ok(ReplayPage {
+        events,
+        skipped,
+        next,
+    })
+}
+
+/// `getAgentReplayStats`. It counts at most one event past `max_events`.
+pub fn agent_replay_stats(
+    connection: &Connection,
+    thread_id: &str,
+    after_sequence: i64,
+    through_sequence: i64,
+    max_events: i64,
+) -> Stored<AgentReplayStats> {
+    connection
+        .prepare_cached(&format!(
+            "SELECT
+               COUNT(*),
+               COALESCE(SUM(octet_length(payload_json)), 0),
+               COALESCE(MAX(event_type = 'thread.created'), 0)
+             FROM (
+               SELECT {RESTORED_PAYLOAD_JSON} AS payload_json, event_type
+               FROM orchestration_events
+               WHERE aggregate_kind = 'thread'
+                 AND stream_id = ?1
+                 AND application_event_version = 2
+                 AND sequence > ?2
+                 AND sequence <= ?3
+               ORDER BY sequence ASC
+               LIMIT ?4
+             )"
+        ))
+        .and_then(|mut statement| {
+            statement.query_row(
+                params![
+                    thread_id,
+                    after_sequence,
+                    through_sequence,
+                    max_events.max(0).saturating_add(1),
+                ],
+                |row| {
+                    Ok(AgentReplayStats {
+                        event_count: row.get(0)?,
+                        raw_payload_bytes: row.get(1)?,
+                        has_create_event: row.get(2)?,
+                    })
+                },
+            )
+        })
+        .map_err(sql_error(
+            "OrchestrationEventStore.getAgentReplayStats:query",
+        ))
+}
+
+/// `getReplayStats`.
+pub fn replay_stats(
+    connection: &Connection,
+    after_sequence: i64,
+    through_sequence: i64,
+) -> Stored<ReplayStats> {
+    connection
+        .prepare_cached(&format!(
+            "SELECT
+               COUNT(*),
+               COALESCE(SUM(octet_length({RESTORED_PAYLOAD_JSON})), 0)
+             FROM orchestration_events
+               INDEXED BY idx_orchestration_events_application_high_water
+             WHERE sequence > ?1
+               AND sequence <= ?2
+               AND (
+                 aggregate_kind = 'project'
+                 OR (application_event_version = 2 AND aggregate_kind = 'thread')
+               )"
+        ))
+        .and_then(|mut statement| {
+            statement.query_row([after_sequence, through_sequence], |row| {
+                Ok(ReplayStats {
+                    event_count: row.get(0)?,
+                    raw_payload_bytes: row.get(1)?,
+                })
+            })
+        })
+        .map_err(sql_error("OrchestrationEventStore.getReplayStats:query"))
 }
 
 /// `latestAgentSequence`.
@@ -656,3 +893,7 @@ pub fn pruned_through_sequence(connection: &Connection) -> Stored<i64> {
             "OrchestrationEventStore.prunedThroughSequence:query",
         ))
 }
+
+#[cfg(test)]
+#[path = "orchestration_event_store_tests.rs"]
+mod tests;

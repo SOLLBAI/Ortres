@@ -154,6 +154,7 @@ pub fn to_change_request(pull: &GitCafePull, target: &RepositoryOnHost) -> Provi
             .iter()
             .flat_map(|reviewer| reviewer_logins(&reviewer.actor, &target.host))
             .collect(),
+        assignees: None,
         labels: pull
             .labels
             .as_deref()

@@ -177,6 +177,7 @@ fn change_request(pr: &ForgejoPullRequest) -> ProviderChangeRequest {
         merged_at: mapped.merged_at,
         updated_at: mapped.updated_at,
         review_request_logins: mapped.review_request_logins,
+        assignees: Some(mapped.assignees.into_iter().map(actor).collect()),
         labels: mapped
             .labels
             .into_iter()

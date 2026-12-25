@@ -27,6 +27,7 @@ use super::server_git_hub_request_policy::{
     is_rate_limited,
 };
 use crate::forge::source_control_core::server_source_control_rate_limit::SourceControlRateLimit;
+use crate::node_calls::NodeCalls;
 use crate::server_pull_request_utils::normalize_host;
 use crate::server_source_control_host::SourceControlHost;
 
@@ -104,6 +105,21 @@ async fn send_with_reqwest(
 /// `fetch_http_client` decides where a request goes next.
 pub fn reqwest_http(client: reqwest::Client) -> HttpClient {
     Arc::new(move |request| Box::pin(send_with_reqwest(client.clone(), request)))
+}
+
+/// [`reqwest_http`] over a client of its own. When that client cannot be built every request
+/// fails, so none goes out through one that follows redirects.
+pub fn direct_http_client() -> HttpClient {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build();
+    match client {
+        Ok(client) => reqwest_http(client),
+        Err(error) => {
+            let reason = error.to_string();
+            Arc::new(move |_| Box::pin(std::future::ready(Err(reason.clone()))))
+        }
+    }
 }
 
 fn without(headers: &mut Vec<(String, String)>, names: &[&str]) {
@@ -475,6 +491,8 @@ impl GitHubRest {
 
 /// What `layerWithDependencies` needs from the server.
 pub struct GitHubRestServices {
+    /// The Node server, which alone refreshes the app sign-in.
+    pub node: Arc<NodeCalls>,
     pub host: Arc<dyn SourceControlHost>,
     /// Built with `redirect::Policy::none()`; see `reqwest_http`.
     pub client: reqwest::Client,
@@ -502,41 +520,66 @@ pub struct GitHubRestLayer {
 /// Built once, so every GitHub reader shares one view of each quota per host. The rate-limit pause
 /// comes from the server, which every host's change request reads share.
 pub async fn layer_with_dependencies(services: GitHubRestServices) -> GitHubRestLayer {
-    let host = Arc::clone(&services.host);
+    layer_over(
+        reqwest_http(services.client),
+        services.node,
+        services.host,
+        services.limits,
+        services.feature_flags,
+        services.environment,
+        services.working_directory,
+    )
+    .await
+}
+
+/// `layer_with_dependencies` over a client that follows no redirects, such as
+/// `direct_http_client`.
+pub async fn layer_over(
+    direct: HttpClient,
+    node: Arc<NodeCalls>,
+    source_control_host: Arc<dyn SourceControlHost>,
+    limits: Arc<SourceControlRateLimit>,
+    feature_flags: FeatureFlags,
+    environment: HashMap<String, String>,
+    working_directory: String,
+) -> GitHubRestLayer {
+    let host = Arc::clone(&source_control_host);
     let run: ProcessRun = Arc::new(move |input| {
         let host = Arc::clone(&host);
         Box::pin(async move { host.run(input).await })
     });
-    let direct = reqwest_http(services.client.clone());
     let http = server_git_hub_http_client::layer(
         fetch_http_client(Arc::clone(&direct)),
         direct,
         run,
-        services.working_directory.clone(),
+        working_directory.clone(),
     )
     .await;
     let credentials = Arc::new(GitHubCredentials::layer(
-        Arc::clone(&services.host),
-        services.environment,
-        services.working_directory,
+        Arc::clone(&source_control_host),
+        environment,
+        working_directory,
     ));
-    let app_sign_in = Arc::new(GitHubAppSignIn::make(Dependencies {
-        settings: Arc::new(HostSettingsOf(services.host)),
-        http_client: server_git_hub_app_sign_in::over_http(Arc::clone(&http.api)),
-        client_id: services.feature_flags.0.github_app_client_id,
-        now: Arc::new(|| {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
-        }),
-        sleep: Arc::new(|duration| Box::pin(tokio::time::sleep(duration))),
-    }));
+    let app_sign_in = Arc::new(
+        GitHubAppSignIn::make(Dependencies {
+            settings: Arc::new(HostSettingsOf(source_control_host)),
+            http_client: server_git_hub_app_sign_in::over_http(Arc::clone(&http.api)),
+            client_id: feature_flags.0.github_app_client_id,
+            now: Arc::new(|| {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
+            }),
+            sleep: Arc::new(|duration| Box::pin(tokio::time::sleep(duration))),
+        })
+        .through_node(node, server_git_hub_app_sign_in::NODE_TIMEOUT),
+    );
     let quota = Arc::new(server_git_hub_quota::layer());
     let policy = Arc::new(GitHubRequestPolicy::make(
         Arc::clone(&credentials),
         Arc::clone(&app_sign_in),
         Arc::clone(&quota),
-        services.limits,
+        limits,
     ));
     GitHubRestLayer {
         rest: Arc::new(GitHubRest::make(Arc::clone(&http.api), Arc::clone(&policy))),

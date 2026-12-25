@@ -124,6 +124,8 @@ pub struct RepositoryOrigin {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryIdentity {
+    /// Empty for an identity stored before the key existed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub canonical_key: String,
     pub locator: RepositoryIdentityLocator,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -320,7 +322,8 @@ pub trait SourceControlProvider: Send + Sync {
         &self,
         _cwd: &str,
         _url: &reqwest::Url,
-    ) -> Option<Result<SourceControlLinkSubject, SourceControlProviderError>> {
+    ) -> Option<BoxFuture<'static, Result<SourceControlLinkSubject, SourceControlProviderError>>>
+    {
         None
     }
 

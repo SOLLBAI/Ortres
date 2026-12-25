@@ -102,35 +102,43 @@ pub const THREAD_PAYLOAD_EVENT_TYPES: [&str; 24] = [
     "thread.guest-share-updated",
 ];
 
-/// The payload schema of one event type, decoded then encoded.
-fn payload(event_type: &str, value: &Value) -> D {
-    match event_type {
+/// The payload schema of one event type, decoded then encoded. `None` for an unknown type.
+fn payload_codec(event_type: &str) -> Option<fn(&Value) -> D> {
+    let codec: fn(&Value) -> D = match event_type {
         event_type if THREAD_PAYLOAD_EVENT_TYPES.contains(&event_type) => {
-            from_option(app_thread(value))
+            |value| from_option(app_thread(value))
         }
-        "thread.pull-request-link-updated" => from_option(normalize_pull_request_link(value)),
-        "thread.visit-recorded" => from_option(thread_visit(value)),
-        "run.created" | "run.updated" => run(value),
-        "run.background-work-cancelled" => background_work_cancelled(value),
-        "run.output-submitted" => run_output_submitted(value),
-        "run-attempt.created" | "run-attempt.updated" => run_attempt(value),
-        "node.updated" => execution_node(value),
-        "subagent.updated" => subagent(value),
-        "provider-session.attached" | "provider-session.updated" => provider_session(value),
-        "provider-session.detached" => provider_session_detached(value),
-        "provider-thread.updated" => provider_thread(value),
-        "provider-turn.updated" => provider_turn(value),
-        "runtime-request.updated" => runtime_request(value),
-        "message.updated" => conversation_message(value),
-        "turn-item.updated" => turn_item(value),
-        "plan.updated" => plan_artifact(value),
-        "checkpoint-scope.created" => checkpoint_scope(value),
-        "checkpoint.captured" => checkpoint(value),
-        "checkpoint.rollback-requested" => checkpoint_rollback_request(value),
-        "context-handoff.updated" => context_handoff(value),
-        "context-transfer.created" | "context-transfer.updated" => context_transfer(value),
-        _ => Err(Fail::Reject),
-    }
+        "thread.pull-request-link-updated" => {
+            |value| from_option(normalize_pull_request_link(value))
+        }
+        "thread.visit-recorded" => |value| from_option(thread_visit(value)),
+        "run.created" | "run.updated" => run,
+        "run.background-work-cancelled" => background_work_cancelled,
+        "run.output-submitted" => run_output_submitted,
+        "run-attempt.created" | "run-attempt.updated" => run_attempt,
+        "node.updated" => execution_node,
+        "subagent.updated" => subagent,
+        "provider-session.attached" | "provider-session.updated" => provider_session,
+        "provider-session.detached" => provider_session_detached,
+        "provider-thread.updated" => provider_thread,
+        "provider-turn.updated" => provider_turn,
+        "runtime-request.updated" => runtime_request,
+        "message.updated" => conversation_message,
+        "turn-item.updated" => turn_item,
+        "plan.updated" => plan_artifact,
+        "checkpoint-scope.created" => checkpoint_scope,
+        "checkpoint.captured" => checkpoint,
+        "checkpoint.rollback-requested" => checkpoint_rollback_request,
+        "context-handoff.updated" => context_handoff,
+        "context-transfer.created" | "context-transfer.updated" => context_transfer,
+        _ => return None,
+    };
+    Some(codec)
+}
+
+/// `isKnownOrchestrationV2EventType`.
+pub fn is_known_event_type(event_type: &str) -> bool {
+    payload_codec(event_type).is_some()
 }
 
 /// `event` decoded and encoded with `OrchestrationV2DomainEventJson`: ids are trimmed, dates are
@@ -151,7 +159,7 @@ pub fn normalize_domain_event(event: &Value) -> Result<Value, InvalidDomainEvent
             .optional("rawEventId", trimmed)?
             .required("occurredAt", date)?
             .required("type", string)?
-            .required("payload", |value| payload(event_type, value))?
+            .required("payload", payload_codec(event_type).ok_or(Fail::Reject)?)?
             .done()
     };
     normalize().map_err(|_| InvalidDomainEvent {

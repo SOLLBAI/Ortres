@@ -9,6 +9,8 @@
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+
+use crate::js_text::{is_js_space, js_trim};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -16,6 +18,7 @@ pub const ASSISTANT_CITATION_MAX_TEXT_LENGTH: usize = 8000;
 pub const ASSISTANT_CITATION_MAX_COMMENT_LENGTH: usize = 8000;
 pub const ASSISTANT_CITATION_CONTEXT_LENGTH: usize = 32;
 pub const ASSISTANT_CITATION_MAX_ID_LENGTH: usize = 4096;
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 pub const CITATION_PROTOCOL: &str = "t3-citation:";
 pub const CITATION_HREF_PREFIX: &str = "t3-citation://v1/";
@@ -68,15 +71,23 @@ fn encode_path_part(value: &str) -> String {
     encoded
 }
 
-fn is_valid_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().count() <= ASSISTANT_CITATION_MAX_ID_LENGTH
+/// A `makeEntityId` id with `isMaxLength`: trimmed, then checked in UTF-16 units.
+fn entity_id(part: &str) -> Option<String> {
+    let decoded = urlencoding::decode(part).ok()?;
+    let id = js_trim(&decoded);
+    (!id.is_empty() && fits(id, ASSISTANT_CITATION_MAX_ID_LENGTH)).then(|| id.to_owned())
+}
+
+/// `Schema.isMaxLength`: JavaScript strings count UTF-16 units.
+fn fits(text: &str, max_length: usize) -> bool {
+    text.encode_utf16().count() <= max_length
 }
 
 pub fn with_assistant_citation_comment(
     citation: &AssistantCitation,
     comment: &str,
 ) -> AssistantCitation {
-    let trimmed = comment.trim();
+    let trimmed = js_trim(comment);
     let mut new_citation = citation.clone();
     if trimmed.is_empty() {
         new_citation.comment = None;
@@ -111,7 +122,7 @@ pub fn format_assistant_citation_href(citation: &AssistantCitation) -> String {
 }
 
 pub fn parse_assistant_citation_href(href: &str) -> Option<AssistantCitation> {
-    if !href.starts_with(CITATION_HREF_PREFIX) || href.len() > MAX_CITATION_HREF_LENGTH {
+    if !href.starts_with(CITATION_HREF_PREFIX) || !fits(href, MAX_CITATION_HREF_LENGTH) {
         return None;
     }
     let url = url::Url::parse(href).ok()?;
@@ -194,23 +205,24 @@ pub fn parse_assistant_citation_href(href: &str) -> Option<AssistantCitation> {
     let start: u64 = start_str.parse().ok()?;
     let end: u64 = end_str.parse().ok()?;
 
-    let env_id = urlencoding::decode(parts[0]).ok()?.into_owned();
-    let thread_id = urlencoding::decode(parts[1]).ok()?.into_owned();
-    let message_id = urlencoding::decode(parts[2]).ok()?.into_owned();
-
-    if !is_valid_id(&env_id) || !is_valid_id(&thread_id) || !is_valid_id(&message_id) {
+    if start > MAX_SAFE_INTEGER || end > MAX_SAFE_INTEGER {
         return None;
     }
-    if text.trim().is_empty() || text.chars().count() > ASSISTANT_CITATION_MAX_TEXT_LENGTH {
+
+    let env_id = entity_id(parts[0])?;
+    let thread_id = entity_id(parts[1])?;
+    let message_id = entity_id(parts[2])?;
+
+    if js_trim(&text).is_empty() || !fits(&text, ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
         return None;
     }
     if let Some(c) = &comment {
-        if c.chars().count() > ASSISTANT_CITATION_MAX_COMMENT_LENGTH {
+        if !fits(c, ASSISTANT_CITATION_MAX_COMMENT_LENGTH) {
             return None;
         }
     }
-    if prefix.chars().count() > ASSISTANT_CITATION_CONTEXT_LENGTH
-        || suffix.chars().count() > ASSISTANT_CITATION_CONTEXT_LENGTH
+    if !fits(&prefix, ASSISTANT_CITATION_CONTEXT_LENGTH)
+        || !fits(&suffix, ASSISTANT_CITATION_CONTEXT_LENGTH)
     {
         return None;
     }
@@ -236,11 +248,21 @@ pub fn assistant_citation_label(citation: &AssistantCitation) -> String {
     let base = citation
         .comment
         .as_ref()
-        .map(|c| c.trim())
+        .map(|c| js_trim(c))
         .filter(|s| !s.is_empty())
         .unwrap_or(&citation.text);
-    let preview = base.split_whitespace().collect::<Vec<_>>().join(" ");
-    if preview.chars().count() <= 64 {
+    let mut preview = String::with_capacity(base.len());
+    let mut after_space = false;
+    for c in base.chars() {
+        let space = is_js_space(c);
+        if !space {
+            preview.push(c);
+        } else if !after_space {
+            preview.push(' ');
+        }
+        after_space = space;
+    }
+    if fits(&preview, 64) {
         return preview;
     }
     let utf16: Vec<u16> = preview.encode_utf16().collect();
@@ -252,8 +274,7 @@ pub fn assistant_citation_label(citation: &AssistantCitation) -> String {
             end -= 1;
         }
     }
-    let truncated: String = preview.chars().take(end).collect();
-    format!("{}…", truncated)
+    format!("{}…", String::from_utf16_lossy(&utf16[..end]))
 }
 
 pub fn serialize_assistant_citation(citation: &AssistantCitation) -> String {
@@ -267,6 +288,7 @@ pub fn serialize_assistant_citation(citation: &AssistantCitation) -> String {
 pub struct CollectedCitation {
     pub citation: AssistantCitation,
     pub source: String,
+    // Byte offsets, not UTF-16 units: the callers in this file only slice with them.
     pub start: usize,
     pub end: usize,
 }
@@ -650,5 +672,157 @@ mod tests {
         assert!(expanded.contains("<assistant_citations>"));
         let rendered = render_assistant_citations_as_text(&marker);
         assert!(rendered.contains("Assistant quote:"));
+    }
+
+    // assistantCitations.test.ts:108
+    #[test]
+    fn bounds_selected_text_and_surrounding_context() {
+        for refused in [
+            AssistantCitation {
+                text: "a".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH + 1),
+                ..test_citation()
+            },
+            AssistantCitation {
+                prefix: "a".repeat(33),
+                ..test_citation()
+            },
+            AssistantCitation {
+                text: "  ".to_string(),
+                ..test_citation()
+            },
+        ] {
+            let href = format_assistant_citation_href(&refused);
+            assert_eq!(parse_assistant_citation_href(&href), None);
+        }
+    }
+
+    // assistantCitations.test.ts:127
+    #[test]
+    fn accepts_complete_8k_cjk_quotes_and_comments_with_maximum_sized_source_selectors() {
+        let large = AssistantCitation {
+            version: 1,
+            environment_id: "環".repeat(ASSISTANT_CITATION_MAX_ID_LENGTH),
+            thread_id: "線".repeat(ASSISTANT_CITATION_MAX_ID_LENGTH),
+            message_id: "文".repeat(ASSISTANT_CITATION_MAX_ID_LENGTH),
+            text: "引".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH),
+            comment: Some("注".repeat(ASSISTANT_CITATION_MAX_COMMENT_LENGTH)),
+            start: MAX_SAFE_INTEGER - ASSISTANT_CITATION_MAX_TEXT_LENGTH as u64,
+            end: MAX_SAFE_INTEGER,
+            prefix: "前".repeat(ASSISTANT_CITATION_CONTEXT_LENGTH),
+            suffix: "後".repeat(ASSISTANT_CITATION_CONTEXT_LENGTH),
+        };
+        let href = format_assistant_citation_href(&large);
+        let marker = serialize_assistant_citation(&large);
+        assert!(href.len() > 100_000);
+        assert_eq!(parse_assistant_citation_href(&href), Some(large.clone()));
+        assert_eq!(
+            collect_assistant_citations(&marker),
+            vec![CollectedCitation {
+                citation: large.clone(),
+                source: marker.clone(),
+                start: 0,
+                end: marker.len(),
+            }]
+        );
+        let expanded = expand_assistant_citations_for_provider(&marker);
+        let context = &expanded
+            [expanded.find("[\n").unwrap()..expanded.rfind("\n</assistant_citations>").unwrap()];
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(context).unwrap(),
+            serde_json::json!([{ "id": "assistant-quote-1", "citation": large }])
+        );
+        let comment = large.comment.as_deref().unwrap();
+        assert_eq!(
+            assistant_citations_to_plain_text(&marker),
+            format!("{}\nComment: {comment}", large.text)
+        );
+        assert_eq!(
+            render_assistant_citations_as_text(&marker),
+            format!(
+                "\n\n> Assistant quote:\n> {}\n\nComment: {comment}\n\n",
+                large.text
+            )
+        );
+    }
+
+    // assistantCitations.test.ts:234
+    #[test]
+    fn shortens_a_long_quote_label_without_splitting_an_emoji() {
+        let label = |text: String| {
+            assistant_citation_label(&AssistantCitation {
+                text,
+                ..test_citation()
+            })
+        };
+        let a = "a".repeat(63);
+        assert_eq!(label(format!("{a}😀 and more")), format!("{a}…"));
+        // An emoji before the cut counts as two units.
+        assert_eq!(
+            label(format!("😀{a} and more")),
+            format!("😀{}…", "a".repeat(62))
+        );
+    }
+
+    #[test]
+    fn length_limits_count_utf16_units() {
+        type Set = fn(&mut AssistantCitation, String);
+        let fields: [(&str, usize, Set); 7] = [
+            ("environmentId", ASSISTANT_CITATION_MAX_ID_LENGTH, |c, v| {
+                c.environment_id = v;
+            }),
+            ("threadId", ASSISTANT_CITATION_MAX_ID_LENGTH, |c, v| {
+                c.thread_id = v;
+            }),
+            ("messageId", ASSISTANT_CITATION_MAX_ID_LENGTH, |c, v| {
+                c.message_id = v;
+            }),
+            ("text", ASSISTANT_CITATION_MAX_TEXT_LENGTH, |c, v| {
+                c.text = v;
+            }),
+            ("comment", ASSISTANT_CITATION_MAX_COMMENT_LENGTH, |c, v| {
+                c.comment = Some(v);
+            }),
+            ("prefix", ASSISTANT_CITATION_CONTEXT_LENGTH, |c, v| {
+                c.prefix = v;
+            }),
+            ("suffix", ASSISTANT_CITATION_CONTEXT_LENGTH, |c, v| {
+                c.suffix = v;
+            }),
+        ];
+        for (name, limit, set) in fields {
+            let at_limit = "🚀".repeat(limit / 2);
+            let mut citation = test_citation();
+            set(&mut citation, at_limit.clone());
+            let href = format_assistant_citation_href(&citation);
+            assert_eq!(
+                parse_assistant_citation_href(&href),
+                Some(citation.clone()),
+                "{name} at its limit"
+            );
+            set(&mut citation, at_limit + "a");
+            let href = format_assistant_citation_href(&citation);
+            assert_eq!(
+                parse_assistant_citation_href(&href),
+                None,
+                "{name} one unit over"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_ids_whitespace_and_offsets_as_the_schema_does() {
+        let parse = |id: &str, text: &str, end: &str| {
+            parse_assistant_citation_href(&format!(
+                "t3-citation://v1/a/{id}/c?text={text}&start=0&end={end}&prefix=&suffix="
+            ))
+        };
+        // U+FEFF is whitespace to JavaScript and U+0085 is not; Rust's `trim` has it reversed.
+        let trimmed = parse("%EF%BB%BF%20b%20", "quote", "5").unwrap();
+        assert_eq!(trimmed.thread_id, "b");
+        assert_eq!(parse("%20", "quote", "5"), None);
+        assert_eq!(parse("b", "%EF%BB%BF", "5"), None);
+        assert_eq!(parse("b", "%C2%85", "5").unwrap().text, "\u{85}");
+        assert!(parse("b", "quote", "9007199254740991").is_some());
+        assert_eq!(parse("b", "quote", "9007199254740992"), None);
     }
 }

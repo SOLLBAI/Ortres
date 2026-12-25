@@ -336,6 +336,7 @@ pub(super) fn to_summary(
             closed_at: None,
             merged_at,
             review_request_logins: pull.review_requests.clone().unwrap_or_default(),
+            assignees: None,
             labels: (pull.labels.iter().flatten())
                 .map(|name| PullRequestLabel {
                     name: name.clone(),

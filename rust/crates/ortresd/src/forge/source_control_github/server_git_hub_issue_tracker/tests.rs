@@ -18,7 +18,9 @@ use crate::forge::source_control_github::server_git_hub_quota;
 use crate::forge::source_control_github::server_git_hub_request_policy::GitHubRequestPolicy;
 use crate::forge::source_control_github::server_git_hub_rest::{HttpClient, HttpResponse};
 use crate::server_issue_tracker::{
-    IssueEventKind, IssueEventReferenceKind, IssueScopeTarget, IssueStateCategory, PullRequestState,
+    IssueEventKind, IssueEventReferenceKind, IssueReactionContent, IssueReactionQuery,
+    IssueScopeTarget, IssueSetStateQuery, IssueStateCategory, IssueTrackerApi, IssueUpdateQuery,
+    PullRequestState,
 };
 use crate::server_source_control_host::SourceControlProcessOutput;
 
@@ -324,42 +326,118 @@ async fn reads_only_the_fields_needed_to_link_a_github_issue_and_rejects_missing
     assert_eq!(taken(&requests), [variables.clone(), variables]);
 }
 
-// GitHubIssueTracker.test.ts:263, the create and comment steps; the rest of the lifecycle is
-// written by the second part of the file.
+// GitHubIssueTracker.test.ts:263
 #[tokio::test]
-async fn files_and_comments_without_mutating_pull_requests() {
-    let writes = Log::default();
+async fn writes_an_issue_lifecycle_without_mutating_pull_requests_or_foreign_comments() {
+    let writes: Log<Value> = Log::default();
     let log = Arc::clone(&writes);
+    let issue_state = Arc::new(Mutex::new((json!("OPEN"), Value::Null)));
     let api = tracker(move |sent| {
         if sent.is_graphql() {
             assert_eq!(sent.method, Method::POST);
-            assert_eq!(sent.operation(), "IssueNodeId");
+            let operation = sent.operation();
             let variables = &sent.body["variables"];
-            assert_eq!(variables["owner"], "acme");
-            assert_eq!(variables["name"], "web");
-            let issue = if variables["number"] == 42 {
-                json!({ "id": "I_42", "state": "OPEN", "stateReason": null })
-            } else {
-                Value::Null
+            return match operation {
+                "IssueStatuses" => no_statuses(),
+                "IssueNodeId" | "IssueCommentScope" => {
+                    assert_eq!(variables["owner"], "acme");
+                    assert_eq!(variables["name"], "web");
+                    let (state, reason) = issue_state.lock().unwrap().clone();
+                    let issue = if variables["number"] == 42 {
+                        json!({ "id": "I_42", "state": state, "stateReason": reason })
+                    } else {
+                        Value::Null
+                    };
+                    let mut data = json!({ "repository": { "issue": issue } });
+                    if operation == "IssueCommentScope" {
+                        data["node"] =
+                            json!({ "__typename": "IssueComment", "issue": { "id": "I_other" } });
+                    }
+                    json!({ "data": data })
+                }
+                "AddReaction" | "RemoveReaction" => {
+                    assert_eq!(
+                        *variables,
+                        json!({ "subjectId": "I_42", "content": "THUMBS_UP" })
+                    );
+                    log.lock().unwrap().push(json!(operation));
+                    let field = if operation == "AddReaction" {
+                        "addReaction"
+                    } else {
+                        "removeReaction"
+                    };
+                    json!({ "data": { field: { "reaction": { "content": "THUMBS_UP" } } } })
+                }
+                other => panic!("unexpected {other}"),
             };
-            return json!({ "data": { "repository": { "issue": issue } } });
         }
+        let body = &sent.body;
         log.lock()
             .unwrap()
-            .push(json!([sent.method.as_str(), sent.url, sent.body]));
-        json!({ "number": 42, "html_url": "https://github.com/acme/web/issues/42" })
+            .push(json!([sent.method.as_str(), sent.url, body]));
+        if let Some(state) = body["state"].as_str() {
+            let reason = body["state_reason"]
+                .as_str()
+                .map_or(Value::Null, |reason| json!(reason.to_uppercase()));
+            *issue_state.lock().unwrap() = (json!(state.to_uppercase()), reason);
+        }
+        if sent.url.ends_with("/issues") {
+            json!({ "number": 42, "html_url": "https://github.com/acme/web/issues/42" })
+        } else if sent.method == Method::PATCH && body["title"] == "Dropped" {
+            // What GitHub answers a caller without triage access: success, metadata untouched.
+            json!({ "labels": [{ "name": "Bug" }], "assignees": [] })
+        } else if sent.method == Method::PATCH {
+            json!({ "labels": [], "assignees": [] })
+        } else {
+            json!({})
+        }
     });
+    let api: Arc<dyn IssueTrackerApi> = Arc::new(api);
+    let target = |key: &str| target("github.com", key);
+    let update = |key: &str,
+                  title: &str,
+                  body: Option<&str>,
+                  labels: Option<&[&str]>,
+                  assignees: Option<&[&str]>| {
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        IssueUpdateQuery {
+            target: target(key),
+            title: Some(title.into()),
+            body: body.map(Into::into),
+            labels: labels.map(names),
+            assignees: assignees.map(names),
+        }
+    };
+    let state = |key: &str, state: &str| IssueSetStateQuery {
+        target: target(key),
+        state: state.into(),
+    };
+    let comment = |key: &str, body: &str| IssueCommentQuery {
+        target: target(key),
+        body: body.into(),
+    };
+    let reaction = |subject: Option<&str>, reacted: bool| IssueReactionQuery {
+        target: target("42"),
+        subject_id: subject.map(Into::into),
+        content: IssueReactionContent::ThumbsUp,
+        reacted,
+    };
+    let failure = |result: Option<Result<(), IssueTrackerError>>| {
+        let error = result.unwrap().unwrap_err();
+        (error.operation, error.reason)
+    };
+    let failed = IssueTrackerErrorReason::Failed;
+    let missing = IssueTrackerErrorReason::NotFound;
+
     let created = api
-        .create(
-            &context(),
-            &IssueCreateQuery {
-                target: scope("github.com"),
-                title: "Fixture".into(),
-                body: "Body".into(),
-                labels: vec!["bug".into()],
-                assignees: vec!["octocat".into()],
-            },
-        )
+        .create(&IssueCreateQuery {
+            target: scope("github.com"),
+            title: "Fixture".into(),
+            body: "Body".into(),
+            labels: vec!["bug".into()],
+            assignees: vec!["octocat".into()],
+        })
+        .unwrap()
         .await;
     assert_eq!(
         created,
@@ -369,38 +447,87 @@ async fn files_and_comments_without_mutating_pull_requests() {
             url: "https://github.com/acme/web/issues/42".into(),
         })
     );
-    let comment = |key: &str, body: &str| IssueCommentQuery {
-        target: target("github.com", key),
-        body: body.into(),
-    };
-    let commented = api.comment(&context(), &comment("42", "Comment")).await;
-    assert_eq!(commented, Ok(()));
-    let refused = api
-        .comment(&context(), &comment("50", "Do not comment"))
+    api.comment(&comment("42", "Comment"))
+        .unwrap()
         .await
-        .unwrap_err();
-    assert_eq!(refused.operation, "comment");
-    assert_eq!(refused.reason, IssueTrackerErrorReason::NotFound);
+        .unwrap();
+    api.update(&update(
+        "42",
+        "Updated",
+        Some("Edited"),
+        Some(&[]),
+        Some(&[]),
+    ))
+    .unwrap()
+    .await
+    .unwrap();
+    let dropped = update("42", "Dropped", None, Some(&["bug", "p1"]), None);
+    let result = api.update(&dropped).unwrap().await;
+    assert_eq!(failure(Some(result)), ("update".into(), failed));
+    api.update(&update("42", "Dropped", None, Some(&["bug"]), Some(&[])))
+        .unwrap()
+        .await
+        .unwrap();
+    let result = api.set_state(&state("42", "closed")).unwrap().await;
+    assert_eq!(failure(Some(result)), ("setState".into(), failed));
+    api.set_state(&state("42", "Not planned"))
+        .unwrap()
+        .await
+        .unwrap();
+    // GitHub ignores a new reason on a closed issue, so it is refused instead of sent.
+    let result = api.set_state(&state("42", "Completed")).unwrap().await;
+    assert_eq!(failure(Some(result)), ("setState".into(), failed));
+    for name in ["Open", "Duplicate", "Open"] {
+        api.set_state(&state("42", name)).unwrap().await.unwrap();
+    }
+    for reacted in [true, false] {
+        api.set_reaction(&reaction(None, reacted))
+            .unwrap()
+            .await
+            .unwrap();
+    }
+
+    let result = api
+        .update(&update("50", "Do not edit", None, None, None))
+        .unwrap()
+        .await;
+    assert_eq!(failure(Some(result)), ("update".into(), missing));
+    let result = api.set_state(&state("50", "Completed")).unwrap().await;
+    assert_eq!(failure(Some(result)), ("setState".into(), missing));
+    let result = api.comment(&comment("50", "Do not comment")).unwrap().await;
+    assert_eq!(failure(Some(result)), ("comment".into(), missing));
+    let foreign = reaction(Some("IC_other"), true);
+    let result = api.set_reaction(&foreign).unwrap().await;
+    assert_eq!(failure(Some(result)), ("setReaction".into(), failed));
+
+    let issues = "https://api.github.com/repos/acme/web/issues";
+    let one = "https://api.github.com/repos/acme/web/issues/42";
+    let patch = |body: Value| json!(["PATCH", one, body]);
     assert_eq!(
         taken(&writes),
         [
             json!([
                 "POST",
-                "https://api.github.com/repos/acme/web/issues",
+                issues,
                 { "title": "Fixture", "body": "Body", "labels": ["bug"], "assignees": ["octocat"] }
             ]),
-            json!([
-                "POST",
-                "https://api.github.com/repos/acme/web/issues/42/comments",
-                { "body": "Comment" }
-            ]),
+            json!(["POST", format!("{one}/comments"), { "body": "Comment" }]),
+            patch(json!({ "title": "Updated", "body": "Edited", "labels": [], "assignees": [] })),
+            patch(json!({ "title": "Dropped", "labels": ["bug", "p1"] })),
+            patch(json!({ "title": "Dropped", "labels": ["bug"], "assignees": [] })),
+            patch(json!({ "state": "closed", "state_reason": "not_planned" })),
+            patch(json!({ "state": "open" })),
+            patch(json!({ "state": "closed", "state_reason": "duplicate" })),
+            patch(json!({ "state": "open" })),
+            json!("AddReaction"),
+            json!("RemoveReaction"),
         ]
     );
 }
 
-// GitHubIssueTracker.test.ts:434, the read; the moves are written by the second part of the file.
+// GitHubIssueTracker.test.ts:434
 #[tokio::test]
-async fn reads_an_issue_with_the_repositorys_issue_statuses() {
+async fn moves_an_issue_between_the_repositorys_issue_statuses() {
     let status = |id: &str, name: &str, key: &str, reason: Option<&str>| {
         let state = if reason.is_none() { "OPEN" } else { "CLOSED" };
         json!({
@@ -421,18 +548,38 @@ async fn reads_an_issue_with_the_repositorys_issue_statuses() {
     issue["stateReason"] = Value::Null;
     issue["labels"] = whole_page(json!([]));
     issue["closedByPullRequestsReferences"] = whole_page(json!([]));
-    let api = tracker(move |sent| match sent.operation() {
-        "IssueDetail" => fixture.clone(),
-        "IssueStatuses" => json!({
-            "data": {
-                "repository": {
-                    "planningStatuses": { "nodes": statuses },
-                    "issue": { "viewerCanSetStatus": false, "status": statuses[1] }
-                }
+    let writes: Log<Value> = Log::default();
+    let log = Arc::clone(&writes);
+    let api = tracker(
+        move |sent| match sent.is_graphql().then(|| sent.operation()) {
+            None => {
+                log.lock()
+                    .unwrap()
+                    .push(json!([sent.method.as_str(), sent.url, sent.body]));
+                json!({})
             }
-        }),
-        other => panic!("unexpected {other}"),
-    });
+            Some("IssueDetail") => fixture.clone(),
+            Some("IssueStatuses") => json!({
+                "data": {
+                    "repository": {
+                        "planningStatuses": { "nodes": statuses },
+                        "issue": { "viewerCanSetStatus": false, "status": statuses[1] }
+                    }
+                }
+            }),
+            Some("IssueNodeId") => json!({
+                "data": {
+                    "repository": { "issue": { "id": "I_42", "state": "OPEN", "stateReason": null } }
+                }
+            }),
+            Some(operation) => {
+                log.lock()
+                    .unwrap()
+                    .push(json!([operation, sent.body["variables"]]));
+                json!({ "data": { "setIssueStatus": { "clientMutationId": null } } })
+            }
+        },
+    );
     let issue = api
         .get_issue(&context(), &target("github.com", "42"))
         .await
@@ -451,6 +598,35 @@ async fn reads_an_issue_with_the_repositorys_issue_statuses() {
         ])
     );
     assert!(!issue.viewer_permissions.set_state);
+
+    let move_to = |state: &str| IssueSetStateQuery {
+        target: target("github.com", "42"),
+        state: state.into(),
+    };
+    api.set_state(&context(), &move_to("Backlog"))
+        .await
+        .unwrap();
+    // Closing as a duplicate through a status needs the original issue, so it closes over REST.
+    api.set_state(&context(), &move_to("Duplicate"))
+        .await
+        .unwrap();
+    let refused = api
+        .set_state(&context(), &move_to("Open"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.operation, "setState");
+    assert_eq!(refused.reason, IssueTrackerErrorReason::Failed);
+    assert_eq!(
+        taken(&writes),
+        [
+            json!(["SetIssueStatus", { "issueId": "I_42", "statusId": "IS_1" }]),
+            json!([
+                "PATCH",
+                "https://api.github.com/repos/acme/web/issues/42",
+                { "state": "closed", "state_reason": "duplicate" }
+            ]),
+        ]
+    );
 }
 
 // GitHubIssueTracker.test.ts:529
@@ -850,4 +1026,136 @@ fn compares_names_as_sets() {
     assert!(same_names(&names(&[" Bug", "bug"]), &names(&["bug"])));
     assert!(!same_names(&names(&["bug", "p1"]), &names(&["bug"])));
     assert!(same_names(&[], &[]));
+}
+
+// GitHubIssueTracker.test.ts:634
+#[tokio::test]
+async fn offers_yaml_issue_forms_when_blank_issues_are_disabled() {
+    let form = r#"name: Bug report
+description: Report broken behavior.
+title: "[Bug]: "
+labels: [bug, needs-triage]
+assignees: "octocat, theo"
+body:
+  - type: markdown
+    attributes:
+      value: Search existing issues first.
+  - type: checkboxes
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues.
+          required: true
+  - type: dropdown
+    attributes:
+      label: Area
+      description: Which part is affected?
+      options: [Web, Server]
+      default: 1
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      placeholder: Start the app.
+  - type: input
+    attributes:
+      label: Version
+      value: main
+  - type: upload
+    attributes:
+      label: Supporting files
+      description: Redact secrets before uploading.
+"#;
+    let blob = |text: &str, truncated: bool| json!({ "__typename": "Blob", "isTruncated": truncated, "text": text });
+    let repository = |truncated: bool| {
+        let config = blob(
+            r#""blank_issues_enabled": false # use a template"#,
+            truncated,
+        );
+        json!({
+            "issueTemplates": [],
+            "templateDirectory": {
+                "__typename": "Tree",
+                "entries": [
+                    { "name": "config.yml", "object": config },
+                    { "name": "bug_report.yml", "object": blob(form, false) },
+                    {
+                        "name": "empty_name.yml",
+                        "object": blob("name: \"\"\ndescription: Empty name\nbody: []", false)
+                    },
+                    {
+                        "name": "blank_name.yml",
+                        "object": blob("name: \"   \"\ndescription: Blank name\nbody: []", false)
+                    },
+                    {
+                        "name": "invalid.yml",
+                        "object": blob("name: Missing required metadata\nbody: []", false)
+                    },
+                ]
+            }
+        })
+    };
+    let listing = |truncated: bool| {
+        let repository = repository(truncated);
+        tracker(move |sent| {
+            assert_eq!(sent.operation(), "IssueTemplates");
+            json!({ "data": { "repository": repository } })
+        })
+    };
+    let result = listing(false)
+        .list_templates(&context(), &scope("github.com"))
+        .await
+        .unwrap();
+    assert!(!result.blank_issues_enabled);
+    assert_eq!(result.templates.len(), 1);
+    let template = &result.templates[0];
+    assert_eq!(
+        (
+            template.key.as_str(),
+            template.name.as_str(),
+            template.about.as_str(),
+            template.title.as_str(),
+        ),
+        (
+            "bug_report.yml",
+            "Bug report",
+            "Report broken behavior.",
+            "[Bug]: "
+        )
+    );
+    assert_eq!(template.labels, ["bug", "needs-triage"]);
+    assert_eq!(template.assignees, ["octocat", "theo"]);
+    assert_eq!(
+        template.body,
+        "Search existing issues first.\n\n### Before submitting\n\n\
+         - [ ] I searched existing issues. (required)\n\n### Area\n\n\
+         Which part is affected?\n\nRequired.\n\nChoose one:\n\n- Web\n\
+         - Server (default)\n\n### Steps to reproduce\n\nExample:\n> Start the app.\n\n\
+         ### Version\n\nmain\n\n### Supporting files\n\nRedact secrets before uploading."
+    );
+    let error = listing(true)
+        .list_templates(&context(), &scope("github.com"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, IssueTrackerErrorReason::Failed);
+    assert_eq!(
+        error.detail,
+        "GitHub returned incomplete issue template contents."
+    );
+}
+
+#[tokio::test]
+async fn refuses_templates_and_candidates_of_a_missing_repository() {
+    let api = tracker(|_| json!({ "data": { "repository": null } }));
+    let templates = api
+        .list_templates(&context(), &scope("github.com"))
+        .await
+        .unwrap_err();
+    assert_eq!(templates.reason, IssueTrackerErrorReason::NotFound);
+    let candidates = api
+        .list_candidates(&context(), &scope("github.com"))
+        .await
+        .unwrap_err();
+    assert_eq!(candidates.reason, IssueTrackerErrorReason::NotFound);
 }

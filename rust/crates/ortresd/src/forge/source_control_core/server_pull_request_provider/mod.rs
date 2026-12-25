@@ -279,6 +279,9 @@ pub struct ProviderChangeRequest {
     pub merged_at: Option<String>,
     pub updated_at: String,
     pub review_request_logins: Vec<String>,
+    /// Absent where the host's listing does not name them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignees: Option<Vec<PullRequestActor>>,
     pub labels: Vec<PullRequestLabel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_decision: Option<String>,
@@ -431,6 +434,9 @@ pub struct ProviderBatchedChangeRequest {
     pub merged_at: Option<String>,
     pub updated_at: String,
     pub review_request_logins: Vec<String>,
+    /// Absent where the host's listing does not name them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignees: Option<Vec<PullRequestActor>>,
     pub labels: Vec<PullRequestLabel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_decision: Option<String>,
@@ -634,6 +640,36 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    fn listed_row() -> serde_json::Value {
+        serde_json::json!({
+            "number": 7, "title": "Change", "url": "https://example.test/7", "author": null,
+            "headBranch": "feature", "baseBranch": "main", "state": "open", "isDraft": false,
+            "mergeability": "unknown", "additions": 1, "deletions": 2,
+            "createdAt": "2026-07-01T00:00:00Z", "updatedAt": "2026-07-02T00:00:00Z",
+            "reviewRequestLogins": [], "labels": []
+        })
+    }
+
+    // PullRequestProvider.ts:110
+    #[test]
+    fn a_row_without_assignees_leaves_the_key_out() {
+        let row: ProviderChangeRequest = serde_json::from_value(listed_row()).unwrap();
+        assert_eq!(row.assignees, None);
+        let sent = serde_json::to_value(&row).unwrap();
+        assert!(sent.get("assignees").is_none());
+    }
+
+    // PullRequestProvider.ts:110
+    #[test]
+    fn a_rows_assignees_are_passed_on() {
+        let mut listed = listed_row();
+        let assignees = serde_json::json!([{ "login": "julius", "name": null, "avatarUrl": null }]);
+        listed["assignees"] = assignees.clone();
+        let row: ProviderChangeRequest = serde_json::from_value(listed).unwrap();
+        let sent = serde_json::to_value(&row).unwrap();
+        assert_eq!(sent["assignees"], assignees);
+    }
 
     #[test]
     fn git_hub_actions_job_id_reads_job_and_run_links() {

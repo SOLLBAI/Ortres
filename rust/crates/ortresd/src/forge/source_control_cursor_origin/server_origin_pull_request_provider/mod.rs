@@ -208,6 +208,7 @@ pub fn to_provider_change_request(
         merged_at: trimmed(&pull_request.merged_at),
         updated_at: origin_updated_at(pull_request),
         review_request_logins: Vec::new(),
+        assignees: None,
         labels: labels
             .map(|label| PullRequestLabel {
                 name: label.name.clone(),

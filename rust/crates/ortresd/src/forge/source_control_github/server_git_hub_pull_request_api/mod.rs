@@ -3,6 +3,31 @@
 
 use std::fmt;
 
+mod check_log_max_bytes;
+mod git_hub_pull_request_api_error;
+mod non_merge_commit_ids;
+mod pull_request_graphql;
+mod simple_action_mutations;
+mod stack_number;
+mod subject_belongs_to_pull_request;
+mod target;
+#[allow(unused_imports)]
+pub(crate) use pull_request_graphql::{Selection, Template};
+#[allow(unused_imports)]
+pub(crate) use simple_action_mutations::aliased_in_chunks;
+#[cfg(test)]
+#[path = "support_tests.rs"]
+pub(crate) mod test_support;
+
+#[allow(unused_imports)]
+pub use check_log_max_bytes::{
+    GitHubPullRequestApi, GitHubPullRequestApiServices, GitHubRoutingIdentity, StackActionRunner,
+    VerifiedIdentity,
+};
+pub use git_hub_pull_request_api_error::*;
+#[allow(unused_imports)]
+pub use non_merge_commit_ids::GitHubPullRequestActivity;
+
 /// `GitHubPullRequestReadError`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubPullRequestReadError {

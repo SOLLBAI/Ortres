@@ -270,7 +270,8 @@ impl CloneClock for SystemClock {
     fn now_iso(&self) -> String {
         let millis = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_secs_f64() * 1000.0)
+            // `iso::format` takes whole milliseconds.
+            .map(|duration| duration.as_millis() as f64)
             .unwrap_or(0.0);
         crate::iso::format(millis).unwrap_or_default()
     }
