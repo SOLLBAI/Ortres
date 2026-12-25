@@ -3,7 +3,9 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 
 export interface ResourceAttributionRecord {
   readonly component: string;
@@ -19,6 +21,8 @@ export class ResourceAttribution extends Context.Service<
   {
     readonly record: (input: ResourceAttributionRecord) => Effect.Effect<void>;
     readonly snapshot: Effect.Effect<ResourceAttributionSnapshot>;
+    /** Signals that the totals changed; a slow reader sees one signal for many records. */
+    readonly changes?: Stream.Stream<void>;
   }
 >()("ortres/resourceMonitor/ResourceAttribution") {}
 
@@ -34,6 +38,8 @@ function nonNegativeInteger(value: number | undefined, fallback: number): number
 
 const make = Effect.fn("resourceMonitor.resourceAttribution.make")(function* () {
   const entries = yield* Ref.make(new Map<string, ResourceAttributionEntry>());
+
+  const changes = yield* PubSub.sliding<void>({ capacity: 1, replay: 1 });
 
   const record: ResourceAttribution["Service"]["record"] = (input) =>
     Ref.update(entries, (current) => {
@@ -51,10 +57,11 @@ const make = Effect.fn("resourceMonitor.resourceAttribution.make")(function* () 
         durationMs: (existing?.durationMs ?? 0) + nonNegativeInteger(input.durationMs, 0),
       });
       return next;
-    });
+    }).pipe(Effect.andThen(PubSub.publish(changes, undefined)), Effect.asVoid);
 
   return ResourceAttribution.of({
     record,
+    changes: Stream.fromPubSub(changes),
     snapshot: Effect.gen(function* () {
       const readAt = yield* DateTime.now;
       const current = yield* Ref.get(entries);

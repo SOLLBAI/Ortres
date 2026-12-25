@@ -7,6 +7,7 @@ use crate::agent_assets::rpc::{
 use crate::inference::latest_for_thread;
 use crate::list_entries;
 use crate::owned_tables::Caller;
+use crate::preview::port_scanner::rpc as preview_ports;
 use crate::proxy::AppState;
 use crate::source_control::source_control_rpc::{self, SourceControlRpc};
 use crate::source_control::source_control_services::SourceControlServices;
@@ -77,6 +78,8 @@ const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const WORKSPACE_SCAN_FOLDERS: &str = "workspace.scanFolders";
 const PROJECTS_WRITE_FILE: &str = "projects.writeFile";
 const SEARCH_ACP_REGISTRY: &str = "server.searchAcpRegistry";
+const PREPARE_ACP_AGENT: &str = "server.prepareAcpRegistryAgent";
+const REPORT_CLIENT_ACTIVITY: &str = "server.reportClientActivity";
 const UNINSTALL_ACP_BINARY: &str = "server.uninstallAcpRegistryManagedBinary";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const MARKETPLACE_SUBSCRIBE: &str = crate::marketplace::manager::rpc::MARKETPLACE_SUBSCRIBE;
@@ -130,6 +133,10 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(SEARCH_ACP_REGISTRY) => {
                         payload.is_some_and(crate::acp_registry_catalog::is_valid_search)
                     }
+                    Some(PREPARE_ACP_AGENT) => {
+                        payload.is_some_and(crate::acp_registry_catalog::is_valid_prepare)
+                    }
+                    Some(REPORT_CLIENT_ACTIVITY) => payload.is_some(),
                     Some(UNINSTALL_ACP_BINARY) => {
                         payload.is_some_and(crate::acp_registry_catalog::is_valid_uninstall)
                     }
@@ -278,6 +285,21 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     ) => payload.is_some_and(|payload| {
                         crate::inference::local_engine_manager::rpc::is_valid_input(tag, payload)
                     }),
+                    Some(preview_ports::STOP_LOCAL_SERVER) => {
+                        payload.is_some_and(preview_ports::is_valid_stop)
+                    }
+                    Some(preview_ports::SUBSCRIBE_LOCAL_SERVERS) => {
+                        payload.is_some_and(preview_ports::is_valid_subscribe)
+                    }
+                    Some(tag)
+                        if crate::resource_monitor::resource_monitor::methods::handles(tag) =>
+                    {
+                        payload.is_some_and(|payload| {
+                            crate::resource_monitor::resource_monitor::methods::is_local(
+                                tag, payload,
+                            )
+                        })
+                    }
                     Some(
                         tag @ ("agentProfiles.create"
                         | "agentProfiles.update"
@@ -577,6 +599,9 @@ fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
 
 /// Methods whose handler may hand its request back to Node.
 pub fn may_hand_back(tag: &str) -> bool {
+    if crate::resource_monitor::resource_monitor::methods::handles(tag) {
+        return true;
+    }
     if crate::marketplace::manager::rpc::UNARY.contains(&tag)
         || crate::agent_profiles::agent_profile_service::rpc::UNARY.contains(&tag)
     {
@@ -596,7 +621,11 @@ pub fn may_hand_back(tag: &str) -> bool {
             | SEARCH_CONTENTS
             | GET_DIFF_PREVIEW
             | SEARCH_ACP_REGISTRY
+            | PREPARE_ACP_AGENT
+            | preview_ports::STOP_LOCAL_SERVER
+            | preview_ports::SUBSCRIBE_LOCAL_SERVERS
             | UNINSTALL_ACP_BINARY
+            | REPORT_CLIENT_ACTIVITY
             | LIST_AGENT_ASSETS
             | INSTALL_AGENT_SKILL
             | REMOVE_AGENT_SKILL
@@ -2195,6 +2224,35 @@ fn with_environment_tools(
         }
         .boxed()
     });
+    let prepare_scopes = scopes.clone();
+    let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
+    let prepare_managed_policy = state.settings.managed_policy;
+    router = router.unary(PREPARE_ACP_AGENT, move |payload, _| {
+        let (scopes, registry) = (prepare_scopes.clone(), registry.clone());
+        let vcs = vcs.clone();
+        async move {
+            require_scope(&scopes, "providers:manage")?;
+            // An administrator's policy may forbid the driver; Node words that.
+            if prepare_managed_policy {
+                return Err(hand_back_because(HandBack::Unsupported));
+            }
+            registry.prepare(vcs.node(), &payload).await
+        }
+        .boxed()
+    });
+    let activity_scopes = scopes.clone();
+    // Its leases end with this router, so when the connection closes.
+    let activity = state.background.connection();
+    router = router.unary(REPORT_CLIENT_ACTIVITY, move |payload, _| {
+        let answer = require_scope(&activity_scopes, "orchestration:read")
+            .and_then(|()| activity.report(&payload));
+        futures::future::ready(answer).boxed()
+    });
+    let resource_scopes = scopes.clone();
+    router = crate::resource_monitor::resource_monitor::methods::routes(
+        router,
+        Arc::new(move |scope| require_scope(&resource_scopes, scope)),
+    );
     let uninstall_scopes = scopes.clone();
     let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
     router = router.unary(UNINSTALL_ACP_BINARY, move |payload, _| {
@@ -2235,6 +2293,27 @@ fn with_environment_tools(
             .boxed()
         });
     }
+    let stop_scopes = scopes.clone();
+    let list_scopes = scopes.clone();
+    router = router
+        .unary(preview_ports::STOP_LOCAL_SERVER, move |payload, _| {
+            let scopes = stop_scopes.clone();
+            async move {
+                require_scope(&scopes, preview_ports::STOP_LOCAL_SERVER_SCOPE)?;
+                preview_ports::stop_local_server(payload).await
+            }
+            .boxed()
+        })
+        .stream(
+            preview_ports::SUBSCRIBE_LOCAL_SERVERS,
+            move |payload, _| match require_scope(
+                &list_scopes,
+                preview_ports::SUBSCRIBE_LOCAL_SERVERS_SCOPE,
+            ) {
+                Ok(()) => preview_ports::subscribe_local_servers(&payload),
+                Err(failure) => stream::once(async { Err(failure) }).boxed(),
+            },
+        );
     for (tag, scope) in crate::inference::local_engine_manager::rpc::UNARY {
         let scopes = scopes.clone();
         router = router.unary(tag, move |payload, _| {
@@ -2348,6 +2427,28 @@ mod tests {
         for tag in marketplace.into_iter().chain(profiles) {
             assert!(is_local(&request(tag, valid.clone()), &session), "{tag}");
             assert!(!is_local(&request(tag, json!({})), &session), "{tag}");
+            assert!(may_hand_back(tag), "{tag}");
+        }
+    }
+
+    #[test]
+    fn takes_only_local_server_requests_the_contract_takes() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |tag: &str, payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        for (tag, valid, refused) in [
+            (
+                preview_ports::STOP_LOCAL_SERVER,
+                json!({ "pid": 12, "port": 3000 }),
+                json!({ "pid": 0, "port": 3000 }),
+            ),
+            (
+                preview_ports::SUBSCRIBE_LOCAL_SERVERS,
+                json!({ "configuredUrls": ["http://localhost:3000/"] }),
+                json!({ "configuredUrls": [""] }),
+            ),
+        ] {
+            assert!(is_local(&request(tag, valid), &session), "{tag}");
+            assert!(!is_local(&request(tag, refused), &session), "{tag}");
             assert!(may_hand_back(tag), "{tag}");
         }
     }
@@ -2589,6 +2690,10 @@ mod tests {
         assert!(!taken(GET_DIFF_PREVIEW, json!({ "cwd": 1 })));
         assert!(taken(SEARCH_ACP_REGISTRY, json!({ "query": "" })));
         assert!(!taken(SEARCH_ACP_REGISTRY, json!({})));
+        assert!(taken(PREPARE_ACP_AGENT, json!({ "agentId": "gemini" })));
+        assert!(!taken(PREPARE_ACP_AGENT, json!({ "agentId": "../x" })));
+        // The connection has to see the reports only Node reads.
+        assert!(taken(REPORT_CLIENT_ACTIVITY, json!({ "clientId": "c" })));
         assert!(taken(UNINSTALL_ACP_BINARY, json!({ "agentId": "gemini" })));
         assert!(!taken(UNINSTALL_ACP_BINARY, json!({ "agentId": "../x" })));
         assert!(taken(LIST_AGENT_ASSETS, json!({})));

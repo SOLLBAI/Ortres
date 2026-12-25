@@ -64,12 +64,14 @@ fn fixture(response: Option<Vec<u8>>) -> Fixture {
 }
 
 /// Stands in for Node: `answer` gets each call's tag and payload; `None` fails the call.
-struct FakeNode {
-    calls: Arc<NodeCalls>,
-    seen: Arc<Mutex<Vec<(String, Value)>>>,
+pub(super) struct FakeNode {
+    pub(super) calls: Arc<NodeCalls>,
+    pub(super) seen: Arc<Mutex<Vec<(String, Value)>>>,
 }
 
-fn fake_node(answer: impl Fn(&str, &Value) -> Option<Value> + Send + 'static) -> FakeNode {
+pub(super) fn fake_node(
+    answer: impl Fn(&str, &Value) -> Option<Value> + Send + 'static,
+) -> FakeNode {
     let calls = Arc::new(NodeCalls::default());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut requests = calls.subscribe();
@@ -90,7 +92,7 @@ fn fake_node(answer: impl Fn(&str, &Value) -> Option<Value> + Send + 'static) ->
 }
 
 impl FakeNode {
-    fn tags(&self) -> Vec<String> {
+    pub(super) fn tags(&self) -> Vec<String> {
         let seen = self.seen.lock().unwrap();
         seen.iter().map(|(tag, _)| tag.clone()).collect()
     }
@@ -488,7 +490,7 @@ fn deletes_links_but_not_what_they_point_to() {
     assert!(outside.join("kept").exists());
 }
 
-fn golden(method: &str, name: &str) -> String {
+pub(super) fn golden(method: &str, name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/golden")
         .join(method)
@@ -497,7 +499,7 @@ fn golden(method: &str, name: &str) -> String {
 }
 
 /// Node's cases in `rust/fixtures/golden/<method>` and its answers.
-fn recorded(method: &str) -> Vec<(Value, Value)> {
+pub(super) fn recorded(method: &str) -> Vec<(Value, Value)> {
     let cases: Vec<Value> = serde_json::from_str(&golden(method, "cases.json")).unwrap();
     let answers: Vec<Value> = golden(method, "node.ndjson")
         .lines()
@@ -541,7 +543,7 @@ async fn searches_like_node_in_the_recorded_cases() {
     }
 }
 
-fn files_in(root: &Path) -> std::collections::BTreeMap<String, String> {
+pub(super) fn files_in(root: &Path) -> std::collections::BTreeMap<String, String> {
     let mut files = std::collections::BTreeMap::new();
     let mut folders = vec![root.to_owned()];
     while let Some(folder) = folders.pop() {

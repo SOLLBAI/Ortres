@@ -24,6 +24,7 @@ import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
+import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
@@ -50,6 +51,11 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "vcsWriteRelease",
   "acpRegistryUninstallLeaseRenew",
   "acpRegistryUninstallLeaseRelease",
+  "acpRegistryPrepareLeaseRenew",
+  "acpRegistryPrepareLeaseRelease",
+  // They wait for nothing, and a user is waiting for them to stop a server.
+  "previewServerState",
+  "previewCommandStop",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -274,6 +280,7 @@ export const layer = Layer.effectDiscard(
     OrtresdProjectClones.makeHandlers,
     OrtresdWorkspaceEntries.makeHandlers,
     OrtresdLocalEngines.makeHandlers,
+    OrtresdPortDiscovery.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),

@@ -12,6 +12,7 @@ import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
 
 const makeCatalog = () => {
   const permit = Semaphore.makeUnsafe(1);
+  const reserved: Array<string> = [];
   const layer = Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
     searchHost: ({ reloadIndex }) =>
       Effect.succeed({
@@ -23,8 +24,18 @@ const makeCatalog = () => {
       agentId === "referenced"
         ? Effect.succeedNone
         : permit.withPermit(Effect.asSome(remove(agentId))),
+    whileInstalling: (agentId, install, installedBinary) =>
+      permit.withPermit(
+        install.pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (installedBinary()) reserved.push(agentId);
+            }),
+          ),
+        ),
+      ),
   });
-  return { layer, prepare: permit.withPermit(Effect.succeed("prepared")) };
+  return { layer, reserved, prepare: permit.withPermit(Effect.succeed("prepared")) };
 };
 
 const registered = (catalog: Layer.Layer<AcpRegistrySupport.AcpRegistryCatalog>) =>
@@ -72,6 +83,44 @@ it.effect("refuses a lease on an agent in use, and one not renewed lapses", () =
     yield* TestClock.adjust(OrtresdWriteLeases.LEASE_TTL);
     assert.isFalse(yield* handlers.acpRegistryUninstallLeaseRenew({ leaseId: "b" }));
     assert.strictEqual(yield* catalog.prepare, "prepared");
+  }).pipe(Effect.provide(registered(catalog.layer)));
+});
+
+it.effect(
+  "a prepare lease holds the install permit and reserves only a binary it installed",
+  () => {
+    const catalog = makeCatalog();
+    return Effect.gen(function* () {
+      const handlers = yield* OrtresdAcpRegistry.makeHandlers;
+      yield* handlers.acpRegistryPrepareLease({ leaseId: "a", agentId: "referenced" });
+      const prepare = yield* Effect.forkChild(catalog.prepare);
+      yield* Effect.yieldNow;
+      assert.isUndefined(prepare.pollUnsafe());
+      assert.isTrue(yield* handlers.acpRegistryPrepareLeaseRenew({ leaseId: "a" }));
+      yield* handlers.acpRegistryPrepareLeaseRelease({ leaseId: "a" });
+      assert.strictEqual(yield* Fiber.join(prepare), "prepared");
+      assert.deepStrictEqual(catalog.reserved, []);
+
+      yield* handlers.acpRegistryPrepareLease({ leaseId: "b", agentId: "free" });
+      yield* handlers.acpRegistryPrepareLeaseRelease({ leaseId: "b", preparedAgentId: "free" });
+      assert.deepStrictEqual(catalog.reserved, ["free"]);
+    }).pipe(Effect.provide(registered(catalog.layer)));
+  },
+);
+
+it.effect("a prepare lease ortresd stops renewing lapses without a reservation", () => {
+  const catalog = makeCatalog();
+  return Effect.gen(function* () {
+    const handlers = yield* OrtresdAcpRegistry.makeHandlers;
+    yield* handlers.acpRegistryPrepareLease({ leaseId: "a", agentId: "free" });
+    yield* TestClock.adjust(OrtresdWriteLeases.LEASE_TTL);
+    assert.isFalse(yield* handlers.acpRegistryPrepareLeaseRenew({ leaseId: "a" }));
+    assert.strictEqual(yield* catalog.prepare, "prepared");
+
+    yield* handlers.acpRegistryPrepareLeaseRelease({ leaseId: "a", preparedAgentId: "free" });
+    yield* handlers.acpRegistryPrepareLease({ leaseId: "b", agentId: "free" });
+    yield* handlers.acpRegistryPrepareLeaseRelease({ leaseId: "b" });
+    assert.deepStrictEqual(catalog.reserved, []);
   }).pipe(Effect.provide(registered(catalog.layer)));
 });
 

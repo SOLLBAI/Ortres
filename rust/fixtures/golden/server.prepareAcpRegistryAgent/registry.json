@@ -1,0 +1,12 @@
+{
+  "version": "1.0.0",
+  "agents": [
+    { "id": "raw", "name": "Raw", "version": "1.2.3+build.4", "description": "Raw binary", "distribution": { "binary": { "windows-x86_64": { "archive": "https://registry.test/agent.exe", "cmd": "./bin/agent.exe", "sha256": "D4F0BC5A29DE06B510F9AA428F1EEDBA926012B591FEF7A518E776A7C9BD1824" } } } },
+    { "id": "wrong-checksum", "name": "Wrong checksum", "version": "1.0.0", "description": "x", "distribution": { "binary": { "windows-x86_64": { "archive": "https://registry.test/agent.exe", "cmd": "agent.exe", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" } } } },
+    { "id": "missing-archive", "name": "Missing archive", "version": "1.0.0", "description": "x", "distribution": { "binary": { "windows-x86_64": { "archive": "https://registry.test/missing.exe", "cmd": "agent.exe" } } } },
+    { "id": "unsafe-command", "name": "Unsafe command", "version": "1.0.0", "description": "x", "distribution": { "binary": { "windows-x86_64": { "archive": "https://registry.test/agent.exe", "cmd": "../agent.exe" } } } },
+    { "id": "other-platform", "name": "Other platform", "version": "1.0.0", "description": "x", "distribution": { "binary": { "linux-x86_64": { "archive": "https://registry.test/agent", "cmd": "agent" } } } },
+    { "id": "no-npm", "name": "No npm", "version": "1.0.0", "description": "x", "distribution": { "npx": { "package": "@example/acp@1.2.3" } } },
+    { "id": "no-uv", "name": "No uv", "version": "1.0.0", "description": "x", "distribution": { "uvx": { "package": "example-acp==1.2.3" } } }
+  ]
+}

@@ -18,9 +18,17 @@ import {
   ProviderAdapterV2Event,
 } from "@ortres/provider-core/server/ProviderAdapter";
 import {
+  AuthSessionId,
+  BackgroundActivityProfile,
+  BackgroundPolicySnapshot,
+  BackgroundScope,
+  ClientActivityReportInput,
+  HostPowerSnapshot,
+  RpcClientId,
   AcpRegistryAcceptUrlAuthInput,
   AcpRegistryProbeModel,
   AcpRegistryUrlAuthAction,
+  DiscoveredLocalServer,
   MessageId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Notification,
@@ -54,6 +62,8 @@ import {
   ProjectId,
   OrchestrationV2DomainEventJson,
   OrchestrationV2StoredEvent,
+  PreviewStopLocalServerError,
+  PreviewStopLocalServerInput,
   ThreadId,
   TaskAssignmentInput,
   TaskClaimInput,
@@ -86,6 +96,7 @@ import {
 } from "@ortres/contracts";
 
 import { environmentRefreshes, readRepairedEnvironment } from "../os-jank.ts";
+import { OrtresdResourceRpcs } from "./OrtresdResourceRpcs.ts";
 
 /** `GitRemoteStatusDetails` (apps/server/src/vcs/GitVcsDriver.ts), in its key order. */
 export const GitRemoteStatusDetails = Schema.Struct({
@@ -501,6 +512,41 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     success: TaskDeleteResult,
     error: TaskError,
   }),
+  // The one background policy, which ortresd holds: see OrtresdBackgroundPolicy.ts.
+  Rpc.make("internal.background.configure", {
+    payload: {
+      hostPower: HostPowerSnapshot,
+      settings: Schema.Struct({
+        profile: BackgroundActivityProfile,
+        pauseWhenHostLocked: Schema.Boolean,
+        pauseWhenHostLowPower: Schema.Boolean,
+        pauseWhenClientLowPower: Schema.Boolean,
+        pauseWhenOnBattery: Schema.Boolean,
+      }),
+    },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.background.report", {
+    payload: {
+      sessionId: AuthSessionId,
+      rpcClientId: RpcClientId,
+      input: ClientActivityReportInput,
+    },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.background.removeClient", {
+    payload: { sessionId: AuthSessionId, rpcClientId: RpcClientId },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.background.snapshot", {
+    payload: {},
+    success: BackgroundPolicySnapshot,
+  }),
+  // Whether scope work may run, or opportunistic work without a scope.
+  Rpc.make("internal.background.shouldRun", {
+    payload: { scope: Schema.optionalKey(BackgroundScope) },
+    success: Schema.Boolean,
+  }),
   // The local engines, which run under ortresd: see OrtresdLocalEngines.ts.
   Rpc.make("internal.localEngines.list", {
     payload: LocalEnginesListInput,
@@ -532,6 +578,39 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     success: LocalEngineGetLogsResult,
     error: LocalEngineError,
   }),
+  // The scanner of local servers, which runs in ortresd: see OrtresdPortDiscovery.ts.
+  Rpc.make("internal.previewPorts.register", {
+    payload: {
+      terminals: Schema.Array(
+        Schema.Struct({
+          threadId: Schema.String,
+          terminalId: Schema.String,
+          processIds: Schema.Array(Schema.Int),
+        }),
+      ),
+      runningAgents: Schema.Int,
+      endedAgents: Schema.Int,
+    },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.previewPorts.scan", {
+    payload: { configuredUrls: Schema.Array(Schema.String) },
+    success: Schema.Array(DiscoveredLocalServer),
+  }),
+  Rpc.make("internal.previewPorts.retain", { success: Schema.Null, stream: true }),
+  Rpc.make("internal.previewPorts.subscribe", {
+    payload: {
+      configuredUrls: Schema.Array(Schema.String),
+      initialSnapshot: Schema.Array(DiscoveredLocalServer),
+    },
+    success: Schema.Array(DiscoveredLocalServer),
+    stream: true,
+  }),
+  Rpc.make("internal.previewPorts.stop", {
+    payload: PreviewStopLocalServerInput,
+    success: Schema.Null,
+    error: PreviewStopLocalServerError,
+  }),
   Rpc.make("internal.teamWorkspace.save", {
     payload: { ...TeamWorkspaceSaveInput.fields, checkWorkflow: Schema.Boolean },
     success: TeamWorkspaceSaveResult,
@@ -552,7 +631,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     success: TeamWorkspaceMoveTeamResult,
     error: TeamWorkspaceError,
   }),
-).merge(OrtresdAcpRegistryRpcs) {}
+).merge(OrtresdAcpRegistryRpcs, OrtresdResourceRpcs) {}
 
 /** Node's 30 s git timeout plus a margin: ortresd answers by then or never will. */
 const READ_TIMEOUT = Duration.seconds(35);

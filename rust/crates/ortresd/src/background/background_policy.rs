@@ -2,7 +2,9 @@
 
 //! Port of `apps/server/src/background/BackgroundPolicy.ts`.
 //!
-//! `ServerSettingsService.getSettings` comes in as a closure: the service is not ported.
+//! The settings come in as a closure, already resolved: Node sends them (`live_policy`).
+
+pub mod live_policy;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -11,10 +13,10 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use indexmap::IndexMap;
 use ortres_shared::background_activity_settings::{
-    BackgroundActivityProfile, ResolvedBackgroundActivitySettings, ServerSettings,
-    get_background_activity_preset_settings, resolve_server_background_activity_settings,
+    BackgroundActivityProfile, ResolvedBackgroundActivitySettings,
+    get_background_activity_preset_settings,
 };
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tokio::task::JoinSet;
 
 use crate::background::host_power_monitor::{HostPowerMonitor, HostPowerSnapshot};
@@ -85,9 +87,23 @@ pub struct ClientActivityReportInput {
     #[serde(default)]
     pub low_power_mode: Option<BackgroundBooleanState>,
     pub scopes: Vec<BackgroundScope>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "number")]
     pub ttl_ms: Option<f64>,
     pub observed_at: String,
+}
+
+/// `Schema.Number`, whose JSON writes what JSON numbers cannot be as text.
+fn number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match (&value, value.as_str()) {
+        (_, Some("Infinity")) => Ok(f64::INFINITY),
+        (_, Some("-Infinity")) => Ok(f64::NEG_INFINITY),
+        (_, Some("NaN")) => Ok(f64::NAN),
+        (value, _) => value
+            .as_f64()
+            .ok_or_else(|| serde::de::Error::custom("Expected number")),
+    }
+    .map(Some)
 }
 
 fn iso<S: Serializer>(millis: &i64, serializer: S) -> Result<S::Ok, S::Error> {
@@ -288,8 +304,12 @@ fn compute_snapshot(
     }
 }
 
-/// `ServerSettingsService.getSettings`; `None` is a failed read.
-pub type GetSettings = Arc<dyn Fn() -> BoxFuture<'static, Option<ServerSettings>> + Send + Sync>;
+/// `resolveServerBackgroundActivitySettings` of the settings; `None` is a failed read.
+pub type GetSettings =
+    Arc<dyn Fn() -> BoxFuture<'static, Option<ResolvedBackgroundActivitySettings>> + Send + Sync>;
+
+/// "May I poll now?", asked before every scheduled poll.
+pub type ShouldRunOpportunisticWork = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
 
 /// The clock, in Unix milliseconds.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -348,10 +368,9 @@ pub fn layer(
 
 impl BackgroundPolicy {
     async fn background_activity_settings(&self) -> ResolvedBackgroundActivitySettings {
-        match (self.get_settings)().await {
-            Some(settings) => resolve_server_background_activity_settings(&settings),
-            None => get_background_activity_preset_settings(BackgroundActivityProfile::Balanced),
-        }
+        (self.get_settings)().await.unwrap_or_else(|| {
+            get_background_activity_preset_settings(BackgroundActivityProfile::Balanced)
+        })
     }
 
     pub async fn snapshot(&self) -> BackgroundPolicySnapshot {
@@ -422,7 +441,8 @@ mod tests {
     use ortres_shared::background_activity_settings::{
         BackgroundActivityOverrides, BackgroundActivityProfileSelection,
         BackgroundActivitySettings, DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
-        DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
+        DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL, ServerSettings,
+        resolve_server_background_activity_settings,
     };
     use pretty_assertions::assert_eq;
 
@@ -486,7 +506,10 @@ mod tests {
         };
         make(
             Arc::new(host_power_monitor::make(Some(host_power))),
-            Arc::new(move || async move { Some(settings) }.boxed()),
+            Arc::new(move || {
+                let settings = resolve_server_background_activity_settings(&settings);
+                async move { Some(settings) }.boxed()
+            }),
             Arc::new(|| TEST_NOW),
         )
     }

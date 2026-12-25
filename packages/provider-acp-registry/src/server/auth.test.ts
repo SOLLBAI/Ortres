@@ -57,6 +57,7 @@ const catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"] = {
   uninstallManagedBinary: () => Effect.die("unused"),
   searchHost: () => Effect.die("unused"),
   whileUninstallable: () => Effect.die("unused"),
+  whileInstalling: () => Effect.die("unused"),
 };
 
 const makeHarness = (

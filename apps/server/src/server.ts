@@ -32,7 +32,6 @@ import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 import * as ServerConfig from "./config.ts";
@@ -106,7 +105,6 @@ import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
-import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as M3PluginHost from "./m3PluginRoute.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -171,9 +169,12 @@ import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdAcpRegistry from "./ortresd/OrtresdAcpRegistry.ts";
 import * as OrtresdAcpSessions from "./ortresd/OrtresdAcpSessions.ts";
+import * as OrtresdBackgroundPolicy from "./ortresd/OrtresdBackgroundPolicy.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
+import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./ortresd/OrtresdProjectClones.ts";
+import * as OrtresdResourceMonitor from "./ortresd/OrtresdResourceMonitor.ts";
 import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
 import * as OrtresdNodeRequests from "./ortresd/OrtresdNodeRequests.ts";
@@ -244,10 +245,8 @@ import * as HostResources from "./resourceMonitor/HostResources.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as DesktopHostChannel from "./resourceMonitor/DesktopHostChannel.ts";
-import * as NativeMonitorClient from "./resourceMonitor/NativeMonitorClient.ts";
 import * as ResourceAttribution from "./resourceMonitor/ResourceAttribution.ts";
 import * as ResourceMonitorBinary from "./resourceMonitor/ResourceMonitorBinary.ts";
-import * as ResourceMonitor from "./resourceMonitor/ResourceMonitor.ts";
 import * as AntigravityUsage from "./provider/Drivers/AntigravityUsage.ts";
 import { MuseUsageHome } from "@ortres/provider-muse/server";
 import * as CursorAccountReader from "@ortres/provider-cursor/server/CursorAccountReader";
@@ -324,15 +323,13 @@ const layerServerSettings = ServerSettings.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerConfig),
 );
 
-const layerNativeMonitor = NativeMonitorClient.layer.pipe(
-  Layer.provide(ResourceMonitorBinary.layer),
-);
 const layerDesktopHostChannel = DesktopHostChannel.layer.pipe(
   Layer.provideMerge(layerServerSettings),
 );
 
-const layerResourceMonitor = ResourceMonitor.layer.pipe(
-  Layer.provideMerge(layerNativeMonitor),
+// `ResourceMonitor` and `NativeMonitorClient`: one sampler, ortresd's when it started this server.
+const layerResourceMonitor = OrtresdResourceMonitor.layer.pipe(
+  Layer.provide(ResourceMonitorBinary.layer),
   Layer.provideMerge(layerDesktopHostChannel),
 );
 
@@ -341,7 +338,7 @@ const layerHostPowerMonitor = HostPowerMonitor.layer.pipe(Layer.provide(layerDes
 // A fresh receiver layer would open a second reader on the desktop host channel fd.
 const layerDesktopAppUpdate = DesktopAppUpdate.layer.pipe(Layer.provide(layerDesktopHostChannel));
 
-const layerBackground = BackgroundPolicy.layer.pipe(
+const layerBackground = OrtresdBackgroundPolicy.layer.pipe(
   Layer.provide(layerHostPowerMonitor),
   Layer.provideMerge(layerServerSettings),
 );
@@ -643,6 +640,8 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(OrtresdAcpRegistry.layer),
   // Empty until `OrtresdLocalEngines.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdLocalEngines.layer),
+  // Empty until `OrtresdPortDiscovery.layerPortDiscovery` fills it.
+  Layer.provideMerge(OrtresdPortDiscovery.layer),
   // Empty until `OrtresdProjectClones.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdProjectClones.layer),
   Layer.provideMerge(
@@ -660,7 +659,8 @@ const layerVcs = Layer.empty.pipe(
 
 const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcsDriverRegistry));
 
-const layerPortScanner = PortScanner.layer.pipe(
+const layerPortScanner = OrtresdPortDiscovery.layerPortDiscovery.pipe(
+  Layer.provide(OrtresdPortDiscovery.layer),
   Layer.provide(ProcessRunner.layer),
   Layer.provide(layerBackground),
 );
@@ -670,7 +670,7 @@ const layerTerminal = TerminalManager.layer(
 ).pipe(
   Layer.provide(layerPtyAdapter),
   Layer.provide(layerPortScanner),
-  Layer.provide(layerNativeMonitor),
+  Layer.provide(layerResourceMonitor),
 );
 
 const layerPreview = Layer.empty.pipe(

@@ -9,6 +9,7 @@ use futures::future::{BoxFuture, FutureExt as _};
 use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::resource_monitor::model::ResourceMonitorProcess;
 use crate::resource_monitor::resource_monitor::{
     ResourceMonitor, ResourceMonitorRefreshFailed, ResourceMonitorSnapshot,
 };
@@ -140,6 +141,22 @@ fn can_signal_category(category: &str) -> bool {
     matches!(category, "server-child" | "provider-root" | "terminal-root")
 }
 
+/// Whether the chain of parents from `parent` reaches `root`.
+fn descends_from(processes: &[ResourceMonitorProcess], parent: i64, root: i64) -> bool {
+    let mut visited = std::collections::HashSet::new();
+    let mut current = parent;
+    while visited.insert(current) {
+        if current == root {
+            return true;
+        }
+        let Some(entry) = processes.iter().find(|entry| entry.identity.pid == current) else {
+            return false;
+        };
+        current = entry.ppid;
+    }
+    false
+}
+
 /// The parts of `ResourceMonitor` diagnostics reads.
 pub trait DiagnosticsMonitor: Send + Sync {
     fn latest(&self) -> ResourceMonitorSnapshot;
@@ -222,13 +239,24 @@ async fn process_kill(pid: u64, signal: ServerProcessSignal) -> Result<(), Strin
 /// `ProcessDiagnostics`.
 pub struct ProcessDiagnostics {
     monitor: Arc<dyn DiagnosticsMonitor>,
+    /// Node's `process.pid`: the only tree whose processes may be signalled.
+    server_pid: u32,
     kill: Kill,
 }
 
 /// `make`.
 pub fn make(monitor: Arc<dyn DiagnosticsMonitor>) -> ProcessDiagnostics {
+    make_for_server(monitor, std::process::id())
+}
+
+/// `make` for a server that is another process.
+pub fn make_for_server(
+    monitor: Arc<dyn DiagnosticsMonitor>,
+    server_pid: u32,
+) -> ProcessDiagnostics {
     ProcessDiagnostics {
         monitor,
+        server_pid,
         kill: Arc::new(|pid, signal| process_kill(pid, signal).boxed()),
     }
 }
@@ -268,7 +296,7 @@ impl ProcessDiagnostics {
             })
             .collect();
         ServerProcessDiagnosticsResult {
-            server_pid: std::process::id(),
+            server_pid: self.server_pid,
             read_at: crate::iso::format(snapshot.read_at_ms as f64).unwrap_or_default(),
             process_count: processes.len(),
             total_rss_bytes: processes.iter().map(|entry| entry.rss_bytes).sum(),
@@ -296,7 +324,8 @@ impl ProcessDiagnostics {
             signaled: false,
             message: Some(message),
         };
-        if pid == u64::from(std::process::id()) {
+        // Neither the server nor, when ortresd started it, ortresd itself.
+        if pid == u64::from(self.server_pid) || pid == u64::from(std::process::id()) {
             return refused("Refusing to signal the Ortres server process.".to_owned());
         }
         let Ok(current) = self.monitor.refresh().await else {
@@ -313,6 +342,16 @@ impl ProcessDiagnostics {
             ));
         };
         if !can_signal_category(&selected.category) {
+            return refused(format!(
+                "Process {pid} is not a signalable T3 backend descendant."
+            ));
+        }
+        // Narrower than the category: a second sampled tree must never widen what may be signalled.
+        if !descends_from(
+            &current.processes,
+            selected.ppid,
+            i64::from(self.server_pid),
+        ) {
             return refused(format!(
                 "Process {pid} is not a signalable T3 backend descendant."
             ));
@@ -571,7 +610,14 @@ mod tests {
             let outcome = outcome.clone();
             async { outcome }.boxed()
         });
-        (ProcessDiagnostics { monitor, kill }, sent)
+        (
+            ProcessDiagnostics {
+                monitor,
+                server_pid: server_pid(),
+                kill,
+            },
+            sent,
+        )
     }
 
     fn sent(signals: &Signals) -> usize {
@@ -803,5 +849,56 @@ mod tests {
             }
         );
         assert!(!child.wait().await.unwrap().success());
+    }
+
+    struct Fixed(ResourceMonitorSnapshot);
+
+    impl DiagnosticsMonitor for Fixed {
+        fn latest(&self) -> ResourceMonitorSnapshot {
+            self.0.clone()
+        }
+
+        fn refresh(
+            &self,
+        ) -> BoxFuture<'_, Result<ResourceMonitorSnapshot, ResourceMonitorRefreshFailed>> {
+            async { Ok(self.0.clone()) }.boxed()
+        }
+    }
+
+    // A sampled process outside the server's tree, however it is labelled.
+    #[tokio::test]
+    async fn refuses_a_server_child_that_does_not_descend_from_the_server() {
+        let stranger = server_pid() + 40;
+        let sample = snapshot(&[process(child_pid(), server_pid(), "agent", "codex")]);
+        let mut listed = monitor(sample, Vec::new(), None).await.latest();
+        listed.processes = monitor(
+            snapshot(&[process(child_pid(), server_pid(), "agent", "codex")]),
+            Vec::new(),
+            None,
+        )
+        .await
+        .refresh()
+        .await
+        .unwrap()
+        .processes;
+        listed.processes[0].ppid = i64::from(stranger);
+        let (diagnostics, signals) = recording(Arc::new(Fixed(listed)), Ok(()));
+
+        let result = diagnostics
+            .signal(input(child_pid(), ServerProcessSignal::Sigkill))
+            .await;
+
+        assert_eq!(
+            result,
+            refused(
+                child_pid(),
+                ServerProcessSignal::Sigkill,
+                &format!(
+                    "Process {} is not a signalable T3 backend descendant.",
+                    child_pid()
+                ),
+            )
+        );
+        assert_eq!(sent(&signals), 0);
     }
 }

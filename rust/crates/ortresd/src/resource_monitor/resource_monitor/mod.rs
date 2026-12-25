@@ -38,6 +38,9 @@ use crate::resource_monitor::resource_monitor_history::{
 };
 use crate::subscribe_before_snapshot::{SnapshotSubscription, subscribe_before_snapshot};
 
+pub mod bridge;
+pub mod methods;
+
 type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
 /// `ResourceMonitorRefreshFailed`.
@@ -310,6 +313,8 @@ struct Inner {
     attribution: Arc<dyn AttributionSnapshots>,
     /// The clock, in Unix milliseconds.
     now_ms: Clock,
+    /// The process whose tree is the server: Node's `process.pid`.
+    server_pid: i64,
     mutex: Semaphore,
     changes: broadcast::Sender<ResourceMonitorSnapshot>,
     state: Mutex<MonitorState>,
@@ -366,6 +371,24 @@ pub async fn make(
     attribution: Arc<dyn AttributionSnapshots>,
     now_ms: Clock,
 ) -> ResourceMonitor {
+    make_for_server(
+        native_client,
+        desktop_receiver,
+        attribution,
+        now_ms,
+        server_pid(),
+    )
+    .await
+}
+
+/// `make` for a server that is another process.
+pub async fn make_for_server(
+    native_client: Arc<dyn NativeMonitorClient>,
+    desktop_receiver: Arc<dyn DesktopReceiver>,
+    attribution: Arc<dyn AttributionSnapshots>,
+    now_ms: Clock,
+    server_pid: i64,
+) -> ResourceMonitor {
     let initial_read_at = now_ms();
     let (initial_native_health, mut native_health_changes) = native_client.subscribe_health();
     let (initial_desktop_health, mut desktop_health_changes) = desktop_receiver.subscribe_health();
@@ -381,7 +404,7 @@ pub async fn make(
     }
     let initial_attribution = attribution.snapshot().await;
     let initial_merge = merge_processes(MergeProcessesInput {
-        server_pid: server_pid(),
+        server_pid,
         sidecar_pid: hello_pid(&initial_native_health),
         fallback_sampled_at_ms: initial_read_at,
         native_snapshot: None,
@@ -412,6 +435,7 @@ pub async fn make(
         desktop_receiver,
         attribution,
         now_ms,
+        server_pid,
         mutex: Semaphore::new(1),
         changes: broadcast::Sender::new(8),
         state: Mutex::new(MonitorState {
@@ -528,7 +552,7 @@ impl Inner {
             .filter_map(|(pid, start)| Some((*pid, (*start)?)))
             .collect();
         let merged = merge_processes(MergeProcessesInput {
-            server_pid: server_pid(),
+            server_pid: self.server_pid,
             sidecar_pid: hello_pid(&native_health),
             fallback_sampled_at_ms: state.latest.read_at_ms,
             native_snapshot: native_snapshot.clone(),
@@ -727,7 +751,7 @@ impl ResourceMonitor {
                 window_ms,
                 bucket_ms,
                 sample_interval_ms: native_health.sample_interval_ms,
-                server_pid: server_pid(),
+                server_pid: inner.server_pid,
                 sidecar_pid: hello_pid(&native_health),
                 desktop_snapshot: state.desktop_snapshot.clone(),
                 snapshots: history.unwrap_or_default(),

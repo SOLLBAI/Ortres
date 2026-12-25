@@ -50,6 +50,8 @@ pub struct AppState {
     pub source_control_rpc: Option<crate::source_control::source_control_rpc::SourceControlRpc>,
     pub device_credentials: Arc<crate::device_eas_account::DeviceCredentials>,
     pub device_test_host: Arc<crate::device_test_host::DeviceTestHost>,
+    /// The one background policy, which Node asks too.
+    pub background: Arc<crate::background::background_policy::live_policy::LivePolicy>,
 }
 
 pub async fn handle(

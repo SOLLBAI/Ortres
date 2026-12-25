@@ -26,6 +26,7 @@ import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
+import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
@@ -414,6 +415,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdUsagePlan.layer,
             OrtresdWorkflowCheck.layer,
             OrtresdLocalEngines.layer,
+            OrtresdPortDiscovery.layer,
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
             Layer.succeed(OrtresdInternal.OrtresdInternal, fake.client),
           ),

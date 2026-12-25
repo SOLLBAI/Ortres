@@ -10,9 +10,7 @@ use std::time::Duration;
 use futures::future::{BoxFuture, FutureExt as _, join_all};
 use futures::stream::{self, BoxStream, StreamExt as _};
 use ortres_provider::provider_core::server_snapshot_probe::{Sleep, timeout_option};
-use ortres_shared::background_activity_settings::{
-    DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL, resolve_server_background_activity_settings,
-};
+use ortres_shared::background_activity_settings::DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL;
 use ortres_shared::js_text::js_trim;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -643,10 +641,7 @@ pub fn make(services: InferenceServerRegistryServices) -> Arc<dyn InferenceServe
     let should_run_scope_work = services.should_run_scope_work;
     fibers.spawn(async move {
         let interval = async || match get_settings().await {
-            Some(settings) => {
-                resolve_server_background_activity_settings(&settings)
-                    .provider_health_refresh_interval
-            }
+            Some(settings) => settings.provider_health_refresh_interval,
             None => DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
         };
         loop {
