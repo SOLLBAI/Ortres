@@ -23,6 +23,8 @@
 //! `isHostSetupError`, `ServerBrowserDownloadsCleanupError`, `ServerBrowserLaunchError`,
 //! `ServerBrowserViewerOutput`, `ServerBrowserViewer`, `ProfileReporter`, `ServerBrowser`.
 
+pub mod resolve_navigation_url;
+
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
