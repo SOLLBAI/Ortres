@@ -10,7 +10,7 @@ use crate::device::device_host::DeviceHostError;
 use crate::device::ssh_device_host::SshDeviceHostConfig;
 
 /// `Schema.Defect` for an error kept as JSON: its name, message and cause.
-fn defect(error: &Value) -> Value {
+pub(super) fn defect(error: &Value) -> Value {
     let Some(message) = text(error, "message") else {
         return error.clone();
     };

@@ -52,7 +52,7 @@ pub struct DeviceToolchainInstallError {
 impl DeviceToolchainInstallError {
     pub fn message(&self) -> String {
         if self.reason.as_deref() == Some("npm_not_found") {
-            return "Device support needs npm, which is not on the Ortres server's PATH. Install npm (it comes from Node.js from nodejs.org), restart Ortres, then retry.".to_string();
+            return "Device support needs npm, which is not on the Ortres server's PATH. Install npm (it comes with Node.js from nodejs.org), restart Ortres, then retry.".to_string();
         }
         let suffix = match self.exit_code {
             Some(exit_code) => format!(" (exit code {exit_code})"),

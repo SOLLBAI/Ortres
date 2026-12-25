@@ -23,7 +23,11 @@ use super::ssh_device_host::{
     SshDeviceHostConfig, is_ssh_connect_error, is_ssh_windows_host_error,
 };
 
+mod closing;
+mod errors;
+pub mod make;
 pub mod probe_errors;
+mod ready;
 
 pub const DEVICE_HUB_ROUTE_PREFIX: &str = "/api/device-hub";
 
@@ -346,14 +350,24 @@ pub type InstallTool =
 /// `ServerSettingsService.getSettings`: the decoded settings, or the `ServerSettingsError`.
 pub type GetSettings = Arc<dyn Fn() -> BoxFuture<'static, Result<Value, Value>> + Send + Sync>;
 
+/// `ServerSettingsService.updateSettings`: takes the patch.
+pub type UpdateSettings = Arc<dyn Fn(Value) -> BoxFuture<'static, Result<(), Value>> + Send + Sync>;
+
+/// `easAccount` or `simlockIdentity`, which only the live service has.
+pub type CheckAccount =
+    Arc<dyn Fn(Value) -> BoxFuture<'static, Result<Value, Value>> + Send + Sync>;
+
 /// What `makeWithHosts` takes. An absent `test_host` or `configure_agent` always fails.
 pub struct MakeWithHostsInput {
     pub get_settings: GetSettings,
+    pub update_settings: UpdateSettings,
     pub hosts: Hosts,
     pub test_host: Option<TestHost>,
     pub configure_agent: Option<ConfigureAgent>,
     pub install_tool: Option<InstallTool>,
     pub launchers: Option<Arc<dyn AgentDeviceLaunchers>>,
+    pub eas_account: Option<CheckAccount>,
+    pub simlock_identity: Option<CheckAccount>,
 }
 
 /// What `readDeviceSettings` returns.
@@ -367,6 +381,7 @@ struct DeviceSettings {
 /// The variables of `makeWithHosts` that its operations share.
 pub struct MakeWithHosts {
     get_settings: GetSettings,
+    update_settings: UpdateSettings,
     hosts: Hosts,
     test_host: TestHost,
     configure_agent: ConfigureAgent,
@@ -382,6 +397,10 @@ pub struct MakeWithHosts {
     /// Launchers on a session the host leases to every thread; the host ends it, not a retiring
     /// thread.
     host_session_launchers: Mutex<HashSet<String>>,
+    /// Why the last listing of a host was incomplete, by host.
+    discovery_details: Mutex<HashMap<String, String>>,
+    eas_account: Option<CheckAccount>,
+    simlock_identity: Option<CheckAccount>,
 }
 
 async fn read_device_settings(get_settings: &GetSettings) -> Result<DeviceSettings, DeviceError> {
@@ -446,6 +465,7 @@ pub async fn make_with_hosts(input: MakeWithHostsInput) -> Result<MakeWithHosts,
     });
     Ok(MakeWithHosts {
         get_settings: input.get_settings,
+        update_settings: input.update_settings,
         hosts: input.hosts,
         test_host,
         configure_agent,
@@ -458,9 +478,21 @@ pub async fn make_with_hosts(input: MakeWithHostsInput) -> Result<MakeWithHosts,
         launcher_lock: tokio::sync::Mutex::default(),
         bound_launchers: Mutex::default(),
         host_session_launchers: Mutex::default(),
+        discovery_details: Mutex::default(),
+        eas_account: input.eas_account,
+        simlock_identity: input.simlock_identity,
     })
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod make_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod service_tests;
+#[cfg(test)]
 #[path = "start_tests.rs"]
 mod start_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod test_hosts;

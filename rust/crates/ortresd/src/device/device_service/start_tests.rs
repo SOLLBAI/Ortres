@@ -6,6 +6,7 @@ use pretty_assertions::assert_eq;
 
 use super::super::device_toolchain::DeviceToolchainInstallError;
 use super::super::ssh_device_host::{SshConnectError, SshConnectReason, SshWindowsHostError};
+use super::test_hosts::in_time;
 use super::*;
 
 const HOST: &str = "local";
@@ -181,97 +182,109 @@ fn input(settings: Result<Value, Value>) -> MakeWithHostsInput {
     let hosts = ["mac-mini", "local"].map(|id| (id.to_owned(), listed_host(id)));
     MakeWithHostsInput {
         get_settings: Arc::new(move || ready(settings.clone()).boxed()),
+        update_settings: Arc::new(|_| unused()),
         hosts: Arc::new(Mutex::new(hosts.into_iter().collect())),
         test_host: None,
         configure_agent: None,
         install_tool: None,
         launchers: None,
+        eas_account: None,
+        simlock_identity: None,
     }
 }
 
 #[tokio::test]
 async fn starts_with_every_host_and_the_saved_consent() {
-    for (enabled, status) in [(true, "idle"), (false, "disabled")] {
-        let service = make_with_hosts(input(Ok(json!({
-            "enableDeviceSupport": enabled,
-            "enableAgentDeviceAccess": enabled,
-            "deviceOnboardingCompleted": true,
-        }))))
-        .await
-        .unwrap();
-        assert_eq!(
-            service.state_ref.lock().unwrap().state,
-            json!({
-                "supportsHostRetry": true,
-                "supportsToolUpdate": false,
-                "supportsToolInspection": true,
-                "supportsEasHosts": true,
-                "supportsSimlockHosts": true,
-                "hosts": [
-                    { "id": "mac-mini", "kind": "local" },
-                    { "id": "local", "kind": "local" },
-                ],
-                "hostStatus": status,
-                "hostStatuses": {},
-                "devices": [],
-                "sessions": [],
-                "onboardingCompleted": true,
-                "agentAccessEnabled": enabled,
-                "hubBasePath": "/api/device-hub",
-                "revision": 0,
-            })
-        );
-        let published = service.published_hosts.lock().unwrap();
-        assert_eq!(published.keys().collect::<Vec<_>>(), ["mac-mini", "local"]);
-    }
+    in_time(async {
+        for (enabled, status) in [(true, "idle"), (false, "disabled")] {
+            let service = make_with_hosts(input(Ok(json!({
+                "enableDeviceSupport": enabled,
+                "enableAgentDeviceAccess": enabled,
+                "deviceOnboardingCompleted": true,
+            }))))
+            .await
+            .unwrap();
+            assert_eq!(
+                service.state_ref.lock().unwrap().state,
+                json!({
+                    "supportsHostRetry": true,
+                    "supportsToolUpdate": false,
+                    "supportsToolInspection": true,
+                    "supportsEasHosts": true,
+                    "supportsSimlockHosts": true,
+                    "hosts": [
+                        { "id": "mac-mini", "kind": "local" },
+                        { "id": "local", "kind": "local" },
+                    ],
+                    "hostStatus": status,
+                    "hostStatuses": {},
+                    "devices": [],
+                    "sessions": [],
+                    "onboardingCompleted": true,
+                    "agentAccessEnabled": enabled,
+                    "hubBasePath": "/api/device-hub",
+                    "revision": 0,
+                })
+            );
+            let published = service.published_hosts.lock().unwrap();
+            assert_eq!(published.keys().collect::<Vec<_>>(), ["mac-mini", "local"]);
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn fails_when_the_settings_cannot_be_read() {
-    let cause = json!({ "_tag": "ServerSettingsError" });
-    let failed = make_with_hosts(input(Err(cause.clone()))).await;
-    let error = failed.err().unwrap();
-    assert_eq!(
-        error.downcast_ref::<DeviceError>().unwrap().0,
-        json!({
-            "_tag": "DeviceOperationError",
-            "operation": "settings",
-            "reason": "settings_failed",
-            "cause": cause,
-        })
-    );
+    in_time(async {
+        let cause = json!({ "_tag": "ServerSettingsError" });
+        let failed = make_with_hosts(input(Err(cause.clone()))).await;
+        let error = failed.err().unwrap();
+        assert_eq!(
+            error.downcast_ref::<DeviceError>().unwrap().0,
+            json!({
+                "_tag": "DeviceOperationError",
+                "operation": "settings",
+                "reason": "settings_failed",
+                "cause": cause,
+            })
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn probing_and_agent_configuration_fail_unless_given() {
-    let service = make_with_hosts(input(Ok(json!({})))).await.unwrap();
-    let config = SshDeviceHostConfig {
-        id: "mac-mini".to_owned(),
-        label: "Mac Mini".to_owned(),
-        target: "mac".to_owned(),
-        identity_file: None,
-        port: None,
-    };
-    assert_eq!(
-        (service.test_host)(config).await,
-        Err(DeviceError(json!({
-            "_tag": "DeviceHostUnavailableError",
-            "hostId": "mac-mini",
-            "hostLabel": "Mac Mini",
-            "reason": "SSH probing is unavailable in this device service.",
-        })))
-    );
-    let endpoint = ConfiguredAgentEndpoint {
-        base_url: "http://agent.test".to_owned(),
-        token: "test".to_owned(),
-        state_dir: None,
-    };
-    assert_eq!(
-        (service.configure_agent)("mac-mini".to_owned(), endpoint, None).await,
-        Err(DeviceError(json!({
-            "_tag": "DeviceHostUnavailableError",
-            "hostId": "mac-mini",
-            "reason": "Agent configuration is unavailable in this device service.",
-        })))
-    );
+    in_time(async {
+        let service = make_with_hosts(input(Ok(json!({})))).await.unwrap();
+        let config = SshDeviceHostConfig {
+            id: "mac-mini".to_owned(),
+            label: "Mac Mini".to_owned(),
+            target: "mac".to_owned(),
+            identity_file: None,
+            port: None,
+        };
+        assert_eq!(
+            (service.test_host)(config).await,
+            Err(DeviceError(json!({
+                "_tag": "DeviceHostUnavailableError",
+                "hostId": "mac-mini",
+                "hostLabel": "Mac Mini",
+                "reason": "SSH probing is unavailable in this device service.",
+            })))
+        );
+        let endpoint = ConfiguredAgentEndpoint {
+            base_url: "http://agent.test".to_owned(),
+            token: "test".to_owned(),
+            state_dir: None,
+        };
+        assert_eq!(
+            (service.configure_agent)("mac-mini".to_owned(), endpoint, None).await,
+            Err(DeviceError(json!({
+                "_tag": "DeviceHostUnavailableError",
+                "hostId": "mac-mini",
+                "reason": "Agent configuration is unavailable in this device service.",
+            })))
+        );
+    })
+    .await;
 }

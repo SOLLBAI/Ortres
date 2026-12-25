@@ -43,6 +43,12 @@ impl DeviceTestHost {
             local_addresses: Arc::new(ortres_shared::host_process::interface_addresses),
         }
     }
+
+    pub(crate) async fn addresses(&self) -> HashSet<String> {
+        let addresses = Arc::clone(&self.local_addresses);
+        let addresses = tokio::task::spawn_blocking(move || addresses()).await;
+        addresses.unwrap_or_default().into_iter().collect()
+    }
 }
 
 /// `SshDeviceHostConfig`, when `payload` decodes to itself.
@@ -81,16 +87,12 @@ pub fn is_valid_input(payload: &Value) -> bool {
     parse_input(payload).is_some()
 }
 
-async fn is_this_machine(
-    host: &DeviceTestHost,
+/// `isLocalSshDeviceHost` with the real `ssh -G` and DNS lookup.
+pub(crate) async fn is_this_machine(
+    ssh: &SshServices,
+    addresses: &HashSet<String>,
     config: &SshDeviceHostConfig,
-) -> Result<bool, Failure> {
-    let addresses = Arc::clone(&host.local_addresses);
-    let addresses = tokio::task::spawn_blocking(move || addresses()).await;
-    let addresses: HashSet<String> = addresses.unwrap_or_default().into_iter().collect();
-    if addresses.is_empty() {
-        return Err(hand_back_because(HandBack::Unsupported));
-    }
+) -> bool {
     let ssh_config = || async {
         let mut pre_host_args = vec!["-G".to_owned()];
         pre_host_args.extend(identity_args(config));
@@ -99,22 +101,22 @@ async fn is_this_machine(
             timeout_ms: Some(5_000),
             ..RunSshCommandOptions::default()
         };
-        let spawn = spawn_command(&host.ssh.spawner);
-        let platform = &host.ssh.platform;
-        let result = run_ssh_command(&spawn, platform, &target_for(config), &options).await;
+        let spawn = spawn_command(&ssh.spawner);
+        let result = run_ssh_command(&spawn, &ssh.platform, &target_for(config), &options).await;
         result.ok().map(|result| result.stdout)
     };
     let lookup = |hostname: String| async move {
         let found = tokio::net::lookup_host((hostname.as_str(), 0)).await.ok()?;
         Some(found.map(|address| address.ip().to_string()).collect())
     };
-    Ok(is_local_ssh_device_host(ssh_config, lookup, &addresses).await)
+    is_local_ssh_device_host(ssh_config, lookup, addresses).await
 }
 
 /// Connects to an SSH device host and returns its `DeviceHostSummary`.
 pub async fn test_host(host: &DeviceTestHost, payload: &Value) -> Result<Value, Failure> {
     let config = parse_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
-    if is_this_machine(host, &config).await? {
+    let addresses = host.addresses().await;
+    if addresses.is_empty() || is_this_machine(&host.ssh, &addresses, &config).await {
         return Err(hand_back_because(HandBack::Unsupported));
     }
     probe(&host.ssh, &config, None).await.map_err(|error| {

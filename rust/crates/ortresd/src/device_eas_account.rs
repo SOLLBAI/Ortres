@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::device::expo_api::{
-    BoxError, HttpClientFn, HttpClientRequest, HttpClientResponse, make_expo_api,
+    BoxError, ExpoCredential, HttpClientFn, HttpClientRequest, HttpClientResponse, make_expo_api,
     resolve_expo_credential,
 };
 use crate::methods::{HandBack, hand_back_because, is_untrimmed};
@@ -172,6 +172,26 @@ fn failed(reason: impl Into<String>) -> Failure {
     Failure::Fail(json!({ "_tag": "DeviceEasAccountError", "reason": reason }))
 }
 
+/// The account behind `credential`, or the reason it could not be read. Only a category for what
+/// Expo answered reaches the browser, never Expo's text.
+pub async fn check_account(
+    http: HttpClientFn,
+    credential: ExpoCredential,
+) -> Result<Value, String> {
+    let source = credential.source.as_str();
+    let viewer = make_expo_api(http, credential).viewer().await;
+    let viewer = viewer.map_err(|error| match error.status {
+        Some(status @ (401 | 403)) => format!("Expo rejected the credential (HTTP {status})."),
+        _ if error.rejected == Some(true) => "Expo refused the account check.".to_owned(),
+        _ => "Could not complete the Expo account check.".to_owned(),
+    })?;
+    let apps = viewer.apps.iter();
+    let apps: Vec<Value> = apps
+        .map(|app| json!({ "id": app.id, "fullName": app.full_name }))
+        .collect();
+    Ok(json!({ "signedInAs": viewer.name, "credentialSource": source, "apps": apps }))
+}
+
 /// Who an Expo credential signs in as and which Expo projects it can run sessions under.
 pub async fn eas_account(
     credentials: &DeviceCredentials,
@@ -188,30 +208,15 @@ pub async fn eas_account(
     };
     let credential = resolve_expo_credential(&token, &credentials.environment, &credentials.home)
         .map_err(|error| failed(error.to_string()))?;
-    let source = credential.source.as_str();
     let (http, unanswered) = credentials.watched_http();
-    let viewer = match make_expo_api(http, credential).viewer().await {
-        Ok(viewer) => viewer,
-        Err(_) if unanswered.load(Ordering::SeqCst) => {
-            return Err(hand_back_because(HandBack::Io));
+    let account = check_account(http, credential).await;
+    account.map_err(|reason| {
+        if unanswered.load(Ordering::SeqCst) {
+            hand_back_because(HandBack::Io)
+        } else {
+            failed(reason)
         }
-        // Only a category for what Expo answered reaches the browser, never Expo's text.
-        Err(error) => {
-            return Err(failed(match error.status {
-                Some(status @ (401 | 403)) => {
-                    format!("Expo rejected the credential (HTTP {status}).")
-                }
-                _ if error.rejected == Some(true) => "Expo refused the account check.".to_owned(),
-                _ => "Could not complete the Expo account check.".to_owned(),
-            }));
-        }
-    };
-    let apps: Vec<Value> = viewer
-        .apps
-        .iter()
-        .map(|app| json!({ "id": app.id, "fullName": app.full_name }))
-        .collect();
-    Ok(json!({ "signedInAs": viewer.name, "credentialSource": source, "apps": apps }))
+    })
 }
 
 #[cfg(test)]
