@@ -963,3 +963,22 @@ async fn grows_the_search_free_fallback_until_it_fills_the_filtered_page() {
     assert_eq!(firsts, vec![json!(3), json!(6)]);
     assert!(!batch.truncated);
 }
+
+// GitHubPullRequestApi.test.ts:2164
+#[tokio::test]
+async fn escapes_a_backslash_before_a_quote_in_a_listed_search() {
+    let github = harness(fallback(Vec::new()));
+    let input = ListPullRequestsInput {
+        query: Some("a\\\" is:merged".to_string()),
+        ..list_input()
+    };
+    github
+        .api
+        .list_pull_requests(&context(), &input)
+        .await
+        .unwrap();
+    assert_eq!(
+        searches(&github)[0],
+        "is:pr is:open \"a\\\\\\\" is:merged\" sort:updated-desc repo:acme/web"
+    );
+}

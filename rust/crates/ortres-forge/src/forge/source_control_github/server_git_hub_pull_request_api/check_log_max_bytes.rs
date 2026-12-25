@@ -721,6 +721,7 @@ impl GitHubPullRequestApi {
                     operation: "getRoutingIdentity",
                     allow_reserve: true,
                 };
+                let graph_ql = target.graph_ql();
                 let answer: Value = self
                     .call(
                         &pinned,
@@ -729,9 +730,18 @@ impl GitHubPullRequestApi {
                         json!({}),
                     )
                     .await
-                    .map_err(|error| match error {
-                        GitHubGraphQlError::Api(error) => error.into(),
-                        GitHubGraphQlError::Client(_) => unavailable(),
+                    .map_err(|error| {
+                        // GitHub's own refusal stays one; only the rest hides the account.
+                        let error = match error {
+                            GitHubGraphQlError::Client(error) => {
+                                from_client_error(&graph_ql, error)
+                            }
+                            error @ GitHubGraphQlError::Api(_) => error,
+                        };
+                        match error {
+                            GitHubGraphQlError::Api(error) => error.into(),
+                            GitHubGraphQlError::Client(_) => unavailable(),
+                        }
                     })?;
                 let viewer = &answer["viewer"];
                 routing_identity(viewer.get("databaseId"), viewer.get("login"))

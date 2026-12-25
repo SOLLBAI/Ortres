@@ -24,6 +24,9 @@ use crate::forge::source_control_github::server_git_hub_request_policy::{
 use crate::forge::source_control_github::server_git_hub_rest::{
     GitHubRest, HttpClient, HttpRequest, HttpResponse,
 };
+use crate::forge::source_control_github::server_github_stack_actions::{
+    Clock, StackActionServices, make_runner,
+};
 use crate::server_source_control_host::SourceControlProcessOutput;
 
 /// `Date.parse("2026-10-05T12:00:00.000Z")`.
@@ -229,11 +232,35 @@ fn recorded(request: HttpRequest) -> Call {
 }
 
 pub fn harness(respond: impl Fn(&Call) -> Answer + Send + Sync + 'static) -> Harness {
+    build(respond, |_| Box::pin(async {}), false)
+}
+
+/// `harness` with the real `runGitHubStackAction`, so its requests are recorded too.
+pub fn harness_with_stack_actions(
+    respond: impl Fn(&Call) -> Answer + Send + Sync + 'static,
+) -> Harness {
+    build(respond, |_| Box::pin(async {}), true)
+}
+
+/// `harness` that answers a request only once `hold` lets it.
+pub fn harness_held(
+    respond: impl Fn(&Call) -> Answer + Send + Sync + 'static,
+    hold: impl Fn(&Call) -> BoxFuture<'static, ()> + Send + Sync + 'static,
+) -> Harness {
+    build(respond, hold, false)
+}
+
+fn build(
+    respond: impl Fn(&Call) -> Answer + Send + Sync + 'static,
+    hold: impl Fn(&Call) -> BoxFuture<'static, ()> + Send + Sync + 'static,
+    real_stack_actions: bool,
+) -> Harness {
     let calls: Arc<Mutex<Vec<Call>>> = Arc::default();
     let log = Arc::clone(&calls);
     let http: HttpClient = Arc::new(move |request| {
         let call = recorded(request);
         lock(&log).push(call.clone());
+        let held = hold(&call);
         let mut answer = respond(&call);
         // `mockHttp`: an empty mutation answer still carries the selected root field.
         if answer.body == b"{}" && call.query.starts_with("mutation ") {
@@ -250,6 +277,7 @@ pub fn harness(respond: impl Fn(&Call) -> Answer + Send + Sync + 'static) -> Har
         Box::pin(async move {
             // A real request is never answered on the first poll.
             tokio::task::yield_now().await;
+            held.await;
             Ok(response)
         })
     });
@@ -295,15 +323,27 @@ pub fn harness(respond: impl Fn(&Call) -> Answer + Send + Sync + 'static) -> Har
     let client = Arc::new(GitHubGraphQlClient::layer(Arc::clone(&http), policy));
     let stack_actions: Arc<Mutex<Vec<RunPullRequestActionInput>>> = Arc::default();
     let asked = Arc::clone(&stack_actions);
+    let app_access = Arc::new(GitHubAppAccess::make(Arc::clone(&rest), sign_in));
+    let run_git_hub_stack_action: StackActionRunner = if real_stack_actions {
+        make_runner(StackActionServices {
+            api: Arc::clone(&rest),
+            client: Arc::clone(&client),
+            app_access: Arc::clone(&app_access),
+            process: Arc::new(|_| Box::pin(async { Err(json!({ "message": "no git" })) })),
+            clock: Clock::system(),
+        })
+    } else {
+        Arc::new(move |_, input| {
+            lock(&asked).push(input);
+            Box::pin(async { Ok(()) })
+        })
+    };
     let api = Arc::new(GitHubPullRequestApi::make(GitHubPullRequestApiServices {
-        app_access: Arc::new(GitHubAppAccess::make(Arc::clone(&rest), sign_in)),
+        app_access,
         api: rest,
         client,
         http_client: http,
-        run_git_hub_stack_action: Arc::new(move |_, input| {
-            lock(&asked).push(input);
-            Box::pin(async { Ok(()) })
-        }),
+        run_git_hub_stack_action,
     }));
     Harness {
         api,

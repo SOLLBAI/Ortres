@@ -97,16 +97,20 @@ async fn reads_only_a_missing_stacks_preview_as_not_stacked() {
         .get_pull_request_stack(&context(), &pull_request(), false)
         .await;
     assert_eq!(stack.unwrap(), None);
-    for code in [401, 503] {
+    for (code, tag) in [
+        (401, "GitHubApiAuthenticationError"),
+        (503, "GitHubApiResponseError"),
+    ] {
         let github = harness(move |_| status(code, "no"));
         let stack = github
             .api
             .get_pull_request_stack(&context(), &pull_request(), false)
             .await;
-        assert!(
-            matches!(stack, Err(GitHubPullRequestApiError::Api(_))),
-            "{code}"
-        );
+        let error = stack.unwrap_err();
+        assert_eq!(error.tag(), tag, "{code}");
+        if let GitHubPullRequestApiError::Api(GitHubApiError::Response(error)) = error {
+            assert_eq!(error.status, code);
+        }
     }
 }
 
@@ -875,7 +879,11 @@ async fn pages_an_oversized_patch_by_file_and_fails_an_oversized_files_page() {
         .get_pull_request_diff(&context(), &whole_diff())
         .await
         .unwrap_err();
-    assert_eq!(error.tag(), "GitHubApiResponseError");
+    // The refusal of the diff, not the oversized page, is what is reported.
+    let GitHubPullRequestApiError::Api(GitHubApiError::Response(error)) = error else {
+        panic!("expected the refusal, got {error:?}");
+    };
+    assert_eq!(error.status, 406);
 }
 
 fn refused_review_request() -> Value {
@@ -923,6 +931,7 @@ async fn does_not_retry_a_reviewer_refusal_beside_another_failure() {
             host: format!("github-{name}-{index}.test"),
             ..pull_request()
         };
+        let refusal = "Resource not accessible by integration (at repository.pullRequest.";
         let detail = github
             .api
             .get_pull_request_detail(&context(), &input(0))
@@ -940,6 +949,11 @@ async fn does_not_retry_a_reviewer_refusal_beside_another_failure() {
         for error in [detail, threads] {
             if let GitHubPullRequestApiError::Api(GitHubApiError::Response(error)) = error {
                 assert_eq!(error.status, code, "{name}");
+                let reported = error.github_errors.unwrap_or_default();
+                assert!(
+                    reported.iter().any(|message| message.starts_with(refusal)),
+                    "{name}: {reported:?}"
+                );
             }
         }
     }
