@@ -248,6 +248,8 @@ mod preview {
     pub mod preview_browser;
     #[path = "preview_browser_host.rs"]
     pub mod preview_browser_host;
+    #[path = "server_browser/mod.rs"]
+    pub mod server_browser;
     #[path = "server_browser_page/mod.rs"]
     pub mod server_browser_page;
     #[path = "session_control.rs"]
