@@ -232,6 +232,7 @@ mod project {
     pub mod project_enrichment_service;
     pub mod project_favicon_resolver;
     pub mod project_publish_git;
+    pub mod project_service;
     pub mod repository_identity;
     #[path = "t3_project_file_loader.rs"]
     pub mod t3_project_file_loader;
