@@ -43,7 +43,7 @@ it("hints without a tag and inserts a command for the tagged agent", async () =>
   await using screen = await render(
     <TeamChat
       members={[backend]}
-      leader={backend}
+      leader={null}
       messages={[]}
       onSendMessage={onSendMessage}
       onOpenTasks={() => {}}
@@ -85,7 +85,7 @@ it("refuses a second tagged agent with a visible reason", async () => {
   await using screen = await render(
     <TeamChat
       members={[backend, frontend]}
-      leader={backend}
+      leader={null}
       messages={[]}
       onSendMessage={() => {}}
       onOpenTasks={() => {}}
@@ -103,6 +103,45 @@ it("refuses a second tagged agent with a visible reason", async () => {
     .element(page.getByText("One agent per message. Remove @Backend first."))
     .toBeVisible();
   expect((composer.element() as HTMLTextAreaElement).value).toBe("@Backend @Fro");
+});
+
+it("offers no @member to the user while a lead takes the team's messages", async () => {
+  const lead = createAgent({ name: "Lead", providerInstanceId: "codex-local", model: "gpt-5" });
+  const backend = createAgent({ name: "Backend" });
+  const provider = {
+    instanceId: "codex-local",
+    driver: "codex",
+    enabled: true,
+    installed: true,
+    status: "ready",
+    skills: [],
+    slashCommands: [{ name: "review" }],
+  } as unknown as ServerProvider;
+  const onSendMessage = vi.fn();
+
+  await using screen = await render(
+    <TeamChat
+      members={[lead, backend]}
+      leader={lead}
+      messages={[]}
+      onSendMessage={onSendMessage}
+      onOpenTasks={() => {}}
+      onOpenAgent={() => {}}
+      providers={[provider]}
+      environmentId={environmentId}
+      gitCwd="/workspace"
+    />,
+  );
+
+  const composer = screen.getByRole("textbox", { name: "Message the team" });
+  await userEvent.type(composer, "/");
+  await expect.element(page.getByRole("option", { name: /\/review/ })).toBeVisible();
+  await userEvent.clear(composer);
+  await userEvent.type(composer, "@Back");
+  await expect.element(page.getByText("Plain messages go to Lead")).toBeVisible();
+  expect(page.getByRole("option", { name: /Backend/ }).query()).toBeNull();
+  await userEvent.keyboard("{Enter}");
+  expect(onSendMessage).toHaveBeenCalledWith("@Back", undefined);
 });
 
 it("renders an agent's markdown answer like the chat page", async () => {

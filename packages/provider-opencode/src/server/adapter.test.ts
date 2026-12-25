@@ -4265,6 +4265,74 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
+  it.effect.each(["starts", "never-starts"] as const)(
+    "keeps the turn going when Kilo goes idle before a queued steer that %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const nativeEvents = asyncEventStream();
+        const sessionID = `native-queued-${outcome}`;
+        const push = (type: string, properties: object = {}) =>
+          Effect.promise(() =>
+            nativeEvents.push({ type, properties: { sessionID, ...properties } }),
+          );
+        const promptIds: Array<string> = [];
+        const terminal = yield* Deferred.make<void>();
+        const harness = yield* makeOpenCodeRuntimeHarness(`queued-${outcome}`, sessionID, {
+          event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+          session: {
+            create: async () => ({ data: { id: sessionID, time: { created: 1, updated: 1 } } }),
+            get: async () => ({ data: { id: sessionID, time: { created: 1, updated: 1 } } }),
+            messages: async () => ({ data: [] }),
+            status: async () => ({ data: { [sessionID]: { type: "busy" } } }),
+            promptAsync: async (input: { messageID: string }) => {
+              promptIds.push(input.messageID);
+              return { data: true };
+            },
+            abort: async () => ({ data: true }),
+            children: async () => ({ data: [] }),
+          },
+        });
+        yield* harness.startTurn();
+        yield* push("message.updated", {
+          info: {
+            id: promptIds[0],
+            sessionID,
+            role: "user",
+            time: { created: DateTime.toEpochMillis(harness.now) },
+          },
+        });
+        yield* push("session.status", { status: { type: "busy" } });
+        yield* harness.awaitLatestTurn();
+        yield* harness.events.pipe(
+          Stream.tap((event) =>
+            event.type === "turn.terminal" ? Deferred.succeed(terminal, undefined) : Effect.void,
+          ),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        // The order Kilo 7.11 sends: idle comes while the user's new message still waits.
+        yield* push("session.queue.changed", { queued: ["msg-steer"] });
+        yield* push("session.status", { status: { type: "idle" } });
+        yield* push("session.idle");
+        yield* push("session.queue.changed", { queued: [] });
+        if (outcome === "starts") {
+          yield* push("session.status", { status: { type: "busy" } });
+          yield* TestClock.adjust("10 seconds");
+          assert.isFalse(yield* Deferred.isDone(terminal));
+          yield* push("session.idle");
+        } else {
+          assert.isFalse(yield* Deferred.isDone(terminal));
+          yield* TestClock.adjust("10 seconds");
+        }
+        yield* Deferred.await(terminal);
+        const settled = yield* harness.awaitLatestTurn((turn) => turn.completedAt !== null);
+        assert.equal(settled.status, "completed");
+      }).pipe(
+        Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
+        Effect.scoped,
+      ),
+  );
+
   it.effect.each([
     "during",
     "idle-during-status",

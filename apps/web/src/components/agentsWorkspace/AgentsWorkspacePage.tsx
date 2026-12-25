@@ -123,7 +123,7 @@ import { agentOwnedThreadIds } from "./agentSessions";
 import { environmentThreadShells } from "~/state/threads";
 import { scopeThreadRef } from "@ortres/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@ortres/contracts";
-import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
+import { routeUserMessage, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
 type MiddleTab = "chat" | "workflow" | "tasks";
 type MobilePane = "list" | "chat";
@@ -934,7 +934,7 @@ function AgentsWorkspaceLayout({
     if (readOnly) return;
     if (conversation === null) return;
     if (isGroup && activeGroup !== null) {
-      const route = routeMention(text, members, leader?.id ?? null, preferredAgentId ?? null);
+      const route = routeUserMessage(text, members, leader?.id ?? null, preferredAgentId ?? null);
       if (route.targetAgentId !== null) {
         // Waits the team's reply delay so several short messages go out as one request. The tag
         // that routed it is dropped: the chat shows who it went to.

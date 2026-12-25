@@ -430,7 +430,7 @@ export function TeamSessionPane({
                     <div className="flex items-center gap-2">
                       <EyeIcon className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1">
-                        {gt("Read-only. Message @{name} from the team chat.", { name: agent.name })}
+                        <T>Read-only. To give this member work, message the team chat.</T>
                       </span>
                       {running === undefined ? null : (
                         <Button

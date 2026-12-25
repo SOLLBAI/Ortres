@@ -214,6 +214,14 @@ export interface WorkspaceTask {
     /** Its place in To do, from 1; left out, the end of the queue. */
     readonly position?: number;
   };
+  /**
+   * Why its run ended without finishing it: the member marked it so (team_task_status), or wrote
+   * no answer at all. `working` rests in Working; the others need someone.
+   */
+  readonly unfinished?: {
+    readonly kind: "blocked" | "working" | "unanswered";
+    readonly note?: string;
+  };
   /** Its run was cancelled: the card rests in Working, stopped, until someone moves it. */
   readonly cancelled?: boolean;
   /** The card's own words, when `title` also carries the hand-off's message or earlier work. */
@@ -280,6 +288,8 @@ export interface WorkspaceTask {
     readonly review?: boolean;
     /** The manager sent it to a member next (team_queue_send). */
     readonly next?: boolean;
+    /** The user picked the member it goes to (Send now, or when adding the card). */
+    readonly sentByUser?: boolean;
   };
 }
 

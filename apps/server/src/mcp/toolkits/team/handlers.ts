@@ -4,7 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { findTeamMessageByRef, isCancelOnlyTask, teamSendTasks } from "@ortres/shared/teamWork";
+import { findTeamMessageByRef, isCancelOnlyTask, teamSendLineTasks } from "@ortres/shared/teamWork";
 
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
@@ -20,6 +20,7 @@ import {
   handoffRefusal,
   cancelRefusal,
   missingCardRefusal,
+  runningHandoffTask,
   moveRefusal,
   numberNewCards,
   returnRefusal,
@@ -371,7 +372,7 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
 
 // The team chat applies queue changes when the manager's turn ends, as it does hand-offs.
 const queued = (what: string) =>
-  `${what} when your turn ends. The team chat gives queued tasks to free members and brings their replies back to you.`;
+  `${what} when your turn ends. Cards in To do wait there until you hand them out with team_send \`tasks\`, or the user does.`;
 
 /** The same rule the web enforces: only the team's manager may change its queue. */
 const queueRefusal = Effect.fn("team.queueRefusal")(function* () {
@@ -617,7 +618,7 @@ const send = Effect.fn("team.send")(function* (input: {
   // `@name: what to do` lines hand out work, with the rest of the message as a shared brief.
   // Board cards by number go out like `@name: card #N` lines, the message as their brief.
   const tasks = [
-    ...teamSendTasks(input.message).tasks,
+    ...teamSendLineTasks(input.message, cardTasks).tasks,
     ...cardTasks.map((entry) => ({ to: entry.to, task: `card #${entry.card}: ${input.message}` })),
   ];
   if (tasks.length > 0) {
@@ -666,12 +667,24 @@ const taskReturn = Effect.fn("team.taskReturn")(function* (input: {
   );
   if (refusal !== null) return yield* invalid(refusal);
   const cards = input.cards.map((card) => `card #${card}`).join(", ");
-  const next =
-    (input.to ?? []).length === 0
-      ? "There they wait for you: hand them out with team_send `tasks` on a later turn."
-      : `From there the queue gives them to ${(input.to ?? []).join(" or ")} by itself; do not hand them out again.`;
+  const next = "There they wait for you: hand them out with team_send `tasks` on a later turn.";
   return {
     message: `${cards}: when your turn ends, anyone still running on them is stopped. A card stays in Working until its run has really ended, then goes to To do with the work so far${input.task === undefined ? "" : " and its new text"}. ${next}`,
+  };
+});
+
+const taskStatus = Effect.fn("team.taskStatus")(function* (input: {
+  readonly status: "done" | "blocked" | "working";
+  readonly note?: string | undefined;
+}) {
+  const { doc, memberId } = yield* loadTeam({});
+  if (runningHandoffTask(doc, memberId) === null) {
+    return yield* invalid(
+      "Nothing was marked: no team task is handed to you now. Just answer; your reply is posted to the team chat.",
+    );
+  }
+  return {
+    message: `Your card is marked ${input.status} when your turn ends. Now write your final answer.`,
   };
 });
 
@@ -734,6 +747,7 @@ const handlers = {
   team_send: McpToolAccess.actsAsCaller(send),
   team_cancel: McpToolAccess.actsAsCaller(cancel),
   team_task_return: McpToolAccess.actsAsCaller(taskReturn),
+  team_task_status: McpToolAccess.actsAsCaller(taskStatus),
   team_queue_add: McpToolAccess.actsAsCaller(queueAdd),
   team_queue_move: McpToolAccess.actsAsCaller(queueMove),
   team_queue_edit: McpToolAccess.actsAsCaller(

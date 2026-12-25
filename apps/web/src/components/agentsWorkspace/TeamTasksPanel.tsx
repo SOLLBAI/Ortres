@@ -48,7 +48,14 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { AgentAvatar } from "./WorkspaceChrome";
-import { isWaitingInQueue, orderWaiting, type QueueOp, type QueueWait } from "./taskQueue";
+import { TEAM_AUTO_HANDOUT } from "@ortres/shared/teamWork";
+import {
+  isWaitingInQueue,
+  orderWaiting,
+  type QueueOp,
+  type QueueWait,
+  waitsForHand,
+} from "./taskQueue";
 import {
   BOARD_COLUMN_LABEL,
   BOARD_COLUMNS,
@@ -58,7 +65,7 @@ import {
   taskStatusTone,
   type BoardColumn,
 } from "./teamTaskBoard";
-import type { BoardCard } from "./taskCards";
+import { type BoardCard, restsInWorking } from "./taskCards";
 import type { WorkspaceAgent, WorkspaceTask } from "./types";
 
 type Status = WorkspaceTask["status"];
@@ -155,7 +162,7 @@ export function TeamTasksPanel({
   const columnOf = (task: WorkspaceTask): BoardColumn => {
     const status = displayStatus(task, stoppedTaskIds);
     // A cancelled card rests in Working until someone moves it; it asks nothing of the user.
-    if (status === "stopped" && task.cancelled === true && task.returned !== true) return "working";
+    if (restsInWorking({ ...task, status })) return "working";
     if (status === "stopped" && task.returned !== true) return "needs-you";
     return cardOf(task)?.stage ?? boardColumn(status);
   };
@@ -219,7 +226,7 @@ export function TeamTasksPanel({
     const parent = card?.parent;
     const shownStatus = displayStatus(task, stoppedTaskIds);
     const place = column === "todo" ? waitingForTeam.indexOf(task) : -1;
-    const resting = task.status === "stopped" && task.cancelled === true && task.returned !== true;
+    const resting = restsInWorking(task);
     const Card = canEditQueue && place !== -1 ? SortableTaskCard : TaskCard;
     return (
       <Card
@@ -541,7 +548,9 @@ function TaskCard({
   const finished = shownStatus !== "running";
   const inlineActions = column === "needs-you";
   // Grey until someone is on it, pulsing while they work, then needs you, failed or done.
-  const cancelled = shownStatus === "stopped" && task.cancelled === true;
+  const cancelled =
+    shownStatus === "stopped" && (task.cancelled === true || task.unfinished?.kind === "working");
+  const unfinished = shownStatus === "stopped" ? task.unfinished : undefined;
   const tone = cancelled ? "idle" : taskStatusTone(shownStatus);
   // A card reads as the work it stands for, not as its latest step ("Review card #2").
   const { issue, rest } = splitIssueNumber(card?.title ?? task.title);
@@ -556,21 +565,28 @@ function TaskCard({
     onRemove !== undefined ||
     (!inlineActions && (send !== undefined || complete !== undefined || takeBack !== undefined));
   // The few words after the name: what the member holding the card is doing with it.
-  const statusWord = cancelled
-    ? task.status === "running"
-      ? gt("stopping")
-      : gt("stopped")
-    : tone === "running"
-      ? column === "checking"
-        ? gt("reviewing")
-        : gt("working")
-      : tone === "needs-you"
-        ? gt("stopped")
-        : tone === "failed"
-          ? gt("failed")
-          : tone === "done"
-            ? gt("done")
-            : null;
+  const statusWord =
+    unfinished !== undefined && task.cancelled !== true
+      ? unfinished.kind === "blocked"
+        ? gt("blocked")
+        : unfinished.kind === "working"
+          ? gt("not finished")
+          : gt("no answer")
+      : cancelled
+        ? task.status === "running"
+          ? gt("stopping")
+          : gt("stopped")
+        : tone === "running"
+          ? column === "checking"
+            ? gt("reviewing")
+            : gt("working")
+          : tone === "needs-you"
+            ? gt("stopped")
+            : tone === "failed"
+              ? gt("failed")
+              : tone === "done"
+                ? gt("done")
+                : null;
   const whoMayTake =
     waiting === undefined
       ? null
@@ -580,7 +596,7 @@ function TaskCard({
           ? gt("Anyone except {names}", {
               names: excludeNames.map((name) => `@${name}`).join(", "),
             })
-          : waiting.manual === true
+          : waiting !== undefined && waitsForHand({ queue: waiting })
             ? gt("Manager assigns")
             : gt("Any member");
   const waitText = waitingText(gt, wait);
@@ -640,6 +656,7 @@ function TaskCard({
       </p>
       <div className="mt-1 space-y-0.5 text-3xs text-muted-foreground empty:hidden">
         {waitText === null ? null : <p>{waitText}</p>}
+        {unfinished?.note === undefined ? null : <p className="line-clamp-2">{unfinished.note}</p>}
         {task.returning === undefined ? null : (
           <p>
             <T>Goes to To do once the run has stopped</T>
@@ -891,8 +908,7 @@ function QueueMenuItems({ task, queue }: { task: WorkspaceTask; queue: QueueEdit
   const pool = task.queue?.pool?.[0];
   const excluded = task.queue?.exclude?.[0];
   const whoValue =
-    pool ??
-    (excluded !== undefined ? `except:${excluded}` : task.queue?.manual === true ? "" : "any");
+    pool ?? (excluded !== undefined ? `except:${excluded}` : waitsForHand(task) ? "" : "any");
   // The member the card is for comes first, then whoever is free.
   const sendOrder = [...members].sort(
     (a, b) =>
@@ -961,12 +977,14 @@ function QueueMenuItems({ task, queue }: { task: WorkspaceTask; queue: QueueEdit
           >
             {[
               { value: "", label: gt("Manager assigns") },
-              { value: "any", label: gt("Any member") },
+              ...(TEAM_AUTO_HANDOUT ? [{ value: "any", label: gt("Any member") }] : []),
               ...members.map((member) => ({ value: member.id, label: `@${member.name}` })),
-              ...members.map((member) => ({
-                value: `except:${member.id}`,
-                label: gt("Anyone except @{name}", { name: member.name }),
-              })),
+              ...(TEAM_AUTO_HANDOUT
+                ? members.map((member) => ({
+                    value: `except:${member.id}`,
+                    label: gt("Anyone except @{name}", { name: member.name }),
+                  }))
+                : []),
             ].map((option) => (
               <MenuRadioItem key={option.value} value={option.value} closeOnClick>
                 <span className="flex-1 truncate">{option.label}</span>
@@ -1088,7 +1106,7 @@ function QueueAddForm({
           onChange={(event) => setMemberId(event.target.value)}
         >
           <option value="">{gt("Manager assigns")}</option>
-          <option value="any">{gt("Any member")}</option>
+          {TEAM_AUTO_HANDOUT ? <option value="any">{gt("Any member")}</option> : null}
           {members.map((option) => (
             <option key={option.id} value={option.id}>
               @{option.name}

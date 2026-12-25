@@ -33,7 +33,7 @@ const MAX_ON_DEMAND_BYTES = 256 * 1024;
  * them "t3-code.team_queue_add", "mcp__t3-code__team_queue_add" or "t3-code_team_queue_add".
  */
 const TEAM_COORDINATION_TOOL =
-  /(?:^|\.|__|_)team_(?:queue_(?:add|edit|remove|send|move)|handoff|send|cancel|task_return)$/i;
+  /(?:^|\.|__|_)team_(?:queue_(?:add|edit|remove|send|move)|handoff|send|cancel|task_(?:return|status))$/i;
 const TRUNCATION_MARKER = "\n… output truncated for transport";
 const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, "utf8");
 

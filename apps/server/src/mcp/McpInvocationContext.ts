@@ -14,6 +14,7 @@ import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { TEAM_AUTO_HANDOUT } from "@ortres/shared/teamWork";
 import { formatThreadLink, hostedThreadLink } from "@ortres/shared/threadLinks";
 
 const ALL_MCP_CAPABILITIES = [
@@ -230,6 +231,9 @@ export const hiddenOutsideTeams = (): boolean => {
     scope === undefined || (scope.thread !== undefined && scope.capabilities.has("team-member"))
   );
 };
+
+/** `hiddenOutsideTeams`, for tools that queue work for members: hidden while that is off. */
+export const hiddenWithoutAutoHandout = (): boolean => TEAM_AUTO_HANDOUT && hiddenOutsideTeams();
 
 /**
  * `hiddenFromOutsideClients`, and hidden from a team member: a team hands work to its members

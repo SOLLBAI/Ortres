@@ -3,9 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   cardReference,
   isCancelOnlyTask,
+  namesOtherWork,
   primaryIssueReference,
   sameCardWork,
   sameTeamWork,
+  teamSendLineTasks,
 } from "./teamWork.ts";
 
 describe("work on one board card", () => {
@@ -51,5 +53,42 @@ describe("isCancelOnlyTask", () => {
     expect(isCancelOnlyTask("Cancel the old job and start the new one")).toBe(false);
     expect(isCancelOnlyTask("Write the release notes")).toBe(false);
     expect(isCancelOnlyTask("")).toBe(false);
+  });
+});
+
+describe("a team_send that names a card twice", () => {
+  const message = "Follow the rules.\n@Kilo Code 2: card #148 port it\n@Kilo Code 3: card #149";
+
+  it("takes a line about the card given to that member as the card's message, not a second task", () => {
+    const { tasks, cardLines } = teamSendLineTasks(message, [
+      { card: 148, to: "Kilo Code 2" },
+      { card: 149, to: "@kilo code 3" },
+    ]);
+    expect(tasks).toEqual([]);
+    expect(cardLines.map((line) => line.to)).toEqual(["Kilo Code 2", "Kilo Code 3"]);
+  });
+
+  it("still counts a line with another card, or for another member, as its own task", () => {
+    const { tasks } = teamSendLineTasks(message, [{ card: 150, to: "Kilo Code 2" }]);
+    expect(tasks.map((line) => line.to)).toEqual(["Kilo Code 2", "Kilo Code 3"]);
+  });
+});
+
+describe("namesOtherWork", () => {
+  const card = {
+    title: "Port issue #2705 (triage). See GitHub issue #2705.\nAfter #2690.",
+    card: 19,
+  };
+
+  it("is true only when the message names an issue or card the task is not about", () => {
+    expect(namesOtherWork("Port issue #2690: textGeneration", card)).toBe(true);
+    expect(namesOtherWork("continue", card)).toBe(false);
+    expect(namesOtherWork("tiếp tục #2705 đi", card)).toBe(false);
+    expect(namesOtherWork("continue card #19", card)).toBe(false);
+    expect(namesOtherWork("see PR #3830 first", card)).toBe(false);
+  });
+
+  it("reads the whole text when the first line names only the card", () => {
+    expect(namesOtherWork("#2705", { title: "card #19: go\n\nFix #2705", card: 19 })).toBe(false);
   });
 });

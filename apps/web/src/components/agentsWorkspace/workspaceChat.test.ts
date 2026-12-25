@@ -11,6 +11,7 @@ import {
   mentionCandidates,
   pipelineState,
   routeMention,
+  routeUserMessage,
   teamLeader,
   teamSessions,
   teamStatus,
@@ -392,5 +393,20 @@ describe("shortModelLabel", () => {
   it("keeps only the last part of a routed model id", () => {
     expect(shortModelLabel("Tokenrouter/deepseek/deepseek-v4")).toBe("deepseek-v4");
     expect(shortModelLabel("Claude Sonnet 4.6")).toBe("Claude Sonnet 4.6");
+  });
+});
+
+describe("routeUserMessage", () => {
+  const dev = { id: "dev", name: "Dev" } as WorkspaceAgent;
+
+  it("sends the user's message to the lead, even when it names a member", () => {
+    expect(routeUserMessage("@Dev fix it", [dev], "lead")).toEqual({
+      targetAgentId: "lead",
+      mention: null,
+    });
+  });
+
+  it("still goes by @name in a team without a lead", () => {
+    expect(routeUserMessage("@Dev fix it", [dev], null).targetAgentId).toBe("dev");
   });
 });

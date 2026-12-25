@@ -439,6 +439,7 @@ describe("talking along workflow links", () => {
       groupId: "team",
       agentId: "lead",
       text: wake!.text,
+      hidden: true,
       requestId: "req-wake",
       at: AT,
       threadId: "t",

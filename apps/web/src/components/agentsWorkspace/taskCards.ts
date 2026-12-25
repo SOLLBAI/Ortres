@@ -132,6 +132,14 @@ export interface BoardCard {
   readonly children: ReadonlyArray<number>;
 }
 
+/** Stopped, but not for the user: cancelled by the manager, or marked still working by its member. */
+export const restsInWorking = (
+  task: Pick<WorkspaceTask, "status" | "cancelled" | "returned" | "unfinished">,
+): boolean =>
+  task.status === "stopped" &&
+  task.returned !== true &&
+  (task.cancelled === true || task.unfinished?.kind === "working");
+
 const waitingInQueue = (task: WorkspaceTask) =>
   task.queue !== undefined && task.status === "queued";
 
@@ -151,7 +159,7 @@ function taskCardStage(tasks: ReadonlyArray<WorkspaceTask>): {
     const last = tasks.at(-1);
     // Taken back (team_task_return): it waits in To do for someone to hand it out.
     if (last?.returned === true) return { stage: "todo" };
-    if (last?.status === "stopped" && last.cancelled === true) return { stage: "working" };
+    if (last !== undefined && restsInWorking(last)) return { stage: "working" };
     return { stage: last?.status === "completed" ? "done" : "needs-you" };
   }
   const open = tasks[openIndex]!;

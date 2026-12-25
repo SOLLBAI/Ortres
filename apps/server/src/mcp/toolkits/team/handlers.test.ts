@@ -615,6 +615,35 @@ describe("team MCP tools", () => {
     }),
   );
 
+  it.effect("team_send takes a line about a card in `tasks` as that card's message", () =>
+    Effect.gen(function* () {
+      const initial = doc();
+      const harness = yield* makeHarness({
+        ...initial,
+        tasks: [
+          {
+            id: "waits",
+            agentId: "m",
+            title: "Port it",
+            status: "queued" as const,
+            progress: 0,
+            startedAt: at,
+            finishedAt: null,
+            result: "",
+            card: 148,
+            queue: { groupId: "team-1", key: "waits" },
+          },
+        ],
+      });
+      expect(
+        yield* harness.call("team_send", {
+          message: "Go.\n@Worker: card #148 port it",
+          tasks: [{ card: 148, to: "Worker" }],
+        }),
+      ).not.toHaveProperty("code");
+    }),
+  );
+
   const takenByWorker = (): TeamDocument => ({
     ...doc(),
     tasks: [
