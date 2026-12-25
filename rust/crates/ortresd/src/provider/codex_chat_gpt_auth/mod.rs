@@ -20,8 +20,8 @@ use tokio::sync::Semaphore;
 
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::codex_chat_gpt_session_lock::{WithChatGptSessionLockError, with_chat_gpt_session_lock};
-use crate::provider::provider_credential_store::{self, ProviderCredentialStore};
 use crate::environment::server_environment::ServerEnvironmentIdentity;
+use crate::provider::provider_credential_store::{self, ProviderCredentialStore};
 
 const RESOURCE: &str = "https://api.openai.com/v1";
 const REQUIRED_SCOPE: &str = "chatgpt.tokens.use.direct";
