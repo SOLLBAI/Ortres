@@ -1,12 +1,8 @@
 #![allow(dead_code)]
 
-//! Port of `packages/provider-pi/src/server/status.ts` (766 lines).
-//! Slice 5 of #1432 (C8). Model/command discovery over the slice-3 RPC
-//! transport, version/status probing, unavailable-model guidance, initial
-//! snapshot, and version-advisory enrichment. Snapshot-builder helpers from
-//! `provider-core/snapshotProbe` are not merged yet, so they are carried
-//! locally as JSON builders (same pattern as slice 4); RPC and binary
-//! probing run over injected slices.
+//! Port of `packages/provider-pi/src/server/status.ts`: model and command discovery over RPC,
+//! version and status probing, unavailable-model guidance, the initial snapshot and the version
+//! advisory. RPC and binary probing run over injected functions.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -16,9 +12,11 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
+use crate::claude_result_failure::iso_from_epoch_ms;
 use crate::provider_core::server_compatibility::{
     BrokenVersionDetailInput, ProviderCompatibilityLookup, broken_version_detail,
 };
+use crate::provider_core::server_snapshot_probe::provider_models_from_settings;
 use crate::provider_pi::server_flavor::PiFlavor;
 use crate::provider_pi::settings::{CustomModelSetting, PiSettings};
 use crate::server_commands::{
@@ -29,12 +27,16 @@ use crate::server_mcp_injection::{
     BuildPiRpcLaunchInput, PiLaunchArgsResolution, build_pi_rpc_launch, resolve_pi_launch_args,
 };
 use crate::server_model_capabilities::{empty_pi_model_capabilities, pi_model_capabilities};
-use crate::server_rpc::{PiRpcConnection, PiRpcError, pi_record_field, pi_record_string};
+use crate::server_rpc::{
+    PiRpcConnection, PiRpcError, PiRpcSpawnOptions, ResolveSpawnCommandFn, host_platform,
+    make_pi_rpc_connection, pi_record_field, pi_record_string,
+};
+use crate::server_rpc::{PiRpcRequestError, PiRpcTimeoutError};
 
 const VERSION_PROBE_TIMEOUT_MS: u64 = 10_000;
 const PI_RPC_DISCOVERY_TIMEOUT_MS: u64 = 30_000;
-const PI_TEXT_GENERATION_DISCOVERY_TIMEOUT_MS: u64 = 5_000;
-pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+pub const PI_TEXT_GENERATION_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
+pub const DEFAULT_TIMEOUT_MS: u64 = 4_000;
 
 /// A failed response echoes Pi's own `command` field as the operation, so log only names we sent.
 pub const PI_LOGGED_RPC_OPERATIONS: &[&str] = &[
@@ -70,8 +72,7 @@ pub fn provider_probe_environment(
 }
 
 /// `parseGenericCliVersion` (`snapshotProbe` lines 191–195): first
-/// `\bv?(\d+\.\d+\.\d+)\b` match. Carried locally until the
-/// `provider-core/snapshotProbe` port merges (slice 1 carries the same helper).
+/// `\bv?(\d+\.\d+\.\d+)\b` match.
 pub fn parse_generic_cli_version(output: &str) -> Option<String> {
     let bytes = output.as_bytes();
     let mut index = 0usize;
@@ -80,7 +81,7 @@ pub fn parse_generic_cli_version(output: &str) -> Option<String> {
             index == 0 || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
         if at_boundary {
             let mut start = index;
-            if matches!(bytes.get(start), Some(b'v' | b'V')) {
+            if bytes.get(start) == Some(&b'v') {
                 start += 1;
             }
             if let Some(end) = match_semver_at(bytes, start) {
@@ -118,19 +119,22 @@ fn match_semver_at(bytes: &[u8], start: usize) -> Option<usize> {
 }
 
 /// `resolveProviderProbeTimeoutMs` (`snapshotProbe` lines 48–59): overrides
-/// only extend, capped at signed 32-bit. Carried locally (see above).
+/// only extend, capped at signed 32-bit.
 pub fn resolve_provider_probe_timeout_ms(
     provider: &str,
     default_timeout_ms: u64,
     environment: &HashMap<String, String>,
 ) -> u64 {
     let key = format!("ORTRES_{}_PROBE_TIMEOUT_MS", provider.to_uppercase());
+    // `Number(value)`, which also takes " 12000 " and "1.2e4".
     let parsed = environment
         .get(&key)
-        .and_then(|value| value.parse::<i64>().ok());
+        .and_then(|value| value.trim().parse::<f64>().ok());
     match parsed {
         Some(timeout_ms)
-            if timeout_ms > default_timeout_ms as i64 && timeout_ms <= 2_147_483_647 =>
+            if timeout_ms.fract() == 0.0
+                && timeout_ms > default_timeout_ms as f64
+                && timeout_ms <= 2_147_483_647.0 =>
         {
             timeout_ms as u64
         }
@@ -164,106 +168,6 @@ pub fn pi_default_model(flavor: &PiFlavor) -> Value {
     })
 }
 
-/// `providerModelsFromSettings` (`snapshotProbe` lines 205–267), JSON form:
-/// name overrides for built-ins, custom entries appended, aliases skipped.
-pub fn provider_models_from_settings(
-    built_in_models: &[Value],
-    custom_models: &[CustomModelSetting],
-) -> Vec<Value> {
-    // readCustomModelEntries normalization: bare strings are slugs with slug-as-name.
-    let entries: Vec<(String, String, Option<Value>)> = custom_models
-        .iter()
-        .map(|entry| match entry {
-            CustomModelSetting::Slug(slug) => (slug.clone(), slug.clone(), None),
-            CustomModelSetting::Entry(model) => (
-                model.slug.clone(),
-                model.name.clone().unwrap_or_else(|| model.slug.clone()),
-                model.capabilities.clone(),
-            ),
-        })
-        .collect();
-    if entries.is_empty() {
-        return built_in_models.to_vec();
-    }
-    let built_in_slugs: HashSet<&str> = built_in_models
-        .iter()
-        .filter_map(|model| model.get("slug").and_then(Value::as_str))
-        .collect();
-    let mut alias_to_slug: HashMap<String, String> = HashMap::new();
-    for model in built_in_models {
-        let Some(slug) = model.get("slug").and_then(Value::as_str) else {
-            continue;
-        };
-        if let Some(Value::Array(aliases)) = model.get("aliases") {
-            for alias in aliases.iter().filter_map(Value::as_str) {
-                if !built_in_slugs.contains(alias) && !alias_to_slug.contains_key(alias) {
-                    alias_to_slug.insert(alias.to_string(), slug.to_string());
-                }
-            }
-        }
-    }
-    let mut name_overrides: HashMap<String, String> = HashMap::new();
-    for (slug, name, _capabilities) in &entries {
-        if slug == name {
-            continue;
-        }
-        if built_in_slugs.contains(slug.as_str()) {
-            name_overrides.insert(slug.clone(), name.clone());
-            continue;
-        }
-        if let Some(successor) = alias_to_slug.get(slug)
-            && !name_overrides.contains_key(successor)
-        {
-            name_overrides.insert(successor.clone(), name.clone());
-        }
-    }
-    let mut resolved: Vec<Value> = built_in_models
-        .iter()
-        .map(|model| {
-            let slug = model.get("slug").and_then(Value::as_str).unwrap_or("");
-            match name_overrides.get(slug) {
-                Some(name) => {
-                    let mut next = model.clone();
-                    if let Value::Object(map) = &mut next {
-                        map.remove("shortName");
-                        map.insert("name".to_string(), json!(name));
-                    }
-                    next
-                }
-                None => model.clone(),
-            }
-        })
-        .collect();
-    let mut seen: HashSet<String> = resolved
-        .iter()
-        .filter_map(|model| {
-            model
-                .get("slug")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .collect();
-    for (slug, name, _capabilities) in &entries {
-        if seen.contains(slug) || alias_to_slug.contains_key(slug) {
-            continue;
-        }
-        seen.insert(slug.clone());
-        let mut model = json!({
-            "slug": slug,
-            "name": name,
-            "isCustom": true,
-        });
-        if let Some(object) = model.as_object_mut() {
-            object.insert(
-                "capabilities".to_string(),
-                serde_json::to_value(empty_pi_model_capabilities()).unwrap_or(Value::Null),
-            );
-        }
-        resolved.push(model);
-    }
-    resolved
-}
-
 /// `piModelsFromSettings` (lines 97–108).
 pub fn pi_models_from_settings(
     custom_models: &[CustomModelSetting],
@@ -272,7 +176,12 @@ pub fn pi_models_from_settings(
 ) -> Vec<Value> {
     let mut built_ins = vec![pi_default_model(flavor)];
     built_ins.extend(discovered.iter().cloned());
-    provider_models_from_settings(&built_ins, custom_models)
+    let custom_models: Vec<Value> = custom_models.iter().map(|entry| json!(entry)).collect();
+    provider_models_from_settings(
+        built_ins,
+        &custom_models,
+        &json!(empty_pi_model_capabilities()),
+    )
 }
 
 /// `buildServerProvider` (`snapshotProbe` lines 318–369), JSON form without
@@ -447,6 +356,17 @@ pub fn is_command_missing_error(error_text: &str) -> bool {
         || error_text.contains("NotFound")
 }
 
+/// The TypeScript `_tag` of a failed version command, which arrives here as its message.
+fn version_error_tag(error_text: &str) -> &'static str {
+    if error_text.starts_with("Provider command") && error_text.contains("was not found") {
+        "ProviderCommandNotFoundError"
+    } else if error_text.starts_with("Provider status check produced too much") {
+        "ProviderProbeOutputLimitError"
+    } else {
+        "PlatformError"
+    }
+}
+
 /// `runPiVersionCommand` (lines 398-416).
 pub async fn run_pi_version_command(
     spawn_and_collect: &SpawnAndCollectFn,
@@ -535,34 +455,10 @@ pub async fn describe_unavailable_pi_model(
 pub type NowIsoFn = Arc<dyn Fn() -> String + Send + Sync>;
 
 fn iso_now() -> String {
-    // Wall-clock seconds-precision ISO-8601 (the TS value is DateTime.formatIso).
-    let seconds = std::time::SystemTime::now()
+    let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or(0);
-    let days = (seconds / 86_400) as i64;
-    let secs_of_day = seconds % 86_400;
-    let (year, month, day) = civil_from_days(days);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        secs_of_day / 3600,
-        (secs_of_day % 3600) / 60,
-        secs_of_day % 60
-    )
-}
-
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    // Howard Hinnant's civil-from-days algorithm.
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if month <= 2 { y + 1 } else { y }, month as u32, day as u32)
+        .map_or(0, |elapsed| elapsed.as_millis() as i64);
+    iso_from_epoch_ms(millis)
 }
 
 /// `buildInitialPiProviderSnapshot` (lines 464-501).
@@ -672,6 +568,40 @@ pub fn discovery_launch(
     ))
 }
 
+/// `makePiDiscoveryConnection` (lines 151-184).
+pub fn make_discovery_connection(
+    resolve_spawn: ResolveSpawnCommandFn,
+) -> MakeDiscoveryConnectionFn {
+    Arc::new(
+        move |settings, environment, launch_args, cwd, text_generation_launch, gateway, flavor| {
+            let resolve_spawn = Arc::clone(&resolve_spawn);
+            Box::pin(async move {
+                let launch = discovery_launch(
+                    &launch_args,
+                    &environment,
+                    text_generation_launch,
+                    gateway.as_ref(),
+                );
+                let command = if settings.binary_path.is_empty() {
+                    flavor.binary_name.to_string()
+                } else {
+                    settings.binary_path
+                };
+                let options = PiRpcSpawnOptions {
+                    command,
+                    args: launch.args,
+                    cwd,
+                    env: launch.env,
+                };
+                let connection =
+                    make_pi_rpc_connection(&resolve_spawn, &options, host_platform()).await?;
+                connection.discard_events();
+                Ok(connection)
+            })
+        },
+    )
+}
+
 /// `readPiInventory` (lines 200-224) over a made connection.
 #[allow(clippy::too_many_arguments)]
 pub async fn read_pi_inventory(
@@ -683,7 +613,7 @@ pub async fn read_pi_inventory(
     cwd: Option<&str>,
     gateway: Option<PiBackgroundGateway>,
     flavor: &PiFlavor,
-) -> Result<(Value, Value, Option<Value>), PiRpcError> {
+) -> Result<(Value, Value, Option<Value>), PiRpcRequestError> {
     let connection = make_connection(
         settings.clone(),
         environment.clone(),
@@ -694,14 +624,21 @@ pub async fn read_pi_inventory(
         flavor.clone(),
     )
     .await?;
+    let inventory = inventory_of(&connection, timeout_ms).await;
+    connection.terminate().await;
+    inventory
+}
+
+async fn inventory_of(
+    connection: &PiRpcConnection,
+    timeout_ms: u64,
+) -> Result<(Value, Value, Option<Value>), PiRpcRequestError> {
     let state_data = connection
         .request(&json!({"type": "get_state"}), Some(timeout_ms))
-        .await
-        .map_err(rpc_request_error)?;
+        .await?;
     let models_data = connection
         .request(&json!({"type": "get_available_models"}), Some(timeout_ms))
-        .await
-        .map_err(rpc_request_error)?;
+        .await?;
     let commands_data = connection
         .request(&json!({"type": "get_commands"}), Some(timeout_ms))
         .await
@@ -709,14 +646,11 @@ pub async fn read_pi_inventory(
     Ok((state_data, models_data, commands_data))
 }
 
-fn rpc_request_error(error: crate::server_rpc::PiRpcRequestError) -> PiRpcError {
+/// The error's `_tag` and `operation`.
+fn error_tag(error: &PiRpcRequestError) -> (&'static str, &str) {
     match error {
-        crate::server_rpc::PiRpcRequestError::Rpc(error) => error,
-        crate::server_rpc::PiRpcRequestError::Timeout(timeout) => PiRpcError {
-            operation: timeout.operation,
-            detail: Some(format!("timed out after {}ms", timeout.timeout_ms)),
-            cause: None,
-        },
+        PiRpcRequestError::Rpc(error) => ("PiRpcError", &error.operation),
+        PiRpcRequestError::Timeout(error) => ("PiRpcTimeoutError", &error.operation),
     }
 }
 
@@ -729,7 +663,7 @@ pub async fn discover_text_generation_model_slugs(
     cwd: Option<&str>,
     gateway: Option<PiBackgroundGateway>,
     flavor: &PiFlavor,
-) -> Result<HashSet<String>, PiRpcError> {
+) -> Result<HashSet<String>, PiRpcRequestError> {
     let connection = make_connection(
         settings.clone(),
         environment.clone(),
@@ -742,9 +676,9 @@ pub async fn discover_text_generation_model_slugs(
     .await?;
     let models_data = connection
         .request(&json!({"type": "get_available_models"}), None)
-        .await
-        .map_err(rpc_request_error)?;
-    let models = parse_discovered_models(&models_data, &Value::Null)?;
+        .await;
+    connection.terminate().await;
+    let models = parse_discovered_models(&models_data?, &Value::Null)?;
     Ok(models
         .iter()
         .filter_map(|model| {
@@ -756,11 +690,12 @@ pub async fn discover_text_generation_model_slugs(
         .collect())
 }
 
-fn is_read_or_exit_error(error: &PiRpcError) -> bool {
-    error.operation == "read" || error.operation == "exit"
+fn is_read_or_exit_error(error: &PiRpcRequestError) -> bool {
+    matches!(error, PiRpcRequestError::Rpc(error) if error.operation == "read" || error.operation == "exit")
 }
 
 /// `discoverPiViaRpc` (lines 252-347).
+#[allow(clippy::too_many_arguments)]
 pub async fn discover_pi_via_rpc(
     make_connection: &MakeDiscoveryConnectionFn,
     settings: &PiSettings,
@@ -769,7 +704,8 @@ pub async fn discover_pi_via_rpc(
     cwd: Option<&str>,
     gateway_source: &Arc<dyn crate::server_gateway::PiGatewaySourceTrait>,
     flavor: &PiFlavor,
-) -> Result<PiDiscovery, PiRpcError> {
+    text_generation_timeout: Duration,
+) -> Result<PiDiscovery, PiRpcRequestError> {
     let timeout_ms = resolve_provider_probe_timeout_ms(
         flavor.driver_kind,
         PI_RPC_DISCOVERY_TIMEOUT_MS,
@@ -780,86 +716,68 @@ pub async fn discover_pi_via_rpc(
 
     // This optional probe must finish before the normal discovery deadline so
     // it cannot discard an otherwise usable catalog and authentication state.
-    let text_generation_slugs_future = {
-        let make_connection = Arc::clone(make_connection);
-        let settings = settings.clone();
-        let environment = environment.clone();
-        let launch_args = launch_args.to_vec();
-        let cwd = cwd.map(str::to_string);
-        let gateway = gateway.clone();
-        let flavor = flavor.clone();
-        async move {
-            let result = discover_text_generation_model_slugs(
-                &make_connection,
-                &settings,
-                &environment,
-                &launch_args,
-                cwd.as_deref(),
-                gateway,
-                &flavor,
-            )
-            .await;
-            match result {
-                Ok(slugs) => {
-                    if slugs.is_empty() {
-                        Some(HashSet::new())
-                    } else {
-                        Some(slugs)
-                    }
-                }
-                Err(error) if is_read_or_exit_error(&error) => Some(HashSet::new()),
-                Err(_) => None,
+    let text_generation_probe = async {
+        let listed = discover_text_generation_model_slugs(
+            make_connection,
+            settings,
+            environment,
+            launch_args,
+            cwd,
+            gateway.clone(),
+            flavor,
+        );
+        let slugs = match tokio::time::timeout(text_generation_timeout, listed).await {
+            Ok(Ok(slugs)) => Some(slugs),
+            // Pi exits before answering when launch args name a provider only an extension registers.
+            Ok(Err(error)) if is_read_or_exit_error(&error) => Some(HashSet::new()),
+            Ok(Err(_)) | Err(_) => None,
+        };
+        Ok::<_, PiRpcRequestError>(slugs)
+    };
+    let inventory = async {
+        let first = read_pi_inventory(
+            make_connection,
+            settings,
+            environment,
+            launch_args,
+            timeout_ms,
+            cwd,
+            gateway.clone(),
+            flavor,
+        )
+        .await;
+        let (state_data, models_data, commands_data) = match first {
+            // Pi's RPC mode reads stdin only after session_start, so a startup dialog can never
+            // be answered and Pi exits. Retry declining project trust unless the user chose one.
+            Err(error)
+                if is_read_or_exit_error(&error)
+                    && !launch_args
+                        .iter()
+                        .any(|arg| PI_PROJECT_TRUST_ARGUMENTS.contains(&arg.as_str())) =>
+            {
+                let mut retry_args = launch_args.to_vec();
+                retry_args.push("--no-approve".to_string());
+                read_pi_inventory(
+                    make_connection,
+                    settings,
+                    environment,
+                    &retry_args,
+                    timeout_ms,
+                    cwd,
+                    gateway.clone(),
+                    flavor,
+                )
+                .await
             }
-        }
+            other => other,
+        }?;
+        let models = parse_discovered_models(&models_data, &state_data)?;
+        Ok::<_, PiRpcRequestError>((state_data, models, commands_data))
     };
-    let text_generation_slugs = tokio::time::timeout(
-        Duration::from_millis(PI_TEXT_GENERATION_DISCOVERY_TIMEOUT_MS),
-        text_generation_slugs_future,
-    )
-    .await
-    .ok()
-    .flatten();
+    // A failed inventory ends the probe with it.
+    let (text_generation_slugs, (state_data, discovered_models, commands_data)) =
+        tokio::try_join!(text_generation_probe, inventory)?;
 
-    let (state_data, models_data, commands_data) = match read_pi_inventory(
-        make_connection,
-        settings,
-        environment,
-        launch_args,
-        timeout_ms,
-        cwd,
-        gateway.clone(),
-        flavor,
-    )
-    .await
-    {
-        Ok(inventory) => inventory,
-        Err(error)
-            if is_read_or_exit_error(&error)
-                && !launch_args
-                    .iter()
-                    .any(|arg| PI_PROJECT_TRUST_ARGUMENTS.contains(&arg.as_str())) =>
-        {
-            // Pi's RPC mode reads stdin only after session_start, so a startup dialog
-            // can never be answered and Pi exits. Retry declining project trust
-            // unless the user chose a trust mode.
-            let mut retry_args = launch_args.to_vec();
-            retry_args.push("--no-approve".to_string());
-            read_pi_inventory(
-                make_connection,
-                settings,
-                environment,
-                &retry_args,
-                timeout_ms,
-                cwd,
-                gateway.clone(),
-                flavor,
-            )
-            .await?
-        }
-        Err(error) => return Err(error),
-    };
-
-    let discovered_models = parse_discovered_models(&models_data, &state_data)?;
     let discovered_commands =
         parse_pi_discovered_commands(commands_data.as_ref().unwrap_or(&Value::Null));
     let PiDiscoveredCommands {
@@ -925,11 +843,11 @@ pub async fn discover_pi_commands_for_cwd(
     environment: &HashMap<String, String>,
     cwd: &str,
     flavor: &PiFlavor,
-) -> Result<Value, PiRpcError> {
+) -> Result<Value, PiRpcRequestError> {
     let resolved = match resolve_pi_launch_args(&settings.launch_args) {
         PiLaunchArgsResolution::Ok { args } => args,
         PiLaunchArgsResolution::Err { message } => {
-            return Err(PiRpcError::with_detail("launch", message));
+            return Err(PiRpcError::with_detail("launch", message).into());
         }
     };
     let probe_env = provider_probe_environment(environment);
@@ -938,37 +856,36 @@ pub async fn discover_pi_commands_for_cwd(
         PI_RPC_DISCOVERY_TIMEOUT_MS,
         environment,
     );
-    let connection = make_connection(
-        settings.clone(),
-        probe_env,
-        resolved,
-        Some(cwd.to_string()),
-        false,
-        None,
-        flavor.clone(),
-    )
-    .await?;
-    let request_record = json!({"type": "get_commands"});
-    let request = connection.request(&request_record, Some(timeout_ms));
-    let commands_data = if flavor.driver_kind == "pi" {
-        let timed = tokio::time::timeout(Duration::from_millis(timeout_ms), request).await;
-        match timed {
-            Ok(Ok(value)) => Some(value),
-            Ok(Err(error)) => return Err(rpc_request_error(error)),
-            Err(_) => {
-                return Err(PiRpcError {
-                    operation: "discovery".to_string(),
-                    detail: Some(format!("timed out after {timeout_ms}ms")),
-                    cause: None,
-                });
-            }
-        }
-    } else {
-        match tokio::time::timeout(Duration::from_millis(timeout_ms), request).await {
-            Ok(Ok(value)) => Some(value),
-            _ => None,
+    let listed = async {
+        let connection = make_connection(
+            settings.clone(),
+            probe_env,
+            resolved,
+            Some(cwd.to_string()),
+            false,
+            None,
+            flavor.clone(),
+        )
+        .await?;
+        let response = connection
+            .request(&json!({"type": "get_commands"}), Some(timeout_ms))
+            .await;
+        connection.terminate().await;
+        match response {
+            Ok(value) => Ok::<_, PiRpcRequestError>(Some(value)),
+            // A failed read must not replace a usable catalog; OMP has no get_commands.
+            Err(error) if flavor.driver_kind == "pi" => Err(error),
+            Err(_) => Ok(None),
         }
     };
+    let commands_data = tokio::time::timeout(Duration::from_millis(timeout_ms), listed)
+        .await
+        .map_err(|_| {
+            PiRpcRequestError::Timeout(PiRpcTimeoutError {
+                operation: "discovery".to_string(),
+                timeout_ms: i64::try_from(timeout_ms).unwrap_or(i64::MAX),
+            })
+        })??;
     let discovered = parse_pi_discovered_commands(commands_data.as_ref().unwrap_or(&Value::Null));
     Ok(json!({
         "slashCommands": with_pi_builtin_slash_commands(discovered.slash_commands)
@@ -982,6 +899,9 @@ pub async fn discover_pi_commands_for_cwd(
     }))
 }
 
+/// `Effect.logWarning`, with its annotations.
+pub type LogWarningFn = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
 /// `checkPiProviderStatus` inputs (lines 503-510).
 pub struct CheckPiProviderStatusInput {
     pub spawn_and_collect: SpawnAndCollectFn,
@@ -989,6 +909,9 @@ pub struct CheckPiProviderStatusInput {
     pub gateway_source: Arc<dyn crate::server_gateway::PiGatewaySourceTrait>,
     pub compatibility: Arc<ProviderCompatibilityLookup>,
     pub now_iso: NowIsoFn,
+    /// [`PI_TEXT_GENERATION_DISCOVERY_TIMEOUT`] outside tests.
+    pub text_generation_timeout: Duration,
+    pub log_warning: LogWarningFn,
 }
 
 /// `checkPiProviderStatus` (lines 503-742).
@@ -1056,6 +979,10 @@ pub async fn check_pi_provider_status(
             );
         }
         Ok(Err(error_text)) => {
+            (input.log_warning)(
+                &format!("{} CLI health check failed.", flavor.display_name),
+                json!({ "errorTag": version_error_tag(&error_text) }),
+            );
             let missing = is_command_missing_error(&error_text);
             return build_server_provider(
                 &presentation,
@@ -1176,12 +1103,22 @@ pub async fn check_pi_provider_status(
         cwd,
         &input.gateway_source,
         flavor,
+        input.text_generation_timeout,
     );
     let discovery_outcome =
         tokio::time::timeout(Duration::from_millis(discovery_timeout), discovery_future).await;
     let discovery = match discovery_outcome {
         Ok(Ok(discovered)) => discovered,
-        Ok(Err(_error)) => {
+        Ok(Err(error)) => {
+            let (error_tag, operation) = error_tag(&error);
+            let mut annotations = json!({ "errorTag": error_tag });
+            if PI_LOGGED_RPC_OPERATIONS.contains(&operation) {
+                annotations["operation"] = json!(operation);
+            }
+            (input.log_warning)(
+                &format!("{} RPC discovery failed.", flavor.display_name),
+                annotations,
+            );
             return build_server_provider(
                 &presentation,
                 settings.enabled,
@@ -1271,7 +1208,7 @@ pub async fn check_pi_provider_status(
 }
 
 /// Version-advisory enrichment result slice (`enrichProviderSnapshotWithVersionAdvisory`):
-/// returns the enriched snapshot or `None` on failure (logged upstream).
+/// returns the enriched snapshot, or why it failed.
 pub type EnrichWithAdvisoryFn = Arc<
     dyn Fn(
             Value,
@@ -1289,6 +1226,7 @@ pub async fn enrich_pi_snapshot(
     maintenance_capabilities: Value,
     enable_provider_update_checks: Option<bool>,
     publish_snapshot: &(dyn Fn(Value) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync),
+    log_warning: &LogWarningFn,
 ) {
     match enrich_with_advisory(
         snapshot,
@@ -1298,9 +1236,10 @@ pub async fn enrich_pi_snapshot(
     .await
     {
         Ok(enriched) => publish_snapshot(enriched).await,
-        Err(_cause) => {
-            // Advisory enrichment failure is logged upstream and swallowed.
-        }
+        Err(cause) => log_warning(
+            "Pi version advisory enrichment failed",
+            json!({ "errorTag": cause }),
+        ),
     }
 }
 
@@ -1505,6 +1444,8 @@ mod tests {
             gateway_source: unmanaged_pi_gateway_source(),
             compatibility: Arc::new(|_driver, _version| None),
             now_iso: Arc::new(|| "2026-01-01T00:00:00Z".to_string()),
+            text_generation_timeout: PI_TEXT_GENERATION_DISCOVERY_TIMEOUT,
+            log_warning: Arc::new(|_, _| {}),
         }
     }
 
@@ -1524,6 +1465,23 @@ mod tests {
     }
 
     // TS: version probe failure messages (missing vs failed vs bad version).
+    #[test]
+    fn names_the_failed_version_command_as_the_typescript_does() {
+        for (text, tag) in [
+            (
+                "Provider command pi was not found (exit code 127).",
+                "ProviderCommandNotFoundError",
+            ),
+            (
+                "Provider status check produced too much stdout (limit 8 bytes).",
+                "ProviderProbeOutputLimitError",
+            ),
+            ("spawn pi EACCES", "PlatformError"),
+        ] {
+            assert_eq!(version_error_tag(text), tag);
+        }
+    }
+
     #[tokio::test]
     async fn check_status_version_failures() {
         let missing_spawn: SpawnAndCollectFn = Arc::new(|_c, _a, _e, _cwd| {
@@ -1595,3 +1553,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "server_status_tests.rs"]
+mod status_ts_tests;

@@ -82,9 +82,9 @@ pub fn read_pi_session_entry(entry: &Value) -> Option<(String, PiSessionEntry)> 
     let id = pi_record_string(entry, "id")?;
     let parent_field = pi_record_field(entry, "parentId");
     let parent_id = match parent_field {
-        None | Some(Value::Null) => None,
+        Some(Value::Null) => None,
         Some(Value::String(parent)) => Some(parent.clone()),
-        Some(_) => return None,
+        _ => return None,
     };
     let timestamp_text = pi_record_string(entry, "timestamp");
     let timestamp = timestamp_text.and_then(parse_iso_epoch_ms);
@@ -210,8 +210,8 @@ pub fn pi_session_listing(data: &Value) -> Option<PiSessionListing> {
     let leaf_field = pi_record_field(data, "leafId");
     let leaf_id = match leaf_field {
         Some(Value::String(leaf)) => Some(leaf.clone()),
-        Some(Value::Null) | None => None,
-        Some(_) => return None,
+        Some(Value::Null) => None,
+        _ => return None,
     };
     let entries = pi_session_entries(pi_record_field(data, "entries")?)?;
     Some(PiSessionListing { entries, leaf_id })

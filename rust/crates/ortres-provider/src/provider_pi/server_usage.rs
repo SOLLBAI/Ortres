@@ -321,7 +321,7 @@ pub fn pi_home(environment: &HashMap<String, String>, host_home: &str, platform:
 }
 
 /// `path.resolve`: absolute, with `.` and `..` removed without reading links.
-fn resolve_path(path: &Path, cwd: &Path) -> PathBuf {
+pub fn resolve_path(path: &Path, cwd: &Path) -> PathBuf {
     let mut resolved = PathBuf::new();
     for component in cwd.join(path).components() {
         match component {

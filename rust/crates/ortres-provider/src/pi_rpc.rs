@@ -148,9 +148,11 @@ pub fn pi_record_number(input: &Value, key: &str) -> Option<f64> {
 pub fn find_reported_pi_model(slug: &str, reported_models: &Value) -> Option<(String, String)> {
     let arr = reported_models.as_array()?;
     for model in arr {
-        let provider = pi_record_string(model, "provider")?;
-        let id = pi_record_string(model, "id")?;
-        if format!("{provider}/{id}") == slug {
+        if let (Some(provider), Some(id)) = (
+            pi_record_string(model, "provider"),
+            pi_record_string(model, "id"),
+        ) && format!("{provider}/{id}") == slug
+        {
             return Some((provider.to_owned(), id.to_owned()));
         }
     }

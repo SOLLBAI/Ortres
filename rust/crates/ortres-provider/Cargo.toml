@@ -19,6 +19,9 @@ tokio = { version = "1", features = ["full"] }
 unicode-general-category = "1.1"
 uuid = { version = "1", features = ["v4"] }
 
+[target."cfg(unix)".dependencies]
+rustix = { version = "1", features = ["process"] }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
 pretty_assertions = "1"

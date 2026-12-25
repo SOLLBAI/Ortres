@@ -200,6 +200,8 @@ pub mod provider_muse {
 }
 pub mod provider_omp {
     pub mod client;
+    #[path = "server.rs"]
+    pub mod server;
     pub mod settings;
 }
 pub mod provider_acp;
@@ -317,6 +319,7 @@ mod provider_noname {
     pub mod status_test_support;
 }
 mod provider_opencode {
+    pub mod client;
     pub mod server_adapter;
     pub mod server_gateway;
     pub mod server_gateway_source;

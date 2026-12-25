@@ -26,7 +26,7 @@ use crate::server_adapter_tool_output::content_text;
 use crate::server_rpc::{pi_record_field, pi_record_number, pi_record_string};
 
 /// `PI_SESSION_TIMEOUT_MS` timeout used by lifecycle/settle requests.
-pub const PI_SESSION_TIMEOUT_MS: u64 = 30_000;
+pub const PI_SESSION_TIMEOUT_MS: u64 = 60_000;
 const SETTLE_PROBE_TIMEOUT_MS: u64 = 2_000;
 
 /// `tokenUsageFromStats` (lines 1062–1076).
@@ -793,9 +793,13 @@ pub fn pi_subagent_output(result: &Value) -> String {
         || stop_reason == Some("error")
         || stop_reason == Some("aborted");
     if failed
-        && let Some(failure) = pi_record_string(result, "errorMessage")
-            .or_else(|| pi_record_string(result, "stderr"))
-            .filter(|value| !value.is_empty())
+        && let Some(failure) = [
+            pi_record_string(result, "errorMessage"),
+            pi_record_string(result, "stderr"),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|value| !value.is_empty())
     {
         return failure.to_string();
     }

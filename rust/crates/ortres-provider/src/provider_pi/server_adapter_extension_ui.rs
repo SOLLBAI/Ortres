@@ -61,7 +61,8 @@ pub fn pi_extension_display_name(extension_path: Option<&str>) -> String {
         .last()
         .map(|name| {
             name.rsplit_once('.')
-                .map(|(stem, _ext)| stem)
+                .filter(|(_, ext)| !ext.is_empty())
+                .map(|(stem, _)| stem)
                 .unwrap_or(name)
                 .to_string()
         })
@@ -69,7 +70,8 @@ pub fn pi_extension_display_name(extension_path: Option<&str>) -> String {
     // Pi loads a directory extension from its index file; the folder names it.
     let name = if file_name == "index" {
         segments
-            .get(segments.len().saturating_sub(2))
+            .iter()
+            .nth_back(1)
             .map(|segment| segment.to_string())
             .unwrap_or(file_name)
     } else {
@@ -101,7 +103,7 @@ fn js_trim(value: &str) -> &str {
     })
 }
 
-fn js_string_slice(value: &str, max_units: usize) -> String {
+pub fn js_string_slice(value: &str, max_units: usize) -> String {
     // String.prototype.slice counts UTF-16 code units.
     let mut units = 0usize;
     let mut out = String::new();
@@ -265,12 +267,17 @@ fn rpiv_field(input: &Value, key: &str) -> Option<String> {
     pi_record_string(input, key).map(|value| value.replace("\r\n", "\n").replace('\r', ""))
 }
 
+/// `${rpivField(input, key)}`: the extension's own template prints a missing field the same way.
+fn rpiv_text(input: &Value, key: &str) -> String {
+    rpiv_field(input, key).unwrap_or_else(|| "undefined".to_string())
+}
+
 fn rpiv_option_line(option: &Value, index: usize) -> String {
     format!(
         "{}. {} — {}",
         index + 1,
-        rpiv_field(option, "label").unwrap_or_default(),
-        rpiv_field(option, "description").unwrap_or_default()
+        rpiv_text(option, "label"),
+        rpiv_text(option, "description")
     )
 }
 
@@ -287,7 +294,7 @@ fn rpiv_preview_block(options: &[Value]) -> String {
             Some(format!(
                 "--- {}. {} preview ---\n{}",
                 index + 1,
-                rpiv_field(option, "label").unwrap_or_default(),
+                rpiv_text(option, "label"),
                 js_string_slice(&preview, 600)
             ))
         })
@@ -329,7 +336,7 @@ pub fn pi_ask_user_single_select_question(
     question_id: &str,
     title: &str,
     event: &Value,
-    tool_args: &HashMap<String, Value>,
+    tool_args: &serde_json::Map<String, Value>,
 ) -> Option<(Value, PiCustomAnswerRoute)> {
     let Value::Array(lines) = pi_record_field(event, "options")? else {
         return None;
@@ -339,7 +346,10 @@ pub fn pi_ask_user_single_select_question(
     }
     let sentinel = lines.last()?.as_str()?.to_string();
     for args in tool_args.values() {
-        let questions_value = rpiv_decoded(pi_record_field(args, "questions")?, true);
+        let Some(encoded_questions) = pi_record_field(args, "questions") else {
+            continue;
+        };
+        let questions_value = rpiv_decoded(encoded_questions, true);
         let Value::Array(questions) = questions_value else {
             continue;
         };
@@ -351,7 +361,7 @@ pub fn pi_ask_user_single_select_question(
             let Some(text) = rpiv_field(&question, "question") else {
                 continue;
             };
-            let header = rpiv_field(&question, "header");
+            let header = rpiv_field(&question, "header").filter(|header| !header.is_empty());
             if pi_record_field(&question, "multiSelect") == Some(&Value::Bool(true))
                 || js_trim(&text).is_empty()
             {
@@ -694,7 +704,7 @@ pub struct PiPendingPrompt {
 pub fn build_pending_prompt(
     ids: &PiUiIds,
     mut turn: Option<&mut ActivePiTurn>,
-    tool_args: &HashMap<String, Value>,
+    tool_args: &serde_json::Map<String, Value>,
     event: &Value,
     thread_id_fallback: &str,
     app_thread_id: Option<&str>,
@@ -976,6 +986,19 @@ mod tests {
         );
         assert_eq!(pi_extension_display_name(Some("")), "Pi extension");
         assert_eq!(pi_extension_display_name(Some("/a/b.ts")), "b");
+        assert_eq!(pi_extension_display_name(Some("index.ts")), "index");
+        assert_eq!(pi_extension_display_name(Some("/a/foo.")), "foo.");
+    }
+
+    #[test]
+    fn a_missing_option_field_reads_undefined() {
+        let option = json!({"label": "One", "preview": "p"});
+        assert_eq!(rpiv_option_line(&option, 0), "1. One — undefined");
+        let unnamed = json!({"preview": "p"});
+        assert_eq!(
+            rpiv_preview_block(&[unnamed]),
+            "\n\n--- 1. undefined preview ---\np"
+        );
     }
 
     // TS: piQuestion select/editor/input shapes (lines 4463-4500).
@@ -1172,7 +1195,7 @@ mod tests {
     fn build_pending_confirm_prompt() {
         let ids = test_ids();
         let mut turn = self::turn();
-        let tool_args: HashMap<String, Value> = HashMap::new();
+        let tool_args = serde_json::Map::new();
         let event = json!({
             "method": "confirm",
             "id": "req-1",
@@ -1223,7 +1246,7 @@ mod tests {
             .collect();
         let title = "[Pick] Which one?";
         let event = json!({"method": "select", "id": "req-9", "title": title, "options": lines});
-        let mut tool_args: HashMap<String, Value> = HashMap::new();
+        let mut tool_args = serde_json::Map::new();
         tool_args.insert(
             "call-1".to_string(),
             json!({"questions": [{"header": "Pick", "question": "Which one?", "options": options}]}),

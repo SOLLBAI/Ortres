@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -17,9 +18,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, oneshot, watch};
 
-use crate::claude_process::{ProcessSignal, signal_process, signal_process_group};
+use crate::claude_process::{ProcessSignal, signal_process_group};
 use crate::pi_rpc::{
-    PiJsonlFramer, describe_pi_stdout_closure, parse_pi_record, summarize_pi_error,
+    MAX_PI_RECORD_CHARS, PiJsonlFramer, describe_pi_stdout_closure, parse_pi_record,
+    summarize_pi_error,
 };
 
 /// `PiRpcError` (lines 24–32).
@@ -145,11 +147,34 @@ pub struct PiRpcSpawnOptions {
     pub env: HashMap<String, String>,
 }
 
-/// Resolved spawn command (`resolveSpawnCommand` output slice).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ResolvedSpawnCommand {
-    pub command: String,
-    pub args: Vec<String>,
+pub use ortres_shared::shell::ResolvedSpawnCommand;
+
+/// Node's `shell: true`: the resolved words are already quoted for the shell's one line.
+fn spawn_command(resolved: &ResolvedSpawnCommand) -> Command {
+    if !resolved.shell {
+        let mut command = Command::new(&resolved.command);
+        command.args(&resolved.args);
+        return command;
+    }
+    let line = std::iter::once(resolved.command.as_str())
+        .chain(resolved.args.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    #[cfg(windows)]
+    {
+        let mut command =
+            Command::new(std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into()));
+        command
+            .args(["/d", "/s", "/c"])
+            .raw_arg(format!("\"{line}\""));
+        command
+    }
+    #[cfg(not(windows))]
+    {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", &line]);
+        command
+    }
 }
 
 /// Command resolver slice (`resolveSpawnCommand`).
@@ -234,12 +259,29 @@ impl SharedState {
     }
 }
 
+/// One request's place in `pending`, given up when the request ends.
+struct PendingEntry {
+    pending: Arc<TokioMutex<PendingMap>>,
+    id: String,
+}
+
+impl Drop for PendingEntry {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.pending.try_lock() {
+            pending.remove(&self.id);
+        } else if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let (pending, id) = (Arc::clone(&self.pending), std::mem::take(&mut self.id));
+            runtime.spawn(async move { pending.lock().await.remove(&id) });
+        }
+    }
+}
+
 /// `PiRpcConnection` (lines 96–105) over a spawned child.
 pub struct PiRpcConnection {
     outgoing: mpsc::UnboundedSender<Vec<u8>>,
     pending: Arc<TokioMutex<PendingMap>>,
     next_id: Arc<TokioMutex<i64>>,
-    events_rx: TokioMutex<mpsc::UnboundedReceiver<Result<PiRpcRecord, PiRpcError>>>,
+    events_rx: Arc<TokioMutex<mpsc::UnboundedReceiver<Result<PiRpcRecord, PiRpcError>>>>,
     transport_down: TransportDown,
     exit_cell: Arc<TokioMutex<Option<Result<i64, PiRpcError>>>>,
     exit_notify: Arc<Notify>,
@@ -247,6 +289,47 @@ pub struct PiRpcConnection {
     platform: String,
     child_exited: Arc<TokioMutex<bool>>,
     state: Arc<SharedState>,
+    terminated: AtomicBool,
+}
+
+/// The TypeScript connection's scope finalizer, for a caller that stops waiting.
+impl Drop for PiRpcConnection {
+    fn drop(&mut self) {
+        let exited = self.child_exited.try_lock().is_ok_and(|exited| *exited);
+        if exited || self.terminated.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let stop = stop_pi_process(
+                Arc::clone(&self.state),
+                self.child_pid,
+                self.platform.clone(),
+            );
+            // Stdin stays open until Pi has been signalled, or it quits on EOF first.
+            let stdin = self.outgoing.clone();
+            runtime.spawn(async move {
+                stop.await;
+                drop(stdin);
+            });
+        }
+    }
+}
+
+async fn stop_pi_process(state: Arc<SharedState>, pid: i64, platform: String) {
+    state
+        .fail_transport(PiRpcError::with_detail(
+            "terminate",
+            "pi process was stopped".to_string(),
+        ))
+        .await;
+    if platform == "win32" {
+        // The pid of an exited child can already name another program.
+        if !*state.child_exited.lock().await {
+            terminate_windows_tree(pid).await;
+        }
+    } else {
+        terminate_pi_process_remote(pid, Arc::clone(&state.child_exited)).await;
+    }
 }
 
 impl PiRpcConnection {
@@ -255,6 +338,9 @@ impl PiRpcConnection {
         let mut bytes = serde_json::to_vec(record)
             .map_err(|error| PiRpcError::with_cause("encode", Value::String(error.to_string())))?;
         bytes.push(b'\n');
+        if let Some(error) = self.transport_down.get().await {
+            return Err(error);
+        }
         match self.outgoing.send(bytes) {
             Ok(()) => Ok(()),
             Err(_) => Err(self
@@ -285,17 +371,19 @@ impl PiRpcConnection {
         };
         let (sender, receiver) = oneshot::channel();
         self.pending.lock().await.insert(id.clone(), sender);
+        // Also for a caller that stops waiting.
+        let _entry = PendingEntry {
+            pending: Arc::clone(&self.pending),
+            id: id.clone(),
+        };
         let mut outgoing_record = record.clone();
         if let Value::Object(map) = &mut outgoing_record {
             map.insert("id".to_string(), Value::String(id.clone()));
         }
         if let Err(error) = self.send(&outgoing_record).await {
-            self.pending.lock().await.remove(&id);
             return Err(PiRpcRequestError::Rpc(error));
         }
         let transport_down = self.transport_down.clone();
-        let pending_ref = Arc::clone(&self.pending);
-        let id_for_cleanup = id.clone();
         let outcome = tokio::time::timeout(Duration::from_millis(timeout_ms), async move {
             tokio::select! {
                 biased;
@@ -316,14 +404,30 @@ impl PiRpcConnection {
         .await;
         match outcome {
             Ok(result) => result,
-            Err(_elapsed) => {
-                pending_ref.lock().await.remove(&id_for_cleanup);
-                Err(PiRpcRequestError::Timeout(PiRpcTimeoutError {
-                    operation,
-                    timeout_ms: timeout_ms as i64,
-                }))
-            }
+            Err(_elapsed) => Err(PiRpcRequestError::Timeout(PiRpcTimeoutError {
+                operation,
+                timeout_ms: timeout_ms as i64,
+            })),
         }
+    }
+
+    /// Puts `record` in the same queue as Pi's own, so the two keep their order. False once the
+    /// transport failed or ended.
+    pub fn offer_event(&self, record: PiRpcRecord) -> bool {
+        self.transport_down.watch_rx.borrow().is_none()
+            && self.state.events_tx.send(Ok(record)).is_ok()
+    }
+
+    /// `Queue.fail(connection.events, error)`: queued records are still read before the error.
+    pub fn fail_events(&self, error: PiRpcError) {
+        // The receiver lives in this connection, so the send cannot fail.
+        let _ = self.state.events_tx.send(Err(error));
+    }
+
+    /// Reads and drops the records, for a connection nothing listens to.
+    pub fn discard_events(&self) {
+        let events = Arc::clone(&self.events_rx);
+        tokio::spawn(async move { while events.lock().await.recv().await.is_some() {} });
     }
 
     /// `events` queue receiver (line 102).
@@ -334,26 +438,26 @@ impl PiRpcConnection {
     /// `exited` deferred (line 103).
     pub async fn exited(&self) -> Result<i64, PiRpcError> {
         loop {
+            // Registered before the cell is read, or an exit in between is missed.
+            let notified = self.exit_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if let Some(result) = self.exit_cell.lock().await.clone() {
                 return result;
             }
-            self.exit_notify.notified().await;
+            notified.await;
         }
     }
 
     /// `terminate` (lines 476–478): fail the transport, then terminate the process.
     pub async fn terminate(&self) {
-        self.state
-            .fail_transport(PiRpcError::with_detail(
-                "terminate",
-                "pi process was stopped".to_string(),
-            ))
-            .await;
-        if self.platform == "win32" {
-            terminate_windows_tree(self.child_pid).await;
-        } else {
-            terminate_pi_process_remote(self.child_pid, Arc::clone(&self.child_exited)).await;
-        }
+        stop_pi_process(
+            Arc::clone(&self.state),
+            self.child_pid,
+            self.platform.clone(),
+        )
+        .await;
+        self.terminated.store(true, Ordering::SeqCst);
     }
 }
 
@@ -362,18 +466,42 @@ pub async fn process_has_exited(child_exited: &TokioMutex<bool>, pid: i64, platf
     if *child_exited.lock().await {
         return true;
     }
-    if platform == "win32" {
-        signal_process(pid, ProcessSignal::Term).await.is_ok()
-    } else {
-        signal_process_group(pid, ProcessSignal::Term).await.is_ok()
-    }
+    // Windows has no signal 0 here; the exit watcher's flag is all there is.
+    platform != "win32" && process_group_exited(pid)
+}
+
+/// Signal 0 to the group: any error means it cannot be signalled.
+#[cfg(unix)]
+fn process_group_exited(pid: i64) -> bool {
+    test_process_group(pid).is_err()
+}
+
+#[cfg(not(unix))]
+fn process_group_exited(_pid: i64) -> bool {
+    false
+}
+
+/// Never the own group (0) or every process (-1).
+#[cfg(unix)]
+fn test_process_group(pid: i64) -> Result<(), rustix::io::Errno> {
+    let pid = i32::try_from(pid)
+        .ok()
+        .filter(|pid| *pid > 1)
+        .and_then(rustix::process::Pid::from_raw)
+        .ok_or(rustix::io::Errno::SRCH)?;
+    rustix::process::test_kill_process_group(pid)
 }
 
 /// `processGroupGone` (lines 263–270): only ESRCH ends the SIGTERM grace early.
+#[cfg(unix)]
 pub async fn process_group_gone(pid: i64) -> bool {
-    signal_process_group(pid, ProcessSignal::Term)
-        .await
-        .is_err()
+    // EPERM means a group member is still alive.
+    test_process_group(pid) == Err(rustix::io::Errno::SRCH)
+}
+
+#[cfg(not(unix))]
+pub async fn process_group_gone(_pid: i64) -> bool {
+    false
 }
 
 /// `terminatePiProcess` (lines 198–211) with injected probes.
@@ -491,8 +619,7 @@ pub async fn make_pi_rpc_connection(
         options.env.clone(),
     )
     .map_err(|cause| PiRpcError::with_cause("spawn", Value::String(cause)))?;
-    let mut command = Command::new(&resolved.command);
-    command.args(&resolved.args);
+    let mut command = spawn_command(&resolved);
     if let Some(cwd) = &options.cwd {
         command.current_dir(cwd);
     }
@@ -550,12 +677,14 @@ pub async fn make_pi_rpc_connection(
             let mut framer = PiJsonlFramer::new();
             let mut buffer = vec![0u8; 8192];
             let mut read_error: Option<PiRpcError> = None;
+            let mut pending = Vec::new();
             loop {
                 match stdout.read(&mut buffer).await {
                     Ok(0) => break,
                     Ok(count) => {
-                        let chunk = String::from_utf8_lossy(&buffer[..count]).into_owned();
+                        let chunk = decode_utf8(&mut pending, &buffer[..count]);
                         let framed = framer.push(&chunk);
+                        log_dropped_records(&framed.dropped_lengths);
                         for line in framed.lines {
                             if let Some(map) = parse_pi_record(&line) {
                                 let record = Value::Object(map);
@@ -574,6 +703,7 @@ pub async fn make_pi_rpc_connection(
                 }
             }
             let flushed = framer.push("\n");
+            log_dropped_records(&flushed.dropped_lengths);
             for line in flushed.lines {
                 if let Some(map) = parse_pi_record(&line) {
                     let record = Value::Object(map);
@@ -615,8 +745,14 @@ pub async fn make_pi_rpc_connection(
         tokio::spawn(async move {
             let result = match child.wait().await {
                 Ok(status) => {
-                    *state_watcher.child_exited.lock().await = true;
-                    Ok(status.code().map(|code| code as i64).unwrap_or(-1))
+                    // A signalled child leaves this unset, so the rest of its group is still killed.
+                    if status.code().is_some() {
+                        *state_watcher.child_exited.lock().await = true;
+                    }
+                    status
+                        .code()
+                        .map(|code| code as i64)
+                        .ok_or_else(|| PiRpcError::new("exit"))
                 }
                 Err(error) => Err(PiRpcError::with_cause(
                     "exit",
@@ -632,7 +768,7 @@ pub async fn make_pi_rpc_connection(
         outgoing: outgoing_tx,
         pending: Arc::clone(&state.pending),
         next_id: Arc::new(TokioMutex::new(0)),
-        events_rx: TokioMutex::new(events_rx),
+        events_rx: Arc::new(TokioMutex::new(events_rx)),
         transport_down: TransportDown {
             watch_rx: transport_rx,
         },
@@ -642,17 +778,24 @@ pub async fn make_pi_rpc_connection(
         platform: platform.to_string(),
         child_exited: Arc::clone(&state.child_exited),
         state,
+        terminated: AtomicBool::new(false),
     })
 }
 
-async fn poll_exit_code(state: &SharedState, timeout: Duration) -> Option<i64> {
-    if let Some(Ok(code)) = state.current_exit().await {
-        return Some(code);
+fn log_dropped_records(lengths: &[usize]) {
+    for length in lengths {
+        eprintln!(
+            "Dropping oversized pi stdout record. recordLength={length} maxRecordLength={MAX_PI_RECORD_CHARS}"
+        );
     }
+}
+
+async fn poll_exit_code(state: &SharedState, timeout: Duration) -> Option<i64> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
-        if let Some(Ok(code)) = state.current_exit().await {
-            return Some(code);
+        // A child killed by a signal has no exit code.
+        if let Some(exit) = state.current_exit().await {
+            return exit.ok();
         }
         if tokio::time::Instant::now() >= deadline {
             return None;
@@ -661,11 +804,45 @@ async fn poll_exit_code(state: &SharedState, timeout: Duration) -> Option<i64> {
     }
 }
 
+/// `Stream.decodeText`: a character split between chunks waits for its end.
+fn decode_utf8(pending: &mut Vec<u8>, chunk: &[u8]) -> String {
+    pending.extend_from_slice(chunk);
+    let mut text = String::new();
+    loop {
+        match std::str::from_utf8(pending) {
+            Ok(valid) => {
+                text.push_str(valid);
+                pending.clear();
+                return text;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                text.push_str(&String::from_utf8_lossy(&pending[..valid]));
+                let Some(length) = error.error_len() else {
+                    pending.drain(..valid);
+                    return text;
+                };
+                text.push('\u{fffd}');
+                pending.drain(..valid + length);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn keeps_a_character_split_between_two_reads() {
+        let mut pending = Vec::new();
+        let bytes = "a\u{1f600}b".as_bytes();
+        assert_eq!(decode_utf8(&mut pending, &bytes[..3]), "a");
+        assert_eq!(decode_utf8(&mut pending, &bytes[3..]), "\u{1f600}b");
+        assert_eq!(decode_utf8(&mut pending, &[0xff, b'c']), "\u{fffd}c");
+    }
 
     fn test_state() -> Arc<SharedState> {
         let (transport_tx, _transport_rx) = watch::channel(None);
@@ -786,6 +963,227 @@ mod tests {
         )
         .await;
         assert_eq!(signals.lock().await.len(), 2, "no extra signals after exit");
+    }
+
+    /// A Pi that neither answers nor reads stdin, so only a kill ends it.
+    fn silent_pi() -> (&'static str, Vec<String>) {
+        if cfg!(windows) {
+            let wait = "waitfor /t 600 OrtresSilentPi".to_string();
+            ("cmd", vec!["/d".to_string(), "/c".to_string(), wait])
+        } else {
+            ("sh", vec!["-c".to_string(), "exec sleep 600".to_string()])
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_a_connection_ends_its_process() {
+        let (command, args) = silent_pi();
+        let options = PiRpcSpawnOptions {
+            command: command.to_string(),
+            args,
+            cwd: None,
+            env: std::env::vars().collect(),
+        };
+        let resolve: ResolveSpawnCommandFn = Arc::new(|command, args, _| {
+            Ok(ResolvedSpawnCommand {
+                command,
+                args,
+                shell: false,
+            })
+        });
+        let connection = make_pi_rpc_connection(&resolve, &options, host_platform())
+            .await
+            .expect("spawn");
+        let exit_cell = Arc::clone(&connection.exit_cell);
+        let exit_notify = Arc::clone(&connection.exit_notify);
+        let exited = exit_notify.notified();
+        tokio::pin!(exited);
+        exited.as_mut().enable();
+        drop(connection);
+        if exit_cell.lock().await.is_none() {
+            tokio::time::timeout(Duration::from_secs(60), exited)
+                .await
+                .expect("the process ends");
+        }
+    }
+
+    async fn connect(command: &str, args: &[&str]) -> PiRpcConnection {
+        let options = PiRpcSpawnOptions {
+            command: command.to_string(),
+            args: args.iter().map(|arg| (*arg).to_string()).collect(),
+            cwd: None,
+            env: std::env::vars().collect(),
+        };
+        let resolve: ResolveSpawnCommandFn = Arc::new(|command, args, _| {
+            Ok(ResolvedSpawnCommand {
+                command,
+                args,
+                shell: false,
+            })
+        });
+        make_pi_rpc_connection(&resolve, &options, host_platform())
+            .await
+            .expect("spawn")
+    }
+
+    /// No test here may hang on a fake that never answers.
+    const LIMIT: Duration = Duration::from_secs(60);
+
+    async fn next_record(connection: &PiRpcConnection) -> Result<PiRpcRecord, PiRpcError> {
+        tokio::time::timeout(LIMIT, async {
+            connection.events_rx.lock().await.recv().await
+        })
+        .await
+        .expect("an event in time")
+        .expect("event")
+    }
+
+    #[tokio::test]
+    async fn reports_a_nonzero_exit_code_instead_of_an_unexplained_stdout_close() {
+        let (command, args) = if cfg!(windows) {
+            let script = "process.stderr.write('API_KEY=super-secret\\n'); process.exitCode = 1;";
+            ("node", ["-e", script])
+        } else {
+            ("sh", ["-c", "echo 'API_KEY=super-secret' >&2; exit 1"])
+        };
+        let connection = connect(command, &args).await;
+        let error = next_record(&connection).await.expect_err("failure");
+        assert_eq!(error.operation, "read");
+        assert_eq!(
+            error.detail.as_deref(),
+            Some("pi process exited with code 1")
+        );
+        assert!(!format!("{error:?}").contains("super-secret"));
+    }
+
+    /// Notes SIGTERM and the end of stdin in the file it is given. It survives SIGTERM, so
+    /// teardown's SIGKILL ends it; like pi, it quits once stdin ends. The read loop runs apart and
+    /// ignores SIGTERM: shells differ in what an interrupted `read` answers, but not `wait`.
+    #[cfg(unix)]
+    const NOTING_PI: &str = r#"
+exec 3<&0
+trap '' TERM
+( while read -r line; do :; done; echo 'stdin end' >> "$1" ) <&3 &
+reader=$!
+trap 'echo SIGTERM >> "$1"' TERM
+printf '{"type":"ready"}\n'
+while kill -0 "$reader" 2>/dev/null; do wait "$reader"; done
+"#;
+
+    /// A fake Pi in `sh`, returned once it has said it is ready.
+    #[cfg(unix)]
+    async fn ready_sh(script: &str, argument: &str) -> (PiRpcConnection, PiRpcRecord) {
+        let connection = connect("sh", &["-c", script, "fake-pi", argument]).await;
+        let ready = next_record(&connection).await.expect("record");
+        assert_eq!(ready["type"], "ready");
+        (connection, ready)
+    }
+
+    #[cfg(unix)]
+    async fn terminate_in_time(connection: &PiRpcConnection) {
+        tokio::time::timeout(LIMIT, connection.terminate())
+            .await
+            .expect("terminate in time");
+    }
+
+    /// A process that has ended but has not been collected yet is not running.
+    #[cfg(unix)]
+    fn is_running(pid: u64) -> bool {
+        if std::path::Path::new("/proc/self/stat").exists() {
+            return std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                let state = stat.rsplit(')').next().unwrap_or_default();
+                !state.trim_start().starts_with(['Z', 'X'])
+            });
+        }
+        let listed = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .expect("ps");
+        let state = String::from_utf8_lossy(&listed.stdout);
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn signals_pi_before_its_stdin_reaches_eof() {
+        let folder = tempfile::tempdir().expect("folder");
+        let cues = folder.path().join("cues");
+        let (connection, _) = ready_sh(NOTING_PI, &cues.to_string_lossy()).await;
+        terminate_in_time(&connection).await;
+        let cues = std::fs::read_to_string(&cues).expect("cues");
+        assert_eq!(cues.lines().collect::<Vec<_>>(), ["SIGTERM"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn returns_once_the_pi_process_group_exits_instead_of_waiting_out_the_grace() {
+        let script = r#"
+trap 'exit 0' TERM
+printf '{"type":"ready"}\n'
+while read -r line; do :; done
+"#;
+        let (connection, _) = ready_sh(script, "").await;
+        let start = tokio::time::Instant::now();
+        terminate_in_time(&connection).await;
+        assert!(start.elapsed() < TERMINATION_GRACE);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn signals_pi_before_its_stdin_reaches_eof_when_the_connection_is_dropped() {
+        let folder = tempfile::tempdir().expect("folder");
+        let cues = folder.path().join("cues");
+        let (connection, _) = ready_sh(NOTING_PI, &cues.to_string_lossy()).await;
+        let exit_cell = Arc::clone(&connection.exit_cell);
+        let exit_notify = Arc::clone(&connection.exit_notify);
+        let exited = exit_notify.notified();
+        tokio::pin!(exited);
+        exited.as_mut().enable();
+        drop(connection);
+        if exit_cell.lock().await.is_none() {
+            tokio::time::timeout(LIMIT, exited)
+                .await
+                .expect("the process ends");
+        }
+        let cues = std::fs::read_to_string(&cues).expect("cues");
+        assert_eq!(cues.lines().next(), Some("SIGTERM"));
+    }
+
+    /// Pi itself ends on SIGTERM; its child ignores it and must not outlive the connection.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn kills_a_child_of_pi_that_ignores_sigterm() {
+        let script = r#"
+trap '' TERM
+sleep 600 &
+child=$!
+trap - TERM
+printf '{"type":"ready","child":%s}\n' "$child"
+while read -r line; do :; done
+"#;
+        let (connection, ready) = ready_sh(script, "").await;
+        let child = ready["child"].as_u64().expect("child pid");
+        assert!(is_running(child));
+        let start = tokio::time::Instant::now();
+        terminate_in_time(&connection).await;
+        assert!(start.elapsed() >= TERMINATION_GRACE);
+        // SIGKILL is sent, not waited for.
+        for _ in 0..250 {
+            if !is_running(child) {
+                break;
+            }
+            tokio::time::sleep(TERMINATION_POLL_INTERVAL).await;
+        }
+        assert!(!is_running(child), "the child of pi is still running");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reports_a_closed_stdout_when_a_signal_ends_pi() {
+        let connection = connect("sh", &["-c", "kill -KILL $$"]).await;
+        let error = next_record(&connection).await.expect_err("failure");
+        assert_eq!(error.operation, "read");
+        assert_eq!(error.detail.as_deref(), Some("pi process closed stdout"));
     }
 
     #[test]
