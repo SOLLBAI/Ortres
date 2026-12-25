@@ -103,7 +103,7 @@ pub struct DirectEndpointsHost {
 fn is_loopback_host(host: Option<&str>) -> bool {
     match host {
         None => true,
-        Some(host) if host.is_empty() => true,
+        Some("") => true,
         Some(host) => host.starts_with("127.") || is_local_loopback_host(host),
     }
 }
@@ -404,15 +404,12 @@ impl DirectEndpoints {
     pub async fn resolve(&self) -> Vec<ServerGetConfigSuccessDirectEndpointsItem> {
         let state = &self.state;
         if state.config.tailscale_serve_enabled {
-            let served_url = match tokio::time::timeout(
+            let served_url = tokio::time::timeout(
                 TAILSCALE_ENDPOINT_TIMEOUT,
                 self.resolve_tailscale_serve_endpoint(),
             )
             .await
-            {
-                Ok(url) => url,
-                Err(_) => None,
-            };
+            .unwrap_or_default();
             *lock(&state.served_endpoint) = served_url;
         }
         self.resolve_available().await
