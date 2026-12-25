@@ -1,9 +1,10 @@
-//! `server.searchAcpRegistry` and `server.uninstallAcpRegistryManagedBinary`, as
-//! `AcpRegistryCatalog` answers them in Node
+//! `server.searchAcpRegistry`, `server.prepareAcpRegistryAgent` and
+//! `server.uninstallAcpRegistryManagedBinary`, as `AcpRegistryCatalog` answers them in Node
 //! (packages/provider-acp-registry/src/server/AcpRegistrySupport.ts).
 //!
-//! Node still prepares, inspects and launches registry agents, so it keeps what those share with
-//! these two methods (apps/server/src/ortresd/OrtresdAcpRegistry.ts):
+//! Node still inspects and launches registry agents, and prepares them when a request comes back
+//! to it, so it keeps what those share with these methods
+//! (apps/server/src/ortresd/OrtresdAcpRegistry.ts):
 //!
 //! - Search: whether npm and uv resolve on the PATH Node repaired at startup, and the index
 //!   Node's own `inspect` and `resolve` read, which each new download here makes it reload.
@@ -14,15 +15,20 @@
 //! The folder of running agents' temp files is Node's alone: `makeAcpRegistryCatalog` sweeps it
 //! at startup, and nothing here may.
 //!
-//! Every failure hands the request back, so Node's cached index and error texts apply.
+//! - Prepare: the agent's install permit, and the reservation of a binary just installed.
+//!
+//! A failure hands the request back, so Node's cached index and error texts apply; only a
+//! prepare that already holds its lease answers with its own error.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use futures::future::BoxFuture;
+use futures::stream::BoxStream;
 use ortres_protocol::Failure;
 use ortres_provider::provider_acp_registry::server_acp_registry_support::paths::{
     AcpRegistrySearchInput, search,
@@ -39,6 +45,11 @@ use serde_json::{Value, json};
 use crate::methods::{HandBack, hand_back_because};
 use crate::node_calls::NodeCalls;
 use crate::vcs_write::Held;
+
+#[path = "acp_registry_install.rs"]
+mod install;
+#[path = "acp_registry_prepare.rs"]
+mod prepare;
 
 pub const SEARCH_HOST: &str = "acpRegistrySearchHost";
 pub const UNINSTALL_LEASE: &str = "acpRegistryUninstallLease";
@@ -79,8 +90,18 @@ pub fn is_valid_uninstall(payload: &Value) -> bool {
         .is_some_and(is_bounded_agent_id)
 }
 
+/// `AcpRegistryPrepareInput`, as the uninstall's.
+pub fn is_valid_prepare(payload: &Value) -> bool {
+    is_valid_uninstall(payload)
+}
+
 /// Downloads the index; `None` for anything but a complete successful response.
 type FetchIndex = Box<dyn Fn() -> BoxFuture<'static, Option<Vec<u8>>> + Send + Sync>;
+
+type ArchiveChunks = BoxStream<'static, Result<Vec<u8>, ()>>;
+/// Starts the download of an archive; an error for anything but a successful response.
+type OpenArchive =
+    Arc<dyn Fn(String) -> BoxFuture<'static, Result<ArchiveChunks, ()>> + Send + Sync>;
 
 #[derive(Clone)]
 struct Index {
@@ -92,10 +113,13 @@ struct Index {
 
 pub struct AcpRegistryCatalog {
     fetch: FetchIndex,
+    open_archive: OpenArchive,
     cache_file: PathBuf,
     tools_dir: PathBuf,
     /// Held during a download, so searches that wait for it share its result.
     index: tokio::sync::Mutex<Option<Index>>,
+    /// Counts the downloads that replaced `index`.
+    revision: AtomicU64,
 }
 
 /// `AcpRegistrySearchHost` in AcpRegistrySupport.ts.
@@ -113,22 +137,36 @@ impl AcpRegistryCatalog {
     pub fn new(state_dir: &Path) -> Self {
         let client = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
+            .user_agent("ortres")
             .build()
             .ok();
+        let index_client = client.clone();
         let fetch: FetchIndex = Box::new(move || {
-            let client = client.clone();
+            let client = index_client.clone();
             Box::pin(async move { download(&client?, ACP_REGISTRY_URL).await })
         });
-        Self::with_fetch(state_dir, fetch)
+        let open_archive: OpenArchive = Arc::new(move |url| {
+            let client = client.clone();
+            Box::pin(async move { open_archive(&client.ok_or(())?, &url).await })
+        });
+        Self::with_downloads(state_dir, fetch, open_archive)
     }
 
+    #[cfg(test)]
     fn with_fetch(state_dir: &Path, fetch: FetchIndex) -> Self {
+        let no_archive: OpenArchive = Arc::new(|_| Box::pin(std::future::ready(Err(()))));
+        Self::with_downloads(state_dir, fetch, no_archive)
+    }
+
+    fn with_downloads(state_dir: &Path, fetch: FetchIndex, open_archive: OpenArchive) -> Self {
         let base_dir = state_dir.parent().unwrap_or(state_dir);
         Self {
             fetch,
+            open_archive,
             cache_file: base_dir.join("caches/acp-registry/registry.json"),
             tools_dir: base_dir.join("tools"),
             index: tokio::sync::Mutex::default(),
+            revision: AtomicU64::new(0),
         }
     }
 
@@ -147,19 +185,10 @@ impl AcpRegistryCatalog {
             .recent_index(now_ms)
             .await
             .ok_or_else(|| hand_back_because(HandBack::Io))?;
-        let host = node
-            .call(
-                SEARCH_HOST,
-                json!({ "reloadIndex": !index.adopted }),
-                CALL_TIMEOUT,
-            )
+        let host = self
+            .host(node, &index)
             .await
-            .ok()
-            .and_then(|host| serde_json::from_value::<SearchHost>(host).ok())
             .ok_or_else(|| hand_back_because(HandBack::NodeCall))?;
-        if !index.adopted {
-            self.mark_adopted(index.fetched_at_ms).await;
-        }
         let input = AcpRegistrySearchInput {
             query: js_trim(payload["query"].as_str().unwrap_or_default()).to_owned(),
             limit: payload["limit"]
@@ -181,6 +210,23 @@ impl AcpRegistryCatalog {
         serde_json::to_value(result).map_err(|_| hand_back_because(HandBack::Unsupported))
     }
 
+    /// What only Node knows of this host. Node also adopts an index it has not read yet.
+    async fn host(&self, node: &NodeCalls, index: &Index) -> Option<SearchHost> {
+        let host = node
+            .call(
+                SEARCH_HOST,
+                json!({ "reloadIndex": !index.adopted }),
+                CALL_TIMEOUT,
+            )
+            .await
+            .ok()?;
+        let host = serde_json::from_value::<SearchHost>(host).ok()?;
+        if !index.adopted {
+            self.mark_adopted(index.fetched_at_ms).await;
+        }
+        Some(host)
+    }
+
     /// `recentRegistry`, without its fallback to the cached index: Node reads that itself.
     async fn recent_index(&self, now_ms: u64) -> Option<Index> {
         let mut current = self.index.lock().await;
@@ -192,6 +238,23 @@ impl AcpRegistryCatalog {
         {
             return Some(index.clone());
         }
+        self.download_index(&mut current, now_ms).await
+    }
+
+    /// `refreshRegistry`, without its fallback to the cached index: a download that ended while
+    /// this one waited for its turn is shared.
+    async fn refreshed_index(&self, now_ms: u64) -> Option<Index> {
+        let observed = self.revision.load(Ordering::SeqCst);
+        let mut current = self.index.lock().await;
+        if let Some(index) = current.as_ref()
+            && self.revision.load(Ordering::SeqCst) != observed
+        {
+            return Some(index.clone());
+        }
+        self.download_index(&mut current, now_ms).await
+    }
+
+    async fn download_index(&self, current: &mut Option<Index>, now_ms: u64) -> Option<Index> {
         let text = String::from_utf8((self.fetch)().await?).ok()?;
         let agents = decode_index(&text)?;
         let cache_file = self.cache_file.clone();
@@ -203,6 +266,7 @@ impl AcpRegistryCatalog {
             adopted: false,
         };
         *current = Some(index.clone());
+        self.revision.fetch_add(1, Ordering::SeqCst);
         Some(index)
     }
 
@@ -277,6 +341,17 @@ async fn download(client: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
     })
     .await
     .ok()?
+}
+
+async fn open_archive(client: &reqwest::Client, url: &str) -> Result<ArchiveChunks, ()> {
+    let response = client.get(url).send().await.map_err(drop)?;
+    if !response.status().is_success() {
+        return Err(());
+    }
+    let chunks = response.bytes_stream();
+    Ok(chunks
+        .map(|chunk| chunk.map(|chunk| chunk.to_vec()).map_err(drop))
+        .boxed())
 }
 
 /// `decodeRegistryText`.

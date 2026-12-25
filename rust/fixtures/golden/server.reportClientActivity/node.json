@@ -1,0 +1,1328 @@
+{
+ "start": {
+  "hostPower": {
+   "source": "electron-main",
+   "idle": "false",
+   "idleSeconds": null,
+   "locked": "false",
+   "suspended": false,
+   "onBattery": "false",
+   "lowPowerMode": "false",
+   "thermalState": "nominal",
+   "stale": false,
+   "updatedAt": "1970-01-01T00:00:00.000Z"
+  },
+  "settings": {
+   "profile": "balanced",
+   "pauseWhenHostLocked": true,
+   "pauseWhenHostLowPower": true,
+   "pauseWhenClientLowPower": true,
+   "pauseWhenOnBattery": false
+  }
+ },
+ "scopes": [
+  {
+   "type": "vcs-status",
+   "cwd": "/repo"
+  },
+  {
+   "type": "provider-status",
+   "instanceId": "codex"
+  },
+  {
+   "type": "provider-status"
+  },
+  {
+   "type": "diagnostics"
+  }
+ ],
+ "inputs": [
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  false,
+  false,
+  false,
+  false,
+  true,
+  false,
+  true,
+  true,
+  false,
+  false,
+  false,
+  false,
+  false,
+  false,
+  false,
+  false,
+  true,
+  false,
+  false
+ ],
+ "steps": [
+  {
+   "opportunistic": true,
+   "scope": [
+    true,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:00.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": true,
+      "recentlyInteracted": true,
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:00.000Z",
+      "expiresAt": "1970-01-01T00:00:01.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": true,
+    "updatedAt": "1970-01-01T00:00:00.000Z"
+   }
+  },
+  {
+   "opportunistic": true,
+   "scope": [
+    true,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:00.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": true,
+      "recentlyInteracted": true,
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:00.000Z",
+      "expiresAt": "1970-01-01T00:00:01.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": true,
+    "updatedAt": "1970-01-01T00:00:00.999Z"
+   }
+  },
+  {
+   "opportunistic": false,
+   "scope": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:00.000Z"
+    },
+    "leases": [],
+    "activeForegroundLeaseCount": 0,
+    "activeScopeKeys": [],
+    "shouldRunOpportunisticWork": false,
+    "updatedAt": "1970-01-01T00:00:01.000Z"
+   }
+  },
+  {
+   "opportunistic": false,
+   "scope": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:00.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": false,
+      "recentlyInteracted": true,
+      "lowPowerMode": "true",
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:00:47.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": false,
+    "updatedAt": "1970-01-01T00:00:02.000Z"
+   }
+  },
+  {
+   "opportunistic": false,
+   "scope": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:00.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": false,
+      "recentlyInteracted": true,
+      "lowPowerMode": "true",
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:00:47.000Z"
+     },
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 1,
+      "clientId": "phone",
+      "clientKind": "mobile",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "appState": "background",
+      "scopes": [
+       {
+        "type": "provider-status",
+        "instanceId": "codex"
+       },
+       {
+        "type": "diagnostics"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:02:02.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "diagnostics",
+     "provider-status:codex",
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": false,
+    "updatedAt": "1970-01-01T00:00:02.000Z"
+   }
+  },
+  {
+   "configuration": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "true",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "settings": {
+     "profile": "balanced",
+     "pauseWhenHostLocked": true,
+     "pauseWhenHostLowPower": true,
+     "pauseWhenClientLowPower": true,
+     "pauseWhenOnBattery": false
+    }
+   },
+   "opportunistic": false,
+   "scope": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "true",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": false,
+      "recentlyInteracted": true,
+      "lowPowerMode": "true",
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:00:47.000Z"
+     },
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 1,
+      "clientId": "phone",
+      "clientKind": "mobile",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "appState": "background",
+      "scopes": [
+       {
+        "type": "provider-status",
+        "instanceId": "codex"
+       },
+       {
+        "type": "diagnostics"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:02:02.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "diagnostics",
+     "provider-status:codex",
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": false,
+    "updatedAt": "1970-01-01T00:00:03.000Z"
+   }
+  },
+  {
+   "configuration": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "true",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "settings": {
+     "profile": "performance",
+     "pauseWhenHostLocked": true,
+     "pauseWhenHostLowPower": false,
+     "pauseWhenClientLowPower": false,
+     "pauseWhenOnBattery": false
+    }
+   },
+   "opportunistic": true,
+   "scope": [
+    true,
+    true,
+    false,
+    true
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "true",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": false,
+      "recentlyInteracted": true,
+      "lowPowerMode": "true",
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:00:47.000Z"
+     },
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 1,
+      "clientId": "phone",
+      "clientKind": "mobile",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "appState": "background",
+      "scopes": [
+       {
+        "type": "provider-status",
+        "instanceId": "codex"
+       },
+       {
+        "type": "diagnostics"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:02:02.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "diagnostics",
+     "provider-status:codex",
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": true,
+    "updatedAt": "1970-01-01T00:00:03.000Z"
+   }
+  },
+  {
+   "configuration": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "true",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": true,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "settings": {
+     "profile": "battery-saver",
+     "pauseWhenHostLocked": true,
+     "pauseWhenHostLowPower": true,
+     "pauseWhenClientLowPower": true,
+     "pauseWhenOnBattery": true
+    }
+   },
+   "opportunistic": false,
+   "scope": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "true",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": true,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": false,
+      "recentlyInteracted": true,
+      "lowPowerMode": "true",
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:00:47.000Z"
+     },
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 1,
+      "clientId": "phone",
+      "clientKind": "mobile",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "appState": "background",
+      "scopes": [
+       {
+        "type": "provider-status",
+        "instanceId": "codex"
+       },
+       {
+        "type": "diagnostics"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:02:02.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "diagnostics",
+     "provider-status:codex",
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": false,
+    "updatedAt": "1970-01-01T00:00:03.000Z"
+   }
+  },
+  {
+   "configuration": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "true",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "settings": {
+     "profile": "battery-saver",
+     "pauseWhenHostLocked": true,
+     "pauseWhenHostLowPower": true,
+     "pauseWhenClientLowPower": true,
+     "pauseWhenOnBattery": true
+    }
+   },
+   "opportunistic": false,
+   "scope": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "true",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": false,
+      "recentlyInteracted": true,
+      "lowPowerMode": "true",
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:00:47.000Z"
+     },
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 1,
+      "clientId": "phone",
+      "clientKind": "mobile",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "appState": "background",
+      "scopes": [
+       {
+        "type": "provider-status",
+        "instanceId": "codex"
+       },
+       {
+        "type": "diagnostics"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:02:02.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "diagnostics",
+     "provider-status:codex",
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": false,
+    "updatedAt": "1970-01-01T00:00:03.000Z"
+   }
+  },
+  {
+   "configuration": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "serious",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "settings": {
+     "profile": "performance",
+     "pauseWhenHostLocked": true,
+     "pauseWhenHostLowPower": false,
+     "pauseWhenClientLowPower": false,
+     "pauseWhenOnBattery": false
+    }
+   },
+   "opportunistic": false,
+   "scope": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "serious",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": false,
+      "recentlyInteracted": true,
+      "lowPowerMode": "true",
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:00:47.000Z"
+     },
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 1,
+      "clientId": "phone",
+      "clientKind": "mobile",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "appState": "background",
+      "scopes": [
+       {
+        "type": "provider-status",
+        "instanceId": "codex"
+       },
+       {
+        "type": "diagnostics"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:02:02.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "diagnostics",
+     "provider-status:codex",
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": false,
+    "updatedAt": "1970-01-01T00:00:03.000Z"
+   }
+  },
+  {
+   "configuration": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": true,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "settings": {
+     "profile": "performance",
+     "pauseWhenHostLocked": true,
+     "pauseWhenHostLowPower": false,
+     "pauseWhenClientLowPower": false,
+     "pauseWhenOnBattery": false
+    }
+   },
+   "opportunistic": false,
+   "scope": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": true,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": false,
+      "recentlyInteracted": true,
+      "lowPowerMode": "true",
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:00:47.000Z"
+     },
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 1,
+      "clientId": "phone",
+      "clientKind": "mobile",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "appState": "background",
+      "scopes": [
+       {
+        "type": "provider-status",
+        "instanceId": "codex"
+       },
+       {
+        "type": "diagnostics"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:02:02.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "diagnostics",
+     "provider-status:codex",
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": false,
+    "updatedAt": "1970-01-01T00:00:03.000Z"
+   }
+  },
+  {
+   "configuration": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "settings": {
+     "profile": "performance",
+     "pauseWhenHostLocked": true,
+     "pauseWhenHostLowPower": false,
+     "pauseWhenClientLowPower": false,
+     "pauseWhenOnBattery": false
+    }
+   },
+   "opportunistic": true,
+   "scope": [
+    true,
+    true,
+    false,
+    true
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": false,
+      "recentlyInteracted": true,
+      "lowPowerMode": "true",
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:00:47.000Z"
+     },
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 1,
+      "clientId": "phone",
+      "clientKind": "mobile",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "appState": "background",
+      "scopes": [
+       {
+        "type": "provider-status",
+        "instanceId": "codex"
+       },
+       {
+        "type": "diagnostics"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:02:02.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "diagnostics",
+     "provider-status:codex",
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": true,
+    "updatedAt": "1970-01-01T00:00:03.000Z"
+   }
+  },
+  {
+   "opportunistic": false,
+   "scope": [
+    true,
+    true,
+    false,
+    true
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:03.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:04.000Z",
+      "expiresAt": "1970-01-01T00:00:49.000Z"
+     },
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 1,
+      "clientId": "phone",
+      "clientKind": "mobile",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "appState": "background",
+      "scopes": [
+       {
+        "type": "provider-status",
+        "instanceId": "codex"
+       },
+       {
+        "type": "diagnostics"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:02:02.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 0,
+    "activeScopeKeys": [
+     "diagnostics",
+     "provider-status:codex",
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": false,
+    "updatedAt": "1970-01-01T00:00:04.000Z"
+   }
+  },
+  {
+   "configuration": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:04.000Z"
+    },
+    "settings": {
+     "profile": "balanced",
+     "pauseWhenHostLocked": true,
+     "pauseWhenHostLowPower": true,
+     "pauseWhenClientLowPower": true,
+     "pauseWhenOnBattery": false
+    }
+   },
+   "opportunistic": false,
+   "scope": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:04.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 0,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:04.000Z",
+      "expiresAt": "1970-01-01T00:00:49.000Z"
+     },
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 1,
+      "clientId": "phone",
+      "clientKind": "mobile",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "appState": "background",
+      "scopes": [
+       {
+        "type": "provider-status",
+        "instanceId": "codex"
+       },
+       {
+        "type": "diagnostics"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:02:02.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 0,
+    "activeScopeKeys": [
+     "diagnostics",
+     "provider-status:codex",
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": false,
+    "updatedAt": "1970-01-01T00:00:04.000Z"
+   }
+  },
+  {
+   "opportunistic": false,
+   "scope": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:04.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 1,
+      "clientId": "phone",
+      "clientKind": "mobile",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "appState": "background",
+      "scopes": [
+       {
+        "type": "provider-status",
+        "instanceId": "codex"
+       },
+       {
+        "type": "diagnostics"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:02:02.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 0,
+    "activeScopeKeys": [
+     "diagnostics",
+     "provider-status:codex"
+    ],
+    "shouldRunOpportunisticWork": false,
+    "updatedAt": "1970-01-01T00:00:50.000Z"
+   }
+  },
+  {
+   "opportunistic": true,
+   "scope": [
+    true,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:04.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 1,
+      "clientId": "phone",
+      "clientKind": "mobile",
+      "visible": false,
+      "focused": true,
+      "recentlyInteracted": true,
+      "appState": "background",
+      "scopes": [
+       {
+        "type": "provider-status",
+        "instanceId": "codex"
+       },
+       {
+        "type": "diagnostics"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:00:02.000Z",
+      "expiresAt": "1970-01-01T00:02:02.000Z"
+     },
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 2,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": true,
+      "recentlyInteracted": true,
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:01:00.000Z",
+      "expiresAt": "1970-01-01T00:01:45.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "diagnostics",
+     "provider-status:codex",
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": true,
+    "updatedAt": "1970-01-01T00:01:00.000Z"
+   }
+  },
+  {
+   "opportunistic": true,
+   "scope": [
+    true,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:04.000Z"
+    },
+    "leases": [
+     {
+      "sessionId": "session-1",
+      "rpcClientId": 2,
+      "clientId": "client-1",
+      "clientKind": "web",
+      "visible": true,
+      "focused": true,
+      "recentlyInteracted": true,
+      "scopes": [
+       {
+        "type": "vcs-status",
+        "cwd": "/repo"
+       }
+      ],
+      "updatedAt": "1970-01-01T00:01:00.000Z",
+      "expiresAt": "1970-01-01T00:01:45.000Z"
+     }
+    ],
+    "activeForegroundLeaseCount": 1,
+    "activeScopeKeys": [
+     "vcs-status:/repo"
+    ],
+    "shouldRunOpportunisticWork": true,
+    "updatedAt": "1970-01-01T00:01:00.000Z"
+   }
+  },
+  {
+   "opportunistic": false,
+   "scope": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "snapshot": {
+    "hostPower": {
+     "source": "electron-main",
+     "idle": "false",
+     "idleSeconds": null,
+     "locked": "false",
+     "suspended": false,
+     "onBattery": "false",
+     "lowPowerMode": "false",
+     "thermalState": "nominal",
+     "stale": false,
+     "updatedAt": "1970-01-01T00:00:04.000Z"
+    },
+    "leases": [],
+    "activeForegroundLeaseCount": 0,
+    "activeScopeKeys": [],
+    "shouldRunOpportunisticWork": false,
+    "updatedAt": "1970-01-01T00:01:00.000Z"
+   }
+  }
+ ]
+}

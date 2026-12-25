@@ -2243,6 +2243,15 @@ describe("AcpRegistrySupport", () => {
         agentId: agent.id,
         removed: true,
       });
+
+      yield* resolver.whileInstalling(agent.id, Effect.void, () => false);
+      expect(yield* lease).toEqual(Option.some("ran"));
+      const installing = yield* Effect.forkChild(
+        resolver.whileInstalling(agent.id, Effect.never, () => true),
+        { startImmediately: true },
+      );
+      yield* Fiber.interrupt(installing);
+      expect(yield* lease).toEqual(Option.none());
     }).pipe(
       Effect.scoped,
       Effect.provide(

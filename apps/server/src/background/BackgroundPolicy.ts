@@ -191,16 +191,19 @@ function computeSnapshot(input: {
   };
 }
 
-/** @public */
+/** The balanced profile when the settings cannot be read. */
+export const resolveSettings = (serverSettings: ServerSettings.ServerSettingsService["Service"]) =>
+  serverSettings.getSettings.pipe(
+    Effect.map(resolveServerBackgroundActivitySettings),
+    Effect.orElseSucceed(() => getBackgroundActivityPresetSettings("balanced")),
+  );
+
 export const make = Effect.fn("background.policy.make")(function* () {
   const hostPowerMonitor = yield* HostPowerMonitor.HostPowerMonitor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const leasesRef = yield* Ref.make(new Map<string, ClientActivityLease>());
 
-  const backgroundActivitySettings = serverSettings.getSettings.pipe(
-    Effect.map(resolveServerBackgroundActivitySettings),
-    Effect.orElseSucceed(() => getBackgroundActivityPresetSettings("balanced")),
-  );
+  const backgroundActivitySettings = resolveSettings(serverSettings);
 
   const snapshot = Effect.gen(function* () {
     const [hostPower, leases, now, settings] = yield* Effect.all([

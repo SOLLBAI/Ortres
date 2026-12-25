@@ -73,6 +73,7 @@ function catalogWithInspection(
     uninstallManagedBinary: () => Effect.die("unused uninstall"),
     searchHost: () => Effect.die("unused search host"),
     whileUninstallable: () => Effect.die("unused uninstall"),
+    whileInstalling: () => Effect.die("unused install"),
   };
 }
 

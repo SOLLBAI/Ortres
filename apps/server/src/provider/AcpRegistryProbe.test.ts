@@ -275,7 +275,7 @@ describe("ACP Registry probe", () => {
   it.each(["config option", "session model state"] as const)(
     "retains the current model beyond the catalog cap from %s",
     (source) => {
-      const models = Array.from({ length: 257 }, (_, index) => ({
+      const models = Array.from({ length: 513 }, (_, index) => ({
         modelId: `model-${index}`,
         name: `Model ${index}`,
       }));
@@ -292,20 +292,20 @@ describe("ACP Registry probe", () => {
                     name: "Model",
                     category: "model",
                     type: "select",
-                    currentValue: "model-256",
+                    currentValue: "model-512",
                     options: models.map(({ modelId, name }) => ({ value: modelId, name })),
                   },
                 ],
               }
-            : { models: { currentModelId: "model-256", availableModels: models } }),
+            : { models: { currentModelId: "model-512", availableModels: models } }),
         },
         modelConfigId: source === "config option" ? "model" : undefined,
       } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult);
 
-      expect(result.models).toHaveLength(256);
+      expect(result.models).toHaveLength(512);
       expect(result.models[0]?.id).toBe("model-0");
-      expect(result.models.at(-1)?.id).toBe("model-256");
-      expect(result.currentModelId).toBe("model-256");
+      expect(result.models.at(-1)?.id).toBe("model-512");
+      expect(result.currentModelId).toBe("model-512");
     },
   );
 
@@ -367,6 +367,7 @@ describe("ACP Registry probe", () => {
       uninstallManagedBinary: () => Effect.die("unused uninstall"),
       searchHost: () => Effect.die("unused search host"),
       whileUninstallable: () => Effect.die("unused uninstall"),
+      whileInstalling: () => Effect.die("unused install"),
       resolve: () =>
         Effect.succeed({
           agent: {
@@ -430,6 +431,7 @@ describe("ACP Registry probe", () => {
           uninstallManagedBinary: () => Effect.die("unused uninstall"),
           searchHost: () => Effect.die("unused search host"),
           whileUninstallable: () => Effect.die("unused uninstall"),
+          whileInstalling: () => Effect.die("unused install"),
           resolve: () =>
             Effect.succeed({
               agent: {
@@ -501,6 +503,7 @@ await import(pathToFileURL(agentPath).href);
         uninstallManagedBinary: () => Effect.die("unused uninstall"),
         searchHost: () => Effect.die("unused search host"),
         whileUninstallable: () => Effect.die("unused uninstall"),
+        whileInstalling: () => Effect.die("unused install"),
         resolve: () =>
           Effect.succeed({
             distribution: "local",
@@ -554,6 +557,7 @@ await import(pathToFileURL(agentPath).href);
           uninstallManagedBinary: () => Effect.die("unused uninstall"),
           searchHost: () => Effect.die("unused search host"),
           whileUninstallable: () => Effect.die("unused uninstall"),
+          whileInstalling: () => Effect.die("unused install"),
           resolve: () =>
             failResolution
               ? Effect.fail(

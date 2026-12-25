@@ -1,0 +1,516 @@
+{
+  "sample": {
+    "version": 3,
+    "type": "snapshot",
+    "sequence": 1,
+    "sampledAtUnixMs": 1777975200000,
+    "collectionDurationMicros": 250,
+    "scannedProcessCount": 3,
+    "retainedProcessCount": 3,
+    "inaccessibleProcessCount": 0,
+    "processes": [
+      {
+        "pid": 4000000,
+        "ppid": 1,
+        "startTimeMs": 2000,
+        "runTimeMs": 4000,
+        "name": "node",
+        "command": "node",
+        "status": "Running",
+        "cpuPercent": 1.5,
+        "cpuTimeMs": 60,
+        "residentBytes": 2048,
+        "virtualBytes": 4096,
+        "ioReadBytes": 300,
+        "ioWriteBytes": 400,
+        "ioSemantics": "storage"
+      },
+      {
+        "pid": 4000001,
+        "ppid": 4000000,
+        "startTimeMs": 2000,
+        "runTimeMs": 4000,
+        "name": "codex",
+        "command": "codex",
+        "status": "Running",
+        "cpuPercent": 1.5,
+        "cpuTimeMs": 60,
+        "residentBytes": 2048,
+        "virtualBytes": 4096,
+        "ioReadBytes": 300,
+        "ioWriteBytes": 400,
+        "ioSemantics": "storage"
+      },
+      {
+        "pid": 4000002,
+        "ppid": 4000001,
+        "startTimeMs": 2000,
+        "runTimeMs": 4000,
+        "name": "rg",
+        "command": "rg",
+        "status": "Running",
+        "cpuPercent": 1.5,
+        "cpuTimeMs": 60,
+        "residentBytes": 2048,
+        "virtualBytes": 4096,
+        "ioReadBytes": 300,
+        "ioWriteBytes": 400,
+        "ioSemantics": "storage"
+      }
+    ]
+  },
+  "getProcessDiagnostics": {
+    "serverPid": 4000000,
+    "readAt": "",
+    "processCount": 2,
+    "totalRssBytes": 4096,
+    "totalCpuPercent": 3,
+    "processes": [
+      {
+        "pid": 4000001,
+        "startTimeMs": 2000,
+        "ppid": 4000000,
+        "pgid": {
+          "_tag": "None"
+        },
+        "status": "Running",
+        "cpuPercent": 1.5,
+        "rssBytes": 2048,
+        "elapsed": "0:04",
+        "command": "codex",
+        "depth": 0,
+        "childPids": [
+          4000002
+        ]
+      },
+      {
+        "pid": 4000002,
+        "startTimeMs": 2000,
+        "ppid": 4000001,
+        "pgid": {
+          "_tag": "None"
+        },
+        "status": "Running",
+        "cpuPercent": 1.5,
+        "rssBytes": 2048,
+        "elapsed": "0:04",
+        "command": "rg",
+        "depth": 1,
+        "childPids": []
+      }
+    ],
+    "error": {
+      "_tag": "None"
+    }
+  },
+  "getProcessResourceHistory": {
+    "readAt": "",
+    "windowMs": 60000,
+    "bucketMs": 60000,
+    "sampleIntervalMs": 1000,
+    "retainedSampleCount": 4,
+    "totalCpuSecondsApprox": 0,
+    "buckets": [
+      {
+        "startedAt": "2026-05-05T09:59:01.000Z",
+        "endedAt": "2026-05-05T10:00:01.000Z",
+        "avgCpuPercent": 4.5,
+        "maxCpuPercent": 4.5,
+        "maxRssBytes": 6144,
+        "maxProcessCount": 3
+      }
+    ],
+    "topProcesses": [
+      {
+        "processKey": "4000000:2000",
+        "pid": 4000000,
+        "ppid": 1,
+        "command": "node",
+        "depth": 0,
+        "isServerRoot": true,
+        "firstSeenAt": "2026-05-05T10:00:00.000Z",
+        "lastSeenAt": "2026-05-05T10:00:00.000Z",
+        "currentCpuPercent": 1.5,
+        "avgCpuPercent": 1.5,
+        "maxCpuPercent": 1.5,
+        "cpuSecondsApprox": 0,
+        "currentRssBytes": 2048,
+        "maxRssBytes": 2048,
+        "sampleCount": 1
+      },
+      {
+        "processKey": "4000001:2000",
+        "pid": 4000001,
+        "ppid": 4000000,
+        "command": "codex",
+        "depth": 1,
+        "isServerRoot": false,
+        "firstSeenAt": "2026-05-05T10:00:00.000Z",
+        "lastSeenAt": "2026-05-05T10:00:00.000Z",
+        "currentCpuPercent": 1.5,
+        "avgCpuPercent": 1.5,
+        "maxCpuPercent": 1.5,
+        "cpuSecondsApprox": 0,
+        "currentRssBytes": 2048,
+        "maxRssBytes": 2048,
+        "sampleCount": 1
+      },
+      {
+        "processKey": "4000002:2000",
+        "pid": 4000002,
+        "ppid": 4000001,
+        "command": "rg",
+        "depth": 2,
+        "isServerRoot": false,
+        "firstSeenAt": "2026-05-05T10:00:00.000Z",
+        "lastSeenAt": "2026-05-05T10:00:00.000Z",
+        "currentCpuPercent": 1.5,
+        "avgCpuPercent": 1.5,
+        "maxCpuPercent": 1.5,
+        "cpuSecondsApprox": 0,
+        "currentRssBytes": 2048,
+        "maxRssBytes": 2048,
+        "sampleCount": 1
+      }
+    ],
+    "error": {
+      "_tag": "None"
+    }
+  },
+  "getResourceMonitorHistory": {
+    "readAt": "",
+    "windowMs": 60000,
+    "bucketMs": 60000,
+    "sampleIntervalMs": 1000,
+    "retainedSampleCount": 4,
+    "buckets": [
+      {
+        "startedAt": "2026-05-05T09:59:01.000Z",
+        "endedAt": "2026-05-05T10:00:01.000Z",
+        "avgCpuPercent": 4.5,
+        "maxCpuPercent": 4.5,
+        "maxRssBytes": 6144,
+        "ioReadBytes": 0,
+        "ioWriteBytes": 0,
+        "maxProcessCount": 3
+      }
+    ],
+    "topProcesses": [
+      {
+        "identity": {
+          "pid": 4000000,
+          "startTimeMs": 2000
+        },
+        "ppid": 1,
+        "depth": 0,
+        "name": "node",
+        "command": "node",
+        "category": "server",
+        "firstSeenAt": "2026-05-05T10:00:00.000Z",
+        "lastSeenAt": "2026-05-05T10:00:00.000Z",
+        "currentCpuPercent": 1.5,
+        "avgCpuPercent": 1.5,
+        "maxCpuPercent": 1.5,
+        "cpuTimeMs": 0,
+        "currentRssBytes": 2048,
+        "peakRssBytes": 2048,
+        "ioReadBytes": 0,
+        "ioWriteBytes": 0,
+        "ioSemantics": "storage",
+        "sampleCount": 1
+      },
+      {
+        "identity": {
+          "pid": 4000001,
+          "startTimeMs": 2000
+        },
+        "ppid": 4000000,
+        "depth": 1,
+        "name": "codex",
+        "command": "codex",
+        "category": "server-child",
+        "firstSeenAt": "2026-05-05T10:00:00.000Z",
+        "lastSeenAt": "2026-05-05T10:00:00.000Z",
+        "currentCpuPercent": 1.5,
+        "avgCpuPercent": 1.5,
+        "maxCpuPercent": 1.5,
+        "cpuTimeMs": 0,
+        "currentRssBytes": 2048,
+        "peakRssBytes": 2048,
+        "ioReadBytes": 0,
+        "ioWriteBytes": 0,
+        "ioSemantics": "storage",
+        "sampleCount": 1
+      },
+      {
+        "identity": {
+          "pid": 4000002,
+          "startTimeMs": 2000
+        },
+        "ppid": 4000001,
+        "depth": 2,
+        "name": "rg",
+        "command": "rg",
+        "category": "server-child",
+        "firstSeenAt": "2026-05-05T10:00:00.000Z",
+        "lastSeenAt": "2026-05-05T10:00:00.000Z",
+        "currentCpuPercent": 1.5,
+        "avgCpuPercent": 1.5,
+        "maxCpuPercent": 1.5,
+        "cpuTimeMs": 0,
+        "currentRssBytes": 2048,
+        "peakRssBytes": 2048,
+        "ioReadBytes": 0,
+        "ioWriteBytes": 0,
+        "ioSemantics": "storage",
+        "sampleCount": 1
+      }
+    ],
+    "health": {
+      "native": {
+        "status": "healthy",
+        "lastSampleAt": {
+          "_tag": "Some",
+          "value": "2026-05-05T10:00:00.000Z"
+        },
+        "lastError": {
+          "_tag": "None"
+        }
+      },
+      "desktop": {
+        "status": "unavailable",
+        "lastSampleAt": {
+          "_tag": "None"
+        },
+        "lastError": {
+          "_tag": "None"
+        }
+      },
+      "sidecarVersion": {
+        "_tag": "None"
+      },
+      "sidecarPid": {
+        "_tag": "None"
+      },
+      "restartCount": 0,
+      "collectionDurationMicros": 250,
+      "scannedProcessCount": 3,
+      "retainedProcessCount": 3,
+      "inaccessibleProcessCount": 0
+    }
+  },
+  "retryResourceMonitor": {
+    "accepted": true,
+    "snapshot": {
+      "readAt": "",
+      "sampleIntervalMs": 1000,
+      "processes": [
+        {
+          "identity": {
+            "pid": 4000000,
+            "startTimeMs": 2000
+          },
+          "ppid": 1,
+          "childPids": [
+            4000001
+          ],
+          "depth": 0,
+          "name": "node",
+          "command": "node",
+          "status": "Running",
+          "category": "server",
+          "cpuPercent": 1.5,
+          "cpuTimeMs": 60,
+          "residentBytes": 2048,
+          "peakResidentBytes": 2048,
+          "virtualBytes": 4096,
+          "ioReadBytes": 300,
+          "ioWriteBytes": 400,
+          "ioReadBytesPerSecond": 0,
+          "ioWriteBytesPerSecond": 0,
+          "ioSemantics": "storage",
+          "runTimeMs": 4000,
+          "firstSeenAt": "2026-05-05T10:00:00.000Z",
+          "lastSeenAt": "2026-05-05T10:00:00.000Z"
+        },
+        {
+          "identity": {
+            "pid": 4000001,
+            "startTimeMs": 2000
+          },
+          "ppid": 4000000,
+          "childPids": [
+            4000002
+          ],
+          "depth": 1,
+          "name": "codex",
+          "command": "codex",
+          "status": "Running",
+          "category": "server-child",
+          "cpuPercent": 1.5,
+          "cpuTimeMs": 60,
+          "residentBytes": 2048,
+          "peakResidentBytes": 2048,
+          "virtualBytes": 4096,
+          "ioReadBytes": 300,
+          "ioWriteBytes": 400,
+          "ioReadBytesPerSecond": 0,
+          "ioWriteBytesPerSecond": 0,
+          "ioSemantics": "storage",
+          "runTimeMs": 4000,
+          "firstSeenAt": "2026-05-05T10:00:00.000Z",
+          "lastSeenAt": "2026-05-05T10:00:00.000Z"
+        },
+        {
+          "identity": {
+            "pid": 4000002,
+            "startTimeMs": 2000
+          },
+          "ppid": 4000001,
+          "childPids": [],
+          "depth": 2,
+          "name": "rg",
+          "command": "rg",
+          "status": "Running",
+          "category": "server-child",
+          "cpuPercent": 1.5,
+          "cpuTimeMs": 60,
+          "residentBytes": 2048,
+          "peakResidentBytes": 2048,
+          "virtualBytes": 4096,
+          "ioReadBytes": 300,
+          "ioWriteBytes": 400,
+          "ioReadBytesPerSecond": 0,
+          "ioWriteBytesPerSecond": 0,
+          "ioSemantics": "storage",
+          "runTimeMs": 4000,
+          "firstSeenAt": "2026-05-05T10:00:00.000Z",
+          "lastSeenAt": "2026-05-05T10:00:00.000Z"
+        }
+      ],
+      "groups": {
+        "backend": {
+          "processCount": 3,
+          "currentCpuPercent": 4.5,
+          "cpuTimeMs": 0,
+          "currentRssBytes": 6144,
+          "peakRssBytes": 6144,
+          "ioReadBytes": 0,
+          "ioWriteBytes": 0,
+          "ioReadBytesPerSecond": 0,
+          "ioWriteBytesPerSecond": 0,
+          "processStarts": 3,
+          "processExits": 0
+        },
+        "electron": {
+          "processCount": 0,
+          "currentCpuPercent": 0,
+          "cpuTimeMs": 0,
+          "currentRssBytes": 0,
+          "peakRssBytes": 0,
+          "ioReadBytes": 0,
+          "ioWriteBytes": 0,
+          "ioReadBytesPerSecond": 0,
+          "ioWriteBytesPerSecond": 0,
+          "processStarts": 0,
+          "processExits": 0
+        },
+        "monitor": {
+          "processCount": 0,
+          "currentCpuPercent": 0,
+          "cpuTimeMs": 0,
+          "currentRssBytes": 0,
+          "peakRssBytes": 0,
+          "ioReadBytes": 0,
+          "ioWriteBytes": 0,
+          "ioReadBytesPerSecond": 0,
+          "ioWriteBytesPerSecond": 0,
+          "processStarts": 0,
+          "processExits": 0
+        },
+        "allT3": {
+          "processCount": 3,
+          "currentCpuPercent": 4.5,
+          "cpuTimeMs": 0,
+          "currentRssBytes": 6144,
+          "peakRssBytes": 6144,
+          "ioReadBytes": 0,
+          "ioWriteBytes": 0,
+          "ioReadBytesPerSecond": 0,
+          "ioWriteBytesPerSecond": 0,
+          "processStarts": 3,
+          "processExits": 0
+        }
+      },
+      "power": {
+        "source": "unknown",
+        "idle": "unknown",
+        "idleSeconds": null,
+        "locked": "unknown",
+        "suspended": false,
+        "onBattery": "unknown",
+        "lowPowerMode": "unknown",
+        "thermalState": "unknown",
+        "stale": true,
+        "updatedAt": "2026-05-05T10:00:00.000Z"
+      },
+      "speedLimitPercent": {
+        "_tag": "None"
+      },
+      "attribution": {
+        "readAt": "",
+        "entries": []
+      },
+      "health": {
+        "native": {
+          "status": "healthy",
+          "lastSampleAt": {
+            "_tag": "Some",
+            "value": "2026-05-05T10:00:00.000Z"
+          },
+          "lastError": {
+            "_tag": "None"
+          }
+        },
+        "desktop": {
+          "status": "unavailable",
+          "lastSampleAt": {
+            "_tag": "None"
+          },
+          "lastError": {
+            "_tag": "None"
+          }
+        },
+        "sidecarVersion": {
+          "_tag": "None"
+        },
+        "sidecarPid": {
+          "_tag": "None"
+        },
+        "restartCount": 0,
+        "collectionDurationMicros": 250,
+        "scannedProcessCount": 3,
+        "retainedProcessCount": 3,
+        "inaccessibleProcessCount": 0
+      }
+    }
+  },
+  "signalServer": {
+    "pid": 4000000,
+    "signal": "SIGINT",
+    "signaled": false,
+    "message": {
+      "_tag": "Some",
+      "value": "Refusing to signal the Ortres server process."
+    }
+  },
+  "signalStale": {
+    "pid": 4000001,
+    "signal": "SIGINT",
+    "signaled": false,
+    "message": {
+      "_tag": "Some",
+      "value": "Process 4000001 no longer matches the selected process identity."
+    }
+  }
+}

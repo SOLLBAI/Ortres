@@ -1,7 +1,19 @@
 #![allow(dead_code)]
 
-//! The two listener parsers of `apps/server/src/preview/PortScanner.ts`. The rest of that file,
-//! `PortDiscovery`, is not ported.
+//! Port of `apps/server/src/preview/PortScanner.ts`: its two shared listener parsers here, the
+//! other parsers in `parse`, the service in `discovery`, what it needs of this host in `live`, and
+//! its RPCs, with what Node sends of its terminals and agents, in `rpc`.
+
+pub mod discovery;
+#[cfg(test)]
+mod golden_tests;
+pub mod live;
+mod parse;
+pub mod rpc;
+#[cfg(test)]
+mod testkit;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashSet;
 
@@ -79,7 +91,7 @@ pub fn parse_proc_net_tcp(raw: &str) -> Vec<ProcNetTcpListener> {
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod tests {
+mod listener_tests {
     use pretty_assertions::assert_eq;
 
     use super::*;

@@ -215,6 +215,7 @@ struct Inner {
     spawner: Arc<dyn ChildProcessSpawner>,
     clock: Arc<dyn DeviceClock>,
     cwd: String,
+    root_pid: u32,
     state: Mutex<ClientState>,
     collection_control: Mutex<CollectionControl>,
     applied_collection_control: Mutex<CollectionControl>,
@@ -447,7 +448,7 @@ impl Inner {
                     json!({
                         "version": RESOURCE_MONITOR_PROTOCOL_VERSION,
                         "type": "configure",
-                        "rootPid": std::process::id(),
+                        "rootPid": self.root_pid,
                         "sampleIntervalMs": control.sample_interval_ms,
                         "externalProcesses": external_processes,
                     }),
@@ -786,6 +787,17 @@ pub fn make(
     clock: Arc<dyn DeviceClock>,
     cwd: String,
 ) -> NativeMonitorClient {
+    make_for_root(binary, spawner, clock, cwd, std::process::id())
+}
+
+/// `make` for a sidecar that samples the tree of another process, the Node server.
+pub fn make_for_root(
+    binary: ResourceMonitorBinary,
+    spawner: Arc<dyn ChildProcessSpawner>,
+    clock: Arc<dyn DeviceClock>,
+    cwd: String,
+    root_pid: u32,
+) -> NativeMonitorClient {
     let collection_control = CollectionControl {
         host_power: DesktopHostPowerSnapshot {
             source: HostPowerSource::Unknown,
@@ -807,6 +819,7 @@ pub fn make(
         spawner,
         clock,
         cwd,
+        root_pid,
         state: Mutex::new(initial_state()),
         applied_collection_control: Mutex::new(collection_control.clone()),
         collection_control: Mutex::new(collection_control),

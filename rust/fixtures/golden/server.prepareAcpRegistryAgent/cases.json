@@ -1,0 +1,11 @@
+[
+  { "name": "raw-binary", "payload": { "agentId": "raw" } },
+  { "name": "already-installed", "payload": { "agentId": "raw" } },
+  { "name": "wrong-checksum", "payload": { "agentId": "wrong-checksum" } },
+  { "name": "missing-archive", "payload": { "agentId": "missing-archive" } },
+  { "name": "unsafe-command", "payload": { "agentId": "unsafe-command" } },
+  { "name": "other-platform", "payload": { "agentId": "other-platform" }, "handedBack": true },
+  { "name": "not-in-registry", "payload": { "agentId": "absent" }, "handedBack": true },
+  { "name": "npm-not-on-path", "payload": { "agentId": "no-npm" } },
+  { "name": "uv-not-on-path", "payload": { "agentId": "no-uv" } }
+]

@@ -567,6 +567,15 @@ export class AcpRegistryCatalog extends Context.Service<
       agentId: string,
       remove: (safeAgentId: string) => Effect.Effect<A, AcpRegistryError>,
     ) => Effect.Effect<Option.Option<A>, AcpRegistryError>;
+    /**
+     * Runs `install` while nothing else prepares, launches or uninstalls the agent. When it ends
+     * with `installedBinary`, the binary is reserved before anything else gets its turn.
+     */
+    readonly whileInstalling: (
+      agentId: string,
+      install: Effect.Effect<void>,
+      installedBinary: () => boolean,
+    ) => Effect.Effect<void>;
   }
 >()("@ortres/provider-acp-registry/server/AcpRegistrySupport/AcpRegistryCatalog") {}
 
@@ -1892,6 +1901,19 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  const whileInstalling: AcpRegistryCatalog["Service"]["whileInstalling"] = (
+    agentId,
+    install,
+    installedBinary,
+  ) =>
+    withInstallPermit(agentId)(
+      install.pipe(
+        Effect.ensuring(
+          Effect.suspend(() => (installedBinary() ? reservePreparedBinary(agentId) : Effect.void)),
+        ),
+      ),
+    );
+
   const validateLocalExecutable = (command: string) =>
     platform === "win32" && /\.(?:cmd|bat)$/iu.test(command)
       ? Effect.fail(
@@ -2338,5 +2360,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     uninstallManagedBinary,
     searchHost,
     whileUninstallable,
+    whileInstalling,
   });
 });

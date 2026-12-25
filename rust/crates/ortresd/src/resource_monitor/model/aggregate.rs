@@ -34,9 +34,7 @@ fn aggregate(
 }
 
 fn iso_ms(ms: i64) -> String {
-    jiff::Timestamp::from_millisecond(ms)
-        .map(|t| t.to_string())
-        .unwrap_or_default()
+    crate::iso::format(ms as f64).unwrap_or_default()
 }
 
 pub fn merge_processes(input: MergeProcessesInput) -> MergeProcessesResult {

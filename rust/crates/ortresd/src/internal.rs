@@ -94,6 +94,7 @@ struct Internal {
     read_store: Arc<OnceLock<Arc<crate::db::Store>>>,
     live_threads: LiveThreads,
     effect_schedule: Arc<Schedule>,
+    background: Arc<crate::background::background_policy::live_policy::LivePolicy>,
 }
 
 /// Takes what Node repaired in its own environment. The values are never logged or echoed.
@@ -117,6 +118,7 @@ pub async fn serve(
     lifecycle: ServerLifecycleEvents,
     tables: Arc<OwnedTables>,
     read_store: Arc<OnceLock<Arc<crate::db::Store>>>,
+    background: Arc<crate::background::background_policy::live_policy::LivePolicy>,
 ) -> std::io::Result<()> {
     let app = axum::Router::new()
         .route(PATH, axum::routing::get(upgrade))
@@ -128,6 +130,7 @@ pub async fn serve(
             read_store,
             live_threads: Arc::default(),
             effect_schedule: Arc::default(),
+            background,
         }));
     axum::serve(listener, app).await
 }
@@ -149,6 +152,7 @@ async fn upgrade(
     let read_store = internal.read_store.clone();
     let live_threads = internal.live_threads.clone();
     let effect_schedule = internal.effect_schedule.clone();
+    let background = internal.background.clone();
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
         .on_upgrade(move |socket| {
@@ -161,6 +165,7 @@ async fn upgrade(
                     read_store,
                     live_threads,
                     effect_schedule,
+                    background,
                 ),
             )
         })
@@ -268,6 +273,7 @@ fn router(
     read_store: Arc<OnceLock<Arc<crate::db::Store>>>,
     live_threads: LiveThreads,
     effect_schedule: Arc<Schedule>,
+    background: Arc<crate::background::background_policy::live_policy::LivePolicy>,
 ) -> Router {
     use crate::vcs_status::owner;
     let lifecycle_publish = lifecycle;
@@ -286,6 +292,8 @@ fn router(
     let attempts = effect_schedule.clone();
     let completions = effect_schedule.clone();
     let router = acp_registry_routes::routes(Router::new(), agent_process_host);
+    let router = background.routes(router);
+    let router = crate::resource_monitor::resource_monitor::bridge::RESOURCES.routes(router);
     let router = TABLE_WRITES.iter().fold(router, |router, tag| {
         let (tables, node) = (tables.clone(), vcs.node().clone());
         router.unary(tag, move |payload, _| {
@@ -300,6 +308,7 @@ fn router(
                 async move { local_engines::answer_here(tag, &payload).await }.boxed()
             })
         });
+    let router = crate::preview::port_scanner::rpc::routes(router);
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())
         .unary(FINISH_EFFECT_ATTEMPT, move |payload, _| {
@@ -610,6 +619,7 @@ mod tests {
             lifecycle,
             tables,
             Arc::default(),
+            crate::background::background_policy::live_policy::LivePolicy::new(),
         ));
         Ok(url(address))
     }
@@ -752,6 +762,7 @@ mod tests {
             crate::server_lifecycle_events::layer(),
             tables.owned.clone(),
             Arc::new(OnceLock::from(store)),
+            crate::background::background_policy::live_policy::LivePolicy::new(),
         ));
         let client = connect(&url(address), Some("secret")).await?;
         assert!(
@@ -841,6 +852,7 @@ mod tests {
             crate::server_lifecycle_events::layer(),
             tables.owned.clone(),
             Arc::new(OnceLock::from(tables.store())),
+            crate::background::background_policy::live_policy::LivePolicy::new(),
         ));
         let client = connect(&url(address), Some("secret")).await?;
         let fixture: Value = serde_json::from_str(include_str!(

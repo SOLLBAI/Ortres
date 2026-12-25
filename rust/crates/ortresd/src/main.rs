@@ -645,6 +645,7 @@ struct Prepared {
     lifecycle: server_lifecycle_events::ServerLifecycleEvents,
     tables: Arc<owned_tables::OwnedTables>,
     read_store: Arc<std::sync::OnceLock<Arc<db::Store>>>,
+    background: Arc<background::background_policy::live_policy::LivePolicy>,
     servers: tokio::task::JoinSet<std::io::Result<()>>,
 }
 
@@ -661,6 +662,7 @@ async fn prepare() -> anyhow::Result<Prepared> {
     let lifecycle = server_lifecycle_events::layer();
     let tables = Arc::<owned_tables::OwnedTables>::default();
     let read_store = Arc::new(std::sync::OnceLock::new());
+    let background = background::background_policy::live_policy::LivePolicy::new();
     let mut servers = tokio::task::JoinSet::new();
     servers.spawn(internal::serve(
         ortresd_listener,
@@ -669,6 +671,7 @@ async fn prepare() -> anyhow::Result<Prepared> {
         lifecycle.clone(),
         tables.clone(),
         read_store.clone(),
+        background.clone(),
     ));
     Ok(Prepared {
         internal_port,
@@ -678,6 +681,7 @@ async fn prepare() -> anyhow::Result<Prepared> {
         lifecycle,
         tables,
         read_store,
+        background,
         servers,
     })
 }
@@ -913,6 +917,13 @@ async fn serve(
         source_control_rpc,
         device_credentials,
         device_test_host,
+        background: prepared.background.clone(),
+    });
+    preview::port_scanner::rpc::PORT_DISCOVERY.get_or_init(|| {
+        preview::port_scanner::live::port_discovery(
+            state.vcs.node().clone(),
+            state.background.should_run_opportunistic_work(),
+        )
     });
     let app = Router::new()
         .fallback(proxy::handle)
