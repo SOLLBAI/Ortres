@@ -3,6 +3,7 @@
 //! the state file and builds each installation. Anything Node would fail on, or might encode
 //! differently, is `None`: the request goes to Node.
 pub mod catalog;
+pub mod manager;
 
 use crate::methods::is_untrimmed;
 use ortres_fs::metadata::namespaced_path;

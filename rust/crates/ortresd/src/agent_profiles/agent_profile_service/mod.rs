@@ -4,6 +4,7 @@
 //! `apps/server/src/agentProfiles/AgentProfileService.ts`.
 
 pub mod delete_profile;
+pub mod rpc;
 
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
@@ -26,7 +27,9 @@ use crate::auth_utils::base64_url_encode;
 use crate::environment_theme::read_theme_file_guarded;
 use crate::managed_settings::RuntimeMode;
 use crate::mcp::mcp_invocation_context::ProviderInteractionMode;
+use crate::node_calls::NodeCalls;
 use crate::owned_tables::now_millis;
+use crate::shared_file_turn::{SharedFiles, StillHeld, take_turn};
 use crate::watch_directory_replacements::{
     AbortOnDrop, identity_of, watch_directory_contents, watch_directory_path,
 };
@@ -196,6 +199,8 @@ pub struct AgentProfileError {
     pub reason: AgentProfileErrorReason,
     pub profile_id: Option<String>,
     pub cause: Option<String>,
+    /// The folder already changed, so nothing may run the request again.
+    pub written: bool,
 }
 
 impl AgentProfileError {
@@ -204,6 +209,14 @@ impl AgentProfileError {
             reason,
             profile_id: profile_id.map(str::to_string),
             cause: None,
+            written: false,
+        }
+    }
+
+    fn after_write(self) -> Self {
+        Self {
+            written: true,
+            ..self
         }
     }
 
@@ -348,10 +361,12 @@ fn interaction_mode(value: &Value) -> Option<ProviderInteractionMode> {
     .find(|mode| value.as_str() == Some(mode.as_str()))
 }
 
-fn decode_profile_file_value(object: &Map<String, Value>) -> Result<AgentProfileFile, String> {
-    fn required<T>(key: &str, value: Option<T>) -> Result<T, String> {
-        value.ok_or_else(|| format!("missing or invalid \"{key}\""))
-    }
+fn required<T>(key: &str, value: Option<T>) -> Result<T, String> {
+    value.ok_or_else(|| format!("missing or invalid \"{key}\""))
+}
+
+/// `AgentProfileFields`.
+fn decode_profile_fields(object: &Map<String, Value>) -> Result<AgentProfileFields, String> {
     let field = |key: &str| object.get(key);
     let trimmed_field = |key: &str, max_length: usize| {
         required(
@@ -359,36 +374,41 @@ fn decode_profile_file_value(object: &Map<String, Value>) -> Result<AgentProfile
             optional(object, key, |value| trimmed(value, max_length)),
         )
     };
+    Ok(AgentProfileFields {
+        name: required(
+            "name",
+            field("name").and_then(|name| trimmed(name, AGENT_PROFILE_NAME_MAX_LENGTH)),
+        )?,
+        icon: trimmed_field("icon", 16)?,
+        accent_color: trimmed_field("accentColor", 32)?,
+        description: required(
+            "description",
+            optional(object, "description", |value| {
+                text(value, AGENT_PROFILE_DESCRIPTION_MAX_LENGTH)
+            }),
+        )?,
+        instructions: required(
+            "instructions",
+            field("instructions")
+                .and_then(|value| text(value, AGENT_PROFILE_INSTRUCTIONS_MAX_LENGTH)),
+        )?,
+        model_selection: required(
+            "modelSelection",
+            optional(object, "modelSelection", model_selection),
+        )?,
+        runtime_mode: required("runtimeMode", optional(object, "runtimeMode", runtime_mode))?,
+        interaction_mode: required(
+            "interactionMode",
+            optional(object, "interactionMode", interaction_mode),
+        )?,
+    })
+}
+
+fn decode_profile_file_value(object: &Map<String, Value>) -> Result<AgentProfileFile, String> {
+    let field = |key: &str| object.get(key);
     let date = |key: &str| required(key, field(key).and_then(Value::as_str).map(str::to_string));
     Ok(AgentProfileFile {
-        fields: AgentProfileFields {
-            name: required(
-                "name",
-                field("name").and_then(|name| trimmed(name, AGENT_PROFILE_NAME_MAX_LENGTH)),
-            )?,
-            icon: trimmed_field("icon", 16)?,
-            accent_color: trimmed_field("accentColor", 32)?,
-            description: required(
-                "description",
-                optional(object, "description", |value| {
-                    text(value, AGENT_PROFILE_DESCRIPTION_MAX_LENGTH)
-                }),
-            )?,
-            instructions: required(
-                "instructions",
-                field("instructions")
-                    .and_then(|value| text(value, AGENT_PROFILE_INSTRUCTIONS_MAX_LENGTH)),
-            )?,
-            model_selection: required(
-                "modelSelection",
-                optional(object, "modelSelection", model_selection),
-            )?,
-            runtime_mode: required("runtimeMode", optional(object, "runtimeMode", runtime_mode))?,
-            interaction_mode: required(
-                "interactionMode",
-                optional(object, "interactionMode", interaction_mode),
-            )?,
-        },
+        fields: decode_profile_fields(object)?,
         created_at: date("createdAt")?,
         updated_at: date("updatedAt")?,
         archived_at: match field("archivedAt") {
@@ -673,25 +693,37 @@ pub struct AgentProfileService {
     /// A read found the directory gone; the watcher then rebuilds its watches.
     path_missing: AtomicBool,
     refresh: Mutex<()>,
-    /// Writes share a staging path and check the count and ids they read, so they go one at a time.
-    mutate: Mutex<()>,
+    /// Node, when it runs beside this server and writes the same folder.
+    node: Option<Arc<NodeCalls>>,
+    /// Runs between a profile's write and its next read.
+    #[cfg(test)]
+    after_write: std::sync::OnceLock<fn(&str)>,
+}
+
+fn check_turn(held: &StillHeld, id: &str) -> Result<(), AgentProfileError> {
+    if held() {
+        return Ok(());
+    }
+    let cause = "Node took its lock back";
+    Err(AgentProfileError::unavailable(Some(id), cause))
 }
 
 /// `layer`: the service, following its directory until the returned guard is dropped.
 pub async fn layer(
     agent_profiles_dir: String,
+    node: Option<Arc<NodeCalls>>,
 ) -> Result<(Arc<AgentProfileService>, AbortOnDrop), AgentProfileError> {
     if let Err(error) = std::fs::create_dir_all(&agent_profiles_dir) {
         tracing::warn!(%error, "could not create the agent profiles directory");
     }
-    let service = Arc::new(AgentProfileService::unread(agent_profiles_dir));
+    let service = Arc::new(AgentProfileService::unread(agent_profiles_dir, node));
     service.refresh().await?;
     let watcher = service.follow_directory();
     Ok((service, watcher))
 }
 
 impl AgentProfileService {
-    fn unread(agent_profiles_dir: String) -> Self {
+    fn unread(agent_profiles_dir: String, node: Option<Arc<NodeCalls>>) -> Self {
         Self {
             published: watch::Sender::new(PublishedSnapshot {
                 snapshot: AgentProfileSnapshot {
@@ -703,7 +735,9 @@ impl AgentProfileService {
             agent_profiles_dir,
             path_missing: AtomicBool::new(false),
             refresh: Mutex::new(()),
-            mutate: Mutex::new(()),
+            node,
+            #[cfg(test)]
+            after_write: std::sync::OnceLock::new(),
         }
     }
 
@@ -750,7 +784,11 @@ impl AgentProfileService {
         };
         if !manually_deleted.is_empty() && !next.retired_corrupt {
             next.retired.extend(manually_deleted);
-            self.write_retired_ids(&next.retired, None)?;
+            // Node retires them too, and before it gives its lock. A write from here, outside a
+            // turn, could undo one of Node's.
+            if self.node.is_none() {
+                self.write_retired_ids(&next.retired, None)?;
+            }
         }
         self.published.send_if_modified(|published| {
             next.seq = published.seq;
@@ -810,20 +848,45 @@ impl AgentProfileService {
             .map_err(|cause| AgentProfileError::unavailable(profile_id, cause))
     }
 
+    /// Writes share a staging path and check the count and ids they read, so they go one at a
+    /// time. Node reads the folder before its lock is back, so it knows the result when this
+    /// returns.
+    async fn in_turn<T, W: Future<Output = Result<T, AgentProfileError>>>(
+        &self,
+        id: Option<&str>,
+        write: impl FnOnce(StillHeld) -> W,
+    ) -> Result<T, AgentProfileError> {
+        let turn = take_turn(self.node.as_ref(), SharedFiles::AgentProfiles)
+            .await
+            .ok_or_else(|| AgentProfileError::unavailable(id, "Node did not give its lock"))?;
+        let written = write(turn.still_held()).await;
+        turn.release().await;
+        written
+    }
+
     async fn write_profile(
         &self,
         id: &str,
         file: &AgentProfileFile,
+        held: &StillHeld,
     ) -> Result<StoredAgentProfile, AgentProfileError> {
         let contents = encode_profile_file(file)
             .map_err(|cause| AgentProfileError::unavailable(Some(id), cause))?;
+        check_turn(held, id)?;
         self.write_atomically(&self.path_for(id), &contents)
             .map_err(|cause| AgentProfileError::unavailable(Some(id), cause))?;
-        let next = self.refresh().await?;
-        next.snapshot
-            .profile(id)
-            .cloned()
-            .ok_or_else(|| AgentProfileError::new(AgentProfileErrorReason::Unavailable, Some(id)))
+        #[cfg(test)]
+        if let Some(after_write) = self.after_write.get() {
+            after_write(&self.path_for(id));
+        }
+        let read = self.refresh().await;
+        let stored = read.map(|next| next.snapshot.profile(id).cloned());
+        stored
+            .and_then(|stored| {
+                let reason = AgentProfileErrorReason::Unavailable;
+                stored.ok_or_else(|| AgentProfileError::new(reason, Some(id)))
+            })
+            .map_err(AgentProfileError::after_write)
     }
 
     async fn require_profile(&self, id: &str) -> Result<StoredAgentProfile, AgentProfileError> {
@@ -848,57 +911,62 @@ impl AgentProfileService {
         &self,
         input: AgentProfileFields,
     ) -> Result<StoredAgentProfile, AgentProfileError> {
-        let _guard = self.mutate.lock().await;
-        let current = self.refresh().await?;
-        if current.file_count >= AGENT_PROFILE_MAX_COUNT {
-            return Err(AgentProfileError::new(
-                AgentProfileErrorReason::LimitReached,
-                None,
-            ));
-        }
-        let mut taken = current.retired;
-        taken.extend(current.snapshot.known_ids().cloned());
-        let base = agent_profile_id_from_name(&input.name);
-        let mut candidate = base.clone();
-        let mut suffix = 2;
-        while taken.contains(&candidate) || file_size(&self.path_for(&candidate)).is_some() {
-            candidate = format!("{base}-{suffix}");
-            suffix += 1;
-        }
-        if !is_agent_profile_id(&candidate) {
-            return Err(AgentProfileError::new(
-                AgentProfileErrorReason::Unavailable,
-                None,
-            ));
-        }
-        let now = now_iso();
-        let file = AgentProfileFile {
-            fields: fields_of(input),
-            created_at: now.clone(),
-            updated_at: now,
-            archived_at: None,
-        };
-        self.write_profile(&candidate, &file).await
+        self.in_turn(None, |held| async move {
+            let current = self.refresh().await?;
+            if current.file_count >= AGENT_PROFILE_MAX_COUNT {
+                return Err(AgentProfileError::new(
+                    AgentProfileErrorReason::LimitReached,
+                    None,
+                ));
+            }
+            let mut taken = current.retired;
+            taken.extend(current.snapshot.known_ids().cloned());
+            let base = agent_profile_id_from_name(&input.name);
+            let mut candidate = base.clone();
+            let mut suffix = 2;
+            while taken.contains(&candidate) || file_size(&self.path_for(&candidate)).is_some() {
+                candidate = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            if !is_agent_profile_id(&candidate) {
+                return Err(AgentProfileError::new(
+                    AgentProfileErrorReason::Unavailable,
+                    None,
+                ));
+            }
+            let now = now_iso();
+            let file = AgentProfileFile {
+                fields: fields_of(input),
+                created_at: now.clone(),
+                updated_at: now,
+                archived_at: None,
+            };
+            self.write_profile(&candidate, &file, &held).await
+        })
+        .await
     }
 
     pub async fn update(
         &self,
         input: AgentProfileUpdateInput,
     ) -> Result<StoredAgentProfile, AgentProfileError> {
-        let _guard = self.mutate.lock().await;
-        let stored = self.require_profile(&input.id).await?;
-        if stored.revision != input.expected_revision {
-            return Err(AgentProfileError::new(
-                AgentProfileErrorReason::StaleRevision,
-                Some(&input.id),
-            ));
-        }
-        let file = AgentProfileFile {
-            fields: fields_of(input.fields),
-            updated_at: now_iso(),
-            ..stored.file
-        };
-        self.write_profile(&input.id, &file).await
+        let id = input.id.clone();
+        self.in_turn(Some(&id), |held| async move {
+            let stored = self.require_profile(&input.id).await?;
+            if stored.revision != input.expected_revision {
+                return Err(AgentProfileError::new(
+                    AgentProfileErrorReason::StaleRevision,
+                    Some(&input.id),
+                ));
+            }
+            let file = AgentProfileFile {
+                fields: fields_of(input.fields),
+                updated_at: now_iso(),
+                ..stored.file
+            };
+            self.write_profile(&input.id, &file, &held).await
+        })
+        .await
     }
 
     pub async fn set_archived(
@@ -906,16 +974,18 @@ impl AgentProfileService {
         id: &str,
         archived: bool,
     ) -> Result<StoredAgentProfile, AgentProfileError> {
-        let _guard = self.mutate.lock().await;
-        let stored = self.require_profile(id).await?;
-        if stored.file.archived_at.is_some() == archived {
-            return Ok(stored);
-        }
-        let file = AgentProfileFile {
-            archived_at: archived.then(now_iso),
-            ..stored.file
-        };
-        self.write_profile(id, &file).await
+        self.in_turn(Some(id), |held| async move {
+            let stored = self.require_profile(id).await?;
+            if stored.file.archived_at.is_some() == archived {
+                return Ok(stored);
+            }
+            let file = AgentProfileFile {
+                archived_at: archived.then(now_iso),
+                ..stored.file
+            };
+            self.write_profile(id, &file, &held).await
+        })
+        .await
     }
 
     /// `streamChanges`: the published snapshot, then every later one. Subscribes before reading to
@@ -943,6 +1013,7 @@ mod tests {
         AGENT_PROFILE_CONTEXT_KEY, AgentProfileModelContext, agent_profile_model_context,
     };
     use super::*;
+    use crate::shared_file_turn::tests::FakeNode;
 
     struct Setup {
         profiles: Arc<AgentProfileService>,
@@ -952,13 +1023,17 @@ mod tests {
     }
 
     async fn setup(seeds: &[(&str, &str)]) -> Setup {
+        setup_beside(None, seeds).await
+    }
+
+    async fn setup_beside(node: Option<Arc<NodeCalls>>, seeds: &[(&str, &str)]) -> Setup {
         let home = tempfile::tempdir().unwrap();
         let directory = home.path().join("agent-profiles");
         std::fs::create_dir_all(&directory).unwrap();
         for (name, contents) in seeds {
             std::fs::write(directory.join(name), contents).unwrap();
         }
-        let (profiles, watcher) = layer(directory.to_string_lossy().into_owned())
+        let (profiles, watcher) = layer(directory.to_string_lossy().into_owned(), node)
             .await
             .unwrap();
         Setup {
@@ -1290,5 +1365,40 @@ mod tests {
         assert_eq!(hidden["name"], "Người review");
         let visible = to_wire_agent_profile(&stored, true);
         assert_eq!(visible.file, stored.file);
+    }
+
+    #[tokio::test]
+    async fn a_create_and_a_create_of_node_at_the_same_time_keep_both_profiles() {
+        let mut node = FakeNode::new();
+        let setup = setup_beside(Some(Arc::clone(&node.calls)), &[]).await;
+        let nodes_turn = Arc::clone(&node.agent_profiles).lock_owned().await;
+        let mut creating = Box::pin(setup.profiles.create(reviewer()));
+        tokio::select! {
+            _ = &mut creating => panic!("created during Node's write"),
+            () = node.saw("vcsWriteLease agentProfiles") => {}
+        }
+        std::fs::write(setup.directory.join("nguoi-review.json"), GOOD).unwrap();
+        drop(nodes_turn);
+        assert_eq!(creating.await.unwrap().id, "nguoi-review-2");
+        // The answer waits for the give-back, after which Node knows the new profile.
+        assert!(node.agent_profiles.try_lock().is_ok());
+        let snapshot = setup.profiles.list().await.unwrap();
+        assert_eq!(ids(&snapshot), ["nguoi-review", "nguoi-review-2"]);
+        assert_eq!(snapshot.profiles[0].file.fields.name, "Good");
+    }
+
+    #[tokio::test]
+    async fn leaves_ids_of_files_deleted_by_hand_for_node_to_retire() {
+        let node = FakeNode::new();
+        let setup = setup_beside(Some(Arc::clone(&node.calls)), &[("good.json", GOOD)]).await;
+        std::fs::remove_file(setup.directory.join("good.json")).unwrap();
+        assert!(ids(&setup.profiles.list().await.unwrap()).is_empty());
+        assert!(!setup.directory.join(RETIRED_IDS_FILE).exists());
+        node.refuse(true);
+        assert_eq!(
+            reason(setup.profiles.create(reviewer()).await),
+            AgentProfileErrorReason::Unavailable
+        );
+        assert!(!setup.directory.join("nguoi-review.json").exists());
     }
 }

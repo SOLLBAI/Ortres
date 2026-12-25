@@ -14,7 +14,7 @@ use ortres_paths::normalize_project_path_for_comparison;
 use serde_json::{Map, Value};
 
 use super::super::skill_library::{
-    ImportInput, LibrarySkill, SKILL_FILE_NAME, import_library_skill, is_path_inside,
+    ImportInput, LibrarySkill, SKILL_FILE_NAME, TURN_LOST, import_library_skill, is_path_inside,
     library_skills_directory, list_library_skills, remove_library_skill, sync_skills_to_directory,
 };
 use super::marketplace_mcp_scope::{
@@ -25,6 +25,7 @@ use super::{
     data_directory_of, harness_skill_directories, path_to_string, read_file_or_null,
     scan_agent_assets,
 };
+use crate::shared_file_turn::StillHeld;
 
 const NOT_OFFERED: &str = "That folder was not offered by this environment. Choose a skill from a registered project or the app library.";
 
@@ -169,9 +170,23 @@ pub struct AgentAssetsScanner {
     home_directory: String,
     data_directory: String,
     project_store: Arc<dyn ProjectShells>,
+    still_held: StillHeld,
 }
 
 impl AgentAssetsScanner {
+    /// Edits then write only while `still_held` says so.
+    pub fn under(self, still_held: StillHeld) -> Self {
+        Self { still_held, ..self }
+    }
+
+    fn check_turn(&self) -> Result<(), AgentAssetsError> {
+        if (self.still_held)() {
+            Ok(())
+        } else {
+            Err(error(TURN_LOST))
+        }
+    }
+
     pub async fn make(
         home_directory: Option<String>,
         data_directory: Option<String>,
@@ -191,6 +206,7 @@ impl AgentAssetsScanner {
             home_directory,
             data_directory,
             project_store,
+            still_held: Arc::new(|| true),
         };
         // Link the library once at startup, then after every mutation below.
         scanner.sync_skills().await;
@@ -273,6 +289,7 @@ impl AgentAssetsScanner {
             name: None,
             force: None,
             exact_name: None,
+            still_held: Arc::clone(&self.still_held),
         })
         .await
         .map_err(error)?;
@@ -299,6 +316,7 @@ impl AgentAssetsScanner {
         requested_roots: &[AgentAssetsProjectRoot],
     ) -> Result<AgentAssetsResult, AgentAssetsError> {
         let skill = self.find_library_skill(slug).await?;
+        self.check_turn()?;
         let removed = remove_library_skill(&self.data_directory, &skill.name, Some(true))
             .await
             .map_err(error)?;
@@ -311,6 +329,7 @@ impl AgentAssetsScanner {
         // The folder is gone, so any Marketplace record for it is stale: drop it, or
         // Marketplace keeps showing the skill installed (and could later uninstall a
         // same-named skill the user adds themselves).
+        self.check_turn()?;
         forget_marketplace_skill_installation(&self.library_directory(), &skill.name).await;
         Ok(self.scan(requested_roots).await)
     }
@@ -348,6 +367,7 @@ impl AgentAssetsScanner {
                     entries.shift_remove(name);
                 }
             }
+            self.check_turn()?;
             tokio::fs::write(&mcp_path, Value::Object(record).to_string())
                 .await
                 .map_err(|cause| error(cause.to_string()))?;
@@ -385,6 +405,7 @@ impl AgentAssetsScanner {
         self.edit_library_mcp_config(name, |_, _| None, false)
             .await?;
         // The entry is gone, so any Marketplace record for it is stale: drop it.
+        self.check_turn()?;
         forget_marketplace_mcp_installation(&self.library_directory(), name).await;
         Ok(self.scan(requested_roots).await)
     }
@@ -431,6 +452,7 @@ impl AgentAssetsScanner {
             name: Some(skill.name),
             force: Some(true),
             exact_name: Some(true),
+            still_held: Arc::clone(&self.still_held),
         })
         .await
         .map_err(error)?;
@@ -967,6 +989,53 @@ mod tests {
         let keys: Vec<&String> = written["mcpServers"].as_object().unwrap().keys().collect();
         assert_eq!(keys, vec!["memory"]);
         assert_eq!(read_json(&state)["installations"], json!({}));
+    }
+
+    /// A turn that ends after `writes` more questions.
+    fn lost_after(writes: usize) -> StillHeld {
+        let left = std::sync::Mutex::new(0..writes);
+        Arc::new(move || left.lock().unwrap().next().is_some())
+    }
+
+    #[tokio::test]
+    async fn an_edit_whose_turn_ran_out_writes_nothing_more() {
+        let lost = Err(error(TURN_LOST));
+        let roots = roots();
+        let project = roots.project();
+        let skill = write_skill(&roots.project_skills(), "alpha", "Alpha", "First version");
+        let known = [project.as_str()];
+        let scanner = roots.scanner(&known).await.under(lost_after(0));
+        assert_eq!(scanner.install_skill(&skill, &[]).await, lost);
+        assert!(roots.library_names().await.is_empty());
+
+        let scanner = roots.scanner(&known).await;
+        scanner.install_skill(&skill, &[]).await.unwrap();
+        write_skill(&roots.project_skills(), "alpha", "Alpha", "Second version");
+        let scanner = scanner.under(lost_after(0));
+        assert_eq!(scanner.update_skill("alpha", &skill, &[]).await, lost);
+        let copied = roots.library().join("skills").join("alpha");
+        let copied = std::fs::read_to_string(copied.join(SKILL_FILE_NAME)).unwrap();
+        assert!(copied.contains("First version"));
+        assert_eq!(scanner.remove_skill("alpha", &[]).await, lost);
+        assert_eq!(roots.library_names().await, ["alpha"]);
+
+        let mcp_path = write_library_mcp(&roots);
+        let config = read_json(&mcp_path);
+        let enabled = scanner.set_mcp_server_enabled("memory", false, &[]);
+        assert_eq!(enabled.await, lost);
+        assert_eq!(scanner.remove_mcp_server("memory", &[]).await, lost);
+        assert_eq!(read_json(&mcp_path), config);
+
+        // Node holds the library again once the first of two writes is done.
+        let state = roots.library().join("marketplace-state.json");
+        let record = json!({ "version": 1, "installations": {
+            "mcp:memory": { "itemId": "mcp:memory", "version": "1.0.0" },
+        } });
+        write_file(&state, &record.to_string());
+        let scanner = scanner.under(lost_after(1));
+        assert_eq!(scanner.remove_mcp_server("memory", &[]).await, lost);
+        assert_ne!(read_json(&mcp_path), config);
+        assert_eq!(read_json(&state), record);
     }
 
     #[tokio::test]

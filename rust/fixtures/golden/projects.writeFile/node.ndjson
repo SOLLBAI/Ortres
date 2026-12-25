@@ -1,0 +1,18 @@
+{"name": "replace", "payload": {"cwd": "<ROOT>", "relativePath": "notes.txt", "contents": "new\n"}, "exit": {"ok": {"relativePath": "notes.txt"}}}
+{"name": "keeps-bom", "payload": {"cwd": "<ROOT>", "relativePath": "bom.txt", "contents": "new\n"}, "exit": {"ok": {"relativePath": "bom.txt"}}}
+{"name": "own-bom", "payload": {"cwd": "<ROOT>", "relativePath": "bom-both.txt", "contents": "﻿new\n"}, "exit": {"ok": {"relativePath": "bom-both.txt"}}}
+{"name": "shorter", "payload": {"cwd": "<ROOT>", "relativePath": "long.txt", "contents": "short"}, "exit": {"ok": {"relativePath": "long.txt"}}}
+{"name": "empty", "payload": {"cwd": "<ROOT>", "relativePath": "long.txt", "contents": ""}, "exit": {"ok": {"relativePath": "long.txt"}}}
+{"name": "nested", "payload": {"cwd": "<ROOT>", "relativePath": "src/a b.txt", "contents": "Tiếng Việt ✓ 日本語 😀\n"}, "exit": {"ok": {"relativePath": "src/a b.txt"}}}
+{"name": "backslash", "payload": {"cwd": "<ROOT>", "relativePath": "src\\crlf.txt", "contents": "one\r\ntwo\r\n"}, "exit": {"ok": {"relativePath": "src/crlf.txt"}}}
+{"name": "dot-dot", "payload": {"cwd": "<ROOT>", "relativePath": "docs/../notes.txt", "contents": "again\n"}, "exit": {"ok": {"relativePath": "notes.txt"}}}
+{"name": "cwd-inside", "payload": {"cwd": "<ROOT>\\src", "relativePath": "a b.txt", "contents": "inside\n"}, "exit": {"ok": {"relativePath": "a b.txt"}}}
+{"name": "gitignore", "payload": {"cwd": "<ROOT>", "relativePath": ".gitignore", "contents": "build\n"}, "exit": {"ok": {"relativePath": ".gitignore"}}}
+{"name": "linked-worktree-in-bare", "payload": {"cwd": "<ROOT>", "relativePath": "bare/main/plan.md", "contents": "ok\n"}, "exit": {"ok": {"relativePath": "bare/main/plan.md"}}}
+{"name": "new-file", "payload": {"cwd": "<ROOT>", "relativePath": "docs/new.txt", "contents": "new\n"}, "exit": {"ok": {"relativePath": "docs/new.txt"}}}
+{"name": "git-config", "payload": {"cwd": "<ROOT>", "relativePath": ".git/config", "contents": "x"}, "exit": {"err": {"_tag": "ProjectWriteFileError", "failure": "resolved_path_outside_root"}}}
+{"name": "git-short-name", "payload": {"cwd": "<ROOT>", "relativePath": "GIT~1/config", "contents": "x"}, "exit": {"err": {"_tag": "ProjectWriteFileError", "failure": "resolved_path_outside_root"}}}
+{"name": "bare-config", "payload": {"cwd": "<ROOT>", "relativePath": "bare/config", "contents": "x"}, "exit": {"err": {"_tag": "ProjectWriteFileError", "failure": "resolved_path_outside_root"}}}
+{"name": "outside", "payload": {"cwd": "<ROOT>", "relativePath": "../escape.txt", "contents": "x"}, "exit": {"err": {"_tag": "ProjectWriteFileError", "failure": "workspace_path_outside_root"}}}
+{"name": "absolute", "payload": {"cwd": "<ROOT>", "relativePath": "<ROOT>\\notes.txt", "contents": "x"}, "exit": {"err": {"_tag": "ProjectWriteFileError", "failure": "workspace_path_outside_root"}}}
+{"name": "folder", "payload": {"cwd": "<ROOT>", "relativePath": "docs", "contents": "x"}, "exit": {"err": {"_tag": "ProjectWriteFileError", "failure": "operation_failed"}}}

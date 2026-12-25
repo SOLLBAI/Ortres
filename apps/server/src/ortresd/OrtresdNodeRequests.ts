@@ -6,9 +6,12 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { VcsStatusRemoteResult } from "@ortres/contracts";
 
+import { libraryWritePermit } from "../agentAssets/LibraryWritePermit.ts";
+import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { GitManager } from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -20,9 +23,11 @@ import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
+import * as OrtresdWorkspaceEntries from "./OrtresdWorkspaceEntries.ts";
 import * as OrtresdWorktreePlans from "./OrtresdWorktreePlans.ts";
 import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
 
@@ -36,6 +41,16 @@ const CONCURRENCY = 8;
 const HANDLER_TIMEOUT = Duration.seconds(40);
 /** A pull has no deadline: killing git mid-checkout would strand a half-updated tree. */
 const UNBOUNDED_TAGS: ReadonlySet<string> = new Set(["autoPull"]);
+/**
+ * Answered beside the slots. Requests that wait for a lock may fill all of them, and the holder
+ * of that lock must still be able to renew it and give it back.
+ */
+const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
+  "vcsWriteLeaseRenew",
+  "vcsWriteRelease",
+  "acpRegistryUninstallLeaseRenew",
+  "acpRegistryUninstallLeaseRelease",
+]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
 /** A subscription that lasted this long was healthy, so the next retry starts over. */
@@ -61,6 +76,7 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
   handlers: NodeRequestHandlers,
 ) {
   const ortresd = yield* OrtresdInternal.OrtresdInternal;
+  const slots = yield* Semaphore.make(CONCURRENCY);
   const handle = (request: OrtresdInternal.NodeRequest) => {
     const handler = Object.hasOwn(handlers, request.tag) ? handlers[request.tag] : undefined;
     const run =
@@ -74,7 +90,7 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
                 orElse: () => Effect.die(`${request.tag} did not finish in time`),
               }),
             );
-    return Effect.exit(run).pipe(
+    const answer = Effect.exit(run).pipe(
       Effect.flatMap((exit) =>
         ortresd["internal.vcs.answer"]({ id: request.id, exit: answerOf(exit) }),
       ),
@@ -82,9 +98,10 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
         Effect.logDebug("Could not answer ortresd", { tag: request.tag, cause }),
       ),
     );
+    return SLOTLESS_TAGS.has(request.tag) ? answer : slots.withPermits(1)(answer);
   };
   const subscription = ortresd["internal.vcs.nodeRequests"]().pipe(
-    Stream.mapEffect(handle, { concurrency: CONCURRENCY, unordered: true }),
+    Stream.mapEffect(handle, { concurrency: "unbounded", unordered: true }),
     Stream.runDrain,
   );
   let failures = 0;
@@ -126,7 +143,7 @@ const decodeRelease = Schema.decodeUnknownEffect(OrtresdWriteLeases.ReleaseInput
  * What ortresd, which owns detailed git status, asks of this server: the pull
  * request lookup, the fetch, the fetch and background policies, cache
  * invalidation, the automatic pull (`VcsStatusBroadcaster.maybeAutoPull`), and
- * the write leases ortresd holds while it runs a git write (OrtresdWriteLeases.ts).
+ * the write leases ortresd holds while it runs a write (OrtresdWriteLeases.ts).
  */
 export const makeHandlers = Effect.gen(function* () {
   const git = yield* GitManager;
@@ -136,7 +153,12 @@ export const makeHandlers = Effect.gen(function* () {
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   const autoPullPolicy = yield* VcsAutoPullPolicy;
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
+  const agentProfiles = yield* AgentProfiles.AgentProfileService;
   const writeLeases = yield* OrtresdWriteLeases.make({
+    withFileLock: (files, effect) =>
+      files === "library"
+        ? libraryWritePermit.withPermits(1)(effect)
+        : agentProfiles.withFolderLock(effect),
     resolveRepository: (cwd) => registry.resolve({ cwd }).pipe(Effect.orDie, Effect.asVoid),
     withSharedConfigLock: (cwd, effect) => driver.withSharedConfigLock(cwd, effect),
     withCheckoutLease: (cwd, effect) => workflow.withCheckoutLease(cwd, effect).pipe(Effect.orDie),
@@ -250,6 +272,8 @@ export const layer = Layer.effectDiscard(
     OrtresdAcpRegistry.makeHandlers,
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,
+    OrtresdWorkspaceEntries.makeHandlers,
+    OrtresdLocalEngines.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),

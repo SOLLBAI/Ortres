@@ -1,0 +1,164 @@
+[
+  {
+    "name": "replace",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "notes.txt",
+      "contents": "new\n"
+    }
+  },
+  {
+    "name": "keeps-bom",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "bom.txt",
+      "contents": "new\n"
+    }
+  },
+  {
+    "name": "own-bom",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "bom-both.txt",
+      "contents": "﻿new\n"
+    }
+  },
+  {
+    "name": "shorter",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "long.txt",
+      "contents": "short"
+    }
+  },
+  {
+    "name": "empty",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "long.txt",
+      "contents": ""
+    }
+  },
+  {
+    "name": "nested",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "src/a b.txt",
+      "contents": "Tiếng Việt ✓ 日本語 😀\n"
+    }
+  },
+  {
+    "name": "backslash",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "src\\crlf.txt",
+      "contents": "one\r\ntwo\r\n"
+    }
+  },
+  {
+    "name": "dot-dot",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "docs/../notes.txt",
+      "contents": "again\n"
+    }
+  },
+  {
+    "name": "cwd-inside",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>\\src",
+      "relativePath": "a b.txt",
+      "contents": "inside\n"
+    }
+  },
+  {
+    "name": "gitignore",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": ".gitignore",
+      "contents": "build\n"
+    }
+  },
+  {
+    "name": "linked-worktree-in-bare",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "bare/main/plan.md",
+      "contents": "ok\n"
+    }
+  },
+  {
+    "name": "new-file",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "docs/new.txt",
+      "contents": "new\n"
+    }
+  },
+  {
+    "name": "git-config",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": ".git/config",
+      "contents": "x"
+    }
+  },
+  {
+    "name": "git-short-name",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "GIT~1/config",
+      "contents": "x"
+    }
+  },
+  {
+    "name": "bare-config",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "bare/config",
+      "contents": "x"
+    }
+  },
+  {
+    "name": "outside",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "../escape.txt",
+      "contents": "x"
+    }
+  },
+  {
+    "name": "absolute",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "<ROOT>\\notes.txt",
+      "contents": "x"
+    }
+  },
+  {
+    "name": "folder",
+    "method": "projects.writeFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "docs",
+      "contents": "x"
+    }
+  }
+]

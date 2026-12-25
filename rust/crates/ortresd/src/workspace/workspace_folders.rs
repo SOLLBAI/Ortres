@@ -27,7 +27,7 @@ use crate::lenient_json::parse_lenient_json;
 use crate::workspace_paths::{path_relative, path_resolve};
 
 /// `PROJECT_TRACKED_FOLDERS_MAX` in packages/contracts/src/project.ts.
-const PROJECT_TRACKED_FOLDERS_MAX: usize = 128;
+pub(crate) const PROJECT_TRACKED_FOLDERS_MAX: usize = 128;
 /// Each one costs a status per turn.
 const THREAD_SUBMODULES_MAX: usize = 32;
 /// What `ProjectTrackedFolder.name` allows, in UTF-16 units.
@@ -431,7 +431,7 @@ fn resolve_workspace_root(workspace_root: &str, home_directory: &str) -> String 
 
 /// Finds the repositories under `workspace_root` and the folders its `.code-workspace` file lists.
 /// No `limit` returns them all.
-fn scan_folders(
+pub(crate) fn scan_folders(
     file_system: &dyn FolderFileSystem,
     home_directory: &str,
     workspace_root: &str,

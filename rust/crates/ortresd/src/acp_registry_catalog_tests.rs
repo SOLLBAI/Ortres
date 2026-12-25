@@ -1,8 +1,10 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use super::*;
+use crate::vcs_write::HELD_FOR;
 use ortres_protocol::Exit;
 use pretty_assertions::assert_eq;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const MINUTE: u64 = 60_000;
@@ -459,7 +461,7 @@ fn deleting_stops_as_soon_as_the_lease_ends() {
 
 #[test]
 fn a_lease_counts_from_its_last_confirmed_renewal() {
-    let held = Held(Mutex::new(None));
+    let held = Held::default();
     assert!(!held.is_held());
     held.set(Some(SystemTime::now()));
     assert!(held.is_held());

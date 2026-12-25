@@ -145,7 +145,6 @@ import * as InferenceGateway from "./inference/InferenceGateway.ts";
 import * as InferenceRouting from "./inference/InferenceRouting.ts";
 import * as InferenceGatewayAccess from "./inference/InferenceGatewayAccess.ts";
 import * as InferenceDiscovery from "./inference/InferenceDiscovery.ts";
-import * as LocalEngineManager from "./inference/LocalEngineManager.ts";
 import * as InferenceImageChecks from "./inference/InferenceImageChecks.ts";
 import * as InferenceImageVerdicts from "./inference/InferenceImageVerdicts.ts";
 import * as InferenceStops from "./inference/InferenceStops.ts";
@@ -173,6 +172,7 @@ import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdAcpRegistry from "./ortresd/OrtresdAcpRegistry.ts";
 import * as OrtresdAcpSessions from "./ortresd/OrtresdAcpSessions.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
+import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
 import * as OrtresdProjectClones from "./ortresd/OrtresdProjectClones.ts";
 import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
@@ -609,6 +609,8 @@ const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
+const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
+
 const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(VcsProjectConfig.layer),
   Layer.provideMerge(layerVcsDriverRegistry),
@@ -624,8 +626,8 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(
     OrtresdNodeRequests.layerFromEnvironment.pipe(
       Layer.provide(layerGitWorkflow),
-      // The same task folders the runtime uses: layers memoize by reference.
-      Layer.provide(layerTaskFolders),
+      // The same instances the runtime uses: layers memoize by reference.
+      Layer.provide(Layer.mergeAll(layerTaskFolders, layerWorkspaceEntries, AgentProfiles.layer)),
       Layer.provide(
         VcsStatusBroadcaster.layerAutoPullPolicy.pipe(Layer.provide(ProjectStore.layer)),
       ),
@@ -639,6 +641,8 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(OrtresdWorkflowCheck.layer),
   // Empty until `OrtresdAcpRegistry.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdAcpRegistry.layer),
+  // Empty until `OrtresdLocalEngines.layerRegister`, next to the runtime, fills it.
+  Layer.provideMerge(OrtresdLocalEngines.layer),
   // Empty until `OrtresdProjectClones.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdProjectClones.layer),
   Layer.provideMerge(
@@ -680,8 +684,6 @@ const layerDevice = DeviceService.layer.pipe(
   Layer.provide(ProcessRunner.layer),
   Layer.provide(NetService.layer),
 );
-
-const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
 
 const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
   Layer.provide(WorkspacePaths.layer),
@@ -891,6 +893,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdAcpRegistry.layerRegister,
   // Gives ortresd the project work around its clones and publishes.
   OrtresdProjectClones.layerRegister,
+  // Gives ortresd the settings and the live inference server registry.
+  OrtresdLocalEngines.layerRegister,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
 )
@@ -930,7 +934,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     ),
     // Below provider hydration: Pi instances reach a linked server through the gateway from here.
     Layer.provideMerge(
-      Layer.mergeAll(InferenceGatewayAccess.layer, LocalEngineManager.layer).pipe(
+      Layer.mergeAll(InferenceGatewayAccess.layer, OrtresdLocalEngines.layerManager).pipe(
         Layer.provideMerge(InferenceServerRegistry.layer),
         Layer.provideMerge(InferenceImageVerdicts.layer),
       ),

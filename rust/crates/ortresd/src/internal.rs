@@ -4,6 +4,7 @@
 
 use crate::acp_registry_host::agent_process_host;
 use crate::acp_registry_routes;
+use crate::inference::local_engine_manager::rpc as local_engines;
 use crate::net::{SIDECAR_HEADER, secret_matches};
 use crate::node_calls::NodeCalls;
 use crate::orchestration_worker_schedule::{Outcome, Schedule};
@@ -292,6 +293,13 @@ fn router(
             async move { write_tables(&tables, &node, tag, &payload).await }.boxed()
         })
     });
+    let router = local_engines::UNARY
+        .iter()
+        .fold(router, |router, (tag, _)| {
+            router.unary(&format!("internal.{tag}"), move |payload, _| {
+                async move { local_engines::answer_here(tag, &payload).await }.boxed()
+            })
+        });
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())
         .unary(FINISH_EFFECT_ATTEMPT, move |payload, _| {
@@ -898,6 +906,34 @@ mod tests {
                 .await
                 .map_err(|error| error.to_string())?,
             Some(Ok(committed[1].clone())),
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn answers_for_the_local_engines_node_passes_on() -> Result<(), String> {
+        use crate::inference::local_engine_manager as manager;
+        let calls = Arc::default();
+        let state = tempfile::tempdir().map_err(|error| error.to_string())?;
+        manager::LOCAL_ENGINES.get_or_init(|| {
+            manager::layer(manager::LocalEngineManagerServices {
+                state_dir: state.path().to_path_buf(),
+                home_directory: state.path().to_string_lossy().into_owned(),
+                settings: Arc::new(manager::settings::NodeLocalEngineSettings::new(calls)),
+            })
+        });
+        let url = listen().await.map_err(|error| error.to_string())?;
+        let client = connect(&url, Some("secret")).await?;
+        let logs = "internal.localEngines.getLogs";
+        assert_eq!(
+            client.call(logs, json!({ "kind": "ollama" })).await,
+            Ok(json!({ "kind": "ollama", "lines": [] }))
+        );
+        assert_eq!(
+            client.call(logs, json!({ "kind": "no-engine" })).await,
+            Err(CallError::Die(
+                json!({ "_tag": "OrtresdDefer", "reason": "gate" })
+            ))
         );
         Ok(())
     }

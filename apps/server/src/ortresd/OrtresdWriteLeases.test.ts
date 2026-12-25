@@ -13,6 +13,7 @@ const makeLeases = Effect.gen(function* () {
   const lock = Semaphore.makeUnsafe(1);
   /** The workspace lease of the checkout, which a switch holds for its whole write. */
   const checkout = Semaphore.makeUnsafe(1);
+  const files = { library: Semaphore.makeUnsafe(1), agentProfiles: Semaphore.makeUnsafe(1) };
   const invalidated: Array<string> = [];
   /** Each claim of a status fetch, and how it was settled once the claim ended. */
   const claims: Array<{ cwd: string; remote: string; settled: boolean | undefined }> = [];
@@ -21,6 +22,7 @@ const makeLeases = Effect.gen(function* () {
   yield* Deferred.succeed(running, undefined);
   const statusFetch = { running };
   const leases = yield* OrtresdWriteLeases.make({
+    withFileLock: (name, effect) => files[name].withPermit(effect),
     resolveRepository: (cwd) =>
       cwd === "/not-a-repo" ? Effect.die("No supported VCS repository") : Effect.void,
     withSharedConfigLock: (_cwd, effect) => lock.withPermit(effect),
@@ -51,7 +53,9 @@ const makeLeases = Effect.gen(function* () {
   const nodeWrite = lock.withPermit(Effect.succeed("node wrote"));
   /** What this server's own ref switch does: hold the workspace lease, then the config lock. */
   const nodeSwitch = checkout.withPermit(lock.withPermit(Effect.succeed("node switched")));
-  return { leases, invalidated, nodeWrite, nodeSwitch, claims, statusFetch };
+  const nodeFileWrite = (name: OrtresdWriteLeases.FileLock) =>
+    files[name].withPermit(Effect.succeed("node wrote"));
+  return { leases, invalidated, nodeWrite, nodeSwitch, nodeFileWrite, claims, statusFetch };
 });
 
 it.effect("a held lease makes this server's config writes wait until it is given back", () =>
@@ -266,5 +270,37 @@ it.effect("a checkout lease holds the workspace lease, and config leases nest in
     );
     assert.isTrue(Exit.isFailure(refused));
     assert.strictEqual(yield* leases.size, 0);
+  }),
+);
+
+it.effect("a file lease holds only its own files, needs no repository and drops no ref cache", () =>
+  Effect.gen(function* () {
+    const { leases, invalidated, nodeFileWrite, nodeWrite } = yield* makeLeases;
+    for (const [lock, other] of [
+      ["library", "agentProfiles"],
+      ["agentProfiles", "library"],
+    ] as const) {
+      yield* leases.acquire({ leaseId: lock, cwd: "", lock });
+      assert.strictEqual(yield* nodeWrite, "node wrote");
+      assert.strictEqual(yield* nodeFileWrite(other), "node wrote");
+      const write = yield* Effect.forkChild(nodeFileWrite(lock));
+      yield* Effect.yieldNow;
+      assert.isUndefined(write.pollUnsafe());
+      yield* leases.release(lock);
+      assert.strictEqual(yield* Fiber.join(write), "node wrote");
+    }
+    assert.deepStrictEqual(invalidated, []);
+    assert.strictEqual(yield* leases.size, 0);
+  }),
+);
+
+it.effect("a file lease of an ortresd that is gone lapses", () =>
+  Effect.gen(function* () {
+    const { leases, nodeFileWrite } = yield* makeLeases;
+    yield* leases.acquire({ leaseId: "a", cwd: "", lock: "library" });
+    const write = yield* Effect.forkChild(nodeFileWrite("library"));
+    yield* TestClock.adjust(OrtresdWriteLeases.LEASE_TTL_MILLIS * 2);
+    assert.strictEqual(yield* Fiber.join(write), "node wrote");
+    assert.isFalse(yield* leases.renew("a"));
   }),
 );

@@ -1,0 +1,65 @@
+[
+  {
+    "name": "code-workspace",
+    "method": "workspace.scanFolders",
+    "payload": {
+      "workspaceRoot": "<ROOT>\\ws"
+    }
+  },
+  {
+    "name": "trailing-separator",
+    "method": "workspace.scanFolders",
+    "payload": {
+      "workspaceRoot": "<ROOT>\\ws\\"
+    }
+  },
+  {
+    "name": "dot-dot",
+    "method": "workspace.scanFolders",
+    "payload": {
+      "workspaceRoot": "<ROOT>\\ws\\api\\.."
+    }
+  },
+  {
+    "name": "plain",
+    "method": "workspace.scanFolders",
+    "payload": {
+      "workspaceRoot": "<ROOT>\\plain"
+    }
+  },
+  {
+    "name": "unreadable-document",
+    "method": "workspace.scanFolders",
+    "payload": {
+      "workspaceRoot": "<ROOT>\\broken"
+    }
+  },
+  {
+    "name": "no-listed-folders",
+    "method": "workspace.scanFolders",
+    "payload": {
+      "workspaceRoot": "<ROOT>\\listless"
+    }
+  },
+  {
+    "name": "repository",
+    "method": "workspace.scanFolders",
+    "payload": {
+      "workspaceRoot": "<ROOT>\\repo"
+    }
+  },
+  {
+    "name": "missing",
+    "method": "workspace.scanFolders",
+    "payload": {
+      "workspaceRoot": "<ROOT>\\gone"
+    }
+  },
+  {
+    "name": "file",
+    "method": "workspace.scanFolders",
+    "payload": {
+      "workspaceRoot": "<ROOT>\\ws\\notes.txt"
+    }
+  }
+]

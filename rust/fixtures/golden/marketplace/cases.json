@@ -1,0 +1,1219 @@
+[
+  {
+    "name": "subscribe to an empty library",
+    "method": "marketplace.subscribe",
+    "payload": {}
+  },
+  {
+    "name": "uninstall what is not installed",
+    "method": "marketplace.uninstall",
+    "payload": {
+      "itemId": "mcp:memory"
+    }
+  },
+  {
+    "name": "install a server without credentials",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "mcp:memory",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": []
+    }
+  },
+  {
+    "name": "install an unknown item",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "mcp:gone",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": []
+    }
+  },
+  {
+    "name": "install a server the user added",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "mcp:everything",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": []
+    },
+    "files": {
+      "library/mcp.json": "{\"other\": [1, -2, \"ü\"], \"mcpServers\": {\"everything\": {\"command\": \"mine\"}, \"memory\": {\"command\": \"x\"}}}"
+    }
+  },
+  {
+    "name": "update rewrites the server's entry in place",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "mcp:memory"
+    }
+  },
+  {
+    "name": "install a server without its token",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "mcp:github",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": []
+    }
+  },
+  {
+    "name": "install a server for a project",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "mcp:github",
+      "scope": "project",
+      "projectIds": [
+        "proj-1"
+      ],
+      "agentIds": [
+        "agent-1"
+      ],
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "GITHUB_PERSONAL_ACCESS_TOKEN",
+          "value": "  token-1 "
+        }
+      ]
+    }
+  },
+  {
+    "name": "install again without a token keeps it",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "mcp:github",
+      "scope": "agent",
+      "projectIds": [
+        "proj-1"
+      ],
+      "agentIds": [
+        "agent-1"
+      ],
+      "configuration": [],
+      "credentials": []
+    }
+  },
+  {
+    "name": "test a remote server over an event stream",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "mcp:github"
+    },
+    "http": [
+      {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "body": "event: message\ndata: {\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"protocolVersion\": \"2024-11-05\", \"capabilities\": {}, \"serverInfo\": {\"name\": \"github\", \"version\": \"1.0.0\"}}}\n\n"
+      }
+    ]
+  },
+  {
+    "name": "turn a tool off",
+    "method": "marketplace.setTool",
+    "payload": {
+      "itemId": "mcp:github",
+      "toolName": "create_issue",
+      "enabled": false
+    }
+  },
+  {
+    "name": "set an undiscovered tool",
+    "method": "marketplace.setTool",
+    "payload": {
+      "itemId": "mcp:github",
+      "toolName": "nope",
+      "enabled": false
+    }
+  },
+  {
+    "name": "set a tool of a server that is not installed",
+    "method": "marketplace.setTool",
+    "payload": {
+      "itemId": "mcp:sequential-thinking",
+      "toolName": "x",
+      "enabled": false
+    }
+  },
+  {
+    "name": "a second test keeps the tool off",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "mcp:github"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"protocolVersion\": \"2024-11-05\", \"capabilities\": {}, \"serverInfo\": {\"name\": \"github\", \"version\": \"1.0.0\"}}}"
+      }
+    ]
+  },
+  {
+    "name": "disable a connected server",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "mcp:github",
+      "enabled": false
+    }
+  },
+  {
+    "name": "test a disabled server",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "mcp:github"
+    }
+  },
+  {
+    "name": "update a disabled server",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "mcp:github"
+    }
+  },
+  {
+    "name": "configure a disabled server",
+    "method": "marketplace.configure",
+    "payload": {
+      "itemId": "mcp:github",
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "GITHUB_PERSONAL_ACCESS_TOKEN",
+          "value": "token-2"
+        },
+        {
+          "key": "EXTRA",
+          "value": "e"
+        }
+      ]
+    }
+  },
+  {
+    "name": "enable a server",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "mcp:github",
+      "enabled": true
+    }
+  },
+  {
+    "name": "a refused server",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "mcp:github"
+    },
+    "http": [
+      {
+        "status": 401,
+        "body": "{\"message\": \"no\"}"
+      }
+    ]
+  },
+  {
+    "name": "an unreachable server",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "mcp:github"
+    }
+  },
+  {
+    "name": "a server that rejects the handshake",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "mcp:github"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"error\": {\"code\": 1}}"
+      }
+    ]
+  },
+  {
+    "name": "a server without JSON",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "mcp:github"
+    },
+    "http": [
+      {
+        "status": 200,
+        "contentType": "text/html",
+        "body": "<p>"
+      }
+    ]
+  },
+  {
+    "name": "connect again",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "mcp:github"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"protocolVersion\": \"2024-11-05\", \"capabilities\": {}, \"serverInfo\": {\"name\": \"github\", \"version\": \"1.0.0\"}}}"
+      }
+    ]
+  },
+  {
+    "name": "enable a connected server",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "mcp:github",
+      "enabled": true
+    }
+  },
+  {
+    "name": "update a connected server",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "mcp:github"
+    }
+  },
+  {
+    "name": "clear the token",
+    "method": "marketplace.configure",
+    "payload": {
+      "itemId": "mcp:github",
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "GITHUB_PERSONAL_ACCESS_TOKEN",
+          "value": " "
+        }
+      ]
+    }
+  },
+  {
+    "name": "enable without the token",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "mcp:github",
+      "enabled": true
+    }
+  },
+  {
+    "name": "update without the token",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "mcp:github"
+    }
+  },
+  {
+    "name": "configure from the legacy key",
+    "method": "marketplace.configure",
+    "payload": {
+      "itemId": "mcp:github",
+      "configuration": [],
+      "credentials": []
+    },
+    "files": {
+      "userdata/secrets/marketplace-mcp-github.bin": null,
+      "userdata/secrets/marketplace-github.bin": "{\"GITHUB_PERSONAL_ACCESS_TOKEN\": \"legacy\"}"
+    }
+  },
+  {
+    "name": "assign to a project",
+    "method": "marketplace.assign",
+    "payload": {
+      "itemId": "mcp:memory",
+      "scope": "project",
+      "projectIds": [
+        "proj-1",
+        "proj-2"
+      ],
+      "agentIds": [
+        "agent-1"
+      ]
+    }
+  },
+  {
+    "name": "assign to an agent",
+    "method": "marketplace.assign",
+    "payload": {
+      "itemId": "mcp:memory",
+      "scope": "agent",
+      "projectIds": [
+        "proj-1"
+      ],
+      "agentIds": [
+        "agent-1"
+      ]
+    }
+  },
+  {
+    "name": "assign to no project",
+    "method": "marketplace.assign",
+    "payload": {
+      "itemId": "mcp:memory",
+      "scope": "project",
+      "projectIds": [],
+      "agentIds": []
+    }
+  },
+  {
+    "name": "assign to no agent",
+    "method": "marketplace.assign",
+    "payload": {
+      "itemId": "mcp:memory",
+      "scope": "agent",
+      "projectIds": [
+        "proj-1"
+      ],
+      "agentIds": []
+    }
+  },
+  {
+    "name": "assign globally",
+    "method": "marketplace.assign",
+    "payload": {
+      "itemId": "mcp:memory",
+      "scope": "global",
+      "projectIds": [
+        "proj-1"
+      ],
+      "agentIds": [
+        "agent-1"
+      ]
+    }
+  },
+  {
+    "name": "assign what is not installed",
+    "method": "marketplace.assign",
+    "payload": {
+      "itemId": "mcp:sequential-thinking",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": []
+    }
+  },
+  {
+    "name": "integration without its token",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "integration:github",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": []
+    }
+  },
+  {
+    "name": "integration whose token is rejected",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "integration:github",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": "bad"
+        }
+      ]
+    },
+    "http": [
+      {
+        "status": 401,
+        "body": "{\"message\": \"Bad credentials\"}"
+      }
+    ]
+  },
+  {
+    "name": "integration rejected without a message",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "integration:github",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": "bad"
+        }
+      ]
+    },
+    "http": [
+      {
+        "status": 500,
+        "body": "[]"
+      }
+    ]
+  },
+  {
+    "name": "integration that cannot be reached",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "integration:github",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": "bad"
+        }
+      ]
+    }
+  },
+  {
+    "name": "integration that names no account",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "integration:github",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": "bad"
+        }
+      ]
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"login\": \" \"}"
+      }
+    ]
+  },
+  {
+    "name": "integration",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "integration:github",
+      "scope": "project",
+      "projectIds": [
+        "proj-1"
+      ],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": "token-3"
+        }
+      ]
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"login\": \" octo \"}"
+      }
+    ]
+  },
+  {
+    "name": "test an integration",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "integration:github"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"login\": \"octo2\"}"
+      }
+    ]
+  },
+  {
+    "name": "a failed integration test changes nothing",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "integration:github"
+    },
+    "http": [
+      {
+        "status": 403,
+        "body": "{\"message\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"
+      }
+    ]
+  },
+  {
+    "name": "disable an integration",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "integration:github",
+      "enabled": false
+    }
+  },
+  {
+    "name": "test a disabled integration",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "integration:github"
+    }
+  },
+  {
+    "name": "update a disabled integration",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "integration:github"
+    }
+  },
+  {
+    "name": "enable an integration",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "integration:github",
+      "enabled": true
+    }
+  },
+  {
+    "name": "update an integration",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "integration:github"
+    }
+  },
+  {
+    "name": "configure without a token",
+    "method": "marketplace.configure",
+    "payload": {
+      "itemId": "integration:github",
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "other",
+          "value": "1"
+        }
+      ]
+    }
+  },
+  {
+    "name": "configure a new token",
+    "method": "marketplace.configure",
+    "payload": {
+      "itemId": "integration:github",
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": "token-4"
+        }
+      ]
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"login\": \"octo3\"}"
+      }
+    ]
+  },
+  {
+    "name": "enable a connected integration",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "integration:github",
+      "enabled": true
+    }
+  },
+  {
+    "name": "update a connected integration",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "integration:github"
+    }
+  },
+  {
+    "name": "drop the token",
+    "method": "marketplace.configure",
+    "payload": {
+      "itemId": "integration:github",
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": ""
+        }
+      ]
+    }
+  },
+  {
+    "name": "test an integration without its token",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "integration:github"
+    }
+  },
+  {
+    "name": "update an integration without its token",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "integration:github"
+    }
+  },
+  {
+    "name": "enable an integration without its token",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "integration:github",
+      "enabled": true
+    }
+  },
+  {
+    "name": "connect gitlab",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "integration:gitlab",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": "to/ken"
+        }
+      ]
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"username\": \"tanuki\"}"
+      }
+    ]
+  },
+  {
+    "name": "connect slack",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "integration:slack",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": "xoxb"
+        }
+      ]
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"ok\": true, \"team\": \"Team\", \"user\": \"bot\"}"
+      }
+    ]
+  },
+  {
+    "name": "connect discord",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "integration:discord",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": "d"
+        }
+      ]
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"username\": \"bot\"}"
+      }
+    ]
+  },
+  {
+    "name": "connect telegram",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "integration:telegram",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": "12:a/b (c)"
+        }
+      ]
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"ok\": true, \"result\": {\"first_name\": \"Bot\"}}"
+      }
+    ]
+  },
+  {
+    "name": "connect notion",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "integration:notion",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": "n"
+        }
+      ]
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"type\": \"bot\"}"
+      }
+    ]
+  },
+  {
+    "name": "connect linear",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "integration:linear",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "token",
+          "value": "lin"
+        }
+      ]
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"data\": {\"viewer\": {\"name\": null, \"email\": \"a@example.com\"}}}"
+      }
+    ]
+  },
+  {
+    "name": "slack refuses the token",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "integration:slack"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"ok\": false, \"error\": \"invalid_auth\"}"
+      }
+    ]
+  },
+  {
+    "name": "slack names no workspace",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "integration:slack"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"ok\": true}"
+      }
+    ]
+  },
+  {
+    "name": "telegram refuses the token",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "integration:telegram"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"ok\": false}"
+      }
+    ]
+  },
+  {
+    "name": "telegram names its bot",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "integration:telegram"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"ok\": true, \"result\": {\"username\": \"my_bot\", \"first_name\": \"x\"}}"
+      }
+    ]
+  },
+  {
+    "name": "notion without a name",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "integration:notion"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{}"
+      }
+    ]
+  },
+  {
+    "name": "linear without a viewer",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "integration:linear"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"data\": null}"
+      }
+    ]
+  },
+  {
+    "name": "uninstall a server beside an integration",
+    "method": "marketplace.uninstall",
+    "payload": {
+      "itemId": "mcp:github"
+    },
+    "files": {
+      "userdata/secrets/marketplace-github.bin": "{}"
+    }
+  },
+  {
+    "name": "uninstall the last item of a slug",
+    "method": "marketplace.uninstall",
+    "payload": {
+      "itemId": "integration:github"
+    }
+  },
+  {
+    "name": "install a skill the user has",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "skill:code-review",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": []
+    },
+    "files": {
+      "library/skills/code-review/SKILL.md": "mine"
+    }
+  },
+  {
+    "name": "install a skill",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "skill:code-review",
+      "scope": "project",
+      "projectIds": [
+        "proj-1"
+      ],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": []
+    },
+    "files": {
+      "library/skills/code-review": null
+    }
+  },
+  {
+    "name": "a skill is always global",
+    "method": "marketplace.assign",
+    "payload": {
+      "itemId": "skill:code-review",
+      "scope": "agent",
+      "projectIds": [],
+      "agentIds": [
+        "agent-1"
+      ]
+    }
+  },
+  {
+    "name": "test a skill",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "skill:code-review"
+    }
+  },
+  {
+    "name": "disable a skill",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "skill:code-review",
+      "enabled": false
+    }
+  },
+  {
+    "name": "update a disabled skill",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "skill:code-review"
+    }
+  },
+  {
+    "name": "configure a disabled skill",
+    "method": "marketplace.configure",
+    "payload": {
+      "itemId": "skill:code-review",
+      "configuration": [],
+      "credentials": []
+    }
+  },
+  {
+    "name": "test a disabled skill",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "skill:code-review"
+    }
+  },
+  {
+    "name": "enable a skill",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "skill:code-review",
+      "enabled": true
+    }
+  },
+  {
+    "name": "configure a skill",
+    "method": "marketplace.configure",
+    "payload": {
+      "itemId": "skill:code-review",
+      "configuration": [],
+      "credentials": []
+    }
+  },
+  {
+    "name": "update a skill",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "skill:code-review"
+    }
+  },
+  {
+    "name": "a skill whose folder is gone",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "skill:code-review"
+    },
+    "files": {
+      "library/skills/code-review": null
+    }
+  },
+  {
+    "name": "uninstall leaves the user's own skill",
+    "method": "marketplace.uninstall",
+    "payload": {
+      "itemId": "skill:code-review"
+    },
+    "files": {
+      "library/skills/code-review/SKILL.md": "mine"
+    }
+  },
+  {
+    "name": "install the skill again",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "skill:code-review",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": []
+    },
+    "files": {
+      "library/skills/code-review": null
+    }
+  },
+  {
+    "name": "uninstall a skill",
+    "method": "marketplace.uninstall",
+    "payload": {
+      "itemId": "skill:code-review"
+    }
+  },
+  {
+    "name": "install a template",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "agent:frontend-developer",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": []
+    }
+  },
+  {
+    "name": "test a template",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "agent:frontend-developer"
+    }
+  },
+  {
+    "name": "disable a template",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "agent:frontend-developer",
+      "enabled": false
+    }
+  },
+  {
+    "name": "update a disabled template",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "agent:frontend-developer"
+    }
+  },
+  {
+    "name": "configure a template",
+    "method": "marketplace.configure",
+    "payload": {
+      "itemId": "agent:frontend-developer",
+      "configuration": [],
+      "credentials": [
+        {
+          "key": "k",
+          "value": "v"
+        }
+      ]
+    }
+  },
+  {
+    "name": "enable a template",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "agent:frontend-developer",
+      "enabled": true
+    }
+  },
+  {
+    "name": "update a template",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "agent:frontend-developer"
+    }
+  },
+  {
+    "name": "install a template whose profile exists",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "agent:frontend-developer",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": []
+    }
+  },
+  {
+    "name": "a template whose file is gone",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "agent:frontend-developer"
+    },
+    "files": {
+      "library/agent-templates": null
+    }
+  },
+  {
+    "name": "uninstall a template",
+    "method": "marketplace.uninstall",
+    "payload": {
+      "itemId": "agent:frontend-developer"
+    }
+  },
+  {
+    "name": "test what is not installed",
+    "method": "marketplace.test",
+    "payload": {
+      "itemId": "mcp:sequential-thinking"
+    }
+  },
+  {
+    "name": "update what is not installed",
+    "method": "marketplace.update",
+    "payload": {
+      "itemId": "mcp:sequential-thinking"
+    }
+  },
+  {
+    "name": "enable what is not installed",
+    "method": "marketplace.setEnabled",
+    "payload": {
+      "itemId": "mcp:sequential-thinking",
+      "enabled": true
+    }
+  },
+  {
+    "name": "configure what is not installed",
+    "method": "marketplace.configure",
+    "payload": {
+      "itemId": "mcp:sequential-thinking",
+      "configuration": [],
+      "credentials": []
+    }
+  },
+  {
+    "name": "configure an unknown item",
+    "method": "marketplace.configure",
+    "payload": {
+      "itemId": "mcp:gone",
+      "configuration": [],
+      "credentials": []
+    }
+  },
+  {
+    "name": "uninstall an unknown item",
+    "method": "marketplace.uninstall",
+    "payload": {
+      "itemId": "mcp:gone"
+    }
+  },
+  {
+    "name": "a malformed mcp.json is not replaced",
+    "method": "marketplace.install",
+    "payload": {
+      "itemId": "mcp:sequential-thinking",
+      "scope": "global",
+      "projectIds": [],
+      "agentIds": [],
+      "configuration": [],
+      "credentials": []
+    },
+    "files": {
+      "library/mcp.json": "[]"
+    }
+  },
+  {
+    "name": "uninstall a server with no mcp.json",
+    "method": "marketplace.uninstall",
+    "payload": {
+      "itemId": "mcp:memory"
+    },
+    "files": {
+      "library/mcp.json": null
+    }
+  }
+]

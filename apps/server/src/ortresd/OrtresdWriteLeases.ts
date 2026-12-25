@@ -8,9 +8,9 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 /**
- * Leases ortresd holds on this server's git write locks while it runs a `vcs.*` write
- * itself, so writes in either process wait for each other. A give-back drops the ref
- * caches first; a lease ortresd stops renewing lapses after `LEASE_TTL`.
+ * Leases ortresd holds on this server's write locks while it runs a `vcs.*`, marketplace,
+ * agent asset or agent profile write itself, so writes in either process wait for each
+ * other. The give-back of a git lease drops the ref caches first; a lease ortresd stops renewing lapses after `LEASE_TTL`.
  */
 
 /** How long an acquisition waits for the lock; ortresd then hands its request back. */
@@ -24,9 +24,19 @@ const CANCELLED_CAPACITY = 1024;
 /**
  * `none`: no lock; `repository`: no lock, given only for a repository; `config`: the
  * shared-config lock; `pull`: `remote`'s status fetch, claimed as `pullCurrentBranch` does;
- * `checkout`: `withCheckoutLease`, outside any `config` lease, in Node's order.
+ * `checkout`: `withCheckoutLease`, outside any `config` lease, in Node's order. The file locks
+ * have no repository, and their `cwd` is not read.
  */
-export const WriteLock = Schema.Literals(["none", "repository", "config", "pull", "checkout"]);
+const FileLock = Schema.Literals(["library", "agentProfiles"]);
+export type FileLock = typeof FileLock.Type;
+export const WriteLock = Schema.Literals([
+  "none",
+  "repository",
+  "config",
+  "pull",
+  "checkout",
+  ...FileLock.literals,
+]);
 export type WriteLock = typeof WriteLock.Type;
 
 export const WriteLeaseInput = Schema.Struct({
@@ -53,7 +63,10 @@ export const ReleaseInput = Schema.Struct({
 export type ReleaseInput = typeof ReleaseInput.Type;
 export type PullOutcome = Omit<ReleaseInput, "leaseId">;
 
+const isFileLock = Schema.is(FileLock);
+
 export interface WriteLeaseDependencies {
+  readonly withFileLock: (files: FileLock, effect: Effect.Effect<void>) => Effect.Effect<void>;
   /** Dies when `cwd` is not a repository this server would run the write in. */
   readonly resolveRepository: (cwd: string) => Effect.Effect<void>;
   readonly withSharedConfigLock: <A, E>(
@@ -77,6 +90,7 @@ export interface WriteLeaseDependencies {
 
 interface Held {
   readonly cwd: string;
+  readonly lock: WriteLock;
   fiber: Fiber.Fiber<void> | null;
   renewedAt: number;
   /** Set by the give-back of a `pull` lease: its pull fetched what the status fetch would. */
@@ -116,7 +130,8 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
       Effect.andThen(Clock.currentTimeMillis),
       Effect.flatMap((now) =>
         now - lease.renewedAt >= ttl
-          ? Effect.logWarning("ortresd's git write lease expired without a renewal", {
+          ? Effect.logWarning("ortresd's write lease expired without a renewal", {
+              lock: lease.lock,
               cwdLength: lease.cwd.length,
             })
           : holdUntilExpired(lease),
@@ -136,14 +151,20 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
     if (input.lock === "pull" && remote === undefined) {
       return yield* Effect.die(`Write lease ${input.leaseId} is a pull lease without a remote`);
     }
-    if (input.lock !== "none") {
+    if (input.lock !== "none" && !isFileLock(input.lock)) {
       yield* dependencies.resolveRepository(input.cwd);
     }
     if (cancelled.delete(input.leaseId)) {
       return yield* Effect.die(`Write lease ${input.leaseId} was given back before it was held`);
     }
     const acquired = yield* Deferred.make<void>();
-    const lease: Held = { cwd: input.cwd, fiber: null, renewedAt: 0, fetchedAll: false };
+    const lease: Held = {
+      cwd: input.cwd,
+      lock: input.lock,
+      fiber: null,
+      renewedAt: 0,
+      fetchedAll: false,
+    };
     const holding = Clock.currentTimeMillis.pipe(
       Effect.flatMap((now) =>
         Effect.sync(() => {
@@ -153,8 +174,9 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
       Effect.andThen(Deferred.succeed(acquired, undefined)),
       Effect.andThen(holdUntilExpired(lease)),
     );
-    const locked =
-      input.lock === "config"
+    const locked = isFileLock(input.lock)
+      ? dependencies.withFileLock(input.lock, holding)
+      : input.lock === "config"
         ? dependencies.withSharedConfigLock(input.cwd, holding)
         : input.lock === "checkout"
           ? dependencies.withCheckoutLease(input.cwd, holding)
@@ -209,7 +231,7 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
     }
     lease.fetchedAll = outcome.ok === true && outcome.fetchedUpstreamOnly === false;
     // Inside the lock, as the driver drops them before its own writes give it back.
-    yield* dependencies.invalidateRefs(lease.cwd);
+    if (!isFileLock(lease.lock)) yield* dependencies.invalidateRefs(lease.cwd);
     if (lease.fiber !== null) yield* Fiber.interrupt(lease.fiber);
     yield* drop(leaseId, lease);
     return null;

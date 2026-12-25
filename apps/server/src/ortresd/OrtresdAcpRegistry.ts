@@ -62,6 +62,7 @@ export const makeHandlers = Effect.gen(function* () {
   // The git leases' lifecycle over another lock: `cwd` carries the agent id.
   const leases = yield* OrtresdWriteLeases.make({
     resolveRepository: () => Effect.void,
+    withFileLock: (_files, effect) => effect,
     withSharedConfigLock: (_agentId, effect) => effect,
     withCheckoutLease: (agentId, effect) =>
       registry.catalog.pipe(

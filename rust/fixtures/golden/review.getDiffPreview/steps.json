@@ -1,0 +1,142 @@
+[
+  {
+    "git": [
+      "init",
+      "-q",
+      "-b",
+      "main"
+    ]
+  },
+  {
+    "git": [
+      "config",
+      "user.name",
+      "Test"
+    ]
+  },
+  {
+    "git": [
+      "config",
+      "user.email",
+      "test@example.test"
+    ]
+  },
+  {
+    "git": [
+      "config",
+      "commit.gpgsign",
+      "false"
+    ]
+  },
+  {
+    "git": [
+      "config",
+      "core.autocrlf",
+      "false"
+    ]
+  },
+  {
+    "write": [
+      "README.md",
+      "# test\n"
+    ]
+  },
+  {
+    "write": [
+      "src/ten.txt",
+      "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n"
+    ]
+  },
+  {
+    "write": [
+      "old name.txt",
+      "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n"
+    ]
+  },
+  {
+    "write": [
+      "gone.txt",
+      "bye\n"
+    ]
+  },
+  {
+    "git": [
+      "add",
+      "."
+    ]
+  },
+  {
+    "git": [
+      "commit",
+      "-q",
+      "-m",
+      "initial"
+    ]
+  },
+  {
+    "git": [
+      "checkout",
+      "-q",
+      "-b",
+      "feature"
+    ]
+  },
+  {
+    "write": [
+      "src/ten.txt",
+      "line 1\nline 2\nline 3\nline 4\nline five  \nTiếng Việt ✓\nline 6\nline 7\nline 8\nline 9\nline 10\n"
+    ]
+  },
+  {
+    "git": [
+      "mv",
+      "old name.txt",
+      "new name.txt"
+    ]
+  },
+  {
+    "git": [
+      "rm",
+      "-q",
+      "gone.txt"
+    ]
+  },
+  {
+    "git": [
+      "add",
+      "."
+    ]
+  },
+  {
+    "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feature work"
+    ]
+  },
+  {
+    "write": [
+      "README.md",
+      "#  test\nmore\n"
+    ]
+  },
+  {
+    "write": [
+      "untracked/a b.txt",
+      "one\ntwo\n"
+    ]
+  },
+  {
+    "write": [
+      "staged.txt",
+      "staged\n"
+    ]
+  },
+  {
+    "git": [
+      "add",
+      "staged.txt"
+    ]
+  }
+]

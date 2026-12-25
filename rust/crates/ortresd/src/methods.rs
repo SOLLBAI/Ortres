@@ -74,9 +74,12 @@ const TEAM_WORKSPACE_MOVE_TEAM: &str = "teamWorkspace.moveTeam";
 const WORKSPACE_TASK_FOLDER: &str = "workspace.taskFolder";
 const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
+const WORKSPACE_SCAN_FOLDERS: &str = "workspace.scanFolders";
+const PROJECTS_WRITE_FILE: &str = "projects.writeFile";
 const SEARCH_ACP_REGISTRY: &str = "server.searchAcpRegistry";
 const UNINSTALL_ACP_BINARY: &str = "server.uninstallAcpRegistryManagedBinary";
 const MARKETPLACE_LIST: &str = "marketplace.list";
+const MARKETPLACE_SUBSCRIBE: &str = crate::marketplace::manager::rpc::MARKETPLACE_SUBSCRIBE;
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 const ATTACHMENTS_DELETE: &str = "attachments.delete";
@@ -243,9 +246,48 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some_and(|payload| {
                             crate::task_folder::is_valid_input(payload, "projectId")
                         }),
+                    Some(WORKSPACE_SCAN_FOLDERS) => {
+                        payload.is_some_and(crate::workspace_scan_folders::is_valid_input)
+                    }
+                    Some(PROJECTS_WRITE_FILE) => {
+                        payload.is_some_and(crate::projects_write_file::is_valid_input)
+                    }
                     Some(MARKETPLACE_LIST) => {
                         payload.is_some_and(crate::marketplace::is_valid_input)
                     }
+                    Some(
+                        tag @ (MARKETPLACE_SUBSCRIBE
+                        | "marketplace.install"
+                        | "marketplace.configure"
+                        | "marketplace.assign"
+                        | "marketplace.setEnabled"
+                        | "marketplace.setTool"
+                        | "marketplace.test"
+                        | "marketplace.update"
+                        | "marketplace.uninstall"),
+                    ) => payload.is_some_and(|payload| {
+                        crate::marketplace::manager::rpc::is_valid_input(tag, payload)
+                    }),
+                    Some(
+                        tag @ ("localEngines.list"
+                        | "localEngines.control"
+                        | "localEngines.update"
+                        | "localEngines.manageModel"
+                        | "localEngines.saveConfig"
+                        | "localEngines.getLogs"),
+                    ) => payload.is_some_and(|payload| {
+                        crate::inference::local_engine_manager::rpc::is_valid_input(tag, payload)
+                    }),
+                    Some(
+                        tag @ ("agentProfiles.create"
+                        | "agentProfiles.update"
+                        | "agentProfiles.setArchived"
+                        | "agentProfiles.delete"),
+                    ) => payload.is_some_and(|payload| {
+                        crate::agent_profiles::agent_profile_service::rpc::is_valid_input(
+                            tag, payload,
+                        )
+                    }),
                     Some(ATTACHMENTS_CREATE_UPLOAD_URL) => {
                         payload.is_some_and(crate::attachments_create_upload_url::is_valid_input)
                     }
@@ -535,6 +577,11 @@ fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
 
 /// Methods whose handler may hand its request back to Node.
 pub fn may_hand_back(tag: &str) -> bool {
+    if crate::marketplace::manager::rpc::UNARY.contains(&tag)
+        || crate::agent_profiles::agent_profile_service::rpc::UNARY.contains(&tag)
+    {
+        return true;
+    }
     if is_issue_method(tag) || is_repository_method(tag) {
         return true;
     }
@@ -602,7 +649,10 @@ pub fn may_hand_back(tag: &str) -> bool {
             | WORKSPACE_TASK_FOLDER
             | WORKSPACE_LAYOUT_COMMANDS
             | WORKSPACE_LIST_FOLDERS
+            | WORKSPACE_SCAN_FOLDERS
+            | PROJECTS_WRITE_FILE
             | MARKETPLACE_LIST
+            | MARKETPLACE_SUBSCRIBE
             | AGENT_SESSIONS_SCAN
             | ATTACHMENTS_CREATE_UPLOAD_URL
             | ATTACHMENTS_DELETE
@@ -2091,6 +2141,49 @@ fn with_environment_tools(
         }
         .boxed()
     });
+    let (scan_scopes, scan_files) = (scopes.clone(), state.files.clone());
+    router = router.unary(WORKSPACE_SCAN_FOLDERS, move |payload, _| {
+        let (scopes, files) = (scan_scopes.clone(), scan_files.clone());
+        async move {
+            require_scope(&scopes, "filesystem:read")?;
+            match tokio::task::spawn_blocking(move || {
+                crate::workspace_scan_folders::answer(&payload, &files.home)
+            })
+            .await
+            {
+                Ok(Some(answer)) => answer.map_err(Failure::Fail),
+                Ok(None) => Err(unsupported()),
+                Err(join) => Err(Failure::Die(json!(join.to_string()))),
+            }
+        }
+        .boxed()
+    });
+    let (write_scopes, write_db) = (scopes.clone(), state.db.clone());
+    let write_vcs = state.vcs.clone();
+    router = router.unary(PROJECTS_WRITE_FILE, move |payload, _| {
+        let (scopes, db) = (write_scopes.clone(), write_db.clone());
+        let vcs = write_vcs.clone();
+        async move {
+            require_scope(&scopes, "filesystem:write")?;
+            let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
+            let workspace = cwd.clone();
+            let written = tokio::task::spawn_blocking(move || {
+                if db.read(|connection| crate::workspace::is_in_project(connection, &workspace))
+                    != Some(true)
+                {
+                    return Err(hand_back_because(HandBack::NotInProject));
+                }
+                crate::projects_write_file::write(&payload).ok_or_else(unsupported)
+            })
+            .await
+            .map_err(|join| Failure::Die(json!(join.to_string())))??;
+            if written.created {
+                crate::projects_write_file::refresh_entries(vcs.node(), &cwd).await;
+            }
+            Ok(json!({ "relativePath": written.relative_path }))
+        }
+        .boxed()
+    });
     let registry_scopes = scopes.clone();
     let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
     router = router.unary(SEARCH_ACP_REGISTRY, move |payload, _| {
@@ -2117,6 +2210,7 @@ fn with_environment_tools(
         home: state.files.home.clone(),
         library_dir: state.marketplace.library_dir.clone(),
         db: state.db.clone(),
+        node: Some(state.vcs.node().clone()),
     };
     for tag in [
         LIST_AGENT_ASSETS,
@@ -2141,7 +2235,58 @@ fn with_environment_tools(
             .boxed()
         });
     }
-    router
+    for (tag, scope) in crate::inference::local_engine_manager::rpc::UNARY {
+        let scopes = scopes.clone();
+        router = router.unary(tag, move |payload, _| {
+            let scopes = scopes.clone();
+            async move {
+                require_scope(&scopes, scope)?;
+                crate::inference::local_engine_manager::rpc::answer_here(tag, &payload).await
+            }
+            .boxed()
+        });
+    }
+    let marketplace = state.marketplace_manager.clone();
+    for tag in crate::marketplace::manager::rpc::UNARY {
+        let (scopes, marketplace) = (scopes.clone(), marketplace.clone());
+        router = router.unary(tag, move |payload, _| {
+            let (scopes, marketplace) = (scopes.clone(), marketplace.clone());
+            async move {
+                require_scope(&scopes, "orchestration:operate")?;
+                crate::marketplace::manager::rpc::answer(tag, &marketplace, &payload).await
+            }
+            .boxed()
+        });
+    }
+    for tag in crate::agent_profiles::agent_profile_service::rpc::UNARY {
+        let (scopes, profiles) = (scopes.clone(), state.agent_profiles.clone());
+        router = router.unary(tag, move |payload, _| {
+            let (scopes, profiles) = (scopes.clone(), profiles.clone());
+            async move {
+                require_scope(&scopes, "providers:manage")?;
+                // The scope just checked is the one that lets a session read instructions.
+                crate::agent_profiles::agent_profile_service::rpc::answer(
+                    tag, &profiles, &payload, true,
+                )
+                .await
+            }
+            .boxed()
+        });
+    }
+    let scopes = scopes.clone();
+    router.stream(MARKETPLACE_SUBSCRIBE, move |_, _| {
+        if let Err(failure) = require_scope(&scopes, "orchestration:read") {
+            return futures::stream::once(async { Err(failure) }).boxed();
+        }
+        marketplace
+            .stream_changes()
+            .map(|snapshot| {
+                snapshot
+                    .map(|snapshot| vec![snapshot])
+                    .map_err(Failure::from)
+            })
+            .boxed()
+    })
 }
 
 /// `rpcAuthorizationError` in apps/server/src/auth/RpcAuthorization.ts.
@@ -2178,6 +2323,67 @@ fn legacy_parent(scope: &str) -> &str {
 #[allow(clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_marketplace_and_agent_profile_requests_it_reads_as_node_does() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |tag: &str, payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        assert!(is_local(
+            &request(MARKETPLACE_SUBSCRIBE, json!({})),
+            &session
+        ));
+        assert!(!is_local(
+            &request(MARKETPLACE_SUBSCRIBE, json!([])),
+            &session
+        ));
+        assert!(may_hand_back(MARKETPLACE_SUBSCRIBE));
+        let valid = json!({
+            "itemId": "mcp:memory", "scope": "global", "projectIds": [], "agentIds": [],
+            "configuration": [], "credentials": [], "enabled": true, "toolName": "t",
+            "id": "reviewer", "name": "Reviewer", "instructions": "Review.",
+            "expectedRevision": "r", "archived": true,
+        });
+        let marketplace = crate::marketplace::manager::rpc::UNARY;
+        let profiles = crate::agent_profiles::agent_profile_service::rpc::UNARY;
+        for tag in marketplace.into_iter().chain(profiles) {
+            assert!(is_local(&request(tag, valid.clone()), &session), "{tag}");
+            assert!(!is_local(&request(tag, json!({})), &session), "{tag}");
+            assert!(may_hand_back(tag), "{tag}");
+        }
+    }
+
+    #[test]
+    fn answers_every_local_engine_request_node_would_and_never_hands_one_back() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |tag: &str, payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        let valid = json!({ "kind": "ollama", "action": "stop", "launchConfig": {} });
+        let model = json!({ "kind": "ollama", "action": "load", "model": "m" });
+        for (tag, _) in crate::inference::local_engine_manager::rpc::UNARY {
+            let valid = if tag == "localEngines.manageModel" {
+                &model
+            } else {
+                &valid
+            };
+            assert!(is_local(&request(tag, valid.clone()), &session), "{tag}");
+            assert!(!is_local(&request(tag, json!([])), &session), "{tag}");
+            assert!(!may_hand_back(tag), "{tag}");
+        }
+        let logs = json!({ "kind": "ollama", "limit": -1 });
+        assert!(!is_local(&request("localEngines.getLogs", logs), &session));
+    }
+
+    #[test]
+    fn takes_only_folder_scans_and_file_writes_it_reads_as_node_does() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |tag: &str, payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        let scan = json!({ "workspaceRoot": "C:/w" });
+        let write = json!({ "cwd": "C:/w", "relativePath": "a.txt", "contents": "" });
+        for (tag, valid) in [(WORKSPACE_SCAN_FOLDERS, scan), (PROJECTS_WRITE_FILE, write)] {
+            assert!(is_local(&request(tag, valid), &session), "{tag}");
+            assert!(!is_local(&request(tag, json!({})), &session), "{tag}");
+            assert!(may_hand_back(tag), "{tag}");
+        }
+    }
 
     #[test]
     fn takes_device_methods_only_without_a_secret_reference_or_this_machine() {

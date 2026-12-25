@@ -24,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { withLibraryWritePermit } from "./LibraryWritePermit.ts";
 import {
   importLibrarySkill,
   isPathInside,
@@ -470,7 +471,7 @@ export function makeLayer(
             }),
         });
         return yield* scan({ projectRoots: requestedRoots ?? [] });
-      });
+      }, withLibraryWritePermit);
       const findLibrarySkill = (slug: string) =>
         Effect.promise(async () => {
           const skills = await listLibrarySkills(dataDirectory);
@@ -506,7 +507,7 @@ export function makeLayer(
           forgetMarketplaceSkillInstallation(NodePath.join(dataDirectory, "library"), skill.name),
         );
         return yield* scan({ projectRoots: requestedRoots ?? [] });
-      });
+      }, withLibraryWritePermit);
       /**
        * Rewrites the library `mcp.json` through `mutate`. A missing or unreadable file is
        * refused, so a hand-edited syntax error is never silently replaced with an empty file.
@@ -572,7 +573,7 @@ export function makeLayer(
           forgetMarketplaceMcpInstallation(NodePath.join(dataDirectory, "library"), name),
         );
         return yield* scan({ projectRoots: requestedRoots ?? [] });
-      });
+      }, withLibraryWritePermit);
       const setMcpServerEnabled = Effect.fn("AgentAssetsScanner.setMcpServerEnabled")(function* (
         name: string,
         enabled: boolean,
@@ -580,7 +581,7 @@ export function makeLayer(
       ) {
         yield* editLibraryMcpConfig(name, (entry) => ({ ...entry, disabled: !enabled }));
         return yield* scan({ projectRoots: requestedRoots ?? [] });
-      });
+      }, withLibraryWritePermit);
       const updateSkill = Effect.fn("AgentAssetsScanner.updateSkill")(function* (
         slug: string,
         directory: string,
@@ -630,7 +631,7 @@ export function makeLayer(
             }),
         });
         return yield* scan({ projectRoots: requestedRoots ?? [] });
-      });
+      }, withLibraryWritePermit);
       return { scan, installSkill, removeSkill, removeMcpServer, setMcpServerEnabled, updateSkill };
     }),
   ).pipe(Layer.orDie);

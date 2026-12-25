@@ -1289,3 +1289,48 @@ fn cuts_subjects_as_javascript_does() {
     assert_eq!(utf16_prefix("\u{1f600}b", 2), Some("\u{1f600}"));
     assert_eq!(js_trim("\u{feff} a\u{85} "), "a\u{85}");
 }
+
+#[tokio::test]
+async fn answers_like_node_in_the_recorded_cases() {
+    let golden = |name: &str| {
+        std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/golden/review.getDiffPreview")
+                .join(name),
+        )
+        .unwrap()
+    };
+    let repo = Repo::bare_folder();
+    let steps: Value = serde_json::from_str(&golden("steps.json")).unwrap();
+    for step in steps.as_array().unwrap() {
+        if let Some(file) = step.get("write") {
+            repo.write(file[0].as_str().unwrap(), file[1].as_str().unwrap());
+            continue;
+        }
+        let args: Vec<&str> = step["git"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arg| arg.as_str().unwrap())
+            .collect();
+        let status = git_command(repo.path(), &args)
+            .env("GIT_AUTHOR_DATE", "2026-01-02T03:04:05Z")
+            .env("GIT_COMMITTER_DATE", "2026-01-02T03:04:05Z")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+    let recorded = golden("node.ndjson");
+    assert_eq!(recorded.lines().count(), 8);
+    for line in recorded.lines() {
+        let case: Value = serde_json::from_str(line).unwrap();
+        let mut answer = repo.preview(case["payload"].clone()).await;
+        let mut expected = case["exit"]["ok"].clone();
+        expected["cwd"] = json!(repo.path().to_str().unwrap());
+        assert!(answer["generatedAt"].is_string());
+        for value in [&mut answer, &mut expected] {
+            value["generatedAt"] = Value::Null;
+        }
+        assert_eq!(answer, expected, "{}", case["name"]);
+    }
+}

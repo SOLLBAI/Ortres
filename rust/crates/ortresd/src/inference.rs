@@ -7,6 +7,7 @@ pub mod inference_admission;
 pub mod inference_discovery;
 pub mod inference_image_checks;
 pub mod inference_server_registry;
+pub mod local_engine_manager;
 
 use crate::methods::is_untrimmed;
 use ortres_fs::collation::{Unsortable, check_sortable};

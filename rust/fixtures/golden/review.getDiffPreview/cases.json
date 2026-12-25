@@ -1,0 +1,78 @@
+[
+  {
+    "name": "whole",
+    "method": "review.getDiffPreview",
+    "payload": {
+      "cwd": "<ROOT>"
+    }
+  },
+  {
+    "name": "working-tree",
+    "method": "review.getDiffPreview",
+    "payload": {
+      "cwd": "<ROOT>",
+      "sourceKind": "working-tree"
+    }
+  },
+  {
+    "name": "branch-range",
+    "method": "review.getDiffPreview",
+    "payload": {
+      "cwd": "<ROOT>",
+      "sourceKind": "branch-range",
+      "baseRef": "main"
+    }
+  },
+  {
+    "name": "ignore-whitespace",
+    "method": "review.getDiffPreview",
+    "payload": {
+      "cwd": "<ROOT>",
+      "ignoreWhitespace": true,
+      "sourceKind": "working-tree"
+    }
+  },
+  {
+    "name": "metadata-only",
+    "method": "review.getDiffPreview",
+    "payload": {
+      "cwd": "<ROOT>",
+      "metadataOnly": true
+    }
+  },
+  {
+    "name": "commit",
+    "method": "review.getDiffPreview",
+    "payload": {
+      "cwd": "<ROOT>",
+      "commitSha": "<HEAD>"
+    }
+  },
+  {
+    "name": "one-file",
+    "method": "review.getDiffPreview",
+    "payload": {
+      "cwd": "<ROOT>",
+      "file": {
+        "path": "src/ten.txt",
+        "previousPath": null,
+        "sourceKind": "branch-range",
+        "changeType": "change"
+      },
+      "baseRef": "main"
+    }
+  },
+  {
+    "name": "one-untracked-file",
+    "method": "review.getDiffPreview",
+    "payload": {
+      "cwd": "<ROOT>",
+      "file": {
+        "path": "untracked/a b.txt",
+        "previousPath": null,
+        "sourceKind": "working-tree",
+        "changeType": "new"
+      }
+    }
+  }
+]

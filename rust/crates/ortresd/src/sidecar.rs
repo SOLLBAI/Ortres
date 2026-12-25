@@ -65,22 +65,16 @@ impl Listen {
     }
 }
 
-pub struct Sidecar {
-    pub child: Child,
-    pub listen: Listen,
-}
-
-/// Spawns `node <entry> <args>` with the sidecar env and waits for its listen
-/// line. Its other stdout lines are passed through; the child dies with us.
-pub async fn start(
+/// Spawns `node <entry> <args>` with the sidecar env; the child dies with us.
+pub fn spawn(
     node: &str,
     entry: &str,
     args: &[String],
     internal_port: u16,
     secret: &str,
     ortresd_url: &str,
-) -> anyhow::Result<Sidecar> {
-    let mut child = Command::new(node)
+) -> anyhow::Result<Child> {
+    Command::new(node)
         .arg(entry)
         .args(args)
         .env("ORTRES_SIDECAR_PORT", internal_port.to_string())
@@ -91,7 +85,11 @@ pub async fn start(
         .stderr(Stdio::inherit())
         .kill_on_drop(true)
         .spawn()
-        .with_context(|| format!("could not start {node} {entry}"))?;
+        .with_context(|| format!("could not start {node} {entry}"))
+}
+
+/// Waits for Node's listen line. Its other stdout lines are passed through.
+pub async fn listen(child: &mut Child) -> anyhow::Result<Listen> {
     let stdout = child.stdout.take().context("node stdout is not piped")?;
     let mut lines = BufReader::new(stdout).lines();
     let listen = loop {
@@ -108,7 +106,7 @@ pub async fn start(
             println!("{line}");
         }
     });
-    Ok(Sidecar { child, listen })
+    Ok(listen)
 }
 
 #[cfg(test)]

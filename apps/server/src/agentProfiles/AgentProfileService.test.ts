@@ -1,7 +1,9 @@
 import { type AgentProfileId, AgentProfileError } from "@ortres/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -55,6 +57,41 @@ describe("agent profiles", () => {
           (yield* profiles.list).profiles.map((profile) => profile.id),
           ["nguoi-review", "nguoi-review-2"],
         );
+      }),
+    ),
+  );
+
+  it.effect("waits for another process's write of the folder, then knows what it left", () =>
+    withAgentProfiles(
+      {},
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { agentProfilesDir } = yield* ServerConfig.ServerConfig;
+        const profiles = yield* service;
+        const created = yield* profiles.create(reviewer);
+        const held = yield* Deferred.make<void>();
+        const written = yield* Deferred.make<void>();
+        const other = yield* Effect.forkChild(
+          profiles.withFolderLock(
+            Effect.gen(function* () {
+              yield* Deferred.succeed(held, undefined);
+              yield* Deferred.await(written);
+              yield* fs.copyFile(
+                path.join(agentProfilesDir, `${created.id}.json`),
+                path.join(agentProfilesDir, `${created.id}-2.json`),
+              );
+            }).pipe(Effect.orDie),
+          ),
+        );
+        yield* Deferred.await(held);
+        const third = yield* Effect.forkChild(profiles.create(reviewer));
+        yield* Effect.yieldNow;
+        assert.isUndefined(third.pollUnsafe());
+        yield* Deferred.succeed(written, undefined);
+        yield* Fiber.join(other);
+        assert.isDefined(yield* profiles.find(`${created.id}-2` as AgentProfileId));
+        assert.equal((yield* Fiber.join(third)).id, `${created.id}-3`);
       }),
     ),
   );

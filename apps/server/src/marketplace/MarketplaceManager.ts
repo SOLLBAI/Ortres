@@ -39,9 +39,9 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { withLibraryWritePermit } from "../agentAssets/LibraryWritePermit.ts";
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as HostProcess from "@ortres/shared/HostProcess";
@@ -738,9 +738,6 @@ const make = (options: ManagerOptions = {}) =>
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const agentProfiles = yield* AgentProfiles.AgentProfileService;
     const fsService = yield* FileSystem.FileSystem;
-    // state.json, mcp.json, and the skill folders are one library: every write holds this permit,
-    // so a read-modify-write of a shared file cannot race another install and drop an entry.
-    const writePermit = yield* Semaphore.make(1);
     const library = libraryDirectoryOf(options);
     const skillsDirectory = NodePath.join(library, "skills");
     const disabledDirectory = NodePath.join(library, ".marketplace-disabled");
@@ -768,7 +765,7 @@ const make = (options: ManagerOptions = {}) =>
       });
 
     const withLibraryWrite = <A>(operation: () => Promise<A>) =>
-      writePermit.withPermits(1)(fsEffect(operation));
+      withLibraryWritePermit(fsEffect(operation));
 
     const readInstallation = (itemId: string) =>
       Effect.map(
@@ -1033,7 +1030,7 @@ const make = (options: ManagerOptions = {}) =>
       itemId: string,
       update: (current: StoredInstallation | undefined) => StoredInstallation | null,
     ) =>
-      writePermit.withPermits(1)(
+      withLibraryWritePermit(
         Effect.gen(function* () {
           const state = yield* fsEffect(() => readState(options));
           const current = state.installations[itemId];

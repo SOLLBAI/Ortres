@@ -410,7 +410,9 @@ mod settings_models;
 mod settings_nested;
 mod settings_plain;
 pub(crate) use ortres_forge::settings_secret_value;
+mod shared_file_turn;
 mod shell_snapshot_rpcs;
+mod shutdown;
 mod sidecar;
 mod socket;
 mod speech {
@@ -578,8 +580,11 @@ fn main() -> anyhow::Result<()> {
     if let Some(requested) = attach::requested(&argv) {
         let result = requested
             .map_err(anyhow::Error::from)
-            .and_then(|()| runtime()?.block_on(close_agents_after(run_attach())));
-        // Exit here: a blocking stdin read would keep the runtime from dropping.
+            // After a stop request the blocking read of stdin goes on.
+            .and_then(|()| {
+                let serving = close_agents_after(run_attach());
+                shutdown::run_to_end(runtime()?, serving, shutdown::RUNTIME_GRACE)
+            });
         let code = match result {
             Ok(()) => 0,
             Err(error) => {
@@ -595,7 +600,8 @@ fn main() -> anyhow::Result<()> {
         std::process::exit(process::process_launcher_worker::run_process_launcher());
     }
     let args = parse_args(argv.into_iter())?;
-    runtime()?.block_on(close_agents_after(run(args)))
+    let serving = close_agents_after(run(args));
+    shutdown::run_to_end(runtime()?, serving, shutdown::RUNTIME_GRACE)
 }
 
 async fn close_agents_after<T>(serving: impl std::future::Future<Output = T>) -> T {
@@ -606,7 +612,14 @@ async fn close_agents_after<T>(serving: impl std::future::Future<Output = T>) ->
 
 /// An agent that does not end must not keep this process, so the wait has a limit.
 async fn close_agents() {
-    let closed = acp_registry_host::close_all();
+    let closed = async {
+        let engines = inference::local_engine_manager::LOCAL_ENGINES.get();
+        tokio::join!(acp_registry_host::close_all(), async {
+            if let Some(engines) = engines {
+                engines.close().await;
+            }
+        })
+    };
     if tokio::time::timeout(std::time::Duration::from_secs(10), closed)
         .await
         .is_err()
@@ -670,41 +683,64 @@ async fn prepare() -> anyhow::Result<Prepared> {
 }
 
 async fn run(args: Args) -> anyhow::Result<()> {
+    let mut stop = shutdown::StopRequests::new()?;
     let mut prepared = prepare().await?;
-    let mut sidecar = sidecar::start(
+    let mut node = sidecar::spawn(
         &args.node,
         &args.entry,
         &args.rest,
         prepared.internal_port,
         &prepared.secret,
         &prepared.ortresd_url,
-    )
-    .await?;
-    let listen = sidecar.listen.clone();
+    )?;
+    let ended = tokio::select! {
+        ended = Box::pin(beside_node(&mut node, &mut prepared)) => ended.map(Some),
+        () = stop.next() => Ok(None),
+    };
+    if let Ok(Some(status)) = &ended {
+        stop.exit_when_asked_again();
+        close_agents().await;
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    if shutdown::stop_node(&mut node, shutdown::NODE_GRACE, stop.next()).await {
+        std::process::exit(shutdown::STOPPED_CODE);
+    }
+    stop.exit_when_asked_again();
+    ended.map(|_| ())
+}
+
+/// Serves until Node ends, whose status it returns, or a listener of ortresd fails.
+async fn beside_node(
+    node: &mut tokio::process::Child,
+    prepared: &mut Prepared,
+) -> anyhow::Result<std::process::ExitStatus> {
+    let listen = sidecar::listen(node).await?;
     if listen.mtls {
         bail!("ortresd cannot serve local mTLS yet; run the Node server directly");
     }
-    serve(&listen, &mut prepared).await?;
+    serve(&listen, prepared).await?;
     tokio::select! {
-        status = sidecar.child.wait() => {
-            let status: std::process::ExitStatus = status?;
-            close_agents().await;
-            std::process::exit(status.code().unwrap_or(1));
-        }
+        status = node.wait() => Ok(status?),
         Some(result) = prepared.servers.join_next() => {
             result??;
             bail!("a listener stopped");
         }
-        _ = tokio::signal::ctrl_c() => {
-            let _ = sidecar.child.kill().await;
-        }
     }
-    Ok(())
 }
 
 /// `ortresd --attach` (see `attach`): Node is started by the parent, which
 /// feeds its stdout to our stdin; we serve until stdin closes.
 async fn run_attach() -> anyhow::Result<()> {
+    let mut stop = shutdown::StopRequests::new()?;
+    let ended = tokio::select! {
+        ended = Box::pin(attach_to_node()) => ended,
+        () = stop.next() => Ok(()),
+    };
+    stop.exit_when_asked_again();
+    ended
+}
+
+async fn attach_to_node() -> anyhow::Result<()> {
     use std::io::Write;
     use tokio::io::AsyncBufReadExt;
 
@@ -732,7 +768,6 @@ async fn run_attach() -> anyhow::Result<()> {
             result??;
             bail!("a listener stopped");
         }
-        _ = tokio::signal::ctrl_c() => {}
     }
     Ok(())
 }
@@ -799,6 +834,39 @@ async fn serve(
         }
         _ => None,
     };
+    let agent_profiles = Arc::new(
+        agent_profiles::agent_profile_service::rpc::AgentProfilesHost::new(
+            std::path::Path::new(&listen.state_dir),
+            Some(vcs.node().clone()),
+        ),
+    );
+    let marketplace = Arc::new(listen.marketplace.clone());
+    let marketplace_profiles = Arc::clone(&agent_profiles);
+    let marketplace_manager =
+        marketplace::manager::layer(marketplace::manager::MarketplaceServices {
+            marketplace: Arc::clone(&marketplace),
+            home_directory: listen.home_dir.clone(),
+            secrets_directory: listen.secrets_dir.clone().into(),
+            agent_profiles: Arc::new(move || {
+                let profiles = Arc::clone(&marketplace_profiles);
+                Box::pin(async move { profiles.service().await })
+            }),
+            fetch: marketplace::manager::connection_test::fetch(),
+            node: Some(vcs.node().clone()),
+        });
+    inference::local_engine_manager::LOCAL_ENGINES.get_or_init(|| {
+        inference::local_engine_manager::layer(
+            inference::local_engine_manager::LocalEngineManagerServices {
+                state_dir: listen.state_dir.clone().into(),
+                home_directory: listen.home_dir.clone(),
+                settings: Arc::new(
+                    inference::local_engine_manager::settings::NodeLocalEngineSettings::new(
+                        vcs.node().clone(),
+                    ),
+                ),
+            },
+        )
+    });
     let device_credentials = Arc::new(device_eas_account::DeviceCredentials::new(
         std::path::Path::new(&listen.state_dir),
         listen.managed_policy,
@@ -829,7 +897,9 @@ async fn serve(
             path: std::path::Path::new(&listen.state_dir).join("settings.json"),
             managed_policy: listen.managed_policy,
         }),
-        marketplace: Arc::new(listen.marketplace.clone()),
+        marketplace,
+        marketplace_manager,
+        agent_profiles,
         search_indexes: Arc::default(),
         content_indexes: Arc::default(),
         vcs,
@@ -1000,6 +1070,7 @@ mod os_jank;
 #[path = "terminal/output_protocol.rs"]
 mod output_protocol;
 mod process;
+mod projects_write_file;
 pub(crate) use ortres_forge::server_diff_file_revisions;
 pub(crate) use ortres_forge::server_issue_tracker;
 pub(crate) use ortres_forge::server_pull_request_provider;
@@ -1011,6 +1082,7 @@ mod triage_prompt;
 mod usage;
 #[path = "scheduled_tasks/webhook_filter.rs"]
 mod webhook_filter;
+mod workspace_scan_folders;
 mod zip_archive;
 mod secrets {
     pub mod secret_check;
