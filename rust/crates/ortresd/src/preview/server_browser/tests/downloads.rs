@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 
 use pretty_assertions::assert_eq;
@@ -9,9 +10,14 @@ async fn offered_download(viewer: &ServerBrowserViewer) -> Value {
     shown(&next_output(viewer, "download").await)
 }
 
-fn mode(path: &Path) -> u32 {
-    let metadata = std::fs::metadata(path).expect("the file");
-    metadata.permissions().mode() & 0o777
+/// Windows has no file modes, so there is nothing to compare there.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn assert_mode(path: &Path, expected: u32) {
+    #[cfg(unix)]
+    {
+        let metadata = std::fs::metadata(path).expect("the file");
+        assert_eq!(metadata.permissions().mode() & 0o777, expected);
+    }
 }
 
 #[tokio::test]
@@ -154,7 +160,7 @@ async fn a_page_download_is_saved_offered_to_the_controller_and_listed_for_the_a
             assert_eq!(file.file_name, "report.csv");
             let contents = std::fs::read_to_string(&file.path).expect("the file");
             assert_eq!(contents, "a,b");
-            assert_eq!(mode(&file.path), 0o600);
+            assert_mode(&file.path, 0o600);
             let status = harness.status(&tab_id).await;
             let downloads = status["downloads"].as_array().expect("downloads");
             assert_eq!(downloads.len(), 1);
@@ -166,13 +172,14 @@ async fn a_page_download_is_saved_offered_to_the_controller_and_listed_for_the_a
             assert_eq!(guessed, None);
 
             let folder = file.path.parent().expect("a folder");
-            let open_to_all = std::fs::Permissions::from_mode(0o755);
-            std::fs::set_permissions(folder, open_to_all).expect("the mode changes");
+            #[cfg(unix)]
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755))
+                .expect("the mode changes");
             let again = "https://example.test/again.csv";
             let download = FakeDownload::of("again.csv", again, b"c".to_vec());
             page.emit(PageEvent::Download(download));
             offered_download(&viewer).await;
-            assert_eq!(mode(folder), 0o700);
+            assert_mode(folder, 0o700);
         })
         .await;
     }
