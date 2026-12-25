@@ -18,7 +18,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use tokio::sync::Notify;
 
-use super::super::project_service::test_fixture::{Fixture, git, temp_directory};
+use super::super::project_service::test_fixture::{Fixture, git, native, temp_directory};
 use super::super::project_service::{ProjectEventSink, ProjectServiceDeps, make as make_projects};
 use super::*;
 use crate::device::device_service::test_hosts::Logged;
@@ -108,7 +108,7 @@ fn harness_at(
         },
         ..fixture.deps.clone()
     }));
-    let worktrees_dir = format!("{base_dir}/worktrees");
+    let worktrees_dir = native(format!("{base_dir}/worktrees"));
     let run = options.vcs_process.unwrap_or_else(vcs_process);
     let folders = make(ManagedProjectFoldersDeps {
         base_dir: base_dir.clone(),
@@ -156,7 +156,7 @@ fn read_directory(path: &str) -> Vec<String> {
 async fn offers_nothing_and_says_why_once_when_the_data_dir_sits_inside_a_git_checkout() {
     let (folder, checkout) = temp_directory("t3-scratch-repo-");
     git(&checkout, &["init", "--quiet"]);
-    let base_dir = format!("{checkout}/.t3");
+    let base_dir = native(format!("{checkout}/.t3"));
     std::fs::create_dir(&base_dir).unwrap();
     let repository_root = git(&base_dir, &["rev-parse", "--show-toplevel"]);
     let logged = Logged::default();
@@ -202,7 +202,7 @@ async fn offers_a_scratch_folder_when_git_is_not_installed() {
         })),
         ..Default::default()
     });
-    let root = format!("{}/scratch", harness.base_dir);
+    let root = native(format!("{}/scratch", harness.base_dir));
     assert_eq!(harness.folders.scratch_root().await, Some(root));
 }
 
@@ -224,7 +224,7 @@ async fn offers_the_scratch_folder_once_a_git_check_that_timed_out_is_asked_agai
         ..Default::default()
     });
     assert_eq!(harness.folders.scratch_root().await, None);
-    let root = format!("{}/scratch", harness.base_dir);
+    let root = native(format!("{}/scratch", harness.base_dir));
     assert_eq!(harness.folders.scratch_root().await, Some(root));
 }
 
@@ -277,7 +277,7 @@ async fn gives_each_scratch_thread_its_own_folder_named_from_its_message() {
         scratch.folder_for_thread(input).await.unwrap().unwrap()
     };
     let name_of = |folder: &str| {
-        let (parent, name) = folder.rsplit_once('/').unwrap();
+        let (parent, name) = folder.rsplit_once(std::path::MAIN_SEPARATOR).unwrap();
         assert_eq!(parent, root);
         name.to_owned()
     };
@@ -322,7 +322,7 @@ async fn leaves_threads_in_other_projects_alone() {
         command_id: "command:other".to_owned(),
         project_id: "project:other".to_owned(),
         title: "Other".to_owned(),
-        workspace_root: format!("{}/other", harness.base_dir),
+        workspace_root: native(format!("{}/other", harness.base_dir)),
         create_workspace_root_if_missing: Some(true),
         ..Default::default()
     });
@@ -341,7 +341,7 @@ async fn still_knows_no_project_when_its_folder_is_the_target_of_a_symlinked_scr
     let harness = harness(HarnessOptions::default());
     let scratch = &harness.folders;
     let root = scratch.scratch_root().await.unwrap();
-    let target = format!("{}/visible-chats", harness.base_dir);
+    let target = native(format!("{}/visible-chats", harness.base_dir));
     std::fs::create_dir(&target).unwrap();
     std::os::unix::fs::symlink(&target, &root).unwrap();
     let project = scratch.ensure_scratch_project().await.unwrap();
@@ -361,8 +361,8 @@ async fn still_knows_no_project_when_its_folder_is_the_target_of_a_symlinked_scr
 #[tokio::test]
 async fn starts_a_named_project_as_a_committed_repository_and_suffixes_a_taken_name() {
     let (folder, base_dir) = temp_directory("t3-managed-folders-");
-    let attributes = format!("{base_dir}/crlf.gitattributes");
-    let crlf_config = format!("{base_dir}/crlf.gitconfig");
+    let attributes = native(format!("{base_dir}/crlf.gitattributes"));
+    let crlf_config = native(format!("{base_dir}/crlf.gitconfig"));
     std::fs::write(&attributes, "* text=auto eol=crlf\n").unwrap();
     for (key, value) in [
         ("core.safecrlf", "true"),
@@ -376,7 +376,7 @@ async fn starts_a_named_project_as_a_committed_repository_and_suffixes_a_taken_n
     };
     let (harness, _fixture) = harness_at(folder, base_dir, options);
     let folders = &harness.folders;
-    let root = format!("{}/projects", harness.base_dir);
+    let root = native(format!("{}/projects", harness.base_dir));
     assert_eq!(folders.named_projects_root(), root);
 
     let first = folders.create_named_project("Pinball Stats".to_owned());
@@ -384,16 +384,23 @@ async fn starts_a_named_project_as_a_committed_repository_and_suffixes_a_taken_n
     let second = folders.create_named_project("pinball stats".to_owned());
     let second = second.await.unwrap();
 
-    assert_eq!(first.workspace_root, format!("{root}/pinball-stats"));
-    assert_eq!(second.workspace_root, format!("{root}/pinball-stats-2"));
+    assert_eq!(
+        first.workspace_root,
+        native(format!("{root}/pinball-stats"))
+    );
+    assert_eq!(
+        second.workspace_root,
+        native(format!("{root}/pinball-stats-2"))
+    );
     assert_eq!(first.commit_error, None);
     let project = harness.projects.get_by_id(&first.project_id, false).await;
     let project = project.unwrap().unwrap();
     assert_eq!(project.title, "Pinball Stats");
     assert_eq!(project.workspace_root, first.workspace_root);
 
-    let read =
-        |name: &str| std::fs::read_to_string(format!("{}/{name}", first.workspace_root)).unwrap();
+    let read = |name: &str| {
+        std::fs::read_to_string(native(format!("{}/{name}", first.workspace_root))).unwrap()
+    };
     let readme = read("README.md");
     assert!(readme.contains("# Pinball Stats"), "{readme}");
     assert!(readme.contains("src=\"assets/icon.svg\""), "{readme}");
@@ -427,7 +434,7 @@ async fn gives_concurrent_named_projects_with_the_same_name_distinct_folders() {
 #[tokio::test]
 async fn keeps_a_named_project_and_reports_why_when_git_cannot_commit() {
     let (folder, base_dir) = temp_directory("t3-managed-folders-");
-    let config = format!("{base_dir}/no-identity.gitconfig");
+    let config = native(format!("{base_dir}/no-identity.gitconfig"));
     std::fs::write(&config, "[user]\n\tuseConfigOnly = true\n").unwrap();
     let options = HarnessOptions {
         git: Some(Arc::new(RealGit {
@@ -445,8 +452,11 @@ async fn keeps_a_named_project_and_reports_why_when_git_cannot_commit() {
     assert!(commit_error.contains("no name or email"), "{commit_error}");
     let project = harness.projects.get_by_id(&result.project_id, false).await;
     assert!(project.unwrap().is_some());
-    assert!(exists(&format!("{}/README.md", result.workspace_root)));
-    assert!(exists(&format!("{}/.git", result.workspace_root)));
+    assert!(exists(&native(format!(
+        "{}/README.md",
+        result.workspace_root
+    ))));
+    assert!(exists(&native(format!("{}/.git", result.workspace_root))));
 }
 
 #[tokio::test]
@@ -473,7 +483,7 @@ async fn says_git_is_not_installed_when_a_named_project_cannot_start_git() {
 async fn keeps_a_folder_that_another_project_owns_when_the_create_conflicts() {
     let harness = harness(HarnessOptions::default());
     let folders = &harness.folders;
-    let taken = format!("{}/taken", folders.named_projects_root());
+    let taken = native(format!("{}/taken", folders.named_projects_root()));
     let owner = harness.projects.create(ProjectCreateInput {
         command_id: "command:owner".to_owned(),
         project_id: "project:owner".to_owned(),
@@ -490,7 +500,7 @@ async fn keeps_a_folder_that_another_project_owns_when_the_create_conflicts() {
 
     assert_eq!(failure.tag(), "NamedProjectCreateError");
     assert_eq!(failure.message(), "Failed to create the project.");
-    assert!(exists(&format!("{taken}/README.md")));
+    assert!(exists(&native(format!("{taken}/README.md"))));
     let owner = harness.projects.get_by_workspace_root(&taken, false).await;
     assert_eq!(owner.unwrap().unwrap().id, "project:owner");
     assert_eq!(read_directory(folders.named_projects_root()), ["taken"]);
@@ -558,7 +568,7 @@ async fn keeps_the_folder_when_the_project_exists_although_its_create_failed() {
     let failure = harness.folders.create_named_project("Owned".to_owned());
     assert_eq!(failure.await.unwrap_err().tag(), "NamedProjectCreateError");
     let root = harness.folders.named_projects_root();
-    let folder = format!("{root}/owned");
+    let folder = native(format!("{root}/owned"));
     let owner = harness.projects.get_by_workspace_root(&folder, false);
     assert_eq!(owner.await.unwrap().unwrap().title, "Owned");
     assert_eq!(read_directory(root), ["owned"]);

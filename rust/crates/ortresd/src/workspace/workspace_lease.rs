@@ -131,7 +131,7 @@ mod tests {
 
     use super::ReservationKind::{Restore, TurnStart};
     use super::*;
-    use crate::project::project_service::test_fixture::temp_directory;
+    use crate::project::project_service::test_fixture::{native, temp_directory};
 
     fn reservation(kind: ReservationKind, cwd: &str) -> Reservation {
         Reservation {
@@ -195,7 +195,7 @@ mod tests {
     #[tokio::test]
     async fn a_restore_excludes_the_same_folder_its_parents_and_its_children() {
         let (_folder, root) = temp_directory("lease-overlap-");
-        let child = format!("{root}/packages/web");
+        let child = native(format!("{root}/packages/web"));
         for (held, next) in [(&root, &root), (&root, &child), (&child, &root)] {
             for (held_kind, next_kind) in [
                 (Restore, TurnStart),
@@ -216,9 +216,12 @@ mod tests {
         let start = reservation(TurnStart, &root);
         assert!(!waits_for(start.clone(), start).await);
         // A name that begins with the other's is a sibling, not a child.
-        let (app, sibling) = (format!("{root}/app"), format!("{root}/app-2"));
+        let (app, sibling) = (
+            native(format!("{root}/app")),
+            native(format!("{root}/app-2")),
+        );
         assert!(!waits_for(reservation(Restore, &app), reservation(Restore, &sibling)).await);
-        let dotted = format!("{root}/app/..notes");
+        let dotted = native(format!("{root}/app/..notes"));
         assert!(waits_for(reservation(Restore, &app), reservation(Restore, &dotted)).await);
     }
 
@@ -226,13 +229,16 @@ mod tests {
     #[tokio::test]
     async fn a_symlink_alias_is_the_folder_it_points_at_even_before_that_folder_exists() {
         let (_folder, root) = temp_directory("lease-alias-");
-        let (real, alias) = (format!("{root}/real"), format!("{root}/alias"));
+        let (real, alias) = (
+            native(format!("{root}/real")),
+            native(format!("{root}/alias")),
+        );
         std::fs::create_dir(&real).unwrap();
         std::os::unix::fs::symlink(&real, &alias).unwrap();
         assert_eq!(canonicalize(&alias), real);
         assert_eq!(
-            canonicalize(&format!("{alias}/gone/worktree")),
-            format!("{real}/gone/worktree")
+            canonicalize(&native(format!("{alias}/gone/worktree"))),
+            native(format!("{real}/gone/worktree"))
         );
         for name in ["", "/gone/worktree"] {
             let held = reservation(Restore, &format!("{real}{name}"));
@@ -240,7 +246,7 @@ mod tests {
             assert!(waits_for(held, next).await);
         }
         // Only a missing folder is looked up through its parent.
-        let looped = format!("{root}/loop");
+        let looped = native(format!("{root}/loop"));
         std::os::unix::fs::symlink(&looped, &looped).unwrap();
         assert_eq!(canonicalize(&looped), looped);
     }

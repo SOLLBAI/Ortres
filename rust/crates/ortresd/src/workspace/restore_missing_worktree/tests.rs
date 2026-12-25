@@ -8,7 +8,9 @@ use serde_json::json;
 use tokio::sync::Notify;
 
 use super::*;
-use crate::project::project_service::test_fixture::{Fixture, TestSettings, git, temp_directory};
+use crate::project::project_service::test_fixture::{
+    Fixture, TestSettings, git, native, temp_directory,
+};
 use crate::project::project_service::{ProjectCreateInput, ProjectServiceDeps, make};
 use crate::test_git_workflow::{BeforeCreate, TestGitWorkflow};
 use crate::workspace::workspace_folders::TaskFolderRepository;
@@ -73,11 +75,11 @@ async fn harness_with(
     before_create: Option<BeforeCreate>,
 ) -> Harness {
     let (folder, root) = temp_directory("t3-restore-worktree-");
-    let project = format!("{root}/project");
+    let project = native(format!("{root}/project"));
     std::fs::create_dir(&project).unwrap();
     git(&project, &["init", "--quiet", "--initial-branch=main"]);
     commit(&project, "README.md", "readme\n");
-    let worktrees_dir = format!("{root}/worktrees");
+    let worktrees_dir = native(format!("{root}/worktrees"));
     let mut workflow = TestGitWorkflow::new(&worktrees_dir);
     workflow.before_create = before_create;
     let git = Arc::new(workflow);
@@ -89,7 +91,7 @@ async fn harness_with(
     }));
     let harness = Harness {
         _folder: folder,
-        worktree: format!("{worktrees_dir}/project/feature"),
+        worktree: native(format!("{worktrees_dir}/project/feature")),
         restore: Arc::new(make_restore_missing_worktree(RestoreMissingWorktreeDeps {
             git_workflow: Arc::clone(&git) as Arc<dyn GitWorkflow>,
             projects: Arc::clone(&projects),
@@ -111,7 +113,7 @@ async fn harness_with(
 }
 
 fn commit(cwd: &str, name: &str, contents: &str) -> String {
-    std::fs::write(format!("{cwd}/{name}"), contents).unwrap();
+    std::fs::write(native(format!("{cwd}/{name}")), contents).unwrap();
     git(cwd, &["add", name]);
     git(cwd, &["commit", "--quiet", "--message", name]);
     git(cwd, &["rev-parse", "HEAD"])
@@ -183,7 +185,7 @@ impl Harness {
 
     /// Makes `origin`, whose `main` is one commit behind the project's.
     fn add_remote(&self) -> String {
-        let remote = format!("{}/remote.git", self.root);
+        let remote = native(format!("{}/remote.git", self.root));
         let pushed = git(&self.project, &["rev-parse", "HEAD"]);
         git(
             &self.root,
@@ -220,7 +222,7 @@ async fn does_nothing_for_a_thread_without_a_worktree() {
 #[tokio::test]
 async fn recreates_an_empty_folder_for_a_no_project_thread_only_directly_inside_its_root() {
     let harness = harness().await;
-    let scratch = format!("{}/scratch", harness.root);
+    let scratch = native(format!("{}/scratch", harness.root));
     std::fs::create_dir(&scratch).unwrap();
     harness.create_project("scratch", &scratch).await;
     let thread = |project_id: &str, folder: &str| WorktreeThread {
@@ -229,28 +231,28 @@ async fn recreates_an_empty_folder_for_a_no_project_thread_only_directly_inside_
         ..harness.thread_at(folder)
     };
     let refused = [
-        ("scratch", format!("{scratch}/nested/folder")),
-        ("scratch", format!("{scratch}/../scratch/dotted")),
-        ("scratch", format!("{}/beside", harness.root)),
-        ("project", format!("{scratch}/other-project")),
+        ("scratch", native(format!("{scratch}/nested/folder"))),
+        ("scratch", native(format!("{scratch}/../scratch/dotted"))),
+        ("scratch", native(format!("{}/beside", harness.root))),
+        ("project", native(format!("{scratch}/other-project"))),
         // Directly inside its project, which is not the No project.
-        ("project", format!("{}/in-project", harness.project)),
-        ("unknown", format!("{scratch}/unknown-project")),
+        ("project", native(format!("{}/in-project", harness.project))),
+        ("unknown", native(format!("{scratch}/unknown-project"))),
     ];
     for (project_id, folder) in refused {
         let restored = harness.restore(&thread(project_id, &folder)).await;
         assert_eq!(restored, Ok(None));
         assert!(!is_there(&folder), "{folder}");
     }
-    let folder = format!("{scratch}/2026-09-04-hello-89abcdef");
+    let folder = native(format!("{scratch}/2026-09-04-hello-89abcdef"));
     let restored = harness.restore(&thread("scratch", &folder)).await;
     assert_eq!(restored, Ok(None));
     assert_eq!(read_directory(&folder), Vec::<String>::new());
     // One that is there keeps its files.
-    write(&format!("{folder}/notes.txt"), "mine\n");
+    write(&native(format!("{folder}/notes.txt")), "mine\n");
     let restored = harness.restore(&thread("scratch", &folder)).await;
     assert_eq!(restored, Ok(None));
-    assert_eq!(read(&format!("{folder}/notes.txt")), "mine\n");
+    assert_eq!(read(&native(format!("{folder}/notes.txt"))), "mine\n");
     assert_eq!(harness.calls(), Vec::<&str>::new());
 }
 
@@ -258,11 +260,11 @@ async fn recreates_an_empty_folder_for_a_no_project_thread_only_directly_inside_
 #[tokio::test]
 async fn recreates_a_no_project_folder_at_the_target_of_a_symlinked_scratch() {
     let harness = harness().await;
-    let target = format!("{}/visible-chats", harness.root);
+    let target = native(format!("{}/visible-chats", harness.root));
     std::fs::create_dir(&target).unwrap();
-    std::os::unix::fs::symlink(&target, format!("{}/scratch", harness.root)).unwrap();
+    std::os::unix::fs::symlink(&target, native(format!("{}/scratch", harness.root))).unwrap();
     harness.create_project("scratch", &target).await;
-    let folder = format!("{target}/thread");
+    let folder = native(format!("{target}/thread"));
     let thread = WorktreeThread {
         project_id: "scratch".to_owned(),
         branch: None,
@@ -275,8 +277,11 @@ async fn recreates_a_no_project_folder_at_the_target_of_a_symlinked_scratch() {
 #[tokio::test]
 async fn leaves_a_folder_that_still_holds_a_checkout_alone() {
     let harness = harness().await;
-    write(&format!("{}/.git", harness.worktree), "gitdir: /gone\n");
-    write(&format!("{}/work.txt", harness.worktree), "mine\n");
+    write(
+        &native(format!("{}/.git", harness.worktree)),
+        "gitdir: /gone\n",
+    );
+    write(&native(format!("{}/work.txt", harness.worktree)), "mine\n");
     assert_eq!(harness.restore(&harness.thread()).await, Ok(None));
     assert_eq!(read_directory(&harness.worktree), [".git", "work.txt"]);
     assert_eq!(harness.calls(), Vec::<&str>::new());
@@ -286,20 +291,20 @@ async fn leaves_a_folder_that_still_holds_a_checkout_alone() {
 async fn leaves_a_path_outside_the_managed_worktrees_alone() {
     let harness = harness().await;
     let managed = dirname(&dirname(&harness.worktree));
-    let elsewhere = format!("{}/elsewhere", harness.root);
+    let elsewhere = native(format!("{}/elsewhere", harness.root));
     let unmanaged = [
-        format!("{elsewhere}/feature"),
+        native(format!("{elsewhere}/feature")),
         managed.clone(),
-        format!("{managed}/feature"),
-        format!("{managed}/project/feature/nested"),
-        format!("{managed}/project/../feature"),
+        native(format!("{managed}/feature")),
+        native(format!("{managed}/project/feature/nested")),
+        native(format!("{managed}/project/../feature")),
     ];
     for path in &unmanaged {
         assert_eq!(harness.restore(&harness.thread_at(path)).await, Ok(None));
         assert!(!is_there(path), "{path}");
     }
     // A folder of files the user keeps there is not touched either.
-    write(&format!("{elsewhere}/feature/work.txt"), "mine\n");
+    write(&native(format!("{elsewhere}/feature/work.txt")), "mine\n");
     let restored = harness.restore(&harness.thread_at(&unmanaged[0])).await;
     assert_eq!(restored, Ok(None));
     assert_eq!(read_directory(&unmanaged[0]), ["work.txt"]);
@@ -318,11 +323,11 @@ async fn leaves_a_path_outside_the_managed_worktrees_alone() {
 #[tokio::test]
 async fn leaves_a_managed_path_that_a_symlink_leads_out_of_alone() {
     let harness = harness().await;
-    let outside = format!("{}/outside", harness.root);
+    let outside = native(format!("{}/outside", harness.root));
     std::fs::create_dir(&outside).unwrap();
     let managed = dirname(&dirname(&harness.worktree));
     std::fs::create_dir(&managed).unwrap();
-    std::os::unix::fs::symlink(&outside, format!("{managed}/project")).unwrap();
+    std::os::unix::fs::symlink(&outside, native(format!("{managed}/project"))).unwrap();
     assert_eq!(harness.restore(&harness.thread()).await, Ok(None));
     assert_eq!(read_directory(&outside), Vec::<String>::new());
 }
@@ -421,7 +426,7 @@ async fn starts_from_head_when_the_project_is_detached_and_has_no_remote() {
 #[tokio::test]
 async fn says_so_when_there_is_no_commit_to_start_from() {
     let harness = harness().await;
-    let head = format!("{}/.git/HEAD", harness.project);
+    let head = native(format!("{}/.git/HEAD", harness.project));
     std::fs::write(head, format!("{}\n", "1".repeat(40))).unwrap();
     let error = harness.restore(&harness.thread()).await.unwrap_err();
     assert_eq!(error.tag(), "WorktreeRecreateNoBaseError");
@@ -459,18 +464,18 @@ async fn clears_a_folder_of_leftovers_and_keeps_the_folder_itself() {
     use std::os::unix::fs::MetadataExt;
     let harness = harness().await;
     write(
-        &format!("{}/node_modules/a/index.js", harness.worktree),
+        &native(format!("{}/node_modules/a/index.js", harness.worktree)),
         "a\n",
     );
-    let shared = format!("{}/shared-cache", harness.root);
-    write(&format!("{shared}/kept.txt"), "kept\n");
-    std::os::unix::fs::symlink(&shared, format!("{}/.next", harness.worktree)).unwrap();
+    let shared = native(format!("{}/shared-cache", harness.root));
+    write(&native(format!("{shared}/kept.txt")), "kept\n");
+    std::os::unix::fs::symlink(&shared, native(format!("{}/.next", harness.worktree))).unwrap();
     let inode = std::fs::metadata(&harness.worktree).unwrap().ino();
     harness.recreated_at().await;
     assert_eq!(read_directory(&harness.worktree), [".git", "README.md"]);
     assert_eq!(std::fs::metadata(&harness.worktree).unwrap().ino(), inode);
     // A link goes, never what it points at.
-    assert_eq!(read(&format!("{shared}/kept.txt")), "kept\n");
+    assert_eq!(read(&native(format!("{shared}/kept.txt"))), "kept\n");
 }
 
 #[tokio::test]
@@ -479,20 +484,23 @@ async fn a_folder_counts_as_leftovers_only_without_anything_else() {
     let folder = &harness.worktree;
     std::fs::create_dir_all(folder).unwrap();
     assert!(is_leftover_folder(folder).unwrap());
-    write(&format!("{folder}/node_modules/a/index.js"), "a\n");
+    write(&native(format!("{folder}/node_modules/a/index.js")), "a\n");
     assert!(is_leftover_folder(folder).unwrap());
-    write(&format!("{folder}/.next"), "a file, not a build folder\n");
+    write(
+        &native(format!("{folder}/.next")),
+        "a file, not a build folder\n",
+    );
     assert!(!is_leftover_folder(folder).unwrap());
-    std::fs::remove_file(format!("{folder}/.next")).unwrap();
-    write(&format!("{folder}/work.txt"), "mine\n");
+    std::fs::remove_file(native(format!("{folder}/.next"))).unwrap();
+    write(&native(format!("{folder}/work.txt")), "mine\n");
     assert!(!is_leftover_folder(folder).unwrap());
     // What came in after the check is not cleared with the leftovers.
     clear_leftovers(folder).unwrap();
     assert_eq!(read_directory(folder), ["work.txt"]);
-    std::fs::remove_file(format!("{folder}/work.txt")).unwrap();
-    write(&format!("{folder}/.git"), "gitdir: /gone\n");
+    std::fs::remove_file(native(format!("{folder}/work.txt"))).unwrap();
+    write(&native(format!("{folder}/.git")), "gitdir: /gone\n");
     assert!(!is_leftover_folder(folder).unwrap());
-    assert!(is_leftover_folder(&format!("{folder}/missing")).is_err());
+    assert!(is_leftover_folder(&native(format!("{folder}/missing"))).is_err());
 }
 
 #[tokio::test]
@@ -504,15 +512,18 @@ async fn sets_a_folder_with_other_files_aside_while_its_worktree_is_recreated() 
                 let beside = read_directory(&dirname(&worktree));
                 assert_eq!(beside.len(), 1, "{beside:?}");
                 assert!(beside[0].starts_with(".t3-replaced-"), "{beside:?}");
-                let aside = format!("{}/{}/folder", dirname(&worktree), beside[0]);
-                assert_eq!(read(&format!("{aside}/apps/web/index.ts")), "tracked\n");
+                let aside = native(format!("{}/{}/folder", dirname(&worktree), beside[0]));
+                assert_eq!(
+                    read(&native(format!("{aside}/apps/web/index.ts"))),
+                    "tracked\n"
+                );
                 Ok(())
             })
         })),
     )
     .await;
     write(
-        &format!("{}/apps/web/index.ts", harness.worktree),
+        &native(format!("{}/apps/web/index.ts", harness.worktree)),
         "tracked\n",
     );
     harness.recreated_at().await;
@@ -525,8 +536,8 @@ fn half_a_checkout(
     then: impl Fn() -> BoxFuture<'static, Result<(), Value>> + Send + Sync + 'static,
 ) -> BeforeCreate {
     Box::new(move |worktree| {
-        write(&format!("{worktree}/README.md"), "half\n");
-        write(&format!("{worktree}/half.txt"), "half\n");
+        write(&native(format!("{worktree}/README.md")), "half\n");
+        write(&native(format!("{worktree}/half.txt")), "half\n");
         then()
     })
 }
@@ -543,7 +554,7 @@ async fn puts_the_folder_back_when_the_recreate_fails_part_way() {
         })),
     )
     .await;
-    write(&format!("{}/work.txt", harness.worktree), "mine\n");
+    write(&native(format!("{}/work.txt", harness.worktree)), "mine\n");
     let error = harness.restore(&harness.thread()).await.unwrap_err();
     let expected = WorktreeRecreateError {
         worktree_path: harness.worktree.clone(),
@@ -552,7 +563,10 @@ async fn puts_the_folder_back_when_the_recreate_fails_part_way() {
     };
     assert_eq!(error, WorktreeRestoreError::Recreate(expected));
     assert_eq!(read_directory(&harness.worktree), ["work.txt"]);
-    assert_eq!(read(&format!("{}/work.txt", harness.worktree)), "mine\n");
+    assert_eq!(
+        read(&native(format!("{}/work.txt", harness.worktree))),
+        "mine\n"
+    );
     assert_eq!(harness.beside(), ["feature"]);
 }
 
@@ -568,14 +582,14 @@ async fn puts_the_folder_back_when_the_restore_is_dropped() {
         })),
     )
     .await;
-    write(&format!("{}/work.txt", harness.worktree), "mine\n");
+    write(&native(format!("{}/work.txt", harness.worktree)), "mine\n");
     let restoring = tokio::spawn({
         let service = layer_thread_worktree_restore(Arc::clone(&harness.restore));
         let thread = harness.thread();
         async move { service.restore(&thread).await }
     });
     checking_out.notified().await;
-    assert!(!is_there(&format!("{}/work.txt", harness.worktree)));
+    assert!(!is_there(&native(format!("{}/work.txt", harness.worktree))));
     restoring.abort();
     assert!(restoring.await.unwrap_err().is_cancelled());
     // Back already when the next one gets the lease.
@@ -601,14 +615,14 @@ async fn keeps_the_folder_set_aside_when_it_cannot_be_put_back() {
         })),
     )
     .await;
-    write(&format!("{}/work.txt", harness.worktree), "mine\n");
+    write(&native(format!("{}/work.txt", harness.worktree)), "mine\n");
     let error = harness.restore(&harness.thread()).await.unwrap_err();
     let parent = dirname(&harness.worktree);
     set_writable(&parent, true);
     assert_eq!(error.tag(), "WorktreeRecreateError");
     let beside = harness.beside();
     assert_eq!(beside.len(), 1, "{beside:?}");
-    let kept = format!("{parent}/{}/folder/work.txt", beside[0]);
+    let kept = native(format!("{parent}/{}/folder/work.txt", beside[0]));
     assert_eq!(read(&kept), "mine\n");
 }
 
@@ -632,15 +646,15 @@ async fn leaves_nothing_behind_when_the_folder_cannot_be_set_aside() {
 /// A task folder in `root` whose one repository is `project`.
 fn task_folder(root: &str) -> TaskFolder {
     TaskFolder {
-        root: format!("{root}/worktrees/project/feature"),
+        root: native(format!("{root}/worktrees/project/feature")),
         project_id: "project".to_owned(),
-        project_root: format!("{root}/project"),
-        anchor: format!("{root}/project"),
-        project_path: format!("{root}/worktrees/project/feature/project"),
+        project_root: native(format!("{root}/project")),
+        anchor: native(format!("{root}/project")),
+        project_path: native(format!("{root}/worktrees/project/feature/project")),
         project_is_worktree: false,
         repositories: vec![TaskFolderRepository {
-            repository_path: format!("{root}/project"),
-            worktree_path: format!("{root}/worktrees/project/feature/api"),
+            repository_path: native(format!("{root}/project")),
+            worktree_path: native(format!("{root}/worktrees/project/feature/api")),
             name: "api".to_owned(),
         }],
     }
@@ -660,7 +674,7 @@ async fn task_folder_harness(restore_fails: Option<Value>) -> Harness {
         task_folders: Arc::clone(&task_folders) as Arc<dyn TaskFolders>,
         server_settings: Arc::clone(&plain.settings) as Arc<dyn ServerSettingsService>,
         base_dir: plain.root.clone(),
-        worktrees_dir: format!("{}/worktrees", plain.root),
+        worktrees_dir: native(format!("{}/worktrees", plain.root)),
         home_directory: "/nonexistent".to_owned(),
     });
     Harness {
@@ -673,8 +687,11 @@ async fn task_folder_harness(restore_fails: Option<Value>) -> Harness {
 #[tokio::test]
 async fn recreates_the_missing_checkouts_of_a_task_folder() {
     let harness = task_folder_harness(None).await;
-    let checkout = format!("{}/api", harness.worktree);
-    write(&format!("{checkout}/node_modules/a/index.js"), "a\n");
+    let checkout = native(format!("{}/api", harness.worktree));
+    write(
+        &native(format!("{checkout}/node_modules/a/index.js")),
+        "a\n",
+    );
     // A task folder is restored even when the thread's own folder is there.
     assert_eq!(harness.restore(&harness.thread()).await, Ok(None));
     assert_eq!(read_directory(&checkout), [".git", "README.md"]);
@@ -708,7 +725,7 @@ async fn recreates_the_missing_checkouts_of_a_task_folder() {
 async fn names_the_threads_folder_when_a_task_folder_is_not_restored() {
     // Files a user keeps in a checkout's place are not cleared: Git refuses the folder.
     let harness = task_folder_harness(None).await;
-    let kept = format!("{}/api/work.txt", harness.worktree);
+    let kept = native(format!("{}/api/work.txt", harness.worktree));
     write(&kept, "mine\n");
     let error = harness.restore(&harness.thread()).await.unwrap_err();
     let WorktreeRestoreError::Recreate(error) = error else {
@@ -730,11 +747,11 @@ async fn names_the_threads_folder_when_a_task_folder_is_not_restored() {
 
     // A repository without a commit keeps its own error, with the checkout's own path.
     let harness = task_folder_harness(None).await;
-    let head = format!("{}/.git/HEAD", harness.project);
+    let head = native(format!("{}/.git/HEAD", harness.project));
     std::fs::write(head, format!("{}\n", "1".repeat(40))).unwrap();
     let error = harness.restore(&harness.thread()).await.unwrap_err();
     let expected = WorktreeRecreateNoBaseError {
-        worktree_path: format!("{}/api", harness.worktree),
+        worktree_path: native(format!("{}/api", harness.worktree)),
         branch: BRANCH.to_owned(),
     };
     assert_eq!(error, WorktreeRestoreError::NoBase(expected));
@@ -756,7 +773,7 @@ async fn concurrent_restores_recreate_the_worktree_once_and_hand_it_out_once() {
     let service = layer_thread_worktree_restore(Arc::clone(&harness.restore));
     let thread = harness.thread();
     // The lease is on the resolved path.
-    let alias = harness.thread_at(&format!("{}/", harness.worktree));
+    let alias = harness.thread_at(&native(format!("{}/", harness.worktree)));
     let (first, second) = tokio::join!(service.restore(&thread), service.restore(&alias));
     assert_eq!((first, second), (Ok(()), Ok(())));
     let created = harness.calls().into_iter();
@@ -791,7 +808,7 @@ async fn a_terminal_recovers_only_inside_its_threads_worktree() {
         Box::pin(async { shell })
     });
     let launch = make_prepare_terminal_launch(Arc::clone(&harness.restore), get_thread_shell);
-    let nested = format!("{}/apps/web", harness.worktree);
+    let nested = native(format!("{}/apps/web", harness.worktree));
     for (thread_id, cwd) in [
         ("without", None),
         ("failing", None),
@@ -808,7 +825,7 @@ async fn a_terminal_recovers_only_inside_its_threads_worktree() {
     }
     let prepared = launch.prepare("thread", Some(&nested)).await.unwrap();
     assert!(prepared.recover().await);
-    assert!(is_there(&format!("{}/README.md", harness.worktree)));
+    assert!(is_there(&native(format!("{}/README.md", harness.worktree))));
 
     // A recovery that fails keeps the launch's own error.
     std::fs::remove_dir_all(&harness.worktree).unwrap();

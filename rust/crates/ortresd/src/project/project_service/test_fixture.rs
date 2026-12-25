@@ -7,6 +7,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
+use ortres_fs::read_file::node_realpath;
 use ortres_orchestration::event_sink::sql_context::{self, EventSinkOptions};
 use ortres_orchestration::legacy_legacy_v1_thread_importer::chunks;
 use ortres_orchestration::thread_command_executor;
@@ -379,9 +380,13 @@ pub async fn until(reached: impl Fn() -> bool) {
 
 pub fn temp_directory(prefix: &str) -> (tempfile::TempDir, String) {
     let folder = tempfile::Builder::new().prefix(prefix).tempdir().unwrap();
-    let path = folder.path().canonicalize().unwrap();
-    let path = path.to_str().unwrap().to_owned();
+    let path = node_realpath(folder.path().to_str().unwrap()).unwrap();
     (folder, path)
+}
+
+/// `path` with the separators of this host, as the code under test returns paths.
+pub fn native(path: String) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
 }
 
 /// Runs git with an identity and no configuration of this machine's.

@@ -278,11 +278,11 @@ async fn keeps_a_valid_tracked_folder_list_and_refuses_the_others() {
     let service = fixture.service();
     let project_id = "project:tracked-folders";
     let (_work, work) = temp_directory("project-tracked-");
-    std::fs::create_dir_all(format!("{work}/app/packages/web")).unwrap();
-    std::fs::create_dir(format!("{work}/api")).unwrap();
-    std::fs::write(format!("{work}/notes.txt"), "not a folder\n").unwrap();
+    std::fs::create_dir_all(native(format!("{work}/app/packages/web"))).unwrap();
+    std::fs::create_dir(native(format!("{work}/api"))).unwrap();
+    std::fs::write(native(format!("{work}/notes.txt")), "not a folder\n").unwrap();
     let too_many = (0..129).map(|index| folder(format!("/work/other/{index}")));
-    let app = format!("{work}/app");
+    let app = native(format!("{work}/app"));
     let invalid = [
         (
             "relative",
@@ -291,7 +291,7 @@ async fn keeps_a_valid_tracked_folder_list_and_refuses_the_others() {
         ),
         (
             "own-folder",
-            vec![folder(format!("{work}/app/"))],
+            vec![folder(native(format!("{work}/app/")))],
             "The project's own folder is always part of it; track other folders.".to_owned(),
         ),
         (
@@ -302,8 +302,8 @@ async fn keeps_a_valid_tracked_folder_list_and_refuses_the_others() {
         (
             "duplicate",
             vec![
-                folder(format!("{work}/api")),
-                folder(format!("{work}/api/")),
+                folder(native(format!("{work}/api"))),
+                folder(native(format!("{work}/api/"))),
             ],
             format!("Tracked folder '{work}/api' is listed twice."),
         ),
@@ -314,12 +314,12 @@ async fn keeps_a_valid_tracked_folder_list_and_refuses_the_others() {
         ),
         (
             "missing",
-            vec![folder(format!("{work}/gone"))],
+            vec![folder(native(format!("{work}/gone")))],
             format!("'{work}/gone' is not a folder on this machine."),
         ),
         (
             "file",
-            vec![folder(format!("{work}/notes.txt"))],
+            vec![folder(native(format!("{work}/notes.txt")))],
             format!("'{work}/notes.txt' is not a folder on this machine."),
         ),
     ];
@@ -352,10 +352,10 @@ async fn keeps_a_valid_tracked_folder_list_and_refuses_the_others() {
         assert_eq!(refused.message(), *message);
     }
     let tracked = vec![
-        folder(format!("{work}/api")),
-        folder(format!("{work}/app/packages/web")),
+        folder(native(format!("{work}/api"))),
+        folder(native(format!("{work}/app/packages/web"))),
     ];
-    let given = vec![folder(format!("{work}/api/")), tracked[1].clone()];
+    let given = vec![folder(native(format!("{work}/api/"))), tracked[1].clone()];
     let created = create("valid", given).await.unwrap();
     assert_eq!(created.tracked_folders, tracked);
 
@@ -366,7 +366,7 @@ async fn keeps_a_valid_tracked_folder_list_and_refuses_the_others() {
     }
     // The kept list is checked against the new folder, and stays as it was when refused.
     let onto = ProjectUpdateInput {
-        workspace_root: Some(format!("{work}/api")),
+        workspace_root: Some(native(format!("{work}/api"))),
         ..Default::default()
     };
     let refused = update("move-onto", onto).await.unwrap_err();
@@ -383,7 +383,7 @@ async fn keeps_a_valid_tracked_folder_list_and_refuses_the_others() {
     );
     // One folder out or in applies to the list the project has, not to one a client read.
     let untrack = ProjectUpdateInput {
-        untrack_folders: Some(vec![format!("{work}/api/")]),
+        untrack_folders: Some(vec![native(format!("{work}/api/"))]),
         ..Default::default()
     };
     let untracked = update("untrack", untrack).await.unwrap();
@@ -399,7 +399,7 @@ async fn keeps_a_valid_tracked_folder_list_and_refuses_the_others() {
     );
     update("reorder", listed(&tracked)).await.unwrap();
     // A folder already tracked may go missing; only one being added has to be there.
-    std::fs::remove_dir_all(format!("{work}/api")).unwrap();
+    std::fs::remove_dir_all(native(format!("{work}/api"))).unwrap();
     let gone = update("gone", listed(&tracked)).await.unwrap();
     assert_eq!(gone.tracked_folders, tracked);
     let cleared = update("clear", listed(&[])).await.unwrap();
@@ -407,7 +407,7 @@ async fn keeps_a_valid_tracked_folder_list_and_refuses_the_others() {
 
     // A moved project lists the repositories of the folder it moved to, without being told.
     let (_moved, moved) = temp_directory("project-moved-");
-    std::fs::create_dir_all(format!("{moved}/web/.git")).unwrap();
+    std::fs::create_dir_all(native(format!("{moved}/web/.git"))).unwrap();
     let to = ProjectUpdateInput {
         workspace_root: Some(moved.clone()),
         ..Default::default()
@@ -415,7 +415,7 @@ async fn keeps_a_valid_tracked_folder_list_and_refuses_the_others() {
     assert_eq!(
         update("move", to).await.unwrap().tracked_folders,
         [ProjectTrackedFolder {
-            path: format!("{moved}/web"),
+            path: native(format!("{moved}/web")),
             name: "web".to_owned(),
             discovered: Some(true),
         }]
@@ -915,7 +915,7 @@ impl FaviconResolver for SharedIcons {
 #[tokio::test]
 async fn resolves_a_restored_icon_immediately_after_reselecting_its_saved_path() {
     let (_cwd, cwd) = temp_directory("project-icon-reselect-");
-    let icon_path = format!("{cwd}/icon.svg");
+    let icon_path = native(format!("{cwd}/icon.svg"));
     let resolver = Arc::new(ProjectFaviconResolver::make(
         "/work/home".to_owned(),
         t3_project_file_loader::layer(),
@@ -946,17 +946,17 @@ async fn resolves_a_restored_icon_immediately_after_reselecting_its_saved_path()
 #[tokio::test]
 async fn refuses_a_worktree_container_as_a_new_project_and_as_a_new_workspace_root() {
     let (_folder, folder) = temp_directory("project-container-");
-    let source = format!("{folder}/source");
-    let container = format!("{folder}/container");
+    let source = native(format!("{folder}/source"));
+    let container = native(format!("{folder}/container"));
     std::fs::create_dir(&source).unwrap();
     std::fs::create_dir(&container).unwrap();
     git(&source, &["init", "-b", "develop"]);
-    std::fs::write(format!("{source}/README.md"), "readme\n").unwrap();
+    std::fs::write(native(format!("{source}/README.md")), "readme\n").unwrap();
     git(&source, &["add", "README.md"]);
     git(&source, &["commit", "-m", "init"]);
-    let bare = format!("{container}/.bare");
+    let bare = native(format!("{container}/.bare"));
     git(&folder, &["clone", "--bare", &source, &bare]);
-    std::fs::write(format!("{container}/.git"), "gitdir: ./.bare\n").unwrap();
+    std::fs::write(native(format!("{container}/.git")), "gitdir: ./.bare\n").unwrap();
     git(&container, &["worktree", "add", "develop", "develop"]);
 
     let fixture = Fixture::new();
@@ -984,7 +984,7 @@ async fn refuses_a_worktree_container_as_a_new_project_and_as_a_new_workspace_ro
     }
 
     let project_id = "project:container:worktree";
-    let root = format!("{container}/develop");
+    let root = native(format!("{container}/develop"));
     let input = create_input("container:worktree", project_id, "Worktree", &root);
     service.create(input).await.unwrap();
     let refused = service
@@ -1058,14 +1058,14 @@ async fn keeps_a_folder_added_while_a_scan_of_the_project_folder_waited_to_commi
     });
     gate.reached.notified().await;
     // The scan starts from a row that does not hold the added folder yet.
-    std::fs::create_dir_all(format!("{root}/api/.git")).unwrap();
+    std::fs::create_dir_all(native(format!("{root}/api/.git"))).unwrap();
     fixture.clock.fetch_add(31_000, Ordering::SeqCst);
     existing(&service, project_id).await;
     gate.release.notify_one();
     update.await.unwrap().unwrap();
     gate.settled.notified().await;
     let api = ProjectTrackedFolder {
-        path: format!("{root}/api"),
+        path: native(format!("{root}/api")),
         name: "api".to_owned(),
         discovered: Some(true),
     };
@@ -1135,14 +1135,14 @@ async fn scans_the_project_for_a_threads_removed_managed_worktree() {
     let fixture = Fixture::new();
     let (_folder, root) = temp_directory("t3-scan-directory-");
     let service = make(ProjectServiceDeps {
-        worktrees_dir: format!("{root}/worktrees"),
+        worktrees_dir: native(format!("{root}/worktrees")),
         ..fixture.deps.clone()
     });
-    let project_root = format!("{root}/project");
+    let project_root = native(format!("{root}/project"));
     let created = service.create(create_input("scan", "project:scan", "Scan", &project_root));
     created.await.unwrap();
-    let worktree = |name: &str| format!("{root}/worktrees/project/{name}");
-    let elsewhere = format!("{root}/elsewhere/feature");
+    let worktree = |name: &str| native(format!("{root}/worktrees/project/{name}"));
+    let elsewhere = native(format!("{root}/elsewhere/feature"));
     let threads = [
         ("removed", worktree("removed"), Some("t3/removed")),
         ("existing", worktree("existing"), Some("t3/existing")),
