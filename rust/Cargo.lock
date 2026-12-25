@@ -3697,6 +3697,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ortres-forge"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "getrandom 0.3.4",
+ "hex",
+ "indexmap",
+ "jiff",
+ "ortres-protocol",
+ "ortres-provider",
+ "ortres-shared",
+ "pretty_assertions",
+ "regex",
+ "reqwest",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "unicode-normalization",
+ "uuid",
+ "zip",
+]
+
+[[package]]
 name = "ortres-fs"
 version = "0.1.0"
 dependencies = [
@@ -3868,6 +3895,7 @@ dependencies = [
  "jiff",
  "notify",
  "ortres-db",
+ "ortres-forge",
  "ortres-fs",
  "ortres-orchestration",
  "ortres-paths",

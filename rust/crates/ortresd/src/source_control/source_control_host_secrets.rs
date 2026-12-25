@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::server_secret_resolver::{self, SecretResolver};
+use crate::server_secret_resolver::SecretResolver;
 use crate::settings_plain::js_trim;
 use crate::settings_secret_value::{
     self, SecretReference, SecretReferenceField, is_secret_reference, resolve_settings_secrets,
@@ -197,30 +197,8 @@ pub trait InvalidateSecrets {
 
 impl InvalidateSecrets for SecretResolver {
     async fn invalidate(&self, references: Option<&[SecretReference]>) {
-        let references = references.map(to_resolver_references);
+        let references = references.map(crate::settings_secret_value::to_resolver_references);
         SecretResolver::invalidate(self, references.as_deref()).await;
-    }
-}
-
-fn to_resolver_references(
-    references: &[SecretReference],
-) -> Vec<server_secret_resolver::SecretReference> {
-    references
-        .iter()
-        .map(|reference| server_secret_resolver::SecretReference {
-            provider: reference.provider.clone(),
-            reference: reference.reference.clone(),
-        })
-        .collect()
-}
-
-impl settings_secret_value::SecretResolver for SecretResolver {
-    async fn read(&self, references: &[SecretReference]) -> Vec<Option<String>> {
-        SecretResolver::read(self, &to_resolver_references(references), false).await
-    }
-
-    async fn label(&self, provider: &str) -> String {
-        SecretResolver::label(self, provider)
     }
 }
 

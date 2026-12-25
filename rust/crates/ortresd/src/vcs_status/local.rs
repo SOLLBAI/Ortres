@@ -10,6 +10,7 @@ use super::caches::{Base, Caches};
 use crate::git::{GitOutput, capture_input};
 use crate::list_refs::{default_branch_from_head_ref, has_project_vcs_config, probe, remote_names};
 use crate::list_refs::{same_path, sep, trim_ascii};
+pub(crate) use ortres_forge::scp_host::userless_scp_host;
 use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -1386,26 +1387,6 @@ fn scp_host(text: &str) -> Option<&str> {
     let end = rest.find([':', '/'])?;
     let host = rest.get(..end)?;
     (!host.is_empty() && rest.get(end..)?.starts_with(':')).then_some(host)
-}
-
-/// `USERLESS_SCP_SSH_REMOTE_PATTERN` in packages/shared/src/sourceControl.ts.
-pub(crate) fn userless_scp_host(text: &str) -> Option<&str> {
-    let (host, rest) = text.split_once(':')?;
-    if host.len() < 2
-        || host
-            .chars()
-            .any(|c| matches!(c, '@' | ':' | '/' | '\\') || c.is_whitespace())
-        || rest.starts_with(':')
-    {
-        return None;
-    }
-    let path = rest.strip_prefix('/').unwrap_or(rest);
-    let path = path.strip_suffix('/').unwrap_or(path);
-    let valid = !path.is_empty()
-        && path
-            .split('/')
-            .all(|segment| !segment.is_empty() && !segment.chars().any(char::is_whitespace));
-    valid.then_some(host)
 }
 
 #[cfg(test)]
