@@ -50,6 +50,7 @@ mod mcp {
 }
 mod environment {
     pub mod remote_open_targets;
+    pub mod server_environment;
 }
 mod agent_profiles {
     pub mod agent_profile_service;
@@ -82,8 +83,6 @@ mod auth_desktop_bootstrap_token;
 mod auth_dpop;
 #[path = "auth/mtls_pki/mod.rs"]
 mod auth_mtls_pki;
-#[path = "auth/policy.rs"]
-mod auth_policy;
 #[path = "auth/replay_markers.rs"]
 mod auth_replay_markers;
 #[path = "auth/server_secret_store.rs"]

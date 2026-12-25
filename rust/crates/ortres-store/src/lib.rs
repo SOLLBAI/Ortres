@@ -1,6 +1,7 @@
 pub mod attachment_segment;
 pub mod auth_connect_devices;
 pub mod auth_pairing_links;
+pub mod auth_sessions;
 pub mod background_task_goal;
 pub mod composer_context;
 pub mod control_reads;

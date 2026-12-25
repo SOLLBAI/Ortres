@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::auth_policy::ServerAuthPolicy;
+use crate::auth::environment_auth_policy::ServerAuthPolicy;
 use crate::auth_utils::loopback_bind_address;
 use crate::forge::tailscale::dialed_host_port::read_tailscale_serve_routes_to;
 use crate::forge::tailscale::read_tailscale_status::{
@@ -444,7 +444,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::auth_policy::resolve_server_auth_policy;
+    use crate::auth::environment_auth_policy::resolve_server_auth_policy;
     use crate::process_runner::ChildProcessHandle;
 
     fn policy(limits: Option<Value>) -> PolicyDocument {

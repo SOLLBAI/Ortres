@@ -26,7 +26,7 @@ pub struct ResolvedReusableDevAuth {
     pub credential: String,
     pub session_id: String,
     pub cookie_name: String,
-    inner: ReusableDevAuth,
+    pub(crate) inner: ReusableDevAuth,
 }
 
 impl ResolvedReusableDevAuth {
