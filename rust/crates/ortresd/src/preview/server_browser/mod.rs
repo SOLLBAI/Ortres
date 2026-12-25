@@ -23,6 +23,8 @@
 //! `isHostSetupError`, `ServerBrowserDownloadsCleanupError`, `ServerBrowserLaunchError`,
 //! `ServerBrowserViewerOutput`, `ServerBrowserViewer`, `ProfileReporter`, `ServerBrowser`.
 
+pub mod viewer_state;
+
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
