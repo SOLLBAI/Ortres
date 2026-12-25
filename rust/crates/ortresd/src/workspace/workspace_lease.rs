@@ -1,0 +1,275 @@
+#![allow(dead_code)]
+
+//! Port of `apps/server/src/workspace/workspaceLease.ts`: who may change a folder's files now.
+//! It holds between callers in this process only.
+
+use std::io::ErrorKind;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+
+use ortres_fs::read_file::node_realpath;
+use ortres_shared::keyed_lock::{self, KeyedLock};
+use tokio::sync::Notify;
+
+use crate::known_workspaces::is_within_root;
+use crate::project::project_service::blocking;
+use crate::worktrees_directory::{basename, dirname, join};
+
+static LEASES: LazyLock<KeyedLock<String>> = LazyLock::new(keyed_lock::make);
+
+/// Runs `effect` once every earlier holder of `cwd` is done. Not reentrant.
+pub async fn with_workspace_lease<T>(cwd: &str, effect: impl Future<Output = T>) -> T {
+    LEASES.with_lock(cwd.to_owned(), effect).await
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReservationKind {
+    Restore,
+    TurnStart,
+}
+
+/// A restore rewrites files under its directory, so it must exclude provider startup in any
+/// overlapping workspace: symlink aliases, parents, and children. Kept apart from
+/// [`with_workspace_lease`] because that lease is non-reentrant and restores call Git work that
+/// leases the project root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Reservation {
+    cwd: String,
+    kind: ReservationKind,
+}
+
+static RESERVATIONS: Mutex<Vec<Reservation>> = Mutex::new(Vec::new());
+static RESERVATION_RELEASED: Notify = Notify::const_new();
+
+fn reservations() -> MutexGuard<'static, Vec<Reservation>> {
+    RESERVATIONS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn conflicts(a: &Reservation, b: &Reservation) -> bool {
+    (a.kind == ReservationKind::Restore || b.kind == ReservationKind::Restore)
+        && (is_within_root(&b.cwd, &a.cwd) || is_within_root(&a.cwd, &b.cwd))
+}
+
+/// A reservation that is held. Dropping it is `release`.
+struct Reserved(Reservation);
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        let mut held = reservations();
+        // Equal reservations are interchangeable, so any one of them may go.
+        if let Some(position) = held.iter().position(|held| *held == self.0) {
+            held.swap_remove(position);
+        }
+        drop(held);
+        RESERVATION_RELEASED.notify_waiters();
+    }
+}
+
+async fn reserve(reservation: Reservation) -> Reserved {
+    loop {
+        // Made before the check, so a release in between still wakes it.
+        let released = RESERVATION_RELEASED.notified();
+        {
+            let mut held = reservations();
+            if !held.iter().any(|held| conflicts(held, &reservation)) {
+                held.push(reservation.clone());
+                return Reserved(reservation);
+            }
+        }
+        released.await;
+    }
+}
+
+/// A worktree removed by storage cleanup is recreated inside the reserved section, so resolve its
+/// nearest existing ancestor: a symlink alias above it must still canonicalize the same on both
+/// sides. Walks at most the path depth.
+fn canonicalize(target: &str) -> String {
+    match node_realpath(target) {
+        Ok(real) => real,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let parent = dirname(target);
+            if parent == target {
+                parent
+            } else {
+                join(&canonicalize(&parent), basename(target))
+            }
+        }
+        Err(_) => target.to_owned(),
+    }
+}
+
+async fn with_reservation<T>(
+    kind: ReservationKind,
+    cwd: &str,
+    effect: impl Future<Output = T>,
+) -> T {
+    let target = cwd.to_owned();
+    let cwd = blocking(move || canonicalize(&target)).await;
+    let _reserved = reserve(Reservation { cwd, kind }).await;
+    effect.await
+}
+
+/// Exclusive over every overlapping workspace while checkpoint files are restored.
+pub async fn with_checkpoint_restore_reservation<T>(
+    cwd: &str,
+    effect: impl Future<Output = T>,
+) -> T {
+    with_reservation(ReservationKind::Restore, cwd, effect).await
+}
+
+/// Waits out overlapping restores; turn startups never wait on each other.
+pub async fn with_turn_start_reservation<T>(cwd: &str, effect: impl Future<Output = T>) -> T {
+    with_reservation(ReservationKind::TurnStart, cwd, effect).await
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests {
+    use std::pin::pin;
+
+    use futures::poll;
+    use pretty_assertions::assert_eq;
+
+    use super::ReservationKind::{Restore, TurnStart};
+    use super::*;
+    use crate::project::project_service::test_fixture::temp_directory;
+
+    fn reservation(kind: ReservationKind, cwd: &str) -> Reservation {
+        Reservation {
+            cwd: canonicalize(cwd),
+            kind,
+        }
+    }
+
+    /// Whether `next` waits while `held` is held, and goes on once it is released.
+    async fn waits_for(held: Reservation, next: Reservation) -> bool {
+        let holder = reserve(held).await;
+        let mut waiting = pin!(reserve(next));
+        if poll!(waiting.as_mut()).is_ready() {
+            return false;
+        }
+        drop(holder);
+        assert!(poll!(waiting.as_mut()).is_ready());
+        true
+    }
+
+    fn is_leased(cwd: &str) -> bool {
+        LEASES.active_keys().iter().any(|key| key == cwd)
+    }
+
+    #[tokio::test]
+    async fn runs_one_holder_of_a_folder_at_a_time() {
+        let release = Notify::new();
+        let mut first = pin!(with_workspace_lease("/lease/a", release.notified()));
+        let mut second = pin!(with_workspace_lease("/lease/a", async { "second" }));
+        assert!(poll!(first.as_mut()).is_pending());
+        assert!(poll!(second.as_mut()).is_pending());
+        // Only the same text is the same folder: callers resolve it.
+        assert_eq!(
+            with_workspace_lease("/lease/a/child", async { "child" }).await,
+            "child"
+        );
+        release.notify_one();
+        first.await;
+        assert_eq!(second.await, "second");
+        assert!(!is_leased("/lease/a"));
+    }
+
+    #[tokio::test]
+    async fn forgets_a_folder_once_a_dropped_holder_and_a_dropped_waiter_are_gone() {
+        let mut holder = Box::pin(with_workspace_lease(
+            "/lease/b",
+            std::future::pending::<()>(),
+        ));
+        let mut waiter = Box::pin(with_workspace_lease("/lease/b", async {}));
+        assert!(poll!(holder.as_mut()).is_pending());
+        assert!(poll!(waiter.as_mut()).is_pending());
+        drop(waiter);
+        assert!(is_leased("/lease/b"));
+        let mut next = pin!(with_workspace_lease("/lease/b", async { "next" }));
+        assert!(poll!(next.as_mut()).is_pending());
+        drop(holder);
+        assert_eq!(next.await, "next");
+        assert!(!is_leased("/lease/b"));
+    }
+
+    #[tokio::test]
+    async fn a_restore_excludes_the_same_folder_its_parents_and_its_children() {
+        let (_folder, root) = temp_directory("lease-overlap-");
+        let child = format!("{root}/packages/web");
+        for (held, next) in [(&root, &root), (&root, &child), (&child, &root)] {
+            for (held_kind, next_kind) in [
+                (Restore, TurnStart),
+                (TurnStart, Restore),
+                (Restore, Restore),
+            ] {
+                assert!(
+                    waits_for(reservation(held_kind, held), reservation(next_kind, next)).await,
+                    "{next_kind:?} {next} after {held_kind:?} {held}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn turn_starts_and_unrelated_folders_never_wait() {
+        let (_folder, root) = temp_directory("lease-apart-");
+        let start = reservation(TurnStart, &root);
+        assert!(!waits_for(start.clone(), start).await);
+        // A name that begins with the other's is a sibling, not a child.
+        let (app, sibling) = (format!("{root}/app"), format!("{root}/app-2"));
+        assert!(!waits_for(reservation(Restore, &app), reservation(Restore, &sibling)).await);
+        let dotted = format!("{root}/app/..notes");
+        assert!(waits_for(reservation(Restore, &app), reservation(Restore, &dotted)).await);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_symlink_alias_is_the_folder_it_points_at_even_before_that_folder_exists() {
+        let (_folder, root) = temp_directory("lease-alias-");
+        let (real, alias) = (format!("{root}/real"), format!("{root}/alias"));
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        assert_eq!(canonicalize(&alias), real);
+        assert_eq!(
+            canonicalize(&format!("{alias}/gone/worktree")),
+            format!("{real}/gone/worktree")
+        );
+        for name in ["", "/gone/worktree"] {
+            let held = reservation(Restore, &format!("{real}{name}"));
+            let next = reservation(TurnStart, &format!("{alias}{name}"));
+            assert!(waits_for(held, next).await);
+        }
+        // Only a missing folder is looked up through its parent.
+        let looped = format!("{root}/loop");
+        std::os::unix::fs::symlink(&looped, &looped).unwrap();
+        assert_eq!(canonicalize(&looped), looped);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_waiter_or_holder_leaves_no_reservation_behind() {
+        let (_folder, root) = temp_directory("lease-dropped-");
+        let restore = reservation(Restore, &root);
+        let holds = |restore: &Reservation| {
+            (reservations().iter())
+                .filter(|held| *held == restore)
+                .count()
+        };
+        let mut holder = Box::pin(with_checkpoint_restore_reservation(
+            &root,
+            std::future::pending::<()>(),
+        ));
+        while holds(&restore) == 0 {
+            assert!(poll!(holder.as_mut()).is_pending());
+            tokio::task::yield_now().await;
+        }
+        let mut waiter = Box::pin(reserve(restore.clone()));
+        assert!(poll!(waiter.as_mut()).is_pending());
+        drop(waiter);
+        assert_eq!(holds(&restore), 1);
+        drop(holder);
+        assert_eq!(holds(&restore), 0);
+        let started = with_turn_start_reservation(&root, async { "started" });
+        assert_eq!(started.await, "started");
+        assert_eq!(holds(&reservation(TurnStart, &root)), 0);
+    }
+}

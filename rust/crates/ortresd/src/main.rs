@@ -150,6 +150,8 @@ mod git_pull_run;
 mod git_ref_run;
 mod git_switch_ref;
 mod git_switch_ref_run;
+#[path = "git/git_workflow_service.rs"]
+mod git_workflow_service;
 mod git_worktree_add;
 mod git_worktree_remove;
 mod git_worktree_run;
@@ -223,6 +225,7 @@ mod spawn_worker;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
+    pub mod managed_project_folders;
     pub mod project_clone_git;
     pub mod project_clone_node;
     pub mod project_clone_rpc;
@@ -231,7 +234,9 @@ mod project {
     pub mod project_enrichment_service;
     pub mod project_favicon_resolver;
     pub mod project_publish_git;
+    pub mod project_service;
     pub mod repository_identity;
+    pub mod run_finalization_projects;
     #[path = "t3_project_file_loader.rs"]
     pub mod t3_project_file_loader;
     pub mod worktree_container;
@@ -470,6 +475,9 @@ mod terminal_session;
 #[path = "terminal/shell.rs"]
 mod terminal_shell;
 mod terminal_wire;
+#[cfg(test)]
+#[path = "git/test_git_workflow.rs"]
+mod test_git_workflow;
 #[cfg(test)]
 #[path = "../../ortres-shared/src/test_program.rs"]
 mod test_program;
