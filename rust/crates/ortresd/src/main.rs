@@ -34,6 +34,7 @@ mod acp_registry_host;
 mod acp_registry_routes;
 mod peer {
     pub mod link_thread_http;
+    pub mod peer_client_pairing;
     pub mod peer_links;
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
