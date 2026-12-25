@@ -8,15 +8,21 @@ use std::process::Command;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use ortres_protocol::{CauseReason, Exit, FromServer, RequestId, Router, Session};
 use pretty_assertions::assert_eq;
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::methods::is_local;
 use crate::project::project_clone_git::{ProcessRepositoryGit, PublishGit, TrackedCloneRepository};
 use crate::project::project_clone_tracker::{
     CreateProjectInput, OnClonedInput, ProjectCloneCreateError,
 };
 use crate::source_control::source_control_repository_service::SourceControlRepositoryService;
+use crate::source_control::source_control_rpc::{
+    SourceControlState, SourceControlStateInputs, production,
+};
+use crate::source_control::source_control_services;
 
 struct NoPublish;
 
@@ -362,5 +368,143 @@ fn every_method_names_a_scope_the_server_grants() {
             Some(scope),
             "{method}"
         );
+    }
+}
+
+/// Every method over the services ortresd builds in production, with `scopes`.
+async fn session(folder: &Path, scopes: &[&str], here: bool) -> (Session, Arc<SourceControlState>) {
+    let services = source_control_services::tests::services(folder).await;
+    let path = folder.to_string_lossy().into_owned();
+    let inputs = SourceControlStateInputs {
+        node: Arc::default(),
+        vcs: Arc::default(),
+        git: "git".to_owned(),
+        cwd: path.clone(),
+        home: path,
+    };
+    let state = Arc::new(production(services, inputs).await.unwrap());
+    let scopes = Arc::new(scopes.iter().map(|scope| (*scope).to_owned()).collect());
+    let router =
+        crate::methods::with_project_clones(Router::new(), &scopes, here.then_some(&state));
+    (Session::new(Arc::new(router), Vec::new()), state)
+}
+
+fn request(tag: &str, payload: &Value) -> Value {
+    json!({ "_tag": "Request", "id": tag, "tag": tag, "payload": payload, "headers": [] })
+}
+
+/// What Node's schemas take as they are, for each method.
+fn valid_requests() -> [(&'static str, Value); 4] {
+    let start = json!({
+        "projectId": "p", "title": "Copy", "createdAt": "2026-12-01T00:00:00.000Z",
+        "remoteUrl": "https://example.test/a.git", "destinationPath": "~/copy",
+        "provider": "github", "repository": "octocat/a", "protocol": "https",
+    });
+    [
+        ("projectClone.start", start),
+        ("projectClone.cancel", json!({ "projectId": "p" })),
+        ("projectClone.retry", json!({ "projectId": "p" })),
+        ("subscribeProjectClones", json!({})),
+    ]
+}
+
+#[tokio::test]
+async fn requests_stay_with_node_until_the_clones_are_here() {
+    let folder = tempfile::tempdir().unwrap();
+    let (node, _state) = session(folder.path(), &[], false).await;
+    let (here, _state) = session(folder.path(), &[], true).await;
+    for (tag, payload) in valid_requests() {
+        assert!(!is_local(&request(tag, &payload), &node), "{tag}");
+        assert!(is_local(&request(tag, &payload), &here), "{tag}");
+    }
+    for (tag, payload) in [
+        ("projectClone.start", json!({ "projectId": "p" })),
+        ("projectClone.cancel", json!({ "projectId": " p" })),
+        ("projectClone.retry", json!({})),
+        ("subscribeProjectClones", json!([])),
+    ] {
+        assert!(!is_local(&request(tag, &payload), &here), "{tag}");
+    }
+}
+
+#[tokio::test]
+async fn each_method_asks_for_its_own_scope() {
+    let folder = tempfile::tempdir().unwrap();
+    for (tag, payload) in valid_requests() {
+        let scope = METHODS.iter().find(|(method, _)| *method == tag).unwrap().1;
+        let other = if scope == "orchestration:read" {
+            "source-control:write"
+        } else {
+            "orchestration:read"
+        };
+        let (mut session, state) = session(folder.path(), &[other], true).await;
+        session.handle_value(&request(tag, &payload));
+        let FromServer::Exit { exit, .. } = session.next().await else {
+            panic!("{tag} did not end");
+        };
+        let Exit::Failure(reasons) = exit else {
+            panic!("{tag} was answered");
+        };
+        let [CauseReason::Fail(error)] = &reasons[..] else {
+            panic!("{tag}: {reasons:?}");
+        };
+        assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{tag}");
+        assert_eq!(error["requiredPermission"], scope, "{tag}");
+        assert!(state.clones.list().is_empty(), "{tag}");
+    }
+}
+
+#[tokio::test]
+async fn an_action_on_an_unknown_clone_is_answered_as_not_applied() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut session, _state) = session(folder.path(), &["source-control:write"], true).await;
+    for tag in ["projectClone.cancel", "projectClone.retry"] {
+        session.handle_value(&request(tag, &json!({ "projectId": "p" })));
+        let answer = FromServer::Exit {
+            request_id: RequestId::String(tag.into()),
+            exit: Exit::Success(json!({ "applied": false })),
+        };
+        assert_eq!(session.next().await, answer);
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_subscription_leaves_nothing_behind() {
+    let fixture = Fixture::new();
+    let mut events = subscribe(&fixture.tracker);
+    events.next().await.unwrap().unwrap();
+    assert_eq!(fixture.tracker.subscribers(), 1);
+    drop(events);
+    assert_eq!(fixture.tracker.subscribers(), 0);
+}
+
+#[tokio::test]
+async fn the_credentials_of_a_clone_url_never_leave_the_server() {
+    // Nothing listens on this port any more, so git fails and quotes the URL, query included.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let fixture = Fixture::new();
+    let mut events = subscribe(&fixture.tracker);
+    let started = fixture
+        .start(&format!(
+            "http://octocat:s3cret@{address}/a.git?token=s3cret"
+        ))
+        .await
+        .unwrap();
+    assert_eq!(started["remoteUrl"], format!("http://{address}/a.git"));
+    assert!(!started.to_string().contains("s3cret"), "{started}");
+    for _ in 0..2 {
+        loop {
+            let event = events.next().await.unwrap().unwrap();
+            let text = json!(event).to_string();
+            assert!(!text.contains("s3cret"), "{text}");
+            if event[0][0]["phase"] == "failed" {
+                let error = event[0][0]["error"].as_str().unwrap();
+                assert!(error.contains(&address.to_string()), "{error}");
+                break;
+            }
+        }
+        assert!(fixture.action("projectClone.retry").await);
     }
 }

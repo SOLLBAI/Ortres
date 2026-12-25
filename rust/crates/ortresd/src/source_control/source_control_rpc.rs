@@ -179,7 +179,7 @@ fn cause_defect(cause: &Value) -> Value {
     }
 }
 
-fn repository_failure(failure: RepositoryFailure) -> Failure {
+pub(crate) fn repository_failure(failure: RepositoryFailure) -> Failure {
     let mut error = json!({
         "_tag": "SourceControlRepositoryError",
         "provider": failure.error.provider,
