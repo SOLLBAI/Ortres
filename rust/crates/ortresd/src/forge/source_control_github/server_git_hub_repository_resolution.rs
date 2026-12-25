@@ -63,7 +63,7 @@ fn pair(pattern: &LazyLock<Option<Regex>>, text: &str) -> Option<(String, String
 }
 
 /// `isSshRemoteUrl` in packages/shared/src/sourceControl.ts.
-fn is_ssh_remote_url(remote_url: &str) -> bool {
+pub(crate) fn is_ssh_remote_url(remote_url: &str) -> bool {
     let trimmed = js_trim(remote_url);
     is_match(&SCP_SSH_REMOTE_PATTERN, trimmed)
         || trimmed.to_lowercase().starts_with("ssh://")

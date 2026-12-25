@@ -129,8 +129,8 @@ type Entry = Arc<OnceCell<(Coverage, Instant)>>;
 pub struct GitHubAppAccess {
     api: Arc<GitHubRest>,
     app_sign_in: Arc<GitHubAppSignIn>,
-    /// Least recently used first.
-    coverage: Mutex<Vec<(String, Entry)>>,
+    /// Least recently used first, by host and the sign-in it was read under.
+    coverage: Mutex<Vec<(String, u64, Entry)>>,
     now: Arc<dyn Fn() -> Instant + Send + Sync>,
 }
 
@@ -280,16 +280,18 @@ impl GitHubAppAccess {
         Ok(Some(coverage))
     }
 
-    fn entry(&self, host: &str) -> Entry {
+    fn entry(&self, host: &str, sign_in: u64) -> Entry {
         let now = (self.now)();
         let mut cache = self.coverage.lock().unwrap_or_else(PoisonError::into_inner);
         let entry = cache
             .iter()
-            .position(|(cached, _)| cached == host)
-            .map(|index| cache.remove(index).1)
+            .position(|(cached, _, _)| cached == host)
+            .map(|index| cache.remove(index))
+            .filter(|(_, read_under, _)| *read_under == sign_in)
+            .map(|(_, _, entry)| entry)
             .filter(|entry| entry.get().is_none_or(|(_, stale_at)| now < *stale_at))
             .unwrap_or_default();
-        cache.push((host.to_string(), Arc::clone(&entry)));
+        cache.push((host.to_string(), sign_in, Arc::clone(&entry)));
         if cache.len() > COVERAGE_CAPACITY {
             cache.remove(0);
         }
@@ -307,7 +309,9 @@ impl GitHubAppAccess {
         if !self.app_sign_in.enabled() {
             return Some(GitHubAppReach::SignedOut);
         }
-        let entry = self.entry(&host);
+        // Node signs in and out on its own, so the saved sign-in is compared on every read.
+        let sign_in = self.app_sign_in.saved_sign_in_fingerprint(&host).await;
+        let entry = self.entry(&host, sign_in);
         let (known, _) = entry
             .get_or_init(|| async {
                 let known = self.coverage_of(context, &host).await.map_err(|_| ());
@@ -357,7 +361,7 @@ impl GitHubAppAccess {
         self.coverage
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(cached, _)| *cached != host);
+            .retain(|(cached, _, _)| *cached != host);
         let read = self
             .read_as_app::<Viewer>(context, &host, "appViewer", "user".to_string())
             .await;
@@ -518,7 +522,57 @@ mod tests {
         signed_in: bool,
         handle: impl Fn(&str) -> Value + Send + Sync + 'static,
     ) -> GitHubAppAccess {
-        let settings = Arc::new(Settings(signed_in));
+        access_over(Arc::new(Settings(signed_in)), handle)
+    }
+
+    /// Settings that Node writes: each read sees the latest.
+    struct Written(Mutex<bool>);
+
+    impl HostSettings for Written {
+        fn get(&self) -> BoxFuture<'_, Result<Value, Value>> {
+            let signed_in = *self.0.lock().unwrap();
+            Box::pin(async move { Settings(signed_in).get().await })
+        }
+        fn get_with_secrets(&self, _kind: String) -> BoxFuture<'_, Result<Value, Value>> {
+            self.get()
+        }
+        fn update(&self, _patch: Value) -> BoxFuture<'_, Result<Value, Value>> {
+            self.get()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_and_a_sign_out_in_node_are_seen_on_the_next_request() {
+        let settings = Arc::new(Written(Mutex::new(false)));
+        let access = access_over(settings.clone(), |url| {
+            if url.contains("/repositories") {
+                json!({ "repositories": [] })
+            } else {
+                json!({ "installations": [{
+                    "id": 1, "repository_selection": "all", "account": { "login": "Acme" },
+                }] })
+            }
+        });
+        let context = GitHubRequestContext::default();
+        let mut seen = Vec::new();
+        for signed_in in [false, true, false] {
+            *settings.0.lock().unwrap() = signed_in;
+            seen.push(access.reach(&context, "github.com", "acme/one").await);
+        }
+        assert_eq!(
+            seen,
+            [
+                GitHubAppReach::SignedOut,
+                GitHubAppReach::Covered,
+                GitHubAppReach::SignedOut
+            ]
+        );
+    }
+
+    fn access_over(
+        settings: Arc<dyn HostSettings>,
+        handle: impl Fn(&str) -> Value + Send + Sync + 'static,
+    ) -> GitHubAppAccess {
         let sign_in = Arc::new(GitHubAppSignIn::make(Dependencies {
             settings: settings.clone(),
             http_client: Arc::new(|_| Box::pin(async { Err("no network".to_string()) })),

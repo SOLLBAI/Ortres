@@ -43,6 +43,7 @@ pub mod thread_create;
 pub mod thread_deletion;
 pub mod thread_fork_service;
 pub mod thread_history_paging;
+pub mod thread_issue_service;
 pub mod thread_live_event_coalescer;
 pub mod thread_stream;
 pub mod thread_viewers;

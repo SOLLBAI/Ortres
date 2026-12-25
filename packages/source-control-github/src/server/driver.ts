@@ -2,6 +2,7 @@ import { SourceControlSignInError, type SourceControlProviderKind } from "@ortre
 import {
   defineSourceControlDriver,
   withOwnServices,
+  type SourceControlAppToken,
   type SourceControlSignIn,
 } from "@ortres/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
@@ -81,6 +82,11 @@ const makeSignIn = Effect.gen(function* () {
   } satisfies SourceControlSignIn;
 });
 
+const makeAppToken = Effect.gen(function* () {
+  const { token, invalidate } = yield* GitHubAppSignIn.GitHubAppSignIn;
+  return { token, invalidate } satisfies SourceControlAppToken;
+});
+
 const starredPath = (repository: string) => {
   const segments = repository.split("/");
   // "." and ".." survive encoding and would normalize the URL out of user/starred.
@@ -134,6 +140,7 @@ const makeInstance = Effect.gen(function* () {
         Effect.provideService(HttpClient.HttpClient, mediaHttpClient),
       ),
       signIn: makeSignIn,
+      appToken: makeAppToken,
       isRepositoryStarred: makeIsRepositoryStarred,
       starRepository: makeStarRepository,
     }),

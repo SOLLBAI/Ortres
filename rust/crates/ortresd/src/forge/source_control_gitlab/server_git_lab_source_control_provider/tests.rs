@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use ortres_shared::git_remote::normalize_git_remote_url;
 use serde_json::Value;
 
+use super::git_tests::GitHost;
 use super::*;
 use crate::forge::source_control_core::server_discovery::is_vcs_process_spawn_error::refine_unknown_remote_provider;
 use crate::forge::source_control_core::server_discovery::{
@@ -13,9 +14,9 @@ use crate::forge::source_control_core::server_discovery::{
 };
 use crate::forge::source_control_gitlab::shared_definition::Definition;
 use crate::server_source_control_host::{SourceControlProcessInput, SourceControlProcessOutput};
-use crate::server_source_control_provider::RepositoryIdentityLocator;
+use crate::server_source_control_provider::{RepositoryIdentityLocator, SourceControlRefSelector};
 
-fn process_output(stdout: &str, exit_code: i64) -> SourceControlProcessOutput {
+pub(super) fn process_output(stdout: &str, exit_code: i64) -> SourceControlProcessOutput {
     SourceControlProcessOutput {
         exit_code: json!(exit_code),
         stdout: stdout.to_owned(),
@@ -27,7 +28,7 @@ fn process_output(stdout: &str, exit_code: i64) -> SourceControlProcessOutput {
     }
 }
 
-fn process(
+pub(super) fn process(
     respond: impl Fn(&SourceControlProcessInput) -> Result<SourceControlProcessOutput, Value>
     + Send
     + Sync
@@ -39,8 +40,11 @@ fn process(
     })
 }
 
-fn make_provider(run: ProcessRun) -> GitLabSourceControlProvider {
-    make(Arc::new(GitLabCli::layer(run, HashMap::new())))
+pub(super) fn make_provider(run: ProcessRun) -> GitLabSourceControlProvider {
+    make(
+        Arc::new(GitLabCli::layer(run, HashMap::new())),
+        Arc::new(GitHost),
+    )
 }
 
 fn unused_provider() -> GitLabSourceControlProvider {
@@ -208,22 +212,28 @@ async fn resolves_mr_numbers_for_self_hosted_remotes() {
                 )
             })
         });
-        let refined = refine_repository_identity(identity.clone(), |cwd, mut context| async move {
-            let verdict = refine_unknown_remote_provider(
-                &[SourceControlProviderDiscoverySpec::Cli(discovery())],
-                &run,
-                &HashMap::new(),
-                &cwd,
-                &context,
-            )
-            .await;
-            if let Some(provider) = verdict.provider {
-                context.provider = provider;
-            }
-            Ok::<_, ()>(Some(context))
-        })
-        .await
-        .unwrap();
+        let resolve = Arc::new(move |cwd: &str, context: &SourceControlProviderContext| {
+            let (run, cwd, mut context) = (run.clone(), cwd.to_owned(), context.clone());
+            let resolved: BoxFuture<'static, _> = Box::pin(async move {
+                let verdict = refine_unknown_remote_provider(
+                    &[SourceControlProviderDiscoverySpec::Cli(discovery())],
+                    &run,
+                    &HashMap::new(),
+                    &cwd,
+                    &context,
+                )
+                .await;
+                if let Some(provider) = verdict.provider {
+                    context.provider = provider;
+                }
+                Ok(Some(context))
+            });
+            resolved
+        });
+        let refined = unused_provider()
+            .refine_repository_identity(identity.clone(), resolve)
+            .await
+            .unwrap();
         if expected_provider == "gitlab" {
             let (host, repository) = refined.canonical_key.split_once('/').unwrap();
             assert_eq!(
@@ -272,11 +282,13 @@ selfhosted
 fn looks_up_a_branchs_merge_requests_a_full_page_at_a_time() {
     let provider = unused_provider();
     let probe = |selectors: [&str; 2]| {
-        provider.head_branch_probe(&HeadBranchProbeInput {
-            head_selectors: selectors.map(str::to_owned).to_vec(),
-            state: "open".into(),
-            owner_head_selector: None,
-        })
+        provider
+            .head_branch_probe(HeadBranchProbeInput {
+                head_selectors: selectors.map(str::to_owned).to_vec(),
+                state: "open".into(),
+                owner_head_selector: None,
+            })
+            .unwrap()
     };
     let expected = |selector: &str| HeadBranchProbeResult {
         head_selectors: vec![selector.to_owned()],
@@ -429,9 +441,9 @@ async fn creates_a_fork_mr_from_the_source_project_into_the_current_project() {
         let body = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(body.path(), "Body").unwrap();
         provider
-            .create_change_request(CreateMergeRequestInput {
+            .create_change_request(CreateChangeRequestInput {
                 cwd: "/repo".into(),
-                base_branch: "main".into(),
+                base_ref_name: "main".into(),
                 head_selector: head_selector.into(),
                 source: source.map(|(owner, repository): (Option<&str>, Option<&str>)| {
                     SourceControlRefSelector {
@@ -442,7 +454,7 @@ async fn creates_a_fork_mr_from_the_source_project_into_the_current_project() {
                 }),
                 title: "Fix remote flow".into(),
                 body_file: body.path().to_string_lossy().into_owned(),
-                ..CreateMergeRequestInput::default()
+                ..CreateChangeRequestInput::default()
             })
             .await
             .unwrap();
@@ -450,4 +462,107 @@ async fn creates_a_fork_mr_from_the_source_project_into_the_current_project() {
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[0], ["api", "projects/:fullpath"]);
     }
+}
+
+#[tokio::test]
+async fn the_remaining_calls_ask_glab_and_name_what_failed() {
+    let failing = make_provider(process(|_| Err(json!({ "message": "private text" }))));
+    let cwd = || "/repo".to_owned();
+    let get = GetChangeRequestInput {
+        cwd: cwd(),
+        reference: "42".into(),
+        ..GetChangeRequestInput::default()
+    };
+    let checkout = CheckoutChangeRequestInput {
+        cwd: cwd(),
+        reference: "42".into(),
+        ..CheckoutChangeRequestInput::default()
+    };
+    let clone_urls = GetRepositoryCloneUrlsInput {
+        cwd: cwd(),
+        repository: "team/repo".into(),
+        ..GetRepositoryCloneUrlsInput::default()
+    };
+    let create = CreateRepositoryInput {
+        cwd: cwd(),
+        repository: "team/repo".into(),
+        visibility: "private".into(),
+    };
+    let default_branch = GetDefaultBranchInput {
+        cwd: cwd(),
+        ..GetDefaultBranchInput::default()
+    };
+    let errors = [
+        failing.get_change_request(get).await.unwrap_err(),
+        failing.checkout_change_request(checkout).await.unwrap_err(),
+        failing
+            .get_repository_clone_urls(clone_urls)
+            .await
+            .unwrap_err(),
+        failing.create_repository(create).await.unwrap_err(),
+        failing
+            .get_default_branch(default_branch)
+            .await
+            .unwrap_err(),
+    ];
+    let named: Vec<_> = (errors.iter())
+        .map(|error| {
+            assert_eq!(error.command.as_deref(), Some("glab"));
+            assert!(!error.message().contains("private text"));
+            (
+                error.operation.as_str(),
+                error.reference.as_deref(),
+                error.repository.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("getChangeRequest", Some("42"), None),
+            ("checkoutChangeRequest", Some("42"), None),
+            ("getRepositoryCloneUrls", None, Some("team/repo")),
+            ("createRepository", None, Some("team/repo")),
+            ("getDefaultBranch", None, None),
+        ]
+    );
+
+    let provider = make_provider(process(|input| {
+        assert_eq!(input.command, "glab");
+        if input.args[0] == "mr" {
+            assert_eq!(input.args, ["mr", "checkout", "--", "42"]);
+        }
+        Ok(process_output(
+            &json!({
+                "path_with_namespace": "team/repo",
+                "web_url": "https://gitlab.com/team/repo",
+                "http_url_to_repo": "https://gitlab.com/team/repo.git",
+                "ssh_url_to_repo": "git@gitlab.com:team/repo.git",
+                "default_branch": "trunk",
+            })
+            .to_string(),
+            0,
+        ))
+    }));
+    assert_eq!(provider.kind(), "gitlab");
+    assert!(provider.creates_draft_change_requests());
+    let branch = provider.get_default_branch(GetDefaultBranchInput {
+        cwd: cwd(),
+        ..GetDefaultBranchInput::default()
+    });
+    assert_eq!(branch.await.unwrap().as_deref(), Some("trunk"));
+    let urls = provider.get_repository_clone_urls(GetRepositoryCloneUrlsInput {
+        cwd: cwd(),
+        repository: "team/repo".into(),
+        ..GetRepositoryCloneUrlsInput::default()
+    });
+    assert_eq!(urls.await.unwrap().ssh_url, "git@gitlab.com:team/repo.git");
+    provider
+        .checkout_change_request(CheckoutChangeRequestInput {
+            cwd: cwd(),
+            reference: "42".into(),
+            ..CheckoutChangeRequestInput::default()
+        })
+        .await
+        .unwrap();
 }

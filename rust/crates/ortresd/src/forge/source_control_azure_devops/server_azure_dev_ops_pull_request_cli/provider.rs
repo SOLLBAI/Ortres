@@ -275,6 +275,7 @@ fn change_request(pr: &AzureDevOpsPullRequest) -> ProviderChangeRequest {
         merged_at: when(&pr.state, "merged", &pr.closed_at),
         updated_at: pr.updated_at.clone(),
         review_request_logins: pr.review_request_logins.clone(),
+        assignees: None,
         labels: pr.labels.iter().cloned().map(label).collect(),
         review_decision: None,
         checks_state: None,

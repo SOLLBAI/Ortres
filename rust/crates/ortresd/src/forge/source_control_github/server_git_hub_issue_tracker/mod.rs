@@ -1,7 +1,5 @@
 //! Port of `packages/source-control-github/src/server/GitHubIssueTracker.ts`, lines 1-464.
-//!
-//! The writes that follow `comment` (and the `IssueTrackerApi` implementation, which needs them)
-//! belong to the second part of the TypeScript file.
+//! `response` carries the rest of the file.
 #![allow(dead_code)]
 #![allow(clippy::result_large_err)]
 
@@ -38,6 +36,7 @@ use crate::server_issue_tracker::{
 };
 
 pub mod issues_graphql;
+pub mod response;
 #[cfg(test)]
 mod tests;
 

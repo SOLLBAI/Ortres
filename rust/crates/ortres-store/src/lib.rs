@@ -3,6 +3,7 @@ pub mod auth_connect_devices;
 pub mod auth_pairing_links;
 pub mod background_task_goal;
 pub mod composer_context;
+pub mod control_reads;
 pub mod database_maintenance;
 pub mod database_storage;
 pub mod domain_event;

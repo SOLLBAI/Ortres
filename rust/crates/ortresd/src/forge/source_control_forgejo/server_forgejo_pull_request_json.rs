@@ -78,6 +78,7 @@ pub struct ForgejoPullRequest {
     pub comments: Option<i64>,
     pub labels: Option<Vec<ForgejoLabel>>,
     pub requested_reviewers: Option<Vec<ForgejoUser>>,
+    pub assignees: Option<Vec<ForgejoUser>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -218,6 +219,7 @@ pub struct ProviderChangeRequest {
     pub closed_at: Option<String>,
     pub merged_at: Option<String>,
     pub review_request_logins: Vec<String>,
+    pub assignees: Vec<PullRequestActor>,
     pub labels: Vec<ForgejoLabelMapped>,
 }
 
@@ -304,6 +306,12 @@ pub fn forgejo_change_request(pr: &ForgejoPullRequest) -> ProviderChangeRequest 
         closed_at,
         merged_at,
         review_request_logins,
+        assignees: pr
+            .assignees
+            .iter()
+            .flatten()
+            .filter_map(|user| forgejo_actor(Some(user)))
+            .collect(),
         labels,
     }
 }
@@ -644,7 +652,28 @@ mod tests {
             comments: None,
             labels: None,
             requested_reviewers: None,
+            assignees: None,
         }
+    }
+
+    // forgejoPullRequestJson.ts:154
+    #[test]
+    fn passes_on_who_a_pull_request_is_assigned_to() {
+        let head = Branch {
+            ref_field: "feature".to_string(),
+            label: None,
+            sha: "head".to_string(),
+            repo: None,
+        };
+        let mut pr = pr_fixture(head, None);
+        assert!(forgejo_change_request(&pr).assignees.is_empty());
+        pr.assignees = serde_json::from_value(serde_json::json!([{ "login": "maria" }])).unwrap();
+        let logins: Vec<String> = forgejo_change_request(&pr)
+            .assignees
+            .into_iter()
+            .map(|actor| actor.login)
+            .collect();
+        assert_eq!(logins, vec!["maria".to_string()]);
     }
 
     #[test]

@@ -1,6 +1,9 @@
+use std::any::Any;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::FutureExt;
 use futures::future::BoxFuture;
 use futures::future::join_all;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -81,9 +84,7 @@ impl EffectWorker {
             Ok(cancelled) => cancelled,
             Err(error) => {
                 self.outbox.clear_cancellation(id.clone()).await;
-                self.outbox
-                    .retry(id, self.worker_id.clone(), error.to_string(), 0)
-                    .await?;
+                self.recover_claim(&id, &requeue(&error)).await;
                 return Err(error);
             }
         };
@@ -93,9 +94,18 @@ impl EffectWorker {
         }
 
         let execution = async {
-            let execute = self
-                .executor
-                .execute(effect.clone(), effect.attempt_count < MAX_ATTEMPTS);
+            // The executor is called inside the guard: it can panic before it returns a future.
+            let execute = AssertUnwindSafe(async {
+                self.executor
+                    .execute(effect.clone(), effect.attempt_count < MAX_ATTEMPTS)
+                    .await
+            })
+            .catch_unwind()
+            .map(|result| {
+                result.unwrap_or_else(|panic| {
+                    Err(EffectExecutionError::Retry(panic_text(panic.as_ref())))
+                })
+            });
             if matches!(
                 effect.request,
                 OrchestrationEffectRequestV2::DelegatedTasksStop { .. }
@@ -141,17 +151,14 @@ impl EffectWorker {
         let updated = match self.settle(&id, &settlement).await {
             Ok(updated) => updated,
             Err(error) => {
-                let reason = format!("Worker failed before settling the claimed effect: {error}");
                 let recovery = match (&settlement, &effect.request) {
                     (Settlement::Succeeded, request) if process_bound(request) => {
-                        Settlement::Failed(reason)
+                        terminalize(&error)
                     }
-                    (Settlement::Failed(_), _) => Settlement::Failed(reason),
-                    _ => Settlement::Retry(reason, 0),
+                    (Settlement::Failed(_), _) => terminalize(&error),
+                    _ => requeue(&error),
                 };
-                if let Err(recovery_error) = self.settle(&id, &recovery).await {
-                    tracing::error!(effect_id = id, %recovery_error, "Failed to settle the claimed effect");
-                }
+                self.recover_claim(&id, &recovery).await;
                 return Err(error);
             }
         };
@@ -165,6 +172,22 @@ impl EffectWorker {
                     "The worker no longer owns the effect lease."
                 )),
             })
+        }
+    }
+
+    /// Releases a claim after the worker itself failed; the caller reports that first failure.
+    async fn recover_claim(&self, id: &str, recovery: &Settlement) {
+        match self.settle(id, recovery).await {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!(
+                    effect_id = id,
+                    "Could not recover effect after worker lost its lease"
+                );
+            }
+            Err(error) => {
+                tracing::error!(effect_id = id, %error, "Failed to settle the claimed effect");
+            }
         }
     }
 
@@ -297,6 +320,46 @@ enum Settlement {
     Retry(String, i64),
 }
 
+/// `requeueClaim`.
+fn requeue(error: &EffectOutboxError) -> Settlement {
+    Settlement::Retry(
+        format!(
+            "Worker failed before settling the claimed effect: {}",
+            with_cause(error)
+        ),
+        0,
+    )
+}
+
+/// `terminalizeClaim`.
+fn terminalize(error: &EffectOutboxError) -> Settlement {
+    Settlement::Failed(format!(
+        "Worker failed to settle a process-bound effect after execution started: {}",
+        with_cause(error)
+    ))
+}
+
+fn with_cause(error: &EffectOutboxError) -> String {
+    match &error.cause {
+        None => error.to_string(),
+        Some(cause) => match cause["message"].as_str().or(cause.as_str()) {
+            Some(message) => format!("{error} {message}"),
+            None => format!("{error} {cause}"),
+        },
+    }
+}
+
+fn panic_text(panic: &(dyn Any + Send)) -> String {
+    let message = panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
+    match message {
+        Some(message) => format!("The effect executor panicked: {message}"),
+        None => "The effect executor panicked.".to_owned(),
+    }
+}
+
 fn process_bound(request: &OrchestrationEffectRequestV2) -> bool {
     matches!(
         request,
@@ -336,6 +399,7 @@ fn already_stopped(request: &OrchestrationEffectRequestV2, error: &str) -> bool 
 }
 
 #[cfg(test)]
+#[allow(clippy::panic)]
 mod tests {
     use std::error::Error;
     use std::sync::atomic::{AtomicI64, Ordering};
@@ -367,12 +431,17 @@ mod tests {
     }
 
     struct Storage {
+        client: SqlClient,
         outbox: Arc<SqlEffectOutbox>,
         now: Clock,
         time: Arc<AtomicI64>,
     }
 
     fn storage() -> Result<Storage, Box<dyn Error>> {
+        storage_in(Connection::open_in_memory()?)
+    }
+
+    fn storage_in(connection: Connection) -> Result<Storage, Box<dyn Error>> {
         let schema: Value = serde_json::from_str(include_str!(
             "../../../fixtures/golden/orchestration_writes/schema.json"
         ))?;
@@ -385,18 +454,16 @@ mod tests {
                 statement.starts_with("CREATE TABLE \"orchestration_v2_effect_outbox\"")
             })
             .ok_or("outbox schema missing")?;
-        let connection = Connection::open_in_memory()?;
         connection.execute_batch(statement)?;
         let time = Arc::new(AtomicI64::new(1_777_593_600_000));
         let now: Clock = {
             let time = Arc::clone(&time);
             Arc::new(move || time.load(Ordering::Relaxed))
         };
+        let client = SqlClient::new(connection);
         Ok(Storage {
-            outbox: Arc::new(SqlEffectOutbox::new(
-                SqlClient::new(connection),
-                now.clone(),
-            )),
+            outbox: Arc::new(SqlEffectOutbox::new(client.clone(), now.clone())),
+            client,
             now,
             time,
         })
@@ -416,7 +483,9 @@ mod tests {
 
     #[tokio::test]
     async fn retries_only_after_the_durable_deadline() -> Result<(), Box<dyn Error>> {
-        let Storage { outbox, now, time } = storage()?;
+        let Storage {
+            outbox, now, time, ..
+        } = storage()?;
         let execute = Executor(
             |effect: OrchestrationEffectV2, will_retry: bool| -> BoxFuture<'static, _> {
                 Box::pin(async move {
@@ -614,6 +683,324 @@ mod tests {
             .ok_or("first missing")?;
         assert_eq!(first.status, OrchestrationEffectStatusV2::Succeeded);
         assert_eq!(first.attempt_count, 1);
+        Ok(())
+    }
+
+    const PANIC: &str = "The effect executor panicked: executor broke";
+
+    async fn row(outbox: &SqlEffectOutbox, id: &str) -> Result<OrchestrationEffectV2, String> {
+        outbox
+            .get(id.to_owned())
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("{id} missing"))
+    }
+
+    fn continuation(id: &str) -> PendingOrchestrationEffectV2 {
+        PendingOrchestrationEffectV2 {
+            request: OrchestrationEffectRequestV2::ProviderRuntimeContinue {
+                source_run_id: "run".to_owned(),
+                process_loss_count: None,
+                cause: None,
+            },
+            ..pending(id)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panic_is_retried_with_the_usual_delay() -> Result<(), Box<dyn Error>> {
+        // The panic comes before the executor returns its future, then from that future.
+        for before_future in [true, false] {
+            let Storage {
+                outbox, now, time, ..
+            } = storage()?;
+            let execute = Executor(
+                move |effect: OrchestrationEffectV2, _| -> BoxFuture<'static, _> {
+                    let panics = effect.attempt_count <= 2;
+                    assert!(!(panics && before_future), "executor broke");
+                    Box::pin(async move {
+                        assert!(!panics, "executor broke");
+                        Ok(())
+                    })
+                },
+            );
+            let worker =
+                EffectWorker::new(outbox.clone(), Arc::new(execute), "worker".to_owned(), now);
+            outbox.enqueue(vec![pending("first")]).await?;
+            for (attempt, delay) in [(1, 100), (2, 200)] {
+                assert!(worker.run_once(false, None).await?);
+                let first = row(&outbox, "first").await?;
+                assert_eq!(first.status, OrchestrationEffectStatusV2::Pending);
+                assert_eq!(first.attempt_count, attempt);
+                assert_eq!(first.lease_owner, None);
+                assert_eq!(first.last_error.as_deref(), Some(PANIC));
+                time.fetch_add(delay - 1, Ordering::Relaxed);
+                assert!(!worker.run_once(false, None).await?);
+                time.fetch_add(1, Ordering::Relaxed);
+            }
+            assert!(worker.run_once(false, None).await?);
+            let first = row(&outbox, "first").await?;
+            assert_eq!(first.status, OrchestrationEffectStatusV2::Succeeded);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_panic_on_the_last_attempt_fails_the_row_and_frees_its_thread()
+    -> Result<(), Box<dyn Error>> {
+        let Storage {
+            outbox, now, time, ..
+        } = storage()?;
+        let execute = Executor(
+            |effect: OrchestrationEffectV2, will_retry| -> BoxFuture<'static, _> {
+                Box::pin(async move {
+                    if effect.id == "next" {
+                        return Ok(());
+                    }
+                    assert_eq!(will_retry, effect.attempt_count < MAX_ATTEMPTS);
+                    std::panic::panic_any("executor broke".to_owned())
+                })
+            },
+        );
+        let worker = EffectWorker::new(outbox.clone(), Arc::new(execute), "worker".to_owned(), now);
+        outbox.enqueue(vec![continuation("first")]).await?;
+        for attempt in 1..=MAX_ATTEMPTS {
+            assert!(worker.run_once(false, None).await?);
+            let first = row(&outbox, "first").await?;
+            assert_eq!(first.attempt_count, attempt);
+            assert_eq!(first.last_error.as_deref(), Some(PANIC));
+            assert_eq!(
+                first.status,
+                if attempt < MAX_ATTEMPTS {
+                    OrchestrationEffectStatusV2::Pending
+                } else {
+                    OrchestrationEffectStatusV2::Failed
+                }
+            );
+            time.fetch_add(30_000, Ordering::Relaxed);
+        }
+        outbox.enqueue(vec![pending("next")]).await?;
+        assert!(worker.run_once(false, None).await?);
+        let next = row(&outbox, "next").await?;
+        assert_eq!(next.status, OrchestrationEffectStatusV2::Succeeded);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_effect_that_panics_stays_cancelled() -> Result<(), Box<dyn Error>> {
+        let Storage { outbox, now, .. } = storage()?;
+        let execute = Executor({
+            let outbox = outbox.clone();
+            move |_, _| -> BoxFuture<'static, _> {
+                let outbox = outbox.clone();
+                Box::pin(async move {
+                    // Committed, but its signal has not reached the worker yet.
+                    let cancelled = outbox
+                        .cancel_unsettled(
+                            "thread".to_owned(),
+                            vec!["provider-turn.start".to_owned()],
+                            "stop".to_owned(),
+                        )
+                        .await;
+                    assert!(cancelled.is_err(), "executor broke");
+                    Ok(())
+                })
+            }
+        });
+        let worker = EffectWorker::new(outbox.clone(), Arc::new(execute), "worker".to_owned(), now);
+        outbox.enqueue(vec![pending("first")]).await?;
+        assert!(worker.run_once(false, None).await?);
+        let first = row(&outbox, "first").await?;
+        assert_eq!(first.status, OrchestrationEffectStatusV2::Cancelled);
+        assert_eq!(first.last_error.as_deref(), Some("stop"));
+        Ok(())
+    }
+
+    // apps/server/src/orchestration-v2/EffectWorker.test.ts:342
+    #[tokio::test]
+    async fn requeues_a_claim_when_a_pre_execution_worker_check_fails() -> Result<(), Box<dyn Error>>
+    {
+        let Storage {
+            client,
+            outbox,
+            now,
+            ..
+        } = storage()?;
+        let execute = Executor(|_, _| -> BoxFuture<'static, _> {
+            Box::pin(async { panic!("the effect must not run") })
+        });
+        client
+            .run(|connection| {
+                // The claim reads its row before this breaks it for the check after it.
+                connection.execute_batch(
+                    "CREATE TRIGGER break_claimed AFTER UPDATE ON orchestration_v2_effect_outbox
+                     WHEN NEW.status = 'running' AND NEW.payload_json <> 'broken'
+                     BEGIN
+                       UPDATE orchestration_v2_effect_outbox SET payload_json = 'broken'
+                       WHERE effect_id = NEW.effect_id;
+                     END",
+                )
+            })
+            .await?;
+        let worker = EffectWorker::new(outbox.clone(), Arc::new(execute), "worker".to_owned(), now);
+        outbox.enqueue(vec![pending("first")]).await?;
+        let error = worker
+            .run_once(false, None)
+            .await
+            .err()
+            .ok_or("the failed check was not reported")?;
+        assert_eq!(error.operation, "get");
+        let (status, lease, last_error, waits): (String, Option<String>, String, bool) = client
+            .run(|connection| {
+                connection.query_row(
+                    "SELECT status, lease_owner, last_error, available_at > updated_at
+                     FROM orchestration_v2_effect_outbox",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+            })
+            .await?;
+        assert_eq!((status.as_str(), lease, waits), ("pending", None, false));
+        assert!(
+            last_error.starts_with(
+                "Worker failed before settling the claimed effect: \
+                 Orchestration effect outbox get failed for first. "
+            ),
+            "{last_error}"
+        );
+        Ok(())
+    }
+
+    struct TempFolder(std::path::PathBuf);
+
+    impl Drop for TempFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    // apps/server/src/orchestration-v2/EffectWorker.test.ts:413
+    #[tokio::test(start_paused = true)]
+    async fn keeps_requeueing_a_failed_claim_while_the_database_is_locked()
+    -> Result<(), Box<dyn Error>> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let folder = TempFolder(std::env::temp_dir().join(format!(
+            "ortres-effect-worker-{}-{stamp}",
+            std::process::id()
+        )));
+        std::fs::create_dir(&folder.0)?;
+        let path = folder.0.join("outbox.sqlite");
+        let connection = Connection::open(&path)?;
+        connection.busy_timeout(Duration::ZERO)?;
+        let Storage {
+            client,
+            outbox,
+            now,
+            ..
+        } = storage_in(connection)?;
+        let other = Arc::new(std::sync::Mutex::new(Connection::open(&path)?));
+        let locked = Arc::new(Notify::new());
+        let execute = Executor({
+            let (other, locked) = (Arc::clone(&other), Arc::clone(&locked));
+            move |_, _| -> BoxFuture<'static, _> {
+                let began = other
+                    .lock()
+                    .map(|other| other.execute_batch("BEGIN IMMEDIATE"));
+                assert!(matches!(began, Ok(Ok(()))));
+                locked.notify_one();
+                Box::pin(async {
+                    Err(EffectExecutionError::Retry(
+                        "simulated database is locked".to_owned(),
+                    ))
+                })
+            }
+        });
+        let worker = EffectWorker::new(outbox.clone(), Arc::new(execute), "worker".to_owned(), now);
+        outbox.enqueue(vec![continuation("first")]).await?;
+        let release = async {
+            locked.notified().await;
+            tokio::time::sleep(Duration::from_millis(99)).await;
+            let first = row(&outbox, "first").await?;
+            assert_eq!(first.status, OrchestrationEffectStatusV2::Running);
+            other
+                .lock()
+                .map_err(|error| error.to_string())?
+                .execute_batch("COMMIT")
+                .map_err(|error| error.to_string())
+        };
+        let (ran, released) = tokio::join!(worker.run_once(false, None), release);
+        released?;
+        assert!(ran?);
+        let first = row(&outbox, "first").await?;
+        assert_eq!(first.status, OrchestrationEffectStatusV2::Pending);
+        assert_eq!(
+            first.last_error.as_deref(),
+            Some("simulated database is locked")
+        );
+        // Windows keeps an open database file from being removed.
+        drop((worker, outbox, client, other));
+        drop(folder);
+        Ok(())
+    }
+
+    // apps/server/src/orchestration-v2/EffectWorker.test.ts:609
+    #[tokio::test]
+    async fn terminalizes_a_process_bound_claim_when_success_settlement_fails()
+    -> Result<(), Box<dyn Error>> {
+        for (effect, status, reason) in [
+            (
+                pending("first"),
+                OrchestrationEffectStatusV2::Failed,
+                "Worker failed to settle a process-bound effect after execution started: ",
+            ),
+            (
+                continuation("first"),
+                OrchestrationEffectStatusV2::Pending,
+                "Worker failed before settling the claimed effect: ",
+            ),
+        ] {
+            let Storage {
+                client,
+                outbox,
+                now,
+                ..
+            } = storage()?;
+            client
+                .run(|connection| {
+                    connection.execute_batch(
+                        "CREATE TRIGGER refuse_success
+                         BEFORE UPDATE ON orchestration_v2_effect_outbox
+                         WHEN NEW.status = 'succeeded'
+                         BEGIN
+                           SELECT RAISE(ABORT, 'simulated success settlement failure');
+                         END",
+                    )
+                })
+                .await?;
+            let runs = Arc::new(AtomicI64::new(0));
+            let execute = Executor({
+                let runs = Arc::clone(&runs);
+                move |_, _| -> BoxFuture<'static, _> {
+                    runs.fetch_add(1, Ordering::Relaxed);
+                    Box::pin(async { Ok(()) })
+                }
+            });
+            let worker =
+                EffectWorker::new(outbox.clone(), Arc::new(execute), "worker".to_owned(), now);
+            outbox.enqueue(vec![effect]).await?;
+            assert!(worker.run_once(false, None).await.is_err());
+            assert_eq!(runs.load(Ordering::Relaxed), 1);
+            let first = row(&outbox, "first").await?;
+            assert_eq!(first.status, status);
+            let error = first.last_error.unwrap_or_default();
+            assert!(error.starts_with(reason), "{error}");
+            assert!(
+                error.contains("simulated success settlement failure"),
+                "{error}"
+            );
+        }
         Ok(())
     }
 }

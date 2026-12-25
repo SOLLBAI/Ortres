@@ -18,6 +18,20 @@ pub type CredentialScope = str;
 /// `Interactive` Context.Reference<boolean>; the default is `false`.
 pub type Interactive = bool;
 
+tokio::task_local! {
+    static INTERACTIVE: Interactive;
+}
+
+/// The `Interactive` reference of the running task.
+pub fn is_interactive() -> Interactive {
+    INTERACTIVE.try_with(|value| *value).unwrap_or(false)
+}
+
+/// Runs `work` with `Interactive` set, as a user waiting on a read or write does.
+pub async fn interactively<F: std::future::Future>(work: F) -> F::Output {
+    INTERACTIVE.scope(true, work).await
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RateLimitKey {
     pub provider: String,

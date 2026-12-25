@@ -34,9 +34,9 @@ pub struct ListDeltaTracker<Entry, Removed> {
     /// Least recently read first, so the oldest key is the one evicted.
     current: Vec<(String, Snapshot<Entry, Removed>)>,
     history: HashMap<String, BTreeMap<i64, Snapshot<Entry, Removed>>>,
-    key_of: Box<dyn Fn(&Entry) -> String>,
-    removed_of: Box<dyn Fn(&Entry) -> Removed>,
-    fingerprint_of: Box<dyn Fn(&Entry) -> String>,
+    key_of: Box<dyn Fn(&Entry) -> String + Send + Sync>,
+    removed_of: Box<dyn Fn(&Entry) -> Removed + Send + Sync>,
+    fingerprint_of: Box<dyn Fn(&Entry) -> String + Send + Sync>,
     history_size: usize,
     last_version: i64,
 }
@@ -44,10 +44,10 @@ pub struct ListDeltaTracker<Entry, Removed> {
 impl<Entry: Clone, Removed: Clone> ListDeltaTracker<Entry, Removed> {
     /// TypeScript's constructor parameters, in the same order.
     pub fn new(
-        key_of: impl Fn(&Entry) -> String + 'static,
-        removed_of: impl Fn(&Entry) -> Removed + 'static,
+        key_of: impl Fn(&Entry) -> String + Send + Sync + 'static,
+        removed_of: impl Fn(&Entry) -> Removed + Send + Sync + 'static,
         version_base: i64,
-        fingerprint_of: impl Fn(&Entry) -> String + 'static,
+        fingerprint_of: impl Fn(&Entry) -> String + Send + Sync + 'static,
         history_size: usize,
     ) -> Self {
         Self {

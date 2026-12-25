@@ -122,6 +122,14 @@ pub fn with_issue_tracker_account<R>(
     CURRENT_ACCOUNT.sync_scope(account, f)
 }
 
+/// Run `work` with `account` as the current `IssueTrackerAccount`.
+pub async fn scoped_issue_tracker_account<F: Future>(
+    account: Option<IssueTrackerAccountId>,
+    work: F,
+) -> F::Output {
+    CURRENT_ACCOUNT.scope(account, work).await
+}
+
 /// The tracker with every call made as one account, so no call site can forget to name it.
 /// With `account_id == None` the api is returned unwrapped, exactly as in TS.
 pub fn as_issue_tracker_account(

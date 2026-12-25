@@ -6,6 +6,7 @@
 use std::future::Future;
 use std::sync::{Arc, LazyLock};
 
+use futures::future::BoxFuture;
 use ortres_shared::js_text::js_trim;
 use regex::Regex;
 use serde::{Deserialize, Deserializer};
@@ -29,14 +30,18 @@ use crate::forge::source_control_gitlab::server_git_lab_cli::git_lab_cli::{
 };
 use crate::forge::source_control_gitlab::server_git_lab_cli::namespace_id::CreateMergeRequestInput;
 use crate::forge::source_control_gitlab::server_git_lab_cli::{
-    GitLabCliError, GitLabMergeRequestSummary,
+    GitLabCliError, GitLabMergeRequestSummary, GitLabRepositoryCloneUrls,
 };
 use crate::server_git_lab_change_request_template::{ExecuteGit, detect};
+use crate::server_source_control_host::SourceControlHost;
 use crate::server_source_control_provider::{
-    ChangeRequest, HeadBranchProbeInput, HeadBranchProbeResult, RepositoryIdentity,
-    SourceControlLinkSubject, SourceControlProviderContext, SourceControlProviderError,
-    SourceControlProviderInfo, SourceControlRefSelector, SourceControlRepositoryCloneUrls,
-    source_branch, source_control_ref_from_input, transport_safe_source_control_error_value,
+    ChangeRequest, CheckoutChangeRequestInput, CreateChangeRequestInput, CreateRepositoryInput,
+    GetChangeRequestInput, GetDefaultBranchInput, GetRepositoryCloneUrlsInput,
+    HeadBranchProbeInput, HeadBranchProbeResult, ListChangeRequestsInput,
+    ReadChangeRequestTemplateInput, RepositoryIdentity, SourceControlLinkSubject,
+    SourceControlProvider, SourceControlProviderContext, SourceControlProviderError,
+    SourceControlProviderInfo, SourceControlRepositoryCloneUrls, source_branch,
+    source_control_ref_from_input, transport_safe_source_control_error_value,
 };
 
 const KIND: &str = "gitlab";
@@ -289,29 +294,30 @@ pub fn discovery() -> SourceControlCliDiscoverySpec {
 }
 
 /// What a `SourceControlProviderError` names besides the failed operation.
-#[derive(Default)]
-struct Subject<'a> {
-    reference: Option<&'a str>,
-    repository: Option<&'a str>,
+enum Subject<'a> {
+    None,
+    Reference(&'a str),
+    Repository(&'a str),
 }
 
 fn provider_error(
     operation: &str,
     cwd: &str,
     subject: Subject<'_>,
-    error: GitLabCliError,
+    error: &GitLabCliError,
 ) -> SourceControlProviderError {
+    let (reference, repository) = match subject {
+        Subject::None => (None, None),
+        Subject::Reference(reference) => (Some(reference), None),
+        Subject::Repository(repository) => (None, Some(repository)),
+    };
     SourceControlProviderError {
         provider: KIND.to_owned(),
         operation: operation.to_owned(),
         cwd: cwd.to_owned(),
         command: Some("glab".to_owned()),
-        repository: subject
-            .repository
-            .map(transport_safe_source_control_error_value),
-        reference: subject
-            .reference
-            .map(transport_safe_source_control_error_value),
+        repository: repository.map(transport_safe_source_control_error_value),
+        reference: reference.map(transport_safe_source_control_error_value),
         detail: error.detail(),
         cause: Some(error.message()),
     }
@@ -330,93 +336,142 @@ fn link_error(operation: &str, cwd: &str, cause: String) -> SourceControlProvide
     }
 }
 
+/// What the trait hands `refine_repository_identity`; its own alias is private.
+type ResolveContext = dyn Fn(
+        &str,
+        &SourceControlProviderContext,
+    ) -> BoxFuture<
+        'static,
+        Result<Option<SourceControlProviderContext>, SourceControlProviderError>,
+    > + Send
+    + Sync;
+
 static LINK_PATH: LazyLock<Option<Regex>> =
     LazyLock::new(|| pattern(r"^/(.+)/-/(merge_requests|issues)/([1-9][0-9]*)(?:/.*)?$"));
 
+struct HostGit(Arc<dyn SourceControlHost>);
+
+impl ExecuteGit for HostGit {
+    async fn execute(
+        &self,
+        operation: &str,
+        cwd: &str,
+        args: &[&str],
+        max_output_bytes: usize,
+        append_truncation_marker: bool,
+    ) -> Option<(String, bool)> {
+        let output = self.0.execute(
+            operation.to_owned(),
+            cwd.to_owned(),
+            args.iter().map(|arg| (*arg).to_owned()).collect(),
+            Some(max_output_bytes),
+            Some(append_truncation_marker),
+        );
+        let output = output.await.ok()?;
+        Some((output.stdout, output.stdout_truncated))
+    }
+}
+
 pub struct GitLabSourceControlProvider {
     gitlab: Arc<GitLabCli>,
+    host: Arc<dyn SourceControlHost>,
 }
 
 /// `make`.
-pub fn make(gitlab: Arc<GitLabCli>) -> GitLabSourceControlProvider {
-    GitLabSourceControlProvider { gitlab }
+pub fn make(
+    gitlab: Arc<GitLabCli>,
+    host: Arc<dyn SourceControlHost>,
+) -> GitLabSourceControlProvider {
+    GitLabSourceControlProvider { gitlab, host }
 }
 
-impl GitLabSourceControlProvider {
-    pub fn kind(&self) -> &'static str {
-        KIND
-    }
+async fn read_link_subject(
+    gitlab: Arc<GitLabCli>,
+    cwd: String,
+    host: String,
+    endpoint: String,
+) -> Result<SourceControlLinkSubject, SourceControlProviderError> {
+    let input = ExecuteInput {
+        cwd: cwd.clone(),
+        caller_named_host: Some(host.clone()),
+        args: vec!["api".to_owned(), "--hostname".to_owned(), host, endpoint],
+        timeout_ms: Some(3_000),
+        max_output_bytes: Some(32_000),
+        ..ExecuteInput::default()
+    };
+    let result = gitlab
+        .execute(input)
+        .await
+        .map_err(|cause| link_error("resolveLink", &cwd, cause.message()))?;
+    let subject = decode_link_subject(&result.stdout).map_err(|cause| {
+        let cause = json!({ "_tag": "SchemaError", "message": cause.to_string() });
+        link_error("resolveLink.decode", &cwd, cause.to_string())
+    })?;
+    Ok(SourceControlLinkSubject {
+        title: subject.title,
+        body: subject.description,
+    })
+}
 
-    pub fn creates_draft_change_requests(&self) -> bool {
-        true
+fn to_clone_urls(urls: GitLabRepositoryCloneUrls) -> SourceControlRepositoryCloneUrls {
+    SourceControlRepositoryCloneUrls {
+        name_with_owner: urls.name_with_owner,
+        url: urls.url,
+        ssh_url: urls.ssh_url,
+    }
+}
+
+impl SourceControlProvider for GitLabSourceControlProvider {
+    fn kind(&self) -> &str {
+        KIND
     }
 
     /// GitLab lists fork merge requests by source branch with no owner filter, so read a full page
     /// once per branch. The first selector wins: GitManager puts `owner:branch` first for a fork
     /// head, which tells the list to name fork source projects.
-    pub fn head_branch_probe(&self, input: &HeadBranchProbeInput) -> HeadBranchProbeResult {
-        let mut by_branch: Vec<(String, &String)> = Vec::new();
-        for selector in &input.head_selectors {
-            let branch = source_branch(selector, None);
+    fn head_branch_probe(&self, input: HeadBranchProbeInput) -> Option<HeadBranchProbeResult> {
+        let mut by_branch: Vec<(String, String)> = Vec::new();
+        for selector in input.head_selectors {
+            let branch = source_branch(&selector, None);
             if !by_branch.iter().any(|(seen, _)| *seen == branch) {
                 by_branch.push((branch, selector));
             }
         }
-        HeadBranchProbeResult {
+        Some(HeadBranchProbeResult {
             head_selectors: by_branch
                 .into_iter()
-                .map(|(_, selector)| selector.clone())
+                .map(|(_, selector)| selector)
                 .collect(),
             limit: 100,
-        }
-    }
-
-    pub async fn read_change_request_template<G: ExecuteGit>(
-        &self,
-        cwd: &str,
-        treeish: &str,
-        git: &G,
-    ) -> Option<String> {
-        detect(cwd, treeish, git).await
-    }
-
-    async fn read_link_subject(
-        &self,
-        cwd: &str,
-        host: String,
-        endpoint: String,
-    ) -> Result<SourceControlLinkSubject, SourceControlProviderError> {
-        let input = ExecuteInput {
-            cwd: cwd.to_owned(),
-            caller_named_host: Some(host.clone()),
-            args: vec!["api".to_owned(), "--hostname".to_owned(), host, endpoint],
-            timeout_ms: Some(3_000),
-            max_output_bytes: Some(32_000),
-            ..ExecuteInput::default()
-        };
-        let result = self
-            .gitlab
-            .execute(input)
-            .await
-            .map_err(|cause| link_error("resolveLink", cwd, cause.message()))?;
-        let subject = decode_link_subject(&result.stdout).map_err(|cause| {
-            let cause = json!({ "_tag": "SchemaError", "message": cause.to_string() });
-            link_error("resolveLink.decode", cwd, cause.to_string())
-        })?;
-        Ok(SourceControlLinkSubject {
-            title: subject.title,
-            body: subject.description,
         })
     }
 
-    /// `None` for a URL this provider does not read.
-    pub fn resolve_link<'a>(
-        &'a self,
-        cwd: &'a str,
+    fn read_change_request_template(
+        &self,
+        input: ReadChangeRequestTemplateInput,
+    ) -> Option<BoxFuture<'static, Option<String>>> {
+        let git = HostGit(Arc::clone(&self.host));
+        Some(Box::pin(async move {
+            detect(&input.cwd, &input.treeish, &git).await
+        }))
+    }
+
+    fn refine_repository_identity(
+        &self,
+        identity: RepositoryIdentity,
+        resolve_context: Arc<ResolveContext>,
+    ) -> BoxFuture<'static, Result<RepositoryIdentity, SourceControlProviderError>> {
+        Box::pin(refine_repository_identity(identity, move |cwd, context| {
+            resolve_context(&cwd, &context)
+        }))
+    }
+
+    fn resolve_link(
+        &self,
+        cwd: &str,
         url: &reqwest::Url,
-    ) -> Option<
-        impl Future<Output = Result<SourceControlLinkSubject, SourceControlProviderError>> + 'a,
-    > {
+    ) -> Option<BoxFuture<'static, Result<SourceControlLinkSubject, SourceControlProviderError>>>
+    {
         // Automatic enrichment must not send ambient CLI credentials to a host from message text.
         let host = url.host_str().filter(|host| *host == "gitlab.com")?;
         if url.port().is_some() {
@@ -429,152 +484,158 @@ impl GitLabSourceControlProvider {
             found.get(2)?.as_str(),
             found.get(3)?.as_str()
         );
-        Some(self.read_link_subject(cwd, host.to_owned(), endpoint))
+        Some(Box::pin(read_link_subject(
+            Arc::clone(&self.gitlab),
+            cwd.to_owned(),
+            host.to_owned(),
+            endpoint,
+        )))
     }
 
-    pub async fn list_change_requests(
+    fn list_change_requests(
         &self,
-        cwd: &str,
-        head_selector: &str,
-        source: Option<&SourceControlRefSelector>,
-        state: &str,
-        limit: Option<usize>,
-    ) -> Result<Vec<ChangeRequest>, SourceControlProviderError> {
-        let source = source_control_ref_from_input(head_selector, source);
-        match self
-            .gitlab
-            .list_merge_requests(cwd, head_selector, source.as_ref(), state, limit)
-            .await
-        {
-            Ok(items) => Ok(items.into_iter().map(to_change_request).collect()),
-            Err(error) => Err(provider_error(
-                "listChangeRequests",
-                cwd,
-                Subject {
-                    reference: Some(head_selector),
-                    ..Subject::default()
-                },
-                error,
-            )),
-        }
+        input: ListChangeRequestsInput,
+    ) -> BoxFuture<'static, Result<Vec<ChangeRequest>, SourceControlProviderError>> {
+        let gitlab = Arc::clone(&self.gitlab);
+        Box::pin(async move {
+            let (cwd, head_selector) = (&input.cwd, &input.head_selector);
+            let source = source_control_ref_from_input(head_selector, input.source.as_ref());
+            gitlab
+                .list_merge_requests(
+                    cwd,
+                    head_selector,
+                    source.as_ref(),
+                    &input.state,
+                    input.limit,
+                )
+                .await
+                .map(|items| items.into_iter().map(to_change_request).collect())
+                .map_err(|error| {
+                    let subject = Subject::Reference(head_selector);
+                    provider_error("listChangeRequests", cwd, subject, &error)
+                })
+        })
     }
 
-    pub async fn get_change_request(
+    fn get_change_request(
         &self,
-        cwd: &str,
-        reference: &str,
-    ) -> Result<ChangeRequest, SourceControlProviderError> {
-        self.gitlab
-            .get_merge_request(cwd, reference)
-            .await
-            .map(to_change_request)
-            .map_err(|error| {
-                let subject = Subject {
-                    reference: Some(reference),
-                    ..Subject::default()
-                };
-                provider_error("getChangeRequest", cwd, subject, error)
-            })
+        input: GetChangeRequestInput,
+    ) -> BoxFuture<'static, Result<ChangeRequest, SourceControlProviderError>> {
+        let gitlab = Arc::clone(&self.gitlab);
+        Box::pin(async move {
+            gitlab
+                .get_merge_request(&input.cwd, &input.reference)
+                .await
+                .map(to_change_request)
+                .map_err(|error| {
+                    let subject = Subject::Reference(&input.reference);
+                    provider_error("getChangeRequest", &input.cwd, subject, &error)
+                })
+        })
     }
 
-    pub async fn create_change_request(
-        &self,
-        input: CreateMergeRequestInput,
-    ) -> Result<(), SourceControlProviderError> {
-        let source = source_control_ref_from_input(&input.head_selector, input.source.as_ref());
-        let cwd = input.cwd.clone();
-        let head_selector = input.head_selector.clone();
-        self.gitlab
-            .create_merge_request(CreateMergeRequestInput { source, ..input })
-            .await
-            .map_err(|error| {
-                let subject = Subject {
-                    reference: Some(&head_selector),
-                    ..Subject::default()
-                };
-                provider_error("createChangeRequest", &cwd, subject, error)
-            })
+    fn creates_draft_change_requests(&self) -> bool {
+        true
     }
 
-    pub async fn get_repository_clone_urls(
+    fn create_change_request(
         &self,
-        cwd: &str,
-        repository: &str,
-    ) -> Result<SourceControlRepositoryCloneUrls, SourceControlProviderError> {
-        match self.gitlab.get_repository_clone_urls(cwd, repository).await {
-            Ok(urls) => Ok(SourceControlRepositoryCloneUrls {
-                name_with_owner: urls.name_with_owner,
-                url: urls.url,
-                ssh_url: urls.ssh_url,
-            }),
-            Err(error) => Err(provider_error(
-                "getRepositoryCloneUrls",
-                cwd,
-                Subject {
-                    repository: Some(repository),
-                    ..Subject::default()
-                },
-                error,
-            )),
-        }
+        input: CreateChangeRequestInput,
+    ) -> BoxFuture<'static, Result<(), SourceControlProviderError>> {
+        let gitlab = Arc::clone(&self.gitlab);
+        Box::pin(async move {
+            let source = source_control_ref_from_input(&input.head_selector, input.source.as_ref());
+            gitlab
+                .create_merge_request(CreateMergeRequestInput {
+                    cwd: input.cwd.clone(),
+                    base_branch: input.base_ref_name,
+                    head_selector: input.head_selector.clone(),
+                    source,
+                    target: input.target,
+                    title: input.title,
+                    body_file: input.body_file,
+                    draft: input.draft.filter(|draft| *draft),
+                })
+                .await
+                .map_err(|error| {
+                    let subject = Subject::Reference(&input.head_selector);
+                    provider_error("createChangeRequest", &input.cwd, subject, &error)
+                })
+        })
     }
 
-    pub async fn create_repository(
+    fn get_repository_clone_urls(
         &self,
-        cwd: &str,
-        repository: &str,
-        visibility: &str,
-    ) -> Result<SourceControlRepositoryCloneUrls, SourceControlProviderError> {
-        match self
-            .gitlab
-            .create_repository(cwd, repository, visibility)
-            .await
-        {
-            Ok(urls) => Ok(SourceControlRepositoryCloneUrls {
-                name_with_owner: urls.name_with_owner,
-                url: urls.url,
-                ssh_url: urls.ssh_url,
-            }),
-            Err(error) => Err(provider_error(
-                "createRepository",
-                cwd,
-                Subject {
-                    repository: Some(repository),
-                    ..Subject::default()
-                },
-                error,
-            )),
-        }
+        input: GetRepositoryCloneUrlsInput,
+    ) -> BoxFuture<'static, Result<SourceControlRepositoryCloneUrls, SourceControlProviderError>>
+    {
+        let gitlab = Arc::clone(&self.gitlab);
+        Box::pin(async move {
+            gitlab
+                .get_repository_clone_urls(&input.cwd, &input.repository)
+                .await
+                .map(to_clone_urls)
+                .map_err(|error| {
+                    let subject = Subject::Repository(&input.repository);
+                    provider_error("getRepositoryCloneUrls", &input.cwd, subject, &error)
+                })
+        })
     }
 
-    pub async fn get_default_branch(
+    fn create_repository(
         &self,
-        cwd: &str,
-    ) -> Result<Option<String>, SourceControlProviderError> {
-        self.gitlab
-            .get_default_branch(cwd)
-            .await
-            .map_err(|error| provider_error("getDefaultBranch", cwd, Subject::default(), error))
+        input: CreateRepositoryInput,
+    ) -> BoxFuture<'static, Result<SourceControlRepositoryCloneUrls, SourceControlProviderError>>
+    {
+        let gitlab = Arc::clone(&self.gitlab);
+        Box::pin(async move {
+            gitlab
+                .create_repository(&input.cwd, &input.repository, &input.visibility)
+                .await
+                .map(to_clone_urls)
+                .map_err(|error| {
+                    let subject = Subject::Repository(&input.repository);
+                    provider_error("createRepository", &input.cwd, subject, &error)
+                })
+        })
     }
 
-    pub async fn checkout_change_request(
+    fn get_default_branch(
         &self,
-        cwd: &str,
-        reference: &str,
-    ) -> Result<(), SourceControlProviderError> {
-        self.gitlab
-            .checkout_merge_request(cwd, reference)
-            .await
-            .map_err(|error| {
-                let subject = Subject {
-                    reference: Some(reference),
-                    ..Subject::default()
-                };
-                provider_error("checkoutChangeRequest", cwd, subject, error)
-            })
+        input: GetDefaultBranchInput,
+    ) -> BoxFuture<'static, Result<Option<String>, SourceControlProviderError>> {
+        let gitlab = Arc::clone(&self.gitlab);
+        Box::pin(async move {
+            gitlab
+                .get_default_branch(&input.cwd)
+                .await
+                .map_err(|error| {
+                    provider_error("getDefaultBranch", &input.cwd, Subject::None, &error)
+                })
+        })
+    }
+
+    fn checkout_change_request(
+        &self,
+        input: CheckoutChangeRequestInput,
+    ) -> BoxFuture<'static, Result<(), SourceControlProviderError>> {
+        let gitlab = Arc::clone(&self.gitlab);
+        Box::pin(async move {
+            gitlab
+                .checkout_merge_request(&input.cwd, &input.reference)
+                .await
+                .map_err(|error| {
+                    let subject = Subject::Reference(&input.reference);
+                    provider_error("checkoutChangeRequest", &input.cwd, subject, &error)
+                })
+        })
     }
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod git_tests;

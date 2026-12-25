@@ -47,6 +47,8 @@ use crate::server_source_control_provider::{
 };
 use crate::settings_secret_value::{SettingsSecretUnresolvedError, SettingsSecretValue};
 
+pub mod git_hub_failure;
+pub mod read_viewer_login;
 pub mod source_control_provider_graphql;
 #[cfg(test)]
 mod tests;

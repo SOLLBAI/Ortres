@@ -65,7 +65,7 @@ impl<T: SourceControlHost + ?Sized> HostSettings for T {
 }
 
 /// The settings half of a shared host.
-pub(super) struct HostSettingsOf(pub(super) Arc<dyn SourceControlHost>);
+pub(crate) struct HostSettingsOf(pub(crate) Arc<dyn SourceControlHost>);
 
 impl HostSettings for HostSettingsOf {
     fn get(&self) -> BoxFuture<'_, Result<Value, Value>> {

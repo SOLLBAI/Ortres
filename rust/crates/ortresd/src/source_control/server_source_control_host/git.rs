@@ -1,0 +1,582 @@
+#![allow(dead_code)]
+
+//! The functions of `GitVcsDriver.ts` and `GitVcsDriverCore.ts` that `SourceControlHost.git`
+//! asks for, over the ported `executeGit`.
+
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::Duration;
+
+use ortres_shared::js_text::js_trim;
+use regex::Regex;
+use serde_json::{Value, json};
+use tokio::sync::OwnedMutexGuard;
+
+use crate::forge::source_control_core::shared_definition::http_url::SourceControlDefinitionRegistry;
+use crate::git_command_error::{context_error, exit_error, option_like_ref_error, plain_error};
+use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git, retry_while_config_locked};
+use crate::git_failure_detail::fetch_failure_detail;
+use crate::git_switch_ref::is_option_like_ref_name;
+use crate::git_worktree_run::ConfigLock;
+use crate::server_source_control_host::{
+    SourceControlGitOutput, SourceControlGitRemoteBranch, SourceControlProcessInput,
+};
+use crate::source_control::server_source_control_host::process::VcsProcess;
+use crate::vcs_driver_registry::VcsDriverRegistry;
+use crate::vcs_project_config::VcsProjectConfigResolveInput;
+
+const PROBE_TIMEOUT: Duration = Duration::from_millis(5_000);
+const FETCH_REMOTE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+static REMOTE_LINE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^(\S+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$").ok());
+static NOT_A_BRANCH: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"(?m)^fatal: cannot set up tracking information; starting point '.+' is not a branch$",
+    )
+    .ok()
+});
+
+/// One lock for each repository's shared config, so writers in sibling worktrees take turns.
+#[derive(Default)]
+struct ConfigLocks {
+    locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+struct RepositoryLock<'a> {
+    host: &'a HostGit,
+    cwd: &'a str,
+}
+
+impl ConfigLock for RepositoryLock<'_> {
+    type Guard = Option<OwnedMutexGuard<()>>;
+
+    async fn hold(&self) -> Option<Self::Guard> {
+        Some(self.host.lock_shared_config(self.cwd).await)
+    }
+
+    async fn release(&self, guard: Self::Guard) {
+        drop(guard);
+    }
+}
+
+pub struct HostGit {
+    git: String,
+    definitions: Arc<SourceControlDefinitionRegistry>,
+    config_locks: ConfigLocks,
+}
+
+/// Every name in `git remote -v` with its fetch and push URLs, in Git's order.
+fn parse_remotes(stdout: &str) -> Vec<(String, Option<String>, Option<String>)> {
+    let mut remotes: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    let Some(line_pattern) = REMOTE_LINE.as_ref() else {
+        return remotes;
+    };
+    for line in stdout.lines() {
+        let Some(found) = line_pattern.captures(line) else {
+            continue;
+        };
+        let name = &found[1];
+        let index = match remotes.iter().position(|remote| remote.0 == name) {
+            Some(index) => index,
+            None => {
+                remotes.push((name.to_string(), None, None));
+                remotes.len() - 1
+            }
+        };
+        let url = Some(found[2].to_string());
+        if &found[3] == "fetch" {
+            remotes[index].1 = url;
+        } else {
+            remotes[index].2 = url;
+        }
+    }
+    remotes
+}
+
+fn fetch_urls(stdout: &str) -> Vec<(String, String)> {
+    parse_remotes(stdout)
+        .into_iter()
+        .filter_map(|(name, fetch, _)| fetch.map(|url| (name, url)))
+        .collect()
+}
+
+fn sanitize_remote_name(value: &str) -> String {
+    let mut sanitized = String::new();
+    for character in js_trim(value).chars() {
+        if character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-') {
+            sanitized.push(character);
+        } else if !sanitized.ends_with('\u{0}') {
+            sanitized.push('\u{0}');
+        }
+    }
+    let sanitized = sanitized.replace('\u{0}', "-");
+    let trimmed = sanitized.trim_matches('-');
+    if trimmed.is_empty() {
+        "fork".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn trimmed_lines(stdout: &str) -> Vec<String> {
+    stdout
+        .split('\n')
+        .map(|line| line.trim_matches(|c: char| c.is_ascii_whitespace()))
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_string()).collect()
+}
+
+/// A run that never started is a `GitCommandError` too: there is no Node to hand it to.
+fn failure(failure: GitFailure, operation: &str, cwd: &str, args: &[String]) -> Value {
+    match failure {
+        GitFailure::Error(error) => error,
+        GitFailure::HandBack => context_error(operation, cwd, args, "Failed to spawn Git process."),
+    }
+}
+
+/// `VcsDriverRegistry.resolve`, for its failure when `cwd` is no repository.
+pub async fn resolve_repository(vcs: &VcsDriverRegistry, cwd: &str) -> Result<(), Value> {
+    let input = VcsProjectConfigResolveInput {
+        cwd: cwd.to_string(),
+        requested_kind: None,
+    };
+    vcs.resolve(&input)
+        .await
+        .map(|_| ())
+        .map_err(|error| json!({ "_tag": error.tag(), "message": error.message() }))
+}
+
+/// `GitVcsDriver.listRemotes`.
+pub async fn list_remotes(processes: &VcsProcess, cwd: String) -> Result<Value, Value> {
+    let output = processes
+        .run(SourceControlProcessInput {
+            operation: "GitVcsDriver.listRemotes".to_string(),
+            command: "git".to_string(),
+            args: strings(&["remote", "-v"]),
+            cwd: cwd.clone(),
+            spawn_cwd: None,
+            stdin: None,
+            on_stdout_chunk: None,
+            env: None,
+            allow_non_zero_exit: Some(true),
+            timeout_ms: Some(5_000),
+            max_output_bytes: Some(64 * 1024),
+            output_mode: None,
+            append_truncation_marker: None,
+            classify_failure: None,
+            concurrency: None,
+            not_found_detail: None,
+        })
+        .await?;
+    if output.exit_code != json!(0) {
+        let stderr = js_trim(&output.stderr);
+        return Err(json!({
+            "_tag": "VcsProcessExitError",
+            "operation": "GitVcsDriver.listRemotes",
+            "command": "git remote -v",
+            "cwd": cwd,
+            "exitCode": output.exit_code,
+            "detail": if stderr.is_empty() { "git remote -v failed" } else { stderr },
+        }));
+    }
+    let remotes: Vec<Value> = parse_remotes(&output.stdout)
+        .into_iter()
+        .filter_map(|(name, url, push_url)| {
+            let push_url = match push_url {
+                Some(value) => json!({ "_tag": "Some", "value": value }),
+                None => json!({ "_tag": "None" }),
+            };
+            let is_primary = name == "origin";
+            url.map(|url| {
+                json!({ "name": name, "url": url, "pushUrl": push_url, "isPrimary": is_primary })
+            })
+        })
+        .collect();
+    Ok(json!({
+        "remotes": remotes,
+        "freshness": {
+            "source": "live-local",
+            "observedAt": jiff::Timestamp::now().to_string(),
+            "expiresAt": { "_tag": "None" },
+        },
+    }))
+}
+
+impl HostGit {
+    pub fn new(git: String, definitions: Arc<SourceControlDefinitionRegistry>) -> Self {
+        Self {
+            git,
+            definitions,
+            config_locks: ConfigLocks::default(),
+        }
+    }
+
+    async fn run(&self, run: GitRun<'_>) -> Result<GitResult, Value> {
+        execute_git(&self.git, &run)
+            .await
+            .map_err(|cause| failure(cause, run.operation, run.cwd, &run.args))
+    }
+
+    /// `runGitStdout`.
+    async fn stdout(
+        &self,
+        operation: &str,
+        cwd: &str,
+        args: &[&str],
+        allow_non_zero_exit: bool,
+    ) -> Result<String, Value> {
+        let mut run = GitRun::new(operation, cwd, strings(args));
+        run.allow_non_zero_exit = allow_non_zero_exit;
+        Ok(self.run(run).await?.stdout)
+    }
+
+    /// `executeGitWithStableDiagnostics`, retried while another Git process holds the config.
+    async fn write(&self, operation: &str, cwd: &str, args: Vec<String>) -> Result<(), Value> {
+        let outcome = retry_while_config_locked(|| {
+            let mut run = GitRun::new(operation, cwd, args.clone());
+            run.env = vec![("LANGUAGE".to_string(), "C".to_string())];
+            async move { execute_git(&self.git, &run).await }
+        })
+        .await;
+        outcome
+            .map(|_| ())
+            .map_err(|cause| failure(cause, operation, cwd, &args))
+    }
+
+    /// `withSharedConfigLock`: no lock where the repository cannot be resolved.
+    async fn lock_shared_config(&self, cwd: &str) -> Option<OwnedMutexGuard<()>> {
+        let common_dir = self
+            .stdout(
+                "GitVcsDriver.resolveRepositoryPaths",
+                cwd,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                false,
+            )
+            .await
+            .ok()?;
+        let lock = Arc::clone(
+            self.config_locks
+                .locks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(js_trim(&common_dir).to_string())
+                .or_default(),
+        );
+        Some(lock.lock_owned().await)
+    }
+
+    pub async fn execute(
+        &self,
+        operation: &str,
+        cwd: &str,
+        args: Vec<String>,
+        max_output_bytes: Option<usize>,
+        append_truncation_marker: bool,
+    ) -> Result<SourceControlGitOutput, Value> {
+        let mut run = GitRun::new(operation, cwd, args);
+        if let Some(max_output) = max_output_bytes {
+            run.max_output = max_output;
+        }
+        run.append_truncation_marker = append_truncation_marker;
+        let result = self.run(run).await?;
+        Ok(SourceControlGitOutput {
+            exit_code: json!(result.exit_code),
+            stdout: result.stdout,
+            stderr: result.stderr,
+            stdout_truncated: result.stdout_truncated,
+            stderr_truncated: result.stderr_truncated,
+        })
+    }
+
+    pub async fn resolve_commit(&self, cwd: &str, revision: &str) -> Result<String, Value> {
+        let commit = format!("{revision}^{{commit}}");
+        let stdout = self
+            .stdout(
+                "GitVcsDriver.resolveCommit",
+                cwd,
+                &["rev-parse", "--verify", &commit],
+                false,
+            )
+            .await?;
+        Ok(js_trim(&stdout).to_string())
+    }
+
+    pub async fn read_config_value(&self, cwd: &str, key: &str) -> Result<Option<String>, Value> {
+        let stdout = self
+            .stdout(
+                "GitVcsDriver.readConfigValue",
+                cwd,
+                &["config", "--get", key],
+                true,
+            )
+            .await?;
+        let value = stdout.trim_matches(|c: char| c.is_ascii_whitespace());
+        Ok((!value.is_empty()).then(|| value.to_string()))
+    }
+
+    pub async fn resolve_primary_remote_name(&self, cwd: &str) -> Result<String, Value> {
+        let stdout = self
+            .stdout("GitVcsDriver.listRemoteNames", cwd, &["remote"], false)
+            .await?;
+        let names = trimmed_lines(&stdout);
+        if names.iter().any(|name| name == "origin") {
+            return Ok("origin".to_string());
+        }
+        names.into_iter().next().ok_or_else(|| {
+            context_error(
+                "GitVcsDriver.resolvePrimaryRemoteName",
+                cwd,
+                &strings(&["remote"]),
+                "No git remote is configured for this repository.",
+            )
+        })
+    }
+
+    async fn remote_urls(&self, cwd: &str) -> Result<Vec<(String, String)>, Value> {
+        let stdout = self
+            .stdout(
+                "GitVcsDriver.ensureRemote.listRemoteUrls",
+                cwd,
+                &["remote", "-v"],
+                false,
+            )
+            .await?;
+        Ok(fetch_urls(&stdout))
+    }
+
+    pub async fn ensure_remote(
+        &self,
+        cwd: &str,
+        preferred_name: &str,
+        url: &str,
+    ) -> Result<String, Value> {
+        let preferred = sanitize_remote_name(preferred_name);
+        let target = self.definitions.repository_key_from_remote(url);
+        let matching = |remotes: &[(String, String)]| {
+            remotes
+                .iter()
+                .find(|(_, remote)| self.definitions.repository_key_from_remote(remote) == target)
+                .map(|(name, _)| name.clone())
+        };
+        let remotes = self.remote_urls(cwd).await?;
+        if let Some(existing) = matching(&remotes) {
+            return Ok(existing);
+        }
+        let mut name = preferred.clone();
+        let mut suffix = 1;
+        while remotes.iter().any(|(taken, _)| *taken == name) {
+            name = format!("{preferred}-{suffix}");
+            suffix += 1;
+        }
+        let added = {
+            let _guard = self.lock_shared_config(cwd).await;
+            self.write(
+                "GitVcsDriver.ensureRemote.add",
+                cwd,
+                strings(&["remote", "add", "--", &name, url]),
+            )
+            .await
+        };
+        match added {
+            Ok(()) => Ok(name),
+            // A parallel launch for the same fork may have added it since the listing above.
+            Err(error) => matching(&self.remote_urls(cwd).await?).ok_or(error),
+        }
+    }
+
+    pub async fn list_local_branch_names(&self, cwd: &str) -> Result<Vec<String>, Value> {
+        let stdout = self
+            .stdout(
+                "GitVcsDriver.listLocalBranchNames",
+                cwd,
+                &[
+                    "branch",
+                    "--list",
+                    "--no-column",
+                    "--format=%(refname:lstrip=2)",
+                ],
+                false,
+            )
+            .await?;
+        Ok(trimmed_lines(&stdout))
+    }
+
+    pub async fn create_branch(
+        &self,
+        cwd: &str,
+        branch: &str,
+        start_point: &str,
+    ) -> Result<(), Value> {
+        crate::git_branch_run::create_branch(&self.git, cwd, branch, start_point)
+            .await
+            .map_err(|cause| failure(cause, "GitVcsDriver.createBranch", cwd, &[]))
+    }
+
+    pub async fn fetch_remote_branch(
+        &self,
+        input: &SourceControlGitRemoteBranch,
+        local_branch: &str,
+    ) -> Result<(), Value> {
+        let cwd = input.cwd.as_str();
+        let refspec = format!(
+            "+refs/heads/{branch}:refs/remotes/{remote}/{branch}",
+            branch = input.remote_branch,
+            remote = input.remote_name,
+        );
+        self.run(GitRun::new(
+            "GitVcsDriver.fetchRemoteBranch.fetch",
+            cwd,
+            strings(&[
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--",
+                &input.remote_name,
+                &refspec,
+            ]),
+        ))
+        .await?;
+        let local_ref = format!("refs/heads/{local_branch}");
+        let mut exists = GitRun::new(
+            "GitVcsDriver.branchExists",
+            cwd,
+            strings(&["show-ref", "--verify", "--quiet", &local_ref]),
+        );
+        exists.allow_non_zero_exit = true;
+        exists.timeout = Some(PROBE_TIMEOUT);
+        let target = format!("{}/{}", input.remote_name, input.remote_branch);
+        const OPERATION: &str = "GitVcsDriver.fetchRemoteBranch.materialize";
+        if self.run(exists).await?.exit_code != Some(0) {
+            return crate::git_branch_run::create_branch_at(
+                &self.git,
+                OPERATION,
+                cwd,
+                local_branch,
+                &target,
+                "git branch create failed",
+            )
+            .await
+            .map_err(|cause| failure(cause, OPERATION, cwd, &[]));
+        }
+        let _guard = self.lock_shared_config(cwd).await;
+        self.run(GitRun::new(
+            OPERATION,
+            cwd,
+            strings(&["branch", "--force", "--", local_branch, &target]),
+        ))
+        .await
+        .map(|_| ())
+    }
+
+    pub async fn fetch_remote_tracking_branch(
+        &self,
+        input: &SourceControlGitRemoteBranch,
+    ) -> Result<(), Value> {
+        const OPERATION: &str = "GitVcsDriver.fetchRemoteTrackingBranch";
+        let refspec = format!(
+            "+refs/heads/{branch}:refs/remotes/{remote}/{branch}",
+            branch = input.remote_branch,
+            remote = input.remote_name,
+        );
+        let args = strings(&[
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--",
+            &input.remote_name,
+            &refspec,
+        ]);
+        let mut run = GitRun::new(OPERATION, &input.cwd, args.clone());
+        run.env = vec![("LANGUAGE".to_string(), "C".to_string())];
+        run.timeout = Some(FETCH_REMOTE_TIMEOUT);
+        run.allow_non_zero_exit = true;
+        let result = self.run(run).await?;
+        if result.exit_code == Some(0) {
+            return Ok(());
+        }
+        Err(exit_error(
+            OPERATION,
+            &input.cwd,
+            &args,
+            result.exit_code,
+            &result.stdout,
+            &result.stderr,
+            fetch_failure_detail(&result.stderr),
+        ))
+    }
+
+    pub async fn set_branch_upstream(
+        &self,
+        input: &SourceControlGitRemoteBranch,
+        branch: &str,
+    ) -> Result<(), Value> {
+        const OPERATION: &str = "GitVcsDriver.setBranchUpstream";
+        let cwd = input.cwd.as_str();
+        let upstream = format!("refs/remotes/{}/{}", input.remote_name, input.remote_branch);
+        let args = strings(&["branch", "--set-upstream-to", &upstream, "--", branch]);
+        // Both writes of a missing fetch mapping stay under one lock across sibling worktrees.
+        let _guard = self.lock_shared_config(cwd).await;
+        let mut probe = GitRun::new(OPERATION, cwd, args.clone());
+        probe.env = vec![("LANGUAGE".to_string(), "C".to_string())];
+        probe.allow_non_zero_exit = true;
+        let result = self.run(probe).await?;
+        if result.exit_code == Some(0) {
+            return Ok(());
+        }
+        // Git wants a fetch mapping even when the tracking ref exists. It is a glob because an
+        // exact source fails every later fetch once the branch is deleted.
+        if NOT_A_BRANCH
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(&result.stderr))
+        {
+            let key = format!("remote.{}.fetch", input.remote_name);
+            let mapping = format!(
+                "+refs/heads/{branch}*:refs/remotes/{remote}/{branch}*",
+                branch = input.remote_branch,
+                remote = input.remote_name,
+            );
+            self.write(
+                "GitVcsDriver.setBranchUpstream.addFetchMapping",
+                cwd,
+                strings(&["config", "--add", &key, &mapping]),
+            )
+            .await?;
+        }
+        self.write(OPERATION, cwd, args).await
+    }
+
+    pub async fn write_config_value(&self, cwd: &str, key: &str, value: &str) -> Result<(), Value> {
+        let _guard = self.lock_shared_config(cwd).await;
+        self.write(
+            "GitVcsDriver.writeConfigValue",
+            cwd,
+            strings(&["config", key, value]),
+        )
+        .await
+    }
+
+    pub async fn switch_ref(&self, input: &Value) -> Result<Value, Value> {
+        const OPERATION: &str = "GitVcsDriver.switchRef";
+        let (Some(cwd), Some(ref_name)) = (input["cwd"].as_str(), input["refName"].as_str()) else {
+            return Err(plain_error(
+                OPERATION,
+                "git",
+                "",
+                "A ref to switch to is required.",
+            ));
+        };
+        if is_option_like_ref_name(ref_name) {
+            return Err(option_like_ref_error(OPERATION, cwd));
+        }
+        let lock = RepositoryLock { host: self, cwd };
+        crate::git_switch_ref_run::switch_ref_locked(&self.git, cwd, ref_name, &lock, false)
+            .await
+            .map_err(|cause| failure(cause, OPERATION, cwd, &[]))
+    }
+}

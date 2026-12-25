@@ -1,11 +1,14 @@
 //! Port of `packages/source-control-github/src/server/GitHubAppSignIn.ts`.
 //!
 //! `layer` is `GitHubAppSignIn::make`. HTTP, clock and sleep are passed in.
+//! `through_node` leaves the refresh to the Node server, as ortresd must.
 #![allow(dead_code)]
 
 use super::server_git_hub_rest::{self, HttpRequest};
+use crate::node_calls::{NodeCallError, NodeCalls};
 use futures::TryStreamExt;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -23,6 +26,8 @@ pub const CLIENT_ID_VARIABLE: &str = "ORTRES_GITHUB_APP_CLIENT_ID";
 
 const KIND: &str = "github";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long Node gets for one token, which may mean a refresh and a save.
+pub const NODE_TIMEOUT: Duration = Duration::from_secs(35);
 /// Refresh ahead of expiry so a token never lapses between the check and a long request.
 const REFRESH_MARGIN_MS: f64 = 5.0 * 60.0 * 1_000.0;
 /// `GitHubClient.APP_SIGN_IN`.
@@ -288,6 +293,73 @@ fn is_fresh(session: &GitHubAppSession, now: f64) -> bool {
         .is_none_or(|expires_at| now < expires_at - REFRESH_MARGIN_MS)
 }
 
+fn usable_token(session: &GitHubAppSession, refused: bool, now: f64) -> Option<String> {
+    (!refused
+        && session
+            .access_token_expires_at
+            .is_none_or(|expires_at| now < expires_at))
+    .then(|| session.access_token.clone())
+}
+
+type Token = Result<Option<String>, GitHubAppSessionError>;
+type Flight = Arc<tokio::sync::OnceCell<Token>>;
+
+struct ThroughNode {
+    calls: Arc<NodeCalls>,
+    timeout: Duration,
+    /// Requests in the air by host and refused token, which later callers join.
+    flights: Mutex<HashMap<(String, Option<String>), Flight>>,
+}
+
+impl ThroughNode {
+    async fn token(&self, host: &str, rejected: Option<String>) -> Token {
+        let key = (host.to_string(), rejected);
+        let flight = Arc::clone(lock(&self.flights).entry(key.clone()).or_default());
+        let token = flight
+            .get_or_init(|| self.ask(host, key.1.as_deref()))
+            .await
+            .clone();
+        let mut flights = lock(&self.flights);
+        if flights
+            .get(&key)
+            .is_some_and(|current| Arc::ptr_eq(current, &flight))
+        {
+            flights.remove(&key);
+        }
+        token
+    }
+
+    /// A failure is never "not signed in". Its cause quotes nothing Node sent.
+    async fn ask(&self, host: &str, rejected: Option<&str>) -> Token {
+        let failed = |cause: &str| GitHubAppSessionError {
+            host: host.to_string(),
+            cause: cause.to_string(),
+        };
+        let mut payload = json!({ "host": host });
+        if let Some(rejected) = rejected {
+            payload["rejected"] = json!(rejected);
+        }
+        let answer = self
+            .calls
+            .call("githubAppToken", payload, self.timeout)
+            .await
+            .map_err(|error| {
+                failed(match error {
+                    NodeCallError::NotConnected => "the Node server is not connected",
+                    NodeCallError::Busy => "the Node server is busy",
+                    NodeCallError::Disconnected => "the Node server disconnected",
+                    NodeCallError::TimedOut => "the Node server did not answer in time",
+                    NodeCallError::Failed(_) => "the Node server could not read the sign-in",
+                })
+            })?;
+        match answer.get("token") {
+            Some(Value::Null) => Ok(None),
+            Some(Value::String(token)) if !token.is_empty() => Ok(Some(token.clone())),
+            _ => Err(failed("the Node server's answer did not decode")),
+        }
+    }
+}
+
 struct Make {
     dependencies: Dependencies,
     client_id: String,
@@ -531,6 +603,7 @@ impl Make {
 
 pub struct GitHubAppSignIn {
     make: Arc<Make>,
+    node: Option<ThroughNode>,
 }
 
 impl Drop for GitHubAppSignIn {
@@ -562,6 +635,42 @@ impl GitHubAppSignIn {
                 refused: Mutex::default(),
                 pending: Mutex::default(),
             }),
+            node: None,
+        }
+    }
+
+    /// Leaves every refresh, and so every write of a session, to the Node server: a refresh
+    /// retires the old refresh token, so a second process doing it would sign the user out.
+    pub fn through_node(mut self, calls: Arc<NodeCalls>, timeout: Duration) -> Self {
+        self.node = Some(ThroughNode {
+            calls,
+            timeout,
+            flights: Mutex::default(),
+        });
+        self
+    }
+
+    /// `token` where Node refreshes: the saved token while it is good, else Node's answer.
+    async fn token_through(&self, node: &ThroughNode, host: &str) -> Token {
+        let make = &self.make;
+        let saved = match make.dependencies.settings.get().await {
+            // Node reads the same file, so it can still say.
+            Err(_) => return node.token(host, None).await,
+            Ok(settings) => read_settings(&settings).sign_ins.remove(host),
+        };
+        let Some(session) = saved.as_deref().and_then(decode_session) else {
+            return Ok(None);
+        };
+        let now = (make.dependencies.now)();
+        let refused = lock(&make.refused).contains(&session.access_token);
+        if is_fresh(&session, now) && !refused {
+            return Ok(Some(session.access_token));
+        }
+        let usable = usable_token(&session, refused, now);
+        let rejected = refused.then_some(session.access_token);
+        match node.token(host, rejected).await {
+            Err(error) => usable.map(Some).ok_or(error),
+            answer => answer,
         }
     }
 
@@ -570,12 +679,27 @@ impl GitHubAppSignIn {
         !self.make.client_id.is_empty()
     }
 
+    /// Changes whenever the saved sign-in for `host` does, including by Node's hand. A hash,
+    /// since the value holds tokens.
+    pub async fn saved_sign_in_fingerprint(&self, raw_host: &str) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.make
+            .read_sign_ins()
+            .await
+            .get(&normalized(raw_host))
+            .hash(&mut hasher);
+        hasher.finish()
+    }
+
     /// The signed-in access token for `host`, refreshed when due; none when not signed in.
     pub async fn token(&self, raw_host: &str) -> Result<Option<String>, GitHubAppSessionError> {
         let make = &self.make;
         let host = normalized(raw_host);
         if !make.is_app_host(&host) {
             return Ok(None);
+        }
+        if let Some(node) = &self.node {
+            return self.token_through(node, &host).await;
         }
         let Some(session) = make.read_session(&host).await else {
             return Ok(None);
@@ -595,11 +719,7 @@ impl GitHubAppSignIn {
         if is_fresh(&current, now) && !refused {
             return Ok(Some(current.access_token));
         }
-        let usable = (!refused
-            && current
-                .access_token_expires_at
-                .is_none_or(|expires_at| now < expires_at))
-        .then(|| current.access_token.clone());
+        let usable = usable_token(&current, refused, now);
         // A refresh ahead of expiry that fails leaves the still-valid token in use.
         match make.refresh(&host, current).await {
             Err(error) => usable.map(Some).ok_or(error),
@@ -763,6 +883,9 @@ mod request_tests;
 mod tests {
 
     use super::*;
+    use crate::vcs_branch::ChunkStream;
+    use futures::{FutureExt, StreamExt};
+    use ortres_protocol::Exit;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     pub(super) const HOUR: f64 = 3_600_000.0;
@@ -902,6 +1025,190 @@ mod tests {
             "refresh_token": "ghr_refreshed",
             "refresh_token_expires_in": 15_897_600,
         })
+    }
+
+    const NODE_WAIT: Duration = Duration::from_secs(30);
+
+    struct ThroughNodeHarness {
+        sign_in: GitHubAppSignIn,
+        calls: Arc<NodeCalls>,
+        settings: Arc<FakeSettings>,
+        github: Sent,
+    }
+
+    fn through_node(sign_ins: Option<String>, timeout: Duration) -> ThroughNodeHarness {
+        let options = Options {
+            sign_ins,
+            ..Options::default()
+        };
+        let Harness {
+            sign_in,
+            settings,
+            requests,
+        } = harness(options, |_| (500, json!({})));
+        let calls = Arc::new(NodeCalls::default());
+        ThroughNodeHarness {
+            sign_in: sign_in.through_node(calls.clone(), timeout),
+            calls,
+            settings,
+            github: requests,
+        }
+    }
+
+    /// Reads one request for Node and answers it with `exit`; the request's tag and payload.
+    async fn serve(requests: &mut ChunkStream, calls: &NodeCalls, exit: Exit) -> Value {
+        let mut batch = requests.next().await.unwrap().unwrap();
+        let request = batch.remove(0);
+        calls.answer(request["id"].as_u64().unwrap(), exit);
+        json!([request["tag"], request["payload"]])
+    }
+
+    fn assert_holds_no_token(error: &GitHubAppSessionError) {
+        let text = format!("{error:?} {}", error.message());
+        assert!(!text.contains("ghu_") && !text.contains("ghr_"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn node_refreshes_an_expired_token() {
+        let node = through_node(Some(session(0.0)), NODE_WAIT);
+        let mut requests = node.calls.subscribe();
+        let answer = Exit::Success(json!({ "token": "ghu_next" }));
+        let (token, request) = tokio::join!(
+            node.sign_in.token(" GitHub.com "),
+            serve(&mut requests, &node.calls, answer),
+        );
+        assert_eq!(token.unwrap().as_deref(), Some("ghu_next"));
+        assert_eq!(request, json!(["githubAppToken", { "host": "github.com" }]));
+        assert!(lock(&node.github).is_empty());
+    }
+
+    #[tokio::test]
+    async fn node_is_not_asked_when_the_saved_settings_answer() {
+        // Nothing subscribed, so any call would fail.
+        let signed_out = through_node(None, NODE_WAIT);
+        assert_eq!(signed_out.sign_in.token("github.com").await, Ok(None));
+        assert_eq!(signed_out.sign_in.token("ghe.example.com").await, Ok(None));
+        let fresh = through_node(Some(session(8.0 * HOUR)), NODE_WAIT);
+        assert_eq!(
+            fresh.sign_in.token("github.com").await,
+            Ok(Some("ghu_current".to_string()))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_is_named_to_node() {
+        let node = through_node(Some(session(8.0 * HOUR)), NODE_WAIT);
+        let saved = lock(&node.settings.value).clone();
+        let mut requests = node.calls.subscribe();
+        node.sign_in.invalidate("github.com", "ghu_current").await;
+        let answer = Exit::Success(json!({ "token": "ghu_next" }));
+        let (token, request) = tokio::join!(
+            node.sign_in.token("github.com"),
+            serve(&mut requests, &node.calls, answer),
+        );
+        assert_eq!(token.unwrap().as_deref(), Some("ghu_next"));
+        assert_eq!(
+            request,
+            json!(["githubAppToken", { "host": "github.com", "rejected": "ghu_current" }])
+        );
+        assert_eq!(*lock(&node.settings.value), saved);
+    }
+
+    #[tokio::test]
+    async fn a_failed_node_call_is_an_error_and_never_signed_out() {
+        let answers = [
+            Exit::die("Could not read the GitHub app sign-in"),
+            Exit::die("ghr_current"),
+            Exit::Success(Value::Null),
+            Exit::Success(json!({})),
+            Exit::Success(json!({ "token": "" })),
+            Exit::Success(json!({ "token": 7 })),
+        ];
+        let node = through_node(Some(session(0.0)), NODE_WAIT);
+        let not_connected = node.sign_in.token("github.com").await.unwrap_err();
+        assert_eq!(not_connected.cause, "the Node server is not connected");
+        assert_holds_no_token(&not_connected);
+        let mut requests = node.calls.subscribe();
+        for answer in answers {
+            let (token, _) = tokio::join!(
+                node.sign_in.token("github.com"),
+                serve(&mut requests, &node.calls, answer),
+            );
+            assert_holds_no_token(&token.unwrap_err());
+        }
+        let (token, ()) = tokio::join!(node.sign_in.token("github.com"), async {
+            drop(requests);
+        });
+        assert_holds_no_token(&token.unwrap_err());
+
+        let silent = through_node(Some(session(0.0)), Duration::from_millis(10));
+        let _requests = silent.calls.subscribe();
+        let timed_out = silent.sign_in.token("github.com").await.unwrap_err();
+        assert_eq!(timed_out.cause, "the Node server did not answer in time");
+        assert_holds_no_token(&timed_out);
+    }
+
+    #[tokio::test]
+    async fn a_still_valid_token_outlasts_a_failed_call_unless_it_was_refused() {
+        let node = through_node(Some(session(60_000.0)), NODE_WAIT);
+        assert_eq!(
+            node.sign_in.token("github.com").await,
+            Ok(Some("ghu_current".to_string()))
+        );
+        node.sign_in.invalidate("github.com", "ghu_current").await;
+        assert_holds_no_token(&node.sign_in.token("github.com").await.unwrap_err());
+    }
+
+    #[tokio::test]
+    async fn concurrent_callers_share_one_call() {
+        let node = through_node(Some(session(0.0)), NODE_WAIT);
+        let mut requests = node.calls.subscribe();
+        let failure = Exit::die("no");
+        let (first, second, third, _) = tokio::join!(
+            node.sign_in.token("github.com"),
+            node.sign_in.token("github.com"),
+            node.sign_in.token("github.com"),
+            serve(&mut requests, &node.calls, failure),
+        );
+        assert!(first.is_err());
+        assert_eq!(first, second);
+        assert_eq!(first, third);
+        assert!(requests.next().now_or_never().is_none());
+        // The shared failure is not kept: the next caller asks again.
+        let answer = Exit::Success(json!({ "token": null }));
+        let (token, _) = tokio::join!(
+            node.sign_in.token("github.com"),
+            serve(&mut requests, &node.calls, answer),
+        );
+        assert_eq!(token, Ok(None));
+    }
+
+    struct UnreadableSettings;
+
+    impl HostSettings for UnreadableSettings {
+        fn get(&self) -> BoxFuture<'_, Result<Value, Value>> {
+            Box::pin(async { Err(json!({ "_tag": "ServerSettingsError" })) })
+        }
+        fn get_with_secrets(&self, _kind: String) -> BoxFuture<'_, Result<Value, Value>> {
+            self.get()
+        }
+        fn update(&self, _patch: Value) -> BoxFuture<'_, Result<Value, Value>> {
+            self.get()
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_that_cannot_be_read_are_left_to_node() {
+        let calls = Arc::new(NodeCalls::default());
+        let sign_in = GitHubAppSignIn::make(Dependencies {
+            settings: Arc::new(UnreadableSettings),
+            http_client: Arc::new(|_| Box::pin(async { Err("unused".to_string()) })),
+            client_id: Some("Iv-test-client".to_string()),
+            now: Arc::new(|| 0.0),
+            sleep: Arc::new(|_| Box::pin(async {})),
+        })
+        .through_node(calls.clone(), NODE_WAIT);
+        assert!(sign_in.token("github.com").await.is_err());
     }
 
     #[tokio::test]

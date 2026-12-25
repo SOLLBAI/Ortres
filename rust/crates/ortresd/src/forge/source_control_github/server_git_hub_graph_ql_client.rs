@@ -338,7 +338,9 @@ fn is_status_ok(status: u16) -> bool {
 
 /// GraphQL requires errors when data is null or missing. A non-2xx result never succeeds: without
 /// errors it is a transport error carrying the HTTP metadata.
-fn decode_strict<A: DeserializeOwned>(result: ExecutionResult) -> Result<A, GraphQlErrorReason> {
+pub(crate) fn decode_strict<A: DeserializeOwned>(
+    result: ExecutionResult,
+) -> Result<A, GraphQlErrorReason> {
     let ExecutionResult {
         data,
         errors,
@@ -380,7 +382,7 @@ pub fn batch_key(context: &GitHubRequestContext) -> String {
     json!([fingerprint, context.credential_scope]).to_string()
 }
 
-fn from_client_error(
+pub(crate) fn from_client_error(
     target: &GitHubGraphQlTarget,
     error: GraphQlClientError,
 ) -> GitHubGraphQlError {

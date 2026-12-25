@@ -2,8 +2,8 @@
 
 //! Port of `packages/source-control-core/src/server/driver.ts`.
 //!
-//! An instance holds its services as trait objects. The contract sign-in shapes and the media
-//! response are not typed here yet, so those callbacks carry `serde_json::Value`.
+//! An instance holds its services as trait objects. The contract sign-in shapes are not typed here
+//! yet, so those callbacks carry `serde_json::Value`.
 
 use std::any::Any;
 use std::future::Future;
@@ -14,11 +14,15 @@ use serde_json::Value;
 
 use crate::forge::source_control_core::server_discovery::SourceControlProviderDiscoverySpec;
 use crate::forge::source_control_core::shared_definition::SourceControlDefinition;
+use crate::forge::source_control_github::server_git_hub_rest::HttpResponse;
 use crate::server_issue_tracker::IssueTrackerApi;
 use crate::server_source_control_host::SourceControlHost;
 use crate::server_source_control_provider::SourceControlProvider;
 
 type BoxFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'static>>;
+
+/// A sign-in step; it fails with the encoded `SourceControlSignInError` (or a defect's value).
+pub type SignInFuture<T> = Pin<Box<dyn Future<Output = Result<T, Value>> + Send + 'static>>;
 
 /// What `SourceControlDriver::make` answers; it cannot fail.
 pub type MakeInstance = Pin<Box<dyn Future<Output = SourceControlDriverInstance> + Send + 'static>>;
@@ -41,17 +45,17 @@ pub struct SourceControlMediaRequest {
 #[derive(Clone)]
 pub struct SourceControlSignIn {
     /// Replaces any sign-in already pending for `host`; resolves with the prompt.
-    pub start: Arc<dyn Fn(String) -> BoxFuture<Value> + Send + Sync>,
+    pub start: Arc<dyn Fn(String) -> SignInFuture<Value> + Send + Sync>,
     /// The outcome of the latest sign-in for `host`, waiting for it if pending.
-    pub wait: Arc<dyn Fn(String) -> BoxFuture<Value> + Send + Sync>,
+    pub wait: Arc<dyn Fn(String) -> SignInFuture<Value> + Send + Sync>,
     /// Ends the sign-in pending for `host`; its `wait` fails as cancelled.
-    pub cancel: Arc<dyn Fn(String) -> BoxFuture<()> + Send + Sync>,
+    pub cancel: Arc<dyn Fn(String) -> SignInFuture<()> + Send + Sync>,
     /// Drops the saved sign-in session for `host`.
-    pub sign_out: Arc<dyn Fn(String) -> BoxFuture<()> + Send + Sync>,
+    pub sign_out: Arc<dyn Fn(String) -> SignInFuture<()> + Send + Sync>,
     /// Whether the sign-in reaches `owner/name`, as `SourceControlAppAccess["status"]`.
-    pub access: Arc<dyn Fn(String, String) -> BoxFuture<Value> + Send + Sync>,
+    pub access: Arc<dyn Fn(String, String) -> SignInFuture<Value> + Send + Sync>,
     /// Repositories the sign-in's app installation can reach.
-    pub repositories: Option<Arc<dyn Fn(String) -> BoxFuture<Value> + Send + Sync>>,
+    pub repositories: Option<Arc<dyn Fn(String) -> SignInFuture<Value> + Send + Sync>>,
 }
 
 /// `SourceControlDriverInstance`: everything a running source-control driver exposes.
@@ -65,8 +69,9 @@ pub struct SourceControlDriverInstance {
     pub issues: Option<Arc<dyn IssueTrackerApi>>,
     /// Fetches media the definition's `mediaUrl` claimed; `None` when the fetch went nowhere a
     /// response could come from.
-    pub fetch_media:
-        Option<Arc<dyn Fn(SourceControlMediaRequest) -> BoxFuture<Value> + Send + Sync>>,
+    pub fetch_media: Option<
+        Arc<dyn Fn(SourceControlMediaRequest) -> BoxFuture<Option<HttpResponse>> + Send + Sync>,
+    >,
     pub sign_in: Option<SourceControlSignIn>,
     /// Whether the server's account on `host` starred `repository` (`owner/name`).
     pub is_repository_starred: Option<Arc<dyn Fn(String, String) -> BoxFuture<bool> + Send + Sync>>,

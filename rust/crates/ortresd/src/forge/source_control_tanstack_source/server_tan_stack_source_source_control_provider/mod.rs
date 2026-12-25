@@ -3,9 +3,10 @@
 #![allow(clippy::result_large_err)]
 
 //! Port of `packages/source-control-tanstack-source/src/server/TanStackSourceSourceControlProvider.ts`,
-//! lines 1-466 (part 1): `makeDiscovery`, and `make` up to `createChangeRequest`. The rest of
-//! `SourceControlProvider` is part 2, so the operations here are inherent methods and part 2
-//! implements the trait. The span annotations are not ported.
+//! lines 1-466: `makeDiscovery`, and `make` up to `createChangeRequest`. `target` holds the rest
+//! and implements `SourceControlProvider` over both. The span annotations are not ported.
+
+mod target;
 
 use std::collections::HashMap;
 use std::sync::Arc;

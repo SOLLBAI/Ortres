@@ -1,3 +1,15 @@
+mod source_control {
+    pub mod built_in_drivers;
+    pub mod server_source_control_host;
+    pub mod source_control_discovery;
+    pub mod source_control_host_secrets;
+    pub mod source_control_provider_registry;
+    pub mod source_control_repository_service;
+    pub mod source_control_services;
+    pub mod source_control_sign_in;
+    pub mod test_drivers;
+    pub mod test_host;
+}
 mod diagnostics {
     pub mod process_diagnostics;
     pub mod process_resource_monitor;
@@ -153,6 +165,7 @@ mod forge {
         pub mod server_azure_dev_ops_pull_request_json;
         pub mod server_azure_dev_ops_pull_requests;
         pub mod server_azure_dev_ops_source_control_provider;
+        pub mod server_driver;
         pub mod shared_definition;
         pub mod shared_icon;
     }
@@ -160,8 +173,10 @@ mod forge {
         pub mod server_bitbucket_api;
         pub mod server_bitbucket_pull_request_api;
         pub mod server_bitbucket_pull_request_json;
+        pub mod server_bitbucket_pull_request_provider;
         pub mod server_bitbucket_pull_requests;
         pub mod server_bitbucket_source_control_provider;
+        pub mod server_driver;
         pub mod shared_definition;
         pub mod shared_icon;
     }
@@ -179,6 +194,7 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod source_control_tanstack_source {
+        pub mod server_driver;
         pub mod server_tan_stack_source_api;
         pub mod server_tan_stack_source_credentials;
         pub mod server_tan_stack_source_events;
@@ -193,6 +209,7 @@ mod forge {
         pub mod shared_icon;
     }
     pub mod source_control_github {
+        pub mod server_driver;
         pub mod server_git_hub_app_access;
         pub mod server_git_hub_app_sign_in;
         #[path = "server_git_hub_change_request_template.rs"]
@@ -207,6 +224,7 @@ mod forge {
         pub mod server_git_hub_issue_tracker;
         pub mod server_git_hub_media_fetch;
         pub mod server_git_hub_pull_request_events;
+        pub mod server_git_hub_pull_request_provider;
         pub mod server_git_hub_pull_requests;
         #[path = "server_git_hub_quota.rs"]
         pub mod server_git_hub_quota;
@@ -214,6 +232,7 @@ mod forge {
         pub mod server_git_hub_request_policy;
         pub mod server_git_hub_rest;
         pub mod server_git_hub_source_control_provider;
+        pub mod server_github_stack_actions;
         pub mod server_github_stack_rebase;
         pub mod shared_definition;
         pub mod shared_icon;
@@ -227,6 +246,7 @@ mod forge {
         pub mod shared_issue_url;
     }
     pub mod source_control_gitlab {
+        pub mod server_driver;
         pub mod server_git_lab_auth_status;
         #[path = "server_git_lab_cli/mod.rs"]
         pub mod server_git_lab_cli;
@@ -376,6 +396,8 @@ mod spawn_worker;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
+    pub mod project_clone_git;
+    pub mod project_clone_rpc;
     #[path = "project_clone_tracker.rs"]
     pub mod project_clone_tracker;
     pub mod project_enrichment_service;
@@ -486,10 +508,32 @@ mod provider {
 }
 mod proxy;
 mod pull_request {
+    pub mod pull_request_change_breakdown;
+    pub mod pull_request_provider_registry;
+    pub mod pull_request_read_cache;
     #[path = "pull_request_review_guide_normalize.rs"]
     pub mod pull_request_review_guide_normalize;
     #[path = "pull_request_review_position.rs"]
     pub mod pull_request_review_position;
+    pub mod pull_request_sync_key;
+    pub mod pull_request_service {
+        pub mod caller_context;
+        pub mod detail_cache;
+        pub mod effect_cache;
+        pub mod filter_options_limit;
+        pub mod preview_uncached;
+        pub mod provider_api;
+        pub mod pull_request_merge_event;
+        pub mod pull_request_rpc;
+        pub mod read_repository;
+        pub mod reference_key;
+        pub mod refresh_after_turn;
+        pub mod revalidate;
+        pub mod update_comment;
+        pub mod verdict_labels;
+    }
+    pub mod pull_request_review_guide_input;
+    pub mod pull_request_review_guide_service;
 }
 #[path = "pull_request/pull_request_viewed_files.rs"]
 mod pull_request_viewed_files;
@@ -618,9 +662,12 @@ mod turn_item;
 mod usage_aggregator;
 mod usage_antigravity;
 mod issue {
+    pub mod issue_rpc;
+    pub mod issue_service;
     pub mod issue_tracker_connections;
     pub mod issue_tracker_host_live;
     pub mod issue_tracker_registry;
+    pub mod issue_tracker_registry_live;
 }
 mod usage_claude;
 mod usage_codex;

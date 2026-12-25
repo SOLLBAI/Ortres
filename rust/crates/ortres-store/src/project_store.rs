@@ -1,16 +1,17 @@
 #![allow(dead_code)]
 
-//! `ProjectStoreV2.apply` (`apps/server/src/orchestration-v2/ProjectStore.ts`): the
-//! `projection_projects` row each project event leaves.
+//! `apps/server/src/orchestration-v2/ProjectStore.ts`: the `projection_projects` row each project
+//! event leaves, and the reads of those rows.
 
 use std::fmt;
 
 use ortres_shared::js_json;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::types::Value as Sql;
+use rusqlite::{Connection, Row, params, params_from_iter};
 use serde_json::{Value, json};
 
 use crate::project_event::{project_scripts, project_tracked_folders, stored_project_icon};
-use crate::turn_item_payload::{D, model_selection};
+use crate::turn_item_payload::{D, model_selection, trimmed};
 
 #[derive(Debug)]
 pub enum ProjectStoreCause {
@@ -100,79 +101,263 @@ fn rewritten(
     Ok(hidden.show(js_json::stringify(&value)?))
 }
 
+/// `Schema.BooleanFromBit`.
+fn bit(column: &'static str, stored: i64) -> Result<bool, ProjectStoreCause> {
+    match stored {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(ProjectStoreCause::StoredColumn(column)),
+    }
+}
+
+fn read_db_row(row: &Row<'_>) -> Result<ProjectDbRow, ProjectStoreCause> {
+    let project_id: String = row.get(0)?;
+    let project_id = trimmed(&json!(project_id))
+        .ok()
+        .and_then(|id| id.as_str().map(str::to_owned))
+        .ok_or(ProjectStoreCause::StoredColumn("project_id"))?;
+    let default_thread_env_mode: Option<String> = row.get(5)?;
+    if !matches!(
+        default_thread_env_mode.as_deref(),
+        None | Some("local" | "worktree")
+    ) {
+        return Err(ProjectStoreCause::StoredColumn("default_thread_env_mode"));
+    }
+    Ok(ProjectDbRow {
+        project_id,
+        title: row.get(1)?,
+        has_custom_title: bit("has_custom_title", row.get(2)?)?,
+        workspace_root: row.get(3)?,
+        default_model_selection_json: row
+            .get::<_, Option<String>>(4)?
+            .map(|stored| rewritten("default_model_selection_json", &stored, model_selection))
+            .transpose()?,
+        default_thread_env_mode,
+        auto_pull: bit("auto_pull", row.get(6)?)?,
+        favicon_path: row.get(7)?,
+        project_icon_json: row
+            .get::<_, Option<String>>(8)?
+            .map(|stored| rewritten("project_icon_json", &stored, stored_project_icon))
+            .transpose()?,
+        scripts_json: rewritten("scripts_json", &row.get::<_, String>(9)?, project_scripts)?,
+        tracked_folders_json: rewritten(
+            "tracked_folders_json",
+            &row.get::<_, String>(10)?,
+            project_tracked_folders,
+        )?,
+        pinned_at: row.get(11)?,
+        archived_at: row.get(12)?,
+        created_at: row.get(13)?,
+        updated_at: row.get(14)?,
+        deleted_at: row.get(15)?,
+    })
+}
+
+/// `selectRows`. One row that cannot be read fails the whole read.
+fn select_rows(
+    connection: &Connection,
+    condition: &str,
+    binding: Option<&str>,
+    include_deleted: bool,
+) -> Result<Vec<ProjectDbRow>, ProjectStoreCause> {
+    let not_deleted = if include_deleted {
+        ""
+    } else {
+        "AND deleted_at IS NULL"
+    };
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT
+           project_id,
+           title,
+           has_custom_title,
+           workspace_root,
+           default_model_selection_json,
+           default_thread_env_mode,
+           auto_pull,
+           favicon_path,
+           project_icon_json,
+           scripts_json,
+           tracked_folders_json,
+           pinned_at,
+           archived_at,
+           created_at,
+           updated_at,
+           deleted_at
+         FROM projection_projects
+         WHERE {condition} {not_deleted}
+         ORDER BY created_at ASC, project_id ASC"
+    ))?;
+    statement
+        .query_and_then(
+            params_from_iter(binding.map(|text| Sql::Text(text.to_owned()))),
+            read_db_row,
+        )?
+        .collect()
+}
+
 /// `get(projectId, { includeDeleted: true })`.
 fn read_row(
     connection: &Connection,
     project_id: &str,
 ) -> Result<Option<ProjectDbRow>, ProjectStoreCause> {
-    let row = connection
-        .prepare_cached(
-            "SELECT
-               project_id,
-               title,
-               has_custom_title,
-               workspace_root,
-               default_model_selection_json,
-               default_thread_env_mode,
-               auto_pull,
-               favicon_path,
-               project_icon_json,
-               scripts_json,
-               tracked_folders_json,
-               pinned_at,
-               archived_at,
-               created_at,
-               updated_at,
-               deleted_at
-             FROM projection_projects
-             WHERE project_id = ?1
-             ORDER BY created_at ASC, project_id ASC",
-        )?
-        .query_row([project_id], |row| {
-            Ok(ProjectDbRow {
-                project_id: row.get(0)?,
-                title: row.get(1)?,
-                has_custom_title: row.get(2)?,
-                workspace_root: row.get(3)?,
-                default_model_selection_json: row.get(4)?,
-                default_thread_env_mode: row.get(5)?,
-                auto_pull: row.get(6)?,
-                favicon_path: row.get(7)?,
-                project_icon_json: row.get(8)?,
-                scripts_json: row.get(9)?,
-                tracked_folders_json: row.get(10)?,
-                pinned_at: row.get(11)?,
-                archived_at: row.get(12)?,
-                created_at: row.get(13)?,
-                updated_at: row.get(14)?,
-                deleted_at: row.get(15)?,
-            })
+    Ok(
+        select_rows(connection, "project_id = ?1", Some(project_id), true)?
+            .into_iter()
+            .next(),
+    )
+}
+
+/// `ProjectRow`, with its JSON columns decoded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectRow {
+    pub project_id: String,
+    pub title: String,
+    pub has_custom_title: bool,
+    pub workspace_root: String,
+    pub default_model_selection: Option<Value>,
+    pub default_thread_env_mode: Option<String>,
+    pub auto_pull: bool,
+    pub favicon_path: Option<String>,
+    pub project_icon: Option<Value>,
+    pub scripts: Value,
+    pub tracked_folders: Value,
+    pub pinned_at: Option<String>,
+    pub archived_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
+}
+
+impl ProjectRow {
+    fn from_db(row: ProjectDbRow) -> Result<Self, ProjectStoreCause> {
+        let decoded = |column: &'static str, text: &str| {
+            js_json::parse(text).ok_or(ProjectStoreCause::StoredColumn(column))
+        };
+        let nullable = |column: &'static str, text: Option<&str>| {
+            text.map(|text| decoded(column, text)).transpose()
+        };
+        Ok(Self {
+            default_model_selection: nullable(
+                "default_model_selection_json",
+                row.default_model_selection_json.as_deref(),
+            )?,
+            project_icon: nullable("project_icon_json", row.project_icon_json.as_deref())?,
+            scripts: decoded("scripts_json", &row.scripts_json)?,
+            tracked_folders: decoded("tracked_folders_json", &row.tracked_folders_json)?,
+            project_id: row.project_id,
+            title: row.title,
+            has_custom_title: row.has_custom_title,
+            workspace_root: row.workspace_root,
+            default_thread_env_mode: row.default_thread_env_mode,
+            auto_pull: row.auto_pull,
+            favicon_path: row.favicon_path,
+            pinned_at: row.pinned_at,
+            archived_at: row.archived_at,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            deleted_at: row.deleted_at,
         })
-        .optional()?;
-    let Some(mut row) = row else {
-        return Ok(None);
-    };
-    row.default_model_selection_json = row
-        .default_model_selection_json
-        .map(|stored| rewritten("default_model_selection_json", &stored, model_selection))
-        .transpose()?;
-    row.project_icon_json = row
-        .project_icon_json
-        .map(|stored| rewritten("project_icon_json", &stored, stored_project_icon))
-        .transpose()?;
-    row.scripts_json = rewritten("scripts_json", &row.scripts_json, project_scripts)?;
-    row.tracked_folders_json = rewritten(
-        "tracked_folders_json",
-        &row.tracked_folders_json,
-        project_tracked_folders,
-    )?;
-    if !matches!(
-        row.default_thread_env_mode.as_deref(),
-        None | Some("local" | "worktree")
-    ) {
-        return Err(ProjectStoreCause::StoredColumn("default_thread_env_mode"));
     }
-    Ok(Some(row))
+
+    /// `toShell`: an `OrchestrationProjectShell`, whose repository identity the caller fills in.
+    pub fn to_shell(&self) -> Value {
+        json!({
+            "id": self.project_id,
+            "title": self.title,
+            "hasCustomTitle": self.has_custom_title,
+            "workspaceRoot": self.workspace_root,
+            "repositoryIdentity": null,
+            "defaultModelSelection": self.default_model_selection,
+            "defaultThreadEnvMode": self.default_thread_env_mode,
+            "autoPull": self.auto_pull,
+            "faviconPath": self.favicon_path,
+            "projectIcon": self.project_icon,
+            "scripts": self.scripts,
+            "trackedFolders": self.tracked_folders,
+            "pinnedAt": self.pinned_at,
+            "archivedAt": self.archived_at,
+            "createdAt": self.created_at,
+            "updatedAt": self.updated_at,
+        })
+    }
+}
+
+fn read_projects(
+    connection: &Connection,
+    operation: &'static str,
+    condition: &str,
+    binding: Option<&str>,
+    include_deleted: bool,
+) -> Result<Vec<ProjectRow>, ProjectStoreV2Error> {
+    select_rows(connection, condition, binding, include_deleted)
+        .and_then(|rows| rows.into_iter().map(ProjectRow::from_db).collect())
+        .map_err(|cause| ProjectStoreV2Error { operation, cause })
+}
+
+/// `get`.
+pub fn get_project(
+    connection: &Connection,
+    project_id: &str,
+    include_deleted: bool,
+) -> Result<Option<ProjectRow>, ProjectStoreV2Error> {
+    let rows = read_projects(
+        connection,
+        "get",
+        "project_id = ?1",
+        Some(project_id),
+        include_deleted,
+    )?;
+    Ok(rows.into_iter().next())
+}
+
+/// `list`: every project, or those of `project_ids`, oldest first.
+pub fn list_projects(
+    connection: &Connection,
+    project_ids: Option<&[String]>,
+    include_deleted: bool,
+) -> Result<Vec<ProjectRow>, ProjectStoreV2Error> {
+    let Some(project_ids) = project_ids else {
+        return read_projects(connection, "list", "TRUE", None, include_deleted);
+    };
+    read_projects(
+        connection,
+        "list",
+        "project_id IN (SELECT value FROM json_each(?1))",
+        Some(&json!(project_ids).to_string()),
+        include_deleted,
+    )
+}
+
+/// `findActiveByWorkspaceRoot`: roots match by exact string; callers normalize before asking.
+pub fn find_active_project_by_workspace_root(
+    connection: &Connection,
+    workspace_root: &str,
+) -> Result<Option<ProjectRow>, ProjectStoreV2Error> {
+    let rows = read_projects(
+        connection,
+        "findActiveByWorkspaceRoot",
+        "workspace_root = ?1",
+        Some(workspace_root),
+        false,
+    )?;
+    Ok(rows.into_iter().next())
+}
+
+/// `getShell`.
+pub fn get_project_shell(
+    connection: &Connection,
+    project_id: &str,
+) -> Result<Option<Value>, ProjectStoreV2Error> {
+    Ok(get_project(connection, project_id, false)?.map(|row| row.to_shell()))
+}
+
+/// `listShells`.
+pub fn list_project_shells(
+    connection: &Connection,
+    project_ids: Option<&[String]>,
+) -> Result<Vec<Value>, ProjectStoreV2Error> {
+    let rows = list_projects(connection, project_ids, false)?;
+    Ok(rows.iter().map(ProjectRow::to_shell).collect())
 }
 
 fn upsert_row(connection: &Connection, row: &ProjectDbRow) -> rusqlite::Result<()> {
@@ -334,4 +519,245 @@ fn update_row(row: &mut ProjectDbRow, payload: &Value) -> serde_json::Result<()>
     }
     row.updated_at = text(payload, "updatedAt");
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::migrations::{RunMigrationsOptions, run_migration_module, run_migrations};
+
+    const AT: &str = "2026-03-24T00:00:00.000Z";
+
+    fn database() -> Connection {
+        let connection = Connection::open_in_memory().unwrap();
+        let options = RunMigrationsOptions {
+            to_migration_inclusive: None,
+        };
+        run_migrations(&connection, options, &run_migration_module, &mut |_| {}).unwrap();
+        connection
+    }
+
+    fn created(project_id: &str, title: &str, created_at: &str, model: Value) -> Value {
+        json!({
+            "type": "project.created",
+            "payload": {
+                "projectId": project_id,
+                "title": title,
+                "workspaceRoot": format!("/tmp/{project_id}"),
+                "defaultModelSelection": model,
+                "scripts": [],
+                "createdAt": created_at,
+                "updatedAt": created_at,
+            },
+        })
+    }
+
+    fn updated(payload: Value) -> Value {
+        json!({ "type": "project.meta-updated", "payload": payload })
+    }
+
+    fn ids(rows: &[ProjectRow]) -> Vec<&str> {
+        rows.iter().map(|row| row.project_id.as_str()).collect()
+    }
+
+    // apps/server/src/orchestration-v2/ProjectStore.test.ts:14
+    #[test]
+    fn stores_a_model_selection_without_options_as_json_without_an_options_key() {
+        let connection = database();
+        let id = "project-null-options";
+        let selection = json!({ "instanceId": "codex", "model": "gpt-5.4" });
+        apply_project_event(
+            &connection,
+            &created(id, "Null options project", AT, selection.clone()),
+        )
+        .unwrap();
+        let stored: String = connection
+            .query_row(
+                "SELECT default_model_selection_json FROM projection_projects",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, r#"{"instanceId":"codex","model":"gpt-5.4"}"#);
+        let project = get_project(&connection, id, false).unwrap().unwrap();
+        assert_eq!(project.default_model_selection, Some(selection));
+        assert_eq!(project.tracked_folders, json!([]));
+    }
+
+    // apps/server/src/orchestration-v2/ProjectStore.test.ts:55
+    #[test]
+    fn keeps_pin_and_archive_times_and_tracked_folders_across_later_updates() {
+        let connection = database();
+        let id = "project-organized";
+        let folders = json!([{ "path": "/tmp/project-shared", "name": "Shared" }]);
+        for event in [
+            created(id, "Organized", AT, Value::Null),
+            updated(json!({
+                "projectId": id,
+                "pinnedAt": AT,
+                "archivedAt": AT,
+                "trackedFolders": folders,
+                "updatedAt": AT,
+            })),
+            updated(json!({ "projectId": id, "title": "Renamed", "updatedAt": AT })),
+        ] {
+            apply_project_event(&connection, &event).unwrap();
+        }
+        let project = get_project(&connection, id, false).unwrap().unwrap();
+        assert_eq!(project.pinned_at.as_deref(), Some(AT));
+        assert_eq!(project.archived_at.as_deref(), Some(AT));
+        assert_eq!(project.tracked_folders, folders);
+    }
+
+    // apps/server/src/orchestration-v2/ProjectStore.test.ts:102
+    #[test]
+    fn marks_a_projects_title_as_custom_only_once_it_is_renamed() {
+        let connection = database();
+        let id = "project-renamed";
+        let shell = || get_project_shell(&connection, id).unwrap().unwrap();
+        let baseline = created(id, "repo", AT, Value::Null);
+        apply_project_event(&connection, &baseline).unwrap();
+        assert_eq!(shell()["hasCustomTitle"], json!(false));
+        let renamed = updated(json!({
+            "projectId": id,
+            "title": "custom repo",
+            "updatedAt": "2026-03-24T00:00:02.000Z",
+        }));
+        apply_project_event(&connection, &renamed).unwrap();
+        assert_eq!(shell()["hasCustomTitle"], json!(true));
+        apply_project_event(&connection, &baseline).unwrap();
+        assert_eq!(shell()["hasCustomTitle"], json!(true));
+        assert_eq!(shell()["title"], json!("custom repo"));
+    }
+
+    #[test]
+    fn lists_projects_oldest_first_and_hides_deleted_ones() {
+        let connection = database();
+        for (id, at) in [("b", "3"), ("c", "1"), ("a", "3"), ("gone", "2")] {
+            apply_project_event(&connection, &created(id, id, at, Value::Null)).unwrap();
+        }
+        let deleted = json!({ "type": "project.deleted", "payload": { "projectId": "gone", "deletedAt": AT }});
+        apply_project_event(&connection, &deleted).unwrap();
+
+        let list = |project_ids: Option<&[&str]>, include_deleted| {
+            let project_ids: Option<Vec<String>> =
+                project_ids.map(|ids| ids.iter().map(|id| (*id).to_owned()).collect());
+            list_projects(&connection, project_ids.as_deref(), include_deleted).unwrap()
+        };
+        assert_eq!(ids(&list(None, false)), ["c", "a", "b"]);
+        assert_eq!(ids(&list(None, true)), ["c", "gone", "a", "b"]);
+        assert_eq!(
+            ids(&list(Some(&["b", "gone", "c", "none"]), false)),
+            ["c", "b"]
+        );
+        assert_eq!(ids(&list(Some(&["b", "gone"]), true)), ["gone", "b"]);
+        assert_eq!(ids(&list(Some(&[]), true)), [""; 0]);
+        assert_eq!(
+            list_project_shells(&connection, Some(&["a".to_owned()])).unwrap(),
+            [get_project_shell(&connection, "a").unwrap().unwrap()]
+        );
+        assert_eq!(
+            list_project_shells(&connection, Some(&[])).unwrap(),
+            Vec::<Value>::new()
+        );
+
+        assert_eq!(get_project(&connection, "gone", false).unwrap(), None);
+        assert_eq!(get_project_shell(&connection, "gone").unwrap(), None);
+        let gone = get_project(&connection, "gone", true).unwrap().unwrap();
+        assert_eq!(gone.deleted_at.as_deref(), Some(AT));
+        let by_root =
+            |root: &str| find_active_project_by_workspace_root(&connection, root).unwrap();
+        assert_eq!(by_root("/tmp/gone"), None);
+        assert_eq!(by_root("/tmp/A"), None);
+        assert_eq!(by_root("/tmp/a").unwrap().project_id, "a");
+    }
+
+    #[test]
+    fn a_shell_has_every_field_of_the_contract() {
+        let connection = database();
+        apply_project_event(&connection, &created("p", "Project", AT, Value::Null)).unwrap();
+        let icon = json!({ "kind": "lucide", "name": "code", "color": "sky" });
+        let change = updated(json!({
+            "projectId": "p",
+            "autoPull": true,
+            "defaultThreadEnvMode": "worktree",
+            "faviconPath": "icon.svg",
+            "projectIcon": icon,
+            "updatedAt": "2026-03-25T00:00:00.000Z",
+        }));
+        apply_project_event(&connection, &change).unwrap();
+        assert_eq!(
+            get_project_shell(&connection, "p")
+                .unwrap()
+                .unwrap()
+                .to_string(),
+            json!({
+                "id": "p",
+                "title": "Project",
+                "hasCustomTitle": false,
+                "workspaceRoot": "/tmp/p",
+                "repositoryIdentity": null,
+                "defaultModelSelection": null,
+                "defaultThreadEnvMode": "worktree",
+                "autoPull": true,
+                "faviconPath": "icon.svg",
+                "projectIcon": icon,
+                "scripts": [],
+                "trackedFolders": [],
+                "pinnedAt": null,
+                "archivedAt": null,
+                "createdAt": AT,
+                "updatedAt": "2026-03-25T00:00:00.000Z",
+            })
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn a_column_that_cannot_be_read_fails_the_read() {
+        for (column, stored) in [
+            ("default_model_selection_json", "'{'"),
+            ("project_icon_json", "'{\"kind\":\"other\"}'"),
+            ("scripts_json", "'{}'"),
+            ("tracked_folders_json", "'not JSON'"),
+            ("default_thread_env_mode", "'remote'"),
+            ("has_custom_title", "2"),
+            ("auto_pull", "2"),
+        ] {
+            let connection = database();
+            for id in ["good", "bad"] {
+                apply_project_event(&connection, &created(id, id, AT, Value::Null)).unwrap();
+            }
+            connection
+                .execute(
+                    &format!(
+                        "UPDATE projection_projects SET {column} = {stored}
+                         WHERE project_id = 'bad'"
+                    ),
+                    [],
+                )
+                .unwrap();
+            let failed = |result: Result<(), ProjectStoreV2Error>| result.map_err(|e| e.operation);
+            assert_eq!(
+                failed(list_project_shells(&connection, None).map(drop)),
+                Err("list"),
+                "{column}"
+            );
+            assert_eq!(
+                failed(get_project(&connection, "bad", false).map(drop)),
+                Err("get")
+            );
+            assert_eq!(
+                failed(find_active_project_by_workspace_root(&connection, "/tmp/bad").map(drop)),
+                Err("findActiveByWorkspaceRoot")
+            );
+            assert_eq!(
+                failed(get_project(&connection, "good", false).map(drop)),
+                Ok(())
+            );
+        }
+    }
 }
