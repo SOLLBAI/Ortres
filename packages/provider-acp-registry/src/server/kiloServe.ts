@@ -1,4 +1,5 @@
 import { ProviderDriverKind } from "@ortres/contracts";
+import * as ProviderAdapter from "@ortres/provider-core/server/ProviderAdapter";
 import type { ProviderDriverCreateInput } from "@ortres/provider-core/server/driver";
 import * as ProviderHost from "@ortres/provider-core/server/ProviderHost";
 import { makeOpenCodeDriver, type OpenCodeFlavor } from "@ortres/provider-opencode/server";
@@ -7,6 +8,8 @@ import {
   OpenCodeRuntimeError,
 } from "@ortres/provider-opencode/server/OpenCodeRuntime";
 import { OpenCodeSettings } from "@ortres/provider-opencode/settings";
+import * as HostProcess from "@ortres/shared/HostProcess";
+import { resolveSelfInvocation } from "@ortres/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -16,6 +19,8 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { isLocalAcpSource, type AcpRegistrySettings } from "../settings.ts";
+import { AcpRegistrySessionHost } from "./AcpRegistrySessionHost.ts";
+import { acpRegistryStartupKey } from "./adapter.ts";
 import {
   contextWindowFromError,
   KILO_CONFIG_CONTENT_ENV,
@@ -131,7 +136,7 @@ export const createKiloServeInstance = Effect.fn("createKiloServeInstance")(func
         : {}),
     }),
   };
-  return yield* makeOpenCodeDriver(flavor).create({
+  const instance = yield* makeOpenCodeDriver(flavor).create({
     ...input,
     config: decodeOpenCodeSettings({
       enabled: input.enabled,
@@ -139,4 +144,53 @@ export const createKiloServeInstance = Effect.fn("createKiloServeInstance")(func
       customModels: input.config.customModels,
     }),
   });
+  const sessionHost = yield* Effect.serviceOption(AcpRegistrySessionHost);
+  if (Option.isNone(sessionHost)) return instance;
+  if (input.inferenceServerId !== undefined) {
+    yield* Effect.logWarning(
+      "ortresd cannot reach this instance's inference server, so this server runs its agents",
+      { instanceId: input.instanceId },
+    );
+    return instance;
+  }
+  // `runsKiloServe` reads only the instance's variables, and a host must choose as it did here.
+  const { [KILO_ACP_ENV]: _, ...hostEnvironment } = yield* HostProcess.Environment;
+  const hosted = yield* sessionHost.value.host({
+    adapter: instance.orchestrationAdapter,
+    instance: input,
+    hostEnvironment,
+    selfInvocation: yield* resolveSelfInvocation(),
+    startupKey: acpRegistryStartupKey({
+      instanceId: input.instanceId,
+      settings: { ...input.config, enabled: input.enabled },
+    }),
+  });
+  return {
+    ...instance,
+    orchestrationAdapter: {
+      ...hosted,
+      openSession: (session: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
+        hosted.openSession(session).pipe(Effect.map(withOpenCodeSessionMembers)),
+    },
+  };
 });
+
+/** What the OpenCode adapter answers from its own memory, for a session run elsewhere. */
+function withOpenCodeSessionMembers(
+  session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+): ProviderAdapter.ProviderAdapterV2SessionRuntime {
+  if (session.resumeTurn !== undefined) return session;
+  // Defined on the session itself: a copy would freeze what its getters read.
+  return Object.defineProperties(session, {
+    resumeTurn: {
+      enumerable: true,
+      value: (turn: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
+        session.startTurn(ProviderAdapter.resumeTurnInput(turn)),
+    },
+    // The pooled server takes a session of any folder.
+    willShareProcessWith: {
+      enumerable: true,
+      value: () => session.sharedProcessKey !== undefined,
+    },
+  });
+}

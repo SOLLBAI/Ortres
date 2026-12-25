@@ -53,8 +53,10 @@ describe("AcpSessionRuntime sign-in", () => {
         const exit = yield* Effect.exit(runtime.start());
         expect(Exit.isFailure(exit)).toBe(true);
         const text = JSON.stringify(exit);
-        expect(text).toContain("did not finish within");
-        expect(text).toContain("kilo auth login");
+        // ortresd gives up in the same words: server_acp_session_runtime/start_tests.rs.
+        expect(text).toContain(
+          "did not finish within 300ms. Run kilo auth login in the terminal, then try again.",
+        );
       }),
     ),
   );

@@ -250,7 +250,7 @@ const isHermes = (
   initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
 ) => initializeResult.agentInfo?.name === "hermes-agent";
 
-const acpRegistryStartupKey = (
+export const acpRegistryStartupKey = (
   options: Pick<AcpRegistryAdapterV2Options, "instanceId" | "settings">,
 ): string =>
   isLocalAcpSource(options.settings.source)

@@ -414,6 +414,11 @@ pub trait ProviderAdapterV2SessionRuntime: Send + Sync {
 
     fn events(&self) -> ProviderAdapterV2EventStream;
 
+    /// Ends a session that otherwise ends when it is dropped, and waits until its work has stopped.
+    fn close(&self) -> Option<BoxFuture<'static, ()>> {
+        None
+    }
+
     fn subscribe_events(
         &self,
     ) -> Option<

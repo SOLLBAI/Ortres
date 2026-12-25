@@ -30,6 +30,7 @@ use crate::provider_core::selection_transition::turn_scoped_selection_transition
 use crate::provider_core::server_compatibility::{
     BrokenVersionDetailInput, ProviderCompatibilityLookup, broken_version_detail,
 };
+use crate::provider_core::server_id_allocator::IdAllocatorV2;
 use crate::provider_core::server_library_assets::{LibraryMcpServer, read_library_mcp_selection};
 use crate::provider_core::server_mcp_scope::MarketplaceMcpSessionScope;
 use crate::provider_core::server_provider_adapter::{
@@ -291,6 +292,7 @@ pub struct OpenCodeSessionContext {
     pub mcp_server_name: Option<String>,
     pub message_id_clock: Arc<Mutex<OpenCodeMessageClock>>,
     pub host: OpenCodeProviderHost,
+    pub id_allocator: Arc<IdAllocatorV2>,
     pub continuation_requests: ProviderContinuationRequests,
     pub log_protocol_event: OpenCodeProtocolLogger,
     pub log_warning: OpenCodeLogWarning,
@@ -316,6 +318,7 @@ pub type OpenOpenCodeSessionFn = Arc<
 #[derive(Clone)]
 pub struct OpenCodeAdapterServices {
     pub runtime: Arc<OpenCodeRuntime>,
+    pub id_allocator: Arc<IdAllocatorV2>,
     pub host: OpenCodeProviderHost,
     pub mcp_sessions: McpProviderSessions,
     pub continuation_requests: ProviderContinuationRequests,
@@ -880,6 +883,7 @@ impl Adapter {
             ),
             mcp_server_name,
             message_id_clock: Arc::clone(&self.message_id_clock),
+            id_allocator: Arc::clone(&services.id_allocator),
             host: services.host.clone(),
             continuation_requests: services.continuation_requests.clone(),
             log_protocol_event,
@@ -1371,6 +1375,7 @@ mod tests {
         let (contexts, warned) = (Arc::clone(&opened), Arc::clone(&warnings));
         let (broken, fails_to_open) = (options.broken, options.fails_to_open);
         let services = OpenCodeAdapterServices {
+            id_allocator: Arc::default(),
             runtime: Arc::new(runtime),
             host: OpenCodeProviderHost {
                 cwd: "/host".to_owned(),

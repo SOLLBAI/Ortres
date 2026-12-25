@@ -71,6 +71,8 @@ import {
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuth from "./auth.ts";
+import * as AcpRegistrySessionHost from "./AcpRegistrySessionHost.ts";
+import { resolveSelfInvocation } from "@ortres/shared/nodeRuntime";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
 import {
   acpRegistryCurrentModelOptions,
@@ -1138,11 +1140,24 @@ export const AcpRegistryDriver: ProviderDriver<
             .pipe(Effect.andThen(runtimeCoordinator.value.clearAvailableCommands(instanceId)))
         : Effect.void
     ).pipe(Effect.andThen(clearLearnedModels));
+    const sessionHost = yield* Effect.serviceOption(AcpRegistrySessionHost.AcpRegistrySessionHost);
+    // ortresd cannot reach an inference server, so such an instance signs in here.
+    const signInHost = Option.getOrUndefined(sessionHost)?.signIn;
+    const signInElsewhere =
+      signInHost === undefined || input.inferenceServerId !== undefined
+        ? undefined
+        : yield* signInHost({
+            instanceId,
+            settings: effectiveConfig,
+            environment: processEnvironment,
+            selfInvocation: yield* resolveSelfInvocation(),
+          });
     const controller = yield* AcpRegistryAuth.makeAcpRegistryAuth({
       instanceId,
       settings: effectiveConfig,
       cwd: host.paths.cwd,
       environment: processEnvironment,
+      ...(signInElsewhere === undefined ? {} : { signInElsewhere }),
       onChanged: (authenticated) =>
         confirmedAuthentication
           .set(authenticated)

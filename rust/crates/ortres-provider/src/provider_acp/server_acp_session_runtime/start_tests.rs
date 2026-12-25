@@ -248,8 +248,23 @@ async fn shows_that_a_sign_in_is_needed_without_doing_it() {
 // AcpSessionRuntime.authTimeout.test.ts:39
 #[tokio::test(start_paused = true)]
 async fn gives_up_on_a_sign_in_that_never_finishes() {
-    let mut options = options();
-    options.startup_timeout = Some(Duration::from_millis(300));
+    for (startup_timeout, limit) in [
+        (Some(Duration::from_millis(300)), "300ms"),
+        (None, "1m 30s"),
+    ] {
+        let mut options = options();
+        options.startup_timeout = startup_timeout;
+        assert_eq!(
+            give_up_on_sign_in(options).await,
+            format!(
+                "The agent asked to sign in (\"Login with Kilo\") and did not finish within {limit}. Run kilo auth login in the terminal, then try again."
+            )
+        );
+    }
+}
+
+/// Why a start fails whose agent asks to sign in and never answers `authenticate`.
+async fn give_up_on_sign_in(options: AcpSessionRuntimeOptions) -> String {
     let (state, mut peer) = runtime(options).await;
     let answer = |request: &Value| match request["method"].as_str() {
         Some("initialize") => {
@@ -269,12 +284,7 @@ async fn gives_up_on_a_sign_in_that_never_finishes() {
         methods(&sent),
         ["initialize", "session/new", "authenticate"]
     );
-    assert_eq!(
-        started.unwrap_err().details.detail.as_deref(),
-        Some(
-            "The agent asked to sign in (\"Login with Kilo\") and did not finish within 300ms. Run kilo auth login in the terminal, then try again."
-        )
-    );
+    started.unwrap_err().details.detail.clone().unwrap()
 }
 
 // AcpJsonRpcConnection.test.ts:784, without the prompt, which is not part of the start

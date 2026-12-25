@@ -270,11 +270,59 @@ fn unsent_request_code(error: &reqwest::Error) -> Option<&'static str> {
     error.is_timeout().then_some("UND_ERR_CONNECT_TIMEOUT")
 }
 
+/// Node reaches a server directly unless it was started to use the environment's proxy. A server
+/// on this machine is always reached directly: its password and the prompts must not leave it.
+fn client_builder(url: &str) -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder();
+    if uses_environment_proxy(url, |name| std::env::var(name).ok()) {
+        builder
+    } else {
+        builder.no_proxy()
+    }
+}
+
+fn uses_environment_proxy(url: &str, variable: impl Fn(&str) -> Option<String>) -> bool {
+    let asked = variable("NODE_USE_ENV_PROXY").as_deref() == Some("1")
+        || variable("NODE_OPTIONS").is_some_and(|options| {
+            options
+                .split_whitespace()
+                .any(|option| option == "--use-env-proxy")
+        });
+    asked && reqwest::Url::parse(url).is_ok_and(|url| !is_this_machine(&url))
+}
+
+fn is_this_machine(url: &reqwest::Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    let address = host.trim_start_matches('[').trim_end_matches(']');
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || address
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
+}
+
+fn built(builder: reqwest::ClientBuilder) -> reqwest::Client {
+    // Fails only where `Client::new` panics.
+    builder.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
 /// `createOpencodeClient`.
 pub fn create_opencode_client(config: &OpencodeClientConfig) -> SdkCallFn {
-    let client = reqwest::Client::new();
+    client_that_gives_up(config, SILENT_REQUEST_TIMEOUT)
+}
+
+fn client_that_gives_up(config: &OpencodeClientConfig, silent_for: Duration) -> SdkCallFn {
+    let client = built(client_builder(&config.base_url).read_timeout(silent_for));
+    // `session.command` answers only when generation ends, which may take longer. The adapter
+    // gives it its own limit until OpenCode has admitted it.
+    let command_client = built(client_builder(&config.base_url));
     let config = config.clone();
     Arc::new(move |name, parameters| {
+        let client = if name == "session.command" {
+            &command_client
+        } else {
+            &client
+        };
         let (client, config) = (client.clone(), config.clone());
         Box::pin(async move {
             request(&client, &config, name, parameters)
@@ -322,7 +370,7 @@ impl EventStream {
         let mut url = reqwest::Url::parse(&url)
             .map_err(|_| failed(format!("Failed to parse URL from {url}")))?;
         add_directory(&mut url, &config.directory);
-        let client = reqwest::Client::builder()
+        let client = client_builder(base_url)
             .read_timeout(SILENT_REQUEST_TIMEOUT)
             .build()
             .map_err(|error| failed(error.to_string()))?;
@@ -541,6 +589,7 @@ async fn request(
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 pub(super) mod tests {
+    use futures::FutureExt as _;
     use pretty_assertions::assert_eq;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::{TcpListener, TcpStream};
@@ -695,6 +744,46 @@ pub(super) mod tests {
             ("POST", "")
         );
         assert_eq!(request.header("content-type"), None);
+    }
+
+    #[tokio::test]
+    async fn gives_up_on_a_silent_server_but_not_on_a_command_it_is_still_running() {
+        let mut server = SdkServer::start(|_| None).await;
+        let config = OpencodeClientConfig {
+            base_url: server.base_url.clone(),
+            directory: String::new(),
+            headers: Vec::new(),
+            throw_on_error: true,
+        };
+        let client = client_that_gives_up(&config, Duration::from_millis(100));
+        let mut command = client("session.command", Some(json!({ "sessionID": "ses_1" })));
+        assert!((&mut command).now_or_never().is_none());
+        let other = client("session.get", Some(json!({ "sessionID": "ses_1" })));
+        tokio::select! {
+            result = other => assert!(result.is_err()),
+            _ = &mut command => panic!("the command was cut"),
+        }
+        assert!((&mut command).now_or_never().is_none());
+        assert!(server.started.recv().await.is_some());
+    }
+
+    #[test]
+    fn only_a_server_elsewhere_is_reached_through_the_proxy_and_only_when_node_would() {
+        let asked = |name: &str| (name == "NODE_USE_ENV_PROXY").then(|| "1".to_owned());
+        let flag = |name: &str| (name == "NODE_OPTIONS").then(|| "--use-env-proxy".to_owned());
+        let remote = "https://opencode.example.com:4096";
+        assert!(!uses_environment_proxy(remote, |_| None));
+        assert!(uses_environment_proxy(remote, asked));
+        assert!(uses_environment_proxy(remote, flag));
+        for local in [
+            "http://127.0.0.1:4096",
+            "http://localhost:4096",
+            "http://kilo.localhost",
+            "http://[::1]:4096",
+            "http://0.0.0.0:4096",
+        ] {
+            assert!(!uses_environment_proxy(local, asked), "{local}");
+        }
     }
 
     #[tokio::test]

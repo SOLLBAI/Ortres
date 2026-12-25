@@ -58,6 +58,7 @@ use crate::provider_adapter_input::{
 };
 use crate::provider_core::server_app_context::{AppContextEntry, trusted_app_context_instructions};
 use crate::provider_core::server_driver::ProviderDriverCreateInput;
+use crate::provider_core::server_id_allocator::IdAllocatorV2;
 use crate::provider_core::server_inference_gateway::InferenceGatewayAccess;
 use crate::provider_core::server_instance_environment::{
     ProviderInstanceEnvironmentVariable, merge_provider_instance_environment,
@@ -1676,6 +1677,11 @@ impl ProviderAdapterV2SessionRuntime for OpenCodeSessionRuntime {
         self.session.context.shared.then_some(true)
     }
 
+    fn close(&self) -> Option<BoxFuture<'static, ()>> {
+        let session = Arc::clone(&self.session);
+        Some(Box::pin(async move { session.close().await }))
+    }
+
     fn events(&self) -> ProviderAdapterV2EventStream {
         self.session.events.stream()
     }
@@ -1907,6 +1913,8 @@ pub fn open_open_code_session(
 #[derive(Clone)]
 pub struct OpenCodeAdapterV2DriverServices {
     pub runtime: Arc<OpenCodeRuntime>,
+    /// Holds the subagent threads stored before short ids, which keep their stored id.
+    pub id_allocator: Arc<IdAllocatorV2>,
     pub host: OpenCodeProviderHost,
     pub mcp_sessions: McpProviderSessions,
     pub continuation_requests: ProviderContinuationRequests,
@@ -1969,6 +1977,7 @@ pub fn create_open_code_adapter_v2(
         },
         OpenCodeAdapterServices {
             runtime: Arc::clone(&services.runtime),
+            id_allocator: Arc::clone(&services.id_allocator),
             host: services.host.clone(),
             mcp_sessions: services.mcp_sessions.clone(),
             continuation_requests: services.continuation_requests.clone(),

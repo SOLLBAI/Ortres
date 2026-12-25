@@ -10,11 +10,14 @@ import * as ProviderEventLoggers from "@ortres/provider-core/server/ProviderEven
 import * as ProviderLatestVersions from "@ortres/provider-core/server/ProviderLatestVersions";
 import * as OpenCodeRuntime from "@ortres/provider-opencode/server/OpenCodeRuntime";
 import * as TestProviderHost from "@ortres/provider-testing/TestProviderHost";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { AcpRegistrySessionHost } from "./AcpRegistrySessionHost.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import { AcpRegistryDriver } from "./driver.ts";
 import { KILO_CONFIG_CONTENT_ENV } from "./kiloContextLimits.ts";
@@ -179,4 +182,77 @@ it.effect("resumes threads started over ACP on one server, as the same driver", 
       ).pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
     ),
   );
+});
+
+/** What a session run by another process has: nothing the adapter answers from its memory. */
+const hostedSession = (started: unknown[]) =>
+  ({
+    sharedProcessKey: "acpRegistry:kilo-code:serve",
+    events: Stream.never,
+    startTurn: (turn: unknown) => Effect.sync(() => void started.push(turn)),
+  }) as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+
+const createWithHost = (
+  input: { readonly inferenceServerId?: string },
+  hosts: Array<NodeJS.ProcessEnv>,
+  started: unknown[],
+) =>
+  AcpRegistryDriver.create({
+    instanceId: ProviderInstanceId.make("kilo-code"),
+    displayName: "Kilo Code",
+    environment: [],
+    enabled: true,
+    config: kilo,
+    ...(input as object),
+  }).pipe(
+    Effect.provideService(HostProcess.Environment, { PATH: "/bin", [KILO_ACP_ENV]: "1" }),
+    Effect.provide(
+      Layer.mergeAll(
+        IdAllocator.layer,
+        McpProviderSessions.layer,
+        Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({}),
+        Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({}),
+        Layer.mock(OpenCodeRuntime.OpenCodeRuntime)({
+          createOpenCodeSdkClient: () => ({}) as never,
+        }),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.never),
+        ),
+        Layer.succeed(
+          ProviderEventLoggers.ProviderEventLoggers,
+          ProviderEventLoggers.NoOpProviderEventLoggers,
+        ),
+        Layer.succeed(AcpRegistrySessionHost, {
+          host: ({ adapter, hostEnvironment }) =>
+            Effect.sync(() => {
+              hosts.push(hostEnvironment);
+              return { ...adapter, openSession: () => Effect.succeed(hostedSession(started)) };
+            }),
+        }),
+        TestProviderHost.layer({ runBackgroundWork: false }),
+      ).pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+    ),
+  );
+
+it.effect("lets a host run its sessions, with what the OpenCode adapter answers itself", () => {
+  const hosts: Array<NodeJS.ProcessEnv> = [];
+  const started: unknown[] = [];
+  return Effect.gen(function* () {
+    const instance = yield* createWithHost({}, hosts, started);
+    const session = yield* instance.orchestrationAdapter.openSession({} as never);
+    assert.isTrue(session.willShareProcessWith?.("/another/folder"));
+    yield* session.resumeTurn!({ messageId: "message" } as never);
+    assert.deepInclude(started[0], { resume: true });
+    // The host chooses between ACP and `serve` again, and must find what was found here.
+    assert.deepStrictEqual(hosts, [{ PATH: "/bin" }]);
+  }).pipe(Effect.scoped);
+});
+
+it.effect("keeps an instance with an inference server in this process", () => {
+  const hosts: Array<NodeJS.ProcessEnv> = [];
+  return Effect.gen(function* () {
+    yield* createWithHost({ inferenceServerId: "rtx" }, hosts, []);
+    assert.deepStrictEqual(hosts, []);
+  }).pipe(Effect.scoped);
 });

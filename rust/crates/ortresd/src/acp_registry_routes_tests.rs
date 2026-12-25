@@ -120,6 +120,7 @@ impl Node {
             let request = until(asked, "Resolve").await;
             assert_eq!(request["settings"]["commandPath"], "/opt/ortres-test/agent");
             assert_eq!(request["environment"]["FROM_NODE"], "yes");
+            assert_eq!(request.get("signInId"), None);
             let agent = json!({ "distribution": "local", "spawn": agent });
             self.call("resolved", json!({ "id": request["id"], "agent": agent }))
                 .await
@@ -173,6 +174,12 @@ impl Node {
     fn agent_pid(&self) -> String {
         let starts = std::fs::read_to_string(Path::new(&self.path("starts"))).unwrap();
         starts.split_whitespace().next().unwrap().to_owned()
+    }
+
+    /// The process that started last: the terminal of a terminal sign-in.
+    fn last_pid(&self) -> String {
+        let starts = std::fs::read_to_string(Path::new(&self.path("starts"))).unwrap();
+        starts.split_whitespace().last().unwrap().to_owned()
     }
 }
 
@@ -461,4 +468,300 @@ async fn takes_back_the_page_of_an_interrupted_publish() {
     let take = json!({ "threadId": "thread", "reference": reference });
     connection.call("takeHtmlRender", take).await.unwrap();
     assert!(taken().is_none());
+}
+
+/// Waits for a `session/prompt` it ends only when cancelled, asks for a page before it signs in
+/// with `agent-login`, and reads one line in the terminal that `--login` opens.
+const INTERACTIVE_AGENT: &str = r#"
+const fs = require("fs");
+fs.appendFileSync(STARTS, process.pid + "\n");
+const lines = require("readline").createInterface({ input: process.stdin });
+if (process.argv.includes("--login")) {
+  process.on("SIGHUP", () => {});
+  process.stdout.write("code:\n");
+  lines.once("line", (line) => process.exit(line.trim() === "right" ? 0 : 1));
+} else {
+  const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+  let prompt;
+  let signIn;
+  lines.on("line", (line) => {
+    const { id, method, result } = JSON.parse(line);
+    if (method === "initialize") {
+      send({ id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [
+        { id: "agent-login", name: "Agent login" },
+        { id: "terminal-login", name: "Terminal login", type: "terminal", args: ["--login"] },
+      ] } });
+    } else if (method === "authenticate") {
+      signIn = id;
+      send({ id: "page", method: "elicitation/create", params: { mode: "url", requestId: id,
+        elicitationId: "consent", url: "https://example.com/sign-in", message: "Sign in" } });
+    } else if (method === "session/new") {
+      send({ id, result: { sessionId: "native-session" } });
+    } else if (method === "session/prompt") {
+      prompt = id;
+      send({ id: "permission", method: "session/request_permission", params: {
+        sessionId: "native-session",
+        toolCall: { toolCallId: "tool-1", title: "Terminal", kind: "execute", status: "pending" },
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }] } });
+    } else if (method === "session/cancel") {
+      send({ id: prompt, result: { stopReason: "cancelled" } });
+    } else if (method === undefined && signIn !== undefined) {
+      send(result && result.action === "accept"
+        ? { id: signIn, result: {} }
+        : { id: signIn, error: { code: -32000, message: "The page was not opened." } });
+    }
+  });
+  setInterval(() => {}, 1000);
+}
+"#;
+
+impl Node {
+    fn interactive_agent(&self) -> Value {
+        let starts = json!(self.path("starts")).to_string();
+        let script = self.path("interactive.cjs");
+        std::fs::write(&script, INTERACTIVE_AGENT.replace("STARTS", &starts)).unwrap();
+        json!({
+            "command": "node",
+            "args": [script],
+            "cwd": self.folder.path(),
+            "shell": false,
+        })
+    }
+
+    async fn stop_sign_in(&self) {
+        let stopped = self.call("signInStop", json!({ "signInId": "sign-in" }));
+        assert_eq!(stopped.await, Ok(Value::Null));
+    }
+
+    /// Answers the next `Resolve` with the interactive agent.
+    async fn resolve_interactive(&self, asked: &mut Subscription) {
+        let request = until(asked, "Resolve").await;
+        let agent = json!({ "distribution": "local", "spawn": self.interactive_agent() });
+        self.call("resolved", json!({ "id": request["id"], "agent": agent }))
+            .await
+            .unwrap();
+    }
+
+    fn sign_in(&self, method_id: &str) -> Subscription {
+        let environment: HashMap<String, String> = std::env::vars().collect();
+        self.client.subscribe(
+            SIGN_IN,
+            json!({
+                "signInId": "sign-in",
+                "instanceId": "instance",
+                "settings": { "source": "local", "commandPath": "/opt/ortres-test/agent" },
+                "cwd": self.folder.path(),
+                "environment": environment,
+                "methodId": method_id,
+            }),
+        )
+    }
+
+    async fn answer_sign_in(&self, interaction_id: &str, response: Value) {
+        let answer = json!({
+            "signInId": "sign-in",
+            "interactionId": interaction_id,
+            "response": response,
+        });
+        self.call("signInRespond", answer).await.unwrap();
+    }
+}
+
+/// Reads up to the terminal's question.
+async fn until_code(sign_in: &mut Subscription) {
+    loop {
+        let step = next(sign_in).await;
+        let output = step["interaction"]["output"].as_str().unwrap_or_default();
+        if output.contains("code:") {
+            return;
+        }
+    }
+}
+
+/// The values after the answer, up to the end of a sign-in.
+async fn rest_of(sign_in: Subscription) -> Vec<Result<Value, CallError>> {
+    soon(sign_in.collect::<Vec<_>>()).await
+}
+
+#[tokio::test]
+async fn signs_in_once_the_user_agrees_to_the_page() {
+    for action in ["accept", "decline"] {
+        let node = node();
+        let mut asked = node.connect().await;
+        let mut sign_in = node.sign_in("agent-login");
+        node.resolve_interactive(&mut asked).await;
+        let step = next(&mut sign_in).await;
+        assert_eq!(
+            step["interaction"],
+            json!({
+                "type": "browser",
+                "id": "consent",
+                "url": "https://example.com/sign-in",
+                "requiresConsent": true,
+            })
+        );
+        node.answer_sign_in("consent", json!({ "type": "browser", "action": action }))
+            .await;
+        let rest = rest_of(sign_in).await;
+        if action == "accept" {
+            assert!(rest.iter().all(Result::is_ok), "{rest:?}");
+        } else {
+            let Some(Err(CallError::Fail(error))) = rest.last() else {
+                panic!("a declined page must fail the sign-in: {rest:?}");
+            };
+            assert_eq!(error["_tag"], "ProviderSetupError");
+            assert_eq!(
+                error["detail"],
+                "The ACP agent could not complete sign-in. The page was not opened."
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn runs_a_terminal_sign_in_with_what_the_user_types() {
+    let node = node();
+    let mut asked = node.connect().await;
+    let mut sign_in = node.sign_in("terminal-login");
+    node.resolve_interactive(&mut asked).await;
+    until_code(&mut sign_in).await;
+    let typed = json!({ "type": "terminal", "data": "right\r" });
+    node.answer_sign_in("terminal", typed).await;
+    let rest = rest_of(sign_in).await;
+    assert!(rest.iter().all(Result::is_ok), "{rest:?}");
+}
+
+#[tokio::test]
+async fn ends_the_agent_of_a_sign_in_node_gives_up() {
+    let node = node();
+    let mut asked = node.connect().await;
+    let mut sign_in = node.sign_in("agent-login");
+    node.resolve_interactive(&mut asked).await;
+    next(&mut sign_in).await;
+    let pid = node.agent_pid();
+    assert!(is_running(&pid));
+    drop(sign_in);
+    soon(async {
+        while is_running(&pid) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    let late = json!({
+        "signInId": "sign-in",
+        "interactionId": "consent",
+        "response": { "type": "browser", "action": "accept" },
+    });
+    assert_eq!(
+        node.call("signInRespond", late).await,
+        Err(CallError::Die(json!("No such sign-in runs")))
+    );
+}
+
+#[tokio::test]
+async fn answers_a_stop_once_the_agent_of_the_sign_in_is_gone() {
+    let node = node();
+    let mut asked = node.connect().await;
+    let mut sign_in = node.sign_in("agent-login");
+    node.resolve_interactive(&mut asked).await;
+    next(&mut sign_in).await;
+    let pid = node.agent_pid();
+    assert!(is_running(&pid));
+    drop(sign_in);
+    node.stop_sign_in().await;
+    assert!(!is_running(&pid));
+    // Nothing is left to stop.
+    node.stop_sign_in().await;
+}
+
+#[tokio::test]
+async fn answers_a_stop_once_the_terminal_of_the_sign_in_is_gone() {
+    let node = node();
+    let mut asked = node.connect().await;
+    let mut sign_in = node.sign_in("terminal-login");
+    node.resolve_interactive(&mut asked).await;
+    until_code(&mut sign_in).await;
+    let pid = node.last_pid();
+    assert_ne!(pid, node.agent_pid());
+    assert!(is_running(&pid));
+    drop(sign_in);
+    node.stop_sign_in().await;
+    assert!(!is_running(&pid));
+}
+
+#[tokio::test]
+async fn names_the_sign_in_an_agent_is_resolved_for_and_stops_it_meanwhile() {
+    let node = node();
+    let mut asked = node.connect().await;
+    let sign_in = node.sign_in("agent-login");
+    let request = until(&mut asked, "Resolve").await;
+    assert_eq!(request["signInId"], "sign-in");
+    drop(sign_in);
+    node.stop_sign_in().await;
+}
+
+#[tokio::test]
+async fn stops_a_running_turn_when_node_interrupts_it() {
+    let node = node();
+    let mut asked = node.connect().await;
+    let opening = node.call(
+        "openSession",
+        json!({
+            "instance": instance(),
+            "input": {
+                "threadId": "thread",
+                "providerSessionId": "session",
+                "modelSelection": selection(),
+                "runtimePolicy": node.policy(),
+            },
+        }),
+    );
+    let (opened, ()) = tokio::join!(opening, node.resolve_interactive(&mut asked));
+    opened.unwrap();
+    let mut events = node.events();
+    let thread = node
+        .session_call(
+            "ensureThread",
+            json!({
+                "threadId": "thread",
+                "modelSelection": selection(),
+                "runtimePolicy": node.policy(),
+            }),
+        )
+        .await
+        .unwrap();
+    let turn = json!({
+        "appThread": { "id": "thread", "title": "Thread" },
+        "threadId": "thread",
+        "runId": "run",
+        "runOrdinal": 1,
+        "providerTurnOrdinal": 1,
+        "attemptId": "attempt",
+        "rootNodeId": "root-node",
+        "providerThread": thread,
+        "message": {
+            "messageId": "message",
+            "text": "Work",
+            "attachments": [],
+            "createdBy": "user",
+            "creationSource": "web",
+        },
+        "modelSelection": selection(),
+        "runtimePolicy": node.policy(),
+    });
+    node.session_call("startTurn", turn).await.unwrap();
+    let mut provider_turn = None;
+    loop {
+        let event = next(&mut events).await;
+        if event["type"] == "provider_turn.updated" {
+            provider_turn = event["providerTurn"]["id"].as_str().map(str::to_owned);
+        }
+        if event["type"] == "runtime_request.updated" {
+            break;
+        }
+    }
+    let stop = json!({ "providerThread": thread, "providerTurnId": provider_turn });
+    node.session_call("interruptTurn", stop).await.unwrap();
+    let ended = until(&mut events, "turn.terminal").await;
+    assert_eq!(ended["status"], "interrupted");
 }

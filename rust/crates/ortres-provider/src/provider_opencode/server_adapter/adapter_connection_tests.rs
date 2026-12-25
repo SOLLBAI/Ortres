@@ -39,6 +39,7 @@ async fn opens_an_authenticated_session(external: bool, authorization: &str) {
     let (mut runtime, spawner, _) = runtime("linux", vec![ready]);
     runtime.create_opencode_client = Arc::new(|config| create_opencode_client(&config));
     let services = OpenCodeAdapterServices {
+        id_allocator: Arc::default(),
         runtime: Arc::new(runtime),
         host: OpenCodeProviderHost {
             cwd: directory.clone(),
@@ -176,6 +177,7 @@ async fn the_driver_runs_its_own_server_on_the_instances_gateway_credential() {
             inference_server_id: Some("rtx".to_owned()),
         },
         &OpenCodeAdapterV2DriverServices {
+            id_allocator: Arc::default(),
             runtime: Arc::new(runtime),
             host: OpenCodeProviderHost {
                 cwd: directory.clone(),

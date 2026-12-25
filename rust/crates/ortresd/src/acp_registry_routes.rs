@@ -52,11 +52,15 @@ use crate::acp_registry_host::{
     AcpRegistryHost, AcpRegistryHostInput, AcpRegistryInstance, AcpRegistrySession,
 };
 
+#[path = "acp_registry_sign_in.rs"]
+mod sign_in;
+
 const PREFIX: &str = "internal.acpRegistry.";
 const CONNECT: &str = "internal.acpRegistry.connect";
 const EVENTS: &str = "internal.acpRegistry.events";
 const DISPATCH_CONTINUATION: &str = "internal.acpRegistry.dispatchContinuation";
-const METHODS: [&str; 41] = [
+const SIGN_IN: &str = "internal.acpRegistry.signIn";
+const METHODS: [&str; 43] = [
     // The answers to what `connect` asks, and the services Node changes.
     "resolved",
     "continuationDispatched",
@@ -70,6 +74,8 @@ const METHODS: [&str; 41] = [
     "toolResultEpoch",
     "recordToolResult",
     "acceptUrlAuthentication",
+    "signInRespond",
+    "signInStop",
     // `ProviderAdapterV2`.
     "getCapabilities",
     "planSelectionTransition",
@@ -418,6 +424,46 @@ impl Asked {
             .map(|continuation| continuation.request.clone())
             .ok_or_else(|| Failure::Die(json!(format!("No continuation request {id}"))))
     }
+
+    /// `sign_in_id` lets Node keep what it makes for the agent as long as that sign-in.
+    async fn ask(
+        &self,
+        sign_in_id: Option<&str>,
+        settings: &AcpRegistrySettings,
+        cwd: &str,
+        environment: &HashMap<String, String>,
+    ) -> Result<ResolvedAcpRegistryAgent, AcpRegistryError> {
+        let id = self.id();
+        let (answer, resolved) = oneshot::channel();
+        lock(&self.resolving).insert(id, answer);
+        let _forget = ForgetResolve(self, id);
+        let mut request = json!({
+            "_tag": "Resolve",
+            "id": id,
+            "settings": settings,
+            "cwd": cwd,
+            "environment": environment,
+        });
+        if let Some(sign_in_id) = sign_in_id {
+            request["signInId"] = json!(sign_in_id);
+        }
+        self.send(request);
+        match resolved.await {
+            Ok(ResolvedPayload {
+                agent: Some(agent), ..
+            }) => Ok(agent),
+            Ok(ResolvedPayload {
+                error: Some(error), ..
+            }) => Err(AcpRegistryError {
+                reason: error.reason,
+                detail: error.detail,
+            }),
+            _ => Err(AcpRegistryError {
+                reason: "runner_unavailable".to_owned(),
+                detail: "The server did not resolve the ACP agent.".to_owned(),
+            }),
+        }
+    }
 }
 
 impl AcpRegistryCatalog for Asked {
@@ -427,35 +473,7 @@ impl AcpRegistryCatalog for Asked {
         cwd: &'a str,
         environment: &'a HashMap<String, String>,
     ) -> BoxFuture<'a, Result<ResolvedAcpRegistryAgent, AcpRegistryError>> {
-        async move {
-            let id = self.id();
-            let (answer, resolved) = oneshot::channel();
-            lock(&self.resolving).insert(id, answer);
-            let _forget = ForgetResolve(self, id);
-            self.send(json!({
-                "_tag": "Resolve",
-                "id": id,
-                "settings": settings,
-                "cwd": cwd,
-                "environment": environment,
-            }));
-            match resolved.await {
-                Ok(ResolvedPayload {
-                    agent: Some(agent), ..
-                }) => Ok(agent),
-                Ok(ResolvedPayload {
-                    error: Some(error), ..
-                }) => Err(AcpRegistryError {
-                    reason: error.reason,
-                    detail: error.detail,
-                }),
-                _ => Err(AcpRegistryError {
-                    reason: "runner_unavailable".to_owned(),
-                    detail: "The server did not resolve the ACP agent.".to_owned(),
-                }),
-            }
-        }
-        .boxed()
+        self.ask(None, settings, cwd, environment).boxed()
     }
 }
 
@@ -465,6 +483,9 @@ struct Connection {
     asked: Arc<Asked>,
     mcp_sessions: McpProviderSessions,
     coordinator: AcpRegistryRuntimeCoordinator,
+    /// Starts the agents that sign in.
+    process: AcpProcessHost,
+    sign_ins: sign_in::SignIns,
     /// The provider instances whose published commands, options and sign-in links Node gets.
     watched: Mutex<(HashSet<String>, JoinSet<()>)>,
 }
@@ -492,6 +513,7 @@ impl Connection {
         });
         let offers = Arc::clone(&asked);
         let paths = payload.paths;
+        let sign_in_process = process.clone();
         let host = AcpRegistryHost::new(AcpRegistryHostInput {
             paths: ProviderHostPaths {
                 cwd: paths.cwd,
@@ -520,6 +542,8 @@ impl Connection {
             asked,
             mcp_sessions,
             coordinator,
+            process: sign_in_process,
+            sign_ins: sign_in::make_sign_ins(),
             watched: Mutex::default(),
         }
     }
@@ -694,6 +718,8 @@ impl Connection {
             "acceptUrlAuthentication" => Ok(json!(
                 self.coordinator.accept_url_authentication(&payload).await
             )),
+            "signInRespond" => sign_in::respond(&self.sign_ins, payload).await,
+            "signInStop" => sign_in::stop(&self.sign_ins, payload).await,
             "getCapabilities" => {
                 let AdapterPayload { instance } = decode(method, payload)?;
                 let adapter = self.host.adapter(&self.instance(instance)).await;
@@ -1015,10 +1041,16 @@ fn dispatch_continuation(current: &Current, payload: Value) -> ChunkStream {
     .boxed()
 }
 
+/// Ends every sign-in of this process and waits until their agents are gone.
+pub async fn close_sign_ins() {
+    sign_in::close_all().await;
+}
+
 /// Adds the methods to the router of one socket. `process` gives the services that start agents.
 pub fn routes(router: Router, process: fn() -> AcpProcessHost) -> Router {
     let current = Current::default();
-    let (connecting, reading, dispatching) = (
+    let (connecting, reading, dispatching, signing_in) = (
+        Arc::clone(&current),
         Arc::clone(&current),
         Arc::clone(&current),
         Arc::clone(&current),
@@ -1037,6 +1069,10 @@ pub fn routes(router: Router, process: fn() -> AcpProcessHost) -> Router {
         .stream(EVENTS, move |payload, _| events(&reading, payload))
         .stream(DISPATCH_CONTINUATION, move |payload, _| {
             dispatch_continuation(&dispatching, payload)
+        })
+        .stream(SIGN_IN, move |payload, _| match connected(&signing_in) {
+            Ok(connection) => sign_in::sign_in(connection, payload),
+            Err(failure) => failed(failure),
         })
 }
 
