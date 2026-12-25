@@ -225,6 +225,8 @@ fn hash_token(token: &str) -> String {
 
 fn mint_token() -> (String, String) {
     let mut bytes = [0u8; 32];
+    // TS uses Effect.orDie here; the shared sync API has no error channel and this crate
+    // forbids unwrap/expect/panic, so a failed OS read falls back to UUID bytes.
     if getrandom::fill(&mut bytes).is_err() {
         bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
         bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
@@ -234,12 +236,20 @@ fn mint_token() -> (String, String) {
     (raw_token, token_hash)
 }
 
+enum ClockSource {
+    /// `options.now`: read once per mark and use the same timestamp for both clocks.
+    Now(Arc<dyn Fn() -> f64 + Send + Sync>),
+    Separate {
+        wall_ms: Box<dyn Fn() -> f64 + Send + Sync>,
+        monotonic_ms: Box<dyn Fn() -> f64 + Send + Sync>,
+    },
+}
+
 struct Inner {
     environment_id: String,
     endpoint: String,
     liveness_window_ms: f64,
-    wall_ms: Box<dyn Fn() -> f64 + Send + Sync>,
-    monotonic_ms: Box<dyn Fn() -> f64 + Send + Sync>,
+    clock: ClockSource,
     state: Mutex<RegistryState>,
     harness_sessions: Mutex<HashMap<String, Vec<ThreadOf>>>,
 }
@@ -249,12 +259,11 @@ pub struct McpSessionRegistry {
     inner: Arc<Inner>,
 }
 
-fn make_with_clocks(
+fn make_with_clock_source(
     environment_id: &str,
     http_server_address: Option<SocketAddr>,
     options: &McpSessionRegistryOptions,
-    wall_ms: Box<dyn Fn() -> f64 + Send + Sync>,
-    monotonic_ms: Box<dyn Fn() -> f64 + Send + Sync>,
+    clock: ClockSource,
 ) -> McpSessionRegistry {
     let endpoint = match http_server_address {
         Some(address) => format!(
@@ -271,14 +280,31 @@ fn make_with_clocks(
             liveness_window_ms: options
                 .liveness_window_ms
                 .unwrap_or(DEFAULT_LIVENESS_WINDOW_MS),
-            wall_ms,
-            monotonic_ms,
+            clock,
             state: Mutex::new(RegistryState {
                 records: HashMap::new(),
             }),
             harness_sessions: Mutex::new(HashMap::new()),
         }),
     }
+}
+
+fn make_with_clocks(
+    environment_id: &str,
+    http_server_address: Option<SocketAddr>,
+    options: &McpSessionRegistryOptions,
+    wall_ms: Box<dyn Fn() -> f64 + Send + Sync>,
+    monotonic_ms: Box<dyn Fn() -> f64 + Send + Sync>,
+) -> McpSessionRegistry {
+    make_with_clock_source(
+        environment_id,
+        http_server_address,
+        options,
+        ClockSource::Separate {
+            wall_ms,
+            monotonic_ms,
+        },
+    )
 }
 
 /// `makeWithOptions`: the registry swallows the two `HttpServer` address shapes into an optional
@@ -288,45 +314,41 @@ pub fn make_with_options(
     http_server_address: Option<SocketAddr>,
     options: &McpSessionRegistryOptions,
 ) -> McpSessionRegistry {
-    let (wall_ms, monotonic_ms): (
-        Box<dyn Fn() -> f64 + Send + Sync>,
-        Box<dyn Fn() -> f64 + Send + Sync>,
-    ) = match options.now.as_ref() {
-        Some(now) => {
-            let wall_now = Arc::clone(now);
-            let monotonic_now = Arc::clone(now);
-            (
-                Box::new(move || wall_now()),
-                Box::new(move || monotonic_now()),
-            )
-        }
+    let clock = match options.now.as_ref() {
+        Some(now) => ClockSource::Now(Arc::clone(now)),
         None => {
             let base = Instant::now();
-            (
-                Box::new(|| {
+            ClockSource::Separate {
+                wall_ms: Box::new(|| {
                     SystemTime::now()
                         .duration_since(UNIX_EPOCH)
                         .map(|elapsed| elapsed.as_secs_f64() * 1_000.0)
                         .unwrap_or(0.0)
                 }),
-                Box::new(move || base.elapsed().as_secs_f64() * 1_000.0),
-            )
+                monotonic_ms: Box::new(move || base.elapsed().as_secs_f64() * 1_000.0),
+            }
         }
     };
-    make_with_clocks(
-        environment_id,
-        http_server_address,
-        options,
-        wall_ms,
-        monotonic_ms,
-    )
+    make_with_clock_source(environment_id, http_server_address, options, clock)
 }
 
 impl McpSessionRegistry {
     fn current_alive_mark(&self) -> AliveMark {
-        AliveMark {
-            wall_ms: (self.inner.wall_ms)(),
-            monotonic_ms: (self.inner.monotonic_ms)(),
+        match &self.inner.clock {
+            ClockSource::Now(now) => {
+                let timestamp = now();
+                AliveMark {
+                    wall_ms: timestamp,
+                    monotonic_ms: timestamp,
+                }
+            }
+            ClockSource::Separate {
+                wall_ms,
+                monotonic_ms,
+            } => AliveMark {
+                wall_ms: wall_ms(),
+                monotonic_ms: monotonic_ms(),
+            },
         }
     }
 
@@ -417,6 +439,8 @@ impl McpSessionRegistryShape for McpSessionRegistry {
                 subagent: request.subagent == Some(true),
             }),
             client: None,
+            // TS leaves these optional fields unset; None matches unset, and the shared
+            // non-optional `workflows` bool defaults to off when unset.
             linked_environments: None,
             runtime_mode_ceiling: None,
             workflows: false,
@@ -618,7 +642,10 @@ impl McpSessionRegistryShape for McpSessionRegistry {
 static ACTIVE_MCP_SESSION_REGISTRY: LazyLock<Mutex<Option<McpSessionRegistry>>> =
     LazyLock::new(|| Mutex::new(None));
 
-pub fn make(environment_id: &str, http_server_address: Option<SocketAddr>) -> McpSessionRegistry {
+pub fn make(
+    environment_id: &str,
+    http_server_address: Option<SocketAddr>,
+) -> (McpSessionRegistry, CredentialLease) {
     let registry = make_with_options(
         environment_id,
         http_server_address,
@@ -628,10 +655,26 @@ pub fn make(environment_id: &str, http_server_address: Option<SocketAddr>) -> Mc
         },
     );
     *lock(&ACTIVE_MCP_SESSION_REGISTRY) = Some(registry.clone());
-    registry
+    let inner = Arc::clone(&registry.inner);
+    let lease = CredentialLease::new(move || {
+        let future: BoxFuture<'static, ()> = Box::pin(async move {
+            let mut active = lock(&ACTIVE_MCP_SESSION_REGISTRY);
+            let matches = active
+                .as_ref()
+                .is_some_and(|registry| Arc::ptr_eq(&registry.inner, &inner));
+            if matches {
+                *active = None;
+            }
+        });
+        future
+    });
+    (registry, lease)
 }
 
-pub fn layer(environment_id: &str, http_server_address: Option<SocketAddr>) -> McpSessionRegistry {
+pub fn layer(
+    environment_id: &str,
+    http_server_address: Option<SocketAddr>,
+) -> (McpSessionRegistry, CredentialLease) {
     make(environment_id, http_server_address)
 }
 
@@ -650,6 +693,8 @@ pub mod __testing {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -750,6 +795,63 @@ mod tests {
         let mut state = clock.lock().unwrap();
         state.wall_ms += delta_ms;
         state.monotonic_ms += delta_ms;
+    }
+
+    fn active_registry_is(registry: &McpSessionRegistry) -> bool {
+        lock(&ACTIVE_MCP_SESSION_REGISTRY)
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(&active.inner, &registry.inner))
+    }
+
+    #[test]
+    fn now_is_read_once_per_alive_mark() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let now: Arc<dyn Fn() -> f64 + Send + Sync> = Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            1_000.0
+        });
+        let registry = make_registry(Some(now), fake_http_server(), 100.0);
+        let mut issued_request = request("thread-once", "codex");
+        issued_request.capabilities = Some(HashSet::from([McpCapability::Preview]));
+        let issued = registry.issue(&issued_request);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let token = token_of(&issued.config);
+        let resolved = registry.resolve(&token).expect("resolved");
+        assert_eq!(resolved.issued_at, 1_000.0);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        registry.touch("thread-once");
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn make_sets_the_active_registry_until_the_matching_scope_releases() {
+        let (first, first_lease) = make(ENVIRONMENT_ID, fake_http_server());
+        assert!(active_registry_is(&first));
+        let mut issued_request = request("thread-active", "codex");
+        issued_request.capabilities = Some(HashSet::from([McpCapability::Preview]));
+        let issued = first.issue(&issued_request);
+        let token = token_of(&issued.config);
+        touch_active_mcp_thread("thread-active");
+        assert_eq!(
+            first
+                .resolve(&token)
+                .and_then(|scope| scope.thread.map(|thread| thread.thread_id)),
+            Some("thread-active".to_owned())
+        );
+
+        let (second, second_lease) = make(ENVIRONMENT_ID, fake_http_server());
+        assert!(active_registry_is(&second));
+        first_lease.release().await;
+        assert!(active_registry_is(&second));
+        second_lease.release().await;
+        assert!(lock(&ACTIVE_MCP_SESSION_REGISTRY).is_none());
+        touch_active_mcp_thread("thread-after-release");
+
+        let (layered, layered_lease) = layer(ENVIRONMENT_ID, fake_http_server());
+        assert!(active_registry_is(&layered));
+        layered_lease.release().await;
+        assert!(lock(&ACTIVE_MCP_SESSION_REGISTRY).is_none());
     }
 
     #[test]
