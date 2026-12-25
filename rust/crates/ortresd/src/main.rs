@@ -92,6 +92,8 @@ mod auth_server_secret_store;
 mod auth_session_tokens;
 #[path = "auth/transport_security.rs"]
 mod auth_transport_security;
+#[path = "auth/session_store/replaced_session_ids.rs"]
+mod replaced_session_ids;
 #[path = "auth/session_store/mod.rs"]
 mod session_store;
 #[path = "auth/session_store/web_socket_token_issue_error.rs"]
