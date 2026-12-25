@@ -1,0 +1,972 @@
+[
+  {
+    "id": "integration:github",
+    "name": "GitHub",
+    "summary": "Connect GitHub so agents can work with repositories, issues, and pull requests.",
+    "description": "Connect a GitHub account with a personal access token. Ortres verifies the token and stores it; it does not use it for repository discovery, pull requests, issues, or API calls yet.",
+    "category": "integration",
+    "icon": "github",
+    "accent": "#8b949e",
+    "publisher": "GitHub",
+    "version": null,
+    "sourceUrl": "https://docs.github.com/en/rest",
+    "repositoryUrl": "https://github.com/github/rest-api-description",
+    "updatedAt": null,
+    "tags": [
+      "source control",
+      "issues",
+      "pull requests"
+    ],
+    "capabilities": [
+      "User identity",
+      "Stored token"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Ortres integrations"
+      ],
+      "notes": "Token scopes determine which repositories and actions are available."
+    },
+    "permissions": [
+      {
+        "id": "github:read-user",
+        "label": "Read your GitHub profile",
+        "description": "Used to display the connected account and verify the token.",
+        "sensitive": false
+      },
+      {
+        "id": "github:repo",
+        "label": "Access repositories",
+        "description": "The token's repository scopes control private repository access.",
+        "sensitive": true
+      }
+    ],
+    "integration": {
+      "authMethods": [
+        "api-token"
+      ],
+      "credentials": [
+        {
+          "key": "token",
+          "label": "Personal access token",
+          "description": "A fine-grained or classic token. Ortres verifies it with GitHub before saving.",
+          "secret": true,
+          "required": true,
+          "placeholder": "github_pat_…"
+        }
+      ],
+      "scopes": [
+        "Token-provided"
+      ],
+      "docsUrl": "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens",
+      "capabilities": [
+        "User identity",
+        "Stored token"
+      ]
+    },
+    "mcp": null,
+    "skill": null,
+    "agentTemplate": null,
+    "installation": null
+  },
+  {
+    "id": "integration:gitlab",
+    "name": "GitLab",
+    "summary": "Connect GitLab so agents can work with projects, merge requests, and issues.",
+    "description": "Connect GitLab with a personal or project access token. Ortres verifies the token with the GitLab API and stores it; it does not use it for projects, merge requests, or issues yet.",
+    "category": "integration",
+    "icon": "gitlab",
+    "accent": "#fc6d26",
+    "publisher": "GitLab",
+    "version": null,
+    "sourceUrl": "https://docs.gitlab.com/ee/api/rest/",
+    "repositoryUrl": null,
+    "updatedAt": null,
+    "tags": [
+      "source control",
+      "merge requests",
+      "issues"
+    ],
+    "capabilities": [
+      "User identity",
+      "Stored token"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Ortres integrations"
+      ],
+      "notes": "GitLab.com is the initial host; the token's scopes determine access."
+    },
+    "permissions": [
+      {
+        "id": "gitlab:read-user",
+        "label": "Read your GitLab profile",
+        "description": "Used to display the connected account and verify the token.",
+        "sensitive": false
+      },
+      {
+        "id": "gitlab:api",
+        "label": "Access GitLab API",
+        "description": "The token's scopes control project and merge request access.",
+        "sensitive": true
+      }
+    ],
+    "integration": {
+      "authMethods": [
+        "api-token"
+      ],
+      "credentials": [
+        {
+          "key": "token",
+          "label": "Personal access token",
+          "description": "A GitLab personal, project, or group token with the api scope.",
+          "secret": true,
+          "required": true,
+          "placeholder": "glpat-…"
+        }
+      ],
+      "scopes": [
+        "api"
+      ],
+      "docsUrl": "https://docs.gitlab.com/ee/user/profile/personal_access_tokens.html",
+      "capabilities": [
+        "User identity",
+        "Stored token"
+      ]
+    },
+    "mcp": null,
+    "skill": null,
+    "agentTemplate": null,
+    "installation": null
+  },
+  {
+    "id": "integration:slack",
+    "name": "Slack",
+    "summary": "Connect Slack so agents can read and post in your workspace channels.",
+    "description": "Connect a Slack app with a bot token. Ortres verifies the workspace and bot identity through Slack's auth.test endpoint and stores the token; it does not send or read messages yet.",
+    "category": "integration",
+    "icon": "slack",
+    "accent": "#36c5f0",
+    "publisher": "Slack",
+    "version": null,
+    "sourceUrl": "https://api.slack.com/methods",
+    "repositoryUrl": null,
+    "updatedAt": null,
+    "tags": [
+      "messaging",
+      "workspace",
+      "notifications"
+    ],
+    "capabilities": [
+      "Workspace identity",
+      "Stored token"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Ortres integrations"
+      ],
+      "notes": "Scopes are granted on the Slack app, not widened by Ortres."
+    },
+    "permissions": [
+      {
+        "id": "slack:auth-test",
+        "label": "Verify bot identity",
+        "description": "Calls auth.test to show the workspace and bot name.",
+        "sensitive": false
+      },
+      {
+        "id": "slack:chat",
+        "label": "Read and send messages",
+        "description": "Available only when the Slack app token includes the relevant scopes.",
+        "sensitive": true
+      }
+    ],
+    "integration": {
+      "authMethods": [
+        "bot-token"
+      ],
+      "credentials": [
+        {
+          "key": "token",
+          "label": "Bot token",
+          "description": "A Slack bot token beginning with xoxb-.",
+          "secret": true,
+          "required": true,
+          "placeholder": "xoxb-…"
+        }
+      ],
+      "scopes": [
+        "App-defined"
+      ],
+      "docsUrl": "https://api.slack.com/authentication/token-types",
+      "capabilities": [
+        "Workspace identity",
+        "Stored token"
+      ]
+    },
+    "mcp": null,
+    "skill": null,
+    "agentTemplate": null,
+    "installation": null
+  },
+  {
+    "id": "integration:discord",
+    "name": "Discord",
+    "summary": "Connect a Discord bot so agents can work in your server channels.",
+    "description": "Connect a Discord bot token. Ortres verifies the bot account through the Discord API and stores the token; it does not access servers or channels yet.",
+    "category": "integration",
+    "icon": "discord",
+    "accent": "#5865f2",
+    "publisher": "Discord",
+    "version": null,
+    "sourceUrl": "https://discord.com/developers/docs/reference",
+    "repositoryUrl": null,
+    "updatedAt": null,
+    "tags": [
+      "messaging",
+      "community",
+      "bot"
+    ],
+    "capabilities": [
+      "Bot identity",
+      "Stored token"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Ortres integrations"
+      ],
+      "notes": "The bot must already be invited to a server for server-level actions."
+    },
+    "permissions": [
+      {
+        "id": "discord:identity",
+        "label": "Read bot identity",
+        "description": "Used to display the connected bot and verify the token.",
+        "sensitive": false
+      },
+      {
+        "id": "discord:guilds",
+        "label": "Access servers",
+        "description": "Bot permissions in each server determine what can be read or sent.",
+        "sensitive": true
+      }
+    ],
+    "integration": {
+      "authMethods": [
+        "bot-token"
+      ],
+      "credentials": [
+        {
+          "key": "token",
+          "label": "Bot token",
+          "description": "A Discord bot token from the developer portal.",
+          "secret": true,
+          "required": true,
+          "placeholder": "Bot token"
+        }
+      ],
+      "scopes": [
+        "Bot permissions"
+      ],
+      "docsUrl": "https://discord.com/developers/docs/topics/oauth2#bots",
+      "capabilities": [
+        "Bot identity",
+        "Stored token"
+      ]
+    },
+    "mcp": null,
+    "skill": null,
+    "agentTemplate": null,
+    "installation": null
+  },
+  {
+    "id": "integration:telegram",
+    "name": "Telegram",
+    "summary": "Connect a Telegram bot so agents can send and receive messages in chats.",
+    "description": "Connect a Telegram bot token. Ortres calls getMe to verify the bot and stores the token; it does not send or read messages yet.",
+    "category": "integration",
+    "icon": "send",
+    "accent": "#2aabee",
+    "publisher": "Telegram",
+    "version": null,
+    "sourceUrl": "https://core.telegram.org/bots/api",
+    "repositoryUrl": null,
+    "updatedAt": null,
+    "tags": [
+      "messaging",
+      "bot",
+      "automation"
+    ],
+    "capabilities": [
+      "Bot identity",
+      "Stored token"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Ortres integrations"
+      ],
+      "notes": "A bot can only act in chats where it has been added."
+    },
+    "permissions": [
+      {
+        "id": "telegram:identity",
+        "label": "Read bot identity",
+        "description": "Calls getMe to display the bot name and username.",
+        "sensitive": false
+      },
+      {
+        "id": "telegram:messages",
+        "label": "Send and receive messages",
+        "description": "Limited to chats where the bot is a member.",
+        "sensitive": true
+      }
+    ],
+    "integration": {
+      "authMethods": [
+        "bot-token"
+      ],
+      "credentials": [
+        {
+          "key": "token",
+          "label": "Bot token",
+          "description": "A token from BotFather, in the form 123456:ABC-DEF.",
+          "secret": true,
+          "required": true,
+          "placeholder": "123456:ABC-DEF…"
+        }
+      ],
+      "scopes": [
+        "Bot permissions"
+      ],
+      "docsUrl": "https://core.telegram.org/bots/features#botfather",
+      "capabilities": [
+        "Bot identity",
+        "Stored token"
+      ]
+    },
+    "mcp": null,
+    "skill": null,
+    "agentTemplate": null,
+    "installation": null
+  },
+  {
+    "id": "integration:notion",
+    "name": "Notion",
+    "summary": "Connect Notion so agents can read the pages and databases you share.",
+    "description": "Connect a Notion integration token. Ortres verifies the integration identity and stores the token; it does not read pages, databases, or search results yet.",
+    "category": "integration",
+    "icon": "notebook",
+    "accent": "#f7f6f3",
+    "publisher": "Notion",
+    "version": null,
+    "sourceUrl": "https://developers.notion.com/reference/intro",
+    "repositoryUrl": null,
+    "updatedAt": null,
+    "tags": [
+      "knowledge",
+      "documents",
+      "database"
+    ],
+    "capabilities": [
+      "Integration identity",
+      "Stored token"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Ortres integrations"
+      ],
+      "notes": "Each page or database must be shared with the integration in Notion."
+    },
+    "permissions": [
+      {
+        "id": "notion:identity",
+        "label": "Read integration identity",
+        "description": "Used to verify the token and display the workspace bot.",
+        "sensitive": false
+      },
+      {
+        "id": "notion:content",
+        "label": "Access shared content",
+        "description": "Only pages and databases shared with the integration are reachable.",
+        "sensitive": true
+      }
+    ],
+    "integration": {
+      "authMethods": [
+        "api-token"
+      ],
+      "credentials": [
+        {
+          "key": "token",
+          "label": "Integration token",
+          "description": "A Notion internal integration secret beginning with ntn_.",
+          "secret": true,
+          "required": true,
+          "placeholder": "ntn_…"
+        }
+      ],
+      "scopes": [
+        "Shared pages"
+      ],
+      "docsUrl": "https://developers.notion.com/docs/create-a-notion-integration",
+      "capabilities": [
+        "Integration identity",
+        "Stored token"
+      ]
+    },
+    "mcp": null,
+    "skill": null,
+    "agentTemplate": null,
+    "installation": null
+  },
+  {
+    "id": "integration:linear",
+    "name": "Linear",
+    "summary": "Connect Linear so agents can work with issues and projects in your workspace.",
+    "description": "Connect Linear with a personal API key. Ortres verifies the key against Linear's GraphQL viewer query and stores it; it does not read issues or projects yet.",
+    "category": "integration",
+    "icon": "layers",
+    "accent": "#5e6ad2",
+    "publisher": "Linear",
+    "version": null,
+    "sourceUrl": "https://developers.linear.app/docs/graphql/working-with-the-graphql-api",
+    "repositoryUrl": null,
+    "updatedAt": null,
+    "tags": [
+      "issues",
+      "projects",
+      "planning"
+    ],
+    "capabilities": [
+      "Viewer identity",
+      "Stored token"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Ortres integrations"
+      ],
+      "notes": "The API key inherits the workspace permissions of its owner."
+    },
+    "permissions": [
+      {
+        "id": "linear:identity",
+        "label": "Read viewer identity",
+        "description": "Used to verify the key and display the connected account.",
+        "sensitive": false
+      },
+      {
+        "id": "linear:workspace",
+        "label": "Access workspace data",
+        "description": "Issues and projects visible to the API key owner.",
+        "sensitive": true
+      }
+    ],
+    "integration": {
+      "authMethods": [
+        "api-token"
+      ],
+      "credentials": [
+        {
+          "key": "token",
+          "label": "Personal API key",
+          "description": "A Linear personal API key from Settings > Security & access.",
+          "secret": true,
+          "required": true,
+          "placeholder": "lin_api_…"
+        }
+      ],
+      "scopes": [
+        "Workspace"
+      ],
+      "docsUrl": "https://linear.app/docs/api-and-webhooks",
+      "capabilities": [
+        "Viewer identity",
+        "Stored token"
+      ]
+    },
+    "mcp": null,
+    "skill": null,
+    "agentTemplate": null,
+    "installation": null
+  },
+  {
+    "id": "mcp:github",
+    "name": "GitHub MCP",
+    "summary": "Repository, issue, and pull request tools for agents.",
+    "description": "GitHub's hosted MCP server exposes repository search, issue, pull request, and file tools to MCP-capable agents.",
+    "category": "mcp",
+    "icon": "github",
+    "accent": "#8b949e",
+    "publisher": "GitHub",
+    "version": "2026.12.0",
+    "sourceUrl": "https://github.com/github/github-mcp-server",
+    "repositoryUrl": "https://github.com/github/github-mcp-server",
+    "updatedAt": null,
+    "tags": [
+      "github",
+      "source control",
+      "developer tools"
+    ],
+    "capabilities": [
+      "Repositories",
+      "Issues",
+      "Pull requests",
+      "File search"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Claude Code",
+        "Codex",
+        "Cursor",
+        "OpenCode",
+        "Muse",
+        "ACP agents"
+      ],
+      "notes": "Injected into Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agent sessions."
+    },
+    "permissions": [
+      {
+        "id": "mcp:network",
+        "label": "Network access",
+        "description": "Connects to the GitHub API using the configured token.",
+        "sensitive": true
+      },
+      {
+        "id": "mcp:repo-write",
+        "label": "Repository write actions",
+        "description": "Available when the configured GitHub token allows them.",
+        "sensitive": true
+      }
+    ],
+    "integration": null,
+    "mcp": {
+      "transport": "http",
+      "command": null,
+      "args": [],
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": {
+        "Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"
+      },
+      "requiredEnv": [
+        {
+          "key": "GITHUB_PERSONAL_ACCESS_TOKEN",
+          "label": "GitHub personal access token",
+          "description": "Sent to GitHub's MCP server to authenticate API calls.",
+          "secret": true,
+          "required": true,
+          "placeholder": "github_pat_…"
+        }
+      ],
+      "tools": [
+        {
+          "name": "search_repositories",
+          "description": "Search GitHub repositories."
+        },
+        {
+          "name": "get_file_contents",
+          "description": "Read a repository file."
+        },
+        {
+          "name": "list_issues",
+          "description": "List issues matching a filter."
+        },
+        {
+          "name": "create_issue",
+          "description": "Create an issue in a repository."
+        },
+        {
+          "name": "list_pull_requests",
+          "description": "List pull requests."
+        }
+      ],
+      "installInstructions": "Connects to GitHub's hosted server; nothing is installed locally. Needs a personal access token.",
+      "repositoryUrl": "https://github.com/github/github-mcp-server"
+    },
+    "skill": null,
+    "agentTemplate": null,
+    "installation": null
+  },
+  {
+    "id": "mcp:memory",
+    "name": "Memory MCP",
+    "summary": "Persistent knowledge graph for agent context.",
+    "description": "The reference memory server gives agents a local knowledge graph for durable entities, relations, and observations.",
+    "category": "mcp",
+    "icon": "brain",
+    "accent": "#c084fc",
+    "publisher": "Model Context Protocol",
+    "version": "2.2.3",
+    "sourceUrl": "https://github.com/modelcontextprotocol/servers/tree/main/src/memory",
+    "repositoryUrl": "https://github.com/modelcontextprotocol/servers",
+    "updatedAt": null,
+    "tags": [
+      "memory",
+      "knowledge graph",
+      "context"
+    ],
+    "capabilities": [
+      "Entities",
+      "Relations",
+      "Observations"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Claude Code",
+        "Codex",
+        "Cursor",
+        "OpenCode",
+        "Muse",
+        "ACP agents"
+      ],
+      "notes": "Injected into Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agent sessions."
+    },
+    "permissions": [
+      {
+        "id": "mcp:local-storage",
+        "label": "Local knowledge storage",
+        "description": "Stores graph data on this machine.",
+        "sensitive": false
+      }
+    ],
+    "integration": null,
+    "mcp": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-memory@2.2.3"
+      ],
+      "url": null,
+      "requiredEnv": [],
+      "tools": [
+        {
+          "name": "create_entities",
+          "description": "Create graph entities."
+        },
+        {
+          "name": "create_relations",
+          "description": "Connect two entities."
+        },
+        {
+          "name": "search_nodes",
+          "description": "Search the memory graph."
+        },
+        {
+          "name": "read_graph",
+          "description": "Read the stored graph."
+        }
+      ],
+      "installInstructions": "Requires Node.js and npx. No credentials are required.",
+      "repositoryUrl": "https://github.com/modelcontextprotocol/servers"
+    },
+    "skill": null,
+    "agentTemplate": null,
+    "installation": null
+  },
+  {
+    "id": "mcp:sequential-thinking",
+    "name": "Sequential Thinking",
+    "summary": "Structured multi-step reasoning for complex work.",
+    "description": "The reference sequential-thinking server provides a tool for breaking complex problems into revisable reasoning steps.",
+    "category": "mcp",
+    "icon": "list-tree",
+    "accent": "#22d3ee",
+    "publisher": "Model Context Protocol",
+    "version": "2.2.1",
+    "sourceUrl": "https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking",
+    "repositoryUrl": "https://github.com/modelcontextprotocol/servers",
+    "updatedAt": null,
+    "tags": [
+      "reasoning",
+      "planning"
+    ],
+    "capabilities": [
+      "Structured reasoning",
+      "Revision",
+      "Branching"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Claude Code",
+        "Codex",
+        "Cursor",
+        "OpenCode",
+        "Muse",
+        "ACP agents"
+      ],
+      "notes": "Injected into Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agent sessions."
+    },
+    "permissions": [],
+    "integration": null,
+    "mcp": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-sequential-thinking@2.2.1"
+      ],
+      "url": null,
+      "requiredEnv": [],
+      "tools": [
+        {
+          "name": "sequentialthinking",
+          "description": "Record, revise, and branch structured reasoning steps."
+        }
+      ],
+      "installInstructions": "Requires Node.js and npx. No credentials are required.",
+      "repositoryUrl": "https://github.com/modelcontextprotocol/servers"
+    },
+    "skill": null,
+    "agentTemplate": null,
+    "installation": null
+  },
+  {
+    "id": "mcp:everything",
+    "name": "MCP Everything",
+    "summary": "Reference server for testing MCP tools and resources.",
+    "description": "The reference everything server exposes prompts, resources, and tools for exercising an MCP client integration.",
+    "category": "mcp",
+    "icon": "boxes",
+    "accent": "#f59e0b",
+    "publisher": "Model Context Protocol",
+    "version": "2.4.1",
+    "sourceUrl": "https://github.com/modelcontextprotocol/servers/tree/main/src/everything",
+    "repositoryUrl": "https://github.com/modelcontextprotocol/servers",
+    "updatedAt": null,
+    "tags": [
+      "mcp",
+      "testing",
+      "reference"
+    ],
+    "capabilities": [
+      "Prompts",
+      "Resources",
+      "Tools"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Claude Code",
+        "Codex",
+        "Cursor",
+        "OpenCode",
+        "Muse",
+        "ACP agents"
+      ],
+      "notes": "Injected into Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agent sessions."
+    },
+    "permissions": [],
+    "integration": null,
+    "mcp": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-everything@2.4.1"
+      ],
+      "url": null,
+      "requiredEnv": [],
+      "tools": [
+        {
+          "name": "echo",
+          "description": "Echo a message."
+        },
+        {
+          "name": "add",
+          "description": "Add two numbers."
+        },
+        {
+          "name": "longTask",
+          "description": "Run a cancellable long task."
+        }
+      ],
+      "installInstructions": "Requires Node.js and npx. Intended for MCP compatibility testing.",
+      "repositoryUrl": "https://github.com/modelcontextprotocol/servers"
+    },
+    "skill": null,
+    "agentTemplate": null,
+    "installation": null
+  },
+  {
+    "id": "skill:code-review",
+    "name": "Code Review",
+    "summary": "Find real defects, regressions, and security risks before merge.",
+    "description": "A disciplined review workflow that traces behavior beyond the diff, verifies findings against source, and reports severity with evidence.",
+    "category": "skill",
+    "icon": "scan-search",
+    "accent": "#f97316",
+    "publisher": "Ortres",
+    "version": "1.0.0",
+    "sourceUrl": null,
+    "repositoryUrl": null,
+    "updatedAt": "2026-11-29T00:00:00.000Z",
+    "tags": [
+      "quality",
+      "review",
+      "security"
+    ],
+    "capabilities": [
+      "Defect detection",
+      "Regression review",
+      "Security review"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Claude Code",
+        "Kilo",
+        "OpenCode",
+        "Codex"
+      ],
+      "notes": "Installed into the shared app skill library and linked into Claude Code, Kilo, OpenCode, and Codex sessions."
+    },
+    "permissions": [
+      {
+        "id": "skill:workspace-read",
+        "label": "Read workspace",
+        "description": "Reads changed and related source files while reviewing.",
+        "sensitive": false
+      }
+    ],
+    "integration": null,
+    "mcp": null,
+    "skill": {
+      "format": "SKILL.md",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "contents": "---\nname: code-review\ndescription: Review changes for correctness, regressions, security, and maintainability before merge.\n---\n\n# Code Review\n\nUse this skill when reviewing a pull request, a local diff, or a proposed change.\n\n## Workflow\n\n1. Establish intent. Read the change description and identify the behavior that should change.\n2. Read the whole changed flow, not only the diff hunks. Trace callers, data, failure paths, and cleanup.\n3. Check correctness first: boundary conditions, error handling, state transitions, concurrency, and recovery.\n4. Check integration surfaces: clients, providers, persistence, translations, permissions, and docs.\n5. Look for missing proof. Add or request a focused test that fails before the fix when practical.\n6. Report only findings you can tie to a file and line. Distinguish a defect from a preference.\n\n## Severity\n\n- **Blocker**: data loss, security exposure, broken build, or a user-visible regression.\n- **Major**: incorrect behavior in a realistic path, missing authorization, or an unhandled failure.\n- **Minor**: maintainability or consistency issue with a concrete cost.\n- **Nit**: naming, formatting, or a local preference.\n\n## Output\n\nLead with the highest-severity finding. For each finding include the location, the failure scenario, and the smallest useful fix. Finish with open questions and a short list of what you verified."
+        }
+      ],
+      "dependencies": [],
+      "environments": [
+        "Claude Code",
+        "Kilo",
+        "OpenCode",
+        "Codex"
+      ]
+    },
+    "agentTemplate": null,
+    "installation": null
+  },
+  {
+    "id": "agent:frontend-developer",
+    "name": "Frontend Developer",
+    "summary": "Product-focused UI engineering with verification in the real client.",
+    "description": "A frontend specialist that reuses the design system, covers every UI state, and validates the rendered result on desktop and mobile.",
+    "category": "agent-template",
+    "icon": "panels-top-left",
+    "accent": "#38bdf8",
+    "publisher": "Ortres",
+    "version": "1.0.0",
+    "sourceUrl": null,
+    "repositoryUrl": null,
+    "updatedAt": "2026-11-29T00:00:00.000Z",
+    "tags": [
+      "agent",
+      "frontend",
+      "ui"
+    ],
+    "capabilities": [
+      "Interface implementation",
+      "Client verification",
+      "Accessibility"
+    ],
+    "compatibility": {
+      "platforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "harnesses": [
+        "Ortres agents"
+      ],
+      "notes": null
+    },
+    "permissions": [],
+    "integration": null,
+    "mcp": null,
+    "skill": null,
+    "agentTemplate": {
+      "role": "Frontend Developer",
+      "instructions": "You are a senior frontend engineer for this product.\n\nBuild interfaces that fit the existing design system and work in the real client. Reuse established components and state boundaries. Handle loading, empty, error, disabled, permission-restricted, and responsive states. Prefer accessible semantic controls and keyboard support.\n\nBefore declaring work complete:\n1. Identify every client surface the change affects.\n2. Add or update focused tests for behavior and rendered interaction.\n3. Run the repository's changed-file checks.\n4. Inspect the flow in a browser at desktop and mobile widths.\n5. Report any surface you could not verify.",
+      "recommendedModel": null,
+      "recommendedHarness": null,
+      "recommendedTools": [
+        "shell",
+        "file edits",
+        "browser"
+      ],
+      "recommendedSkillIds": [
+        "skill:frontend-development",
+        "skill:code-review"
+      ],
+      "suggestedMcpServerIds": [],
+      "executionBehavior": "Implementation with a browser verification pass.",
+      "suggestedPermissions": [
+        "workspace write",
+        "run tests",
+        "browser preview"
+      ]
+    },
+    "installation": null
+  }
+]

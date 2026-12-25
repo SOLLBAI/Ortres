@@ -8,7 +8,7 @@ use ortres_shared::js_text::js_trim;
 use super::{
     AgentProfileError, AgentProfileErrorReason, AgentProfileNotLaunchableError,
     AgentProfileService, MAX_RETIRED_IDS_BYTES, NotLaunchableReason, PublishedSnapshot,
-    StoredAgentProfile, decode_retired_ids, read_guarded, remove_file_if_present,
+    StoredAgentProfile, check_turn, decode_retired_ids, read_guarded, remove_file_if_present,
 };
 
 impl AgentProfileService {
@@ -38,40 +38,47 @@ impl AgentProfileService {
     }
 
     pub async fn delete(&self, id: &str) -> Result<(), AgentProfileError> {
-        let _guard = self.mutate.lock().await;
-        let PublishedSnapshot {
-            snapshot,
-            mut retired,
-            ..
-        } = self.refresh().await?;
-        match snapshot.profile(id) {
-            None if !snapshot.has_issue(id) => {
-                return Err(AgentProfileError::new(
-                    AgentProfileErrorReason::NotFound,
-                    Some(id),
-                ));
+        self.in_turn(Some(id), |held| async move {
+            let PublishedSnapshot {
+                snapshot,
+                mut retired,
+                ..
+            } = self.refresh().await?;
+            match snapshot.profile(id) {
+                None if !snapshot.has_issue(id) => {
+                    return Err(AgentProfileError::new(
+                        AgentProfileErrorReason::NotFound,
+                        Some(id),
+                    ));
+                }
+                Some(stored) if stored.file.archived_at.is_none() => {
+                    return Err(AgentProfileError::new(
+                        AgentProfileErrorReason::NotArchived,
+                        Some(id),
+                    ));
+                }
+                _ => {}
             }
-            Some(stored) if stored.file.archived_at.is_none() => {
-                return Err(AgentProfileError::new(
-                    AgentProfileErrorReason::NotArchived,
-                    Some(id),
-                ));
+            // Retire the id first, so a failed removal never frees it for reuse. Preserve a
+            // corrupt retired list on disk instead of wiping it: the bytes may be recoverable.
+            if retired.insert(id.to_string()) {
+                let corrupt = read_guarded(&self.retired_ids_path(), MAX_RETIRED_IDS_BYTES)
+                    .is_some_and(|raw| {
+                        !js_trim(&raw).is_empty() && decode_retired_ids(&raw).is_err()
+                    });
+                if !corrupt {
+                    check_turn(&held, id)?;
+                    self.write_retired_ids(&retired, Some(id))?;
+                }
             }
-            _ => {}
-        }
-        // Retire the id first, so a failed removal never frees it for reuse. Preserve a
-        // corrupt retired list on disk instead of wiping it: the bytes may be recoverable.
-        if retired.insert(id.to_string()) {
-            let corrupt = read_guarded(&self.retired_ids_path(), MAX_RETIRED_IDS_BYTES)
-                .is_some_and(|raw| !js_trim(&raw).is_empty() && decode_retired_ids(&raw).is_err());
-            if !corrupt {
-                self.write_retired_ids(&retired, Some(id))?;
-            }
-        }
-        remove_file_if_present(&self.path_for(id))
-            .map_err(|cause| AgentProfileError::unavailable(Some(id), cause))?;
-        self.refresh().await?;
-        Ok(())
+            // Repeating a delete that only got as far as retiring the id is harmless.
+            check_turn(&held, id)?;
+            remove_file_if_present(&self.path_for(id))
+                .map_err(|cause| AgentProfileError::unavailable(Some(id), cause))?;
+            (self.refresh().await).map_err(AgentProfileError::after_write)?;
+            Ok(())
+        })
+        .await
     }
 }
 
@@ -108,7 +115,7 @@ pub fn agent_profile_model_context(
 /// `layerEmpty`: no profiles, for runtimes that do not read them. It has no directory, so it never
 /// touches the disk and refuses writes.
 pub fn layer_empty() -> AgentProfileService {
-    AgentProfileService::unread(String::new())
+    AgentProfileService::unread(String::new(), None)
 }
 
 #[cfg(test)]

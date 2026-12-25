@@ -1,0 +1,193 @@
+[
+  {
+    "name": "create with only a name and instructions",
+    "method": "agentProfiles.create",
+    "payload": {
+      "name": "Reviewer",
+      "instructions": "Review."
+    }
+  },
+  {
+    "name": "the same name takes the next id",
+    "method": "agentProfiles.create",
+    "payload": {
+      "name": "Reviewer",
+      "instructions": "Review.",
+      "icon": "🔎",
+      "accentColor": "#ff0000",
+      "description": "Reads diffs ",
+      "modelSelection": {
+        "instanceId": "codex",
+        "model": "gpt-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "runtimeMode": "full-access",
+      "interactionMode": "plan"
+    }
+  },
+  {
+    "name": "create for a session that may not read instructions",
+    "method": "agentProfiles.create",
+    "payload": {
+      "name": "Đọc & viết",
+      "instructions": "Bí mật"
+    },
+    "visible": false
+  },
+  {
+    "name": "a name without letters",
+    "method": "agentProfiles.create",
+    "payload": {
+      "name": "!!!",
+      "instructions": ""
+    }
+  },
+  {
+    "name": "update drops the fields left out",
+    "method": "agentProfiles.update",
+    "payload": {
+      "name": "Reviewer two",
+      "instructions": "Again.",
+      "id": "reviewer-2",
+      "expectedRevision": "<revision>"
+    }
+  },
+  {
+    "name": "update from an old revision",
+    "method": "agentProfiles.update",
+    "payload": {
+      "name": "Reviewer two",
+      "instructions": "Again.",
+      "id": "reviewer-2",
+      "expectedRevision": "sha-old"
+    }
+  },
+  {
+    "name": "update what does not exist",
+    "method": "agentProfiles.update",
+    "payload": {
+      "name": "Reviewer two",
+      "instructions": "Again.",
+      "id": "missing",
+      "expectedRevision": "<revision>"
+    }
+  },
+  {
+    "name": "delete before archiving",
+    "method": "agentProfiles.delete",
+    "payload": {
+      "id": "reviewer"
+    }
+  },
+  {
+    "name": "archive",
+    "method": "agentProfiles.setArchived",
+    "payload": {
+      "id": "reviewer",
+      "archived": true
+    }
+  },
+  {
+    "name": "archive again",
+    "method": "agentProfiles.setArchived",
+    "payload": {
+      "id": "reviewer",
+      "archived": true
+    }
+  },
+  {
+    "name": "restore",
+    "method": "agentProfiles.setArchived",
+    "payload": {
+      "id": "reviewer",
+      "archived": false
+    }
+  },
+  {
+    "name": "restore again",
+    "method": "agentProfiles.setArchived",
+    "payload": {
+      "id": "reviewer",
+      "archived": false
+    }
+  },
+  {
+    "name": "archive what does not exist",
+    "method": "agentProfiles.setArchived",
+    "payload": {
+      "id": "missing",
+      "archived": true
+    }
+  },
+  {
+    "name": "archive before deleting",
+    "method": "agentProfiles.setArchived",
+    "payload": {
+      "id": "reviewer",
+      "archived": true
+    }
+  },
+  {
+    "name": "delete",
+    "method": "agentProfiles.delete",
+    "payload": {
+      "id": "reviewer"
+    }
+  },
+  {
+    "name": "delete again",
+    "method": "agentProfiles.delete",
+    "payload": {
+      "id": "reviewer"
+    }
+  },
+  {
+    "name": "a deleted id is never used again",
+    "method": "agentProfiles.create",
+    "payload": {
+      "name": "Reviewer",
+      "instructions": "Review."
+    }
+  },
+  {
+    "name": "delete an unusable file",
+    "method": "agentProfiles.delete",
+    "payload": {
+      "id": "broken"
+    },
+    "files": {
+      "userdata/agent-profiles/broken.json": "{"
+    }
+  },
+  {
+    "name": "update an unusable file",
+    "method": "agentProfiles.update",
+    "payload": {
+      "name": "Reviewer two",
+      "instructions": "Again.",
+      "id": "broken2",
+      "expectedRevision": "<revision>"
+    },
+    "files": {
+      "userdata/agent-profiles/broken2.json": "{"
+    }
+  },
+  {
+    "name": "update after an edit outside the app",
+    "method": "agentProfiles.update",
+    "payload": {
+      "name": "Reviewer two",
+      "instructions": "Again.",
+      "id": "agent",
+      "expectedRevision": "<revision>"
+    },
+    "files": {
+      "userdata/agent-profiles/agent.json": "{\"name\": \"Edited\", \"instructions\": \"x\", \"createdAt\": \"2026-01-01T00:00:00.000Z\", \"updatedAt\": \"2026-01-01T00:00:00.000Z\", \"archivedAt\": null}"
+    }
+  }
+]

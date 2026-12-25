@@ -1,0 +1,1155 @@
+[
+  {
+    "name": "lists engines that are not installed",
+    "method": "localEngines.list",
+    "payload": {}
+  },
+  {
+    "name": "reads the first GPU of nvidia-smi",
+    "method": "localEngines.list",
+    "payload": {
+      "fresh": true
+    },
+    "setup": {
+      "commands": {
+        "nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader,nounits": {
+          "code": 0,
+          "stdout": "NVIDIA GeForce RTX 4090, 24564, 1024.5\r\nNVIDIA T400, 2048, 1\n",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "leaves out GPU memory that is no number",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "commands": {
+        "nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader,nounits": {
+          "code": 0,
+          "stdout": "NVIDIA Tegra, [N/A], \n",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "ignores a failed nvidia-smi",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "commands": {
+        "nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader,nounits": {
+          "code": 9,
+          "stdout": "x, 1, 1",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "lists models of an installed Ollama that is stopped",
+    "method": "localEngines.list",
+    "payload": {
+      "fresh": true
+    },
+    "setup": {
+      "bins": [
+        "ollama"
+      ],
+      "commands": {
+        "ollama --version": {
+          "code": 0,
+          "stdout": "ollama version is 0.5.7\n",
+          "stderr": ""
+        },
+        "ollama list": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      MODIFIED\nllama3.2:latest   a80c4f17acd5  2.0 GB    3 days ago\nqwen3:4b          b91d0f88aaaa  512 MB    2 weeks ago\n",
+          "stderr": ""
+        },
+        "ollama ps": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      PROCESSOR    UNTIL\nllama3.2:latest   a80c4f17acd5  3.1 GB    100% GPU     4 minutes from now\n",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "merges ollama ps with the models it serves",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "http": {
+        "http://127.0.0.1:11434/v1/models": {
+          "status": 200,
+          "body": "{\"object\":\"list\",\"data\":[{\"id\":\"qwen3:4b\",\"object\":\"model\",\"owned_by\":\"library\"},{\"id\":\"served-only\",\"object\":\"model\",\"owned_by\":\"library\"},{\"id\":\"served-only\",\"object\":\"model\",\"owned_by\":\"library\"}]}"
+        }
+      },
+      "servers": {
+        "mine": {
+          "baseUrl": "http://127.0.0.1:11434/v1//",
+          "enabled": true,
+          "apiKey": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "keeps served models when ollama ps fails",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "commands": {
+        "ollama --version": {
+          "code": 0,
+          "stdout": "ollama version is 0.5.7\n",
+          "stderr": ""
+        },
+        "ollama list": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      MODIFIED\nllama3.2:latest   a80c4f17acd5  2.0 GB    3 days ago\nqwen3:4b          b91d0f88aaaa  512 MB    2 weeks ago\n",
+          "stderr": ""
+        },
+        "ollama ps": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "no"
+        }
+      }
+    }
+  },
+  {
+    "name": "shows served models when ollama list fails",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "commands": {
+        "ollama --version": {
+          "code": 0,
+          "stdout": "ollama version is 0.5.7\n",
+          "stderr": ""
+        },
+        "ollama list": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "no"
+        },
+        "ollama ps": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      PROCESSOR    UNTIL\nllama3.2:latest   a80c4f17acd5  3.1 GB    100% GPU     4 minutes from now\n",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "a server that wants a key is running",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "http": {
+        "http://127.0.0.1:11434/v1/models": {
+          "status": 401,
+          "body": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "a server that fails is not running",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "http": {
+        "http://127.0.0.1:11434/v1/models": {
+          "status": 500,
+          "body": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "a body that is no model list still means running",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "http": {
+        "http://127.0.0.1:11434/v1/models": {
+          "status": 200,
+          "body": "hello"
+        }
+      }
+    }
+  },
+  {
+    "name": "reads LM Studio's models",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "bins": [
+        "lms"
+      ],
+      "commands": {
+        "lms version": {
+          "code": 0,
+          "stdout": "lms v0.3.9\n",
+          "stderr": ""
+        },
+        "lms ls --json": {
+          "code": 0,
+          "stdout": "[{\"modelKey\":\"qwen/qwen3-4b\",\"path\":\"qwen/qwen3-4b.gguf\",\"sizeBytes\":2500000000,\"quantization\":{\"name\":\"Q4_K_M\",\"bits\":4},\"type\":\"llm\"},{\"path\":\"local/only-path\",\"quantization\":{}},{\"sizeBytes\":5},{\"modelKey\":\"\",\"path\":\"\"}]",
+          "stderr": ""
+        }
+      },
+      "http": {
+        "http://127.0.0.1:1234/v1/models": {
+          "status": 200,
+          "body": "{\"object\":\"list\",\"data\":[{\"id\":\"qwen/qwen3-4b\",\"object\":\"model\",\"owned_by\":\"library\"}]}"
+        }
+      }
+    }
+  },
+  {
+    "name": "ignores an LM Studio list with a wrong field",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "commands": {
+        "lms version": {
+          "code": 0,
+          "stdout": "lms v0.3.9\n",
+          "stderr": ""
+        },
+        "lms ls --json": {
+          "code": 0,
+          "stdout": "[{\"modelKey\":\"a\"},{\"modelKey\":3}]",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "ignores a failed LM Studio list",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "commands": {
+        "lms version": {
+          "code": 0,
+          "stdout": "lms v0.3.9\n",
+          "stderr": ""
+        },
+        "lms ls --json": {
+          "code": 2,
+          "stdout": "[]",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "scans the Hugging Face cache for MLX",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "bins": [
+        "mlx_lm.server"
+      ],
+      "commands": {},
+      "http": {},
+      "cache": [
+        "models--mlx-community--Qwen3-4B-4bit",
+        "models--org--Other",
+        "models--Me--my-MLX--model",
+        "datasets--mlx--x"
+      ]
+    }
+  },
+  {
+    "name": "the version comes from stderr when stdout is empty",
+    "method": "localEngines.list",
+    "payload": {
+      "fresh": true
+    },
+    "setup": {
+      "bins": [
+        "llama-server"
+      ],
+      "commands": {
+        "llama-server --version": {
+          "code": 0,
+          "stdout": "",
+          "stderr": "version: 4589 (eb7cf15a)\nbuilt with clang"
+        }
+      }
+    }
+  },
+  {
+    "name": "a cached version is reused",
+    "method": "localEngines.list",
+    "payload": {},
+    "setup": {
+      "commands": {}
+    }
+  },
+  {
+    "name": "a fresh list reads the version again",
+    "method": "localEngines.list",
+    "payload": {
+      "fresh": true
+    }
+  },
+  {
+    "name": "saves a launch configuration",
+    "method": "localEngines.saveConfig",
+    "payload": {
+      "kind": "ollama",
+      "launchConfig": {
+        "model": "qwen3:4b",
+        "port": 11500,
+        "contextLength": 8192,
+        "memoryLimitGb": 7.5
+      }
+    },
+    "setup": {
+      "bins": [
+        "ollama"
+      ],
+      "commands": {
+        "ollama --version": {
+          "code": 0,
+          "stdout": "ollama version is 0.5.7\n",
+          "stderr": ""
+        },
+        "ollama list": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      MODIFIED\nllama3.2:latest   a80c4f17acd5  2.0 GB    3 days ago\nqwen3:4b          b91d0f88aaaa  512 MB    2 weeks ago\n",
+          "stderr": ""
+        },
+        "ollama ps": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      PROCESSOR    UNTIL\nllama3.2:latest   a80c4f17acd5  3.1 GB    100% GPU     4 minutes from now\n",
+          "stderr": ""
+        }
+      },
+      "servers": {}
+    }
+  },
+  {
+    "name": "merges the next one into it",
+    "method": "localEngines.saveConfig",
+    "payload": {
+      "kind": "ollama",
+      "launchConfig": {
+        "host": "0.0.0.0",
+        "port": 11434,
+        "flashAttention": true,
+        "kvCacheQuant": "q8_0",
+        "extraArgs": "",
+        "autoRegister": false
+      }
+    }
+  },
+  {
+    "name": "saves an empty configuration",
+    "method": "localEngines.saveConfig",
+    "payload": {
+      "kind": "vllm",
+      "launchConfig": {}
+    }
+  },
+  {
+    "name": "no engine runs, so no logs",
+    "method": "localEngines.getLogs",
+    "payload": {
+      "kind": "ollama",
+      "limit": 5
+    }
+  },
+  {
+    "name": "start says how to install ollama",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "ollama",
+      "action": "start"
+    },
+    "setup": {
+      "bins": []
+    }
+  },
+  {
+    "name": "stop says how to install llama-cpp",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "llama-cpp",
+      "action": "stop"
+    },
+    "setup": {
+      "bins": []
+    }
+  },
+  {
+    "name": "restart says how to install mlx",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "mlx",
+      "action": "restart"
+    },
+    "setup": {
+      "bins": []
+    }
+  },
+  {
+    "name": "start says how to install omega",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "omega",
+      "action": "start"
+    },
+    "setup": {
+      "bins": []
+    }
+  },
+  {
+    "name": "a refused control keeps its configuration",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "sglang",
+      "action": "start",
+      "launchConfig": {
+        "port": 31000
+      }
+    }
+  },
+  {
+    "name": "the kept configuration shows",
+    "method": "localEngines.list",
+    "payload": {}
+  },
+  {
+    "name": "stop leaves an external engine alone",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "ollama",
+      "action": "stop"
+    },
+    "setup": {
+      "bins": [
+        "ollama",
+        "lms"
+      ],
+      "commands": {
+        "ollama --version": {
+          "code": 0,
+          "stdout": "ollama version is 0.5.7\n",
+          "stderr": ""
+        },
+        "ollama list": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      MODIFIED\nllama3.2:latest   a80c4f17acd5  2.0 GB    3 days ago\nqwen3:4b          b91d0f88aaaa  512 MB    2 weeks ago\n",
+          "stderr": ""
+        },
+        "ollama ps": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      PROCESSOR    UNTIL\nllama3.2:latest   a80c4f17acd5  3.1 GB    100% GPU     4 minutes from now\n",
+          "stderr": ""
+        },
+        "lms version": {
+          "code": 0,
+          "stdout": "lms v0.3.9\n",
+          "stderr": ""
+        },
+        "lms ls --json": {
+          "code": 0,
+          "stdout": "[{\"modelKey\":\"qwen/qwen3-4b\",\"path\":\"qwen/qwen3-4b.gguf\",\"sizeBytes\":2500000000,\"quantization\":{\"name\":\"Q4_K_M\",\"bits\":4},\"type\":\"llm\"},{\"path\":\"local/only-path\",\"quantization\":{}},{\"sizeBytes\":5},{\"modelKey\":\"\",\"path\":\"\"}]",
+          "stderr": ""
+        },
+        "lms server start --port 1234": {
+          "code": 0,
+          "stdout": "Success!",
+          "stderr": ""
+        },
+        "lms server stop": {
+          "code": 0,
+          "stdout": "stopped",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "starts LM Studio and registers it",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "start"
+    },
+    "setup": {
+      "http": {
+        "http://127.0.0.1:1234/v1/models": {
+          "status": 200,
+          "body": "{\"object\":\"list\",\"data\":[{\"id\":\"qwen/qwen3-4b\",\"object\":\"model\",\"owned_by\":\"library\"}]}"
+        }
+      }
+    }
+  },
+  {
+    "name": "restarts LM Studio, which is registered",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "restart"
+    }
+  },
+  {
+    "name": "enables a registered server that is off",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "start"
+    },
+    "setup": {
+      "servers": {
+        "my-lms": {
+          "displayName": "Mine",
+          "baseUrl": "http://127.0.0.1:1234/v1/",
+          "enabled": false,
+          "apiKey": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "does not register when told not to",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "start",
+      "launchConfig": {
+        "autoRegister": false
+      }
+    },
+    "setup": {
+      "servers": {}
+    }
+  },
+  {
+    "name": "stops LM Studio",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "stop"
+    }
+  },
+  {
+    "name": "a failed stop of LM Studio",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "stop"
+    },
+    "setup": {
+      "commands": {
+        "lms version": {
+          "code": 0,
+          "stdout": "lms v0.3.9\n",
+          "stderr": ""
+        },
+        "lms ls --json": {
+          "code": 0,
+          "stdout": "[{\"modelKey\":\"qwen/qwen3-4b\",\"path\":\"qwen/qwen3-4b.gguf\",\"sizeBytes\":2500000000,\"quantization\":{\"name\":\"Q4_K_M\",\"bits\":4},\"type\":\"llm\"},{\"path\":\"local/only-path\",\"quantization\":{}},{\"sizeBytes\":5},{\"modelKey\":\"\",\"path\":\"\"}]",
+          "stderr": ""
+        },
+        "lms server stop": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "x"
+        },
+        "lms server start --port 1234": {
+          "code": 1,
+          "stdout": " out \n",
+          "stderr": " port in use \n"
+        }
+      }
+    }
+  },
+  {
+    "name": "a failed start of LM Studio shows stderr",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "start"
+    }
+  },
+  {
+    "name": "then stdout",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "start"
+    },
+    "setup": {
+      "commands": {
+        "lms version": {
+          "code": 0,
+          "stdout": "lms v0.3.9\n",
+          "stderr": ""
+        },
+        "lms ls --json": {
+          "code": 0,
+          "stdout": "[{\"modelKey\":\"qwen/qwen3-4b\",\"path\":\"qwen/qwen3-4b.gguf\",\"sizeBytes\":2500000000,\"quantization\":{\"name\":\"Q4_K_M\",\"bits\":4},\"type\":\"llm\"},{\"path\":\"local/only-path\",\"quantization\":{}},{\"sizeBytes\":5},{\"modelKey\":\"\",\"path\":\"\"}]",
+          "stderr": ""
+        },
+        "lms server start --port 1234": {
+          "code": 1,
+          "stdout": " out \n",
+          "stderr": " "
+        }
+      }
+    }
+  },
+  {
+    "name": "then a fixed text",
+    "method": "localEngines.control",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "start"
+    },
+    "setup": {
+      "commands": {
+        "lms version": {
+          "code": 0,
+          "stdout": "lms v0.3.9\n",
+          "stderr": ""
+        },
+        "lms ls --json": {
+          "code": 0,
+          "stdout": "[{\"modelKey\":\"qwen/qwen3-4b\",\"path\":\"qwen/qwen3-4b.gguf\",\"sizeBytes\":2500000000,\"quantization\":{\"name\":\"Q4_K_M\",\"bits\":4},\"type\":\"llm\"},{\"path\":\"local/only-path\",\"quantization\":{}},{\"sizeBytes\":5},{\"modelKey\":\"\",\"path\":\"\"}]",
+          "stderr": ""
+        },
+        "lms server start --port 1234": {
+          "code": 1,
+          "stdout": "",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "update needs the engine",
+    "method": "localEngines.update",
+    "payload": {
+      "kind": "vllm"
+    }
+  },
+  {
+    "name": "LM Studio has no update",
+    "method": "localEngines.update",
+    "payload": {
+      "kind": "lm-studio"
+    }
+  },
+  {
+    "name": "Ollama has no update on Linux",
+    "method": "localEngines.update",
+    "payload": {
+      "kind": "ollama"
+    }
+  },
+  {
+    "name": "an update that changes nothing",
+    "method": "localEngines.update",
+    "payload": {
+      "kind": "vllm"
+    },
+    "setup": {
+      "bins": [
+        "vllm"
+      ],
+      "commands": {
+        "vllm --version": {
+          "code": 0,
+          "stdout": "0.6.1\n",
+          "stderr": ""
+        },
+        "*": {
+          "code": 0,
+          "stdout": " done \n",
+          "stderr": " warn "
+        }
+      }
+    }
+  },
+  {
+    "name": "an update of an engine whose version is unknown",
+    "method": "localEngines.update",
+    "payload": {
+      "kind": "vllm"
+    },
+    "setup": {
+      "bins": [
+        "vllm"
+      ],
+      "commands": {
+        "vllm --version": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "*": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "an update that fails",
+    "method": "localEngines.update",
+    "payload": {
+      "kind": "vllm"
+    },
+    "setup": {
+      "bins": [
+        "vllm"
+      ],
+      "commands": {
+        "vllm --version": {
+          "code": 0,
+          "stdout": "0.6.1\n",
+          "stderr": ""
+        },
+        "*": {
+          "code": 3,
+          "stdout": "a\n",
+          "stderr": "b\n"
+        }
+      }
+    }
+  },
+  {
+    "name": "an update that fails silently",
+    "method": "localEngines.update",
+    "payload": {
+      "kind": "vllm"
+    },
+    "setup": {
+      "bins": [
+        "vllm"
+      ],
+      "commands": {
+        "vllm --version": {
+          "code": 0,
+          "stdout": "0.6.1\n",
+          "stderr": ""
+        },
+        "*": {
+          "code": 3,
+          "stdout": "",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "the output of an update is cut",
+    "method": "localEngines.update",
+    "payload": {
+      "kind": "vllm"
+    },
+    "setup": {
+      "bins": [
+        "vllm"
+      ],
+      "commands": {
+        "vllm --version": {
+          "code": 0,
+          "stdout": "0.6.1\n",
+          "stderr": ""
+        },
+        "*": {
+          "code": 0,
+          "stdout": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "a model needs the engine",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "vllm",
+      "action": "pull",
+      "model": "m"
+    },
+    "setup": {
+      "bins": [
+        "ollama",
+        "lms"
+      ]
+    }
+  },
+  {
+    "name": "Ollama can pull",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "ollama",
+      "action": "pull",
+      "model": "qwen3:4b"
+    },
+    "setup": {
+      "commands": {
+        "ollama --version": {
+          "code": 0,
+          "stdout": "ollama version is 0.5.7\n",
+          "stderr": ""
+        },
+        "ollama list": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      MODIFIED\nllama3.2:latest   a80c4f17acd5  2.0 GB    3 days ago\nqwen3:4b          b91d0f88aaaa  512 MB    2 weeks ago\n",
+          "stderr": ""
+        },
+        "ollama ps": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      PROCESSOR    UNTIL\nllama3.2:latest   a80c4f17acd5  3.1 GB    100% GPU     4 minutes from now\n",
+          "stderr": ""
+        },
+        "*": {
+          "code": 0,
+          "stdout": "pull done",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "Ollama can delete",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "ollama",
+      "action": "delete",
+      "model": "qwen3:4b"
+    },
+    "setup": {
+      "commands": {
+        "ollama --version": {
+          "code": 0,
+          "stdout": "ollama version is 0.5.7\n",
+          "stderr": ""
+        },
+        "ollama list": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      MODIFIED\nllama3.2:latest   a80c4f17acd5  2.0 GB    3 days ago\nqwen3:4b          b91d0f88aaaa  512 MB    2 weeks ago\n",
+          "stderr": ""
+        },
+        "ollama ps": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      PROCESSOR    UNTIL\nllama3.2:latest   a80c4f17acd5  3.1 GB    100% GPU     4 minutes from now\n",
+          "stderr": ""
+        },
+        "*": {
+          "code": 0,
+          "stdout": "delete done",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "Ollama can unload",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "ollama",
+      "action": "unload",
+      "model": "qwen3:4b"
+    },
+    "setup": {
+      "commands": {
+        "ollama --version": {
+          "code": 0,
+          "stdout": "ollama version is 0.5.7\n",
+          "stderr": ""
+        },
+        "ollama list": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      MODIFIED\nllama3.2:latest   a80c4f17acd5  2.0 GB    3 days ago\nqwen3:4b          b91d0f88aaaa  512 MB    2 weeks ago\n",
+          "stderr": ""
+        },
+        "ollama ps": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      PROCESSOR    UNTIL\nllama3.2:latest   a80c4f17acd5  3.1 GB    100% GPU     4 minutes from now\n",
+          "stderr": ""
+        },
+        "*": {
+          "code": 0,
+          "stdout": "unload done",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "a model change that fails",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "ollama",
+      "action": "pull",
+      "model": "nope"
+    },
+    "setup": {
+      "commands": {
+        "ollama --version": {
+          "code": 0,
+          "stdout": "ollama version is 0.5.7\n",
+          "stderr": ""
+        },
+        "ollama list": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      MODIFIED\nllama3.2:latest   a80c4f17acd5  2.0 GB    3 days ago\nqwen3:4b          b91d0f88aaaa  512 MB    2 weeks ago\n",
+          "stderr": ""
+        },
+        "ollama ps": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      PROCESSOR    UNTIL\nllama3.2:latest   a80c4f17acd5  3.1 GB    100% GPU     4 minutes from now\n",
+          "stderr": ""
+        },
+        "*": {
+          "code": 1,
+          "stdout": "",
+          "stderr": "Error: pull model manifest: file does not exist\n"
+        }
+      }
+    }
+  },
+  {
+    "name": "a model change that fails silently",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "ollama",
+      "action": "delete",
+      "model": "nope"
+    },
+    "setup": {
+      "commands": {
+        "ollama --version": {
+          "code": 0,
+          "stdout": "ollama version is 0.5.7\n",
+          "stderr": ""
+        },
+        "ollama list": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      MODIFIED\nllama3.2:latest   a80c4f17acd5  2.0 GB    3 days ago\nqwen3:4b          b91d0f88aaaa  512 MB    2 weeks ago\n",
+          "stderr": ""
+        },
+        "ollama ps": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      PROCESSOR    UNTIL\nllama3.2:latest   a80c4f17acd5  3.1 GB    100% GPU     4 minutes from now\n",
+          "stderr": ""
+        },
+        "*": {
+          "code": 1,
+          "stdout": "",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "Ollama loads over HTTP",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "ollama",
+      "action": "load",
+      "model": "qwen3:4b"
+    },
+    "setup": {
+      "commands": {
+        "ollama --version": {
+          "code": 0,
+          "stdout": "ollama version is 0.5.7\n",
+          "stderr": ""
+        },
+        "ollama list": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      MODIFIED\nllama3.2:latest   a80c4f17acd5  2.0 GB    3 days ago\nqwen3:4b          b91d0f88aaaa  512 MB    2 weeks ago\n",
+          "stderr": ""
+        },
+        "ollama ps": {
+          "code": 0,
+          "stdout": "NAME              ID            SIZE      PROCESSOR    UNTIL\nllama3.2:latest   a80c4f17acd5  3.1 GB    100% GPU     4 minutes from now\n",
+          "stderr": ""
+        }
+      },
+      "http": {
+        "http://127.0.0.1:11434/v1/models": {
+          "status": 200,
+          "body": "{\"object\":\"list\",\"data\":[{\"id\":\"qwen3:4b\",\"object\":\"model\",\"owned_by\":\"library\"}]}"
+        },
+        "http://127.0.0.1:11434/api/generate": {
+          "status": 200,
+          "body": "{}"
+        }
+      }
+    }
+  },
+  {
+    "name": "Ollama's refusal is not read",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "ollama",
+      "action": "load",
+      "model": "qwen3:4b"
+    },
+    "setup": {
+      "http": {
+        "http://127.0.0.1:11434/api/generate": {
+          "status": 404,
+          "body": "{}"
+        }
+      }
+    }
+  },
+  {
+    "name": "Ollama does not answer",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "ollama",
+      "action": "load",
+      "model": "qwen3:4b"
+    },
+    "setup": {
+      "http": {}
+    }
+  },
+  {
+    "name": "LM Studio: pull",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "pull",
+      "model": "qwen/qwen3-4b"
+    },
+    "setup": {
+      "commands": {
+        "lms version": {
+          "code": 0,
+          "stdout": "lms v0.3.9\n",
+          "stderr": ""
+        },
+        "lms ls --json": {
+          "code": 0,
+          "stdout": "[{\"modelKey\":\"qwen/qwen3-4b\",\"path\":\"qwen/qwen3-4b.gguf\",\"sizeBytes\":2500000000,\"quantization\":{\"name\":\"Q4_K_M\",\"bits\":4},\"type\":\"llm\"},{\"path\":\"local/only-path\",\"quantization\":{}},{\"sizeBytes\":5},{\"modelKey\":\"\",\"path\":\"\"}]",
+          "stderr": ""
+        },
+        "*": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "LM Studio: load",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "load",
+      "model": "qwen/qwen3-4b"
+    },
+    "setup": {
+      "commands": {
+        "lms version": {
+          "code": 0,
+          "stdout": "lms v0.3.9\n",
+          "stderr": ""
+        },
+        "lms ls --json": {
+          "code": 0,
+          "stdout": "[{\"modelKey\":\"qwen/qwen3-4b\",\"path\":\"qwen/qwen3-4b.gguf\",\"sizeBytes\":2500000000,\"quantization\":{\"name\":\"Q4_K_M\",\"bits\":4},\"type\":\"llm\"},{\"path\":\"local/only-path\",\"quantization\":{}},{\"sizeBytes\":5},{\"modelKey\":\"\",\"path\":\"\"}]",
+          "stderr": ""
+        },
+        "*": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "LM Studio: unload",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "unload",
+      "model": "qwen/qwen3-4b"
+    },
+    "setup": {
+      "commands": {
+        "lms version": {
+          "code": 0,
+          "stdout": "lms v0.3.9\n",
+          "stderr": ""
+        },
+        "lms ls --json": {
+          "code": 0,
+          "stdout": "[{\"modelKey\":\"qwen/qwen3-4b\",\"path\":\"qwen/qwen3-4b.gguf\",\"sizeBytes\":2500000000,\"quantization\":{\"name\":\"Q4_K_M\",\"bits\":4},\"type\":\"llm\"},{\"path\":\"local/only-path\",\"quantization\":{}},{\"sizeBytes\":5},{\"modelKey\":\"\",\"path\":\"\"}]",
+          "stderr": ""
+        },
+        "*": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "LM Studio: delete",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "lm-studio",
+      "action": "delete",
+      "model": "qwen/qwen3-4b"
+    },
+    "setup": {
+      "commands": {
+        "lms version": {
+          "code": 0,
+          "stdout": "lms v0.3.9\n",
+          "stderr": ""
+        },
+        "lms ls --json": {
+          "code": 0,
+          "stdout": "[{\"modelKey\":\"qwen/qwen3-4b\",\"path\":\"qwen/qwen3-4b.gguf\",\"sizeBytes\":2500000000,\"quantization\":{\"name\":\"Q4_K_M\",\"bits\":4},\"type\":\"llm\"},{\"path\":\"local/only-path\",\"quantization\":{}},{\"sizeBytes\":5},{\"modelKey\":\"\",\"path\":\"\"}]",
+          "stderr": ""
+        },
+        "*": {
+          "code": 0,
+          "stdout": "",
+          "stderr": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "llama.cpp cannot load a model",
+    "method": "localEngines.manageModel",
+    "payload": {
+      "kind": "llama-cpp",
+      "action": "load",
+      "model": "m"
+    },
+    "setup": {
+      "bins": [
+        "llama-server"
+      ]
+    }
+  }
+]

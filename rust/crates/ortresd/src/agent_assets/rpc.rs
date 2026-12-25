@@ -7,6 +7,7 @@
 //! would run it twice.
 
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use ortres_fs::collation::ascii_sortable;
@@ -14,7 +15,6 @@ use ortres_paths::normalize_project_path_for_comparison;
 use ortres_protocol::Failure;
 use regex::Regex;
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
 
 use super::agent_assets_scanner::is_offered_skill_directory::{
     AgentAssetsError, AgentAssetsScanner, ProjectShells,
@@ -22,8 +22,10 @@ use super::agent_assets_scanner::is_offered_skill_directory::{
 use super::agent_assets_scanner::{
     AgentAssetsProjectRoot, AgentAssetsResult, AgentAssetsScanInput, scan_agent_assets,
 };
-use super::skill_library::{SKILL_FILE_NAME, parse_skill_frontmatter};
+use super::skill_library::{SKILL_FILE_NAME, TURN_LOST, parse_skill_frontmatter};
 use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::node_calls::NodeCalls;
+use crate::shared_file_turn::{SharedFileTurn, SharedFiles, take_turn};
 
 pub const LIST_AGENT_ASSETS: &str = "server.listAgentAssets";
 pub const INSTALL_AGENT_SKILL: &str = "server.installAgentSkill";
@@ -48,9 +50,6 @@ const INHERITED: [&str; 12] = [
     "__lookupSetter__",
 ];
 
-/// Edits read, change and write whole files.
-static EDITS: Mutex<()> = Mutex::const_new(());
-
 /// Where Node's scanner looks, and the projects it knows.
 #[derive(Clone)]
 pub struct AgentAssetsHost {
@@ -60,6 +59,8 @@ pub struct AgentAssetsHost {
     /// follows an `ORTRES_LEGACY_HOME` only Node's process sees.
     pub library_dir: String,
     pub db: Arc<crate::db::Store>,
+    /// Node, when it runs beside this server and edits the same library.
+    pub node: Option<Arc<NodeCalls>>,
 }
 
 fn unsupported() -> Failure {
@@ -152,10 +153,16 @@ pub async fn answer(tag: &str, host: &AgentAssetsHost, payload: Value) -> Result
         return encode(&result);
     }
     let edit = Edit::read(tag, &payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    let node = host.node.clone();
     // Node finishes an edit whose request is interrupted, so this one has its own task.
     tokio::spawn(async move {
-        let _guard = EDITS.lock().await;
-        scan.edit(edit).await
+        // Edits read, change and write whole files that Node and the marketplace also write.
+        let turn = take_turn(node.as_ref(), SharedFiles::Library)
+            .await
+            .ok_or_else(|| hand_back_because(HandBack::Lease))?;
+        let edited = scan.edit(edit, &turn).await;
+        turn.release().await;
+        edited
     })
     .await
     .map_err(|join| Failure::Die(json!(join.to_string())))?
@@ -179,8 +186,8 @@ fn encode(result: &AgentAssetsResult) -> Result<Value, Failure> {
 }
 
 /// The scanner's own refusals. Any other failure is the file system's, which Node words its own
-/// way.
-fn failure(error: AgentAssetsError) -> Failure {
+/// way, unless the edit had begun to write: Node would then run it a second time.
+fn failure(error: AgentAssetsError, wrote: bool) -> Failure {
     let detail = &error.detail;
     let refused = [
         "That folder was not offered by this environment.",
@@ -189,11 +196,12 @@ fn failure(error: AgentAssetsError) -> Failure {
         "Could not remove ",
         "No MCP server named ",
         "The library's mcp.json is unreadable",
+        TURN_LOST,
     ]
     .iter()
     .any(|start| detail.starts_with(start))
         || detail.ends_with(" already exists. Replace it or remove it first.");
-    if refused {
+    if refused || wrote {
         Failure::Fail(json!({ "_tag": "AgentAssetsError", "detail": detail }))
     } else {
         hand_back_because(HandBack::Io)
@@ -302,7 +310,7 @@ impl Scan {
         .await
     }
 
-    async fn edit(self, edit: Edit) -> Result<Value, Failure> {
+    async fn edit(self, edit: Edit, turn: &SharedFileTurn) -> Result<Value, Failure> {
         self.check(&self.run().await).await?;
         match &edit {
             Edit::Install { directory } | Edit::Update { directory, .. } => {
@@ -310,12 +318,23 @@ impl Scan {
             }
             _ => {}
         }
+        if !turn.is_held() {
+            return Err(hand_back_because(HandBack::Lease));
+        }
         let scanner = AgentAssetsScanner::make(
             Some(self.home),
             Some(self.data_directory),
             Arc::new(Projects(self.projects)),
         )
         .await;
+        let wrote = Arc::new(AtomicBool::new(false));
+        let (still_held, writes) = (turn.still_held(), Arc::clone(&wrote));
+        // Asked right before each write.
+        let scanner = scanner.under(Arc::new(move || {
+            let held = still_held();
+            writes.fetch_or(held, Ordering::SeqCst);
+            held
+        }));
         let roots = &self.requested;
         let result = match &edit {
             Edit::Install { directory } => scanner.install_skill(directory, roots).await,
@@ -326,7 +345,8 @@ impl Scan {
                 scanner.set_mcp_server_enabled(name, *enabled, roots).await
             }
         };
-        encode(&result.map_err(failure)?)
+        let result = result.map_err(|error| failure(error, wrote.load(Ordering::SeqCst)));
+        encode(&result?)
     }
 
     /// Whether Node would read the same listing from the same files.
@@ -631,6 +651,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::shared_file_turn::tests::FakeNode;
 
     const METHODS: [&str; 6] = [
         LIST_AGENT_ASSETS,
@@ -689,6 +710,7 @@ mod tests {
                     home: join("home"),
                     library_dir: join("home/.ortres/library"),
                     db: Arc::new(crate::db::Store::new(temp.path().join("no.sqlite"), 1)),
+                    node: None,
                 },
                 projects: Vec::new(),
                 root,
@@ -737,7 +759,8 @@ mod tests {
                 scan.check(&result).await?;
                 encode(&result)?
             } else {
-                scan.edit(Edit::read(tag, &payload).unwrap()).await?
+                let turn = take_turn(None, SharedFiles::Library).await.unwrap();
+                scan.edit(Edit::read(tag, &payload).unwrap(), &turn).await?
             };
             Ok(self.shared(&answer))
         }
@@ -1024,5 +1047,48 @@ mod tests {
         for path in not {
             assert!(!is_plain_path(path), "{path}");
         }
+    }
+
+    #[test]
+    fn hands_back_a_file_error_only_before_the_first_write() {
+        let error = || AgentAssetsError {
+            detail: "Access is denied. (os error 5)".to_owned(),
+        };
+        assert_eq!(failure(error(), false), hand_back_because(HandBack::Io));
+        let failed = json!({ "_tag": "AgentAssetsError", "detail": error().detail });
+        assert_eq!(failure(error(), true), Failure::Fail(failed));
+    }
+
+    #[tokio::test]
+    async fn an_edit_and_a_write_of_node_at_the_same_time_keep_both_changes() {
+        let mut node = FakeNode::new();
+        let mut fixture = Fixture::new();
+        fixture.host.node = Some(Arc::clone(&node.calls));
+        let config = fixture.path("home/.ortres/library/mcp.json");
+        let read =
+            || -> Value { serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap() };
+        let payload = json!({ "name": "files", "enabled": false });
+        let nodes_turn = Arc::clone(&node.library).lock_owned().await;
+        let mut nodes = read();
+        let mut editing = Box::pin(answer(
+            SET_AGENT_MCP_SERVER_ENABLED,
+            &fixture.host,
+            payload.clone(),
+        ));
+        tokio::select! {
+            _ = &mut editing => panic!("edited during Node's write"),
+            () = node.saw("vcsWriteLease library") => {}
+        }
+        nodes["mcpServers"]["nodes"] = json!({ "command": "node" });
+        std::fs::write(&config, nodes.to_string()).unwrap();
+        drop(nodes_turn);
+        editing.await.unwrap();
+        assert_eq!(read()["mcpServers"]["files"]["disabled"], true);
+        assert_eq!(read()["mcpServers"]["nodes"]["command"], "node");
+        assert!(node.library.try_lock().is_ok());
+
+        node.refuse(true);
+        let refused = answer(SET_AGENT_MCP_SERVER_ENABLED, &fixture.host, payload).await;
+        assert_eq!(refused, Err(hand_back_because(HandBack::Lease)));
     }
 }

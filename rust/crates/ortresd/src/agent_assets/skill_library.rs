@@ -9,6 +9,7 @@ use ortres_shared::js_text::js_trim;
 
 use crate::antigravity_auth_support::rule_copies_json::{LinkType, create_link};
 use crate::provider::drivers::claude_skills::{YamlValue, parse_yaml_document_top};
+use crate::shared_file_turn::StillHeld;
 
 pub const LIBRARY_DIRECTORY_NAME: &str = "library";
 pub const LIBRARY_SKILLS_DIRECTORY_NAME: &str = "skills";
@@ -187,7 +188,12 @@ pub struct ImportInput {
     pub name: Option<String>,
     pub force: Option<bool>,
     pub exact_name: Option<bool>,
+    /// Asked once the copy is made, before it replaces anything.
+    pub still_held: StillHeld,
 }
+
+/// An edit whose turn at the library ran out stops here, with what it did so far left as it is.
+pub const TURN_LOST: &str = "The app library changed meanwhile. Refresh and try again.";
 
 pub async fn import_library_skill(input: ImportInput) -> Result<LibrarySkill, String> {
     let contents = read_file_or_null(
@@ -269,6 +275,9 @@ pub async fn import_library_skill(input: ImportInput) -> Result<LibrarySkill, St
             &mut directories_on_path,
         )
         .await?;
+        if !(input.still_held)() {
+            return Err(TURN_LOST.to_owned());
+        }
         let _ = tokio::fs::remove_dir_all(&destination).await;
         if let Some(parent) = destination.parent() {
             let _ = tokio::fs::create_dir_all(parent).await;

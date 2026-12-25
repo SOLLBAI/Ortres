@@ -27,6 +27,10 @@ pub struct AppState {
     /// The server's `settings.json`, and whether a managed policy lays over it.
     pub settings: Arc<crate::agent_sessions::SettingsSource>,
     pub marketplace: Arc<crate::marketplace::Marketplace>,
+    /// The marketplace library. Node writes it too, for encrypted clients and requests handed back,
+    /// so each write here holds a `shared_file_turn`; so does each of `agent_profiles`.
+    pub marketplace_manager: Arc<crate::marketplace::manager::MarketplaceManager>,
+    pub agent_profiles: Arc<crate::agent_profiles::agent_profile_service::rpc::AgentProfilesHost>,
     /// Workspace search indexes for `projects.searchEntries`.
     pub search_indexes: Arc<crate::file_search::Indexes>,
     /// Content indexes for `projects.searchContents`.

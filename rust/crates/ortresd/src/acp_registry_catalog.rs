@@ -18,7 +18,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
@@ -38,6 +38,7 @@ use serde_json::{Value, json};
 
 use crate::methods::{HandBack, hand_back_because};
 use crate::node_calls::NodeCalls;
+use crate::vcs_write::Held;
 
 pub const SEARCH_HOST: &str = "acpRegistrySearchHost";
 pub const UNINSTALL_LEASE: &str = "acpRegistryUninstallLease";
@@ -53,8 +54,6 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// Past Node's own 30 s wait for the permit (`ACQUIRE_TIMEOUT`), so Node answers first.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(35);
 const RENEW_EVERY: Duration = Duration::from_secs(4);
-/// Deleting stops this long after the last renewal was sent, well inside Node's 20 s `LEASE_TTL`.
-const HELD_FOR: Duration = Duration::from_secs(12);
 
 /// `AcpRegistrySearchInput`. U+0085 and U+FEFF are whitespace to only one of Rust and JavaScript.
 pub fn is_valid_search(payload: &Value) -> bool {
@@ -312,24 +311,6 @@ fn write_cache(cache_file: &Path, text: &str) -> io::Result<()> {
     written
 }
 
-/// When the last renewal Node confirmed was sent. By the wall clock, as Node's lease is, so time
-/// spent asleep counts.
-struct Held(Mutex<Option<SystemTime>>);
-
-impl Held {
-    fn set(&self, renewed_at: Option<SystemTime>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = renewed_at;
-    }
-
-    fn is_held(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .and_then(|renewed_at| renewed_at.elapsed().ok())
-            .is_some_and(|age| age < HELD_FOR)
-    }
-}
-
 /// Node's settings lock and the agent's install permit, held until `release`.
 struct UninstallLease {
     node: Arc<NodeCalls>,
@@ -343,7 +324,7 @@ impl UninstallLease {
     /// still being installed. Nothing is held then.
     async fn acquire(node: &Arc<NodeCalls>, agent_id: &str) -> Option<Self> {
         let id = uuid::Uuid::new_v4().to_string();
-        let held = Arc::new(Held(Mutex::new(None)));
+        let held = Arc::new(Held::default());
         let given = node
             .call(
                 UNINSTALL_LEASE,

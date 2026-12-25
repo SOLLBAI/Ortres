@@ -114,6 +114,11 @@ export class AgentProfileService extends Context.Service<
       input: AgentProfileSetArchivedInput,
     ) => Effect.Effect<StoredAgentProfile, AgentProfileError>;
     readonly delete: (id: AgentProfileId) => Effect.Effect<void, AgentProfileError>;
+    /**
+     * Runs `effect`, another process's write, while nothing here reads or writes the folder, then
+     * publishes what it left.
+     */
+    readonly withFolderLock: (effect: Effect.Effect<void>) => Effect.Effect<void>;
     /** Subscribes before reading to retain changes during connection. */
     readonly streamChanges: Stream.Stream<AgentProfileSnapshot>;
   }
@@ -527,6 +532,16 @@ const make = Effect.gen(function* () {
     update,
     setArchived,
     delete: deleteProfile,
+    withFolderLock: (effect) => {
+      const published = refresh.pipe(Effect.ignoreCause({ log: true }));
+      return mutateSemaphore.withPermits(1)(
+        // Retires the ids of files deleted by hand before `effect` reads the list of them.
+        published.pipe(
+          Effect.andThen(refreshSemaphore.withPermits(1)(effect)),
+          Effect.ensuring(published),
+        ),
+      );
+    },
     get streamChanges() {
       return Stream.unwrap(
         Effect.gen(function* () {

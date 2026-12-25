@@ -1,0 +1,22 @@
+{
+  "dirs": [
+    ".git",
+    "docs"
+  ],
+  "files": {
+    "notes.txt": "old\n",
+    "bom.txt": "﻿old\n",
+    "bom-both.txt": "﻿old\n",
+    "long.txt": "a much longer text than the new one\n",
+    "src/a b.txt": "old\n",
+    "src/crlf.txt": "old\r\n",
+    ".git/config": "[core]\n",
+    ".gitignore": "dist\n",
+    "bare/HEAD": "ref: refs/heads/main\n",
+    "bare/config": "[core]\n",
+    "bare/objects/x": "",
+    "bare/refs/x": "",
+    "bare/main/.git": "gitdir: x\n",
+    "bare/main/plan.md": "old\n"
+  }
+}

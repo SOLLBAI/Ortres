@@ -49,8 +49,8 @@
 //! `ws.ts` forks after either write (`refreshGitStatus`) runs here, since ortresd owns
 //! git status while it runs Node.
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use ortres_protocol::Failure;
 use serde_json::{Value, json};
@@ -60,7 +60,7 @@ use crate::git_pull_run::StatusFetchClaim;
 use crate::git_worktree_run::{ConfigLock, CreateWorktreeInput, CreateWorktreeOptions};
 use crate::list_refs::trim_ascii;
 use crate::methods::{HandBack, hand_back_because, is_untrimmed};
-use crate::node_calls::NodeCalls;
+use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::vcs_branch::VcsState;
 
 pub const WRITE_LEASE: &str = "vcsWriteLease";
@@ -85,6 +85,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const CLEAR_CACHES_TIMEOUT: Duration = Duration::from_secs(38);
 /// Well inside Node's 20 s `LEASE_TTL`.
 const RENEW_EVERY: Duration = Duration::from_secs(5);
+/// Work under a lease stops this long after its last renewal was sent, well inside `LEASE_TTL`.
+pub(crate) const HELD_FOR: Duration = Duration::from_secs(12);
 
 /// A trimmed, non-empty `TrimmedNonEmptyString`; anything else goes to Node.
 fn is_cwd(payload: &Value) -> bool {
@@ -162,6 +164,10 @@ pub enum WriteLock<'a> {
     /// The workspace lease on the real path of the repository root, which Node's `switchRef`
     /// and `createRef` with `switchRef` hold for the whole write (`withCheckoutLease`).
     Checkout,
+    /// `LibraryWritePermit`: Node's marketplace and agent asset edits. No repository.
+    Library,
+    /// `AgentProfileService.withFolderLock`. No repository.
+    AgentProfiles,
 }
 
 impl WriteLock<'_> {
@@ -172,6 +178,8 @@ impl WriteLock<'_> {
             WriteLock::SharedConfig => "config",
             WriteLock::StatusFetch { .. } => "pull",
             WriteLock::Checkout => "checkout",
+            WriteLock::Library => "library",
+            WriteLock::AgentProfiles => "agentProfiles",
         };
         let mut payload = json!({ "leaseId": id, "cwd": cwd, "lock": tag });
         if let WriteLock::StatusFetch { remote } = self {
@@ -181,10 +189,30 @@ impl WriteLock<'_> {
     }
 }
 
+/// When the last renewal Node confirmed was sent. By the wall clock, as Node's lease is, so time
+/// spent asleep counts.
+#[derive(Default)]
+pub(crate) struct Held(Mutex<Option<SystemTime>>);
+
+impl Held {
+    pub(crate) fn set(&self, renewed_at: Option<SystemTime>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = renewed_at;
+    }
+
+    pub(crate) fn is_held(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .and_then(|renewed_at| renewed_at.elapsed().ok())
+            .is_some_and(|age| age < HELD_FOR)
+    }
+}
+
 /// Node's write lease, held from `acquire` until `release` (or drop).
 pub struct WriteLease {
     node: Arc<NodeCalls>,
     id: String,
+    held: Arc<Held>,
     renewer: tokio::task::JoinHandle<()>,
     released: bool,
 }
@@ -194,22 +222,50 @@ impl WriteLease {
     pub async fn acquire(node: &Arc<NodeCalls>, cwd: &str, lock: WriteLock<'_>) -> Option<Self> {
         let id = uuid::Uuid::new_v4().to_string();
         let payload = lock.payload(&id, cwd);
-        if node
+        let held = Arc::new(Held::default());
+        let given = node
             .call(WRITE_LEASE, payload, ACQUIRE_TIMEOUT)
             .await
-            .is_err()
-        {
+            .is_ok();
+        // Only these ask `is_held`, and the wait may have used up the lease's time, so it counts
+        // from a renewal.
+        let renewed = match lock {
+            WriteLock::Library | WriteLock::AgentProfiles if given => {
+                renew_once(node, &id, &held).await == Ok(Value::Bool(true))
+            }
+            _ => given,
+        };
+        if !renewed {
             // Cancels an acquisition still running in Node, or a lease it took late.
             give_back(node.clone(), id);
             return None;
         }
-        let renewer = tokio::spawn(renew(node.clone(), id.clone()));
+        let renewer = tokio::spawn(renew(node.clone(), id.clone(), held.clone()));
         Some(Self {
             node: node.clone(),
             id,
+            held,
             renewer,
             released: false,
         })
+    }
+
+    /// Renews at once; whether Node still had the lease.
+    #[cfg(test)]
+    pub async fn renews(&self) -> bool {
+        renew_once(&self.node, &self.id, &self.held).await == Ok(Value::Bool(true))
+    }
+
+    /// Whether Node confirmed a `Library` or `AgentProfiles` lease recently enough to write.
+    pub fn is_held(&self) -> bool {
+        self.held.is_held()
+    }
+
+    /// `is_held`, for work that outlives a borrow. A released lease counts as held until it would
+    /// have run out.
+    pub fn still_held(&self) -> crate::shared_file_turn::StillHeld {
+        let held = Arc::clone(&self.held);
+        Arc::new(move || held.is_held())
     }
 
     /// Node drops its ref caches, then the lock is released.
@@ -239,7 +295,7 @@ impl WriteLease {
             .await
             .is_err()
         {
-            eprintln!("ortresd: Node did not take back a git write lease; it lapses on its own");
+            eprintln!("ortresd: Node did not take back a write lease; it lapses on its own");
         }
     }
 }
@@ -264,14 +320,23 @@ fn give_back(node: Arc<NodeCalls>, id: String) {
     }
 }
 
-async fn renew(node: Arc<NodeCalls>, id: String) {
+/// An unanswered renewal leaves `held` to run out.
+async fn renew_once(node: &NodeCalls, id: &str, held: &Held) -> Result<Value, NodeCallError> {
+    let sent_at = SystemTime::now();
+    let answer = node
+        .call(WRITE_LEASE_RENEW, json!({ "leaseId": id }), CALL_TIMEOUT)
+        .await;
+    if let Ok(answer) = &answer {
+        held.set((*answer == Value::Bool(true)).then_some(sent_at));
+    }
+    answer
+}
+
+async fn renew(node: Arc<NodeCalls>, id: String, held: Arc<Held>) {
     loop {
         tokio::time::sleep(RENEW_EVERY).await;
-        let held = node
-            .call(WRITE_LEASE_RENEW, json!({ "leaseId": id }), CALL_TIMEOUT)
-            .await;
-        if held == Ok(Value::Bool(false)) {
-            eprintln!("ortresd: a git write outlived its lease");
+        if renew_once(&node, &id, &held).await == Ok(Value::Bool(false)) {
+            eprintln!("ortresd: a write outlived its lease");
             return;
         }
     }

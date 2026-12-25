@@ -1,0 +1,28 @@
+{
+  "dirs": [
+    "ws/api/.git",
+    "ws/packages/ui/.git",
+    "ws/packages/.hidden/.git",
+    "ws/packages/plain",
+    "ws/node_modules/dep/.git",
+    "ws/.cache/.git",
+    "ws/vendor/lib/.git",
+    "ws/Zoo/.git",
+    "ws/empty",
+    "outside/.git",
+    "outside-plain",
+    "plain/one/.git",
+    "plain/two",
+    "broken/app/.git",
+    "listless/app/.git",
+    "repo/.git"
+  ],
+  "files": {
+    "ws/team.code-workspace": "{\n  // folders\n  \"folders\": [\n    { \"path\": \"../outside\", \"name\": \"  Outside repo \" },\n    { \"path\": \"../outside-plain\" },\n    { \"path\": \"./api\", \"name\": \"API\" },\n    { \"path\": \"gone\" },\n    { \"path\": \".\" },\n    { \"path\": \"..\" },\n    { \"path\": \"   \" },\n    { \"name\": \"no path\" },\n  ],\n}\n",
+    "ws/worktree/.git": "gitdir: ../elsewhere\n",
+    "ws/notes.txt": "notes\n",
+    "ws/.gitmodules": "[submodule \"lib\"]\n\tpath = vendor/lib\n\turl = ../lib\n",
+    "broken/a.code-workspace": "{ nope",
+    "listless/a.code-workspace": "{}"
+  }
+}

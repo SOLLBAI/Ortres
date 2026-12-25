@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -11,6 +12,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Duration from "effect/Duration";
 import { GitCommandError } from "@ortres/contracts";
 
+import { withLibraryWritePermit } from "../agentAssets/LibraryWritePermit.ts";
+import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { GitManager } from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -22,6 +25,7 @@ import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
+import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
@@ -29,6 +33,7 @@ import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../config.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as OrtresdNodeRequests from "./OrtresdNodeRequests.ts";
 
 type Subscription = Queue.Queue<OrtresdInternal.NodeRequest, Cause.Done>;
@@ -165,6 +170,35 @@ it.effect("gives up on a request that does not finish, and runs at most 8 at onc
   }).pipe(Effect.scoped),
 );
 
+it.effect("renews and releases a lease while every slot waits", () =>
+  Effect.gen(function* () {
+    const started = yield* Queue.unbounded<number>();
+    const fake = yield* serving({
+      hang: (payload) => Queue.offer(started, Number(payload)).pipe(Effect.andThen(Effect.never)),
+      vcsWriteLeaseRenew: () => Effect.succeed(true),
+      vcsWriteRelease: () => Effect.succeed(null),
+      acpRegistryUninstallLeaseRenew: () => Effect.succeed(true),
+      acpRegistryUninstallLeaseRelease: () => Effect.succeed(null),
+    });
+    const requests = yield* Queue.take(fake.subscriptions);
+    for (let id = 1; id <= 9; id++) {
+      yield* Queue.offer(requests, { id, tag: "hang", payload: id });
+    }
+    for (let i = 0; i < 8; i++) yield* Queue.take(started);
+    for (const [id, tag] of [
+      [10, "vcsWriteLeaseRenew"],
+      [11, "vcsWriteRelease"],
+      [12, "acpRegistryUninstallLeaseRenew"],
+      [13, "acpRegistryUninstallLeaseRelease"],
+    ] as const) {
+      yield* Queue.offer(requests, { id, tag, payload: null });
+      const answer = yield* Queue.take(fake.answers);
+      assert.strictEqual(answer.id, id);
+      assert.strictEqual(answer.exit._tag, "Success");
+    }
+  }).pipe(Effect.scoped),
+);
+
 it.effect("pullRequestStatus completes ortresd's details through GitManager", () =>
   Effect.gen(function* () {
     const details = {
@@ -234,6 +268,7 @@ const layerHandlerServices = (options: {
   readonly git?: Partial<GitManager["Service"]>;
   readonly driver?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
   readonly workflow?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
+  readonly agentProfiles?: Partial<AgentProfiles.AgentProfileService["Service"]>;
   readonly autoPull?: (cwd: string) => boolean;
   readonly shouldRun?: (cwd: string) => boolean;
   readonly fetchInterval?: Duration.Duration;
@@ -243,6 +278,7 @@ const layerHandlerServices = (options: {
     Layer.mock(GitVcsDriver.GitVcsDriver)({ ...options.driver }),
     Layer.mock(GitWorkflowService.GitWorkflowService)({ ...options.workflow }),
     Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({}),
+    Layer.mock(AgentProfiles.AgentProfileService)({ ...options.agentProfiles }),
     Layer.mock(BackgroundPolicy.BackgroundPolicy)({
       shouldRunScopeWork: (scope) =>
         Effect.succeed(scope.type === "vcs-status" && (options.shouldRun?.(scope.cwd) ?? false)),
@@ -369,6 +405,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             layerHandlerServices({}),
             registry,
             Layer.mock(TaskFolders.TaskFolders)({}),
+            Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
             ServerConfig.layerTest("/work/repo", { prefix: "ortres-node-requests-" }).pipe(
               Layer.provideMerge(NodeServices.layer),
             ),
@@ -376,6 +413,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdCheckoutGuard.layer,
             OrtresdUsagePlan.layer,
             OrtresdWorkflowCheck.layer,
+            OrtresdLocalEngines.layer,
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
             Layer.succeed(OrtresdInternal.OrtresdInternal, fake.client),
           ),
@@ -391,5 +429,33 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
     const answer = yield* Queue.take(fake.answers);
     assert.strictEqual(answer.exit._tag, "Success");
     assert.deepStrictEqual(published, ["/work/repo"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("file leases hold the library permit and the agent profile folder", () =>
+  Effect.gen(function* () {
+    const folder: Array<string> = [];
+    const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
+      Effect.provide(
+        layerHandlerServices({
+          agentProfiles: {
+            withFolderLock: (effect) =>
+              Effect.sync(() => void folder.push("locked")).pipe(
+                Effect.andThen(effect),
+                Effect.ensuring(Effect.sync(() => void folder.push("free"))),
+              ),
+          },
+        }),
+      ),
+    );
+    yield* handlers.vcsWriteLease({ leaseId: "a", cwd: "", lock: "library" });
+    const install = yield* Effect.forkChild(withLibraryWritePermit(Effect.succeed("installed")));
+    yield* handlers.vcsWriteLease({ leaseId: "b", cwd: "", lock: "agentProfiles" });
+    assert.isUndefined(install.pollUnsafe());
+    assert.deepStrictEqual(folder, ["locked"]);
+    yield* handlers.vcsWriteRelease({ leaseId: "b" });
+    assert.deepStrictEqual(folder, ["locked", "free"]);
+    yield* handlers.vcsWriteRelease({ leaseId: "a" });
+    assert.strictEqual(yield* Fiber.join(install), "installed");
   }).pipe(Effect.scoped),
 );
