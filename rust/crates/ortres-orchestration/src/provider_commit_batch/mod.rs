@@ -155,8 +155,13 @@ impl fmt::Display for InterruptError {
 
 impl std::error::Error for InterruptError {}
 
-fn interrupt_error() -> BoxError {
+pub(crate) fn interrupt_error() -> BoxError {
     Arc::new(InterruptError)
+}
+
+/// `Cause.hasInterruptsOnly`, for an error of [`ProviderCommitBatch::consume`].
+pub fn is_interrupt_error(error: &(dyn std::error::Error + 'static)) -> bool {
+    error.downcast_ref::<InterruptError>().is_some()
 }
 
 fn boxed_message(message: impl Into<String>) -> BoxError {
