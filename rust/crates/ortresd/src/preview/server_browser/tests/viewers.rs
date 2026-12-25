@@ -219,11 +219,18 @@ async fn reports_a_valid_css_selector_that_matches_several_elements_as_ambiguous
             .await;
         assert_eq!(failure.tag, Tag::PreviewAutomationExecutionError);
         assert!(
-            !failure.message().to_lowercase().contains("invalid selector"),
+            !failure
+                .message()
+                .to_lowercase()
+                .contains("invalid selector"),
             "{}",
             failure.message()
         );
-        assert!(failure.message().contains("2 elements"), "{}", failure.message());
+        assert!(
+            failure.message().contains("2 elements"),
+            "{}",
+            failure.message()
+        );
     })
     .await;
 }
