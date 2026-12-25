@@ -3,7 +3,7 @@
 //! `device.simlockIdentity`: `DeviceService.simlockIdentity` in
 //! `apps/server/src/device/DeviceService.ts` (lines 1630–1690).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -36,7 +36,7 @@ fn failed(reason: impl Into<String>) -> Failure {
 }
 
 /// The gateway check over the client the Expo check uses.
-fn gateway_http(http: HttpClientFn) -> scope::HttpClientFn {
+pub(crate) fn gateway_http(http: HttpClientFn) -> scope::HttpClientFn {
     Arc::new(move |request: GatewayRequest| {
         let token = request.bearer_token.map(|token| format!("Bearer {token}"));
         let headers = token.map(|token| ("authorization".to_owned(), token));
@@ -56,28 +56,72 @@ fn gateway_http(http: HttpClientFn) -> scope::HttpClientFn {
     })
 }
 
+/// The gateway asked for, else the one this machine's agent-device uses.
+pub fn requested_gateway(
+    entered: Option<&str>,
+    environment: &HashMap<String, String>,
+) -> Result<String, String> {
+    let entered = entered.filter(|url| !url.is_empty()).map(str::to_owned);
+    let machine = || machine_simlock_token(environment).map(|machine| machine.gateway_url);
+    let gateway_url = entered.or_else(machine).unwrap_or_default();
+    let gateway_url = gateway_url.strip_suffix('/').unwrap_or(&gateway_url);
+    if gateway_url.is_empty() {
+        let reason = "This machine's agent-device does not point at a Simlock gateway.";
+        return Err(reason.to_owned());
+    }
+    Ok(gateway_url.to_owned())
+}
+
+/// Why no token was found for a gateway.
+pub fn no_token_reason(has_saved_token: bool) -> &'static str {
+    if has_saved_token {
+        "The saved token is for another gateway. Enter one for this gateway."
+    } else {
+        "No agent token for this gateway on this machine."
+    }
+}
+
+/// The identity behind `token`, or the reason it is no agent of `gateway_url`.
+pub async fn check_token(
+    http: &scope::HttpClientFn,
+    gateway_url: &str,
+    token: &ResolvedSimlockToken,
+) -> Result<Value, String> {
+    let checked = simlock_identity(http, &SystemClock, gateway_url, &token.agent_token).await;
+    let identity = checked.map_err(|cause| {
+        let owner = if token.source == "env" {
+            "this machine"
+        } else {
+            "this environment"
+        };
+        describe_gateway_failure(&cause, gateway_url, owner)
+    })?;
+    if identity.role != "agent" {
+        let role = identity.role;
+        return Err(format!(
+            "That is a {role} token. Create one with --role agent."
+        ));
+    }
+    Ok(json!({
+        "gatewayUrl": gateway_url,
+        "signedInAs": identity.name,
+        "tokenSource": token.source,
+    }))
+}
+
 /// Who a Simlock agent token is; without a gateway or token, this machine's agent-device's.
 pub async fn identity(credentials: &DeviceCredentials, payload: &Value) -> Result<Value, Failure> {
-    let entered = |key: &str| {
-        let text = payload.get(key).and_then(Value::as_str);
-        text.filter(|text| !text.is_empty()).map(str::to_owned)
-    };
-    let machine = machine_simlock_token(&credentials.environment);
-    let gateway_url = entered("gatewayUrl")
-        .or_else(|| machine.as_ref().map(|machine| machine.gateway_url.clone()))
-        .map(|url| url.strip_suffix('/').unwrap_or(&url).to_owned())
-        .filter(|url| !url.is_empty());
-    let Some(gateway_url) = gateway_url else {
-        let reason = "This machine's agent-device does not point at a Simlock gateway.";
-        return Err(failed(reason));
-    };
-    let host = match payload.get("hostId").and_then(Value::as_str) {
+    let entered = |key: &str| payload.get(key).and_then(Value::as_str);
+    let gateway_url = requested_gateway(entered("gatewayUrl"), &credentials.environment);
+    let gateway_url = gateway_url.map_err(failed)?;
+    let host = match entered("hostId") {
         Some(id) => credentials.saved_host("simlockDeviceHosts", id)?,
         None => None,
     };
-    let token = if let Some(agent_token) = entered("agentToken") {
+    let agent_token = entered("agentToken").filter(|token| !token.is_empty());
+    let token = if let Some(agent_token) = agent_token {
         ResolvedSimlockToken {
-            agent_token,
+            agent_token: agent_token.to_owned(),
             source: "entered",
         }
     } else {
@@ -94,14 +138,9 @@ pub async fn identity(credentials: &DeviceCredentials, payload: &Value) -> Resul
                 source: "settings",
             }
         } else {
-            let machine = machine.filter(|machine| same_origin(&machine.gateway_url, &gateway_url));
-            let Some(machine) = machine else {
-                return Err(failed(if is_saved {
-                    "The saved token is for another gateway. Enter one for this gateway."
-                } else {
-                    "No agent token for this gateway on this machine."
-                }));
-            };
+            let machine = machine_simlock_token(&credentials.environment)
+                .filter(|machine| same_origin(&machine.gateway_url, &gateway_url))
+                .ok_or_else(|| failed(no_token_reason(is_saved)))?;
             ResolvedSimlockToken {
                 agent_token: machine.agent_token,
                 source: "env",
@@ -109,34 +148,12 @@ pub async fn identity(credentials: &DeviceCredentials, payload: &Value) -> Resul
         }
     };
     let (http, unanswered) = credentials.watched_http();
-    let http = gateway_http(http);
-    let checked = simlock_identity(&http, &SystemClock, &gateway_url, &token.agent_token);
-    let identity = match checked.await {
-        Ok(identity) => identity,
-        Err(_) if unanswered.load(Ordering::SeqCst) => {
-            return Err(hand_back_because(HandBack::Io));
+    let checked = check_token(&gateway_http(http), &gateway_url, &token).await;
+    checked.map_err(|reason| {
+        if unanswered.load(Ordering::SeqCst) {
+            hand_back_because(HandBack::Io)
+        } else {
+            failed(reason)
         }
-        Err(cause) => {
-            let owner = if token.source == "env" {
-                "this machine"
-            } else {
-                "this environment"
-            };
-            return Err(failed(describe_gateway_failure(
-                &cause,
-                &gateway_url,
-                owner,
-            )));
-        }
-    };
-    if identity.role != "agent" {
-        let role = identity.role;
-        let reason = format!("That is a {role} token. Create one with --role agent.");
-        return Err(failed(reason));
-    }
-    Ok(json!({
-        "gatewayUrl": gateway_url,
-        "signedInAs": identity.name,
-        "tokenSource": token.source,
-    }))
+    })
 }
