@@ -6,6 +6,8 @@
 //! `makeCodexChatGptAuth`. The rest of the flow (`authenticate`, `access`, `logout`,
 //! `controller`, `reconnectProfile`, `exportProfile`, `importProfile`) is part 2.
 
+pub mod address;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
