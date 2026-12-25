@@ -94,6 +94,8 @@ mod auth_session_tokens;
 mod auth_transport_security;
 #[path = "auth/session_store/mod.rs"]
 mod session_store;
+#[path = "auth/session_store/web_socket_token_issue_error.rs"]
+mod web_socket_token_issue_error;
 pub(crate) use ortres_forge::auth_utils;
 mod cloud {
     pub mod boot_service;
