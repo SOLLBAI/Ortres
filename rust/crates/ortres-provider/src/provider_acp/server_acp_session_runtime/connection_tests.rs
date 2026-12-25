@@ -25,6 +25,7 @@ use crate::server_acp_session_runtime::spawn::{AcpNewSessionLauncher, AcpProcess
 
 fn host() -> AcpProcessHost {
     AcpProcessHost {
+        process_watch: None,
         platform: ortres_shared::host_process::platform().to_owned(),
         home_directory: "/home/agent-owner".to_owned(),
         // The supervisor that may run this test must not wrap the test's children.

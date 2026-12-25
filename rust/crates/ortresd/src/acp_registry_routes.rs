@@ -27,8 +27,8 @@ use ortres_provider::provider_adapter_input::{
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_id_allocator::layer_with_legacy_subagent_threads;
 use ortres_provider::provider_core::server_provider_adapter::{
-    ProviderAdapterV2 as _, ProviderAdapterV2HasPendingBackgroundWorkForThreadOptions,
-    ProviderAdapterV2SessionRuntime,
+    ProviderAdapterV2 as _, ProviderAdapterV2AwaitBackgroundTasksInput,
+    ProviderAdapterV2HasPendingBackgroundWorkForThreadOptions, ProviderAdapterV2SessionRuntime,
 };
 use ortres_provider::provider_core::server_provider_continuation_requests::{
     DispatchExit, ProviderContinuationRequest,
@@ -738,6 +738,12 @@ fn dispatch_error(error: &str) -> Arc<dyn std::error::Error + Send + Sync> {
 
 /// The members of a session that Node reads without a call.
 fn read_session(session: &dyn ProviderAdapterV2SessionRuntime) -> Value {
+    // Node treats a session without these methods differently from one that answers no.
+    let no_tasks = ProviderAdapterV2AwaitBackgroundTasksInput {
+        provider_thread: Value::Null,
+        task_ids: Vec::new(),
+        awaited: false,
+    };
     json!({
         "instanceId": session.instance_id(),
         "driver": session.driver(),
@@ -746,6 +752,8 @@ fn read_session(session: &dyn ProviderAdapterV2SessionRuntime) -> Value {
         "canResumeAfterRestart": session.can_resume_after_restart(),
         "sharedProcessKey": session.shared_process_key(),
         "backgroundTasksEndWithProcess": session.background_tasks_end_with_process(),
+        "hasPendingBackgroundWork": session.has_pending_background_work().is_some(),
+        "awaitsBackgroundTasks": session.await_background_tasks(no_tasks).is_some(),
     })
 }
 

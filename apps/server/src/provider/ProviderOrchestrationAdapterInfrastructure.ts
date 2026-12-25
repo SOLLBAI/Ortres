@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapterV2 from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -12,6 +11,7 @@ import * as CursorSdk from "@ortres/provider-cursor/server/CursorSdk";
 import * as IdAllocator from "@ortres/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@ortres/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@ortres/shared/HostProcess";
+import { readLegacySubagentThreadIds } from "./legacySubagentThreadIds.ts";
 
 export type ProviderOrchestrationAdapterInfrastructure =
   | ClaudeAdapterV2.ClaudeAgentSdkQueryRunner
@@ -20,22 +20,10 @@ export type ProviderOrchestrationAdapterInfrastructure =
   | CursorSdk.CursorSdk
   | IdAllocator.IdAllocatorV2;
 
-// Subagent threads created before short ids keep their stored id when an adapter resumes them.
 export const layerIdAllocator = Layer.unwrap(
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ readonly threadId: string }>`
-      SELECT thread_id AS "threadId" FROM orchestration_v2_projection_threads
-      WHERE thread_id LIKE 'thread:provider:%'
-    `.pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("orchestration-v2.legacy-subagent-thread-ids-unavailable", {
-          cause,
-        }).pipe(Effect.as([])),
-      ),
-    );
-    return IdAllocator.layerWithLegacySubagentThreads(new Set(rows.map((row) => row.threadId)));
-  }),
+  Effect.map(readLegacySubagentThreadIds, (threadIds) =>
+    IdAllocator.layerWithLegacySubagentThreads(new Set(threadIds)),
+  ),
 );
 
 const resolveCursorWorkerLaunch = Effect.gen(function* () {

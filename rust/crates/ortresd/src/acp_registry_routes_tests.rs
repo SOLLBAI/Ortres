@@ -203,6 +203,8 @@ async fn runs_one_turn_with_an_agent_for_node() {
     let opened = node.open(&mut asked).await;
     assert_eq!(opened["providerSessionId"], "session");
     assert_eq!(opened["driver"], "acpRegistry");
+    assert_eq!(opened["hasPendingBackgroundWork"], true);
+    assert_eq!(opened["awaitsBackgroundTasks"], false);
     let mut events = node.events();
     let request = node.start_turn(&mut events).await;
     assert_eq!(request["runtimeRequest"]["status"], "pending");

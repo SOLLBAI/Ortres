@@ -766,6 +766,9 @@ fn main() -> anyhow::Result<()> {
         std::process::exit(process::new_session::run_new_session(raw));
     }
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().map(String::as_str) == Some(process::agent_guard::AGENT_GUARD_ARGUMENT) {
+        std::process::exit(process::agent_guard::run_agent_guard());
+    }
     if let Some(requested) = attach::requested(&argv) {
         let result = requested
             .map_err(anyhow::Error::from)
