@@ -286,7 +286,7 @@ impl ProjectCloneRepository for SourceControlRepositoryService {
     fn prepare_clone(
         &self,
         input: ProjectCloneStartInput,
-    ) -> BoxFuture<Result<PreparedProjectClone, SourceControlRepositoryError>> {
+    ) -> BoxFuture<Result<PreparedProjectClone, RepositoryFailure>> {
         let service = self.clone();
         Box::pin(async move {
             let input = CloneInput {
@@ -296,9 +296,7 @@ impl ProjectCloneRepository for SourceControlRepositoryService {
                 destination_path: input.destination_path,
                 protocol: input.protocol,
             };
-            SourceControlRepositoryService::prepare_clone(&service, &input)
-                .await
-                .map_err(|failure| failure.error)
+            SourceControlRepositoryService::prepare_clone(&service, &input).await
         })
     }
 
@@ -330,15 +328,10 @@ impl ProjectCloneRepository for SourceControlRepositoryService {
         })
     }
 
-    fn discard_clone(
-        &self,
-        destination_path: String,
-    ) -> BoxFuture<Result<(), SourceControlRepositoryError>> {
+    fn discard_clone(&self, destination_path: String) -> BoxFuture<Result<(), RepositoryFailure>> {
         let service = self.clone();
         Box::pin(async move {
-            SourceControlRepositoryService::discard_clone(&service, &destination_path)
-                .await
-                .map_err(|failure| failure.error)
+            SourceControlRepositoryService::discard_clone(&service, &destination_path).await
         })
     }
 }

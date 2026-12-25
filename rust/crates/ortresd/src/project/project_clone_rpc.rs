@@ -18,15 +18,17 @@ use serde_json::{Value, json};
 use crate::methods::hand_back;
 use crate::project::project_clone_tracker::{
     ProjectCloneHooks, ProjectCloneStartError, ProjectCloneStartInput, ProjectCloneTracker,
-    SourceControlRepositoryError,
 };
+use crate::source_control::source_control_rpc::repository_failure;
+
+pub const SUBSCRIBE: &str = "subscribeProjectClones";
 
 /// Each method with the scope its caller needs.
 pub const METHODS: [(&str, &str); 4] = [
     ("projectClone.cancel", "source-control:write"),
     ("projectClone.retry", "source-control:write"),
     ("projectClone.start", "source-control:write"),
-    ("subscribeProjectClones", "orchestration:read"),
+    (SUBSCRIBE, "orchestration:read"),
 ];
 
 /// The method Node calls on ortresd's internal socket when it deletes a project: it stops the
@@ -71,20 +73,23 @@ struct ActionInput {
     project_id: String,
 }
 
+/// Whether the contract takes `payload` as it is; anything else goes to Node for its own answer.
+pub fn is_valid_input(method: &str, payload: &Value) -> bool {
+    match method {
+        "projectClone.start" => input::<ProjectCloneStartInput>(payload.clone()).is_ok(),
+        "projectClone.cancel" | "projectClone.retry" => {
+            input::<ActionInput>(payload.clone()).is_ok()
+        }
+        SUBSCRIBE => payload.is_object(),
+        _ => false,
+    }
+}
+
 /// The action has already run, so an answer that cannot be encoded is a defect rather than a
 /// hand-back that would run it twice.
 fn encode<T: Serialize>(value: &T) -> Result<Value, Failure> {
     serde_json::to_value(value)
         .map_err(|error| Failure::Die(json!({ "name": "Error", "message": error.to_string() })))
-}
-
-fn repository_error(error: &SourceControlRepositoryError) -> Failure {
-    Failure::Fail(json!({
-        "_tag": "SourceControlRepositoryError",
-        "provider": error.provider,
-        "operation": error.operation,
-        "detail": error.detail,
-    }))
 }
 
 // Each method's future is built and boxed in a function of its own: one `match` that awaits them
@@ -100,7 +105,7 @@ fn start(
         let input = input::<ProjectCloneStartInput>(payload)?;
         match tracker.start(input, hooks).await {
             Ok(result) => encode(&result),
-            Err(ProjectCloneStartError::Repository(error)) => Err(repository_error(&error)),
+            Err(ProjectCloneStartError::Repository(error)) => Err(repository_failure(error)),
             Err(ProjectCloneStartError::Dispatch(message)) => Err(Failure::Fail(json!({
                 "_tag": "OrchestrationDispatchCommandError",
                 "message": message,
@@ -122,7 +127,7 @@ fn retry(payload: Value, tracker: &ProjectCloneTracker) -> Answer<'_> {
         let input: ActionInput = input(payload)?;
         match tracker.retry(&input.project_id).await {
             Ok(applied) => Ok(json!({ "applied": applied })),
-            Err(error) => Err(repository_error(&error)),
+            Err(error) => Err(repository_failure(error)),
         }
     })
 }

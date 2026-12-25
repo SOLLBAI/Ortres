@@ -358,7 +358,7 @@ pub async fn make(inputs: SourceControlInputs) -> Result<SourceControlServices, 
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -414,6 +414,10 @@ mod tests {
             )),
             version_base: 0,
         }
+    }
+
+    pub(crate) async fn services(folder: &Path) -> Arc<SourceControlServices> {
+        Arc::new(make(inputs(folder, false)).await.expect("services"))
     }
 
     /// Built and asked on a thread with the stack of ortresd's main thread on Windows.
