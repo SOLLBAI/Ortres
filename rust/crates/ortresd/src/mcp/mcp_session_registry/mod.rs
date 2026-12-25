@@ -103,9 +103,10 @@ enum CredentialRecord {
 
 fn thread_of(record: &CredentialRecord) -> Option<&str> {
     match record {
-        CredentialRecord::Mcp { scope, .. } => {
-            scope.thread.as_ref().map(|thread| thread.thread_id.as_str())
-        }
+        CredentialRecord::Mcp { scope, .. } => scope
+            .thread
+            .as_ref()
+            .map(|thread| thread.thread_id.as_str()),
         CredentialRecord::Inference { caller, .. } => caller.thread_id.as_deref(),
     }
 }
@@ -166,6 +167,11 @@ impl CredentialRecord {
             Self::Inference { expires_at, .. } => *expires_at,
         }
     }
+}
+
+enum ResolvedRecord {
+    Mcp(McpInvocationScope),
+    Inference(InferenceCaller),
 }
 
 struct RegistryState {
@@ -338,15 +344,18 @@ impl McpSessionRegistry {
         let _ = lock(&self.inner.state).records.insert(token_hash, record);
     }
 
-    fn resolve_record(&self, raw_token: &str, kind: CredentialKind) -> Option<CredentialRecord> {
+    fn resolve_record(&self, raw_token: &str, kind: CredentialKind) -> Option<ResolvedRecord> {
         if raw_token.is_empty() {
             return None;
         }
         let token_hash = hash_token(raw_token);
         let alive = self.current_alive_mark();
         let mut state = lock(&self.inner.state);
-        let mut record = state.records.get(&token_hash)?.clone();
+        let Some(mut record) = state.records.remove(&token_hash) else {
+            return None;
+        };
         if record.kind() != kind || record.is_expired() {
+            let _ = state.records.insert(token_hash, record);
             return None;
         }
         let absolute_expired = record
@@ -354,13 +363,17 @@ impl McpSessionRegistry {
             .is_some_and(|expires_at| alive.wall_ms > expires_at);
         if idle_ms(record.last_alive(), alive) > self.inner.liveness_window_ms || absolute_expired {
             if absolute_expired {
+                let _ = state.records.insert(token_hash, record);
                 return None;
             }
             record.set_expired(true);
             let _ = state.records.insert(token_hash, record);
             return None;
         }
-        let result = record.clone();
+        let result = match &record {
+            CredentialRecord::Mcp { scope, .. } => ResolvedRecord::Mcp(scope.clone()),
+            CredentialRecord::Inference { caller, .. } => ResolvedRecord::Inference(caller.clone()),
+        };
         record.set_last_alive(alive);
         let _ = state.records.insert(token_hash, record);
         Some(result)
@@ -467,14 +480,14 @@ impl McpSessionRegistryShape for McpSessionRegistry {
 
     fn resolve(&self, raw_token: &str) -> Option<McpInvocationScope> {
         match self.resolve_record(raw_token, CredentialKind::Mcp) {
-            Some(CredentialRecord::Mcp { scope, .. }) => Some(scope),
+            Some(ResolvedRecord::Mcp(scope)) => Some(scope),
             _ => None,
         }
     }
 
     fn resolve_inference(&self, raw_token: &str) -> Option<InferenceCaller> {
         match self.resolve_record(raw_token, CredentialKind::Inference) {
-            Some(CredentialRecord::Inference { caller, .. }) => Some(caller),
+            Some(ResolvedRecord::Inference(caller)) => Some(caller),
             _ => None,
         }
     }
@@ -988,10 +1001,7 @@ mod tests {
         });
         let issued = registry.issue(&issued_request);
         let gateway = issued.config.inference_gateway.as_ref().expect("gateway");
-        assert_eq!(
-            gateway.base_url,
-            "http://127.0.0.1:43123/inference/rtx/v1"
-        );
+        assert_eq!(gateway.base_url, "http://127.0.0.1:43123/inference/rtx/v1");
         let mcp_token = token_of(&issued.config);
         let inference_token = gateway.token.clone();
         assert_ne!(inference_token, mcp_token);
@@ -1052,10 +1062,7 @@ mod tests {
             config: pinned.clone(),
         };
         let (background, background_lease) = registry.issue_background_inference(&server, None);
-        assert_eq!(
-            background.base_url,
-            "http://127.0.0.1:43123/inference/rtx/v1"
-        );
+        assert_eq!(background.base_url, "http://127.0.0.1:43123/inference/rtx/v1");
         assert!(registry.resolve(&background.token).is_none());
         assert_eq!(
             registry.resolve_inference(&background.token),
