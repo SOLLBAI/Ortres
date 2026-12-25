@@ -72,7 +72,7 @@ const PAIRING_TOKEN_REJECTION_LIMIT: usize =
     256 / PAIRING_CODE_ALPHABET.len() * PAIRING_CODE_ALPHABET.len();
 
 /// `AuthAdministrativeClientScopes` of `packages/contracts/src/auth.ts`.
-fn administrative_client_scopes() -> Vec<String> {
+pub(crate) fn administrative_client_scopes() -> Vec<String> {
     AUTH_STANDARD_CLIENT_SCOPES
         .into_iter()
         .chain([AUTH_RELAY_CONFIGURE_SCOPE])
@@ -80,7 +80,7 @@ fn administrative_client_scopes() -> Vec<String> {
         .collect()
 }
 
-fn standard_client_scopes() -> Vec<String> {
+pub(crate) fn standard_client_scopes() -> Vec<String> {
     AUTH_STANDARD_CLIENT_SCOPES.map(str::to_owned).to_vec()
 }
 
