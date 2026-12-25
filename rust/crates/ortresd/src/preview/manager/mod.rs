@@ -12,6 +12,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use futures::Stream;
+use futures::future::BoxFuture;
 use indexmap::IndexMap;
 use ortres_shared::preview::{
     is_preview_url_normalization_error, new_preview_tab_id, normalize_preview_url,
@@ -527,8 +528,12 @@ struct Mutation<R> {
     result: R,
 }
 
+/// `close` waits for the returned future before it removes the sessions.
+type BeforeCloseHandler =
+    Arc<dyn Fn(Vec<PreviewSessionSnapshot>) -> BoxFuture<'static, ()> + Send + Sync>;
+
 struct BeforeCloseHandlers {
-    handlers: IndexMap<u64, Arc<dyn Fn(&[PreviewSessionSnapshot]) + Send + Sync>>,
+    handlers: IndexMap<u64, BeforeCloseHandler>,
     next_id: u64,
 }
 
@@ -590,7 +595,7 @@ impl PreviewManager {
     /// `registerBeforeClose`: the handler runs until the returned guard is dropped.
     pub fn register_before_close(
         &self,
-        handler: impl Fn(&[PreviewSessionSnapshot]) + Send + Sync + 'static,
+        handler: impl Fn(Vec<PreviewSessionSnapshot>) -> BoxFuture<'static, ()> + Send + Sync + 'static,
     ) -> BeforeCloseGuard {
         let id = {
             let mut before_close = lock(&self.inner.before_close);
@@ -922,7 +927,7 @@ impl PreviewManager {
     }
 
     /// `close`.
-    pub fn close(&self, input: PreviewCloseInput) {
+    pub async fn close(&self, input: PreviewCloseInput) {
         let PreviewCloseInput { thread_id, tab_id } = input;
         // Unload runs outside the state lock; tabs opened meanwhile belong to a later close.
         let current = lock(&self.inner.state).clone();
@@ -935,7 +940,7 @@ impl PreviewManager {
                 .collect(),
             None => sessions_for_thread(&current, &thread_id),
         };
-        let handlers: Vec<Arc<dyn Fn(&[PreviewSessionSnapshot]) + Send + Sync>> = {
+        let handlers: Vec<BeforeCloseHandler> = {
             let before_close = lock(&self.inner.before_close);
             before_close.handlers.values().cloned().collect()
         };
@@ -944,7 +949,7 @@ impl PreviewManager {
             .map(|target| target.snapshot.clone())
             .collect();
         for handler in handlers {
-            handler(&snapshots);
+            handler(snapshots.clone()).await;
         }
         let created_at = current_iso_timestamp();
         let mut state = lock(&self.inner.state);
@@ -1427,8 +1432,9 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn gives_every_tab_in_a_batch_close_its_own_monotonic_revision() -> Result<(), PreviewError> {
+    #[tokio::test]
+    async fn gives_every_tab_in_a_batch_close_its_own_monotonic_revision()
+    -> Result<(), PreviewError> {
         let manager = make();
         let thread_id = fresh_thread_id();
         manager.open(PreviewOpenInput {
@@ -1441,10 +1447,12 @@ mod tests {
         })?;
         let mut events = manager.subscribe_events();
 
-        manager.close(PreviewCloseInput {
-            thread_id: thread_id.clone(),
-            tab_id: None,
-        });
+        manager
+            .close(PreviewCloseInput {
+                thread_id: thread_id.clone(),
+                tab_id: None,
+            })
+            .await;
 
         let events = drain(&mut events);
         let listed = manager.list(PreviewListInput {
@@ -1458,8 +1466,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn close_with_explicit_tab_id_removes_only_that_tab() -> Result<(), PreviewError> {
+    #[tokio::test]
+    async fn close_with_explicit_tab_id_removes_only_that_tab() -> Result<(), PreviewError> {
         let manager = make();
         let thread_id = fresh_thread_id();
         let a = manager.open(PreviewOpenInput {
@@ -1471,10 +1479,12 @@ mod tests {
             ..open_input(&thread_id)
         })?;
 
-        manager.close(PreviewCloseInput {
-            thread_id: thread_id.clone(),
-            tab_id: Some(a.tab_id.clone()),
-        });
+        manager
+            .close(PreviewCloseInput {
+                thread_id: thread_id.clone(),
+                tab_id: Some(a.tab_id.clone()),
+            })
+            .await;
 
         let listed = manager.list(PreviewListInput {
             thread_id: thread_id.clone(),
