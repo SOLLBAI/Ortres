@@ -92,6 +92,8 @@ mod auth_server_secret_store;
 mod auth_session_tokens;
 #[path = "auth/transport_security.rs"]
 mod auth_transport_security;
+#[path = "auth/environment_auth_policy.rs"]
+mod environment_auth_policy;
 pub(crate) use ortres_forge::auth_utils;
 mod cloud {
     pub mod boot_service;
