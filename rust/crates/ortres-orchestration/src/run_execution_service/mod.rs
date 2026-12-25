@@ -29,7 +29,7 @@ pub use run_baseline_input::{
     CaptureBaselineInput, RunBaseline, RunBaselineInput, RunExecutionAgentProfiles,
     RunExecutionCheckpoints, RunExecutionEventSink, RunExecutionMcpAppModelContext,
     RunExecutionMcpSessions, RunExecutionPreviewAgentActivity, RunExecutionServerSettings,
-    RunExecutionServiceV2, RunExecutionServices, layer,
+    RunExecutionServiceV2, RunExecutionServices, RunExecutionTurnItemPositions, layer,
 };
 pub use touch_mcp_credential::USER_STOP_REASON;
 

@@ -523,7 +523,7 @@ impl RootRunIngestion {
                     stored_event_count = self.ingest_delivered(&event, delivered_event).await?;
                 }
             }
-            (None, _) => self.reserve_held_turn_item(&event)?,
+            (None, _) => self.reserve_held_turn_item(&event).await?,
         }
         {
             let mut state = self.state();
@@ -579,7 +579,7 @@ impl RootRunIngestion {
     }
 
     /// Takes the position of an item whose first text is held back.
-    fn reserve_held_turn_item(&self, event: &Value) -> Result<(), RunExecutionCause> {
+    async fn reserve_held_turn_item(&self, event: &Value) -> Result<(), RunExecutionCause> {
         let Some(("turnItem", item)) = streamed_message(event) else {
             return Ok(());
         };
@@ -588,14 +588,9 @@ impl RootRunIngestion {
         {
             return Ok(());
         }
-        self.root.services.turn_item_positions.allocate(
-            field(item, "threadId"),
-            id,
-            text(item, "runId"),
-            None,
-            None,
-            false,
-        )?;
+        (self.root.services.turn_item_positions)
+            .allocate(field(item, "threadId"), id, text(item, "runId"))
+            .await?;
         (self.state().reserved_held_turn_item_ids).insert(id.to_owned());
         Ok(())
     }

@@ -44,7 +44,7 @@ use crate::provider_event_ingestor::{
 };
 use crate::run_finalization_service::RunFinalizationObserver;
 use crate::thread_command_executor::{self, ThreadCommandExecutor};
-use crate::turn_item_position_store::{TurnItemPositionStoreError, TurnItemPositionStoreV2Shape};
+use crate::turn_item_position_store::TurnItemPositionStoreError;
 
 mod children;
 mod idle_flush;
@@ -687,8 +687,12 @@ impl World {
     }
 
     fn service(self: &Arc<Self>) -> RunExecutionServiceV2 {
+        layer(self.services())
+    }
+
+    fn services(self: &Arc<Self>) -> RunExecutionServices {
         let world = Arc::clone(self);
-        layer(RunExecutionServices {
+        RunExecutionServices {
             checkpoint_service: self.clone(),
             event_sink: self.clone(),
             provider_event_ingestor: self.clone(),
@@ -701,7 +705,7 @@ impl World {
             finalization_observer: self.clone(),
             thread_commands: Arc::clone(&self.thread_commands),
             now: Arc::new(move || START_MS + (world.mocks.wall_clock)(world.elapsed())),
-        })
+        }
     }
 
     /// The input of a first run that nothing else works on.
@@ -900,26 +904,15 @@ impl RunFinalizationObserver for World {
     }
 }
 
-impl TurnItemPositionStoreV2Shape for World {
-    fn allocate(
-        &self,
-        _thread_id: &str,
-        turn_item_id: &str,
-        _run_id: Option<&str>,
-        _run_ordinal: Option<i64>,
-        _placement: Option<&str>,
-        _keep_existing: bool,
-    ) -> Result<i64, TurnItemPositionStoreError> {
+impl RunExecutionTurnItemPositions for World {
+    fn allocate<'a>(
+        &'a self,
+        _thread_id: &'a str,
+        turn_item_id: &'a str,
+        _run_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<i64, TurnItemPositionStoreError>> {
         self.recorded().allocated.push(turn_item_id.to_owned());
-        Ok(1)
-    }
-
-    fn normalize(
-        &self,
-        _item: &Value,
-        _run_ordinal: Option<i64>,
-    ) -> Result<Value, TurnItemPositionStoreError> {
-        panic!("not mocked")
+        Box::pin(async { Ok(1) })
     }
 }
 

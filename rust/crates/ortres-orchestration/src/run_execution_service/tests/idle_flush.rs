@@ -4,7 +4,8 @@ use pretty_assertions::assert_eq;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::provider_commit_batch;
+use crate::provider_commit_batch::{self, CommitBatchError};
+use crate::sql_client::SqlClient;
 
 const HELD_CHILD_TEXT: &str = "partial response";
 /// Past the second after which held text is delivered.
@@ -294,6 +295,80 @@ async fn settles_a_child_message_only_an_idle_flush_wrote_when_the_root_is_inter
     assert_eq!(settled[0]["status"], "interrupted");
     assert_eq!(settled[0]["text"], HELD_CHILD_TEXT);
     assert_eq!(settled[0]["streaming"], json!(false));
+}
+
+/// A database with the tables an item's position is read from and written to.
+fn positions_database() -> SqlClient {
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    let tables = "CREATE TABLE orchestration_v2_turn_item_positions (
+          thread_id TEXT NOT NULL,
+          turn_item_id TEXT NOT NULL,
+          ordinal INTEGER NOT NULL,
+          PRIMARY KEY (thread_id, turn_item_id)
+        );
+        CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, run_id TEXT, ordinal INTEGER);";
+    connection.execute_batch(tables).unwrap();
+    SqlClient::new(connection)
+}
+
+/// Commits each batch in a transaction of `client`, as the event sink does.
+fn committing_with(client: SqlClient) -> ProviderCommitBatch {
+    type Cause = Box<dyn std::error::Error + Send + Sync>;
+    provider_commit_batch::make(
+        Arc::new(move |work| {
+            let client = client.clone();
+            Box::pin(async move {
+                let work = async { work().await.map_err(Cause::from) };
+                let committed = client.with_transaction(work).await;
+                committed.map_err(|error| CommitBatchError {
+                    cause: error.to_string(),
+                })
+            })
+        }),
+        true,
+        None,
+        None,
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn keeps_the_position_of_held_text_when_another_transaction_rolls_back() {
+    for batched in [false, true] {
+        let key = format!("held-position-batched-{batched}");
+        let ids = scenario_ids(&key);
+        let client = positions_database();
+        let mocks = Mocks {
+            coordinator: batched.then(|| committing_with(client.clone())),
+            ..Mocks::default()
+        };
+        let (provider, received) = feed();
+        let world = World::new(&key, mocks, received);
+        let service = layer(RunExecutionServices {
+            turn_item_positions: Arc::new(client.clone()),
+            ..world.services()
+        });
+        service.start_root_run(world.input()).await.unwrap();
+
+        let open = std::future::pending::<rusqlite::Result<()>>();
+        let mut other = Box::pin(client.with_transaction(open));
+        assert!(futures::poll!(other.as_mut()).is_pending());
+        let of_run = [("threadId", json!(ids.thread)), ("runId", json!(ids.run))];
+        let held = with(ids.linked_child_item("assistant_message"), of_run);
+        provider.send(turn_item_updated(&held)).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(other);
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let stored = client.run(|connection| {
+            connection
+                .prepare("SELECT turn_item_id FROM orchestration_v2_turn_item_positions")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()
+        });
+        let stored = tokio::time::timeout(Duration::from_secs(60), stored).await;
+        let stored = stored.expect("a free connection").unwrap();
+        assert_eq!(stored, [ids.child_item.as_str()], "batched: {batched}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

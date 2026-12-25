@@ -41,9 +41,11 @@ use crate::run_interrupt_result::{
     InterruptResultTurnItemInput, OrchestrationV2ExecutionNode, OrchestrationV2ProviderThread,
     OrchestrationV2Run, make_interrupt_result_turn_item,
 };
-use crate::sql_client::Clock;
+use crate::sql_client::{Clock, SqlClient};
 use crate::thread_command_executor::ThreadCommandExecutor;
-use crate::turn_item_position_store::TurnItemPositionStoreV2Shape;
+use crate::turn_item_position_store::{
+    self, TurnItemPositionStoreError, TurnItemPositionStoreV2Shape,
+};
 
 type Written<'a, T> = BoxFuture<'a, Result<T, EventSinkWriteError>>;
 
@@ -158,6 +160,42 @@ pub trait RunExecutionMcpSessions: Send + Sync {
     fn touch_active_mcp_thread(&self, thread_id: &str) -> BoxFuture<'static, ()>;
 }
 
+/// `TurnItemPositionStoreV2`.
+pub trait RunExecutionTurnItemPositions: Send + Sync {
+    fn allocate<'a>(
+        &'a self,
+        thread_id: &'a str,
+        turn_item_id: &'a str,
+        run_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<i64, TurnItemPositionStoreError>>;
+}
+
+/// The store writes to the bare connection. Outside a batch that could be inside the transaction of
+/// another task, whose rollback would take the position back.
+impl RunExecutionTurnItemPositions for SqlClient {
+    fn allocate<'a>(
+        &'a self,
+        thread_id: &'a str,
+        turn_item_id: &'a str,
+        run_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<i64, TurnItemPositionStoreError>> {
+        Box::pin(async move {
+            let positions = turn_item_position_store::layer(self.connection());
+            let allocate = async {
+                Ok(positions.allocate(thread_id, turn_item_id, run_id, None, None, false))
+            };
+            let allocated: rusqlite::Result<_> = self.with_transaction(allocate).await;
+            allocated.unwrap_or_else(|error| {
+                Err(TurnItemPositionStoreError {
+                    thread_id: thread_id.to_owned(),
+                    turn_item_id: turn_item_id.to_owned(),
+                    cause: Some(error.to_string()),
+                })
+            })
+        })
+    }
+}
+
 /// What `layer` reads from its environment.
 #[derive(Clone)]
 pub struct RunExecutionServices {
@@ -169,7 +207,7 @@ pub struct RunExecutionServices {
     pub agent_profiles: Arc<dyn RunExecutionAgentProfiles>,
     pub preview_agent_activity: Arc<dyn RunExecutionPreviewAgentActivity>,
     pub mcp_sessions: Arc<dyn RunExecutionMcpSessions>,
-    pub turn_item_positions: Arc<dyn TurnItemPositionStoreV2Shape + Send + Sync>,
+    pub turn_item_positions: Arc<dyn RunExecutionTurnItemPositions>,
     pub finalization_observer: Arc<dyn RunFinalizationObserver>,
     pub thread_commands: Arc<ThreadCommandExecutor>,
     pub now: Clock,
