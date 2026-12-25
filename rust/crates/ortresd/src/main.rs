@@ -223,7 +223,7 @@ pub(crate) use ortres_forge::process_runner;
 mod server_browser_contexts;
 #[path = "process/spawn_worker/mod.rs"]
 mod spawn_worker;
-mod project {
+  mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
     pub mod managed_project_folders;
@@ -236,6 +236,8 @@ mod project {
     pub mod project_favicon_resolver;
     pub mod project_publish_git;
     pub mod project_service;
+    #[path = "project_setup_script_runner/mod.rs"]
+    pub mod project_setup_script_runner;
     pub mod repository_identity;
     pub mod run_finalization_projects;
     #[path = "t3_project_file_loader.rs"]
