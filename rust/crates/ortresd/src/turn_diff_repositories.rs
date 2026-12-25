@@ -253,7 +253,7 @@ fn is_absolute(path: &str) -> bool {
 }
 
 /// `path.basename` without a suffix.
-fn basename(path: &str) -> String {
+pub(crate) fn basename(path: &str) -> String {
     let units = utf16(path);
     let mut start = 0;
     let is_sep = |unit: u16| unit == u16::from(b'/') || (cfg!(windows) && unit == u16::from(b'\\'));

@@ -56,6 +56,9 @@ pub struct PeerLinkError {
 pub struct PeerLink {
     pub environment_id: String,
     pub label: String,
+    pub urls: Vec<String>,
+    /// An `AuthMcpClientAccess`.
+    pub access: String,
     /// Epoch milliseconds.
     pub expires_at: i64,
 }
@@ -69,6 +72,10 @@ pub struct ResolvedPeerLink {
     pub token: String,
     /// `capabilities.linkThreadStream`.
     pub link_thread_stream: bool,
+    /// `capabilities.linkClientPairing`.
+    pub link_client_pairing: bool,
+    /// `capabilities.linkPairingForLink`.
+    pub link_pairing_for_link: bool,
 }
 
 /// The methods of the `PeerLinks` service that calling a linked environment uses.
@@ -192,7 +199,11 @@ pub async fn with_timeout<T>(
 
 /// When the peer says the link now ends, in epoch milliseconds.
 pub fn link_expiry(headers: &HashMap<String, String>) -> Option<i64> {
-    let text = headers.get(LINK_EXPIRES_AT_HEADER)?;
+    parse_date(headers.get(LINK_EXPIRES_AT_HEADER)?)
+}
+
+/// A date a peer sent, in epoch milliseconds.
+pub fn parse_date(text: &str) -> Option<i64> {
     crate::iso::parse(text).or_else(|| {
         text.parse::<jiff::Timestamp>()
             .ok()
@@ -684,11 +695,15 @@ pub(super) mod tests {
                     link: PeerLink {
                         environment_id: BOX.to_owned(),
                         label: "Box".to_owned(),
+                        urls: vec![url.to_owned()],
+                        access: "auto".to_owned(),
                         expires_at,
                     },
                     url: url.to_owned(),
                     token: "fixture".to_owned(),
                     link_thread_stream,
+                    link_client_pairing: false,
+                    link_pairing_for_link: false,
                 }),
                 refusal: Mutex::default(),
                 now: Mutex::new(0),

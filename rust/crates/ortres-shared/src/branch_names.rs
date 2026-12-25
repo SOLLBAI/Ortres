@@ -57,7 +57,7 @@ const LATIN_FOLDS: [(char, &str); 27] = [
 ];
 
 /// `foldLatinDiacritics` of `packages/shared/src/path.ts`.
-fn fold_latin_diacritics(text: &str) -> String {
+pub fn fold_latin_diacritics(text: &str) -> String {
     let mut folded = String::with_capacity(text.len());
     for letter in text.chars() {
         match LATIN_FOLDS.iter().find(|(from, _)| *from == letter) {
@@ -70,6 +70,35 @@ fn fold_latin_diacritics(text: &str) -> String {
         .chars()
         .filter(|letter| !('\u{300}'..='\u{36f}').contains(letter))
         .collect()
+}
+
+/// `WINDOWS_RESERVED_NAME` of `packages/shared/src/path.ts`.
+fn is_windows_reserved_name(slug: &str) -> bool {
+    let numbered = |name: &str| {
+        slug.strip_prefix(name)
+            .is_some_and(|number| matches!(number.as_bytes(), [b'1'..=b'9']))
+    };
+    matches!(slug, "con" | "prn" | "aux" | "nul") || numbered("com") || numbered("lpt")
+}
+
+/// `newProjectFolderName` of `packages/shared/src/path.ts`.
+pub fn new_project_folder_name(name: &str) -> String {
+    let lower = fold_latin_diacritics(name).to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|letter| !matches!(letter, 'a'..='z' | '0'..='9'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    // Only ASCII is left, so 64 characters are the 64 UTF-16 units of `slice`.
+    let slug: String = words.join("-").chars().take(64).collect();
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() {
+        return "project".to_string();
+    }
+    if is_windows_reserved_name(slug) {
+        format!("{slug}-project")
+    } else {
+        slug.to_string()
+    }
 }
 
 /// `sanitizeBranchFragment`.
@@ -156,6 +185,29 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn names_a_new_projects_folder_from_any_typed_name() {
+        let named = [
+            ("Pinball Stats", "pinball-stats"),
+            ("  Café & Crème!  ", "cafe-creme"),
+            ("Đặt tên dự án", "dat-ten-du-an"),
+            ("Straßenbahn GROẞ", "strassenbahn-gross"),
+            ("Łódź sklep", "lodz-sklep"),
+            ("Øl på Þingvellir ı", "ol-pa-thingvellir-i"),
+            ("Aŉa", "ana"),
+            ("../../etc", "etc"),
+            ("🎱🎱", "project"),
+            ("Con", "con-project"),
+            ("LPT1", "lpt1-project"),
+            ("console", "console"),
+        ];
+        for (name, folder) in named {
+            assert_eq!(new_project_folder_name(name), folder);
+        }
+        let long = "a".repeat(63);
+        assert_eq!(new_project_folder_name(&format!("{long} b")), long);
+    }
 
     #[test]
     fn sanitizes_an_explicit_namespace_before_preserving_it() {
