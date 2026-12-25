@@ -1,0 +1,18 @@
+[
+  {
+    "name": "issues/trackers-disconnect",
+    "method": "issueTrackers.connect",
+    "payload": {
+      "tracker": "linear",
+      "token": null
+    }
+  },
+  {
+    "name": "issues/trackers-unknown",
+    "method": "issueTrackers.connect",
+    "payload": {
+      "tracker": "nope",
+      "token": null
+    }
+  }
+]

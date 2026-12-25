@@ -1,0 +1,2 @@
+{"name": "issues/ok/update", "payload": {"projectId": "p-ok", "tracker": "forgejo", "scope": "owner/ok", "key": "1", "title": "Renamed", "labels": [], "assignees": []}, "exit": {"ok": null}}
+{"name": "golden/update-unknown-project", "payload": {"projectId": "p-none", "tracker": "forgejo", "scope": "owner/ok", "key": "1", "title": "T"}, "exit": {"err": [{"_tag": "Fail", "error": {"_tag": "IssueUnavailableError", "reason": "tracker-unsupported"}}]}}

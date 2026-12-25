@@ -1,0 +1,20 @@
+[
+  {
+    "name": "issues/ok/candidates",
+    "method": "issues.candidates",
+    "payload": {
+      "projectId": "p-ok",
+      "tracker": "forgejo",
+      "scope": "owner/ok"
+    }
+  },
+  {
+    "name": "golden/candidates-unknown-project",
+    "method": "issues.candidates",
+    "payload": {
+      "projectId": "p-none",
+      "tracker": "forgejo",
+      "scope": "owner/ok"
+    }
+  }
+]

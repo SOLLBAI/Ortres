@@ -1,8 +1,10 @@
 //! Host process facts, ported from `packages/shared/src/HostProcess.ts`.
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::net::ToSocketAddrs;
 use std::process::Command;
+use std::sync::{PoisonError, RwLock};
 
 use crate::js_text::js_trim;
 
@@ -153,14 +155,99 @@ pub fn home_directory() -> String {
 pub type Environment = Vec<(String, Option<String>)>;
 
 pub fn environment() -> Environment {
-    std::env::vars_os()
-        .map(|(key, value)| {
-            (
-                key.to_string_lossy().into_owned(),
-                Some(value.to_string_lossy().into_owned()),
+    repaired_environment().merged(
+        std::env::vars_os()
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    Some(value.to_string_lossy().into_owned()),
+                )
+            })
+            .collect::<Environment>(),
+    )
+}
+
+/// What Node's `fixPath` and its login shell and registry refreshes can write (os-jank.ts).
+const REPAIRED_NAMES: [&str; 7] = [
+    "PATH",
+    "__MISE_DIFF",
+    "JAVA_HOME",
+    "ORTRES_FEATURE_FLAGS",
+    "HOME",
+    "FNM_DIR",
+    "FNM_MULTISHELL_PATH",
+];
+
+fn same_name(left: &OsStr, right: &str) -> bool {
+    if cfg!(windows) {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        left == right
+    }
+}
+
+/// The variables Node repaired and sent to this process, which cannot repair its own without
+/// `set_var`. Empty until Node sends them, and then nothing here changes an environment.
+pub struct RepairedEnvironment(RwLock<Vec<(String, String)>>);
+
+impl RepairedEnvironment {
+    pub const fn new() -> Self {
+        Self(RwLock::new(Vec::new()))
+    }
+
+    /// Replaces everything sent before. Names Node does not repair are ignored.
+    pub fn replace(&self, variables: impl IntoIterator<Item = (String, String)>) {
+        let variables = variables
+            .into_iter()
+            .filter(|(name, _)| {
+                REPAIRED_NAMES
+                    .iter()
+                    .any(|repaired| same_name(OsStr::new(name), repaired))
+            })
+            .collect();
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = variables;
+    }
+
+    /// What to set on a child process that would otherwise inherit this process's environment.
+    pub fn variables(&self) -> Vec<(String, String)> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// `environment` with the sent variables over it.
+    pub fn merged<K, V, C>(&self, environment: C) -> C
+    where
+        K: AsRef<OsStr> + From<String>,
+        V: From<String>,
+        C: IntoIterator<Item = (K, V)> + FromIterator<(K, V)>,
+    {
+        let sent = self.variables();
+        if sent.is_empty() {
+            return environment;
+        }
+        environment
+            .into_iter()
+            .filter(|(name, _)| !sent.iter().any(|(sent, _)| same_name(name.as_ref(), sent)))
+            .chain(
+                sent.iter()
+                    .map(|(name, value)| (K::from(name.clone()), V::from(value.clone()))),
             )
-        })
-        .collect()
+            .collect()
+    }
+}
+
+impl Default for RepairedEnvironment {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The one copy this process keeps.
+pub fn repaired_environment() -> &'static RepairedEnvironment {
+    static REPAIRED: RepairedEnvironment = RepairedEnvironment::new();
+    &REPAIRED
 }
 
 /// `process.cwd()`.
@@ -386,5 +473,70 @@ mod tests {
             Some("10.0.22631".to_owned())
         );
         assert_eq!(parse_windows_version("no version here"), None);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod repaired_environment_tests {
+    use std::collections::HashMap;
+
+    use super::RepairedEnvironment;
+    use crate::shell::resolve_spawn_executable_with_node;
+
+    fn pair(name: &str, value: &str) -> (String, String) {
+        (name.to_owned(), value.to_owned())
+    }
+
+    #[test]
+    fn finds_a_program_that_is_only_on_the_sent_path() {
+        let directory =
+            std::env::temp_dir().join(format!("ortres-sent-path-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("directory");
+        let file = if cfg!(windows) {
+            "ortres-sent-tool.cmd"
+        } else {
+            "ortres-sent-tool"
+        };
+        let program = directory.join(file);
+        std::fs::write(&program, "").expect("program");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+                .expect("executable");
+        }
+        let platform = super::platform();
+        let inherited = HashMap::from([pair(if cfg!(windows) { "Path" } else { "PATH" }, "")]);
+        let find = |environment: &HashMap<String, String>| {
+            resolve_spawn_executable_with_node("ortres-sent-tool", platform, environment)
+        };
+        let repaired = RepairedEnvironment::new();
+        let missed = find(&repaired.merged(inherited.clone()));
+        repaired.replace([pair("PATH", &directory.to_string_lossy())]);
+        let found = find(&repaired.merged(inherited));
+        std::fs::remove_dir_all(&directory).expect("cleanup");
+        assert_ne!(found, missed);
+        assert!(
+            found.is_some_and(|path| path.to_lowercase().ends_with(file)),
+            "the sent PATH was not searched"
+        );
+    }
+
+    #[test]
+    fn a_second_send_replaces_the_first() {
+        let repaired = RepairedEnvironment::new();
+        repaired.replace([pair("PATH", "/first"), pair("JAVA_HOME", "/jdk")]);
+        repaired.replace([pair("PATH", "/second"), pair("API_TOKEN", "not repaired")]);
+        assert_eq!(repaired.variables(), [pair("PATH", "/second")]);
+    }
+
+    #[test]
+    fn changes_nothing_until_something_is_sent() {
+        let inherited = vec![pair("PATH", "/usr/bin"), pair("Path", "/other")];
+        assert_eq!(
+            RepairedEnvironment::new().merged(inherited.clone()),
+            inherited
+        );
     }
 }

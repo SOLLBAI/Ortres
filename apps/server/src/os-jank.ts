@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -33,6 +34,27 @@ function logPathHydrationWarning(message: string, error?: unknown): void {
 // with the shell's PATH, or `mise x` can rebuild PATH behind a same-named
 // wrapper (`exec mise x claude -- claude`) that then re-runs itself forever.
 const LOGIN_SHELL_ENV_NAMES = ["PATH", "__MISE_DIFF", "JAVA_HOME", "ORTRES_FEATURE_FLAGS"] as const;
+// What `fixPath` and the refreshes below can write; ortresd is sent these and nothing else.
+const REPAIRED_ENV_NAMES = [
+  ...LOGIN_SHELL_ENV_NAMES,
+  "HOME",
+  "FNM_DIR",
+  "FNM_MULTISHELL_PATH",
+] as const;
+
+/** Published after a refresh may have changed the server's environment. */
+export const environmentRefreshes = Effect.runSync(PubSub.sliding<void>(1));
+
+export function readRepairedEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
+  const variables: Record<string, string> = {};
+  for (const name of REPAIRED_ENV_NAMES) {
+    // Windows may spell PATH as Path.
+    const value = name === "PATH" ? (env.PATH ?? env.Path ?? env.path) : env[name];
+    if (value) variables[name] = value;
+  }
+  return variables;
+}
+
 const LOGIN_SHELL_TIMEOUT = Duration.seconds(15);
 const SLOW_LOGIN_SHELL_TIMEOUT_MS = 20_000;
 
@@ -227,6 +249,7 @@ export const refreshPathFromLoginShell = Effect.fn("refreshPathFromLoginShell")(
   const shellEnvironment = extractEnvironmentValues(output.value, LOGIN_SHELL_ENV_NAMES);
   if (shellEnvironment.PATH) {
     applyLoginShellEnvironment(env, platform, shellEnvironment);
+    yield* PubSub.publish(environmentRefreshes, undefined);
   } else {
     yield* Effect.logWarning(`Login shell ${shell} printed no PATH; PATH is unchanged.`);
   }
@@ -243,6 +266,7 @@ export const refreshWindowsPath = Effect.fn("refreshWindowsPath")(function* () {
   const mergedPath = mergePathValues(currentPath, registryPath, "win32");
   if (!mergedPath || mergedPath === currentPath) return false;
   setWindowsPath(env, mergedPath);
+  yield* PubSub.publish(environmentRefreshes, undefined);
   return true;
 });
 

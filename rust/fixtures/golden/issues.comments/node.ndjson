@@ -1,0 +1,2 @@
+{"name": "issues/ok/comments", "payload": {"projectId": "p-ok", "tracker": "forgejo", "scope": "owner/ok", "key": "1", "cursor": "2"}, "exit": {"ok": {"comments": [], "nextCursor": null}}}
+{"name": "golden/comments-unknown-project", "payload": {"projectId": "p-none", "tracker": "forgejo", "scope": "owner/ok", "key": "1", "cursor": "2"}, "exit": {"err": [{"_tag": "Fail", "error": {"_tag": "IssueUnavailableError", "reason": "tracker-unsupported"}}]}}

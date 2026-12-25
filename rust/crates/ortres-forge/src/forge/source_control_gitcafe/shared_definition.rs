@@ -11,6 +11,11 @@
 //! ...) are reimplemented locally over the same inputs.
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::forge::source_control_core::shared_definition::http_url::command_pattern;
 
 /// GitCafe has no self-hosted installs: production and staging are its only hosts.
 pub const GITCAFE_HOSTS: [&str; 2] = ["git.cafe", "staging.git.cafe"];
@@ -198,14 +203,9 @@ impl Definition {
     }
 
     pub fn is_change_request_close_command(&self, input: &str) -> bool {
-        // /\bcafe\s+(?:pr|stack)\s+(?:merge|close)\b/u
-        let words: Vec<&str> = input.split_whitespace().collect();
-        words.windows(3).any(|window| {
-            window[0].eq_ignore_ascii_case("cafe")
-                && (window[1].eq_ignore_ascii_case("pr") || window[1].eq_ignore_ascii_case("stack"))
-                && (window[2].eq_ignore_ascii_case("merge")
-                    || window[2].eq_ignore_ascii_case("close"))
-        })
+        CHANGE_REQUEST_CLOSE_COMMAND
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(input))
     }
 
     pub fn author_profile_url(&self) -> Option<&'static str> {
@@ -383,6 +383,10 @@ fn is_change_request_in_project_repository(identity_key: &str, link: &ChangeRequ
     host.eq_ignore_ascii_case(&link.host)
         && repository.to_lowercase() == link.repository.to_lowercase()
 }
+
+/// `changeRequestCloseCommand`.
+pub static CHANGE_REQUEST_CLOSE_COMMAND: LazyLock<Option<Regex>> =
+    LazyLock::new(|| command_pattern(r"\bcafe\s+(?:pr|stack)\s+(?:merge|close)\b"));
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

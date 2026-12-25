@@ -6,12 +6,14 @@
 //! sign-in.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures::FutureExt;
+use ortres_protocol::Failure;
 use ortres_shared::feature_flags::FeatureFlags;
 use ortres_shared::host_process;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::forge::source_control_azure_devops::server_driver as azure_devops;
@@ -40,16 +42,20 @@ use crate::forge::source_control_github::server_git_hub_source_control_provider:
 };
 use crate::forge::source_control_gitlab::server_driver as gitlab;
 use crate::forge::source_control_tanstack_source::server_driver as tanstack_source;
+use crate::issue::issue_rpc;
 use crate::issue::issue_service::{IssueProjects, IssueService, tracker_detail};
 use crate::issue::issue_tracker_connections::{IssueTrackerBindingsStore, IssueTrackerConnections};
 use crate::issue::issue_tracker_host_live;
 use crate::issue::issue_tracker_registry::IssueTrackerRegistry;
 use crate::issue::issue_tracker_registry_live::{self, IssueTrackerServices};
+use crate::methods::hand_back;
 use crate::node_calls::NodeCalls;
 use crate::project::repository_identity::{
     self, RepositoryIdentityResolver, RepositoryIdentityResolverOptions,
 };
 use crate::server_secret_resolver::SecretResolver;
+use crate::source_control::source_control_host_secrets::collect_source_control_host_secret_references;
+use crate::server_settings::{self, SettingsClient};
 use crate::server_source_control_host::SourceControlHost;
 use crate::source_control::built_in_drivers::{self, SourceControlDrivers};
 use crate::source_control::server_source_control_host::process::VcsProcess;
@@ -84,7 +90,22 @@ pub struct SourceControlInputs {
     pub version_base: i64,
 }
 
+/// `settings.json` as `getSettings` answers it, secrets redacted. A missing file is the defaults;
+/// `None` is a file only Node can answer for.
+pub fn settings_file(path: PathBuf, managed_policy: bool) -> ReadSettings {
+    Arc::new(move || {
+        let client = SettingsClient {
+            secret_references: true,
+            http_usage_limit_sources: true,
+        };
+        server_settings::get_settings(&path, managed_policy, client).or_else(|| {
+            (!managed_policy && matches!(path.try_exists(), Ok(false))).then(|| json!({}))
+        })
+    })
+}
+
 pub struct SourceControlServices {
+    read_settings: ReadSettings,
     pub host: Arc<dyn SourceControlHost>,
     pub providers: Arc<SourceControlProviderRegistry>,
     /// Every driver that has a `SourceControlDriver`: all but GitHub and GitCafe.
@@ -97,6 +118,28 @@ pub struct SourceControlServices {
     pub trackers: Arc<IssueTrackerRegistry>,
     pub connections: IssueTrackerConnections,
     pub issues: IssueService,
+}
+
+impl SourceControlServices {
+    /// Where a request goes back to Node for settings ortresd cannot answer: asked before a method
+    /// runs, so that nothing has been done yet.
+    pub fn require_settings(&self) -> Result<(), Failure> {
+        let settings = (self.read_settings)().ok_or_else(hand_back)?;
+        // A reload of secrets reaches only Node's resolver; ortresd's would keep the old value.
+        let references = settings
+            .get("sourceControlHosts")
+            .map(collect_source_control_host_secret_references);
+        if references.is_some_and(|references| !references.is_empty()) {
+            return Err(hand_back());
+        }
+        Ok(())
+    }
+
+    /// Answers one of [`issue_rpc::METHODS`]; the caller has checked the scope.
+    pub async fn issue_call(&self, method: &str, payload: Value) -> Result<Value, Failure> {
+        self.require_settings()?;
+        issue_rpc::call(method, payload, &self.issues, &self.connections).await
+    }
 }
 
 fn server_host(
@@ -299,6 +342,7 @@ pub async fn make(inputs: SourceControlInputs) -> Result<SourceControlServices, 
         inputs.version_base,
     );
     Ok(SourceControlServices {
+        read_settings: inputs.read_settings,
         host,
         providers,
         drivers,
@@ -316,15 +360,17 @@ pub async fn make(inputs: SourceControlInputs) -> Result<SourceControlServices, 
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use std::path::Path;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use futures::future::BoxFuture;
+    use ortres_protocol::{CauseReason, Exit, FromServer, Router, Session};
     use pretty_assertions::assert_eq;
-    use serde_json::Value;
 
     use super::*;
     use crate::issue::issue_rpc;
     use crate::issue::issue_service::IssueProject;
     use crate::issue::issue_tracker_connections::SqliteIssueTrackerBindings;
+    use crate::source_control::source_control_rpc;
 
     struct NoProjects;
 
@@ -422,6 +468,115 @@ mod tests {
             .expect("built")
     }
 
+    /// ortresd answers on the main thread, whose stack is 1 MiB on Windows.
+    #[test]
+    fn every_mounted_method_answers_on_the_stack_of_the_main_thread() {
+        let scope = json!({ "projectId": "p", "tracker": "github", "scope": "owner/name" });
+        let with = |extra: Value| {
+            let mut payload = scope.clone();
+            for (name, value) in extra.as_object().expect("object") {
+                payload[name] = value.clone();
+            }
+            payload
+        };
+        let mut requests: Vec<(&str, Value)> = issue_rpc::METHODS
+            .iter()
+            .map(|(method, _)| {
+                let payload = match *method {
+                    "issueTrackers.list" => json!({}),
+                    "issueTrackers.connect" => json!({ "tracker": "linear", "token": null }),
+                    "issueTrackers.bindProject" => json!({ "projectId": "p", "binding": null }),
+                    "issues.list" => json!({ "state": "open" }),
+                    "issues.templates" | "issues.candidates" => with(json!({})),
+                    "issues.create" => with(json!({
+                        "title": "t", "body": "b", "labels": [], "assignees": [],
+                    })),
+                    "issues.comments" => with(json!({ "key": "1", "cursor": "c" })),
+                    "issues.comment" => with(json!({ "key": "1", "body": "b" })),
+                    "issues.update" => with(json!({ "key": "1", "title": "t" })),
+                    "issues.setState" => with(json!({ "key": "1", "state": "closed" })),
+                    "issues.react" => {
+                        with(json!({ "key": "1", "content": "heart", "reacted": true }))
+                    }
+                    _ => with(json!({ "key": "1" })),
+                };
+                (*method, payload)
+            })
+            .collect();
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                let folder = tempfile::tempdir().expect("tempdir");
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("runtime")
+                    .block_on(async {
+                        let services =
+                            Arc::new(make(inputs(folder.path(), false)).await.expect("services"));
+                        let path = folder.path().to_string_lossy().into_owned();
+                        let repositories = source_control_rpc::production(
+                            Arc::clone(&services),
+                            source_control_rpc::SourceControlStateInputs {
+                                node: Arc::default(),
+                                vcs: Arc::default(),
+                                git: "git".to_owned(),
+                                cwd: path.clone(),
+                                home: path.clone(),
+                            },
+                        )
+                        .await
+                        .expect("repositories");
+                        // A host no driver serves: each method is decoded and asked for one.
+                        let unserved = json!({
+                            "provider": "nowhere", "repository": "owner/name", "host": "h",
+                            "cwd": path, "destinationPath": path, "visibility": "private",
+                        });
+                        requests.extend(
+                            crate::methods::repository_methods()
+                                .map(|(method, _)| (method, unserved.clone())),
+                        );
+                        let scopes = Arc::new(
+                            issue_rpc::METHODS
+                                .iter()
+                                .chain(source_control_rpc::METHODS.iter())
+                                .map(|(_, scope)| (*scope).to_owned())
+                                .collect::<Vec<_>>(),
+                        );
+                        let router =
+                            crate::methods::with_issues(Router::new(), &scopes, Some(&services));
+                        let router = crate::methods::with_repositories(
+                            router,
+                            &scopes,
+                            Some(&repositories.rpc),
+                        );
+                        let mut session = Session::new(Arc::new(router), Vec::new());
+                        for (method, payload) in requests {
+                            let request = json!({
+                                "_tag": "Request", "id": method, "tag": method,
+                                "payload": payload, "headers": [],
+                            });
+                            assert_eq!(session.handle_value(&request), Vec::new(), "{method}");
+                            let FromServer::Exit { exit, .. } = session.next().await else {
+                                panic!("{method} did not end");
+                            };
+                            let answered = match &exit {
+                                Exit::Success(_) => true,
+                                Exit::Failure(reasons) => reasons.iter().all(|reason| {
+                                    matches!(reason, CauseReason::Fail(_))
+                                        // The account methods die on a host no driver serves.
+                                        || method.starts_with("sourceControl.")
+                                }),
+                            };
+                            assert!(answered, "{method}: {exit:?}");
+                        }
+                    });
+            })
+            .expect("thread")
+            .join()
+            .expect("every method answered");
+    }
+
     #[test]
     fn registers_every_host_in_the_order_they_are_probed() {
         let (providers, trackers, error) = built(false);
@@ -449,6 +604,71 @@ mod tests {
             ]
         );
         assert_eq!(error, "IssueUnavailableError");
+    }
+
+    struct CountedProjects(Arc<AtomicUsize>);
+
+    impl IssueProjects for CountedProjects {
+        fn list_shells(&self) -> BoxFuture<'_, Result<Vec<IssueProject>, String>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_shell<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<Option<IssueProject>, String>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_only_node_can_answer_send_a_request_back_before_it_runs() {
+        let folder = tempfile::tempdir().expect("tempdir");
+        let readable = Arc::new(AtomicBool::new(false));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let mut inputs = inputs(folder.path(), false);
+        let switch = Arc::clone(&readable);
+        inputs.read_settings = Arc::new(move || switch.load(Ordering::SeqCst).then(|| json!({})));
+        inputs.projects = Arc::new(CountedProjects(Arc::clone(&asked)));
+        let services = make(inputs).await.expect("services");
+        let payload = json!({
+            "projectId": "p", "tracker": "github", "scope": "o/n", "key": "1", "body": "b",
+        });
+
+        let answer = services.issue_call("issues.comment", payload.clone()).await;
+        assert_eq!(answer, Err(hand_back()));
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+
+        readable.store(true, Ordering::SeqCst);
+        let answer = services.issue_call("issues.comment", payload).await;
+        assert!(matches!(answer, Err(Failure::Fail(_))), "{answer:?}");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_host_token_kept_in_a_secret_provider_stays_with_node() {
+        let folder = tempfile::tempdir().expect("tempdir");
+        let mut inputs = inputs(folder.path(), false);
+        inputs.read_settings = Arc::new(|| {
+            Some(json!({ "sourceControlHosts": {
+                "gitcafe": { "token": { "provider": "vault", "reference": "cafe#token" } },
+            } }))
+        });
+        let services = make(inputs).await.expect("services");
+
+        assert_eq!(services.require_settings(), Err(hand_back()));
+    }
+
+    #[test]
+    fn a_settings_file_ortresd_cannot_answer_for_is_not_the_defaults() {
+        let folder = tempfile::tempdir().expect("tempdir");
+        let path = folder.path().join("settings.json");
+        assert_eq!(settings_file(path.clone(), false)(), Some(json!({})));
+        assert_eq!(settings_file(path.clone(), true)(), None);
+        // Node has not folded this file yet, so `get_settings` leaves it to Node.
+        std::fs::write(&path, "{}").expect("write");
+        assert_eq!(settings_file(path, false)(), None);
     }
 
     #[test]

@@ -1,0 +1,7 @@
+[
+  {
+    "name": "issues/trackers-list",
+    "method": "issueTrackers.list",
+    "payload": {}
+  }
+]

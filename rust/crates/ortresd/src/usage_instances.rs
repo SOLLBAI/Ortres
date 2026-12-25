@@ -13,6 +13,7 @@
 use crate::list_folders::is_js_space;
 use crate::usage_codex::CodexDirectoryConfig;
 use crate::usage_service::{DriverInstances, UsageInstance};
+use ortres_shared::host_process::repaired_environment;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -50,6 +51,7 @@ pub fn node_environment() -> Option<HostEnvironment> {
     {
         return None;
     }
+    let mut list = repaired_environment().merged(list);
     ortres_shared::ortres_env::apply_ortres_env_aliases(&mut list, &mut |_| {});
     Some(
         list.into_iter()

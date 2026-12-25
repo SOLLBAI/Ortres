@@ -28,6 +28,12 @@ use crate::server_source_control_provider::{RepositoryIdentity, SourceControlPro
 pub trait SourceControlHost: Send + Sync {
     fn definition(&self) -> &SourceControlDefinition;
 
+    /// Matches a shell command that merges or closes a change request with this host's CLI.
+    /// Absent for a host with no such CLI.
+    fn change_request_close_command(&self) -> Option<&'static Regex> {
+        None
+    }
+
     fn parse_change_request_url(&self, url: &Url) -> Option<ParsedChangeRequestUrl>;
 
     fn change_request_url_from_reference_autolink(&self, url: &Url) -> Option<String> {
@@ -97,6 +103,15 @@ pub trait SourceControlHost: Send + Sync {
 /// `SCP_REMOTE`.
 static SCP_REMOTE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new("^[a-zA-Z0-9._-]+@([^:/]+):").ok());
+
+/// A JavaScript `u` pattern without the `i` flag: `\b` knows only ASCII words, and `\s` takes
+/// U+FEFF and not U+0085.
+pub fn command_pattern(source: &str) -> Option<Regex> {
+    let source = source
+        .replace(r"\b", r"(?-u:\b)")
+        .replace(r"\s", r"[\s\u{FEFF}--\u{85}]");
+    Regex::new(&source).ok()
+}
 
 /// Null when the remote names no host, such as a local path.
 pub fn parse_git_remote_host(remote_url: &str) -> Option<GitRemoteHost> {
@@ -291,19 +306,26 @@ fn selector_of(identity: &IssueScopeIdentity) -> RepositorySelectorIdentity {
     }
 }
 
+/// None for an identity stored before the key existed.
+fn canonical_key(identity: &RepositoryIdentity) -> Option<String> {
+    Some(&identity.canonical_key)
+        .filter(|key| !key.is_empty())
+        .cloned()
+}
+
 fn scope_identity(identity: &RepositoryIdentity) -> IssueScopeIdentity {
     IssueScopeIdentity {
         provider: identity.provider.clone(),
         display_name: identity.display_name.clone(),
         owner: identity.owner.clone(),
         name: identity.name.clone(),
-        canonical_key: Some(identity.canonical_key.clone()),
+        canonical_key: canonical_key(identity),
     }
 }
 
 fn host_identity(identity: &RepositoryIdentity) -> ChangeRequestHostIdentity {
     ChangeRequestHostIdentity {
-        canonical_key: Some(identity.canonical_key.clone()),
+        canonical_key: canonical_key(identity),
         locator: Some(ChangeRequestHostLocator {
             remote_url: identity.locator.remote_url.clone(),
         }),

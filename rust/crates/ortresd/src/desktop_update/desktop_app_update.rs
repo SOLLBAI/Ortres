@@ -798,7 +798,7 @@ mod tests {
         let (service, fake) = harness(true, |_| Vec::new());
         let in_progress = "A desktop app update is already in progress.";
         {
-            let mut first = Box::pin(run(&service, None));
+            let mut first = std::pin::pin!(run(&service, None));
             assert!(futures::poll!(first.as_mut()).is_pending());
             assert_eq!(run(&service, None).await.unwrap_err().reason, in_progress);
         }

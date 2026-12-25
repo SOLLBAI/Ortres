@@ -1,0 +1,24 @@
+[
+  {
+    "name": "issues/ok/comment",
+    "method": "issues.comment",
+    "payload": {
+      "projectId": "p-ok",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "key": "1",
+      "body": "Hello"
+    }
+  },
+  {
+    "name": "issues/missing/comment",
+    "method": "issues.comment",
+    "payload": {
+      "projectId": "p-missing",
+      "tracker": "forgejo",
+      "scope": "owner/missing",
+      "key": "1",
+      "body": "Hello"
+    }
+  }
+]

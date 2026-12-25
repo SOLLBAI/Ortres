@@ -1,0 +1,2 @@
+{"name": "app/forgejo/starred", "payload": {"provider": "forgejo", "host": "127.0.0.1:<PORT>", "repository": "owner/ok"}, "exit": {"ok": false}}
+{"name": "app/bad/dots", "payload": {"provider": "github", "host": "github.com", "repository": "../x"}, "exit": {"ok": false}}

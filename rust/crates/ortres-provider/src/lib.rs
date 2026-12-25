@@ -8,7 +8,7 @@ pub mod codex_app_server {
 }
 pub mod claude_query_runner_layer;
 pub mod claude_query_runner_session;
-mod provider_kiro {
+pub mod provider_kiro {
     pub mod client;
     pub mod server;
     pub mod server_acp_support;
@@ -93,6 +93,7 @@ pub mod opencode_usage_walk;
 pub mod pi_rpc;
 pub mod provider_adapter_error;
 pub mod provider_acp_registry {
+    pub mod client;
     #[path = "server_acp_registry_runtime_coordinator.rs"]
     pub mod server_acp_registry_runtime_coordinator;
     #[path = "server_acp_registry_support/mod.rs"]
@@ -305,7 +306,7 @@ pub mod usage_record;
 pub mod xai_notifications;
 pub mod xai_requests;
 pub mod xai_tool_calls;
-mod provider_noname {
+pub mod provider_noname {
     pub mod bridge;
     pub mod client;
     pub mod server;
@@ -319,7 +320,7 @@ mod provider_noname {
     pub mod settings;
     pub mod status_test_support;
 }
-mod provider_opencode {
+pub mod provider_opencode {
     pub mod client;
     pub mod server_adapter;
     pub mod server_gateway;

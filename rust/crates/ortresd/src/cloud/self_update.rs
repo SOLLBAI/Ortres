@@ -132,9 +132,9 @@ fn host_fs_deps(host: &SelfUpdateHost) -> LauncherFsDeps {
                 {
                     use std::os::unix::fs::PermissionsExt as _;
                     let permissions = std::fs::Permissions::from_mode(mode);
-                    return tokio::fs::set_permissions(path, permissions)
+                    tokio::fs::set_permissions(path, permissions)
                         .await
-                        .map_err(text);
+                        .map_err(text)
                 }
                 #[cfg(not(unix))]
                 {

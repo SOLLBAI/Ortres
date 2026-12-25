@@ -1,16 +1,19 @@
 mod source_control {
     pub mod built_in_drivers;
     pub mod server_source_control_host;
+    pub mod source_control_definitions;
     pub mod source_control_discovery;
     pub mod source_control_host_secrets;
     pub mod source_control_provider_registry;
     pub mod source_control_repository_service;
+    pub mod source_control_rpc;
     pub mod source_control_services;
     pub mod source_control_sign_in;
     pub mod test_drivers;
     #[cfg(test)]
     #[path = "../../../ortres-forge/src/source_control/test_host.rs"]
     pub mod test_host;
+    pub mod thread_pull_requests;
 }
 mod diagnostics {
     pub mod process_diagnostics;
@@ -34,6 +37,7 @@ mod server_runtime_state;
 mod policy {
     pub mod managed_limits;
     pub mod managed_policy;
+    pub mod managed_providers;
 }
 mod mcp {
     pub mod mcp_invocation_context;
@@ -216,11 +220,13 @@ mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
     pub mod project_clone_git;
+    pub mod project_clone_node;
     pub mod project_clone_rpc;
     #[path = "project_clone_tracker.rs"]
     pub mod project_clone_tracker;
     pub mod project_enrichment_service;
     pub mod project_favicon_resolver;
+    pub mod project_publish_git;
     pub mod repository_identity;
     #[path = "t3_project_file_loader.rs"]
     pub mod t3_project_file_loader;
@@ -748,6 +754,44 @@ async fn serve(
             ))
         })
         .clone();
+    // Under a managed policy only Node knows the settings in force.
+    let source_control = match (&listen.git_command, listen.managed_policy) {
+        (Some(git), false) => {
+            match Box::pin(source_control_services(listen, git.clone(), &vcs)).await {
+                Ok(services) => Some(Arc::new(services)),
+                Err(error) => {
+                    eprintln!("Source control stays with the Node server: {error:#}");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    let source_control_rpc = match (&source_control, &listen.git_command) {
+        (Some(services), Some(git)) => {
+            let folder = std::env::current_dir()?.to_string_lossy().into_owned();
+            let inputs = source_control::source_control_rpc::SourceControlStateInputs {
+                node: Arc::clone(vcs.node()),
+                vcs: Arc::clone(&vcs),
+                git: git.clone(),
+                cwd: folder,
+                home: listen.home_dir.clone(),
+            };
+            let services = Arc::clone(services);
+            match Box::pin(source_control::source_control_rpc::production(
+                services, inputs,
+            ))
+            .await
+            {
+                Ok(state) => Some(state.rpc),
+                Err(error) => {
+                    eprintln!("Repository methods stay with the Node server: {error}");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
     let state = Arc::new(AppState {
         upstream_port: prepared.internal_port,
         secret: prepared.secret.clone(),
@@ -780,6 +824,8 @@ async fn serve(
         )),
         lifecycle: prepared.lifecycle.clone(),
         tables: prepared.tables.clone(),
+        source_control,
+        source_control_rpc,
     });
     let app = Router::new()
         .fallback(proxy::handle)
@@ -798,6 +844,66 @@ async fn serve(
             .spawn(axum::serve(listener, app.clone()).into_future());
     }
     Ok(addresses)
+}
+
+/// What the source control and issue methods read. Nothing is asked of any host here.
+async fn source_control_services(
+    listen: &sidecar::Listen,
+    git: String,
+    vcs: &vcs_branch::VcsState,
+) -> anyhow::Result<source_control::source_control_services::SourceControlServices> {
+    use forge::source_control_core::server_discovery::is_vcs_process_spawn_error::HostServices;
+    use source_control::source_control_services as services;
+
+    let environment = HostServices::process().environment;
+    let platform = ortres_shared::host_process::platform();
+    let read_settings = services::settings_file(
+        std::path::Path::new(&listen.state_dir).join("settings.json"),
+        listen.managed_policy,
+    );
+    let secret_resolver = server_secret_resolver::server_layer(
+        Arc::clone(&read_settings),
+        Arc::new(process_runner::make(
+            Arc::new(process::node_child_process_spawner::NodeChildProcessSpawner::default()),
+            platform,
+            environment.clone(),
+            None,
+        )),
+    );
+    let database = rusqlite::Connection::open(&listen.db_path)?;
+    database.busy_timeout(std::time::Duration::from_secs(5))?;
+    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let inputs = services::SourceControlInputs {
+        node: Arc::clone(vcs.node()),
+        read_settings,
+        secrets: Arc::new(auth_server_secret_store::ServerSecretStore::open(
+            &listen.secrets_dir,
+        )?),
+        secret_resolver: Arc::new(secret_resolver),
+        vcs: Arc::new(vcs_driver_registry::layer()),
+        processes: Arc::new(
+            source_control::server_source_control_host::process::VcsProcess::new(
+                platform,
+                environment.clone(),
+            ),
+        ),
+        git,
+        limits: Arc::new(forge::source_control_core::server_source_control_rate_limit::make()),
+        feature_flags: ortres_shared::feature_flags::layer(
+            &ortres_shared::host_process::environment(),
+        ),
+        environment,
+        // Node is started from ortresd's own working directory.
+        working_directory: std::env::current_dir()?.to_string_lossy().into_owned(),
+        projects: Arc::new(issue::issue_service::DatabaseIssueProjects {
+            database_path: listen.db_path.clone(),
+        }),
+        bindings: Arc::new(
+            issue::issue_tracker_connections::SqliteIssueTrackerBindings::new(database),
+        ),
+        version_base: i64::try_from(started.as_millis())?,
+    };
+    services::make(inputs).await.map_err(anyhow::Error::msg)
 }
 
 async fn bind(host: Option<&str>, port: u16) -> anyhow::Result<Vec<TcpListener>> {

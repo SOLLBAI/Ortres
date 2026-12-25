@@ -1,0 +1,28 @@
+[
+  {
+    "name": "source/ok/lookup",
+    "method": "sourceControl.lookupRepository",
+    "payload": {
+      "provider": "forgejo",
+      "repository": "http://gitea.localhost:<PORT>/owner/ok",
+      "cwd": "<ROOT>/repo-ok"
+    }
+  },
+  {
+    "name": "source/missing/lookup",
+    "method": "sourceControl.lookupRepository",
+    "payload": {
+      "provider": "forgejo",
+      "repository": "http://gitea.localhost:<PORT>/owner/missing",
+      "cwd": "<ROOT>/repo-missing"
+    }
+  },
+  {
+    "name": "source/bad/unknown-provider",
+    "method": "sourceControl.lookupRepository",
+    "payload": {
+      "provider": "nope",
+      "repository": "owner/ok"
+    }
+  }
+]

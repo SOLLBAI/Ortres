@@ -264,7 +264,7 @@ mod tests {
         assert!(futures::poll!(other.as_mut()).is_pending());
         first
             .with_transaction(async {
-                let mut blocked = Box::pin(write(&second, "waiting"));
+                let mut blocked = std::pin::pin!(write(&second, "waiting"));
                 assert!(futures::poll!(blocked.as_mut()).is_pending());
                 write(&first, "first").await;
                 Ok::<_, rusqlite::Error>(())

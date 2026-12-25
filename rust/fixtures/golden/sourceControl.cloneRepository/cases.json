@@ -1,0 +1,25 @@
+[
+  {
+    "name": "golden/clone-local",
+    "method": "sourceControl.cloneRepository",
+    "payload": {
+      "remoteUrl": "<ROOT>/files/owner/ok.git",
+      "destinationPath": "<ROOT>/clones/local"
+    }
+  },
+  {
+    "name": "golden/clone-occupied",
+    "method": "sourceControl.cloneRepository",
+    "payload": {
+      "remoteUrl": "<ROOT>/files/owner/ok.git",
+      "destinationPath": "<ROOT>/repo-ok"
+    }
+  },
+  {
+    "name": "source/bad/no-target",
+    "method": "sourceControl.cloneRepository",
+    "payload": {
+      "destinationPath": "<ROOT>/clones/none"
+    }
+  }
+]

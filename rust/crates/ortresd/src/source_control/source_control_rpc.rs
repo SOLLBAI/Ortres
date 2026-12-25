@@ -1,0 +1,490 @@
+//! The `sourceControl.*` methods ortresd answers, as `apps/server/src/ws.ts` wires them.
+//! `signInStart`, `signInWait`, `signInCancel` and `signOut` stay in Node, which alone writes
+//! the sign-in session.
+//!
+//! A payload the contract schema would reject, or would rewrite by trimming, goes back to Node,
+//! which answers with its own schema error.
+#![allow(dead_code)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::future::BoxFuture;
+use ortres_protocol::Failure;
+use ortres_protocol::message::error_defect;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::forge::source_control_core::server_driver::SourceControlDriverServices;
+use crate::forge::source_control_core::shared_definition::SourceControlDefinition;
+use crate::forge::source_control_github::server_driver as github;
+use crate::methods::hand_back;
+use crate::node_calls::NodeCalls;
+use crate::project::project_clone_git::{ProcessRepositoryGit, TrackedCloneRepository};
+use crate::project::project_clone_node::{NodeProjectCloneHooks, Refresh};
+use crate::project::project_clone_rpc;
+use crate::project::project_clone_tracker::{
+    ProjectCloneHooks, ProjectCloneTracker, SourceControlCloneProtocol,
+};
+use crate::project::project_publish_git::{ForgetRefs, HostPublishGit, invalidate_refs};
+use crate::server_source_control_host::SourceControlHost;
+use crate::source_control::built_in_drivers::{SourceControlDriverEntry, SourceControlDrivers};
+use crate::source_control::server_source_control_host::git::HostGit;
+use crate::source_control::source_control_repository_service::remote_url::PublishInput;
+use crate::source_control::source_control_repository_service::{
+    CloneInput, CloneOptions, LookupInput, Providers, RepositoryFailure,
+    SourceControlRepositoryService,
+};
+use crate::source_control::source_control_services::SourceControlServices;
+use crate::source_control::source_control_sign_in::{
+    SourceControlRepositoryAccountInput, SourceControlSignInInput, SourceControlSignInService,
+};
+use crate::vcs_branch::VcsState;
+
+/// Each method with the scope its caller needs.
+pub const METHODS: [(&str, &str); 7] = [
+    ("sourceControl.appAccess", "orchestration:read"),
+    ("sourceControl.appRepositories", "orchestration:read"),
+    ("sourceControl.cloneRepository", "source-control:write"),
+    ("sourceControl.lookupRepository", "orchestration:read"),
+    ("sourceControl.publishRepository", "source-control:write"),
+    ("sourceControl.star", "source-control:write"),
+    ("sourceControl.starred", "orchestration:read"),
+];
+
+/// What runs after a publish, whether it worked or not: a failed push still leaves the remote.
+pub type Published = Arc<dyn Fn(String) -> BoxFuture<'static, ()> + Send + Sync>;
+
+/// `SourceControlServices::require_settings`: hands a request back to Node while only Node can
+/// answer for `settings.json`.
+pub type RequireSettings = Arc<dyn Fn() -> Result<(), Failure> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct SourceControlRpc {
+    /// Asked before a method runs, so that nothing has been done when it hands back.
+    pub require_settings: RequireSettings,
+    pub repositories: SourceControlRepositoryService,
+    pub accounts: SourceControlSignInService,
+    pub published: Published,
+}
+
+fn is_trimmed(text: &str) -> bool {
+    let edge = |c: char| c.is_whitespace() || c == '\u{feff}';
+    !text.is_empty() && !text.starts_with(edge) && !text.ends_with(edge)
+}
+
+/// `SourceControlProviderKind`.
+fn is_provider_kind(text: &str) -> bool {
+    text.len() <= 64
+        && text.starts_with(|c: char| c.is_ascii_lowercase())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// The payload's checks; an optional field may be left out but not be `null`.
+fn checked(payload: &Value) -> bool {
+    payload.as_object().is_some_and(|fields| {
+        fields.iter().all(|(name, value)| match name.as_str() {
+            "repository" | "remoteUrl" | "destinationPath" | "cwd" | "remoteName" | "host" => {
+                value.as_str().is_some_and(is_trimmed)
+            }
+            "provider" => value.as_str().is_some_and(is_provider_kind),
+            "protocol" => matches!(value.as_str(), Some("auto" | "ssh" | "https")),
+            "visibility" => matches!(value.as_str(), Some("private" | "public")),
+            _ => true,
+        })
+    })
+}
+
+fn input<T: DeserializeOwned>(payload: Value) -> Result<T, Failure> {
+    if !checked(&payload) {
+        return Err(hand_back());
+    }
+    serde_json::from_value(payload).map_err(|_| hand_back())
+}
+
+#[derive(serde::Deserialize)]
+struct Lookup {
+    provider: String,
+    repository: String,
+    cwd: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CloneArguments {
+    provider: Option<String>,
+    repository: Option<String>,
+    remote_url: Option<String>,
+    destination_path: String,
+    protocol: Option<SourceControlCloneProtocol>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Publish {
+    cwd: String,
+    provider: String,
+    repository: String,
+    visibility: String,
+    remote_name: Option<String>,
+    protocol: Option<SourceControlCloneProtocol>,
+}
+
+/// The action has already run, so an answer that cannot be encoded is a defect rather than a
+/// hand-back that would run it twice.
+fn encode<T: Serialize>(value: &T) -> Result<Value, Failure> {
+    serde_json::to_value(value)
+        .map_err(|error| Failure::Die(json!({ "name": "Error", "message": error.to_string() })))
+}
+
+/// A cause as `Schema.Defect` sends an error: its name and message, never its fields.
+fn cause_defect(cause: &Value) -> Value {
+    // A failure that was told as text holds the error's JSON, or else an I/O error's message.
+    let parsed = cause
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .filter(Value::is_object);
+    let error = parsed.as_ref().unwrap_or(cause);
+    let field = |name: &str| error[name].as_str().unwrap_or_default();
+    if let Some(text) = error.as_str() {
+        return error_defect("PlatformError", text);
+    }
+    match error["_tag"].as_str() {
+        Some("GitCommandError") => {
+            let reason = error["reason"]
+                .as_str()
+                .map_or_else(String::new, |reason| format!(" ({reason})"));
+            let message = format!(
+                "Git command failed in {} ({}): {}{reason}",
+                field("operation"),
+                field("cwd"),
+                field("detail")
+            );
+            error_defect("GitCommandError", &message)
+        }
+        Some(tag) => error_defect(tag, field("detail")),
+        // `SourceControlProviderError` is the one cause without a tag.
+        None => {
+            let message = format!(
+                "Source control provider {} failed in {}: {}",
+                field("provider"),
+                field("operation"),
+                field("detail")
+            );
+            error_defect("SourceControlProviderError", &message)
+        }
+    }
+}
+
+fn repository_failure(failure: RepositoryFailure) -> Failure {
+    let mut error = json!({
+        "_tag": "SourceControlRepositoryError",
+        "provider": failure.error.provider,
+        "operation": failure.error.operation,
+        "detail": failure.error.detail,
+    });
+    if let Some(cause) = failure.cause {
+        error["cause"] = cause_defect(&cause);
+    }
+    Failure::Fail(error)
+}
+
+// Each method's future is built and boxed in a function of its own: one `match` that awaits them
+// all reserves the stack for every one of them at once, and the main thread has 1 MiB on Windows.
+type Answer<'a> = BoxFuture<'a, Result<Value, Failure>>;
+
+fn lookup(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
+    Box::pin(async move {
+        let input: Lookup = input(payload)?;
+        let input = LookupInput {
+            provider: input.provider,
+            repository: input.repository,
+            cwd: input.cwd,
+        };
+        let found = rpc.repositories.lookup_repository(&input).await;
+        encode(&found.map_err(repository_failure)?)
+    })
+}
+
+fn clone(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
+    Box::pin(async move {
+        let input: CloneArguments = input(payload)?;
+        let input = CloneInput {
+            provider: input.provider,
+            repository: input.repository,
+            remote_url: input.remote_url,
+            destination_path: input.destination_path,
+            protocol: input.protocol,
+        };
+        let cloned = rpc
+            .repositories
+            .clone_repository(&input, &CloneOptions::default())
+            .await
+            .map_err(repository_failure)?;
+        Ok(json!({
+            "cwd": cloned.cwd,
+            "remoteUrl": cloned.remote_url,
+            "repository": encode(&cloned.repository)?,
+        }))
+    })
+}
+
+/// Runs `published` even when the caller interrupts the publish.
+struct AfterPublish {
+    published: Published,
+    cwd: Option<String>,
+}
+
+impl AfterPublish {
+    async fn run(mut self) {
+        if let Some(cwd) = self.cwd.take() {
+            (self.published)(cwd).await;
+        }
+    }
+}
+
+impl Drop for AfterPublish {
+    fn drop(&mut self) {
+        let Some(cwd) = self.cwd.take() else {
+            return;
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn((self.published)(cwd));
+        }
+    }
+}
+
+fn publish(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
+    Box::pin(async move {
+        let input: Publish = input(payload)?;
+        let input = PublishInput {
+            cwd: input.cwd,
+            provider: input.provider,
+            repository: input.repository,
+            visibility: input.visibility,
+            remote_name: input.remote_name,
+            protocol: input.protocol,
+        };
+        let after = AfterPublish {
+            published: Arc::clone(&rpc.published),
+            cwd: Some(input.cwd.clone()),
+        };
+        let published = rpc.repositories.publish_repository(&input).await;
+        after.run().await;
+        let published = published.map_err(repository_failure)?;
+        Ok(json!({
+            "repository": encode(&published.repository)?,
+            "remoteName": published.remote_name,
+            "remoteUrl": published.remote_url,
+            "branch": published.branch,
+            "status": published.status,
+        }))
+    })
+}
+
+fn app_access(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
+    Box::pin(async move {
+        let input: SourceControlRepositoryAccountInput = input(payload)?;
+        // The contract has no error for this method, so a failure is a defect.
+        rpc.accounts.access(input).await.map_err(Failure::Die)
+    })
+}
+
+fn app_repositories(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
+    Box::pin(async move {
+        let input: SourceControlSignInInput = input(payload)?;
+        rpc.accounts
+            .repositories(input)
+            .await
+            .map_err(Failure::Fail)
+    })
+}
+
+fn defect(message: String) -> Failure {
+    Failure::Die(json!({ "name": "Error", "message": message }))
+}
+
+fn starred(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
+    Box::pin(async move {
+        let input: SourceControlRepositoryAccountInput = input(payload)?;
+        let starred = rpc.accounts.starred(input).await.map_err(defect)?;
+        Ok(Value::Bool(starred))
+    })
+}
+
+fn star(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
+    Box::pin(async move {
+        let input: SourceControlRepositoryAccountInput = input(payload)?;
+        let starred = rpc.accounts.star(input).await.map_err(defect)?;
+        Ok(Value::Bool(starred))
+    })
+}
+
+/// Answers one of [`METHODS`]; the caller has checked the scope.
+pub fn call<'a>(method: &str, payload: Value, rpc: &'a SourceControlRpc) -> Answer<'a> {
+    if let Err(failure) = (rpc.require_settings)() {
+        return Box::pin(async { Err(failure) });
+    }
+    match method {
+        "sourceControl.appAccess" => app_access(payload, rpc),
+        "sourceControl.appRepositories" => app_repositories(payload, rpc),
+        "sourceControl.cloneRepository" => clone(payload, rpc),
+        "sourceControl.lookupRepository" => lookup(payload, rpc),
+        "sourceControl.publishRepository" => publish(payload, rpc),
+        "sourceControl.star" => star(payload, rpc),
+        "sourceControl.starred" => starred(payload, rpc),
+        _ => Box::pin(async { Err(hand_back()) }),
+    }
+}
+
+/// `project_clone_rpc::call`. Only a start reads settings: cancel and retry act on a clone this
+/// tracker already holds, which Node could not reach.
+pub fn clone_call<'a>(
+    method: &str,
+    payload: Value,
+    rpc: &SourceControlRpc,
+    clones: &'a ProjectCloneTracker,
+    hooks: Arc<dyn ProjectCloneHooks>,
+) -> Answer<'a> {
+    if method == "projectClone.start"
+        && let Err(failure) = (rpc.require_settings)()
+    {
+        return Box::pin(async { Err(failure) });
+    }
+    project_clone_rpc::call(method, payload, clones, hooks)
+}
+
+/// GitHub's entry ahead of the other drivers, so its app sign-in answers the account methods.
+async fn with_github(
+    drivers: &SourceControlDrivers,
+    definition: SourceControlDefinition,
+    host: Arc<dyn SourceControlHost>,
+    node: Arc<NodeCalls>,
+) -> SourceControlDrivers {
+    let driver = github::driver(definition, node);
+    let instance = (driver.make)(SourceControlDriverServices { host }).await;
+    std::iter::once(SourceControlDriverEntry { driver, instance })
+        .chain(drivers.iter().cloned())
+        .collect::<Vec<_>>()
+        .into()
+}
+
+/// What `AppState` keeps for these methods and the project clone ones.
+pub struct SourceControlState {
+    pub rpc: SourceControlRpc,
+    pub clones: ProjectCloneTracker,
+    pub clone_hooks: NodeProjectCloneHooks,
+}
+
+pub struct SourceControlStateInputs {
+    pub node: Arc<NodeCalls>,
+    pub vcs: Arc<VcsState>,
+    /// The Git executable.
+    pub git: String,
+    /// `ServerConfig.cwd`.
+    pub cwd: String,
+    /// The home directory `~` means.
+    pub home: String,
+}
+
+/// The production wiring over the services `source_control_services::make` built.
+pub async fn production(
+    services: Arc<SourceControlServices>,
+    inputs: SourceControlStateInputs,
+) -> Result<SourceControlState, String> {
+    let SourceControlStateInputs {
+        node,
+        vcs,
+        git,
+        cwd,
+        home,
+    } = inputs;
+    let definition = services
+        .definitions
+        .definitions()
+        .iter()
+        .find(|host| host.definition().kind == "github")
+        .map(|host| host.definition().clone())
+        .ok_or("No source control definition for github.")?;
+    let drivers = Box::pin(with_github(
+        &services.drivers,
+        definition,
+        Arc::clone(&services.host),
+        Arc::clone(&node),
+    ))
+    .await;
+
+    let host_git = Arc::new(HostGit::new(git.clone(), Arc::clone(&services.definitions)));
+    let publish = Arc::new(HostPublishGit::new(
+        git.clone(),
+        host_git,
+        Arc::clone(&node),
+    ));
+    let caches = Arc::clone(&vcs);
+    let forget: ForgetRefs = Arc::new(move |cwd| caches.status_caches().forget_refs(cwd));
+    let process = Arc::new(ProcessRepositoryGit::new(
+        git,
+        publish,
+        invalidate_refs(Arc::clone(&node), forget),
+    ));
+    let providers = Arc::clone(&services.providers);
+    let providers: Providers = Arc::new(move |kind: &str| providers.get(kind));
+    let repositories = SourceControlRepositoryService {
+        cwd,
+        home,
+        git: Arc::clone(&process) as _,
+        providers,
+        lfs_poll_interval: Duration::from_secs(2),
+    };
+
+    let identities = Arc::clone(&services.repository_identities);
+    let refresh: Refresh = Arc::new(move |cwd| {
+        let (identities, vcs) = (Arc::clone(&identities), Arc::clone(&vcs));
+        Box::pin(async move {
+            identities.resolve(&cwd, true).await;
+            vcs.status_caches().forget_refs(&cwd);
+            // Forked, as `refreshGitStatus` is in ws.ts.
+            tokio::spawn(async move {
+                if crate::vcs_status::owner::refresh_status(&vcs, cwd, false)
+                    .await
+                    .is_err()
+                {
+                    eprintln!("ortresd: refreshing git status failed");
+                }
+            });
+        })
+    });
+    let clone_hooks = NodeProjectCloneHooks::new(node, refresh);
+    let hooks = clone_hooks.clone();
+    let published: Published = Arc::new(move |cwd| {
+        let hooks = hooks.clone();
+        Box::pin(async move { hooks.published(cwd).await })
+    });
+
+    let clones = ProjectCloneTracker::with_system_clock(Arc::new(TrackedCloneRepository {
+        service: repositories.clone(),
+        git: process,
+    }));
+    let settings = Arc::clone(&services);
+    Ok(SourceControlState {
+        rpc: SourceControlRpc {
+            require_settings: Arc::new(move || settings.require_settings()),
+            repositories,
+            accounts: SourceControlSignInService::new(drivers),
+            published,
+        },
+        clones,
+        clone_hooks,
+    })
+}
+
+#[cfg(test)]
+#[path = "source_control_rpc_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "golden_tests.rs"]
+mod golden_tests;

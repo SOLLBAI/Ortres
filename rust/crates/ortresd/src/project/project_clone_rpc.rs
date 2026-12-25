@@ -29,6 +29,10 @@ pub const METHODS: [(&str, &str); 4] = [
     ("subscribeProjectClones", "orchestration:read"),
 ];
 
+/// The method Node calls on ortresd's internal socket when it deletes a project: it stops the
+/// project's clone and removes what it wrote. Node's own `clones.discard`.
+pub const DISCARD: &str = "internal.projectClones.discard";
+
 fn is_trimmed(text: &str) -> bool {
     let edge = |c: char| c.is_whitespace() || c == '\u{feff}';
     !text.is_empty() && !text.starts_with(edge) && !text.ends_with(edge)
@@ -120,6 +124,15 @@ fn retry(payload: Value, tracker: &ProjectCloneTracker) -> Answer<'_> {
             Ok(applied) => Ok(json!({ "applied": applied })),
             Err(error) => Err(repository_error(&error)),
         }
+    })
+}
+
+/// Answers [`DISCARD`] with `null`, once the clone's git has ended.
+pub fn discard(payload: Value, tracker: &ProjectCloneTracker) -> Answer<'_> {
+    Box::pin(async move {
+        let input: ActionInput = input(payload)?;
+        tracker.discard(&input.project_id).await;
+        Ok(Value::Null)
     })
 }
 

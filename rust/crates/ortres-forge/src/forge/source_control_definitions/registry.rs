@@ -348,6 +348,10 @@ impl SourceControlHost for GitHub {
         &self.0
     }
 
+    fn change_request_close_command(&self) -> Option<&'static Regex> {
+        github::CHANGE_REQUEST_CLOSE_COMMAND.as_ref()
+    }
+
     fn parse_change_request_url(&self, url: &Url) -> Option<ParsedChangeRequestUrl> {
         change_request(url, &GITHUB_CHANGE_REQUEST)
     }
@@ -432,6 +436,10 @@ impl SourceControlHost for CursorOrigin {
         &self.0
     }
 
+    fn change_request_close_command(&self) -> Option<&'static Regex> {
+        cursor::CHANGE_REQUEST_CLOSE_COMMAND.as_ref()
+    }
+
     fn parse_change_request_url(&self, url: &Url) -> Option<ParsedChangeRequestUrl> {
         let name = hostname(url);
         if !matches!(url.scheme(), "http" | "https")
@@ -492,6 +500,10 @@ fn gitlab_host() -> GitLab {
 impl SourceControlHost for GitLab {
     fn definition(&self) -> &SourceControlDefinition {
         &self.0
+    }
+
+    fn change_request_close_command(&self) -> Option<&'static Regex> {
+        gitlab::CHANGE_REQUEST_CLOSE_COMMAND.as_ref()
     }
 
     fn parse_change_request_url(&self, url: &Url) -> Option<ParsedChangeRequestUrl> {
@@ -558,6 +570,10 @@ impl SourceControlHost for GitCafe {
         &self.0
     }
 
+    fn change_request_close_command(&self) -> Option<&'static Regex> {
+        gitcafe::CHANGE_REQUEST_CLOSE_COMMAND.as_ref()
+    }
+
     fn parse_change_request_url(&self, url: &Url) -> Option<ParsedChangeRequestUrl> {
         is_git_cafe_host(&hostname(url))
             .then(|| change_request(url, &GITCAFE_CHANGE_REQUEST))
@@ -618,6 +634,10 @@ fn tanstack_host() -> TanStack {
 impl SourceControlHost for TanStack {
     fn definition(&self) -> &SourceControlDefinition {
         &self.0
+    }
+
+    fn change_request_close_command(&self) -> Option<&'static Regex> {
+        tanstack::CHANGE_REQUEST_CLOSE_COMMAND.as_ref()
     }
 
     fn parse_change_request_url(&self, url: &Url) -> Option<ParsedChangeRequestUrl> {
@@ -690,6 +710,10 @@ fn forgejo_host() -> Forgejo {
 impl SourceControlHost for Forgejo {
     fn definition(&self) -> &SourceControlDefinition {
         &self.0
+    }
+
+    fn change_request_close_command(&self) -> Option<&'static Regex> {
+        forgejo::CHANGE_REQUEST_CLOSE_COMMAND.as_ref()
     }
 
     fn parse_change_request_url(&self, url: &Url) -> Option<ParsedChangeRequestUrl> {
@@ -844,6 +868,10 @@ fn display_segments(display_name: Option<&str>) -> std::str::Split<'_, char> {
 impl SourceControlHost for AzureDevOps {
     fn definition(&self) -> &SourceControlDefinition {
         &self.0
+    }
+
+    fn change_request_close_command(&self) -> Option<&'static Regex> {
+        azure::CHANGE_REQUEST_CLOSE_COMMAND.as_ref()
     }
 
     fn parse_change_request_url(&self, url: &Url) -> Option<ParsedChangeRequestUrl> {
@@ -1010,6 +1038,56 @@ mod tests {
             display_name: Some(display.to_owned()),
             owner: Some("contoso".to_owned()),
             name: Some(name.to_owned()),
+        }
+    }
+
+    #[test]
+    fn close_commands_match_the_typescript_patterns() {
+        let closes = |command: &str| -> Vec<String> {
+            let registry = registry();
+            let hosts = registry.definitions().iter();
+            hosts
+                .filter(|host| {
+                    let close = host.change_request_close_command();
+                    close.is_some_and(|close| close.is_match(command))
+                })
+                .map(|host| host.definition().kind.clone())
+                .collect()
+        };
+        for (command, kind) in [
+            ("gh pr merge 1", "github"),
+            ("(gh\u{feff}pr\n close)", "github"),
+            ("gh stack merge", "github"),
+            ("origin pr close 1", "cursor-origin"),
+            ("glab mr accept 1", "gitlab"),
+            ("cafe stack close", "gitcafe"),
+            ("src pr merge 1", "tanstack-source"),
+            ("gt pr merge 1", "forgejo"),
+            ("fj pr close 1", "forgejo"),
+            (
+                "az repos pr update --id 1 --status=\"completed\"",
+                "azure-devops",
+            ),
+            (
+                "az repos pr update --status 'abandoned' --id 1",
+                "azure-devops",
+            ),
+        ] {
+            assert_eq!(closes(command), [kind], "{command}");
+        }
+        for command in [
+            "GH pr merge 1",
+            "gh PR merge 1",
+            "gh stack close",
+            "gh pr merged",
+            "rgh pr merge",
+            "gh\u{85}pr merge",
+            "gh pr 'merge' 1",
+            "az repos pr update --id 1; echo --status completed",
+            "az repos pr update --status completedness",
+            "az repos pr update --status active",
+        ] {
+            assert_eq!(closes(command), [] as [&str; 0], "{command}");
         }
     }
 

@@ -1,0 +1,24 @@
+[
+  {
+    "name": "issues/ok/set-state",
+    "method": "issues.setState",
+    "payload": {
+      "projectId": "p-ok",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "key": "1",
+      "state": "Closed"
+    }
+  },
+  {
+    "name": "issues/bad/unknown-state",
+    "method": "issues.setState",
+    "payload": {
+      "projectId": "p-ok",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "key": "1",
+      "state": "closed"
+    }
+  }
+]

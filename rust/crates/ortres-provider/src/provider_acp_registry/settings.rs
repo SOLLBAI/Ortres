@@ -123,8 +123,12 @@ impl<'de> Deserialize<'de> for AcpRegistrySettings {
         let custom_models = match object.get("customModels") {
             None | Some(Value::Null) => defaults.custom_models,
             Some(Value::Array(items)) => {
-                if items.iter().any(|item| !item.is_object()) {
-                    return Err(de::Error::custom("customModels must be objects"));
+                // `CustomModelSetting` is a slug or a `{ slug, name, capabilities }` entry.
+                if items
+                    .iter()
+                    .any(|item| !item.is_object() && !item.is_string())
+                {
+                    return Err(de::Error::custom("customModels must be slugs or objects"));
                 }
                 items.clone()
             }

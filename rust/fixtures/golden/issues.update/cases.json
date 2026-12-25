@@ -1,0 +1,26 @@
+[
+  {
+    "name": "issues/ok/update",
+    "method": "issues.update",
+    "payload": {
+      "projectId": "p-ok",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "key": "1",
+      "title": "Renamed",
+      "labels": [],
+      "assignees": []
+    }
+  },
+  {
+    "name": "golden/update-unknown-project",
+    "method": "issues.update",
+    "payload": {
+      "projectId": "p-none",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "key": "1",
+      "title": "T"
+    }
+  }
+]

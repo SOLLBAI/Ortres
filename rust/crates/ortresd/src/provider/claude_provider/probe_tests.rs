@@ -951,6 +951,32 @@ async fn adds_reported_models_the_catalog_does_not_know() {
     );
 }
 
+/// Runs the program with exactly the given environment.
+#[cfg(unix)]
+fn runs_programs() -> SpawnAndCollectFn {
+    Arc::new(|program, args, environment, cwd| {
+        async move {
+            let mut command = tokio::process::Command::new(program);
+            command.args(args).env_clear().envs(environment);
+            command.stdin(std::process::Stdio::null());
+            if let Some(cwd) = cwd {
+                command.current_dir(cwd);
+            }
+            let output = command
+                .output()
+                .await
+                .map_err(|error| format!("{:?}: {error}", error.kind()))?;
+            let code = output.status.code().ok_or("ended by a signal")?;
+            Ok(CommandResult {
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                code: i64::from(code),
+            })
+        }
+        .boxed()
+    })
+}
+
 // ProviderRegistry.test.ts:4968 does not let a lazy mise shim install Claude during a status
 // check (#33415). The TypeScript case also returns at once on Windows.
 #[cfg(unix)]
@@ -986,8 +1012,7 @@ async fn a_status_check_does_not_let_a_lazy_mise_shim_install_claude() {
         .chain(std::iter::once(("HOME".to_owned(), home.clone())))
         .collect();
     let commands = ProbeCommands {
-        spawn_and_collect:
-            ortres_provider::provider_core::server_snapshot_command::spawn_and_collect(),
+        spawn_and_collect: runs_programs(),
         sleep: never(),
     };
     let status = check_claude_provider_status(

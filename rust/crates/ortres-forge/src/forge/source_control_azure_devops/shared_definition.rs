@@ -17,6 +17,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::forge::source_control_core::shared_definition::http_url::command_pattern;
+
 /// `KIND`.
 pub const KIND: &str = "azure-devops";
 
@@ -355,7 +357,9 @@ impl Definition {
     }
 
     pub fn is_change_request_close_command(&self, input: &str) -> bool {
-        change_request_close_command_matches(input)
+        CHANGE_REQUEST_CLOSE_COMMAND
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(input))
     }
 
     pub fn author_profile_url(&self) -> Option<&'static str> {
@@ -729,25 +733,6 @@ fn canonical_repository_path_pub(key: &str) -> String {
     }
 }
 
-fn change_request_close_command_matches(input: &str) -> bool {
-    // /\baz\s+repos\s+pr\s+update\b[^;&|]*--status[\s=]+["']?(?:completed|abandoned)\b/u
-    let lower = input.to_lowercase();
-    let words: Vec<&str> = lower.split_whitespace().collect();
-    for window in words.windows(4) {
-        if window[0] == "az" && window[1] == "repos" && window[2] == "pr" && window[3] == "update" {
-            let after = &lower[lower.find("update").unwrap_or(0)..];
-            if let Some(status_at) = after.find("--status") {
-                let tail = after[status_at + "--status".len()..]
-                    .trim_start_matches(['=', ' ', '\t', '"', '\'']);
-                if tail.starts_with("completed") || tail.starts_with("abandoned") {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
 static CHANGE_REQUEST_REFERENCE_PATTERN: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(&format!("(?i){CHANGE_REQUEST_REFERENCE}")).ok());
 
@@ -756,6 +741,13 @@ pub fn is_change_request_reference(url: &str) -> bool {
         .as_ref()
         .is_some_and(|pattern| pattern.is_match(url))
 }
+
+/// `changeRequestCloseCommand`.
+pub static CHANGE_REQUEST_CLOSE_COMMAND: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    command_pattern(
+        r##"\baz\s+repos\s+pr\s+update\b[^;&|]*--status[\s=]+["']?(?:completed|abandoned)\b"##,
+    )
+});
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

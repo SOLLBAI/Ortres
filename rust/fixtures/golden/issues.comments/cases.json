@@ -1,0 +1,24 @@
+[
+  {
+    "name": "issues/ok/comments",
+    "method": "issues.comments",
+    "payload": {
+      "projectId": "p-ok",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "key": "1",
+      "cursor": "2"
+    }
+  },
+  {
+    "name": "golden/comments-unknown-project",
+    "method": "issues.comments",
+    "payload": {
+      "projectId": "p-none",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "key": "1",
+      "cursor": "2"
+    }
+  }
+]
