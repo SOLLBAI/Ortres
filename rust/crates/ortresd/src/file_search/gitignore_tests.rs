@@ -35,6 +35,21 @@ impl Searches {
         }
     }
 
+    /// Both indexes watch the folder and have listed what changed before they did.
+    async fn caught_up(&self) {
+        let key = ortres_fs::ignored::workspace_root(&self.cwd, "").unwrap();
+        let paths = self.paths.get("git", &key).await.unwrap();
+        let contents = self.contents.index(&key).await;
+        for index in [paths, contents] {
+            index
+                .caught_up
+                .clone()
+                .wait_for(|done| *done)
+                .await
+                .unwrap();
+        }
+    }
+
     /// The inputs left to Node; every other answer must be Node's.
     async fn compare(&self, step: &Value) -> Vec<String> {
         let mut handed_back = Vec::new();
@@ -81,6 +96,7 @@ async fn applies_gitignore_files_outside_a_repository_like_node() {
         ["needle 8", "*.tmp needle 100"]
     );
 
+    searches.caught_up().await;
     std::fs::write(
         root.join(".gitignore"),
         recorded["changed"].as_str().unwrap(),
@@ -137,11 +153,7 @@ async fn a_changed_file_in_an_ignored_folder_of_a_repository_stays_hidden() {
     for case in &cases {
         searches.answer(case).await.expect("answered");
     }
-    let content_index = searches.contents.index(&searches.cwd).await;
-    assert_eq!(
-        wait_for_index_ready(&content_index.picker).await,
-        Some(true)
-    );
+    searches.caught_up().await;
 
     write("nested/private/needle-old.txt");
     write("nested/private/needle-new.txt");
