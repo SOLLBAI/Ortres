@@ -23,10 +23,9 @@ use ortres_orchestration::event_sink::write_effect::{
 use ortres_orchestration::event_sink::EventSinkWriteError;
 use ortres_orchestration::legacy_legacy_v1_thread_importer::chunks::LegacyV1ThreadImporter;
 use ortres_orchestration::project_commands::{
-    self, ProjectCommand, ProjectCommandRejection, ProjectCommandState, ProjectCreateCommand,
-    ProjectDeleteCommand, ProjectIconOverride, ProjectMetaUpdateCommand, ProjectScript,
-    ProjectTrackedFolder, decode_project_command_rejection, encode_project_command_rejection,
-    plan_project_command,
+    self, ProjectCommand, ProjectCommandRejection, ProjectCommandState, ProjectIconOverride,
+    ProjectMetaUpdateCommand, ProjectScript, ProjectTrackedFolder,
+    decode_project_command_rejection, encode_project_command_rejection, plan_project_command,
 };
 use ortres_orchestration::sql_client::{Clock, SqlClient};
 use ortres_orchestration::thread_command_executor::ThreadCommandExecutor;
@@ -760,6 +759,8 @@ impl ProjectService {
                     };
                     match plan_project_command(&command, &state, &event_id, &now) {
                         Ok(event) => {
+                            let event = serde_json::to_value(&event)
+                                .map_err(|cause| dispatch_error(json!(cause.to_string())))?;
                             let result = self
                                 .event_sink
                                 .commit_project_command(CommitProjectCommandInput {
@@ -862,6 +863,7 @@ mod tests {
 
     use ortres_orchestration::event_sink::sql_context::{self, EventSinkOptions};
     use ortres_orchestration::legacy_legacy_v1_thread_importer::chunks;
+    use ortres_orchestration::project_commands::{ProjectCreateCommand, ProjectDeleteCommand};
     use ortres_orchestration::thread_command_executor;
     use ortres_provider::provider_core::server_id_allocator;
     use ortres_store::payload_scalars::iso_millis;
