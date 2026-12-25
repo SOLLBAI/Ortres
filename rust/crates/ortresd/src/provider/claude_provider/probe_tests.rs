@@ -982,8 +982,6 @@ fn runs_programs() -> SpawnAndCollectFn {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_status_check_does_not_let_a_lazy_mise_shim_install_claude() {
-    use std::os::unix::fs::PermissionsExt;
-
     let (_directory, home) = home();
     let install_marker = std::path::Path::new(&home).join("installed");
     let binary_path = std::path::Path::new(&home).join("claude");
@@ -1003,8 +1001,7 @@ async fn a_status_check_does_not_let_a_lazy_mise_shim_install_claude() {
         "echo \"2.1.0 (Claude Code)\"".to_owned(),
     ]
     .join("\n");
-    std::fs::write(&binary_path, script).unwrap();
-    std::fs::set_permissions(&binary_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&binary_path, script);
     let mut settings = settings("");
     settings.home.binary_path = binary_path.to_string_lossy().into_owned();
     let variables: Vec<(String, String)> = std::env::vars()

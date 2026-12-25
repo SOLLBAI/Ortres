@@ -471,6 +471,9 @@ mod terminal_session;
 #[path = "terminal/shell.rs"]
 mod terminal_shell;
 mod terminal_wire;
+#[cfg(test)]
+#[path = "../../ortres-shared/src/test_program.rs"]
+mod test_program;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
 mod thread_titles;

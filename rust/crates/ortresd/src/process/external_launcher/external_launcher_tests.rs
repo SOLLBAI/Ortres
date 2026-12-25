@@ -28,6 +28,10 @@ fn join(root: &Path, relative: &str) -> String {
 fn write_mode(root: &Path, relative: &str, content: &str, mode: u32) -> String {
     let path = join(root, relative);
     std::fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
+    if mode == 0o755 {
+        crate::test_program::write_program(&path, content);
+        return path;
+    }
     std::fs::write(&path, content).unwrap();
     #[cfg(unix)]
     {

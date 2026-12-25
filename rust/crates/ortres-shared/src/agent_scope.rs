@@ -280,8 +280,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn raises_the_oom_score_and_execs_the_command_with_its_arguments_in_the_same_process() {
-        use std::os::unix::fs::PermissionsExt;
-
         let launch = agent_scope_command(
             "/bin/sh",
             &strings(&[
@@ -318,9 +316,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&directory).expect("temp directory");
         let launcher = directory.join("launch's");
-        std::fs::write(&launcher, agent_scope_launcher_script(&launch)).expect("write launcher");
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700))
-            .expect("chmod launcher");
+        crate::test_program::write_program(&launcher, agent_scope_launcher_script(&launch));
         let launched_child = std::process::Command::new(&launcher)
             .args(["--flag", "it's"])
             .stdout(std::process::Stdio::piped())

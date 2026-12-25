@@ -275,4 +275,7 @@ pub mod source_control {
     pub mod test_host;
 }
 pub mod sse;
+#[cfg(test)]
+#[path = "../../ortres-shared/src/test_program.rs"]
+mod test_program;
 pub mod yaml;

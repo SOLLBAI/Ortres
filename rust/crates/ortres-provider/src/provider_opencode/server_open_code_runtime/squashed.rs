@@ -387,8 +387,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn gives_a_server_started_without_a_configured_password_a_generated_one() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let dir = tempfile::tempdir().unwrap();
         let binary = dir.path().join("opencode");
         let received = dir.path().join("received");
@@ -396,8 +394,7 @@ mod tests {
             "#!/bin/sh\nprintf %s \"$OPENCODE_SERVER_PASSWORD\" > \"{}\"\necho \"opencode server listening on http://127.0.0.1:4096\"\n",
             received.display()
         );
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&binary, script);
         let server = live()
             .start_open_code_server_process(&StartOpenCodeServerProcessInput {
                 binary_path: binary.to_str().unwrap().to_owned(),

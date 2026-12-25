@@ -779,12 +779,7 @@ fn write_cli_script(directory: &Path, unix_end: &str, windows_end: &str) -> Stri
         )
     };
     let path = directory.join(name);
-    std::fs::write(&path, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&path, script);
     path.to_string_lossy().into_owned()
 }
 
