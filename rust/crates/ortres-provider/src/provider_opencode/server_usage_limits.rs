@@ -497,7 +497,7 @@ async fn read_usage_limits_inner(
     Ok(limits)
 }
 
-async fn read_open_code_go_usage_limits_with(
+pub(crate) async fn read_open_code_go_usage_limits_with(
     enabled: bool,
     server_url: &str,
     environment: &HashMap<String, String>,

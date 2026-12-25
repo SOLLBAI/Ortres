@@ -19,6 +19,7 @@ pub mod event_sink;
 pub mod event_store;
 pub mod event_store_sql;
 pub mod guest_share_decider;
+pub mod legacy_legacy_v1_thread_importer;
 pub mod live_stream_budget;
 pub mod model_switch;
 pub mod no_pull_request_rechecks;

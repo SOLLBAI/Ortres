@@ -10,6 +10,7 @@ pub mod domain_event;
 pub mod errors;
 pub mod initialize_v2_database;
 pub mod issue_tracker_bindings;
+pub mod legacy_message_payload;
 pub mod message_search_index;
 pub mod migrations;
 pub mod model_selection;

@@ -879,6 +879,7 @@ async fn reads_a_flavors_own_option_ids_and_reports_its_session_errors() {
         on_session_error: Some(Arc::new(move |message: &str, model: &str| {
             lock(&reported).push((message.to_owned(), model.to_owned()));
         })),
+        ..crate::provider_opencode::server_adapter::active_open_code_turn::OPENCODE_FLAVOR
     };
     let harness = Harness::open(options, NativeEvents::new(), |method, _| {
         let models = json!({ "coder": { "variants": { "max": {} } } });

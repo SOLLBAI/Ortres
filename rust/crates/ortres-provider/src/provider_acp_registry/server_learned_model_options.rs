@@ -2,11 +2,7 @@
 
 //! Port of `packages/provider-acp-registry/src/server/learnedModelOptions.ts`.
 //!
-//! The store portion is ported. `acp_registry_current_model_options`,
-//! `with_acp_registry_learned_model_options` and `acp_registry_models_to_discover`
-//! depend on unported contract types (`ServerProvider`, `ServerProviderModel`,
-//! `ServerSettings`) and the unported `AcpRegistryLiveConfiguration`; they are
-//! listed under NOT DONE / QUESTIONS instead of inventing local copies.
+//! A `ServerProvider` and `ServerSettings` are their contracts' JSON objects here.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -19,6 +15,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::super::provider_options::ProviderOptionDescriptor;
+use super::server_probe::AcpRegistryLiveConfiguration;
 use crate::settings::AcpRegistrySettings;
 
 /// `AcpRegistryLearnedModelOptions`: options an ACP agent reports for one model only.
@@ -219,6 +216,136 @@ pub fn make_acp_registry_learned_model_options_store(
         }),
         lock: Mutex::new(()),
     }
+}
+
+/// `acpRegistryCurrentModelOptions`: the session's model and the options only it has.
+pub fn acp_registry_current_model_options(
+    configuration: &AcpRegistryLiveConfiguration,
+) -> Option<(String, Vec<ProviderOptionDescriptor>)> {
+    let model_id = configuration.current_model_id.as_ref()?;
+    // An empty report without a model select is a placeholder, not a statement about the model.
+    if configuration.config_options.is_empty()
+        && configuration.models_from_model_select != Some(true)
+    {
+        return None;
+    }
+    let model_option_ids = configuration
+        .model_option_ids
+        .as_deref()
+        .unwrap_or_default();
+    let options = configuration
+        .config_options
+        .iter()
+        .filter(|option| {
+            let id = json!(option)["id"].clone();
+            model_option_ids.iter().any(|owned| id == owned.as_str())
+        })
+        .cloned()
+        .collect();
+    Some((model_id.clone(), options))
+}
+
+fn descriptors_of(model: &Value) -> Vec<Value> {
+    model["capabilities"]["optionDescriptors"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Adds learned options to models that are not the session's own and lack them.
+pub fn with_acp_registry_learned_model_options(
+    mut provider: Map<String, Value>,
+    learned: &AcpRegistryLearnedModelOptions,
+) -> Map<String, Value> {
+    if learned.is_empty() {
+        return provider;
+    }
+    let Some(models) = provider.get_mut("models").and_then(Value::as_array_mut) else {
+        return provider;
+    };
+    for model in models {
+        if model["isCustom"] == true || model["isDefault"] == true {
+            continue;
+        }
+        let Some(options) = model["slug"].as_str().and_then(|slug| learned.get(slug)) else {
+            continue;
+        };
+        let mut current = descriptors_of(model);
+        // Levels the model advertises itself (`_meta`) keep their place.
+        let missing: Vec<Value> = options
+            .iter()
+            .map(|option| json!(option))
+            .filter(|option| !current.iter().any(|known| known["id"] == option["id"]))
+            .collect();
+        if missing.is_empty() {
+            continue;
+        }
+        current.extend(missing);
+        model["capabilities"] = json!({ "optionDescriptors": current });
+    }
+    provider
+}
+
+/// Visible models whose options no session has reported yet: favorites first, then the user's
+/// model order, then the agent's. Models that advertise their levels are skipped.
+pub fn acp_registry_models_to_discover(
+    provider: &Map<String, Value>,
+    settings: &Value,
+    learned: &AcpRegistryLearnedModelOptions,
+) -> Vec<String> {
+    let instance_id = provider
+        .get("instanceId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let preferences = &settings["providerModelPreferences"][instance_id];
+    let strings = |value: &Value| -> Vec<String> {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    let hidden = strings(&preferences["hiddenModels"]);
+    let order = strings(&preferences["modelOrder"]);
+    let favorites: Vec<&str> = settings["favorites"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|favorite| favorite["provider"] == instance_id)
+        .filter_map(|favorite| favorite["model"].as_str())
+        .collect();
+    let models = provider
+        .get("models")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut unread: Vec<(usize, usize, usize, String)> = models
+        .iter()
+        .enumerate()
+        .filter_map(|(catalog_rank, model)| {
+            let slug = model["slug"].as_str()?;
+            let skipped = model["isCustom"] == true
+                || model["isDefault"] == true
+                || hidden.iter().any(|hidden| hidden == slug)
+                || learned.contains_key(slug)
+                || descriptors_of(model)
+                    .iter()
+                    .any(|option| option["type"] == "select" && option["role"] == "reasoning");
+            let favorite_rank = favorites
+                .iter()
+                .rposition(|favorite| *favorite == slug)
+                .unwrap_or(usize::MAX);
+            let order_rank = order
+                .iter()
+                .rposition(|ordered| ordered == slug)
+                .unwrap_or(usize::MAX);
+            (!skipped).then(|| (favorite_rank, order_rank, catalog_rank, slug.to_owned()))
+        })
+        .collect();
+    unread.sort();
+    unread.into_iter().map(|(.., slug)| slug).collect()
 }
 
 #[cfg(test)]

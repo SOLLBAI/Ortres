@@ -85,7 +85,7 @@ fn option_text(value: &OptionValue) -> String {
 }
 
 /// `modelSelectionsEqual` (`packages/shared/src/model.ts`): the order of the options is ignored.
-fn model_selections_equal(left: &ModelSelection, right: &ModelSelection) -> bool {
+pub(crate) fn model_selections_equal(left: &ModelSelection, right: &ModelSelection) -> bool {
     let options = |selection: &ModelSelection| {
         let mut options = selection.options.clone().unwrap_or_default();
         options.sort_by(|left, right| {

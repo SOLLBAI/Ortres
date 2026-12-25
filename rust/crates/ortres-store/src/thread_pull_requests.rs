@@ -80,6 +80,15 @@ fn key_of(hosts: &dyn ChangeRequestHosts, link: &Value) -> ThreadPullRequestKey 
     canonical_key(hosts, host, repository, number)
 }
 
+/// `threadPullRequestKeysEqual` for two stored links.
+pub fn thread_pull_request_keys_equal(
+    hosts: &dyn ChangeRequestHosts,
+    left: &Value,
+    right: &Value,
+) -> bool {
+    key_of(hosts, left) == key_of(hosts, right)
+}
+
 /// `legacyThreadPullRequestKey` without a fallback host.
 fn legacy_key(hosts: &dyn ChangeRequestHosts, linked: &Value) -> ThreadPullRequestKey {
     let number = number(linked);

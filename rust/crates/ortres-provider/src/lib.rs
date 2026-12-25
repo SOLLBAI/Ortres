@@ -104,7 +104,10 @@ pub mod provider_acp_registry {
     pub mod server_copilot_acp;
     #[path = "server_devin_acp.rs"]
     pub mod server_devin_acp;
+    #[path = "server_driver/mod.rs"]
+    pub mod server_driver;
     pub mod server_droid_acp;
+    pub mod server_kilo_serve;
     pub mod server_kilo_usage;
     pub mod server_kimi_acp;
     pub mod server_learned_model_options;
@@ -323,6 +326,7 @@ pub mod provider_noname {
 pub mod provider_opencode {
     pub mod client;
     pub mod server_adapter;
+    pub mod server_driver;
     pub mod server_gateway;
     pub mod server_gateway_source;
     pub mod server_mcp_server_name;
@@ -347,7 +351,9 @@ pub mod provider_opencode {
     pub mod server_status;
     pub mod server_text_generation;
     pub mod server_tool_items;
+    pub mod server_usage;
     pub mod server_usage_limits;
+    pub mod server_v2_adapter;
     #[path = "server_v2_open_code2_client.rs"]
     pub mod server_v2_open_code2_client;
     pub mod server_v2_open_code2_schema;

@@ -31,7 +31,9 @@ use crate::provider_opencode::server_gateway::OpenCodeGatewaySource;
 use crate::provider_opencode::server_open_code_runtime::OpenCodeRuntimeError;
 use crate::provider_opencode::server_open_code_runtime_environment::ProcessEnv;
 use crate::provider_opencode::server_open_code_runtime_permissions::PermissionRule;
-use crate::provider_opencode::server_open_code_server_owner::OpenCodeServerOwner;
+use crate::provider_opencode::server_open_code_server_owner::{
+    EnvironmentKeyFn, OpenCodeServerOwner, PrepareEnvironment,
+};
 use crate::provider_opencode::server_text_generation::{OPENCODE_TEXT_FLAVOR, OpenCodeTextFlavor};
 use crate::provider_opencode::settings::OpenCodeSettings;
 use crate::provider_options::ModelSelection;
@@ -251,13 +253,24 @@ pub struct OpenCodeFlavor {
     /// For a fork that runs a session where it was created, whatever directory a request names.
     pub move_session: Option<MoveSessionFn>,
     pub on_session_error: Option<OnSessionErrorFn>,
+    /// Runs after the inference gateway's, for each server process Ortres starts.
+    pub prepare_environment: Option<PrepareEnvironment>,
+    /// When this changes, an idle server is replaced.
+    pub environment_key: Option<EnvironmentKeyFn>,
+    /// Changes a `ServerProvider` before it is published.
+    pub present: Option<PresentProviderFn>,
 }
+
+pub type PresentProviderFn = Arc<dyn Fn(&mut serde_json::Map<String, Value>) + Send + Sync>;
 
 /// `OPENCODE_FLAVOR`.
 pub const OPENCODE_FLAVOR: OpenCodeFlavor = OpenCodeFlavor {
     text: OPENCODE_TEXT_FLAVOR,
     move_session: None,
     on_session_error: None,
+    prepare_environment: None,
+    environment_key: None,
+    present: None,
 };
 
 /// `OpenCodeAdapterV2Options`.
