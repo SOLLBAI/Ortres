@@ -2,6 +2,7 @@
 
 //! Port of `apps/server/src/orchestration-v2/ProviderEventIngestor.ts` lines 1–459 (part 1: types and pure helpers).
 
+pub mod normalize;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 

@@ -1,27 +1,10 @@
 #![allow(dead_code)]
 
-//! Port of the `packages/provider-pi/src/server/adapter.ts` model-discovery
-//! and fork group (`rememberModelContextWindow` line 975, `discoverModels`
-//! line 2975, `forkSessionIntoCwd` line 2988, `findHistoricalForkSession`
-//! line 3044, and the session-tree helpers at lines 4213–4402:
-//! `PiSessionEntry`, `PiSessionListing`, `piSessionListing`,
-//! `piSessionEntries`, `readPiSessionEntry`, `piUserEntryInWindow`,
-//! `piTurnEntryId`, `walkPiBranch`, `PiForkBoundary`, `piForkBoundary`,
-//! `piForkEntry`, `piUncapturedForkEntry`). Slice 10 of #1432 (C8).
-//! Connection/filesystem work runs over injected slices; model-slug
-//! resolution reuses the merged `pi_rpc` helpers. The rest of `adapter.ts`
-//! (4666 lines) is left for following sub-slices.
+//! Model context windows and the session-tree reads that forks and rollbacks start from.
 
-use std::collections::{HashMap, HashSet};
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::Arc;
-
-use serde_json::Value;
-
-pub use crate::pi_rpc::{find_reported_pi_model, resolve_pi_model_slug};
-use crate::server_mcp_injection::PiRpcLaunch;
 use crate::server_rpc::{pi_record_field, pi_record_string};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 
 /// `nonNegativeInteger` (adapter.ts lines 951–954).
 pub fn non_negative_integer(input: &Value, key: &str) -> Option<i64> {
@@ -42,23 +25,6 @@ pub fn remember_model_context_window(
     } else {
         None
     }
-}
-
-/// `discoverModels` core (lines 2975–2984): records context windows and the
-/// discovered list on array-shaped responses, swallows failures upstream.
-pub fn record_discovered_models(
-    windows: &mut HashMap<String, i64>,
-    discovered: &mut Option<Vec<Value>>,
-    models_data: Option<&Value>,
-) {
-    let Some(Value::Array(models)) = models_data.and_then(|data| pi_record_field(data, "models"))
-    else {
-        return;
-    };
-    for model in models {
-        remember_model_context_window(windows, model);
-    }
-    *discovered = Some(models.clone());
 }
 
 /// `PiSessionEntry` (lines 4215–4220).
@@ -452,24 +418,6 @@ pub fn pi_fork_entry(
     }
 }
 
-/// Fork RPC request slice (`forkConnection.request`): record → data or error.
-pub type ForkRequestFn =
-    Arc<dyn Fn(Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> + Send + Sync>;
-
-/// `forkSessionIntoCwd` launch computation (lines 2993–3009): CLI `--fork`
-/// uses Pi's own session format and sets the destination cwd.
-pub fn fork_launch_args(base: &PiRpcLaunch, source_file: &str) -> Vec<String> {
-    let mut args = base.args.clone();
-    args.push("--fork".to_string());
-    args.push(source_file.to_string());
-    args
-}
-
-/// Protocol-error detail for a cancelled fork (line 3029).
-pub const FORK_CANCELLED_DETAIL: &str = "A Pi extension cancelled the session fork";
-/// Protocol-error detail when fork returns no distinct file (line 3035).
-pub const FORK_NO_DISTINCT_FILE_DETAIL: &str = "Pi fork did not create a distinct session file";
-
 /// `findHistoricalForkSession` candidate check (lines 3048–3101): both
 /// timestamped user entries on the same branch in a sibling session.
 pub fn historical_fork_candidate(
@@ -512,33 +460,8 @@ pub fn historical_fork_candidate(
             .is_some_and(|walk| walk.reached_stop)
 }
 
-/// Decode a JSONL session line (`decodeSessionLine`, line 4213).
-pub fn decode_session_line(line: &str) -> Option<Value> {
-    serde_json::from_str(line).ok()
-}
-
-/// Read a sibling session file into entries + leaf (lines 3074–3090);
-/// returns `None` when the file is unreadable.
-pub fn read_session_file_entries(
-    text: &str,
-) -> Option<(HashMap<String, PiSessionEntry>, Option<String>)> {
-    let mut entries: HashMap<String, PiSessionEntry> = HashMap::new();
-    let mut leaf_id: Option<String> = None;
-    for line in text.lines() {
-        let Some(value) = decode_session_line(line) else {
-            continue;
-        };
-        let Some((id, entry)) = read_pi_session_entry(&value) else {
-            continue;
-        };
-        leaf_id = Some(id.clone());
-        entries.insert(id, entry);
-    }
-    Some((entries, leaf_id))
-}
-
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -567,28 +490,6 @@ mod tests {
         assert_eq!(remember_model_context_window(&mut windows, &zero), None);
         let missing = json!({"provider": "p"});
         assert_eq!(remember_model_context_window(&mut windows, &missing), None);
-    }
-
-    // TS: discoverModels records windows + list (lines 2975-2984).
-    #[test]
-    fn record_discovered_models_applies_array_responses() {
-        let mut windows: HashMap<String, i64> = HashMap::new();
-        let mut discovered: Option<Vec<Value>> = None;
-        let data = json!({"models": [
-            {"provider": "p", "id": "m1", "contextWindow": 100},
-            {"provider": "p", "id": "m2"},
-        ]});
-        record_discovered_models(&mut windows, &mut discovered, Some(&data));
-        assert_eq!(windows.get("p/m1"), Some(&100));
-        assert_eq!(discovered.as_ref().expect("list").len(), 2);
-        // Non-array responses leave state untouched.
-        record_discovered_models(
-            &mut windows,
-            &mut discovered,
-            Some(&json!({"models": "nope"})),
-        );
-        assert_eq!(discovered.as_ref().expect("list").len(), 2);
-        record_discovered_models(&mut windows, &mut discovered, None);
     }
 
     // TS: readPiSessionEntry shape rules (lines 4246-4264).
@@ -863,38 +764,6 @@ mod tests {
         assert_eq!(parse_iso_epoch_ms("2026-13-01T00:00:00Z"), None);
     }
 
-    // TS: forkSessionIntoCwd launch args (lines 3004-3009).
-    #[test]
-    fn fork_launch_appends_fork_source() {
-        let base = PiRpcLaunch {
-            args: vec![
-                "--mode".to_string(),
-                "rpc".to_string(),
-                "--no-session".to_string(),
-            ],
-            env: HashMap::new(),
-            t3_extension: false,
-        };
-        assert_eq!(
-            fork_launch_args(&base, "/sessions/a.jsonl"),
-            [
-                "--mode",
-                "rpc",
-                "--no-session",
-                "--fork",
-                "/sessions/a.jsonl"
-            ]
-        );
-        assert_eq!(
-            FORK_CANCELLED_DETAIL,
-            "A Pi extension cancelled the session fork"
-        );
-        assert_eq!(
-            FORK_NO_DISTINCT_FILE_DETAIL,
-            "Pi fork did not create a distinct session file"
-        );
-    }
-
     // TS: historical candidate branch checks (lines 3091-3099).
     #[test]
     fn historical_fork_candidate_checks() {
@@ -932,18 +801,5 @@ mod tests {
         assert!(historical_fork_candidate(&entries, Some("b1"), &boundary));
         // Wrong leaf breaks the branch walk.
         assert!(!historical_fork_candidate(&entries, Some("t0"), &boundary));
-    }
-
-    // TS: read_session_file_entries leaf tracking (lines 3074-3090).
-    #[test]
-    fn read_session_file_entries_tracks_leaf() {
-        let text = concat!(
-            "{\"id\":\"e1\",\"parentId\":null,\"type\":\"message\",\"message\":{\"role\":\"user\"}}\n",
-            "not json\n",
-            "{\"id\":\"e2\",\"parentId\":\"e1\",\"type\":\"message\",\"message\":{\"role\":\"assistant\"}}\n",
-        );
-        let (entries, leaf) = read_session_file_entries(text).expect("readable");
-        assert_eq!(entries.len(), 2);
-        assert_eq!(leaf.as_deref(), Some("e2"));
     }
 }

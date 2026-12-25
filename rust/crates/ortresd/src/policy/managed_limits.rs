@@ -597,7 +597,7 @@ mod tests {
                 "organization": "Example Corp",
                 "limits": { "clients": ["desktop", "local-browser"] },
             })),
-            managed_policy::LockedByPolicy::default(),
+            "linux",
         )
         .unwrap();
         assert_eq!(
@@ -1033,8 +1033,8 @@ mod tests {
         );
     }
 
-    // Part of the TS case above, on its own because it waits out the real command timeout.
-    #[tokio::test]
+    // Part of the TS case above, on its own because it waits out the command timeout.
+    #[tokio::test(start_paused = true)]
     async fn a_tailscale_that_never_answers_is_not_read_as_nothing_to_close() {
         let hung = close(Answers {
             status_hangs: true,

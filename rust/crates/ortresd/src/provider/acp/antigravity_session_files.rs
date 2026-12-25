@@ -12,11 +12,12 @@
 //! reads are injected. Effects become futures over explicit filesystem helpers.
 
 use std::fs;
-use std::future::Future;
+use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use futures::future::{BoxFuture, FutureExt as _};
 use serde::{Deserialize, Serialize};
 
 use crate::antigravity_child_work::proto_fields;
@@ -312,54 +313,55 @@ async fn remove_inner(
     Ok(())
 }
 
-const WARN_RUNTIME_TEMP_LEFTOVERS: &str =
-    "Could not remove leftover Antigravity runtime temp files.";
+fn warn_runtime_temp_leftovers(error: &str) {
+    tracing::warn!(
+        error,
+        "Could not remove leftover Antigravity runtime temp files."
+    );
+}
 
-/**
- * Sweep only private runtimes before launch; Windows does not protect live extracted data files from deletion.
- * Moves leftovers aside and returns their slow deletion (seconds on Windows) to run off the startup path.
- */
-pub async fn retire_antigravity_runtime_temp_dirs(temp_directory: &str) -> Result<(), String> {
-    let parent = Path::new(temp_directory)
+/// Sweep only private runtimes before launch; Windows does not protect live extracted data files
+/// from deletion. Moves leftovers aside and returns their slow deletion (seconds on Windows) to
+/// run off the startup path. Dropping the deletion ends it after the leftover it is at.
+pub async fn retire_antigravity_runtime_temp_dirs(temp_directory: &str) -> BoxFuture<'static, ()> {
+    let temp_directory = Path::new(temp_directory);
+    let parent = temp_directory
         .parent()
-        .map(|parent| parent.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let prefix = format!(
         "{}.old-",
-        Path::new(temp_directory)
+        temp_directory
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default()
     );
-    if Path::new(temp_directory).exists() {
+    if temp_directory.exists() {
         let moved = make_temp_directory(&parent, &prefix).and_then(|retired| {
-            let destination = retired.join("runtime");
-            fs::rename(temp_directory, &destination).map_err(|e| e.to_string())
+            fs::rename(temp_directory, retired.join("runtime")).map_err(|e| e.to_string())
         });
-        if moved.is_err() {
-            // Inline fallback when they cannot be moved aside, such as on a full disk.
-            let _ = fs::remove_dir_all(temp_directory);
+        if moved.is_err()
+            && let Err(error) = remove_path(temp_directory)
+        {
+            warn_runtime_temp_leftovers(&error);
+            return ready(()).boxed();
         }
     }
-    let entries: Vec<String> = fs::read_dir(&parent)
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default();
-    let retired: Vec<String> = entries
+    let retired: Vec<PathBuf> = fs::read_dir(&parent)
         .into_iter()
-        .filter(|entry| entry.starts_with(&prefix))
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|entry| entry.path())
         .collect();
-    for entry in &retired {
-        let path = parent.join(entry);
-        if let Err(error) = remove_path(&path) {
-            eprintln!("{WARN_RUNTIME_TEMP_LEFTOVERS}: {error}");
+    async move {
+        for path in retired {
+            let removed = tokio::task::spawn_blocking(move || remove_path(&path)).await;
+            if let Err(error) = removed.unwrap_or_else(|error| Err(error.to_string())) {
+                warn_runtime_temp_leftovers(&error);
+            }
         }
     }
-    Ok(())
+    .boxed()
 }
 
 fn make_temp_directory(parent: &Path, prefix: &str) -> Result<PathBuf, String> {
@@ -596,9 +598,19 @@ mod tests {
         assert!(db_exists(&profile_str, SESSION_ID));
     }
 
-    // TS: "moves leftovers aside at once and deletes them, plus older retirees, later"
+    fn entries_of(directory: &Path) -> Vec<String> {
+        let mut entries: Vec<String> = fs::read_dir(directory)
+            .expect("readdir")
+            .map(|entry| entry.expect("entry").file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        entries.sort();
+        entries
+    }
+
+    // AntigravitySessionFiles.test.ts:226
     #[tokio::test]
-    async fn retire_moves_leftovers_aside_and_deletes_older() {
+    async fn moves_leftovers_aside_at_once_and_deletes_them_plus_older_retirees_later() {
         let parent = tempfile::tempdir().expect("parent");
         let runtime_temp = parent.path().join("abc123");
         let orphan = runtime_temp.join("run-orphan/_MEI123");
@@ -607,18 +619,35 @@ mod tests {
         fs::create_dir_all(parent.path().join("abc123.old-unfinished/runtime")).expect("old");
         fs::create_dir_all(parent.path().join("other-instance")).expect("other");
 
-        retire_antigravity_runtime_temp_dirs(&runtime_temp.to_string_lossy())
-            .await
-            .expect("retire");
+        let remove_retired =
+            retire_antigravity_runtime_temp_dirs(&runtime_temp.to_string_lossy()).await;
         assert!(!runtime_temp.exists());
-        let retired: Vec<String> = fs::read_dir(parent.path())
-            .expect("readdir")
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with("abc123.old-"))
-            .collect();
-        assert!(retired.is_empty(), "{retired:?}");
-        assert!(parent.path().join("other-instance").exists());
+        let mut retired = entries_of(parent.path());
+        retired.retain(|entry| entry.starts_with("abc123.old-"));
+        assert_eq!(retired.len(), 2, "{retired:?}");
+
+        remove_retired.await;
+        assert_eq!(entries_of(parent.path()), ["other-instance"]);
+    }
+
+    // AntigravitySessionFiles.test.ts:252. Taking every name for the folder it would move to
+    // stands in for the full disk.
+    #[tokio::test]
+    async fn deletes_leftovers_inline_when_they_cannot_be_moved_aside() {
+        let parent = tempfile::tempdir().expect("parent");
+        let runtime_temp = parent.path().join("abc123");
+        fs::create_dir_all(runtime_temp.join("run-orphan")).expect("mkdir");
+        while make_temp_directory(parent.path(), "abc123.old-").is_ok() {}
+
+        let remove_retired =
+            retire_antigravity_runtime_temp_dirs(&runtime_temp.to_string_lossy()).await;
+        assert!(!runtime_temp.exists());
+        for entry in entries_of(parent.path()) {
+            let retired = entries_of(&parent.path().join(&entry));
+            assert!(retired.is_empty(), "{entry}: {retired:?}");
+        }
+        remove_retired.await;
+        assert!(entries_of(parent.path()).is_empty());
     }
 
     #[test]

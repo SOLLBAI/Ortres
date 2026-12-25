@@ -71,14 +71,14 @@ const SUBAGENT_FIELDS: &[&str] = &[
     "promptOmitted",
     "resultOmitted",
 ];
-const CHECKPOINT_ITEM_FIELDS: &[&str] = &[
+pub(crate) const CHECKPOINT_ITEM_FIELDS: &[&str] = &[
     "checkpointId",
     "scopeId",
     "files",
     "filesTotal",
     "filesOmitted",
 ];
-const CHECKPOINT_FIELDS: &[&str] = &["status", "files", "filesTotal", "capturedAt"];
+pub(crate) const CHECKPOINT_FIELDS: &[&str] = &["status", "files", "filesTotal", "capturedAt"];
 const CONTEXT_HANDOFF_FIELDS: &[&str] = &[
     "summaryMessageId",
     "summaryText",
@@ -99,8 +99,8 @@ const PLAN_FIELDS: &[&str] = &[
 ];
 
 /// A projected value and the bytes its `undefined` keys add to its encoded JSON.
-struct Projected {
-    value: Value,
+pub(crate) struct Projected {
+    pub(crate) value: Value,
     undefined_bytes: usize,
 }
 
@@ -211,7 +211,7 @@ fn undefined_key_bytes(key: &str) -> usize {
 }
 
 /// `projectTurnItemForWire(item)`.
-fn project_turn_item(item: &Value) -> Option<Projected> {
+pub(crate) fn project_turn_item(item: &Value) -> Option<Projected> {
     let mut object = item.as_object()?.clone();
     let mut undefined_bytes = 0;
     match object.get("type").and_then(Value::as_str) {
@@ -343,7 +343,7 @@ fn optional_string<'a>(object: &'a Map<String, Value>, key: &str) -> Option<Opti
 
 /// `capCheckpointFiles`: a checkpoint (or checkpoint item) over 200 files keeps the first 200 and
 /// totals of all of them.
-fn cap_checkpoint_files(value: &Value, fields: &[&str]) -> Option<Value> {
+pub(crate) fn cap_checkpoint_files(value: &Value, fields: &[&str]) -> Option<Value> {
     let mut object = value.as_object()?.clone();
     let files = object.get("files")?.as_array()?;
     if files.len() <= MAX_WIRE_CHECKPOINT_FILES || object.contains_key("filesTotal") {
@@ -370,7 +370,7 @@ fn cap_checkpoint_files(value: &Value, fields: &[&str]) -> Option<Value> {
 }
 
 /// `projectContextHandoffForWire`: no history or delivery, and an empty summary.
-fn project_context_handoff(handoff: &Value) -> Option<Value> {
+pub(crate) fn project_context_handoff(handoff: &Value) -> Option<Value> {
     let mut object = handoff.as_object()?.clone();
     object.shift_remove("history");
     object.shift_remove("delivery");
@@ -415,6 +415,19 @@ fn has_dynamic_value(value: Option<&Value>) -> bool {
 
 fn utf16_len(text: &str) -> usize {
     text.chars().map(char::len_utf16).sum()
+}
+
+/// `boundFileChangeForStorage(item)`: bounds stored diffs to the client wire limit, so SQLite and
+/// the heap keep no data a client never sees.
+pub fn bound_file_change_for_storage(mut item: Value) -> Value {
+    if item["type"] == "file_change" {
+        for key in ["diffStr", "oldStr", "newStr"] {
+            if let Some(Value::String(text)) = item.get_mut(key) {
+                *text = truncate_detail(text, MAX_DETAIL_STRING_BYTES);
+            }
+        }
+    }
+    item
 }
 
 /// `truncateDetail(value, maxBytes)`: text over `maxBytes` UTF-8 bytes keeps a prefix that fits

@@ -1114,3 +1114,43 @@ async fn ignores_stale_idle_probes_while_a_steered_compact_is_open() {
         assert_eq!(pi.terminal_status().await, "completed");
     }
 }
+
+// `handleSessionEvent` `compaction_start`: a second start stops the open row.
+#[tokio::test]
+async fn stops_the_open_compaction_row_when_another_starts() {
+    let fake = FakePi::start().await;
+    let (mut pi, _) = open_working_turn(&fake, OpenRuntime::default()).await;
+    start_compaction(&fake, "manual");
+    let first = pi.take_item("compaction").await;
+    // `initialNextItemOrdinal`: a turn numbers its items from its own ordinal.
+    assert_eq!(first["ordinal"], 101);
+    start_compaction(&fake, "manual");
+    let stopped = pi.take_item("compaction").await;
+    assert_eq!(stopped["id"], first["id"]);
+    assert_eq!(stopped["status"], "cancelled");
+    let second = pi.take_item("compaction").await;
+    assert_ne!(second["id"], first["id"]);
+    assert_eq!(second["status"], "running");
+}
+
+// `handleSessionEvent` `compaction_end`: compacting to retry clears the failure that led to it.
+#[tokio::test]
+async fn completes_a_turn_that_compacts_to_retry_a_failed_request() {
+    let fake = FakePi::start().await;
+    let (mut pi, _) = open_working_turn(&fake, OpenRuntime::default()).await;
+    start_retry(&fake, 5, 5, 48_000, "context overflow");
+    pi.take_item("error").await;
+    exhaust_retry(&fake, 5, "context overflow");
+    pi.take_item_with("error", "failed").await;
+    start_compaction(&fake, "overflow");
+    pi.take_item("compaction").await;
+    fake.emit(super::patched(
+        compacted("overflow", 200_000, 3_400),
+        json!({ "willRetry": true }),
+    ));
+    pi.take_item_with("compaction", "completed").await;
+    fake.emit(json!({ "type": "agent_start" }));
+    fake.emit(json!({ "type": "agent_settled" }));
+    let terminal = pi.take_type("turn.terminal").await;
+    assert_eq!(terminal["status"], "completed");
+}

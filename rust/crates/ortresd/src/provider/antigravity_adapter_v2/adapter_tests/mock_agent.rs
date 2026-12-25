@@ -377,6 +377,7 @@ impl AcpRuntime for Agent {
         handle_terminal_wait_for_exit => "terminal_wait_for_exit",
         handle_terminal_kill => "terminal_kill",
         handle_terminal_release => "terminal_release",
+        handle_unknown_ext_request => "unknown_ext_request",
     );
 
     fn handle_mcp_notification(&self, handler: AcpNotificationHandler) -> BoxFuture<'static, ()> {

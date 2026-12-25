@@ -19,15 +19,14 @@ use crate::adapter_event::{
     NodeUpdated, ProviderAdapterV2Event, ProviderThreadUpdated, ProviderTurnUpdated,
     TurnItemUpdated,
 };
-use crate::codex_stderr::strip_vt_control_characters;
 use crate::provider_core::server_id_allocator::derive;
 use crate::provider_failure::{
     ProviderRetryTurnItemInput, RetryTurnItemStatus, make_provider_retry_turn_item,
 };
 use crate::server_adapter_discovery_fork::{non_negative_integer, remember_model_context_window};
 use crate::server_adapter_extension_ui::{
-    ExtensionStatus, MAX_EXTENSION_STATUS_KEY_LENGTH, MAX_EXTENSION_STATUS_TEXT_LENGTH,
-    MAX_EXTENSION_STATUSES, update_extension_statuses,
+    ExtensionStatus, MAX_EXTENSION_STATUS_KEY_LENGTH, MAX_EXTENSION_STATUSES,
+    update_extension_statuses,
 };
 use crate::server_adapter_session_events::pi_message_token_usage;
 use crate::server_adapter_stream::{PiCompactionState, PiCompactionStatus, compaction_title};
@@ -142,18 +141,6 @@ impl PiSession {
         {
             return;
         }
-        let mut event = event.clone();
-        if let Some(text) = event["statusText"].as_str() {
-            let mut units = 0;
-            let head: String = text
-                .chars()
-                .take_while(|character| {
-                    units += character.len_utf16();
-                    units <= MAX_EXTENSION_STATUS_TEXT_LENGTH * 4
-                })
-                .collect();
-            event["statusText"] = json!(strip_vt_control_characters(&head));
-        }
         let changed = {
             let mut state = self.state();
             if state.closed
@@ -174,13 +161,13 @@ impl PiSession {
                     previous, touched, ..
                 }) => {
                     let previous = previous.iter().map(|status| status.key.clone()).collect();
-                    update_extension_statuses(extension_statuses, &previous, touched, &event, false)
+                    update_extension_statuses(extension_statuses, &previous, touched, event, false)
                 }
                 None => update_extension_statuses(
                     extension_statuses,
                     &HashSet::new(),
                     &mut HashSet::new(),
-                    &event,
+                    event,
                     false,
                 ),
             }

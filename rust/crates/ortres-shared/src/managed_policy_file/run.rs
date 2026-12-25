@@ -5,10 +5,9 @@
 //! Declarations: `run`, `decodeJsonExit`, `PolicyRegistryValue`, `setPath`,
 //! `dwordBoolean`, `windowsPolicyDocument`, `decodeForcedExit`,
 //! `withoutProfileKeys`, `unwrapForced`, `readPlatformPolicy`, `readManagedPolicy`.
-//! Part 1 (`mod.rs`, #2114) is not merged on `origin/main` yet (blocker
-//! analysis #3497), so the part-1 types this slice reads (`ManagedPolicyFileError`,
-//! `ManagedPolicyDocument`, `RegistryValue`/`RegistryKey`, policy tables, paths)
-//! are modelled locally below with exact JSON field names.
+//! The registry values, the policy tables and the paths of lines 1–336 are here too; the strict
+//! document schema is in `document.rs`. The Win32 registry reader (`layerWindowsRegistry`) is not
+//! ported: `ReadMachineKeyFn` stands for it.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -18,7 +17,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// `CommandOutput` (`run` return).
+use super::document::decode_managed_policy_document;
+
+/// `CommandOutput` (`run` return). `stdout` is text that [`decode_text`] made from the bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandOutput {
     pub stdout: String,
@@ -97,27 +98,6 @@ impl std::error::Error for ManagedPolicyFileError {}
 
 /// `ManagedPolicyClient` literals (`@ortres/contracts`, line 66).
 pub const MANAGED_POLICY_CLIENTS: [&str; 3] = ["desktop", "local-browser", "remote"];
-
-/// `ManagedPolicyDocument` (fields this part reads/writes; excess keys rejected by callers' schemas).
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct ManagedPolicyDocument {
-    #[serde(rename = "schemaVersion", default)]
-    pub schema_version: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub organization: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub support_url: Option<Value>,
-    #[serde(
-        rename = "supportUrl",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub support_url_camel: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settings: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limits: Option<Value>,
-}
 
 /// `RegistryValue` (part 1, lines 154–157).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -500,31 +480,15 @@ pub fn unwrap_forced(json: &str) -> Value {
     }
 }
 
-/// `decodeDocument`: validates a parsed value against the policy document shape.
+/// `decodeDocument`: a string is read as JSON text.
 pub fn decode_document_value(path: &str, raw: &Value) -> Result<Value, ManagedPolicyFileError> {
-    // The strict schema (`onExcessProperty: "error"`) is enforced by ManagedPolicyDocument
-    // decoding in part 1; here excess keys are only forbidden at the top level for the
-    // known document fields.
-    let known = [
-        "schemaVersion",
-        "organization",
-        "supportUrl",
-        "settings",
-        "limits",
-    ];
-    if let Value::Object(object) = raw {
-        for key in object.keys() {
-            if !known.contains(&key.as_str()) {
-                return Err(ManagedPolicyFileError::new(
-                    path,
-                    format!(
-                        "it is not valid JSON or does not match the policy schema (Expected no excess property at [\"{key}\"])"
-                    ),
-                ));
-            }
-        }
-    }
-    Ok(raw.clone())
+    decode_managed_policy_document(raw).map_err(|issue| {
+        ManagedPolicyFileError::with_cause(
+            path,
+            format!("it is not valid JSON or does not match the policy schema ({issue})"),
+            issue,
+        )
+    })
 }
 
 /// A decoded platform/file policy with its source path.
@@ -540,7 +504,7 @@ pub type ReadMachineKeyFn = Arc<
         + Sync,
 >;
 pub type FileExistsFn = Arc<dyn Fn(&str) -> Result<bool, String> + Send + Sync>;
-pub type ReadFileFn = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+pub type ReadFileFn = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
 
 /// `readPlatformPolicy` dependencies (registry reader + spawner).
 pub struct PlatformPolicyDeps {
@@ -642,8 +606,7 @@ pub async fn read_platform_policy(
                     "its Policy value is not a string (REG_SZ)".to_string(),
                 ));
             };
-            let document =
-                decode_document_value(path, &decode_json_exit(data).unwrap_or(Value::Null))?;
+            let document = decode_document_value(path, &Value::from(data.as_str()))?;
             return Ok(Some(SourcedPolicy {
                 source: path.to_string(),
                 document,
@@ -718,14 +681,14 @@ pub fn read_managed_policy_file(
     let raw = (deps.read_file)(path).map_err(|cause| {
         ManagedPolicyFileError::with_cause(path, "the file cannot be read", cause)
     })?;
-    let parsed = decode_json_exit(&raw).map_err(|cause| {
-        ManagedPolicyFileError::with_cause(
-            path,
-            "it is not valid JSON or does not match the policy schema",
-            cause,
-        )
-    })?;
-    Ok(Some(decode_document_value(path, &parsed)?))
+    let text = Value::from(decode_text(&raw));
+    Ok(Some(decode_document_value(path, &text)?))
+}
+
+/// `new TextDecoder().decode(bytes)`: one byte order mark is dropped, invalid UTF-8 is replaced.
+pub fn decode_text(bytes: &[u8]) -> String {
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    String::from_utf8_lossy(text).into_owned()
 }
 
 /**
@@ -755,6 +718,10 @@ pub async fn read_managed_policy(
         }),
     })
 }
+
+#[cfg(test)]
+#[path = "read_managed_policy_tests.rs"]
+mod read_managed_policy_tests;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

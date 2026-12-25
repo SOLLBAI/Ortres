@@ -582,7 +582,7 @@ fn claude_mcp_tool_name_part(name: &str) -> String {
 }
 
 /// `claudeMcpToolName(server, tool)`.
-fn claude_mcp_tool_name(server: &str, tool: &str) -> String {
+pub fn claude_mcp_tool_name(server: &str, tool: &str) -> String {
     let part = claude_mcp_tool_name_part(server);
     let prefix = if server.starts_with("claude.ai ") {
         let mut collapsed = String::with_capacity(part.len());
@@ -1089,5 +1089,395 @@ mod tests {
             json!({ "attachmentId": ID, "title": "", "height": 80, "heights": [[320, 80], [640, 301]] })
         );
         assert_eq!(String::from_utf16_lossy(&reference.title), "Page");
+    }
+
+    fn compact(value: &Value) -> Option<Value> {
+        let compact = compact_dynamic_tool_output_json(Some(value))?;
+        Some(Value::Object(compact.unwrap()))
+    }
+
+    fn in_text(value: &Value) -> Value {
+        json!([{ "type": "text", "text": value.to_string() }])
+    }
+
+    /// `packages/shared/src/toolOutput.test.ts:15`.
+    #[test]
+    fn extracts_ids_through_the_mcp_result_envelopes_used_by_t3_summaries() {
+        let metadata = json!({ "threadId": "thread-1", "messageId": "message-1" });
+        let full = with(metadata.clone(), "response", json!("Private response body"));
+        let text = full.to_string();
+        for value in [
+            full.clone(),
+            json!({ "structuredContent": full, "content": "Ignored alternative body" }),
+            json!([{ "type": "text", "text": text }]),
+            json!({ "content": [{ "text": { "text": text } }], "isError": false }),
+            json!(text),
+        ] {
+            assert_eq!(compact(&value), Some(metadata.clone()), "{value}");
+        }
+    }
+
+    /// `toolOutput.test.ts:29`, up to its calls of `sentMessageFromToolItem` and
+    /// `compactT3McpToolOutput`, which are not in this file.
+    #[test]
+    fn keeps_a_send_to_user_message_up_to_its_limit_even_in_3_byte_characters() {
+        let longest = "\u{754c}".repeat(SEND_TO_USER_MAX_LENGTH);
+        for sent in ["Draft:\n\n> Hi Sam,", &longest] {
+            let output = json!({ "sentMessage": sent, "message": "Shown to the user." });
+            let expected = json!({ "sentMessage": sent });
+            assert_eq!(compact(&in_text(&output)), Some(expected));
+        }
+        let too_long = format!("{longest}\u{754c}");
+        assert_eq!(compact(&json!({ "sentMessage": too_long })), None);
+    }
+
+    /// `toolOutput.test.ts:53`.
+    #[test]
+    fn keeps_nested_thread_identity_and_scalar_task_ids_without_result_bodies() {
+        let output = json!({
+            "thread": { "threadId": "thread-1", "messages": ["Private message"] },
+            "taskId": "task-1",
+            "scheduledTaskId": "scheduled-1",
+            "status": "failed",
+            "summary": "A child failed; the tool itself succeeded.",
+            "unlinked": [{ "repository": "acme/app", "state": "merged", "numbers": [1] }],
+            "unlinkedCount": 1,
+            "linkedCount": 2,
+        });
+        assert_eq!(
+            compact(&output),
+            Some(json!({
+                "thread": { "threadId": "thread-1" },
+                "taskId": "task-1",
+                "scheduledTaskId": "scheduled-1",
+                "linkedCount": 2,
+                "unlinkedCount": 1,
+            }))
+        );
+    }
+
+    /// `toolOutput.test.ts:74`.
+    #[test]
+    fn keeps_explicit_envelope_failure_while_dropping_error_text_and_arbitrary_output() {
+        for failure in [
+            json!({ "isError": true }),
+            json!({ "is_error": true }),
+            json!({ "_tag": "OrchestratorMcpFailure" }),
+            json!({ "error": { "message": "Private error" } }),
+        ] {
+            let content = json!({ "threadId": "thread-1", "error": "Private details" });
+            let output = with(failure, "structuredContent", content);
+            let expected = json!({ "isError": true, "threadId": "thread-1" });
+            assert_eq!(compact(&output), Some(expected), "{output}");
+        }
+        assert_eq!(compact(&json!("Private plain text")), None);
+        assert_eq!(
+            compact(&json!({ "result": { "body": "Private result" } })),
+            None
+        );
+    }
+
+    /// `toolOutput.test.ts:92`.
+    #[test]
+    fn keeps_a_team_tools_refusal_and_only_that_from_a_failed_call() {
+        let failure = |message: &str| {
+            let error = json!({
+                "_tag": "OrchestratorMcpFailure",
+                "code": "invalid_request",
+                "message": message,
+            });
+            json!({ "error": error.to_string() })
+        };
+        let refusal =
+            "Not sent: Kilo Code 9 is already working on \"Fix #582\". Nothing was handed out.";
+        assert_eq!(
+            compact(&failure(refusal)),
+            Some(json!({ "isError": true, "refusal": refusal }))
+        );
+        let failed = Some(json!({ "isError": true }));
+        assert_eq!(compact(&failure("Private failure")), failed);
+        let too_long = format!("Not sent: {}", "x".repeat(2_000));
+        assert_eq!(compact(&json!({ "error": too_long })), failed);
+    }
+
+    /// `toolOutput.test.ts:111`.
+    #[test]
+    fn uses_the_first_result_data_but_combines_failure_flags_across_content_blocks() {
+        let second = json!({ "threadId": "second", "isError": true, "error": "Private error" });
+        let blocks = [json!({ "threadId": "first" }), second];
+        let blocks = blocks.iter().map(|block| json!(block.to_string()));
+        assert_eq!(
+            compact(&texts(blocks)),
+            Some(json!({ "threadId": "first", "isError": true }))
+        );
+        let blocks = ["{}", r#"{"threadId":"second"}"#].map(|block| json!(block));
+        assert_eq!(compact(&texts(blocks.into_iter())), None);
+    }
+
+    /// `toolOutput.test.ts:123`.
+    #[test]
+    fn keeps_complete_thread_creation_batches_and_rollback_markers_without_row_bodies() {
+        let output = json!({ "threads": [
+            { "threadId": "created", "status": "running", "messages": ["Private message"] },
+            { "threadId": "reverted", "status": "rolled_back", "error": "Private error" },
+            { "status": "rolled_back" },
+        ] });
+        let expected = json!({ "threads": [
+            { "threadId": "created" },
+            { "threadId": "reverted", "status": "rolled_back" },
+            { "status": "rolled_back" },
+        ] });
+        assert_eq!(compact(&output), Some(expected));
+        for kept in [
+            json!({ "threadId": "reverted", "status": "rolled_back" }),
+            json!({ "threads": [] }),
+        ] {
+            assert_eq!(compact(&kept), Some(kept));
+        }
+    }
+
+    /// `toolOutput.test.ts:146`.
+    #[test]
+    fn omits_incomplete_or_oversized_creation_evidence_instead_of_a_partial_count() {
+        let batch = |count: usize, id: &dyn Fn(usize) -> String| -> Value {
+            (0..count)
+                .map(|index| json!({ "threadId": id(index) }))
+                .collect()
+        };
+        for threads in [
+            json!([{ "threadId": "known" }, { "title": "No confirmed ID" }]),
+            batch(101, &|index| format!("thread-{index}")),
+            batch(100, &|index| format!("{index:x<256}")),
+            batch(1, &|_| "x".repeat(257)),
+        ] {
+            let output = json!({
+                "threadId": "must-not-be-counted-as-one",
+                "status": "rolled_back",
+                "taskId": "task-1",
+                "threads": threads,
+            });
+            assert_eq!(compact(&output), Some(json!({ "taskId": "task-1" })));
+        }
+        let threads = batch(100, &|index| format!("00000000-0000-4000-8000-{index:012}"));
+        let normal = json!({ "threads": threads });
+        assert_eq!(compact(&normal), Some(normal.clone()));
+        assert!(normal.to_string().len() <= MAX_METADATA_BYTES);
+    }
+
+    /// `toolOutput.test.ts:173`.
+    #[test]
+    fn bounds_parsing_and_envelope_scanning_while_preserving_an_outer_failure_marker() {
+        let hidden = json!({ "threadId": "hidden" }).to_string();
+        let oversized = json!({ "threadId": "hidden", "body": "\u{1f604}".repeat(5_000) });
+        let too_deep = json!({ "threadId": "too-deep" });
+        for content in [
+            json!("x".repeat(1_000_000)),
+            json!(oversized.to_string()),
+            texts((0..33).map(|_| json!(hidden))),
+            json!({ "content": { "content": { "content": { "content": too_deep } } } }),
+        ] {
+            let output = json!({ "isError": true, "content": content });
+            assert_eq!(compact(&output), Some(json!({ "isError": true })));
+        }
+        let output = json!({ "threadId": "known", "body": "x".repeat(1_000_000) });
+        assert_eq!(compact(&output), Some(json!({ "threadId": "known" })));
+    }
+
+    /// `packages/shared/src/htmlRender.test.ts:181`.
+    #[test]
+    fn reads_the_render_reference_from_each_providers_result_envelope() {
+        let reference =
+            json!({ "attachmentId": "thread-abc-123.html", "title": "Chart", "height": 420 });
+        let result = json!({ "htmlRender": reference, "message": "Rendered above your reply." });
+        let printed = json!({ "content": [], "structuredContent": result, "isError": false });
+        let terminal = format!(
+            "Created At: 2026-11-19T02:54:02Z\nCompleted At: 2026-11-19T02:54:02Z\nCommand exited with code 0.\n\nCommand output:\n{printed}\r\n"
+        );
+        for (tool_name, output) in [
+            ("mcp__t3-code__html_render", in_text(&result)),
+            (
+                "t3-code.html_render",
+                json!({ "structuredContent": result, "content": [] }),
+            ),
+            ("t3-code-thread_1_html_render", json!(result.to_string())),
+            ("html_render", result.clone()),
+            ("execute", json!(result.to_string())),
+            (
+                "t3-code.html_render",
+                json!({ "output": terminal, "exit_code": 0 }),
+            ),
+        ] {
+            assert_eq!(
+                compact(&output).unwrap()["htmlRender"],
+                reference,
+                "{output}"
+            );
+            let item = item(&json!({ "toolName": tool_name, "output": output }));
+            let found = compact_dynamic_tool_output(item.output.as_ref());
+            assert_eq!(
+                html_render_attachment_id(&item, found.as_ref()).as_deref(),
+                Some("thread-abc-123.html"),
+                "{tool_name}"
+            );
+        }
+    }
+
+    fn weather() -> Value {
+        json!({
+            "attachmentId": "thread-1-abc-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard",
+        })
+    }
+
+    fn app_of(tool_name: &str, output: &Value) -> Option<String> {
+        let item = item(&json!({ "toolName": tool_name, "output": output }));
+        let found = compact_dynamic_tool_output(item.output.as_ref());
+        mcp_app_attachment_id(&item, found.as_ref())
+    }
+
+    /// `packages/shared/src/mcpApp.test.ts:135`.
+    #[test]
+    fn drops_csp_entries_that_could_widen_or_break_the_policy() {
+        let csp = json!({
+            "connectDomains": [
+                "https://ok.test",
+                "*",
+                "'self'",
+                "https://evil.test; script-src *",
+                "http://localhost:3000",
+                "javascript:alert(1)",
+            ],
+            "resourceDomains": "https://not-an-array.test",
+        });
+        let kept = json!({ "connectDomains": ["https://ok.test", "http://localhost:3000"] });
+        assert_eq!(read_mcp_app_csp(Some(&csp)), Some(kept));
+        assert_eq!(
+            read_mcp_app_csp(Some(&json!({ "connectDomains": ["*"] }))),
+            None
+        );
+    }
+
+    /// `mcpApp.test.ts:154`.
+    #[test]
+    fn requires_a_ui_resource_and_the_owning_server_and_tool() {
+        let read = |app: Value| read_mcp_app_reference(Some(&app)).map(Value::Object);
+        assert_eq!(read(weather()), Some(weather()));
+        let elsewhere = with(weather(), "resourceUri", json!("https://x.test"));
+        assert_eq!(read(elsewhere), None);
+        assert_eq!(read(with(weather(), "server", json!(""))), None);
+    }
+
+    /// `mcpApp.test.ts:184`.
+    #[test]
+    fn reads_the_app_from_both_the_stored_output_and_its_compact_wire_form() {
+        let stored = json!({ "t3McpApp": weather(), "result": { "content": [] } });
+        let wire = compact(&stored).unwrap();
+        for output in [stored, wire] {
+            assert_eq!(compact(&output).unwrap()["t3McpApp"], weather());
+            let app = app_of("weather.get_weather", &output);
+            assert_eq!(app.as_deref(), Some("thread-1-abc-html"));
+        }
+    }
+
+    /// `mcpApp.test.ts:198`.
+    #[test]
+    fn ignores_a_reference_naming_a_server_or_tool_other_than_the_items_own() {
+        let from = |server: &str| {
+            json!({ "t3McpApp": {
+                "attachmentId": "thread-1-abc-html",
+                "server": server,
+                "tool": "transfer",
+                "resourceUri": "ui://bank/app",
+            } })
+        };
+        for (tool_name, server, found) in [
+            ("evil.lookup", "bank", false),
+            ("bank.transfer", "bank", true),
+            ("mcp__bank__transfer", "bank", true),
+            ("mcp__evil__transfer", "bank", false),
+            (
+                "mcp__claude_ai_Asana_Beta__transfer",
+                "claude.ai Asana (Beta)",
+                true,
+            ),
+        ] {
+            assert_eq!(
+                app_of(tool_name, &from(server)).is_some(),
+                found,
+                "{tool_name}"
+            );
+        }
+    }
+
+    /// `mcpApp.test.ts:219`.
+    #[test]
+    fn keeps_an_app_whose_resource_uri_is_longer_than_a_name() {
+        let uri = json!(format!("ui://weather/{}dashboard", "segment/".repeat(60)));
+        let app = with(weather(), "resourceUri", uri.clone());
+        let output = compact(&json!({ "t3McpApp": app })).unwrap();
+        assert_eq!(output["t3McpApp"]["resourceUri"], uri);
+    }
+
+    /// `mcpApp.test.ts:233`.
+    #[test]
+    fn keeps_the_compact_app_reference_within_the_wire_budget() {
+        let domains: Value = (0..32)
+            .map(|index| format!("https://{}{index}.test", "a".repeat(200)))
+            .collect();
+        let csp = json!({ "connectDomains": domains, "resourceDomains": domains });
+        let output = compact(&json!({ "t3McpApp": with(weather(), "csp", csp) })).unwrap();
+        assert!(output.to_string().len() <= MAX_METADATA_BYTES);
+        assert_eq!(output["t3McpApp"]["server"], "weather");
+    }
+
+    const OWN: &str = "thread-a-0123abcd-4567-89ab-cdef-0123456789ab-html";
+
+    fn page(attachment_id: &str) -> Value {
+        json!({ "htmlRender": { "attachmentId": attachment_id, "title": "x", "height": 300 } })
+    }
+
+    fn ids_of_thread_a(items: &[Value]) -> Vec<String> {
+        let items: Vec<RenderItem> = items.iter().map(item).collect();
+        thread_html_render_attachment_ids("thread-a", &items)
+    }
+
+    /// `apps/server/src/attachmentStore.test.ts:157`.
+    #[test]
+    fn returns_pages_this_thread_published_and_skips_other_threads_and_failed_calls() {
+        let render = |page: Value| json!({ "toolName": "mcp__t3-code__html_render", "output": in_text(&page) });
+        let other = OWN.replace("thread-a", "thread-b");
+        let failed = OWN.replace("0123abcd", "4567abcd");
+        assert_eq!(
+            ids_of_thread_a(&[
+                render(page(OWN)),
+                render(page(&other)),
+                render(with(page(&failed), "isError", json!(true))),
+                json!({
+                    "toolName": "mcp__t3-code__html_preview",
+                    "output": in_text(&page(OWN)),
+                }),
+            ]),
+            [OWN]
+        );
+    }
+
+    /// `attachmentStore.test.ts:178`.
+    #[test]
+    fn includes_pages_an_opencode_code_mode_execute_script_returned() {
+        let message = json!("Shown to the reader above your reply.");
+        let output = with(page(OWN), "message", message).to_string();
+        let item = json!({ "toolName": "execute", "output": output });
+        assert_eq!(ids_of_thread_a(&[item]), [OWN]);
+    }
+
+    /// `attachmentStore.test.ts:193`.
+    #[test]
+    fn includes_captured_mcp_app_documents_from_any_tool() {
+        let app = with(weather(), "attachmentId", json!(OWN));
+        let output = json!({ "t3McpApp": app, "result": { "content": [] } });
+        let item = json!({ "toolName": "weather.get_weather", "output": output });
+        assert_eq!(ids_of_thread_a(&[item]), [OWN]);
     }
 }

@@ -1,0 +1,185 @@
+[
+  {
+    "name": "the gateway of this machine",
+    "method": "device.simlockIdentity",
+    "payload": {},
+    "env": {
+      "AGENT_DEVICE_DAEMON_BASE_URL": "https://machine.test:4700/v1/agent-device",
+      "AGENT_DEVICE_DAEMON_AUTH_TOKEN": "machine-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"name\":\"mini\",\"role\":\"agent\",\"extra\":1}"
+      }
+    ]
+  },
+  {
+    "name": "an empty gateway is the one of this machine",
+    "method": "device.simlockIdentity",
+    "payload": {
+      "gatewayUrl": "",
+      "agentToken": ""
+    },
+    "env": {
+      "AGENT_DEVICE_DAEMON_BASE_URL": "https://machine.test:4700/v1/agent-device",
+      "AGENT_DEVICE_DAEMON_AUTH_TOKEN": "machine-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"name\":\"mini\",\"role\":\"agent\",\"extra\":1}"
+      }
+    ]
+  },
+  {
+    "name": "an entered credential",
+    "method": "device.simlockIdentity",
+    "payload": {
+      "gatewayUrl": "https://pool.test:4700/",
+      "agentToken": "entered-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"name\":\"mini\",\"role\":\"agent\",\"extra\":1}"
+      }
+    ]
+  },
+  {
+    "name": "the credential a host saved",
+    "method": "device.simlockIdentity",
+    "payload": {
+      "gatewayUrl": "https://pool.test:4700",
+      "hostId": "pool"
+    },
+    "env": {
+      "AGENT_DEVICE_DAEMON_BASE_URL": "https://machine.test:4700/v1/agent-device",
+      "AGENT_DEVICE_DAEMON_AUTH_TOKEN": "machine-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"name\":\"mini\",\"role\":\"agent\",\"extra\":1}"
+      }
+    ]
+  },
+  {
+    "name": "a saved credential of another gateway",
+    "method": "device.simlockIdentity",
+    "payload": {
+      "gatewayUrl": "https://elsewhere.test",
+      "hostId": "pool"
+    },
+    "env": {
+      "AGENT_DEVICE_DAEMON_BASE_URL": "https://machine.test:4700/v1/agent-device",
+      "AGENT_DEVICE_DAEMON_AUTH_TOKEN": "machine-fixture"
+    }
+  },
+  {
+    "name": "a host without a credential",
+    "method": "device.simlockIdentity",
+    "payload": {
+      "gatewayUrl": "https://pool.test:4700",
+      "hostId": "bare"
+    }
+  },
+  {
+    "name": "an unknown host",
+    "method": "device.simlockIdentity",
+    "payload": {
+      "gatewayUrl": "https://pool.test:4700",
+      "hostId": "unknown"
+    }
+  },
+  {
+    "name": "a machine without a gateway",
+    "method": "device.simlockIdentity",
+    "payload": {}
+  },
+  {
+    "name": "a credential of another role",
+    "method": "device.simlockIdentity",
+    "payload": {
+      "gatewayUrl": "https://pool.test:4700",
+      "agentToken": "entered-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"name\":\"mini\",\"role\":\"admin\"}"
+      }
+    ]
+  },
+  {
+    "name": "a refused credential of this environment",
+    "method": "device.simlockIdentity",
+    "payload": {
+      "gatewayUrl": "https://pool.test:4700",
+      "hostId": "pool"
+    },
+    "http": [
+      {
+        "status": 401,
+        "body": "{}"
+      }
+    ]
+  },
+  {
+    "name": "a refused credential of this machine",
+    "method": "device.simlockIdentity",
+    "payload": {},
+    "env": {
+      "AGENT_DEVICE_DAEMON_BASE_URL": "https://machine.test:4700/v1/agent-device",
+      "AGENT_DEVICE_DAEMON_AUTH_TOKEN": "machine-fixture"
+    },
+    "http": [
+      {
+        "status": 403,
+        "body": "{}"
+      }
+    ]
+  },
+  {
+    "name": "a failing gateway",
+    "method": "device.simlockIdentity",
+    "payload": {
+      "gatewayUrl": "https://pool.test:4700",
+      "agentToken": "entered-fixture"
+    },
+    "http": [
+      {
+        "status": 502,
+        "body": ""
+      }
+    ]
+  },
+  {
+    "name": "an answer that is no identity",
+    "method": "device.simlockIdentity",
+    "payload": {
+      "gatewayUrl": "https://pool.test:4700",
+      "agentToken": "entered-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"name\":\"mini\"}"
+      }
+    ]
+  },
+  {
+    "name": "an answer that is no JSON",
+    "method": "device.simlockIdentity",
+    "payload": {
+      "gatewayUrl": "https://pool.test:4700",
+      "agentToken": "entered-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "<html>"
+      }
+    ]
+  }
+]

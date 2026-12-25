@@ -1,0 +1,163 @@
+[
+  {
+    "name": "an entered credential",
+    "method": "device.easAccount",
+    "payload": {
+      "accessToken": "entered-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"data\": {\"meActor\": {\"__typename\": \"User\", \"username\": \"mini\", \"accounts\": [{\"name\": \"mini\", \"appsPaginated\": {\"edges\": [{\"node\": {\"id\": \"app-1\", \"fullName\": \"@mini/one\"}}, {\"node\": {\"id\": \"app-2\", \"fullName\": \"@mini/two\"}}]}}, {\"name\": \"team\", \"appsPaginated\": {\"edges\": []}}]}}}"
+      }
+    ]
+  },
+  {
+    "name": "the credential a host saved",
+    "method": "device.easAccount",
+    "payload": {
+      "hostId": "expo"
+    },
+    "env": {
+      "EXPO_TOKEN": "env-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"data\": {\"meActor\": {\"__typename\": \"Robot\", \"firstName\": \"Builder\", \"accounts\": []}}}"
+      }
+    ]
+  },
+  {
+    "name": "a host without a credential falls back to the environment",
+    "method": "device.easAccount",
+    "payload": {
+      "hostId": "bare"
+    },
+    "env": {
+      "EXPO_TOKEN": "env-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"data\": {\"meActor\": {\"__typename\": \"User\", \"username\": \"mini\", \"accounts\": [{\"name\": \"mini\", \"appsPaginated\": {\"edges\": [{\"node\": {\"id\": \"app-1\", \"fullName\": \"@mini/one\"}}, {\"node\": {\"id\": \"app-2\", \"fullName\": \"@mini/two\"}}]}}, {\"name\": \"team\", \"appsPaginated\": {\"edges\": []}}]}}}"
+      }
+    ]
+  },
+  {
+    "name": "an empty entered credential ignores the saved one",
+    "method": "device.easAccount",
+    "payload": {
+      "hostId": "expo",
+      "accessToken": ""
+    },
+    "env": {
+      "EXPO_TOKEN": "env-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"data\": {\"meActor\": {\"__typename\": \"User\", \"username\": \"mini\", \"accounts\": [{\"name\": \"mini\", \"appsPaginated\": {\"edges\": [{\"node\": {\"id\": \"app-1\", \"fullName\": \"@mini/one\"}}, {\"node\": {\"id\": \"app-2\", \"fullName\": \"@mini/two\"}}]}}, {\"name\": \"team\", \"appsPaginated\": {\"edges\": []}}]}}}"
+      }
+    ]
+  },
+  {
+    "name": "the eas login of the server",
+    "method": "device.easAccount",
+    "payload": {
+      "hostId": "unknown"
+    },
+    "home": {
+      ".expo/state.json": "{\"auth\": {\"sessionSecret\": \"login-fixture\", \"userId\": \"u\", \"username\": \"mini\", \"currentConnection\": \"Username-Password-Authentication\"}}"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"data\": {\"meActor\": {\"__typename\": \"User\", \"username\": \"mini\", \"accounts\": [{\"name\": \"mini\", \"appsPaginated\": {\"edges\": [{\"node\": {\"id\": \"app-1\", \"fullName\": \"@mini/one\"}}, {\"node\": {\"id\": \"app-2\", \"fullName\": \"@mini/two\"}}]}}, {\"name\": \"team\", \"appsPaginated\": {\"edges\": []}}]}}}"
+      }
+    ]
+  },
+  {
+    "name": "no credential",
+    "method": "device.easAccount",
+    "payload": {}
+  },
+  {
+    "name": "a credential Expo rejects",
+    "method": "device.easAccount",
+    "payload": {
+      "accessToken": "entered-fixture"
+    },
+    "http": [
+      {
+        "status": 401,
+        "body": "{\"private\":\"detail\"}"
+      }
+    ]
+  },
+  {
+    "name": "a credential Expo forbids",
+    "method": "device.easAccount",
+    "payload": {
+      "accessToken": "entered-fixture"
+    },
+    "http": [
+      {
+        "status": 403,
+        "body": ""
+      }
+    ]
+  },
+  {
+    "name": "a refused check",
+    "method": "device.easAccount",
+    "payload": {
+      "accessToken": "entered-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"errors\": [{\"message\": \"private detail\"}]}"
+      }
+    ]
+  },
+  {
+    "name": "a failing server",
+    "method": "device.easAccount",
+    "payload": {
+      "accessToken": "entered-fixture"
+    },
+    "http": [
+      {
+        "status": 500,
+        "body": "private detail"
+      }
+    ]
+  },
+  {
+    "name": "an unreadable answer",
+    "method": "device.easAccount",
+    "payload": {
+      "accessToken": "entered-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "<html>"
+      }
+    ]
+  },
+  {
+    "name": "nobody signed in",
+    "method": "device.easAccount",
+    "payload": {
+      "accessToken": "entered-fixture"
+    },
+    "http": [
+      {
+        "status": 200,
+        "body": "{\"data\": {\"meActor\": null}}"
+      }
+    ]
+  }
+]

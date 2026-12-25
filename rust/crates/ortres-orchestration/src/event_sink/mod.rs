@@ -1,9 +1,14 @@
 #![allow(dead_code)]
 
 //! `apps/server/src/orchestration-v2/EventSink.ts`: errors and the provider batch's state here, the
-//! writes in [`write_effect`], and their transactions and SQL in [`sql_context`].
+//! writes in [`write_effect`], their transactions and SQL in [`sql_context`], the service's methods in
+//! [`service`] and its live events in [`stream`].
 
+pub mod service;
 pub mod sql_context;
+pub mod stream;
+#[cfg(test)]
+mod test_fixture;
 pub mod write_effect;
 
 use ortres_store::projection_apply::ProviderBatchProjection;
@@ -115,15 +120,6 @@ pub fn projected_thread_ids(events: &[Value]) -> Vec<String> {
     }
     ids
 }
-
-/// `EventSinkV2` Context.Service marker.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct EventSinkV2;
-
-/// The service surface in `EventSinkV2Shape`. It is declared here as a trait so later parts can
-/// implement it once the missing contract/projection types and Effect streams exist; the full
-/// method signatures are NOT DONE in this part (see report).
-pub trait EventSinkV2Shape: Send + Sync {}
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]

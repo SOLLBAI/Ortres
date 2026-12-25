@@ -2,7 +2,7 @@
 #![allow(clippy::result_large_err)]
 
 //! Port of `apps/server/src/provider/Drivers/ClaudeDriver.ts`. Its `usage` reader is
-//! `claudeUsage.ts`, ported as `usage_claude` and the usage service's Claude directories.
+//! `claudeUsage.ts`: the format and the directories are `usage_transcript`'s.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -89,6 +89,7 @@ use crate::text_generation::claude_text_generation::{
     ClaudeModelCatalogSource, ClaudeTextGenerationSettings, CliTextGenerationServices,
     RouteClaudeModelCatalog, make_claude_text_generation,
 };
+use crate::usage_transcript::{CLAUDE_FORMAT, StatelessFormat, claude_usage_directories};
 
 pub const DRIVER_KIND: &str = "claudeAgent";
 const CAPABILITIES_PROBE_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
@@ -318,6 +319,15 @@ struct CachedProbe {
     expires: Arc<Mutex<Option<Instant>>>,
 }
 
+/// `Effect.ensuring(modelRoutes.settle)`: waiting turns are released however the work ends.
+struct SettleOnDrop<'a>(&'a ClaudeCodeModelRoutes);
+
+impl Drop for SettleOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.settle();
+    }
+}
+
 /// The one-entry capabilities cache with the last good account behind it.
 struct Capabilities {
     host: Arc<ClaudeProbeHost>,
@@ -348,6 +358,7 @@ impl Capabilities {
 
     /// The capabilities and whether they are fresh, not the fallback.
     async fn probe(&self) -> Result<(ClaudeCapabilitiesProbe, bool), ClaudeCapabilitiesProbeError> {
+        let settle = SettleOnDrop(&self.routes);
         let connect = Arc::clone(&self.connect);
         let probed = probe_claude_capabilities(
             &self.host,
@@ -371,7 +382,7 @@ impl Capabilities {
             }
             Err(error) => Err(error),
         };
-        self.routes.settle();
+        drop(settle);
         match probed {
             Ok(capabilities) => Ok((capabilities, true)),
             Err(error) => {
@@ -565,10 +576,12 @@ pub async fn create_claude_provider_instance(
     };
     let route_model_catalog: RouteClaudeModelCatalog = {
         let routes = Arc::clone(&routes);
-        Arc::new(move |catalog, cwd| {
+        Arc::new(move |catalog, cwd, launch_settings| {
             let routes = Arc::clone(&routes);
             async move {
-                let routed = routes.route(Arc::new(catalog), Some(&cwd), None).await;
+                let routed = routes
+                    .route(Arc::new(catalog), cwd.as_deref(), launch_settings.as_ref())
+                    .await;
                 Arc::unwrap_or_clone(routed)
             }
             .boxed()
@@ -651,6 +664,8 @@ pub async fn create_claude_provider_instance(
             let (routes, names) = (Arc::clone(&routes), Arc::clone(&names));
             let config_dir = config_dir.clone();
             async move {
+                // Disabled and failed version checks never reach the probe.
+                let _settle = SettleOnDrop(&routes);
                 (env.refresh_model_catalog)();
                 let catalog = resolve_claude_model_catalog((env.current_model_catalog)().as_ref());
                 let resolve_capabilities = {
@@ -693,8 +708,6 @@ pub async fn create_claude_provider_instance(
                 {
                     cache.invalidate();
                 }
-                // Disabled and failed version checks never reach the probe.
-                routes.settle();
                 provider
             }
             .boxed()
@@ -976,6 +989,25 @@ async fn make_snapshot(
         })
 }
 
+/// Takes the instance's `homePath`, `CLAUDE_CONFIG_DIR` and the home directory.
+type UsageDirectories = fn(Option<&str>, Option<&str>, &str) -> Option<Vec<String>>;
+
+/// `ProviderUsageReader<ClaudeSettings, Path.Path>`.
+pub struct ClaudeUsageReader {
+    pub kind: &'static str,
+    pub provider: &'static str,
+    pub format: &'static StatelessFormat,
+    pub directories: UsageDirectories,
+}
+
+/// `claudeUsageReader`.
+pub const CLAUDE_USAGE_READER: ClaudeUsageReader = ClaudeUsageReader {
+    kind: "transcripts",
+    provider: "claude",
+    format: &CLAUDE_FORMAT,
+    directories: claude_usage_directories,
+};
+
 /// `ClaudeDriver`.
 pub fn claude_driver(env: ClaudeDriverEnv) -> ProviderDriver<ClaudeDriverSettings> {
     ProviderDriver::new(
@@ -991,7 +1023,7 @@ pub fn claude_driver(env: ClaudeDriverEnv) -> ProviderDriver<ClaudeDriverSetting
             let env = env.clone();
             async move { Ok(create_claude_provider_instance(input, env).await?.instance) }.boxed()
         }),
-        None,
+        Some(Box::new(CLAUDE_USAGE_READER)),
     )
 }
 

@@ -819,6 +819,10 @@ impl AcpRuntime for RecordingRuntime {
         lock(&self.notification_handlers).insert("handle_session_update", handler);
         Box::pin(ready(()))
     }
+    fn handle_unknown_ext_request(&self, handler: AcpRequestHandler) -> BoxFuture<'static, ()> {
+        lock(&self.request_handlers).insert("handle_unknown_ext_request", handler);
+        Box::pin(ready(()))
+    }
     fn handle_ext_request(
         &self,
         method: &str,

@@ -218,6 +218,7 @@ impl AcpRuntime for AntigravityRuntime {
         AcpRequestHandler handle_terminal_wait_for_exit,
         AcpRequestHandler handle_terminal_kill,
         AcpRequestHandler handle_terminal_release,
+        AcpRequestHandler handle_unknown_ext_request,
     );
 
     fn handle_ext_request(

@@ -1,25 +1,20 @@
 #![allow(dead_code)]
 
-//! Shared types and helpers for the Simlock device host, ported from
-//! `apps/server/src/device/SimlockDeviceHost.ts` lines 1-457 (X74, part 1
-//! of the split).
-//!
-//! Contract types `SimlockDeviceHostConfig`, `DevicePlatformAvailability`,
-//! and `DeviceHostSummary` are not generated into `ortres-types`, so this
-//! part does not redefine them (see QUESTIONS in the PR): config inputs are
-//! passed as the existing `SettingsSecretValue` + gateway strings/JSON
-//! values, and `status` below returns the same JSON-record shape the TS
-//! builds for a platform availability. The host `make`/`openLease` logic
-//! at line 205+ is later parts (#2373); nothing here stubs it. No
-//! `open_lease` mod line exists until that file lands.
+//! Port of `apps/server/src/device/SimlockDeviceHost.ts` lines 1–204: what the host and the
+//! settings check share. The host itself is in [`open_lease`].
 
 use std::collections::HashMap;
 use std::time::Duration;
 
+use indexmap::IndexMap;
 use reqwest::Url;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 pub mod open_lease;
+
+use crate::device::device_hub_operations::HttpClientRequest;
+use crate::device::local_device_host::scope::{DeviceClock, HttpClientFn};
 
 use crate::settings_secret_value::{
     SecretResolver, SettingsSecretUnresolvedError, SettingsSecretValue, require_settings_secret,
@@ -52,15 +47,22 @@ pub struct Catalog {
 pub struct CatalogPlatform {
     pub platform: String,
     #[serde(rename = "modelRuntimes")]
-    pub model_runtimes: HashMap<String, Vec<String>>,
-    #[serde(rename = "modelClasses", default)]
+    pub model_runtimes: IndexMap<String, Vec<String>>,
+    #[serde(rename = "modelClasses", default, deserialize_with = "present")]
     pub model_classes: Option<HashMap<String, String>>,
-    #[serde(rename = "modelWorkers", default)]
+    #[serde(rename = "modelWorkers", default, deserialize_with = "present")]
     pub model_workers: Option<HashMap<String, Vec<String>>>,
 }
 
+/// `Schema.optional`: the key may be missing, but not null.
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    value: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(value).map(Some)
+}
+
 /// `decodeCatalog`: `Effect` decode, `None` on shape failure via `Err`.
-pub fn decode_catalog(value: &serde_json::Value) -> Result<Catalog, String> {
+pub fn decode_catalog(value: &Value) -> Result<Catalog, String> {
     serde_json::from_value(value.clone()).map_err(|e| e.to_string())
 }
 
@@ -84,17 +86,17 @@ pub struct CliFailure {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct CliFailureError {
     pub message: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub hint: Option<String>,
-    #[serde(rename = "logPath", default)]
+    #[serde(rename = "logPath", default, deserialize_with = "present")]
     pub log_path: Option<String>,
     /// An open bag; `line` holds the daemon's raw response when agent-device could not parse it.
     #[serde(default)]
-    pub details: Option<serde_json::Value>,
+    pub details: Option<Value>,
 }
 
 /// `responseLine` (lines 74-80): an object with a string `line`.
-pub fn response_line(details: Option<&serde_json::Value>) -> Option<&str> {
+pub fn response_line(details: Option<&Value>) -> Option<&str> {
     let details = details?;
     if details.is_object()
         && details
@@ -121,13 +123,13 @@ pub fn describe_cli_failure(failure: &CliFailure) -> String {
     if let Some(hint) = &error.hint {
         parts.push(hint.clone());
     }
-    if let Some(line) = line {
+    if let Some(line) = line.filter(|line| !line.is_empty()) {
         parts.push(format!(
             "The daemon answered: {}",
             ortres_shared::string::truncate(line, 300)
         ));
     }
-    if let Some(log_path) = &error.log_path {
+    if let Some(log_path) = error.log_path.as_ref().filter(|path| !path.is_empty()) {
         parts.push(format!("Log: {log_path}"));
     }
     parts.join(" ")
@@ -305,33 +307,72 @@ pub fn describe_gateway_failure(
     }
 }
 
-/// `status` — one platform-availability record as a JSON value, mirroring
-/// the TS `{ platform, available, reason? }` objects built at lines 370-390.
-/// The contract type `DevicePlatformAvailability` is not generated into
-/// `ortres-types`, so this part does not redefine it; callers that need the
-/// typed record should use the generated contract type once it lands (see
-/// QUESTIONS in the PR). `reason: None` omits the key, matching TS objects
-/// built without a `reason` field.
-pub fn status(platform: &str, available: bool, reason: Option<&str>) -> serde_json::Value {
-    let mut record = serde_json::Map::new();
-    record.insert(
-        "platform".to_owned(),
-        serde_json::Value::String(platform.to_owned()),
-    );
-    record.insert("available".to_owned(), serde_json::Value::Bool(available));
-    if let Some(reason) = reason {
-        record.insert(
-            "reason".to_owned(),
-            serde_json::Value::String(reason.to_owned()),
-        );
+/// `Effect.timeout(REQUEST_TIMEOUT)` over a request that needs a 2xx answer, read as JSON.
+pub async fn gateway_request(
+    http: &HttpClientFn,
+    clock: &dyn DeviceClock,
+    request: HttpClientRequest,
+) -> Result<Value, GatewayFailureCause> {
+    let answer = tokio::select! {
+        biased;
+        answer = http(request) => answer,
+        () = clock.sleep(REQUEST_TIMEOUT) => return Err(GatewayFailureCause::Timeout),
+    };
+    let response = answer.map_err(|_| GatewayFailureCause::Transport)?;
+    if !(200..300).contains(&response.status) {
+        return Err(GatewayFailureCause::StatusCode(response.status));
     }
-    serde_json::Value::Object(record)
+    if response.body.is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_slice(&response.body).map_err(|_| GatewayFailureCause::Other)
+}
+
+/// What `decodeIdentity` reads.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SimlockIdentity {
+    pub name: String,
+    pub role: String,
+}
+
+/// `simlockIdentity`: who the gateway says a token is, via `GET /v1/identity`.
+pub async fn simlock_identity(
+    http: &HttpClientFn,
+    clock: &dyn DeviceClock,
+    gateway_url: &str,
+    agent_token: &str,
+) -> Result<SimlockIdentity, GatewayFailureCause> {
+    let gateway = gateway_url.strip_suffix('/').unwrap_or(gateway_url);
+    let request = HttpClientRequest {
+        method: "GET".to_owned(),
+        url: format!("{gateway}/v1/identity"),
+        body: None,
+        bearer_token: Some(agent_token.to_owned()),
+    };
+    let identity = gateway_request(http, clock, request).await?;
+    serde_json::from_value(identity).map_err(|_| GatewayFailureCause::Other)
+}
+
+/// One `DevicePlatformAvailability`; no `reason` leaves its key out.
+pub fn status(platform: &str, available: bool, reason: Option<&str>) -> Value {
+    let mut record = serde_json::Map::new();
+    record.insert("platform".to_owned(), Value::String(platform.to_owned()));
+    record.insert("available".to_owned(), Value::Bool(available));
+    if let Some(reason) = reason {
+        record.insert("reason".to_owned(), Value::String(reason.to_owned()));
+    }
+    Value::Object(record)
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
+    use crate::device::device_hub_operations::HttpClientResponse;
+    use crate::device::local_device_host::scope::SystemClock;
+    use futures::future::BoxFuture;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -439,6 +480,95 @@ mod tests {
             },
         };
         assert!(describe_cli_failure(&failure).contains("..."));
+    }
+
+    #[test]
+    fn empty_parts_are_left_out_and_null_ones_are_no_failure_report() {
+        let raw = r#"{"error":{"message":"m","logPath":"","details":{"line":""}}}"#;
+        assert_eq!(describe_cli_failure(&decode_cli_failure(raw).unwrap()), "m");
+        assert!(decode_cli_failure(r#"{"error":{"message":"m","hint":null}}"#).is_none());
+        let null_classes = json!({
+            "platforms": [{ "platform": "ios", "modelRuntimes": {}, "modelClasses": null }],
+        });
+        assert!(decode_catalog(&null_classes).is_err());
+    }
+
+    fn answering(
+        status: u16,
+        body: &'static str,
+    ) -> (HttpClientFn, Arc<Mutex<Vec<HttpClientRequest>>>) {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&requests);
+        let http: HttpClientFn = Arc::new(move |request| {
+            seen.lock().unwrap().push(request);
+            Box::pin(async move {
+                Ok(HttpClientResponse {
+                    status,
+                    body: body.as_bytes().to_vec(),
+                })
+            })
+        });
+        (http, requests)
+    }
+
+    #[tokio::test]
+    async fn identity_names_the_token_or_says_what_went_wrong() {
+        let (http, requests) = answering(200, r#"{"name":"mini","role":"agent"}"#);
+        let identity = simlock_identity(&http, &SystemClock, "https://gw/", "token")
+            .await
+            .unwrap();
+        assert_eq!(
+            (identity.name.as_str(), identity.role.as_str()),
+            ("mini", "agent")
+        );
+        assert_eq!(
+            requests.lock().unwrap()[0],
+            HttpClientRequest {
+                method: "GET".to_owned(),
+                url: "https://gw/v1/identity".to_owned(),
+                body: None,
+                bearer_token: Some("token".to_owned()),
+            }
+        );
+        for (status, body, cause) in [
+            (401, "{}", GatewayFailureCause::StatusCode(401)),
+            (200, "<html>", GatewayFailureCause::Other),
+            (200, "{}", GatewayFailureCause::Other),
+        ] {
+            let (http, _) = answering(status, body);
+            assert_eq!(
+                simlock_identity(&http, &SystemClock, "https://gw", "t").await,
+                Err(cause)
+            );
+        }
+        let http: HttpClientFn = Arc::new(|_| {
+            Box::pin(async {
+                Err(Arc::new(std::io::Error::other("refused"))
+                    as Arc<dyn std::error::Error + Send + Sync>)
+            })
+        });
+        let refused = simlock_identity(&http, &SystemClock, "https://gw", "t").await;
+        assert_eq!(refused, Err(GatewayFailureCause::Transport));
+    }
+
+    struct ElapsedClock;
+
+    impl DeviceClock for ElapsedClock {
+        fn now_ms(&self) -> i64 {
+            0
+        }
+
+        fn sleep(&self, duration: Duration) -> BoxFuture<'static, ()> {
+            assert_eq!(duration, REQUEST_TIMEOUT);
+            Box::pin(async {})
+        }
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_never_answers_times_out() {
+        let http: HttpClientFn = Arc::new(|_| Box::pin(std::future::pending()));
+        let answer = simlock_identity(&http, &ElapsedClock, "https://gw", "t").await;
+        assert_eq!(answer, Err(GatewayFailureCause::Timeout));
     }
 
     #[test]

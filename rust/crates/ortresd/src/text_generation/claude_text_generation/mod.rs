@@ -342,9 +342,17 @@ pub struct ClaudeTextGenerationSettings {
 /// `modelCatalog`.
 pub type ClaudeModelCatalogSource =
     Arc<dyn Fn() -> BoxFuture<'static, ClaudeModelCatalog> + Send + Sync>;
-/// `routeModelCatalog`: the catalog for one working directory.
-pub type RouteClaudeModelCatalog =
-    Arc<dyn Fn(ClaudeModelCatalog, String) -> BoxFuture<'static, ClaudeModelCatalog> + Send + Sync>;
+/// `routeModelCatalog`: the catalog for one working directory, `None` without one, as the
+/// launch's own settings (`None` when the launch names none) leave it.
+pub type RouteClaudeModelCatalog = Arc<
+    dyn Fn(
+            ClaudeModelCatalog,
+            Option<String>,
+            Option<Value>,
+        ) -> BoxFuture<'static, ClaudeModelCatalog>
+        + Send
+        + Sync,
+>;
 
 /// The services a CLI text generator uses.
 #[derive(Clone)]
@@ -465,7 +473,7 @@ impl ClaudeTextGeneration {
         };
         let scoped = scope_claude_model_catalog(&catalog, &self.settings.custom_models);
         match &self.route_model_catalog {
-            Some(route) => route(scoped, working_directory.to_string()).await,
+            Some(route) => route(scoped, Some(working_directory.to_string()), None).await,
             None => scoped,
         }
     }
