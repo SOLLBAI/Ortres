@@ -198,7 +198,8 @@ pub struct StartOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignalOptions {
     pub id: String,
-    pub ttl: Option<String>,
+    /// A `Duration.Input`, as the sender wrote it.
+    pub ttl: Option<Value>,
 }
 
 /// `signal` result: a wake or mail kept for a later wait.
