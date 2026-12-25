@@ -8,6 +8,8 @@ mod source_control {
     pub mod source_control_services;
     pub mod source_control_sign_in;
     pub mod test_drivers;
+    #[cfg(test)]
+    #[path = "../../../ortres-forge/src/source_control/test_host.rs"]
     pub mod test_host;
 }
 mod diagnostics {
@@ -81,8 +83,7 @@ mod auth_server_secret_store;
 mod auth_session_tokens;
 #[path = "auth/transport_security.rs"]
 mod auth_transport_security;
-#[path = "auth/utils.rs"]
-mod auth_utils;
+pub(crate) use ortres_forge::auth_utils;
 mod cloud {
     pub mod boot_service;
     #[path = "config.rs"]
@@ -126,200 +127,13 @@ mod desktop_update {
 mod device;
 mod diff_contents;
 mod file_search;
-mod forge {
-    pub mod source_control_core {
-        #[path = "server_discovery/mod.rs"]
-        pub mod server_discovery;
-        pub mod server_driver;
-        pub mod server_issue_tracker_host;
-        pub mod server_merge_message;
-        pub mod server_source_control_rate_limit;
-        pub mod shared_definition;
-    }
-    pub mod ssh {
-        pub mod auth;
-        #[path = "command/mod.rs"]
-        pub mod command;
-        pub mod errors;
-    }
-    pub mod tailscale {
-        #[path = "tailscale/dialed_host_port.rs"]
-        pub mod dialed_host_port;
-        pub mod index;
-        #[path = "tailscale/read_tailscale_status.rs"]
-        pub mod read_tailscale_status;
-        #[allow(clippy::module_inception)]
-        pub mod tailscale;
-    }
-    pub mod source_control_azure_devops {
-        pub mod server_azure_dev_ops_change_request_template;
-        #[path = "server_azure_dev_ops_cli/mod.rs"]
-        pub mod server_azure_dev_ops_cli;
-        #[path = "server_azure_dev_ops_issue_json/mod.rs"]
-        pub mod server_azure_dev_ops_issue_json;
-        #[path = "server_azure_dev_ops_issue_json/to_reactions.rs"]
-        pub mod server_azure_dev_ops_issue_json_to_reactions;
-        pub mod server_azure_dev_ops_issue_tracker;
-        pub mod server_azure_dev_ops_pull_request_cli;
-        #[path = "server_azure_dev_ops_pull_request_json/mod.rs"]
-        pub mod server_azure_dev_ops_pull_request_json;
-        pub mod server_azure_dev_ops_pull_requests;
-        pub mod server_azure_dev_ops_source_control_provider;
-        pub mod server_driver;
-        pub mod shared_definition;
-        pub mod shared_icon;
-    }
-    pub mod source_control_bitbucket {
-        pub mod server_bitbucket_api;
-        pub mod server_bitbucket_pull_request_api;
-        pub mod server_bitbucket_pull_request_json;
-        pub mod server_bitbucket_pull_request_provider;
-        pub mod server_bitbucket_pull_requests;
-        pub mod server_bitbucket_source_control_provider;
-        pub mod server_driver;
-        pub mod shared_definition;
-        pub mod shared_icon;
-    }
-    pub mod source_control_gitcafe {
-        pub mod server_driver;
-        pub mod server_git_cafe_api;
-        pub mod server_git_cafe_credentials;
-        pub mod server_git_cafe_hosts;
-        pub mod server_git_cafe_pull_request_json;
-        #[path = "server_git_cafe_pull_request_json/repository_on_host.rs"]
-        pub mod server_git_cafe_pull_request_json_repository_on_host;
-        pub mod server_git_cafe_pull_request_provider;
-        pub mod server_git_cafe_source_control_provider;
-        pub mod shared_definition;
-        pub mod shared_icon;
-    }
-    pub mod source_control_tanstack_source {
-        pub mod server_driver;
-        pub mod server_tan_stack_source_api;
-        pub mod server_tan_stack_source_credentials;
-        pub mod server_tan_stack_source_events;
-        pub mod server_tan_stack_source_hosts;
-        pub mod server_tan_stack_source_issue_tracker;
-        pub mod server_tan_stack_source_json;
-        #[path = "server_tan_stack_source_listing.rs"]
-        pub mod server_tan_stack_source_listing;
-        pub mod server_tan_stack_source_pull_request_provider;
-        pub mod server_tan_stack_source_source_control_provider;
-        pub mod shared_definition;
-        pub mod shared_icon;
-    }
-    pub mod source_control_github {
-        pub mod server_driver;
-        pub mod server_git_hub_app_access;
-        pub mod server_git_hub_app_sign_in;
-        #[path = "server_git_hub_change_request_template.rs"]
-        pub mod server_git_hub_change_request_template;
-        pub mod server_git_hub_cli_process;
-        pub mod server_git_hub_conditional_checks;
-        pub mod server_git_hub_credentials;
-        pub mod server_git_hub_graph_ql_client;
-        pub mod server_git_hub_http_client;
-        pub mod server_git_hub_issue_json;
-        pub mod server_git_hub_issue_templates;
-        pub mod server_git_hub_issue_tracker;
-        pub mod server_git_hub_media_fetch;
-        pub mod server_git_hub_pull_request_events;
-        pub mod server_git_hub_pull_request_provider;
-        pub mod server_git_hub_pull_requests;
-        #[path = "server_git_hub_quota.rs"]
-        pub mod server_git_hub_quota;
-        pub mod server_git_hub_repository_resolution;
-        pub mod server_git_hub_request_policy;
-        pub mod server_git_hub_rest;
-        pub mod server_git_hub_source_control_provider;
-        pub mod server_github_stack_actions;
-        pub mod server_github_stack_rebase;
-        pub mod shared_definition;
-        pub mod shared_icon;
-        pub mod shared_reference_autolinks;
-    }
-    pub mod issue_tracker_linear {
-        pub mod server_driver;
-        pub mod server_linear_api;
-        #[path = "server_linear_issue_tracker/mod.rs"]
-        pub mod server_linear_issue_tracker;
-        pub mod shared_issue_url;
-    }
-    pub mod source_control_gitlab {
-        pub mod server_driver;
-        pub mod server_git_lab_auth_status;
-        #[path = "server_git_lab_cli/mod.rs"]
-        pub mod server_git_lab_cli;
-        pub mod server_git_lab_issue_tracker;
-        #[path = "server_git_lab_merge_request_json/mod.rs"]
-        pub mod server_git_lab_merge_request_json;
-        #[path = "server_git_lab_merge_request_json/decode_json_result.rs"]
-        pub mod server_git_lab_merge_request_json_decode_json_result;
-        #[path = "server_git_lab_merge_request_json/effect_result.rs"]
-        pub mod server_git_lab_merge_request_json_effect_result;
-        #[path = "server_git_lab_merge_request_json/pull_request_actor.rs"]
-        pub mod server_git_lab_merge_request_json_pull_request_actor;
-        #[path = "server_git_lab_merge_request_json/pull_request_checks_state.rs"]
-        pub mod server_git_lab_merge_request_json_pull_request_checks_state;
-        #[path = "server_git_lab_merge_request_json/pull_request_conversation_thread.rs"]
-        pub mod server_git_lab_merge_request_json_pull_request_conversation_thread;
-        #[path = "server_git_lab_merge_request_json/pull_request_label.rs"]
-        pub mod server_git_lab_merge_request_json_pull_request_label;
-        #[path = "server_git_lab_merge_request_json/raw_user.rs"]
-        pub mod server_git_lab_merge_request_json_raw_user;
-        pub mod server_git_lab_pull_request_cli;
-        pub mod server_git_lab_pull_request_provider;
-        pub mod server_git_lab_source_control_provider;
-        pub mod shared_definition;
-        pub mod shared_icon;
-        #[path = "shared_reference_autolinks.rs"]
-        pub mod shared_reference_autolinks;
-    }
-    pub mod source_control_forgejo {
-        pub mod server_driver;
-        #[path = "server_forgejo_change_request_template.rs"]
-        pub mod server_forgejo_change_request_template;
-        #[path = "server_forgejo_cli/mod.rs"]
-        pub mod server_forgejo_cli;
-        pub mod server_forgejo_issue_tracker;
-        pub mod server_forgejo_pull_request_provider;
-        pub mod server_forgejo_required_checks;
-        pub mod server_forgejo_source_control_provider;
-        pub mod shared_definition;
-        pub mod shared_icon;
-    }
-    pub mod source_control_cursor_origin {
-        pub mod server_driver;
-        pub mod server_origin_cli;
-        pub mod server_origin_pull_request_provider;
-        pub mod server_origin_pull_requests;
-        pub mod server_origin_source_control_provider;
-        pub mod shared_definition;
-        pub mod shared_icon;
-    }
-    pub mod issue_tracker_vikunja {
-        #[path = "server_vikunja_api/list_project_users.rs"]
-        pub mod list_project_users;
-        pub mod server_driver;
-        pub mod server_vikunja_api;
-        pub mod server_vikunja_issue_tracker;
-        pub mod shared_issue_url;
-    }
-    pub mod secret_provider_definitions {
-        pub mod registry;
-    }
-    pub mod secret_provider_onepassword {
-        pub mod server_driver;
-        pub mod shared_definition;
-    }
-    pub mod source_control_definitions;
-}
-mod git;
+pub(crate) use ortres_forge::forge;
+pub(crate) use ortres_forge::git;
 mod git_branch_run;
-mod git_command_error;
-mod git_execute;
-mod git_failure_detail;
-mod git_failure_reason;
+pub(crate) use ortres_forge::git_command_error;
+pub(crate) use ortres_forge::git_execute;
+pub(crate) use ortres_forge::git_failure_detail;
+pub(crate) use ortres_forge::git_failure_reason;
 mod git_pull;
 mod git_pull_run;
 mod git_ref_run;
@@ -339,7 +153,7 @@ mod inference_image_verdicts;
 #[path = "inference/inference_stops.rs"]
 mod inference_stops;
 mod internal;
-mod iso;
+pub(crate) use ortres_forge::iso;
 mod keybinding_shortcut;
 mod keybinding_when;
 mod keybindings_config;
@@ -370,7 +184,7 @@ mod mcp_tools;
 mod methods;
 mod net;
 mod no_copy_on_write;
-mod node_calls;
+pub(crate) use ortres_forge::node_calls;
 #[path = "process/non_blocking_spawner.rs"]
 mod non_blocking_spawner;
 mod older_settled;
@@ -388,7 +202,7 @@ mod peer_links;
 mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
-mod process_runner;
+pub(crate) use ortres_forge::process_runner;
 #[path = "preview/server_browser_contexts.rs"]
 mod server_browser_contexts;
 #[path = "process/spawn_worker/mod.rs"]
@@ -565,43 +379,17 @@ mod scheduling {
     pub mod scheduler;
 }
 mod server_activation;
-#[path = "forge/source_control_azure_devops/server_azure_cli_launcher.rs"]
-mod server_azure_cli_launcher;
-#[path = "forge/source_control_azure_devops/server_azure_dev_ops_blob_zip.rs"]
-mod server_azure_dev_ops_blob_zip;
+pub(crate) use ortres_forge::server_azure_cli_launcher;
 mod server_get_thread_inference_stop;
-#[path = "forge/source_control_github/server_git_hub_auth_status.rs"]
-mod server_git_hub_auth_status;
-#[path = "forge/source_control_github/server_git_hub_pull_request_api/mod.rs"]
-mod server_git_hub_pull_request_api;
-#[path = "forge/source_control_github/server_git_hub_pull_request_json.rs"]
-mod server_git_hub_pull_request_json;
-#[path = "forge/source_control_github/server_git_hub_pull_request_json/list_item_fields.rs"]
-mod server_git_hub_pull_request_json_list_item_fields;
-#[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_check.rs"]
-mod server_git_hub_pull_request_json_pull_request_check;
-#[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_comment.rs"]
-mod server_git_hub_pull_request_json_pull_request_comment;
-#[path = "forge/source_control_github/server_git_hub_pull_request_json/pull_request_label.rs"]
-mod server_git_hub_pull_request_json_pull_request_label;
-#[path = "forge/source_control_github/server_git_hub_pull_request_json/review_events.rs"]
-mod server_git_hub_pull_request_json_review_events;
-#[path = "forge/source_control_github/server_git_hub_pull_request_json/unset_timestamp.rs"]
-mod server_git_hub_pull_request_json_unset_timestamp;
 mod server_lifecycle_events;
-#[path = "forge/source_control_core/server_pull_request_utils.rs"]
-mod server_pull_request_utils;
 mod server_refresh_usage_rates;
 mod server_settings;
-#[path = "forge/source_control_core/server_source_control_host.rs"]
-mod server_source_control_host;
-#[path = "forge/source_control_core/server_source_control_provider.rs"]
-mod server_source_control_provider;
+pub(crate) use ortres_forge::server_source_control_host;
+pub(crate) use ortres_forge::server_source_control_provider;
 mod settings_models;
 mod settings_nested;
 mod settings_plain;
-#[path = "secrets/settings_secret_value.rs"]
-mod settings_secret_value;
+pub(crate) use ortres_forge::settings_secret_value;
 mod shell_snapshot_rpcs;
 mod sidecar;
 mod socket;
@@ -613,8 +401,6 @@ mod speech {
 mod checkout_cloner;
 #[path = "usage/codex_usage_history.rs"]
 mod codex_usage_history;
-#[path = "vcs/git_index_stat.rs"]
-mod git_index_stat;
 #[path = "vcs/remove_empty_directory.rs"]
 mod remove_empty_directory;
 #[path = "environment/server_environment_label.rs"]
@@ -766,6 +552,9 @@ fn main() -> anyhow::Result<()> {
         std::process::exit(process::new_session::run_new_session(raw));
     }
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().map(String::as_str) == Some(process::agent_guard::AGENT_GUARD_ARGUMENT) {
+        std::process::exit(process::agent_guard::run_agent_guard());
+    }
     if let Some(requested) = attach::requested(&argv) {
         let result = requested
             .map_err(anyhow::Error::from)
@@ -1070,8 +859,6 @@ mod antigravity_child_work;
 #[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
 mod checkpoint_untracked_blobs;
 mod cli;
-#[path = "forge/source_control_gitlab/server_git_lab_issue_json/decode_label_events_json.rs"]
-mod decode_label_events_json;
 mod environment_theme;
 mod keybindings_file;
 #[path = "workspace/layout_command_approval_writes.rs"]
@@ -1083,38 +870,12 @@ mod os_jank;
 #[path = "terminal/output_protocol.rs"]
 mod output_protocol;
 mod process;
-#[path = "forge/source_control_azure_devops/server_azure_dev_ops_diff.rs"]
-mod server_azure_dev_ops_diff;
-#[path = "forge/source_control_core/server_diff_file_revisions.rs"]
-mod server_diff_file_revisions;
-#[path = "forge/secret_provider_core/server_driver.rs"]
-mod server_driver;
-#[path = "forge/source_control_forgejo/server_forgejo_issue_json.rs"]
-mod server_forgejo_issue_json;
-#[path = "forge/source_control_forgejo/server_forgejo_pull_request_json.rs"]
-mod server_forgejo_pull_request_json;
-#[path = "forge/source_control_forgejo/server_forgejo_pull_requests.rs"]
-mod server_forgejo_pull_requests;
-#[path = "forge/source_control_gitlab/server_git_lab_change_request_template.rs"]
-mod server_git_lab_change_request_template;
-#[path = "forge/source_control_gitlab/server_git_lab_issue_json/mod.rs"]
-mod server_git_lab_issue_json;
-#[path = "forge/source_control_gitlab/server_git_lab_merge_requests.rs"]
-mod server_git_lab_merge_requests;
-#[path = "forge/source_control_core/server_issue_tracker.rs"]
-mod server_issue_tracker;
-#[path = "forge/source_control_core/server_pull_request_checks.rs"]
-mod server_pull_request_checks;
-#[path = "forge/source_control_core/server_pull_request_provider/mod.rs"]
-mod server_pull_request_provider;
-#[path = "forge/secret_provider_core/server_secret_resolver.rs"]
-mod server_secret_resolver;
-#[path = "forge/source_control_tanstack_source/server_tan_stack_source_auth_status.rs"]
-mod server_tan_stack_source_auth_status;
+pub(crate) use ortres_forge::server_diff_file_revisions;
+pub(crate) use ortres_forge::server_issue_tracker;
+pub(crate) use ortres_forge::server_pull_request_provider;
+pub(crate) use ortres_forge::server_secret_resolver;
 #[path = "service_launcher/mod.rs"]
 mod service_launcher;
-#[path = "forge/secret_provider_core/shared_definition.rs"]
-mod shared_definition;
 #[path = "triage/triage_prompt.rs"]
 mod triage_prompt;
 mod usage;

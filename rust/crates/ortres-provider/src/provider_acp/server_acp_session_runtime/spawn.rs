@@ -59,6 +59,8 @@ pub struct AcpNewSessionLauncher {
 /// The services `spawnAcpConnection` reads.
 #[derive(Clone)]
 pub struct AcpProcessHost {
+    /// Told of each agent's pid. What it returns is dropped when that agent has ended.
+    pub process_watch: Option<AcpProcessWatch>,
     /// `HostProcess.Platform`, as Node names platforms.
     pub platform: String,
     /// `HostProcess.HomeDirectory`.
@@ -76,6 +78,7 @@ pub struct AcpProcessHost {
 }
 
 /// `hooks.onStderrFailure`.
+pub type AcpProcessWatch = Arc<dyn Fn(u32) -> Box<dyn Send + Sync> + Send + Sync>;
 pub type AcpStderrFailureFn = Arc<dyn Fn(AcpError) -> BoxFuture<'static, ()> + Send + Sync>;
 
 struct ProcessParts {
@@ -434,6 +437,15 @@ pub async fn spawn_acp_process(
         ));
     };
 
+    if let Some(watch) = &host.process_watch {
+        let watched = watch(pid);
+        let exit = scope.exit_code();
+        tokio::spawn(async move {
+            let _ = exit.await;
+            drop(watched);
+        });
+    }
+
     // Detached children can keep stdout open, delaying protocol termination.
     if let Some(scope_stop) = scope_stop.clone() {
         let exit = scope.exit_code();
@@ -747,6 +759,7 @@ mod tests {
 
     fn host() -> AcpProcessHost {
         AcpProcessHost {
+            process_watch: None,
             platform: ortres_shared::host_process::platform().to_owned(),
             home_directory: "/home/agent-owner".to_owned(),
             // The supervisor that may run this test must not wrap the test's children.
@@ -1018,6 +1031,7 @@ mod tests {
     async fn stops_the_scope_unit_once_when_the_child_ends() {
         let (sent, mut stopped) = mpsc::unbounded_channel();
         let host = AcpProcessHost {
+            process_watch: None,
             agent_scope: Arc::new(RecordingScope(sent)),
             ..host()
         };

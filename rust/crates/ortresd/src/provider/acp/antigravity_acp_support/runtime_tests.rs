@@ -153,6 +153,7 @@ async fn defaults_follow_an_older_runtime_and_the_chosen_sign_in() {
 
 fn layer() -> AcpSessionRuntimeLayer {
     acp_session_runtime_layer(AcpProcessHost {
+        process_watch: None,
         platform: ortres_shared::host_process::platform().to_owned(),
         home_directory: "/home/agent-owner".to_owned(),
         // The supervisor that may run this test must not wrap the test's children.

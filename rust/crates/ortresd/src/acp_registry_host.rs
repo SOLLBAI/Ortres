@@ -51,6 +51,7 @@ use ortres_shared::node_runtime::SelfInvocation;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
+use crate::process::agent_guard::watch_agents;
 use crate::process::new_session::NEW_SESSION_ARGUMENT;
 use crate::provider::document_text;
 use crate::provider::user_input_attachments::{ChatAttachment, resolve_attachment_path};
@@ -78,6 +79,7 @@ pub struct AcpRegistryHostInput {
 /// The services with which this process starts agents.
 pub fn agent_process_host() -> AcpProcessHost {
     AcpProcessHost {
+        process_watch: Some(watch_agents()),
         platform: host_process::platform().to_owned(),
         home_directory: host_process::home_directory(),
         environment: host_process::environment()

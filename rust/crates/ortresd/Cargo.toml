@@ -20,6 +20,7 @@ regex = "1"
 fff-search = { version = "=0.11.0", default-features = false, features = ["ripgrep"] }
 notify = "=9.0.0-rc.4"
 ortres-db = { path = "../ortres-db" }
+ortres-forge = { path = "../ortres-forge" }
 ortres-fs = { path = "../ortres-fs" }
 ortres-orchestration = { path = "../ortres-orchestration" }
 ortres-paths = { path = "../ortres-paths" }

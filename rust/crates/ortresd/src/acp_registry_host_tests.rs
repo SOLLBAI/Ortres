@@ -136,6 +136,8 @@ pub(crate) fn test_process_host() -> AcpProcessHost {
         program: "setsid".to_owned(),
         args: Vec::new(),
     };
+    // The guard is this binary too, and it is not ortresd here.
+    process.process_watch = None;
     // The supervisor that may run this test must not wrap the test's children.
     process.environment.remove("T3_RESOURCE_MONITOR_PATH");
     process

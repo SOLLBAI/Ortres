@@ -10,7 +10,7 @@
 //! behind skips to the newest branch instead of replaying every move.
 
 use crate::git;
-use futures::stream::{self, BoxStream};
+use futures::stream;
 use futures::{StreamExt, future};
 use notify::{EventKind, RecursiveMode, Watcher};
 use ortres_protocol::Failure;
@@ -31,7 +31,7 @@ const MAX_OUTPUT: usize = 1 << 20;
 const RETRY_FIRST_DELAY: Duration = Duration::from_secs(1);
 const RETRY_MAX_DELAY: Duration = Duration::from_secs(30);
 
-pub type ChunkStream = BoxStream<'static, Result<Vec<Value>, Failure>>;
+pub use ortres_forge::node_calls::ChunkStream;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Branch {

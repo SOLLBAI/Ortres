@@ -10,7 +10,29 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
+import { AcpRegistrySettings } from "@ortres/provider-acp-registry/settings";
 import {
+  ProviderAdapterV2Error,
+  ProviderAdapterV2Event,
+} from "@ortres/provider-core/server/ProviderAdapter";
+import {
+  AcpRegistryAcceptUrlAuthInput,
+  AcpRegistryProbeModel,
+  AcpRegistryUrlAuthAction,
+  MessageId,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Notification,
+  OrchestrationV2ProviderSession,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2RuntimeRequest,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderOptionDescriptor,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunId,
+  ServerProviderSkill,
+  ServerProviderSlashCommand,
   ServerLifecycleLegacyThreadMigrationPayload,
   ServerLifecycleReadyPayload,
   ServerLifecycleWelcomePayload,
@@ -105,6 +127,231 @@ const ThreadCreatePlanInput = Schema.Struct({
   occurredAt: Schema.String,
   eventId: Schema.String,
 });
+
+const SessionId = Schema.Struct({ providerSessionId: ProviderSessionId });
+/** An input as its JSON text reads: see `wireJson` in OrtresdAcpSessions.ts. */
+const SessionInput = Schema.Struct({ ...SessionId.fields, input: Schema.Unknown });
+const ContinuationId = Schema.Struct({ id: Schema.Int });
+const HtmlReference = Schema.Struct({
+  attachmentId: Schema.String,
+  title: Schema.String,
+  height: Schema.Number,
+  heights: Schema.optionalKey(Schema.Array(Schema.Tuple([Schema.Number, Schema.Number]))),
+});
+const AcpSession = Schema.Struct({
+  providerSession: OrchestrationV2ProviderSession,
+  canResumeAfterRestart: Schema.NullOr(Schema.Boolean),
+  sharedProcessKey: Schema.NullOr(Schema.String),
+  backgroundTasksEndWithProcess: Schema.NullOr(Schema.Boolean),
+  /** Whether the session has these optional methods. */
+  hasPendingBackgroundWork: Schema.Boolean,
+  awaitsBackgroundTasks: Schema.Boolean,
+});
+const AcpThreadSnapshot = Schema.Struct({
+  providerThread: OrchestrationV2ProviderThread,
+  messages: Schema.Array(OrchestrationV2ConversationMessage),
+  reasoningMessageIds: Schema.optionalKey(Schema.Array(MessageId)),
+  runtimeRequests: Schema.Array(OrchestrationV2RuntimeRequest),
+  providerPayload: Schema.optionalKey(Schema.Unknown),
+});
+
+/** What ortresd needs of this server while it runs ACP agents. */
+export const AcpRegistryMessage = Schema.Union([
+  Schema.TaggedStruct("Connected", {}),
+  Schema.TaggedStruct("Resolve", {
+    id: Schema.Int,
+    settings: AcpRegistrySettings,
+    cwd: Schema.String,
+    environment: Schema.Record(Schema.String, Schema.String),
+  }),
+  Schema.TaggedStruct("ContinuationRequest", {
+    id: Schema.Int,
+    threadId: ThreadId,
+    providerThreadId: ProviderThreadId,
+    driver: ProviderDriverKind,
+    detail: Schema.NullOr(Schema.String),
+    /** Which callbacks the request has. */
+    dispatchIfCurrent: Schema.Boolean,
+    clearIfCurrent: Schema.Boolean,
+    onRunEndedWithoutStarting: Schema.Boolean,
+    notification: Schema.optionalKey(OrchestrationV2Notification),
+    delegatedCompletion: Schema.optionalKey(
+      Schema.Struct({ parentRunId: RunId, generation: Schema.Number, messageId: MessageId }),
+    ),
+    delivery: Schema.optionalKey(Schema.Literals(["adapter_buffered", "message_text"])),
+    messageId: Schema.optionalKey(MessageId),
+  }),
+  Schema.TaggedStruct("NativeEvent", {
+    event: Schema.Unknown,
+    threadId: Schema.NullOr(ThreadId),
+  }),
+  Schema.TaggedStruct("AvailableCommands", {
+    instanceId: ProviderInstanceId,
+    commands: Schema.Struct({
+      slashCommands: Schema.Array(ServerProviderSlashCommand),
+      skills: Schema.Array(ServerProviderSkill),
+    }),
+  }),
+  Schema.TaggedStruct("LiveConfiguration", {
+    instanceId: ProviderInstanceId,
+    configuration: Schema.Struct({
+      models: Schema.Array(AcpRegistryProbeModel),
+      currentModelId: Schema.NullOr(Schema.String),
+      configOptions: Schema.Array(ProviderOptionDescriptor),
+      modelOptionIds: Schema.optionalKey(Schema.Array(Schema.String)),
+      modelsFromModelSelect: Schema.optionalKey(Schema.Boolean),
+    }),
+  }),
+  Schema.TaggedStruct("UrlAuthAction", {
+    instanceId: ProviderInstanceId,
+    action: Schema.NullOr(AcpRegistryUrlAuthAction),
+  }),
+]);
+export type AcpRegistryMessage = typeof AcpRegistryMessage.Type;
+
+const sessionCall = <const Name extends string, Success extends Schema.Top>(
+  name: Name,
+  success: Success,
+) =>
+  Rpc.make(`internal.acpRegistry.${name}`, {
+    payload: SessionInput,
+    success,
+    error: ProviderAdapterV2Error,
+  });
+
+/**
+ * The ACP Registry adapters in ortresd (rust/crates/ortresd/src/acp_registry_routes.rs). `connect`
+ * comes first; the end of its stream stops every session.
+ */
+export class OrtresdAcpRegistryRpcs extends RpcGroup.make(
+  Rpc.make("internal.acpRegistry.connect", {
+    payload: {
+      paths: Schema.Struct({
+        cwd: Schema.String,
+        baseDir: Schema.String,
+        stateDir: Schema.String,
+        providerStatusCacheDir: Schema.String,
+        attachmentsDir: Schema.String,
+      }),
+      selfInvocation: Schema.Struct({
+        command: Schema.String,
+        entrypoint: Schema.optionalKey(Schema.String),
+      }),
+      legacySubagentThreadIds: Schema.Array(Schema.String),
+      nativeEvents: Schema.Boolean,
+    },
+    success: AcpRegistryMessage,
+    stream: true,
+  }),
+  Rpc.make("internal.acpRegistry.resolved", {
+    payload: {
+      id: Schema.Int,
+      agent: Schema.optionalKey(Schema.Unknown),
+      error: Schema.optionalKey(Schema.Struct({ reason: Schema.String, detail: Schema.String })),
+    },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.acpRegistry.dispatchContinuation", {
+    payload: ContinuationId,
+    success: Schema.TaggedStruct("Current", {}),
+    stream: true,
+  }),
+  Rpc.make("internal.acpRegistry.continuationDispatched", {
+    payload: { id: Schema.Int, error: Schema.optionalKey(Schema.String) },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.acpRegistry.clearContinuation", {
+    payload: ContinuationId,
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.acpRegistry.continuationRunEndedWithoutStarting", {
+    payload: ContinuationId,
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.acpRegistry.releaseContinuation", {
+    payload: ContinuationId,
+    success: Schema.Null,
+  }),
+  // `McpProviderSessionConfig` and tool contents: never log these payloads.
+  Rpc.make("internal.acpRegistry.setMcpSession", {
+    payload: Schema.Record(Schema.String, Schema.Unknown),
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.acpRegistry.clearMcpSession", {
+    payload: { threadId: ThreadId },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.acpRegistry.recordHtmlRender", {
+    payload: {
+      threadId: ThreadId,
+      html: Schema.String,
+      path: Schema.optionalKey(Schema.String),
+      title: Schema.String,
+      height: Schema.Number,
+      reference: HtmlReference,
+    },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.acpRegistry.takeHtmlRender", {
+    payload: { threadId: ThreadId, reference: HtmlReference },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.acpRegistry.toolResultEpoch", {
+    payload: { threadId: ThreadId },
+    success: Schema.Int,
+  }),
+  Rpc.make("internal.acpRegistry.recordToolResult", {
+    payload: {
+      threadId: ThreadId,
+      toolName: Schema.String,
+      input: Schema.Unknown,
+      output: Schema.Unknown,
+      providerSessionId: Schema.optionalKey(Schema.String),
+      epoch: Schema.optionalKey(Schema.Int),
+    },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.acpRegistry.acceptUrlAuthentication", {
+    payload: AcpRegistryAcceptUrlAuthInput,
+    success: Schema.Boolean,
+  }),
+  Rpc.make("internal.acpRegistry.openSession", {
+    payload: { instance: Schema.Unknown, input: Schema.Unknown },
+    success: AcpSession,
+    error: ProviderAdapterV2Error,
+  }),
+  Rpc.make("internal.acpRegistry.closeSession", { payload: SessionId, success: Schema.Boolean }),
+  Rpc.make("internal.acpRegistry.events", {
+    payload: SessionId,
+    success: ProviderAdapterV2Event,
+    error: ProviderAdapterV2Error,
+    stream: true,
+  }),
+  Rpc.make("internal.acpRegistry.readSession", {
+    payload: SessionId,
+    success: AcpSession,
+    error: ProviderAdapterV2Error,
+  }),
+  Rpc.make("internal.acpRegistry.hasPendingBackgroundWork", {
+    payload: SessionId,
+    success: Schema.NullOr(Schema.Boolean),
+    error: ProviderAdapterV2Error,
+  }),
+  sessionCall("ensureThread", OrchestrationV2ProviderThread),
+  sessionCall("resumeThread", OrchestrationV2ProviderThread),
+  sessionCall("startTurn", Schema.Null),
+  sessionCall("compactThread", Schema.Null),
+  sessionCall("steerTurn", Schema.Null),
+  sessionCall(
+    "awaitBackgroundTasks",
+    Schema.NullOr(Schema.Struct({ matched: Schema.Array(Schema.String) })),
+  ),
+  sessionCall("interruptTurn", Schema.Null),
+  sessionCall("respondToRuntimeRequest", Schema.Null),
+  sessionCall("readThreadSnapshot", AcpThreadSnapshot),
+  sessionCall("rollbackThread", AcpThreadSnapshot),
+  sessionCall("forkThread", OrchestrationV2ProviderThread),
+) {}
 
 /**
  * Methods ortresd (rust/crates/ortresd/src/internal.rs) serves to this server
@@ -252,7 +499,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     success: TeamWorkspaceMoveTeamResult,
     error: TeamWorkspaceError,
   }),
-) {}
+).merge(OrtresdAcpRegistryRpcs) {}
 
 /** Node's 30 s git timeout plus a margin: ortresd answers by then or never will. */
 const READ_TIMEOUT = Duration.seconds(35);

@@ -134,6 +134,7 @@ fn pool(isolate_directories: bool) -> (Arc<AcpSharedProcesses>, mpsc::UnboundedR
 
 fn host() -> AcpProcessHost {
     AcpProcessHost {
+        process_watch: None,
         platform: ortres_shared::host_process::platform().to_owned(),
         home_directory: "/home/agent-owner".to_owned(),
         environment: HashMap::new(),

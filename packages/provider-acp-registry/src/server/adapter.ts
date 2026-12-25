@@ -62,6 +62,7 @@ import {
 } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
+import * as AcpRegistrySessionHost from "./AcpRegistrySessionHost.ts";
 import * as AcpSessionRuntime from "@ortres/provider-acp/server/AcpSessionRuntime";
 import { makeAcpNativeLoggerFactory } from "@ortres/provider-acp/server/nativeLogging";
 import * as ProviderEventLoggers from "@ortres/provider-core/server/ProviderEventLoggers";
@@ -249,6 +250,13 @@ const isHermes = (
   initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
 ) => initializeResult.agentInfo?.name === "hermes-agent";
 
+const acpRegistryStartupKey = (
+  options: Pick<AcpRegistryAdapterV2Options, "instanceId" | "settings">,
+): string =>
+  isLocalAcpSource(options.settings.source)
+    ? `local:${options.instanceId}`
+    : options.settings.agentId;
+
 export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(function* (
   options: AcpRegistryAdapterV2Options,
 ) {
@@ -266,9 +274,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   const clineDefaultThinking = options.settings.thinking;
   const readClineThinking = (selection: ModelSelection | null): string =>
     clineThinkingForSelection(selection, clineDefaultThinking);
-  const startupKey = isLocalAcpSource(options.settings.source)
-    ? `local:${options.instanceId}`
-    : registryAgentId;
+  const startupKey = acpRegistryStartupKey(options);
   const isDevin = registryAgentId === "devin";
   // Kilo puts each MCP server's `instructions` in its system prompt (`<mcp_instructions>`).
   const isKilo = isKiloAcpAgent(options.settings);
@@ -569,9 +575,10 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-      return yield* makeAcpRegistryAdapterV2({
+      const settings = { ...input.config, enabled: input.enabled };
+      const adapter = yield* makeAcpRegistryAdapterV2({
         instanceId: input.instanceId,
-        settings: { ...input.config, enabled: input.enabled },
+        settings,
         displayName: input.displayName,
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
         contextLimitsCacheDir: (yield* ProviderHost.ProviderHost).paths.providerStatusCacheDir,
@@ -583,6 +590,17 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
             provider: ACP_REGISTRY_PROVIDER,
             threadId,
           }),
+      });
+      const sessionHost = yield* Effect.serviceOption(
+        AcpRegistrySessionHost.AcpRegistrySessionHost,
+      );
+      if (Option.isNone(sessionHost)) return adapter;
+      return yield* sessionHost.value.host({
+        adapter,
+        instance: input,
+        hostEnvironment,
+        selfInvocation,
+        startupKey: acpRegistryStartupKey({ instanceId: input.instanceId, settings }),
       });
     },
     (effect, input) =>
