@@ -23,6 +23,7 @@
 //! `isHostSetupError`, `ServerBrowserDownloadsCleanupError`, `ServerBrowserLaunchError`,
 //! `ServerBrowserViewerOutput`, `ServerBrowserViewer`, `ProfileReporter`, `ServerBrowser`.
 
+pub mod recordings;
 pub mod viewer_state;
 
 use std::fmt;
