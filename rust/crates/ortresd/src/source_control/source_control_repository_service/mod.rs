@@ -206,14 +206,14 @@ fn pattern(source: &str) -> Option<Regex> {
 
 /// Userinfo can contain `@`; remove through the last one before the host boundary.
 static URL_WITH_USERINFO: LazyLock<Option<Regex>> =
-    LazyLock::new(|| pattern(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/?#]+@"));
+    LazyLock::new(|| pattern(r"(?i)(?-u:\b)([a-z][a-z0-9+.-]*://)[^\s/?#]+@"));
 // Git leaves quotes inside query tokens unescaped; consume through the closing quote.
 static SINGLE_QUOTED_URL_QUERY: LazyLock<Option<Regex>> =
     LazyLock::new(|| pattern(r"(?i)'([a-z][a-z0-9+.-]*://[^\s?]*)\?.*'([\s:]|$)"));
 static DOUBLE_QUOTED_URL_QUERY: LazyLock<Option<Regex>> =
     LazyLock::new(|| pattern(r#"(?i)"([a-z][a-z0-9+.-]*://[^\s?]*)\?.*"([\s:]|$)"#));
 static URL_QUERY: LazyLock<Option<Regex>> =
-    LazyLock::new(|| pattern(r"(?i)\b([a-z][a-z0-9+.-]*://[^\s?]*)\?[^\s]*"));
+    LazyLock::new(|| pattern(r"(?i)(?-u:\b)([a-z][a-z0-9+.-]*://[^\s?]*)\?[^\s]*"));
 static PATHLESS_QUERY: LazyLock<Option<Regex>> =
     LazyLock::new(|| pattern(r"(?i)^([a-z][a-z0-9+.-]*://[^/?#]+)\?"));
 
