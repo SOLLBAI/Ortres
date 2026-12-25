@@ -14,9 +14,7 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use indexmap::IndexMap;
-use ortres_shared::host_classification::{
-    format_host_for_url, is_local_loopback_host, is_tailnet_host, is_wildcard_host,
-};
+use ortres_shared::host_classification::{format_host_for_url, is_tailnet_host, is_wildcard_host};
 use ortres_types::server::{
     ServerGetConfigSuccessDirectEndpointsItem,
     ServerGetConfigSuccessDirectEndpointsItemVariant0Kind,
@@ -104,7 +102,13 @@ fn is_loopback_host(host: Option<&str>) -> bool {
     match host {
         None => true,
         Some("") => true,
-        Some(host) => host.starts_with("127.") || is_local_loopback_host(host),
+        Some(host) => {
+            host == "localhost"
+                || host == "127.0.0.1"
+                || host == "::1"
+                || host == "[::1]"
+                || host.starts_with("127.")
+        }
     }
 }
 
@@ -1057,5 +1061,21 @@ mod tests {
             summarize(&resolve_with_serve(502).await),
             Vec::<Value>::new()
         );
+    }
+
+    #[test]
+    fn is_loopback_host_matches_the_typescript_exact_checks() {
+        assert!(is_loopback_host(None));
+        assert!(is_loopback_host(Some("")));
+        assert!(is_loopback_host(Some("localhost")));
+        assert!(is_loopback_host(Some("127.0.0.1")));
+        assert!(is_loopback_host(Some("::1")));
+        assert!(is_loopback_host(Some("[::1]")));
+        assert!(is_loopback_host(Some("127.1.2.3")));
+        assert!(!is_loopback_host(Some("LOCALHOST")));
+        assert!(!is_loopback_host(Some("LocalHost")));
+        assert!(!is_loopback_host(Some("localhost.")));
+        assert!(!is_loopback_host(Some("localhost.localdomain")));
+        assert!(!is_loopback_host(Some("::ffff:127.0.0.1")));
     }
 }
