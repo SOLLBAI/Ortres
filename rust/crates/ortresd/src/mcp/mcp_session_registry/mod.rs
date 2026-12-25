@@ -170,7 +170,7 @@ impl CredentialRecord {
 }
 
 enum ResolvedRecord {
-    Mcp(McpInvocationScope),
+    Mcp(Box<McpInvocationScope>),
     Inference(InferenceCaller),
 }
 
@@ -351,9 +351,7 @@ impl McpSessionRegistry {
         let token_hash = hash_token(raw_token);
         let alive = self.current_alive_mark();
         let mut state = lock(&self.inner.state);
-        let Some(mut record) = state.records.remove(&token_hash) else {
-            return None;
-        };
+        let mut record = state.records.remove(&token_hash)?;
         if record.kind() != kind || record.is_expired() {
             let _ = state.records.insert(token_hash, record);
             return None;
@@ -371,7 +369,7 @@ impl McpSessionRegistry {
             return None;
         }
         let result = match &record {
-            CredentialRecord::Mcp { scope, .. } => ResolvedRecord::Mcp(scope.clone()),
+            CredentialRecord::Mcp { scope, .. } => ResolvedRecord::Mcp(Box::new(scope.clone())),
             CredentialRecord::Inference { caller, .. } => ResolvedRecord::Inference(caller.clone()),
         };
         record.set_last_alive(alive);
@@ -480,7 +478,7 @@ impl McpSessionRegistryShape for McpSessionRegistry {
 
     fn resolve(&self, raw_token: &str) -> Option<McpInvocationScope> {
         match self.resolve_record(raw_token, CredentialKind::Mcp) {
-            Some(ResolvedRecord::Mcp(scope)) => Some(scope),
+            Some(ResolvedRecord::Mcp(scope)) => Some(*scope),
             _ => None,
         }
     }
@@ -645,6 +643,7 @@ pub fn touch_active_mcp_thread(thread_id: &str) {
 }
 
 pub mod __testing {
+    #[allow(unused_imports)]
     pub use super::make_with_options;
 }
 
