@@ -699,6 +699,7 @@ mod tests {
 
     fn make_server_config(base_dir: &str) -> ServerConfig {
         let state_dir = format!("{base_dir}/userdata");
+        let db_path = format!("{state_dir}/statev2.sqlite");
         std::fs::create_dir_all(&state_dir).expect("state dir");
         ServerConfig {
             environment_id_path: format!("{state_dir}/environment-id"),
@@ -708,7 +709,7 @@ mod tests {
                 .to_string_lossy()
                 .into_owned(),
             mode: "web".to_owned(),
-            db_path: format!("{state_dir}/statev2.sqlite"),
+            db_path,
             desktop_app_update: None,
             desktop_host_control_fd: None,
         }
