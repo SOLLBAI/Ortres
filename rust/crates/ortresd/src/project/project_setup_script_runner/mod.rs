@@ -644,11 +644,11 @@ fn handle_line(shared: &Arc<Mutex<CompletionShared>>, raw_line: String) -> BoxFu
         };
         let line = truncate_utf16(&cleaned, limit);
         let callback = state.on_output_line.clone();
-        return Box::pin(async move {
+        Box::pin(async move {
             if let Some(callback) = callback {
                 callback(line).await;
             }
-        });
+        })
     }
 }
 
@@ -795,7 +795,7 @@ impl ProjectSetupScriptRunner {
             })
         });
         let subscription = self.terminal_manager.subscribe(listener);
-        let unsubscribe: Arc<dyn Fn() + Send + Sync> = Arc::new(move || subscription());
+        let unsubscribe: Arc<dyn Fn() + Send + Sync> = Arc::new(subscription);
         let future_unsubscribe = Arc::clone(&unsubscribe);
         let completion = async move {
             let mut done_rx = done_rx;
@@ -894,7 +894,7 @@ impl ProjectSetupScriptRunner {
             })
         });
         let subscription = self.terminal_manager.subscribe(listener);
-        let unsubscribe: Arc<dyn Fn() + Send + Sync> = Arc::new(move || subscription());
+        let unsubscribe: Arc<dyn Fn() + Send + Sync> = Arc::new(subscription);
         let quiet_shared = Arc::clone(&shared);
         let quiet = async move {
             loop {
