@@ -23,6 +23,7 @@ import * as PtyAdapter from "@ortres/shared/PtyAdapter";
 import * as ProviderAuthFlow from "@ortres/provider-core/server/providerAuthFlow";
 import { normalizeAcpRegistryAuthMethods, normalizeAcpRegistryWebUrl } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
+import type { AcpRegistryHostedSignIn } from "./AcpRegistrySessionHost.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpSessionRuntime from "@ortres/provider-acp/server/AcpSessionRuntime";
 
@@ -73,6 +74,8 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
+  /** Signs in elsewhere instead, when it takes the sign-in. */
+  readonly signInElsewhere?: AcpRegistryHostedSignIn;
   readonly makeRuntime?: (
     spawn: AcpSessionRuntime.AcpSpawnInput,
   ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope>;
@@ -374,9 +377,17 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         }
       }),
     );
+    const elsewhere = options.signInElsewhere;
+    // One side runs the whole sign-in: this process's agent starts only if nobody else took it.
+    const signIn =
+      elsewhere === undefined
+        ? login
+        : elsewhere(methodId, context).pipe(
+            Effect.flatMap((taken) => (taken ? Effect.void : login)),
+          );
     yield* Option.isSome(coordinator)
-      ? coordinator.value.withForegroundStartup(agentKey, login)
-      : login;
+      ? coordinator.value.withForegroundStartup(agentKey, signIn)
+      : signIn;
     yield* options.onChanged(true);
   });
   const logout = Effect.scoped(

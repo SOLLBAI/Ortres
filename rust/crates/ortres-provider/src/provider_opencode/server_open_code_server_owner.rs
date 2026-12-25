@@ -123,6 +123,27 @@ pub struct OpenCodeServerOwner {
     state: Mutex<OpenCodeServerOwnerState>,
 }
 
+/// An owner let go without `close_owner` still stops its server. The exit watcher holds the
+/// process for as long as it runs, so nothing else would.
+impl Drop for OpenCodeServerOwner {
+    fn drop(&mut self) {
+        let state = self.state.get_mut();
+        cancel_idle_close(state);
+        if let Some(watcher) = state.exit_watcher.take() {
+            watcher.abort();
+        }
+        if let Some(server) = state.server.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let close = (self.close_server)(&server.process);
+            runtime.spawn(async move {
+                close.await;
+                drop(server.release_environment);
+            });
+        }
+    }
+}
+
 /// One `withServer` borrow; a dropped caller still gives it back.
 struct Borrow {
     owner: Option<Arc<OpenCodeServerOwner>>,
@@ -577,6 +598,16 @@ mod tests {
         runtime.running.lock().unwrap()[0] = false;
         assert_eq!(url_of(&owner).await.unwrap(), "http://127.0.0.1:2");
         assert_eq!(runtime.starts.load(Ordering::SeqCst), 2);
+        assert_eq!(runtime.closes.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_owner_dropped_without_being_closed_stops_its_server() {
+        let runtime = Arc::new(FakeRuntime::default());
+        let owner = Arc::new(runtime.owner(input()));
+        assert_eq!(url_of(&owner).await.unwrap(), "http://127.0.0.1:1");
+        drop(owner);
+        runtime.closed.notified().await;
         assert_eq!(runtime.closes.load(Ordering::SeqCst), 1);
     }
 

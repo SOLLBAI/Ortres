@@ -765,26 +765,83 @@ impl AcpRegistryAuth {
     }
 }
 
+fn agent_key(options: &AcpRegistryAuthOptions) -> String {
+    if is_local_acp_source(&options.settings.source) {
+        format!("local:{}", options.instance_id)
+    } else {
+        options.settings.agent_id.clone()
+    }
+}
+
+/// ACP omits credential scope; assume an agent's instances share credentials in this
+/// environment.
+fn credential_binding(agent_key: &str) -> CredentialBinding {
+    CredentialBinding {
+        owner: "provider".to_owned(),
+        key: format!("acp:{agent_key}"),
+    }
+}
+
+/// The flow that signs in with `method_id` and nothing else, for a process that runs it for a
+/// server which found the methods itself and keeps the rest of the controller. The agent still has
+/// to advertise the method.
+pub fn make_acp_registry_sign_in(
+    options: AcpRegistryAuthOptions,
+    services: AcpRegistryAuthServices,
+    method_id: String,
+    scope: &ProviderAuthScope,
+) -> Controller {
+    let agent_key = agent_key(&options);
+    let instance_id = options.instance_id.clone();
+    let binding = credential_binding(&agent_key);
+    let refused = ProviderSetupError {
+        instance_id: instance_id.clone(),
+        operation: "logout".to_owned(),
+        detail: "The server signs out of ACP agents.".to_owned(),
+    };
+    let auth = Arc::new(AcpRegistryAuth {
+        options,
+        services,
+        agent_key,
+        known_methods: Mutex::new(None),
+    });
+    let method = ProviderAuthMethod {
+        id: method_id.clone(),
+        account_email: None,
+        can_remove: None,
+        name: method_id.clone(),
+        description: None,
+        method_type: ProviderAuthMethodType::Agent,
+    };
+    provider_auth_flow::make(
+        ProviderAuthFlowOptions {
+            instance_id,
+            credential_binding: binding,
+            methods: Arc::new(move || Box::pin(std::future::ready(Ok(vec![method.clone()])))),
+            default_method_id: Some(method_id),
+            refresh_methods_after_auth: false,
+            authenticate: Arc::new(move |method_id, context| {
+                Box::pin(Arc::clone(&auth).authenticate(method_id, context))
+            }),
+            logout: Arc::new(move || Box::pin(std::future::ready(Err(refused.clone())))),
+            remove_method: None,
+            timeout_ms: None,
+        },
+        scope,
+    )
+}
+
 /// `makeAcpRegistryAuth`. Closing `scope` ends a running sign-in.
 pub fn make_acp_registry_auth(
     options: AcpRegistryAuthOptions,
     services: AcpRegistryAuthServices,
     scope: &ProviderAuthScope,
 ) -> Controller {
-    let agent_key = if is_local_acp_source(&options.settings.source) {
-        format!("local:{}", options.instance_id)
-    } else {
-        options.settings.agent_id.clone()
-    };
+    let agent_key = agent_key(&options);
     let instance_id = options.instance_id.clone();
     let default_method_id =
         Some(options.settings.auth_method_id.clone()).filter(|id| !id.is_empty());
-    // ACP omits credential scope; assume an agent's instances share credentials in this
-    // environment.
-    let credential_binding = CredentialBinding {
-        owner: "provider".to_owned(),
-        key: format!("acp:{agent_key}"),
-    };
+    let credential_binding = credential_binding(&agent_key);
     let auth = Arc::new(AcpRegistryAuth {
         options,
         services,

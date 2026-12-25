@@ -1,4 +1,9 @@
-import type { ProviderInstanceId, ProviderSessionId, ThreadId } from "@ortres/contracts";
+import {
+  ProviderSetupError,
+  type ProviderInstanceId,
+  type ProviderSessionId,
+  type ThreadId,
+} from "@ortres/contracts";
 import { AcpRegistrySessionHost } from "@ortres/provider-acp-registry/server";
 import * as AcpRegistryRuntimeCoordinator from "@ortres/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@ortres/provider-acp-registry/server/AcpRegistrySupport";
@@ -54,6 +59,7 @@ class OrtresdLostError extends Schema.TaggedError<OrtresdLostError>()("OrtresdLo
 
 const isLost = Schema.is(OrtresdLostError);
 const isAdapterError = Schema.is(ProviderAdapter.ProviderAdapterV2Error);
+const isSetupError = Schema.is(ProviderSetupError);
 
 /**
  * `value` as ortresd reads it: dates as ISO text, no `undefined`, and half an emoji replaced,
@@ -110,6 +116,8 @@ const make = Effect.gen(function* () {
   const continuationThreads = new Map<number, ThreadId>();
   /** Holds what `resolve` made for agents that run, such as their temp folders. */
   let resolvedAgents = yield* Scope.fork(scope);
+  /** The same for the agent of each sign-in that runs, by its id. */
+  const signInScopes = new Map<string, Scope.Closeable>();
 
   const untilLost = <A, E, R>(link: Link, effect: Effect.Effect<A, E, R>) =>
     Effect.raceFirst(effect, Deferred.await(link.lost));
@@ -193,9 +201,13 @@ const make = Effect.gen(function* () {
       switch (message._tag) {
         case "Connected":
           return Deferred.succeed(connected, true);
-        case "Resolve":
+        case "Resolve": {
+          const { signInId } = message;
+          const owner = signInId === undefined ? resolvedAgents : signInScopes.get(signInId);
+          // That sign-in is over, so nobody waits for its agent.
+          if (owner === undefined) return Effect.void;
           return catalog.resolve(message.settings, message.cwd, message.environment).pipe(
-            Scope.provide(resolvedAgents),
+            Scope.provide(owner),
             Effect.match({
               onSuccess: (agent) => ({ agent: wireJson(agent) }),
               onFailure: ({ reason, detail }) => ({ error: { reason, detail } }),
@@ -204,8 +216,9 @@ const make = Effect.gen(function* () {
               client["internal.acpRegistry.resolved"]({ id: message.id, ...answer }),
             ),
             (answered) => settle(link, "resolved", answered),
-            Effect.forkIn(scope),
+            Effect.forkIn(signInId === undefined ? scope : owner),
           );
+        }
         case "ContinuationRequest":
           return offerContinuation(link, services, message);
         case "NativeEvent":
@@ -438,19 +451,112 @@ const make = Effect.gen(function* () {
     ),
   });
 
+  const servicesFor = Effect.fnUntraced(function* (selfInvocation: SelfInvocation) {
+    const services: Services = {
+      catalog: yield* AcpRegistrySupport.AcpRegistryCatalog,
+      loggers: yield* ProviderEventLoggers.ProviderEventLoggers,
+      paths: (yield* ProviderHost.ProviderHost).paths,
+      selfInvocation,
+      coordinator: Option.getOrUndefined(
+        yield* Effect.serviceOption(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator),
+      ),
+      continuations: yield* ProviderContinuationRequests.ProviderContinuationRequests,
+    };
+    return services;
+  });
+
+  const signIn: NonNullable<AcpRegistrySessionHost["Service"]["signIn"]> = Effect.fn(
+    "OrtresdAcpSessions.signIn",
+  )(function* ({ instanceId, settings, environment, selfInvocation }) {
+    const services = yield* servicesFor(selfInvocation);
+    const failed = (detail: string) =>
+      new ProviderSetupError({ instanceId, operation: "start", detail });
+    /** What ortresd answered, or a text that holds nothing of the request. */
+    const setupError = (cause: Cause.Cause<unknown>) => {
+      const error = Cause.squash(cause);
+      if (isSetupError(error)) return error;
+      return failed(
+        isLost(error)
+          ? "The connection to ortresd, which ran this sign-in, ended."
+          : "Sign-in failed. Start again.",
+      );
+    };
+    const answered = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.failCause(cause as Cause.Cause<never>)
+            : Effect.fail(setupError(cause)),
+        ),
+      );
+
+    return (methodId, context) =>
+      Effect.gen(function* () {
+        const link = yield* linked(services);
+        if (Option.isNone(link)) return false;
+        const signInId = context.flowId;
+        yield* Effect.acquireUseRelease(
+          Effect.tap(Scope.fork(scope), (made) =>
+            Effect.sync(() => signInScopes.set(signInId, made)),
+          ),
+          () =>
+            answered(
+              untilLost(
+                link.value,
+                client["internal.acpRegistry.signIn"]({
+                  signInId,
+                  instanceId,
+                  settings,
+                  cwd: services.paths.cwd,
+                  environment: Object.fromEntries(
+                    Object.entries(environment).flatMap(([name, value]) =>
+                      value === undefined || SIDECAR_VARIABLES.has(name)
+                        ? []
+                        : [[name, value.toWellFormed()]],
+                    ),
+                  ),
+                  methodId,
+                }).pipe(
+                  Stream.runForEach((step) =>
+                    step._tag === "Verifying"
+                      ? context.verifying
+                      : context.setInteraction(step.interaction, (response) =>
+                          answered(
+                            untilLost(
+                              link.value,
+                              client["internal.acpRegistry.signInRespond"]({
+                                signInId,
+                                interactionId: step.interaction.id,
+                                response,
+                              }),
+                            ),
+                          ).pipe(Effect.asVoid),
+                        ),
+                  ),
+                ),
+              ),
+            ),
+          // The end of this flow lets a sign-out or the next sign-in start, so the agent goes first.
+          (made) =>
+            settle(
+              link.value,
+              "signInStop",
+              client["internal.acpRegistry.signInStop"]({ signInId }).pipe(
+                Effect.timeout(CLOSE_TIMEOUT),
+              ),
+            ).pipe(
+              Effect.andThen(Effect.sync(() => signInScopes.delete(signInId))),
+              Effect.andThen(Scope.close(made, Exit.void)),
+            ),
+        );
+        return true;
+      });
+  });
+
   const host: AcpRegistrySessionHost["Service"]["host"] = Effect.fn("OrtresdAcpSessions.host")(
     function* ({ adapter, instance, hostEnvironment, selfInvocation, startupKey }) {
       const { driver } = adapter;
-      const services: Services = {
-        catalog: yield* AcpRegistrySupport.AcpRegistryCatalog,
-        loggers: yield* ProviderEventLoggers.ProviderEventLoggers,
-        paths: (yield* ProviderHost.ProviderHost).paths,
-        selfInvocation,
-        coordinator: Option.getOrUndefined(
-          yield* Effect.serviceOption(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator),
-        ),
-        continuations: yield* ProviderContinuationRequests.ProviderContinuationRequests,
-      };
+      const services = yield* servicesFor(selfInvocation);
       const wireInstance = wireJson({
         ...instance,
         // This server's environment can differ from ortresd's: a login shell adds to PATH here.
@@ -757,7 +863,7 @@ const make = Effect.gen(function* () {
 
   return Layer.mergeAll(
     Layer.succeed(McpProviderSessions.McpProviderSessions, mirroredMcpSessions),
-    Layer.succeed(AcpRegistrySessionHost, { host }),
+    Layer.succeed(AcpRegistrySessionHost, { host, signIn }),
   );
 });
 

@@ -111,6 +111,9 @@ const advertisedAuthMethodId = process.env.T3_ACP_AUTH_METHOD_ID?.trim();
 const initializeAuthMethodId =
   advertisedAuthMethodId ?? (supportsSessionLifecycle ? "test" : undefined);
 const requiresAuthentication = process.env.T3_ACP_REQUIRE_AUTH === "1";
+const hangAuthenticate = process.env.T3_ACP_HANG_AUTHENTICATE === "1";
+// A page the agent asks the user to open before it signs in.
+const signInUrl = process.env.T3_ACP_SIGN_IN_URL;
 const permissionOptionIds = {
   allowOnce: "allow-once",
   allowAlways: "allow-always",
@@ -604,6 +607,19 @@ const program = Effect.gen(function* () {
         return yield* AcpError.AcpRequestError.invalidParams(
           `Unknown mock authentication method: ${request.methodId}`,
         );
+      }
+      if (hangAuthenticate) return yield* Effect.never;
+      if (signInUrl) {
+        const answer = yield* agent.client.elicit({
+          requestId: "sign-in",
+          message: "Sign in",
+          mode: "url",
+          url: signInUrl,
+          elicitationId: "sign-in",
+        });
+        if (answer.action !== "accept") {
+          return yield* AcpError.AcpRequestError.invalidParams("The page was not opened.");
+        }
       }
       authenticated = true;
       return {};

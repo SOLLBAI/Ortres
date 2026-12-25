@@ -1,8 +1,13 @@
 #![allow(dead_code, clippy::result_large_err, clippy::type_complexity)]
 
 //! `AcpRegistryAdapterV2Driver` of `packages/provider-acp-registry/src/server/adapter.ts` with the
-//! services of this process, and the sessions its adapters have open.
+//! services of this process, and the sessions its adapters have open. An instance that runs on
+//! `kilo serve` gets the OpenCode adapter of `kilo_serve_host` instead.
 
+#[path = "kilo_serve_host.rs"]
+mod kilo_serve_host;
+
+use self::kilo_serve_host::{KiloProcess, KiloServeHost, KiloServeHostInput};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -27,16 +32,18 @@ use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordina
 use ortres_provider::provider_acp_registry::server_adapter::acp_registry_adapter::{
     ACP_REGISTRY_PROVIDER, AcpRegistryAdapterServices, KiloAcp, create_acp_registry_adapter_v2,
 };
+use ortres_provider::provider_acp_registry::server_kilo_serve::runs_kilo_serve;
 use ortres_provider::provider_acp_registry::server_probe::acp_registry_probe_result::AcpRegistryCatalog;
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_adapter_input::ProviderAdapterV2OpenSessionInput;
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_id_allocator::IdAllocatorV2;
 use ortres_provider::provider_core::server_provider_adapter::{
-    ProviderAdapterV2EventStream, ProviderAdapterV2SessionRuntime,
+    ProviderAdapterV2, ProviderAdapterV2EventStream, ProviderAdapterV2SessionRuntime,
 };
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequest;
 use ortres_provider::provider_core::server_provider_host::ProviderHostPaths;
+use ortres_provider::provider_opencode::server_adapter::task_session_id::OpenCodeProviderHost;
 use ortres_provider::runtime_instructions::t3_acp_prompt_with_instructions;
 use ortres_provider::server_acp_session_runtime::linux_cgroup::LinuxCgroupController;
 use ortres_provider::server_acp_session_runtime::spawn::{AcpNewSessionLauncher, AcpProcessHost};
@@ -157,6 +164,30 @@ impl AcpSessionHost for SessionHost {
     }
 }
 
+enum Opener {
+    Acp(Arc<AcpAdapterV2>),
+    Kilo(Arc<dyn ProviderAdapterV2>),
+}
+
+fn open_code_host(paths: &ProviderHostPaths) -> OpenCodeProviderHost {
+    let attachments = SessionHost {
+        attachments_dir: paths.attachments_dir.clone(),
+    };
+    OpenCodeProviderHost {
+        cwd: paths.cwd.clone(),
+        base_dir: paths.base_dir.clone(),
+        compatibility: Arc::new(|_, _| None),
+        resolve_attachment_path: Arc::new(move |attachment| {
+            attachments.resolve_attachment_path(attachment)
+        }),
+        resolve_extracted_text_path: Some(Arc::new(|path: &str| {
+            document_text::resolve_extracted_text_path(path)
+                .now_or_never()
+                .flatten()
+        })),
+    }
+}
+
 struct OpenSession {
     stop: AcpDeferred,
     ended: AcpDeferred,
@@ -189,6 +220,7 @@ impl Drop for SessionEnd {
 pub struct AcpRegistryHost {
     driver: AcpDriverServices,
     services: AcpRegistryAdapterServices,
+    kilo: KiloServeHost,
     continuation_requests: AcpCallback<ProviderContinuationRequest>,
     adapters: tokio::sync::Mutex<HashMap<String, (AcpRegistryInstance, Arc<AcpAdapterV2>)>>,
     sessions: Arc<Mutex<Sessions>>,
@@ -221,7 +253,22 @@ impl AcpRegistryHost {
         let host = SessionHost {
             attachments_dir: input.paths.attachments_dir.clone(),
         };
+        let kilo = KiloServeHost::new(KiloServeHostInput {
+            paths: input.paths.clone(),
+            id_allocator: input.id_allocator.clone(),
+            mcp_sessions: input.mcp_sessions.clone(),
+            continuation_requests: Arc::clone(&input.continuation_requests),
+            native_events: input.native_events.clone(),
+            host: open_code_host(&input.paths),
+            process: KiloProcess::live(
+                input.process.process_watch.clone(),
+                input.process.platform.clone(),
+                input.process.home_directory.clone(),
+                input.process.environment.clone(),
+            ),
+        });
         Self {
+            kilo,
             driver: AcpDriverServices {
                 adapter: AcpAdapterV2Services {
                     host: Arc::new(host),
@@ -282,7 +329,12 @@ impl AcpRegistryHost {
         instance: &AcpRegistryInstance,
         input: ProviderAdapterV2OpenSessionInput,
     ) -> Result<AcpRegistrySession, ProviderAdapterV2Error> {
-        let adapter = self.adapter(instance).await;
+        let opener = if runs_kilo_serve(&instance.config, &instance.environment) {
+            let adapter = self.kilo.adapter(instance).await;
+            Opener::Kilo(adapter.map_err(refused)?)
+        } else {
+            Opener::Acp(self.adapter(instance).await)
+        };
         let id = input.provider_session_id.clone();
         let (stop, ended) = (AcpDeferred::new(), AcpDeferred::new());
         {
@@ -309,13 +361,20 @@ impl AcpRegistryHost {
         // The task owns the session, so a caller that goes away cannot leave a process behind.
         tokio::spawn(async move {
             let scope = AcpScope::make();
-            let opening = adapter.open_session_in(input, scope.clone());
+            let opening = async {
+                match &opener {
+                    Opener::Acp(adapter) => adapter.open_session_in(input, scope.clone()).await,
+                    Opener::Kilo(adapter) => adapter.open_session(input).await,
+                }
+            };
             let result = tokio::select! {
                 result = opening => result,
                 () = stop.wait() => Err(stopped()),
             };
+            let mut open = None;
             let error = match result {
                 Ok(runtime) => {
+                    open = Some(Arc::clone(&runtime));
                     if let Some(session) = lock(&end.sessions).by_id.get_mut(&end.id) {
                         session.runtime = Some(Arc::clone(&runtime));
                     }
@@ -326,6 +385,10 @@ impl AcpRegistryHost {
                 }
                 Err(error) => Some((reply, error)),
             };
+            // A session that ends with its runtime, not with `scope`.
+            if let Some(closing) = open.and_then(|runtime| runtime.close()) {
+                closing.await;
+            }
             scope.close().await;
             drop(end);
             if let Some((reply, error)) = error {
@@ -382,6 +445,7 @@ impl AcpRegistryHost {
     /// `stop`, and waits until every process is gone.
     pub async fn close(&self) {
         wait_all(&stop_sessions(&self.sessions)).await;
+        self.kilo.close().await;
     }
 }
 
@@ -417,7 +481,11 @@ pub async fn close_all() {
         .iter()
         .flat_map(|sessions| stop_sessions(sessions))
         .collect();
-    wait_all(&ended).await;
+    tokio::join!(
+        wait_all(&ended),
+        crate::acp_registry_routes::close_sign_ins()
+    );
+    kilo_serve_host::close_all().await;
 }
 
 #[cfg(test)]

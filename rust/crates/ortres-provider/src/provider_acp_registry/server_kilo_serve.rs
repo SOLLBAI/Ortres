@@ -1,7 +1,5 @@
 //! Port of `packages/provider-acp-registry/src/server/kiloServe.ts`.
 
-// Nothing calls this until the ACP registry driver is built over it.
-#![allow(dead_code)]
 #![allow(clippy::result_large_err)]
 
 use std::collections::HashMap;
@@ -164,17 +162,17 @@ fn present(display_name: Option<&str>, provider: &mut Map<String, Value>) {
     }
 }
 
-/// Kilo behind its ACP instance: `serve` reads the same session store under the same ids, so with
-/// the driver kind and option ids kept, threads started over ACP resume and saved choices apply.
-pub async fn create_kilo_serve_instance(
-    input: ProviderDriverCreateInput<AcpRegistrySettings>,
-    env: KiloServeEnv,
-) -> Result<(ProviderInstance, DriverSnapshot<OpenCodeSettings>), ProviderDriverError> {
+/// The flavor of `OpenCodeAdapterV2Driver` and `OpenCodeDriver` for one Kilo instance.
+pub fn kilo_serve_flavor(
+    input: &ProviderDriverCreateInput<AcpRegistrySettings>,
+    provider_status_cache_dir: &str,
+    cwd: &str,
+    post_json: PostJsonFn,
+) -> OpenCodeFlavor {
     let limits = Arc::new(KiloLimits::new(
-        &env.provider_status_cache_dir,
+        provider_status_cache_dir,
         &input.instance_id,
     ));
-    let post_json = Arc::clone(&env.post_json);
     let environment_key: EnvironmentKeyFn = {
         let limits = Arc::clone(&limits);
         Arc::new(move || {
@@ -183,7 +181,7 @@ pub async fn create_kilo_serve_instance(
         })
     };
     let display_name = input.display_name.clone();
-    let flavor = OpenCodeFlavor {
+    OpenCodeFlavor {
         text: OpenCodeTextFlavor {
             driver: "acpRegistry",
             name: NAME,
@@ -231,13 +229,19 @@ pub async fn create_kilo_serve_instance(
         prepare_environment: Some(prepare_environment(
             Arc::clone(&limits),
             input.config.command_path.clone(),
-            env.open_code.adapter.host.cwd.clone(),
+            cwd.to_owned(),
         )),
         environment_key: Some(environment_key),
         present: Some(Arc::new(move |provider| {
             present(display_name.as_deref(), provider);
         })),
-    };
+    }
+}
+
+/// The instance as the OpenCode driver reads it.
+pub fn kilo_serve_input(
+    input: ProviderDriverCreateInput<AcpRegistrySettings>,
+) -> Result<ProviderDriverCreateInput<OpenCodeSettings>, ProviderDriverError> {
     let config = serde_json::from_value::<OpenCodeSettings>(json!({
         "enabled": input.enabled,
         "binaryPath": input.config.command_path,
@@ -249,20 +253,30 @@ pub async fn create_kilo_serve_instance(
         detail: "Invalid Kilo Code settings.".to_owned(),
         cause: Some(error.to_string()),
     })?;
-    create_open_code_provider_instance(
-        flavor,
-        ProviderDriverCreateInput {
-            instance_id: input.instance_id,
-            display_name: input.display_name,
-            accent_color: input.accent_color,
-            environment: input.environment,
-            enabled: input.enabled,
-            config,
-            inference_server_id: input.inference_server_id,
-        },
-        env.open_code,
-    )
-    .await
+    Ok(ProviderDriverCreateInput {
+        instance_id: input.instance_id,
+        display_name: input.display_name,
+        accent_color: input.accent_color,
+        environment: input.environment,
+        enabled: input.enabled,
+        config,
+        inference_server_id: input.inference_server_id,
+    })
+}
+
+/// Kilo behind its ACP instance: `serve` reads the same session store under the same ids, so with
+/// the driver kind and option ids kept, threads started over ACP resume and saved choices apply.
+pub async fn create_kilo_serve_instance(
+    input: ProviderDriverCreateInput<AcpRegistrySettings>,
+    env: KiloServeEnv,
+) -> Result<(ProviderInstance, DriverSnapshot<OpenCodeSettings>), ProviderDriverError> {
+    let flavor = kilo_serve_flavor(
+        &input,
+        &env.provider_status_cache_dir,
+        &env.open_code.adapter.host.cwd,
+        Arc::clone(&env.post_json),
+    );
+    create_open_code_provider_instance(flavor, kilo_serve_input(input)?, env.open_code).await
 }
 
 #[cfg(test)]

@@ -40,6 +40,7 @@ use crate::provider_adapter_input::{
     ProviderAdapterV2RuntimeRequestResponseInput, ProviderAdapterV2SteerInput,
     ProviderAdapterV2TurnInput, ProviderInteractionMode, RuntimeMode,
 };
+use crate::provider_core::server_id_allocator::layer_with_legacy_subagent_threads;
 use crate::provider_core::server_provider_adapter::{
     ProviderAdapterV2EventStream, ProviderAdapterV2ReadThreadSnapshotInput,
     ProviderAdapterV2ResumeThreadInput, ProviderAdapterV2SessionRuntime,
@@ -191,6 +192,8 @@ struct Options {
     timeouts: OpenCodeSessionTimeouts,
     attachment_path: Option<&'static str>,
     extracted_text_path: Option<Arc<dyn Fn(&str) -> Option<String> + Send + Sync>>,
+    /// Subagent threads stored before short ids.
+    legacy_thread_ids: Vec<&'static str>,
 }
 
 impl Options {
@@ -207,6 +210,7 @@ impl Options {
             timeouts: OpenCodeSessionTimeouts::default(),
             attachment_path: None,
             extracted_text_path: None,
+            legacy_thread_ids: Vec::new(),
         }
     }
 
@@ -295,7 +299,10 @@ impl Harness {
         policy.interaction_mode = options.interaction_mode;
         let wakes = server_provider_continuation_requests::layer();
         let attachment_path = options.attachment_path;
+        let legacy_thread_ids = options.legacy_thread_ids.iter();
+        let legacy_thread_ids = legacy_thread_ids.map(|id| (*id).to_owned()).collect();
         let context = OpenCodeSessionContext {
+            id_allocator: Arc::new(layer_with_legacy_subagent_threads(legacy_thread_ids)),
             options: Arc::new(OpenCodeAdapterV2Options {
                 instance_id: "opencode".to_owned(),
                 settings: OpenCodeSettings::default(),
@@ -2763,4 +2770,37 @@ async fn rewind_forks_history_and_validates_the_retained_boundary() {
             assert_eq!(updates, 1);
         }
     }
+}
+
+/// The child thread a task call projects, on a plain OpenCode that stored `legacy_thread_ids`.
+async fn projected_child_thread(legacy_thread_ids: Vec<&'static str>) -> Value {
+    let (root, child) = ("ses_root", "ses_child");
+    let mut options = Options::new(root);
+    options.legacy_thread_ids = legacy_thread_ids;
+    let harness = Harness::open(options, NativeEvents::new(), move |method, input| {
+        let id = input["sessionID"].as_str().unwrap_or_default();
+        (method == "session.get" && id == child).then(|| {
+            let mut session = native_session(id);
+            session["parentID"] = json!(root);
+            data(session)
+        })
+    })
+    .await;
+    harness.start(harness.turn("main", "hello")).await;
+    let running = task_state("running", child, json!({}));
+    let call = tool_part(root, "msg_root_assistant", "call_task", "task", running);
+    harness.push(call).await;
+    let events = harness
+        .until(|event| event["type"] == "app_thread.created")
+        .await;
+    events.last().unwrap()["appThread"]["id"].clone()
+}
+
+#[tokio::test]
+async fn keeps_the_thread_id_of_a_subagent_stored_before_short_ids() {
+    let stored = "thread:provider:opencode:native-thread:ses_child";
+    assert_eq!(projected_child_thread(vec![stored]).await, stored);
+    let short = projected_child_thread(Vec::new()).await;
+    let short = short.as_str().unwrap();
+    assert!(short.starts_with("thread:subagent:"), "{short}");
 }

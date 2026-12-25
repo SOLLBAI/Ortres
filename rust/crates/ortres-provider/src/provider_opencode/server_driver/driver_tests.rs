@@ -331,6 +331,7 @@ impl Setup {
         let virtual_deadlines = self.virtual_deadlines;
         OpenCodeDriverEnv {
             adapter: OpenCodeAdapterV2DriverServices {
+                id_allocator: Arc::default(),
                 runtime: Arc::new(open_code),
                 host: OpenCodeProviderHost {
                     cwd: directory.clone(),

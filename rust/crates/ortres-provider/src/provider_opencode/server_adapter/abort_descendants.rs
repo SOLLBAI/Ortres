@@ -15,7 +15,6 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tokio::sync::{OnceCell, Semaphore, mpsc, watch};
 use tokio::task::{AbortHandle, JoinHandle};
 
@@ -43,6 +42,7 @@ use crate::adapter_event::{
 };
 use crate::provider_adapter_error::ProviderAdapterV2Error;
 use crate::provider_adapter_input::ProviderAdapterV2OpenSessionInput;
+use crate::provider_core::server_id_allocator::IdAllocatorV2;
 use crate::provider_core::server_provider_adapter::ProviderAdapterV2EventStream;
 use crate::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
 use crate::provider_core::server_subagent_projection::{
@@ -95,19 +95,6 @@ pub mod id_allocator {
             "provider-turn",
             &["provider", driver, "native-turn", native_turn_id],
         )
-    }
-
-    pub fn subagent_thread(driver: &str, native_thread_id: &str) -> String {
-        let legacy = join_id(
-            "thread",
-            &["provider", driver, "native-thread", native_thread_id],
-        );
-        let digest: String = Sha256::digest(legacy.as_bytes())
-            .iter()
-            .take(8)
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        format!("thread:subagent:{digest}")
     }
 
     pub fn approval_node(request_id: &str) -> String {
@@ -530,6 +517,7 @@ pub struct OpenCodeSessionServices {
     pub continuation_requests: ProviderContinuationRequests,
     pub log_protocol_event: OpenCodeProtocolLogger,
     pub log_warning: OpenCodeLogWarning,
+    pub id_allocator: Arc<IdAllocatorV2>,
 }
 
 /// What the closures of `openSession` share.
@@ -733,6 +721,7 @@ impl OpenCodeSession {
                 continuation_requests: context.continuation_requests,
                 log_protocol_event: context.log_protocol_event,
                 log_warning: context.log_warning,
+                id_allocator: context.id_allocator,
             },
         }
     }
@@ -1141,7 +1130,8 @@ impl OpenCodeSession {
         child_session_id: &str,
     ) -> Result<(), OpenCodeRuntimeError> {
         let (turn, now) = (call.turn, &call.now);
-        let child_thread_id = id_allocator::subagent_thread(&self.driver, child_session_id);
+        let allocator = &self.context.id_allocator;
+        let child_thread_id = allocator.subagent_thread(&self.driver, None, child_session_id);
         let child_provider_thread_id = open_code_provider_thread_id(&self.driver, child_session_id);
         let model = {
             let mut session = self.state();

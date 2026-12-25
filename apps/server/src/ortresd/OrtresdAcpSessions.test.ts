@@ -158,6 +158,7 @@ const fakeOrtresd = Effect.fn("fakeOrtresd")(function* (handlers: Record<string,
         "takeHtmlRender",
         "recordToolResult",
         "startTurn",
+        "signInStop",
       ].map((method) => [method, () => Effect.succeed(null)]),
     ),
     ...handlers,
@@ -233,6 +234,25 @@ interface Agents {
   readonly nativeEvents?: Array<unknown>;
 }
 
+const layerAgents = (agents: Agents) =>
+  Layer.mergeAll(
+    Layer.mock(AcpRegistrySupport.AcpRegistryCatalog, {
+      resolve: agents.resolve ?? (() => Effect.die("not resolved here")),
+    }),
+    Layer.succeed(ProviderEventLoggers.ProviderEventLoggers, {
+      canonical: undefined,
+      native:
+        agents.nativeEvents === undefined
+          ? undefined
+          : {
+              filePath: "",
+              write: (event) => Effect.sync(() => void agents.nativeEvents!.push(event)),
+              close: () => Effect.void,
+            },
+    }),
+    TestProviderHost.layer(),
+  ).pipe(Layer.provide(NodeServices.layer));
+
 /** The adapter an ACP instance gets, over one whose own sessions only count their opens. */
 const adapterOf = Effect.fn("adapterOf")(function* (
   services: Context.Context<AcpRegistrySessionHost>,
@@ -265,28 +285,27 @@ const adapterOf = Effect.fn("adapterOf")(function* (
       selfInvocation: { command: "node", entrypoint: "/server/bin.ts" },
       startupKey: "local:acp-agent",
     })
-    .pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(AcpRegistrySupport.AcpRegistryCatalog, {
-            resolve: agents.resolve ?? (() => Effect.die("not resolved here")),
-          }),
-          Layer.succeed(ProviderEventLoggers.ProviderEventLoggers, {
-            canonical: undefined,
-            native:
-              agents.nativeEvents === undefined
-                ? undefined
-                : {
-                    filePath: "",
-                    write: (event) => Effect.sync(() => void agents.nativeEvents!.push(event)),
-                    close: () => Effect.void,
-                  },
-          }),
-          TestProviderHost.layer(),
-        ).pipe(Layer.provide(NodeServices.layer)),
-      ),
-    );
+    .pipe(Effect.provide(layerAgents(agents)));
   return { adapter: hosted, opened, inNode };
+});
+
+/** One sign-in from Settings, whose flow is `flow-1`. */
+const hostedSignIn = Effect.fn("hostedSignIn")(function* (
+  services: Context.Context<AcpRegistrySessionHost>,
+  agents: Agents = {},
+) {
+  const signIn = yield* Context.get(services, AcpRegistrySessionHost).signIn!({
+    instanceId,
+    settings,
+    environment: { PATH: "/shell/bin", ORTRES_SIDECAR_SECRET: SECRET },
+    selfInvocation: { command: "node", entrypoint: "/server/bin.ts" },
+  }).pipe(Effect.provide(layerAgents(agents)));
+  return signIn("agent-login", {
+    flowId: "flow-1",
+    expiresAt: 0,
+    setInteraction: () => Effect.void,
+    verifying: Effect.void,
+  });
 });
 
 const connectTo = (url: string) =>
@@ -639,6 +658,85 @@ describe("OrtresdAcpSessions", () => {
       assert.isTrue(released);
     }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer), Effect.scoped),
   );
+
+  it.live(
+    "ends a cancelled sign-in once its agent is gone, and then what it was resolved with",
+    () =>
+      Effect.gen(function* () {
+        const gone = yield* Deferred.make<null>();
+        const ortresd = yield* fakeOrtresd({
+          signIn: () => Stream.never,
+          signInStop: () => Deferred.await(gone),
+        });
+        let released = 0;
+        const agents: Agents = {
+          resolve: (_settings, cwd) =>
+            Effect.acquireRelease(
+              Effect.succeed({
+                distribution: "local" as const,
+                spawn: { command: "/agent", args: [], cwd },
+              }),
+              () => Effect.sync(() => void (released += 1)),
+            ),
+        };
+        const services = yield* connectTo(ortresd.url);
+        const signingIn = yield* (yield* hostedSignIn(services, agents)).pipe(Effect.forkScoped);
+        yield* ortresd.received("signIn");
+        const request = { _tag: "Resolve", settings, cwd: "/repo", environment: {} } as const;
+        yield* Queue.offer(ortresd.messages, { ...request, id: 1, signInId: "flow-1" });
+        yield* ortresd.received("resolved");
+
+        const cancelling = yield* Fiber.interrupt(signingIn).pipe(Effect.forkScoped);
+        yield* ortresd.received("signInStop");
+        assert.deepStrictEqual(ortresd.called("signInStop")[0]!.payload, { signInId: "flow-1" });
+        assert.isUndefined(cancelling.pollUnsafe());
+        assert.strictEqual(released, 0);
+        yield* Deferred.succeed(gone, null);
+        yield* Fiber.join(cancelling);
+        assert.strictEqual(released, 1);
+
+        // Only the agent of a session is still resolved, and it lives as long as the sessions do.
+        yield* Queue.offerAll(ortresd.messages, [
+          { ...request, id: 2, signInId: "flow-1" },
+          { ...request, id: 3 },
+        ]);
+        yield* ortresd.received("resolved", 2);
+        assert.deepStrictEqual(
+          ortresd.called("resolved").map(({ payload }) => payload.id),
+          [1, 3],
+        );
+        assert.strictEqual(released, 1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.live("stops the agent of a sign-in that is over", () =>
+    Effect.gen(function* () {
+      const ortresd = yield* fakeOrtresd({ signIn: () => Stream.empty });
+      assert.isTrue(yield* yield* hostedSignIn(yield* connectTo(ortresd.url)));
+      assert.strictEqual(ortresd.called("signInStop").length, 1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("cancels a sign-in after 30 seconds when ortresd does not stop its agent", () => {
+    const log = collectWarnings();
+    return Effect.gen(function* () {
+      const ortresd = yield* fakeOrtresd({
+        signIn: () => Stream.never,
+        signInStop: () => Effect.never,
+      });
+      const signIn = yield* hostedSignIn(yield* connectTo(ortresd.url));
+      const signingIn = yield* signIn.pipe(Effect.forkScoped);
+      yield* ortresd.received("signIn");
+      const cancelling = yield* Fiber.interrupt(signingIn).pipe(Effect.forkScoped);
+      yield* ortresd.received("signInStop");
+      yield* TestClock.adjust("30 seconds");
+      yield* Fiber.join(cancelling);
+      assert.strictEqual(
+        log.warnings.filter((warning) => warning.includes("signInStop")).length,
+        1,
+      );
+    }).pipe(Effect.provide(log.layer), Effect.scoped);
+  });
 
   it.live("runs a continuation only while ortresd holds it as current", () =>
     Effect.gen(function* () {
