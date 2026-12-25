@@ -222,7 +222,8 @@ impl HostedChild {
         lock(&self.state).pid
     }
 
-    /// The pipe for `fd`. Taking an output pipe means its owner reads it.
+    /// The pipe for `fd`, also once the child has exited: what it printed waits there. Taking an
+    /// output pipe means its owner reads it.
     pub fn stdio(&self, fd: usize) -> Option<Arc<dyn Socket>> {
         let mut state = lock(&self.state);
         let socket = state.stdio.get(fd).cloned().flatten();
@@ -295,32 +296,40 @@ impl HostedChild {
     }
 
     fn exit(&self, code: Option<i64>, signal: Option<String>) {
-        let (stdin, unread) = {
+        let stdin = {
             let mut state = lock(&self.state);
             state.settled = true;
             state.exit_code = code;
             state.signal_code.clone_from(&signal);
-            let unread: Vec<Arc<dyn Socket>> = [1, 2]
-                .into_iter()
-                .filter(|fd| !state.read.contains(fd))
-                .filter_map(|fd| state.stdio.get(fd).cloned().flatten())
-                .collect();
-            (state.stdio.first().cloned().flatten(), unread)
+            state.stdio.first().cloned().flatten()
         };
-        // Node destroys stdin at exit and drains output nobody reads, so pipes never hold a child.
+        // Node destroys stdin at exit.
         if let Some(stdin) = stdin {
             stdin.destroy();
         }
         self.phase.send_replace(ChildPhase::Exited(code, signal));
-        for stream in unread {
-            stream.resume();
-        }
     }
 
     fn destroy_stdio(&self) {
         let sockets = lock(&self.state).stdio.clone();
         for socket in sockets.into_iter().flatten() {
             socket.destroy();
+        }
+    }
+}
+
+/// Node drains output nobody reads at `exit`, so pipes never hold what the child left running.
+/// Here `spawn` and `exit` can both arrive before the owner has run and could take its pipes, so
+/// only an owner that is gone counts as nobody.
+impl Drop for HostedChild {
+    fn drop(&mut self) {
+        let state = lock(&self.state);
+        for fd in [1, 2] {
+            if !state.read.contains(&fd)
+                && let Some(Some(output)) = state.stdio.get(fd)
+            {
+                output.resume();
+            }
         }
     }
 }
@@ -1177,9 +1186,34 @@ mod tests {
         assert_eq!(child.exited().await, Ok((Some(3), None)));
         assert!(!child.kill("SIGTERM"));
         assert_eq!(sockets[0].destroyed.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_exit_leaves_the_output_to_an_owner_that_has_not_run_yet() {
+        let host = FakeHost::new(true, true);
+        let launcher = launcher("linux", &host, SPAWN_REPLY_TIMEOUT);
+        let child = hosted(run(&launcher, pipes()).await);
+        let sockets = hand_over(&host, 1);
+        let resumed = |fd: usize| sockets[fd].resumed.load(Ordering::SeqCst);
+        host.emit(LauncherEvent::Spawn { id: 1 }, None);
+        let exit = LauncherEvent::Exit {
+            id: 1,
+            code: Some(0),
+            signal: None,
+        };
+        host.emit(exit, None);
+
+        child.spawned().await.expect("spawned");
+        assert_eq!((resumed(1), resumed(2)), (0, 0));
+        assert!(child.stdio(1).is_some());
+        assert_eq!(child.exited().await, Ok((Some(0), None)));
+        drop(child);
+        // The task that watches for a reply can still hold the child.
+        while resumed(2) == 0 {
+            tokio::task::yield_now().await;
+        }
         // Only output nobody reads is drained.
-        assert_eq!(sockets[1].resumed.load(Ordering::SeqCst), 0);
-        assert_eq!(sockets[2].resumed.load(Ordering::SeqCst), 1);
+        assert_eq!((resumed(1), resumed(2)), (0, 1));
     }
 
     #[tokio::test]
