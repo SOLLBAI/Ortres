@@ -3,7 +3,10 @@
 //! Ported from `packages/provider-pi/src/settings.ts`.
 //! Shared with the client settings form; keep schema code browser-safe.
 
-use serde::{Deserialize, Serialize};
+use ortres_shared::js_text::js_trim;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::provider_core::custom_model_setting;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomModelEntry {
@@ -50,17 +53,61 @@ fn default_custom_models() -> Vec<CustomModelSetting> {
     Vec::new()
 }
 
+/// `TrimmedString`.
+fn deserialize_trimmed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(js_trim(&String::deserialize(deserializer)?).to_owned())
+}
+
+/// `makeBinaryPathSetting("pi")`: trimmed, and the default when blank.
+fn deserialize_binary_path<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let value = deserialize_trimmed(deserializer)?;
+    Ok(if value.is_empty() {
+        default_binary_path()
+    } else {
+        value
+    })
+}
+
+/// `Schema.Array(CustomModelSetting)`: an entry's slug and name are trimmed, a bare slug is not.
+fn deserialize_custom_models<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<CustomModelSetting>, D::Error> {
+    custom_model_setting::deserialize_custom_models(deserializer)?
+        .into_iter()
+        .map(|model| {
+            let mut model = serde_json::from_value(model).map_err(serde::de::Error::custom)?;
+            if let CustomModelSetting::Entry(entry) = &mut model {
+                entry.slug = js_trim(&entry.slug).to_owned();
+                entry.name = entry.name.as_deref().map(|name| js_trim(name).to_owned());
+            }
+            Ok(model)
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PiSettings {
     #[serde(default = "default_enabled")]
     pub enabled: bool,
-    #[serde(rename = "binaryPath", default = "default_binary_path")]
+    #[serde(
+        rename = "binaryPath",
+        default = "default_binary_path",
+        deserialize_with = "deserialize_binary_path"
+    )]
     pub binary_path: String,
-    #[serde(rename = "launchArgs", default = "default_launch_args")]
+    #[serde(
+        rename = "launchArgs",
+        default = "default_launch_args",
+        deserialize_with = "deserialize_trimmed"
+    )]
     pub launch_args: String,
     #[serde(rename = "toolProfile", default = "default_tool_profile")]
     pub tool_profile: ToolProfile,
-    #[serde(rename = "customModels", default = "default_custom_models")]
+    #[serde(
+        rename = "customModels",
+        default = "default_custom_models",
+        deserialize_with = "deserialize_custom_models"
+    )]
     pub custom_models: Vec<CustomModelSetting>,
 }
 
@@ -181,14 +228,28 @@ mod tests {
             "binaryPath": "  pi  ",
             "launchArgs": "  --verbose  ",
             "toolProfile": "lean",
-            "customModels": ["model-a", {"slug": "model-b", "name": "Model B"}]
+            "customModels": [" model-a ", {"slug": " model-b ", "name": " Model B "}]
         });
-        // Note: TrimmedString behavior in TS trims, but our Rust port keeps raw for simplicity
-        // We test deserialization preserves values
         let decoded2: PiSettings = serde_json::from_value(json2).unwrap();
         assert_eq!(decoded2.enabled, true);
         assert_eq!(decoded2.tool_profile, ToolProfile::Lean);
-        assert_eq!(decoded2.custom_models.len(), 2);
+        assert_eq!(decoded2.binary_path, "pi");
+        assert_eq!(decoded2.launch_args, "--verbose");
+        assert_eq!(
+            json!(decoded2.custom_models),
+            json!([" model-a ", {"slug": "model-b", "name": "Model B"}])
+        );
+
+        let blank: PiSettings = serde_json::from_value(json!({ "binaryPath": " " })).unwrap();
+        assert_eq!(blank.binary_path, "pi");
+        for invalid in [
+            json!({ "customModels": [{ "name": "Model B" }] }),
+            json!({ "customModels": [{ "slug": " " }] }),
+            json!({ "customModels": [1] }),
+            json!({ "toolProfile": "fast" }),
+        ] {
+            assert!(serde_json::from_value::<PiSettings>(invalid).is_err());
+        }
     }
 
     #[test]

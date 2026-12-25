@@ -1491,7 +1491,7 @@ impl AcpSession {
 
 /// A TypeScript getter that reads a live value, for a trait that returns a reference: every new
 /// value is appended and stays until the session ends.
-struct LiveValue<T>(OnceLock<Box<LiveEntry<T>>>);
+pub(crate) struct LiveValue<T>(OnceLock<Box<LiveEntry<T>>>);
 
 struct LiveEntry<T> {
     value: T,
@@ -1499,11 +1499,11 @@ struct LiveEntry<T> {
 }
 
 impl<T: Clone + PartialEq> LiveValue<T> {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self(OnceLock::new())
     }
 
-    fn read(&self, current: &T) -> &T {
+    pub(crate) fn read(&self, current: &T) -> &T {
         let mut slot = self;
         loop {
             let entry = slot.0.get_or_init(|| {

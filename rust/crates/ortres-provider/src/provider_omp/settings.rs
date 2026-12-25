@@ -1,7 +1,10 @@
 //! `packages/provider-omp/src/settings.ts`: the Oh My Pi provider settings schema.
 
+use ortres_shared::js_text::js_trim;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+
+use crate::provider_core::custom_model_setting::deserialize_custom_models;
 
 fn default_enabled() -> bool {
     false
@@ -20,7 +23,7 @@ where
     D: Deserializer<'de>,
 {
     let value = String::deserialize(deserializer)?;
-    let trimmed = value.trim();
+    let trimmed = js_trim(&value);
     if trimmed.is_empty() {
         Ok(default_binary_path())
     } else {
@@ -32,7 +35,7 @@ fn deserialize_trimmed_string<'de, D>(deserializer: D) -> Result<String, D::Erro
 where
     D: Deserializer<'de>,
 {
-    Ok(String::deserialize(deserializer)?.trim().to_owned())
+    Ok(js_trim(&String::deserialize(deserializer)?).to_owned())
 }
 
 fn deserialize_tool_profile<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -44,19 +47,6 @@ where
         "auto" | "full" | "lean" => Ok(value),
         _ => Err(serde::de::Error::custom(value)),
     }
-}
-
-fn deserialize_custom_models<'de, D>(deserializer: D) -> Result<Vec<Value>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let models = Vec::<Value>::deserialize(deserializer)?;
-    for model in &models {
-        if !(model.is_string() || model.is_object()) {
-            return Err(serde::de::Error::custom(model.to_string()));
-        }
-    }
-    Ok(models)
 }
 
 /// `OmpSettings`: `enabled`, `binaryPath` (defaults to `"omp"`), `launchArgs`, `toolProfile`
@@ -163,6 +153,7 @@ mod tests {
     #[test]
     fn rejects_custom_model_entries_that_are_not_strings_or_objects() {
         assert!(serde_json::from_value::<OmpSettings>(json!({"customModels": [42]})).is_err());
+        assert!(serde_json::from_value::<OmpSettings>(json!({"customModels": [{}]})).is_err());
         assert!(
             serde_json::from_value::<OmpSettings>(json!({"customModels": "not-an-array"})).is_err()
         );

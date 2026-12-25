@@ -37,7 +37,7 @@ pub fn pi_async_subagent_status(state: Option<&str>) -> Option<&'static str> {
         Some("paused") => Some("waiting"),
         Some("complete") | Some("partial") => Some("completed"),
         Some("failed") | Some("rejected") => Some("failed"),
-        Some("aborted") => Some("interrupted"),
+        Some("stopped") => Some("interrupted"),
         _ => None,
     }
 }
@@ -436,7 +436,7 @@ mod tests {
         assert_eq!(pi_async_subagent_status(Some("failed")), Some("failed"));
         assert_eq!(pi_async_subagent_status(Some("rejected")), Some("failed"));
         assert_eq!(
-            pi_async_subagent_status(Some("aborted")),
+            pi_async_subagent_status(Some("stopped")),
             Some("interrupted")
         );
         assert_eq!(pi_async_subagent_status(Some("bogus")), None);

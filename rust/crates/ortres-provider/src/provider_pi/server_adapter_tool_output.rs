@@ -202,7 +202,7 @@ pub fn pi_tool_output(result: &Value, tool_name: &str) -> Option<Value> {
                     .all(|key| ["type", "data", "mimeType", "note"].contains(&key.as_str()))
             })
             .unwrap_or(false);
-        let note_matches = pi_record_string(structured_value, "note").unwrap_or("") == note;
+        let note_matches = pi_record_string(structured_value, "note") == Some(note.as_str());
         if let Some(image) = &image
             && only_image_keys
             && note_matches
@@ -272,6 +272,17 @@ mod tests {
         assert_eq!(
             pi_tool_output(&result, "read"),
             Some(json!({"content": content}))
+        );
+    }
+
+    #[test]
+    fn a_read_result_without_a_note_keeps_its_structured_content() {
+        let content = json!([image_block()]);
+        let structured = json!({"type": "image", "data": "AAAA", "mimeType": "image/png"});
+        let result = json!({"content": content, "structuredContent": structured});
+        assert_eq!(
+            pi_tool_output(&result, "read"),
+            Some(json!({"content": content, "structuredContent": structured}))
         );
     }
 
