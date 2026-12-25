@@ -426,6 +426,8 @@ mod checkout_cloner;
 mod codex_usage_history;
 #[path = "vcs/remove_empty_directory.rs"]
 mod remove_empty_directory;
+#[path = "environment/direct_endpoints.rs"]
+mod direct_endpoints;
 #[path = "environment/server_environment_label.rs"]
 mod server_environment_label;
 #[path = "environment/server_environment_machine.rs"]
